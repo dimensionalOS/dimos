@@ -57,3 +57,43 @@ Every trial begins from standing. The shared prefix ends at tick 450. Each corre
 The simple teacher tracks the nominal wrist pivot relative to the bottle. Search uses the same feedback law with five possible target offsets. It physically simulates each through tick 1100, ranks height and two-pad support over the final half second, restores the common start and re-executes the best. Its full probe must reproduce exactly. This costs 3,250 extra control ticks per attempt. The learned actor sees the pivot error, its change, bottle tilt and displacement, elapsed phase and filtered command. It trains on eight-step response rollouts with 950 dynamics updates and 450 policy updates per round. It optimizes alignment and reduced disturbance during approach. Only the real physics test can establish lift and placement.
 
 The independent hold score requires both pads exerting positive normal force on the bottle and the base above rim height at each of 115 control samples during movement. The placement check uses the delivery example's tote interior and requires no robot contact with the loads after withdrawal. Report both. This example does not train a retry, an insertion controller, a camera student or a six-bottle routine.
+
+## From an empty tote to a released delivery
+
+The [delivery experiment](run_delivery.py) takes a **complete successful reference**
+from the recording command above. It needs the matching six-bottle layout, in
+the order right and left Amber, right and left Chestnut, right and left Wine,
+then a two-hand carry. Use a single split and distinct output directories.
+
+```bash
+for method in replay feedback search
+do
+    python examples/g1_teacher/run_delivery.py "$REF" --split dev.json \
+        --output "$RUNS/$method" --method "$method" --budget 39
+done
+```
+
+* Replay feeds the raw reference into the ordinary SONIC motor loop.
+* Feedback uses a single [motion profile](delivery_motion.py) per segment. It
+  tracks wrist pivots relative to the bottle, then the held base relative to
+  the tote. Both wrists track the lip for the lift. The body reference drives
+  the walk and set-down. The [teacher](delivery_teacher.py) supplies exact
+  simulated poses. The original controller and plant run at every tick.
+* Search rehearses alternative profiles with the same feedback. Each probe
+  runs one segment, starting at an exact snapshot. It favors well-seated
+  bottles to leave space for the next hand. It can revisit earlier choices
+  when a grasp, insertion or carry fails. The budget counts segment probes.
+  A partial plan continues with the first choice at each remaining stage.
+
+All three execute once from the original reset for scoring. Search checks
+SHA-256 of every position, velocity and actuator command across each selected
+segment against rehearsal. The JSONL records every probe and the JSON
+records the selected parameters, cost, initial digest and final score.
+The NPZ holds positions at 50 Hz and solved force channels at 500 Hz
+(robot on load, tote on source, tote on destination, then the four grip pads).
+Use the same [delivery grade](../g1_pickup/delivery.py) as the sensor pilot.
+A tilted bottle can count. A full tote still touching the robot cannot.
+
+This is privileged trajectory optimization. It does not provide in-flight
+retries on the real robot. A sensor policy must obtain its own observations,
+choose actions without rehearsal and be evaluated on separate starts.

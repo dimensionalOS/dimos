@@ -1,0 +1,213 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Plan in stepped Sim2, then grade one uninterrupted six-bottle delivery."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
+from dataclasses import asdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import time
+from typing import Any
+
+from branch_search import Progress, plan
+from delivery import delivery
+from delivery_motion import Follower, Segment, View
+from delivery_teacher import Choice, Teacher, options
+import numpy as np
+from sonic_branch import Loop
+
+from dimos.autoresearch.artifact import digest
+from dimos.evals.environments.lib.packing_score import PackingAudit, _Force
+
+Observer = Callable[[Segment], View]
+
+
+def advance(
+    loop: Loop,
+    segment: Segment,
+    action: Choice | None,
+    observe: Observer,
+    record: Callable[[int], None] | None = None,
+    audit: PackingAudit | None = None,
+) -> str:
+    """Issue only normal body requests. Hash every applied control and resulting state."""
+    policy = Follower(segment, loop.targets, action) if action else None
+    trace = sha256()
+    for tick in range(segment.start, segment.stop):
+        target = loop.targets[tick]
+        if record:
+            record(tick)
+        if policy is not None and target is not None and target.wrists is not None:
+            target = policy.command(tick, target, observe(segment))
+        loop.step(target, on_substep=audit.observe if audit is not None else None)
+        for value in (loop.d.qpos, loop.d.qvel, loop.d.ctrl):
+            trace.update(value.tobytes())
+    return trace.hexdigest()
+
+
+def rehearse(
+    teacher: Teacher,
+    actions: Sequence[Sequence[Choice]],
+    budget: int,
+    journal: Path,
+) -> tuple[tuple[int, ...], dict[tuple[int, ...], str], int]:
+    loop = teacher.loop
+    start = time.perf_counter_ns()
+    hashes: dict[tuple[int, ...], str] = {}
+    ticks = 0
+    with journal.open("w") as out:
+
+        def probe(route: tuple[int, ...]) -> Progress:
+            nonlocal ticks
+            k = len(route) - 1
+            section = teacher.segments[k]
+            assert loop.tick == section.start
+            hashes[route] = advance(loop, section, actions[k][route[-1]], teacher.observe)
+            ticks += section.stop - section.start
+            value, relative = teacher.evaluate(section)
+            row = {
+                "route": route,
+                "state_sha256": hashes[route],
+                "progress": value._asdict(),
+                "local_m": relative.tolist(),
+                "wall_s": (time.perf_counter_ns() - start) * 1e-9,
+                "ticks": ticks,
+            }
+            print(json.dumps(row), file=out, flush=True)
+            return value
+
+        chosen = plan([range(len(a)) for a in actions], loop.mark, probe, budget=budget)
+    return chosen, hashes, ticks
+
+
+def run(
+    teacher: Teacher,
+    case: str,
+    initial: Mapping[str, Any],
+    out: Path,
+    *,
+    method: str,
+    budget: int,
+    actions: Sequence[Sequence[Choice]] | None = None,
+    selected: Sequence[int] | None = None,
+    observer: Observer,
+    display: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Always execute the entire task, including when a search ran out of probes."""
+    loop = teacher.loop
+    menu = actions if actions is not None else options()
+    loop.reset(initial)
+    initial_sha = digest(loop.env.artifacts["initial"])
+    t = time.perf_counter_ns()
+    chosen: tuple[int, ...] = ()
+    hashes: dict[tuple[int, ...], str] = {}
+    planning_ticks = 0
+    if method == "search":
+        chosen, hashes, planning_ticks = rehearse(teacher, menu, budget, out / f"{case}.jsonl")
+        loop.reset(initial)
+        assert initial_sha == digest(loop.env.artifacts["initial"])
+    prefix = len(chosen)
+    indices = tuple(selected) if selected is not None else chosen + (0,) * (len(menu) - prefix)
+    start = time.perf_counter_ns()
+    audit = PackingAudit(loop.m, loop.env.settings.bodies)
+    q = np.empty((len(loop.targets) + 1, loop.m.nq), dtype=np.float32)
+
+    def record(tick: int) -> None:
+        audit.phase = teacher.phase[tick]
+        q[tick] = loop.d.qpos
+        if display:
+            display()
+
+    executed = []
+    for k, (section, index) in enumerate(zip(teacher.segments, indices, strict=True)):
+        action = None if method == "replay" else menu[k][index]
+        measured = advance(loop, section, action, observer, record, audit)
+        if k < prefix:
+            assert measured == hashes[indices[: k + 1]], (case, k, measured)
+        executed.append(measured)
+    q[-1] = loop.d.qpos
+    stop = time.perf_counter_ns()
+    forces = np.asarray(audit._forces)
+    loads = np.asarray(audit._loads)
+    assert len(forces) == len(loop.targets) * 10
+    result = delivery(loop.env.settings.site, loads, forces, audit.dt)
+    lift = teacher.segments[-1].ticks["carry"] * 10
+    result.update(
+        method=method,
+        case=case,
+        initial=initial_sha,
+        program=indices,
+        actions=[asdict(a[i]) for a, i in zip(menu, indices, strict=True)]
+        if method != "replay"
+        else [],
+        execution_sha256=executed,
+        probes=len(hashes),
+        planning_ticks=planning_ticks,
+        prefix_exact=prefix,
+        planning_s=(start - t) * 1e-9,
+        wall=(stop - start) * 1e-9,
+        carry_height_m=float(loads[lift, 0, 2] - loads[0, 0, 2]),
+        handoff_pads_n=forces[lift, _Force.TOTE : _Force.BOTTOM].tolist(),
+    )
+    np.savez_compressed(
+        out / f"{case}.npz",
+        q=q,
+        forces=forces[
+            :,
+            [
+                _Force.ROBOT_LOAD,
+                _Force.TOTE_SOURCE,
+                _Force.TOTE_DESTINATION,
+                *range(_Force.TOTE, _Force.BOTTOM),
+            ],
+        ].astype("f"),
+    )
+    (out / f"{case}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("--split", type=Path, required=True)
+    parser.add_argument("--case", nargs="+")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--method", choices=("replay", "feedback", "search"), required=True)
+    parser.add_argument("--budget", type=int, default=39, help="Segment probes per planning run")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    rows = json.loads(args.split.read_bytes())
+    with ExitStack() as stack:
+        teacher = Teacher(Loop(stack, args.reference), args.reference)
+        for name in args.case or rows:
+            result = run(
+                teacher,
+                name,
+                rows[name],
+                args.output,
+                observer=teacher.observe,
+                method=args.method,
+                budget=args.budget,
+            )
+            print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    main()
