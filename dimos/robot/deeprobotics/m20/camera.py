@@ -21,7 +21,6 @@ from typing import Any
 
 from pydantic import Field
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
@@ -147,39 +146,45 @@ class M20CameraRelay(Module):
 
     def _publish_camera_metadata(self) -> None:
         while not self._stop_event.is_set():
-            now = time.time()
-            self.tf.publish(
-                TFMessage(
-                    Transform(
-                        translation=Vector3(*FRONT_CAMERA_XYZ),
-                        frame_id=self.config.base_frame_id,
-                        child_frame_id=self.config.front_camera_frame_id,
-                        ts=now,
-                    ),
-                    Transform(
-                        rotation=_OPTICAL_ROT,
-                        frame_id=self.config.front_camera_frame_id,
-                        child_frame_id=self.config.front_camera_optical_frame_id,
-                        ts=now,
-                    ),
-                    Transform(
-                        translation=Vector3(*REAR_CAMERA_XYZ),
-                        rotation=Quaternion(0.0, 0.0, 1.0, 0.0),
-                        frame_id=self.config.base_frame_id,
-                        child_frame_id=self.config.rear_camera_frame_id,
-                        ts=now,
-                    ),
-                    Transform(
-                        rotation=_OPTICAL_ROT,
-                        frame_id=self.config.rear_camera_frame_id,
-                        child_frame_id=self.config.rear_camera_optical_frame_id,
-                        ts=now,
-                    ),
-                )
-            )
-            self.front_camera_info.publish(self._front_camera_info.with_ts(now))
-            self.rear_camera_info.publish(self._rear_camera_info.with_ts(now))
+            try:
+                self._publish_metadata_once(time.time())
+            except Exception:
+                # a publish that fails (e.g. the router is down) is retried on the next tick
+                logger.exception("M20 camera metadata publish failed")
             self._stop_event.wait(self.config.metadata_period_s)
+
+    def _publish_metadata_once(self, now: float) -> None:
+        self.tf.publish(
+            TFMessage(
+                Transform(
+                    translation=Vector3(*FRONT_CAMERA_XYZ),
+                    frame_id=self.config.base_frame_id,
+                    child_frame_id=self.config.front_camera_frame_id,
+                    ts=now,
+                ),
+                Transform(
+                    rotation=_OPTICAL_ROT,
+                    frame_id=self.config.front_camera_frame_id,
+                    child_frame_id=self.config.front_camera_optical_frame_id,
+                    ts=now,
+                ),
+                Transform(
+                    translation=Vector3(*REAR_CAMERA_XYZ),
+                    rotation=Quaternion(0.0, 0.0, 1.0, 0.0),
+                    frame_id=self.config.base_frame_id,
+                    child_frame_id=self.config.rear_camera_frame_id,
+                    ts=now,
+                ),
+                Transform(
+                    rotation=_OPTICAL_ROT,
+                    frame_id=self.config.rear_camera_frame_id,
+                    child_frame_id=self.config.rear_camera_optical_frame_id,
+                    ts=now,
+                ),
+            )
+        )
+        self.front_camera_info.publish(self._front_camera_info.with_ts(now))
+        self.rear_camera_info.publish(self._rear_camera_info.with_ts(now))
 
     def _relay(self, url: str, output: Out[CompressedVideo], camera_name: str) -> None:
         import av
@@ -224,7 +229,8 @@ class M20CameraRelay(Module):
     @rpc
     def stop(self) -> None:
         self._stop_event.set()
+        # no limit: the relays' reads time out after rtsp_timeout_s, so they always see the stop
         for thread in self._threads:
-            thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+            thread.join()
         self._threads.clear()
         super().stop()
