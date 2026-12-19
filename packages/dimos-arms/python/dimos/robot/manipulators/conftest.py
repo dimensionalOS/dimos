@@ -16,9 +16,17 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Namespace discovery can import the xArm SDK during collection. Its log directory
+    # creation races when several workers import it for the first time.
+    if hasattr(config, "workerinput") and find_spec("xarm") is not None:
+        (Path.home() / ".UFACTORY/log/xarm/sdk").mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture(autouse=True)
