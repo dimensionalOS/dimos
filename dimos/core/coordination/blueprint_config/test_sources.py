@@ -99,8 +99,8 @@ def test_config_file_errors_are_clear(tmp_path: Path) -> None:
             parser.parse(config_path=undecodable, environ={})
 
     invalid = tmp_path / "invalid.json"
-    invalid.write_text("{")
-    with pytest.raises(BlueprintConfigError, match="Invalid JSON"):
+    invalid.write_bytes(b'{\r\n"a": 1,\r"b": }')
+    with pytest.raises(BlueprintConfigError, match=r"Invalid JSON.*\(line 3, column 6\)"):
         parser.parse(config_path=invalid, environ={})
 
     not_an_object = tmp_path / "array.json"
