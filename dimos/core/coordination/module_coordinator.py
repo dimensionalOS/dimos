@@ -236,11 +236,6 @@ class ModuleCoordinator(Resource):
 
     def list_streams(self) -> list[StreamDescriptor]:
         """Describe the wired streams of deployed modules using their existing RPCs."""
-        # asked outside the lock, so a module that never answers can't stall list_modules and every other call
-        with self._modules_lock:
-            modules = list(self._deployed_modules.values())
-        if not modules:
-            return []
 
         def ask(module: ModuleProxyProtocol) -> list[StreamDescriptor]:
             query = cast("RpcCall", module.get_stream_descriptors)
@@ -262,9 +257,10 @@ class ModuleCoordinator(Resource):
             threading.Thread(target=run, name="stream-query", daemon=True).start()
             return query
 
+        # snapshot and cache under one lock, so a stale listing can't replace a restarted module's query
         asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
         with self._modules_lock:
-            for module in modules:
+            for module in self._deployed_modules.values():
                 query = self._stream_queries.get(module)
                 if query is None or query.done():
                     query = start(module)
