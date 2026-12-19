@@ -383,6 +383,7 @@ class Traffic:
                 else:
                     agent.direction = -agent.direction  # turns round at the end of its walkway
             ahead = agent.s + agent.direction * 2.0
+            agent.offset = self._clear_offset(agent, path)
             target, _, _ = path.at(ahead, agent.offset)
             gap = target - agent.xy
             want = gap / max(float(np.linalg.norm(gap)), 1e-6) * agent.speed
@@ -403,6 +404,44 @@ class Traffic:
             turn = math.atan2(velocity[1], velocity[0]) - agent.heading
             turn = math.atan2(math.sin(turn), math.cos(turn))
             agent.heading += float(np.clip(turn, -3.0 * dt, 3.0 * dt))
+
+    def _clear_offset(self, agent: Agent, path: Path, look: float = 4.0) -> float:
+        """The offset across its walkway nearest its own whose way ahead (to ``look`` m on) misses every obstacle: it
+        picks its side round a planter or a bench before it reaches it, as people do, instead of walking into a pocket
+        between two of them that local avoidance alone never leaves; its own offset when every side is blocked."""
+        if not len(self.obstacles):
+            return agent.offset
+        near = self.obstacles[
+            np.sum((self.obstacles[:, :2] - agent.xy) ** 2, 1) < (look + 2.0) ** 2
+        ]
+        if not len(near):
+            return agent.offset
+        band = max(0.0, min(path.wander + 1.0, path.half_width(agent.s) - agent.radius))
+        offsets = np.r_[agent.offset, np.linspace(-band, band, 15)]
+        best, best_cost = agent.offset, math.inf
+        for offset in offsets:
+            way = np.array(
+                [agent.xy]
+                + [path.at(agent.s + agent.direction * d, offset)[0] for d in (1.0, 2.0, 3.0, look)]
+            )
+            # the closest each stretch of the way comes to each obstacle's centre
+            a, b = way[:-1], way[1:]
+            ab = b - a
+            t = np.clip(
+                np.einsum("ij,kij->ki", ab, near[:, None, :2] - a[None])
+                / np.maximum(np.sum(ab**2, 1), 1e-9),
+                0,
+                1,
+            )
+            closest = np.linalg.norm(
+                a[None] + t[..., None] * ab[None] - near[:, None, :2], axis=2
+            ).min(1)
+            clearance = float(np.min(closest - near[:, 2] - agent.radius))
+            # clear ways by how far they move it; when none is clear, the one that passes furthest from everything
+            cost = abs(offset - agent.offset) if clearance > 0.1 else 100.0 - clearance
+            if cost < best_cost:
+                best, best_cost = float(offset), cost
+        return best
 
     def _drift(
         self, agent: Agent, band: float, dt: float, hold: tuple[float, float], settle: float
@@ -425,8 +464,12 @@ class Traffic:
     ) -> NDArray[np.float64]:
         """The sampled velocity nearest ``want`` that hits nothing (agents, robots, obstacles) within ``horizon`` s."""
         pace = float(np.linalg.norm(want))
+        # a step aside in any direction, always on offer: someone standing (stopped, sitting, waiting for their group)
+        # still gets out of the way of a robot or a crowd coming at them
+        around = np.radians(np.arange(0, 360, 30))
+        escapes = 1.0 * np.stack([np.cos(around), np.sin(around)], 1)
         if pace < 1e-3:
-            candidates = np.zeros((1, 2))
+            candidates = np.vstack([np.zeros((1, 2)), escapes])
         else:
             base = math.atan2(want[1], want[0])
             angles = base + np.radians(np.arange(-75, 76, 15))
@@ -437,6 +480,7 @@ class Traffic:
                     (
                         speeds[:, None, None] * np.stack([np.cos(angles), np.sin(angles)], 1)[None]
                     ).reshape(-1, 2),
+                    escapes,
                 ]
             )
         mask = np.ones(len(everyone), bool)
@@ -481,18 +525,32 @@ class Traffic:
     def _gap_ahead(
         self, i: int, agent: Agent, everyone: NDArray[np.float64]
     ) -> tuple[float, float]:
-        """Distance to and speed of the nearest body in its way, ahead along its heading (bumper to edge)."""
+        """Distance to and speed of the nearest body in its way along its own path ahead (its lane, then the lane it
+        goes on to: round a corner or a U-turn too), bumper to edge."""
         forward = np.array([math.cos(agent.heading), math.sin(agent.heading)])
-        rel = everyone[:, :2] - agent.xy
-        along = rel @ forward
-        lateral = np.abs(rel @ np.array([-forward[1], forward[0]]))
-        mask = (along > 0) & (along < 60) & (lateral < CAR_WIDTH / 2 + everyone[:, 4] + 0.3)
-        mask[i] = False
+        ahead = self._path_ahead(agent, 50.0)
         gap, speed = math.inf, 0.0
-        if mask.any():
-            edge = along[mask] - CAR_LENGTH / 2 - everyone[mask, 4]
-            k = int(np.argmin(edge))
-            gap, speed = float(edge[k]), float(everyone[mask][k, 2:4] @ forward)
+        near = np.nonzero(np.sum((everyone[:, :2] - agent.xy) ** 2, 1) < 55.0**2)[0]
+        near = near[near != i]
+        if len(near):
+            # how far each body reaches back toward it: a car its half length (everyone holds its half width), and a
+            # car pulled up to back into a spot the room it needs behind it, so a car behind never waits in its way
+            reach = everyone[near, 4].copy()
+            for n, k in enumerate(near):
+                if k < len(self.agents) and self.agents[k].kind == "car":
+                    other = self.agents[k]
+                    reach[n] = CAR_LENGTH / 2
+                    if other.mode in ("approach", "reverse_in") and other.spot >= 0:
+                        reach[n] += self.map.spots[other.spot].size[0] + 1.0
+            d = np.linalg.norm(
+                everyone[near, None, :2] - ahead[None, :, :2], axis=2
+            )  # (bodies, path points)
+            hit = d < (CAR_WIDTH / 2 + everyone[near, 4] + 0.3)[:, None]
+            for n in np.nonzero(hit.any(1))[0]:
+                along = float(ahead[np.argmax(hit[n]), 2])
+                edge = along - CAR_LENGTH / 2 - reach[n]
+                if edge < gap:
+                    gap, speed = edge, float(everyone[near[n], 2:4] @ forward)
         # people on a crosswalk across its lane: stop short of it
         for k in self._occupied_crosswalks:
             outline, lanes = self.crosswalks[k]
@@ -506,6 +564,24 @@ class Traffic:
             ):
                 gap = min(gap, d - CAR_LENGTH / 2 - 2.5)
         return max(gap, 0.01), speed
+
+    def _path_ahead(self, agent: Agent, distance: float) -> NDArray[np.float64]:
+        """(n, 3): x, y and distance along, every metre of the way it will drive from just ahead of it out to
+        ``distance`` m: on along its lane at its offset, then on into the lane after (the first of its next lanes)."""
+        points, lane_name, s, travelled = [], agent.path, agent.s, 0.0
+        for _ in range(4):
+            lane = self.lanes[lane_name]
+            for u in np.arange(s + 1.0, lane.length, 1.0):
+                travelled += 1.0
+                points.append((*lane.at(u, agent.offset)[0], travelled))
+                if travelled >= distance:
+                    return np.array(points)
+            nxt = self.lane_next.get(lane_name) or []
+            if not nxt:
+                break
+            travelled += max(lane.length - s - 1.0, 0.0) % 1.0
+            lane_name, s = nxt[0], -1.0
+        return np.array(points).reshape(-1, 3)
 
     def _step_car(self, i: int, agent: Agent, dt: float, everyone: NDArray[np.float64]) -> None:
         rng = self.rng
@@ -596,17 +672,25 @@ class Traffic:
         assert agent.manoeuvre is not None
         pts = agent.manoeuvre
         s = polyline_arclength(np.c_[pts, np.zeros(len(pts))])
-        # creep at 1.2 m/s, stopping for anyone within 1.5 m of where it is heading
+        # creep at 1.2 m/s
         moving = 1.2
         reverse = agent.mode == "reverse_in"
-        sign = -1.0 if reverse else 1.0
-        facing = np.array([math.cos(agent.heading), math.sin(agent.heading)]) * sign
-        rel = everyone[:, :2] - agent.xy
-        rel[i] = 1e9
-        blocked = np.any(
-            (np.linalg.norm(rel, axis=1) < CAR_LENGTH / 2 + 1.5 + everyone[:, 4])
-            & (rel @ facing > CAR_LENGTH / 2 - 0.5)
-        )
+        # blocked only by a body in the way of its leading end over the next 2.5 m of the manoeuvre (not by anyone
+        # merely near it, such as someone on the sidewalk, or the car waiting behind it in the lane)
+        others = np.delete(everyone, i, axis=0)
+        blocked = False
+        for ahead in (0.5, 1.5, 2.5):
+            u = min(agent.manoeuvre_s + ahead, s[-1])
+            p = np.array([np.interp(u, s, pts[:, 0]), np.interp(u, s, pts[:, 1])])
+            j = min(max(int(np.searchsorted(s, u)), 1), len(pts) - 1)
+            d = pts[j] - pts[j - 1]
+            d = d / max(float(np.linalg.norm(d)), 1e-9)
+            lead = p + d * CAR_LENGTH / 2
+            if np.any(
+                np.linalg.norm(others[:, :2] - lead, axis=1) < CAR_WIDTH / 2 + others[:, 4] + 0.2
+            ):
+                blocked = True
+                break
         if not blocked:
             agent.manoeuvre_s = min(agent.manoeuvre_s + moving * dt, s[-1])
         j = int(np.searchsorted(s, agent.manoeuvre_s))

@@ -16,6 +16,7 @@
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.m20.blueprints.m20 import m20_sim
+from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.pedestrian.module import PedestrianSim
 from dimos.packages.sim2.modules.traffic.module import TrafficSim
 from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
@@ -139,11 +140,12 @@ m20_sim_dimpi5_loop_models = autoconnect(
     ),
 )
 
-# The loop as models with its traffic (recording2sim_traffic's layer: lanes, the walk as a walkway, parking spots from the parked cars): people and cars within 60 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, the scene's origin).
+# The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): people and cars within 60 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin), and a camera across the street watching them (the traffic's `watch` prim).
 DIMPI5_LOOP_TRAFFIC = Environment(
-    LfsPath("dimpi5_loop_traffic_local/scene.usda"),
+    LfsPath("dimpi5_loop_live_local/scene.usda"),
     "dimpi5_loop/spawns/robot",
     "dimpi5_loop/spawns/traffic",
+    watch="dimpi5_loop/traffic/watch",
 )
 m20_sim_dimpi5_loop_traffic = autoconnect(
     m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.robot),
@@ -152,5 +154,8 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
         scene=str(DIMPI5_LOOP_TRAFFIC.path),
         center=(0.0, 0.0),
         near=60.0,
+    ),
+    SimCamera.attach(
+        DIMPI5_LOOP_TRAFFIC.mounts.watch, width=960, height=540, fovy=50.0, rate_hz=15.0
     ),
 )

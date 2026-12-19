@@ -254,3 +254,151 @@ def test_someone_touching_an_obstacle_walks_on() -> None:
     for _ in range(100):
         traffic.step(0.1)
     assert np.linalg.norm(walker.xy - [19.8, 6.3]) > 5.0
+
+
+def test_walkers_go_round_planters_and_a_bench_too_close_together_to_pass_between() -> None:
+    """The dimpi5 loop's courtyard walk: a planter, a bench and a planter staggered across a 7.4 m walkway, too close
+    together to walk between (0.65 m gaps). A pair walking at them picks a side early and gets past, rather than
+    settling in the pocket between them, which local avoidance alone never leaves."""
+    walk = Walkway("walk", _line((0, 0), (60, 0)), np.full(41, 7.4), 1.5)
+    obstacles = np.array(
+        [
+            [30.48, -0.87, 0.8],
+            [31.64, 1.17, 0.9],
+            [32.97, -0.94, 0.8],
+            [28.08, -3.2, 0.25],
+            [27.17, 1.33, 0.2],
+        ]
+    )
+    traffic = Traffic(
+        TrafficMap([], [walk], obstacles=obstacles, flow=Flow()), seed=0, people=0, cars=0
+    )
+    leader = Agent(
+        "a",
+        "pedestrian",
+        np.array([24.0, 0.4]),
+        0.0,
+        0.0,
+        0.3,
+        path="walk",
+        s=24.0,
+        direction=1,
+        offset=0.4,
+        home_offset=0.4,
+        speed=1.3,
+        next_stop=math.inf,
+        drift_until=math.inf,
+    )
+    follower = Agent(
+        "b",
+        "pedestrian",
+        np.array([24.0, -0.4]),
+        0.0,
+        0.0,
+        0.3,
+        path="walk",
+        s=24.0,
+        direction=1,
+        offset=-0.4,
+        speed=1.3,
+        group=0,
+        slot=-0.75,
+        leader=0,
+        next_stop=math.inf,
+    )
+    traffic.agents += [leader, follower]
+    for _ in range(200):
+        traffic.step(0.1)
+        for walker in (leader, follower):
+            assert np.all(
+                np.linalg.norm(obstacles[:, :2] - walker.xy, axis=1)
+                > obstacles[:, 2] + walker.radius - 0.05
+            )
+    assert leader.xy[0] > 40.0 and follower.xy[0] > 38.0, (leader.xy, follower.xy)
+
+
+def test_a_car_behind_a_parking_car_leaves_it_room_and_both_go_on() -> None:
+    """A car following one that pulls up to back into a spot waits far enough back for it to reverse in (it used to
+    stop in its way, and the two waited on each other for good), and someone standing on the sidewalk beside the spot
+    does not stop it either; bumpers never get closer than the follower's minimum gap."""
+    tmap = _street(people=0.0, park_share=60.0)
+    tmap.flow.park_for = (1000.0, 1000.0)
+    traffic = Traffic(tmap, seed=0, people=0, cars=2)
+    parker, follower = traffic.agents
+    parker.path, parker.s, follower.path, follower.s = "east", 30.0, "east", 18.0
+    by_spot = Agent(
+        "p",
+        "pedestrian",
+        np.array([60.0, 4.5]),
+        0.0,
+        0.0,
+        0.3,
+        path="walk",
+        s=60.0,
+        mode="stop",
+        until=1e9,
+    )
+    traffic.agents.append(by_spot)
+    closest = math.inf
+    for _ in range(900):
+        traffic.step(0.1)
+        by_spot.xy = np.array([60.0, 4.5])
+        if (
+            parker.mode in ("drive", "approach")
+            and follower.path == parker.path
+            and follower.s < parker.s
+        ):
+            closest = min(closest, parker.s - follower.s - 4.6)
+    assert parker.mode == "parked", parker.mode
+    assert follower.s > 70.0 or follower.path != "east", (follower.path, follower.s)
+    assert closest > 1.0
+
+
+def test_someone_standing_steps_aside_for_a_robot_coming_at_them() -> None:
+    """A person stopped on the sidewalk (looking at a phone, waiting) steps out of the way of a robot driving straight
+    at them, rather than being run over: standing still used to be the only move they had."""
+    traffic = Traffic(_street(people=0.0), seed=0, people=0, cars=0)
+    standing = Agent(
+        "p",
+        "pedestrian",
+        np.array([40.0, 6.0]),
+        0.0,
+        0.0,
+        0.3,
+        path="walk",
+        s=40.0,
+        mode="stop",
+        until=1e9,
+    )
+    traffic.agents.append(standing)
+    closest = math.inf
+    for k in range(120):
+        robot = np.array([[32.0 + 0.1 * k, 6.0, 1.0, 0.0, 0.6]])
+        traffic.step(0.1, robot)
+        closest = min(closest, float(np.linalg.norm(standing.xy - robot[0, :2])) - 0.9)
+    assert closest > -0.05, closest
+
+
+def test_cars_round_a_u_turn_do_not_wait_on_cars_across_the_road() -> None:
+    """At a dead end cars turn round onto the other lane. A car's way ahead is its own path (round the U-turn), so
+    a car in the lane across the road, which lies straight ahead of it as it turns, never holds it up; only what is
+    on its path does. Four cars keep circling for a minute, none stops for good."""
+    east, west = _line((0, -2), (60, -2)), _line((60, -5.5), (0, -5.5))
+    t = np.linspace(0, math.pi, 9)[:, None]
+    u_east = np.c_[60 + 1.75 * np.sin(t), -2 - 1.75 * (1 - np.cos(t)), np.zeros(9)]
+    u_west = np.c_[-1.75 * np.sin(t), -5.5 + 1.75 * (1 - np.cos(t)), np.zeros(9)]
+    lanes = [
+        Lane("east", east, np.full(41, 3.4), 8.0, 0.3, ["u_east"], "west"),
+        Lane("u_east", u_east, np.full(9, 3.4), 3.0, 0.0, ["west"]),
+        Lane("west", west, np.full(41, 3.4), 8.0, 0.3, ["u_west"], "east"),
+        Lane("u_west", u_west, np.full(9, 3.4), 3.0, 0.0, ["east"]),
+    ]
+    traffic = Traffic(TrafficMap(lanes, [], flow=Flow(park_share=0.0)), seed=3, people=0, cars=4)
+    moved = {a.name: [] for a in traffic.agents}
+    for _ in range(600):
+        traffic.step(0.1)
+        for a in traffic.agents:
+            moved[a.name].append(a.xy.copy())
+    for name, track in moved.items():
+        track = np.array(track)
+        assert np.linalg.norm(np.diff(track[-200:], axis=0), axis=1).sum() > 20.0, name

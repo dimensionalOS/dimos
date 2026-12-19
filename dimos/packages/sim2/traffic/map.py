@@ -368,15 +368,16 @@ class TrafficMap:
 
 
 def _open_traffic(path: Path) -> Any:
-    """``path`` as a stage, composing only its default prim's `traffic` child (and the prims above it) when it has one."""
+    """``path`` as a stage composing only its default prim's `traffic` child (and the prims above it), wherever a sublayer or reference puts it; the whole stage when that composes nothing (the traffic sits elsewhere)."""
     from pxr import Sdf, Usd
 
     layer = Sdf.Layer.FindOrOpen(str(path))
     root = layer.defaultPrim if layer is not None else ""
-    spec = layer.GetPrimAtPath(f"/{root}/{SCOPE}") if root else None
-    if spec is None:
-        return Usd.Stage.Open(str(path))
-    return Usd.Stage.OpenMasked(layer, Usd.StagePopulationMask([spec.path]))
+    if root:
+        stage = Usd.Stage.OpenMasked(layer, Usd.StagePopulationMask([Sdf.Path(f"/{root}/{SCOPE}")]))
+        if stage.GetPrimAtPath(f"/{root}/{SCOPE}"):
+            return stage
+    return Usd.Stage.Open(str(path))
 
 
 _OTHER = {
