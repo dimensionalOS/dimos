@@ -20,6 +20,7 @@ from contextlib import suppress
 import json
 from pathlib import Path
 import re
+import sysconfig
 from typing import TYPE_CHECKING, Any
 
 import watchfiles
@@ -240,9 +241,17 @@ def is_installed_package(_change: watchfiles.Change, path: str) -> bool:
     return any(".dist-info" in part for part in Path(path).parts)
 
 
+def _site_dirs(dimos_dir: Path) -> tuple[Path, ...]:
+    if not store.has_python(dimos_dir):
+        return ()
+    venv = store.venv_dir(dimos_dir)
+    if (venv / "bin/python").exists():
+        return tuple(sorted((venv / "lib").glob("python*/site-packages")))
+    return (Path(sysconfig.get_paths()["purelib"]),)
+
+
 async def watch_blueprints(
     dimos_dir: Path,
-    site_dirs: list[Path],
     relist: Callable[[], Awaitable[list[str]]],
     changed: Callable[[list[str], list[str]], None],
     debounce_ms: int = constants.FILE_EVENT_DEBOUNCE_MS,
@@ -254,30 +263,47 @@ async def watch_blueprints(
     # dimos/registry holds the generated lists of names (an older checkout has them in dimos/robot/all_blueprints.py)
     blueprint_dirs = [source / name for source in source_dirs for name in ("robot", "registry")]
     # site-packages is watched one level deep: a recursive watch of a venv can exhaust inotify's watches
-    watchers = [
-        asyncio.create_task(
-            set_on_changes(wake, blueprint_dirs, is_blueprint_source, debounce_ms=debounce_ms)
-        ),
-        asyncio.create_task(
-            set_on_changes(
-                wake, site_dirs, is_installed_package, recursive=False, debounce_ms=debounce_ms
-            )
-        ),
-    ]
+    sources = asyncio.create_task(
+        set_on_changes(wake, blueprint_dirs, is_blueprint_source, debounce_ms=debounce_ms)
+    )
+    sites: tuple[Path, ...] | None = None
+    installs: asyncio.Task[None] | None = None
+    names: list[str] | None = None
     try:
-        names = await relist()
         while True:
-            await wake.wait()
+            if sites is not None:
+                # The checkout's venv can appear after startup, outside the watched directories.
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(wake.wait(), constants.STALE_RUN_CHECK_S)
+            current = _site_dirs(dimos_dir)
+            if sites != current:
+                if installs is not None:
+                    installs.cancel()
+                    await asyncio.gather(installs, return_exceptions=True)
+                sites = current
+                installs = asyncio.create_task(
+                    set_on_changes(
+                        wake,
+                        list(sites),
+                        is_installed_package,
+                        recursive=False,
+                        debounce_ms=debounce_ms,
+                    )
+                )
+            elif not wake.is_set():
+                continue
             wake.clear()
             try:
                 listed = await relist()
             except Exception:
                 logger.exception("re-listing the blueprints failed")
                 continue
-            added, removed = sorted(set(listed) - set(names)), sorted(set(names) - set(listed))
+            if names is not None:
+                added, removed = sorted(set(listed) - set(names)), sorted(set(names) - set(listed))
+                if added or removed:
+                    changed(added, removed)
             names = listed
-            if added or removed:
-                changed(added, removed)
     finally:
-        for watcher in watchers:
-            watcher.cancel()
+        sources.cancel()
+        if installs is not None:
+            installs.cancel()

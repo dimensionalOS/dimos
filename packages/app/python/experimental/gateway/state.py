@@ -19,7 +19,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import sysconfig
 import time
 from typing import Annotated, Any
 
@@ -88,25 +87,30 @@ class State:
             # introspect.py also runs alone in other checkouts, so its error can't import errors.py's StatusError
             raise ApiError(500, str(error))
 
-    async def list_blueprints(self) -> None:
-        self.listed = (await introspect.run_child(self.dimos_dir, ["list"]))["blueprints"]
+    async def list_blueprints(self) -> list[dict[str, Any]]:
+        python = store.python_for(self.dimos_dir)
+        cacheable = store.has_python(self.dimos_dir)
+        if not cacheable:
+            self.listed = None
+        entries: list[dict[str, Any]] = (
+            await introspect.run_child(self.dimos_dir, ["list"], python=python)
+        )["blueprints"]
+        if cacheable and python == store.python_for(self.dimos_dir):
+            self.listed = entries
+        return entries
 
     async def relist(self) -> list[str]:
         try:
-            await self.list_blueprints()
+            entries = await self.list_blueprints()
         except introspect.IntrospectError as error:
             # a checkout mid-edit can fail to list: keep the last listing, and say why
             logger.warning("listing the blueprints failed", error=str(error))
-        return [entry["name"] for entry in self.listed or []]
+            entries = self.listed or []
+        return [entry["name"] for entry in entries]
 
     def blueprints_changed(self, added: list[str], removed: list[str]) -> None:
         self.cache = introspect.Cache()
         self.bus.send({"type": "blueprints", "added": added, "removed": removed})
-
-
-def site_dirs(dimos_dir: Path) -> list[Path]:
-    found = sorted((store.venv_dir(dimos_dir) / "lib").glob("python*/site-packages"))
-    return found or [Path(sysconfig.get_paths()["purelib"])]
 
 
 def new_state(dimos_dir: Path, bus: events.Bus | None = None) -> State:
