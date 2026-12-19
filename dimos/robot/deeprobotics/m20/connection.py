@@ -556,7 +556,8 @@ class M20Connection(Module):
             self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         except Exception:
             with self._state_condition:
-                self._charge_job = None
+                if self._charge_job is job:
+                    self._charge_job = None
             raise
         self._charge_thread = Thread(
             target=self._run_dock, args=(job,), name="m20-dock", daemon=True
@@ -753,23 +754,30 @@ class M20Connection(Module):
         self._end_charge_job(job)
 
     def _end_charge_job(self, job: _ChargeJob) -> None:
-        """Cancel a goal dropped during the job while velocity is still gated, then open the gate."""
+        """Cancel goals dropped during the job while velocity is still gated, then open the gate."""
         try:
-            with self._lock:
-                late_goal = self._dropped_since_cancel
-            # still the current job here, so velocity from the goal being cancelled is dropped
-            if late_goal:
+            while True:
+                with self._state_condition:
+                    # nothing dropped since the last cancel: open the gate under the same lock
+                    if not self._dropped_since_cancel:
+                        self._open_charge_gate(job)
+                        return
+                    self._dropped_since_cancel = False
+                # still the current job here, so velocity from the goal being cancelled is dropped
                 self._cancel_late_goal()
         except Exception:
             logger.exception("M20 could not cancel the goal sent while docking")
             job.failure = job.failure or "Could not cancel the goal sent during the dock or undock."
-        finally:
             with self._state_condition:
-                if self._charge_job is job:
-                    self._charge_job = None
-                self._rearm_goal_cancel()
-                self._clock.notify_all(self._state_condition)
+                self._open_charge_gate(job)
+        finally:
             job.done.set()
+
+    def _open_charge_gate(self, job: _ChargeJob) -> None:
+        if self._charge_job is job:
+            self._charge_job = None
+        self._rearm_goal_cancel()
+        self._clock.notify_all(self._state_condition)
 
     def _watch_undock(self, commanded_at: float) -> str | None:
         """Wait for the robot to leave the dock and return why it did not, or None."""
