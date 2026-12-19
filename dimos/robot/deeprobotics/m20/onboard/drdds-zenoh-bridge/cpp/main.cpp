@@ -262,7 +262,7 @@ static int64_t stamp_ns(const std_msgs::msg::Header& header) {
 
 static void on_pointcloud(const sensor_msgs::msg::PointCloud2* message, Port* port,
                           TfGate* tf_gate) {
-    if (m == nullptr) { return; }
+    if (message == nullptr) { return; }
     if (tf_gate != nullptr) {
         const int64_t cloud_stamp_ns = stamp_ns(message->header());
         std::unique_lock<std::mutex> lock(tf_gate->mutex);
@@ -307,7 +307,7 @@ static void on_pointcloud(const sensor_msgs::msg::PointCloud2* message, Port* po
 
 static void on_odometry(const nav_msgs::msg::Odometry* message, Port* odometry_port,
                         Port* tf_port, TfGate* tf_gate) {
-    if (m == nullptr) { return; }
+    if (message == nullptr) { return; }
     if (!odometry_port->described.exchange(true)) {
         fprintf(stderr, "[bridge] first odometry: frame=%s child=%s\n",
                 message->header().frame_id().c_str(), message->child_frame_id().c_str());

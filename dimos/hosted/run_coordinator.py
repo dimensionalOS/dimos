@@ -37,8 +37,7 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-# A fragment that doesn't answer within this is left out of a listing rather than stalling it: its own module asks get
-# STREAM_QUERY_TIMEOUT_S, plus half a second for the reply to travel back, well under the 5 s a client allows.
+# a fragment that doesn't answer within its modules' wait plus half a second for the reply is left out of a listing
 FRAGMENT_TIMEOUT_S = STREAM_QUERY_TIMEOUT_S + 0.5
 
 
