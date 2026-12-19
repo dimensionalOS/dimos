@@ -249,7 +249,7 @@ def connection(
         dock_settle_s=0.05,
         dock_start_timeout_s=0.4,
         dock_timeout_s=1.5,
-        undock_timeout_s=1.5,
+        undock_timeout_s=3.0,
     )
     for name in ("cmd_vel", "goal", "motion_state_cmd", "gait_cmd", "battery"):
         mocker.patch.object(module, name, getattr(mocks, name))
@@ -622,6 +622,17 @@ def test_gait_is_resent_when_the_robot_drops_it(connection: M20Connection, mocks
     assert sends == [GAIT_STAIR_AGILE, GAIT_STAIR_AGILE]
 
 
+@pytest.mark.parametrize("attempts", [1, 3])
+def test_gait_is_sent_as_many_times_as_configured(
+    connection: M20Connection, mocks: Mocks, attempts: int
+) -> None:
+    connection.config.gait_timeout_s = 0.05
+    connection.config.gait_command_attempts = attempts
+
+    assert connection._set_gait_and_wait(GAIT_STAIR_AGILE) is False
+    assert mocks.gait_cmd.publish.call_count == attempts
+
+
 def test_dock_rides_through_a_gap_in_the_reports(
     connection: M20Connection, server: FakeBasicServer
 ) -> None:
@@ -784,6 +795,40 @@ def test_undock_stays_off_when_the_vendor_reports_an_exit_timeout(
     mocks.stand.assert_not_called()
 
 
+def test_undock_ignores_an_idle_report_from_before_its_command(
+    connection: M20Connection, server: FakeBasicServer, mocks: Mocks, mocker: MockerFixture
+) -> None:
+    _wait_for_status(connection, CHARGE_IDLE)
+    connection.config.report_max_age_s = 60.0
+    connection.config.dock_start_timeout_s = 60.0
+    connection.config.undock_timeout_s = 60.0
+    docked = _in_background(connection.dock)
+    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
+    server.reporting = False
+    # A heartbeat answered without reports means any earlier report burst has landed.
+    heartbeats = len(server.received)
+    _wait_until(lambda: len(server.received) > heartbeats)
+    undock_waiting = Event()
+
+    def seconds_until(*deadlines: float) -> float | None:
+        if current_thread().name == "m20-undock":
+            undock_waiting.set()
+        return real_seconds_until(*deadlines)
+
+    real_seconds_until = m20_connection._seconds_until
+    mocker.patch.object(m20_connection, "_seconds_until", side_effect=seconds_until)
+
+    undocked = _in_background(connection.undock)
+    assert undock_waiting.wait(timeout=3.0)
+    assert not undocked.done()
+    server.reporting = True
+
+    assert undocked.result(timeout=3.0) is None
+    assert _failure(docked) == "Docking cancelled by undock."
+    assert server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
+    mocks.stand.assert_called_once()
+
+
 @pytest.mark.parametrize("name", ["dock", "undock"])
 def test_dock_and_undock_are_rpcs_without_parameters(name: str) -> None:
     method = getattr(M20Connection, name)
@@ -849,6 +894,53 @@ def test_requested_velocity_is_dropped_on_the_dock_and_cancels_the_goal_once(
     assert _transport(conn.cmd_vel).sent == []
     (goal,) = _transport(conn.goal).sent
     assert math.isnan(goal.x)
+
+
+def test_requested_velocity_cancels_the_goal_again_after_moving_off_the_dock(
+    started: Callable[..., M20Connection], server: FakeBasicServer
+) -> None:
+    server.charge = CHARGE_CHARGING
+    conn = started()
+    _wait_for_status(conn, CHARGE_CHARGING)
+    velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    _transport(conn.requested_cmd_vel).publish(velocity)
+    server.charge = CHARGE_IDLE
+    _wait_for_status(conn, CHARGE_IDLE)
+    _transport(conn.requested_cmd_vel).publish(velocity)
+    server.charge = CHARGE_CHARGING
+    _wait_for_status(conn, CHARGE_CHARGING)
+
+    for _ in range(3):
+        _transport(conn.requested_cmd_vel).publish(velocity)
+
+    assert _transport(conn.cmd_vel).sent == [velocity]
+    assert len(_transport(conn.goal).sent) == 2
+
+
+def test_an_idle_report_rearms_the_goal_cancel_without_any_velocity(
+    started: Callable[..., M20Connection], server: FakeBasicServer
+) -> None:
+    server.charge = CHARGE_CHARGING
+    conn = started()
+    _wait_for_status(conn, CHARGE_CHARGING)
+    velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    _transport(conn.requested_cmd_vel).publish(velocity)
+    server.charge = CHARGE_IDLE
+    _wait_for_status(conn, CHARGE_IDLE)
+    # Reports are handled in order, so a later report means the idle one was fully handled.
+    idle_report = conn._basic_server.charge
+    assert idle_report is not None
+    _wait_until(
+        lambda: (report := conn._basic_server.charge) is not None
+        and report.received_at > idle_report.received_at
+    )
+    server.charge = CHARGE_CHARGING
+    _wait_for_status(conn, CHARGE_CHARGING)
+
+    _transport(conn.requested_cmd_vel).publish(velocity)
+
+    assert _transport(conn.cmd_vel).sent == []
+    assert len(_transport(conn.goal).sent) == 2
 
 
 def test_the_dock_guards_hold_when_reports_go_stale(

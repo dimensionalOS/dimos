@@ -69,7 +69,6 @@ _NAVIGATION_GAITS: dict[NavigationTerrain, int] = {
     "flat": GAIT_FLAT_AGILE,
     "stairs": GAIT_STAIR_AGILE,
 }
-_GAIT_COMMAND_ATTEMPTS = 2
 
 _CHARGE_LABELS = {
     CHARGE_IDLE: "idle",
@@ -80,9 +79,6 @@ _CHARGE_LABELS = {
     CHARGE_ON_DOCK: "on the dock, not charging",
 }
 _CHARGE_BUSY_STATES = frozenset({CHARGE_ENTERING, CHARGE_CHARGING, CHARGE_EXITING, CHARGE_ON_DOCK})
-# Reports arrive at 2 Hz, so a status read this soon after a command can predate it.
-_CHARGE_COMMAND_GRACE_S = 1.0
-_BUSY_GOAL_CANCEL_PERIOD_S = 1.0
 
 ChargeTask = Literal["dock", "undock"]
 
@@ -107,6 +103,8 @@ class M20ConnectionConfig(ModuleConfig):
     gait_timeout_s: float = Field(default=5.0, gt=0.0)
     # After a stand basic_server took two of its gait waits to settle.
     navigation_mode_attempts: int = Field(default=3, ge=1)
+    # Raise if the robot drops gait commands more often than once per switch (e.g. after a firmware change).
+    gait_command_attempts: int = Field(default=2, ge=1)
     control_ready_timeout_s: float = Field(default=15.0, gt=0.0)
     basic_server_host: str = "10.21.31.103"
     basic_server_tcp_port: int = Field(default=30001, ge=1, le=65535)
@@ -236,7 +234,8 @@ class M20Connection(Module):
         )
         self._charge_job: _ChargeJob | None = None
         self._charge_thread: Thread | None = None
-        self._last_busy_goal_cancel = -math.inf
+        # True once the goal was cancelled in the current docking/on-dock period.
+        self._busy_goal_cancelled = False
 
     @rpc
     def start(self) -> None:
@@ -549,12 +548,16 @@ class M20Connection(Module):
             self._basic_server.charge_error = None
             self._state_condition.notify_all()
 
+        commanded_at = time.monotonic()
         if status != CHARGE_EXITING and not self._basic_server.send_charge(CHARGE_COMMAND_STOP):
             with self._state_condition:
                 self._charge_job = None
             raise RuntimeError("Not undocking: could not reach the robot.")
         self._charge_thread = Thread(
-            target=self._run_undock, args=(job, previous), name="m20-undock", daemon=True
+            target=self._run_undock,
+            args=(job, previous, commanded_at),
+            name="m20-undock",
+            daemon=True,
         )
         self._charge_thread.start()
         return job
@@ -690,11 +693,11 @@ class M20Connection(Module):
             return "The robot did not return to navigation mode. Call standup() before navigating."
         return "The robot is standing ready to navigate."
 
-    def _run_undock(self, job: _ChargeJob, previous: Thread | None) -> None:
+    def _run_undock(self, job: _ChargeJob, previous: Thread | None, commanded_at: float) -> None:
         try:
             if previous is not None:
                 previous.join()
-            job.failure = self._watch_undock()
+            job.failure = self._watch_undock(commanded_at)
             if job.failure is None and not self._stand():
                 job.failure = "Off the dock, but the robot did not stand ready to navigate."
         except _StoppingError:
@@ -708,28 +711,33 @@ class M20Connection(Module):
             self._state_condition.notify_all()
         job.done.set()
 
-    def _watch_undock(self) -> str | None:
+    def _watch_undock(self, commanded_at: float) -> str | None:
         """Wait for the robot to leave the dock and return why it did not, or None."""
         started_at = time.monotonic()
+        idle_since: float | None = None
         with self._state_condition:
             while True:
                 if self._stopping.is_set():
                     return "Stopped watching undocking, module stopping."
-                elapsed = time.monotonic() - started_at
-                if elapsed >= _CHARGE_COMMAND_GRACE_S:
+                report = self._basic_server.charge
+                # Only a report received after the stop command shows the robot's answer to it.
+                if report is not None and report.received_at > commanded_at:
                     error = self._basic_server.charge_error
                     if error is not None:
                         return f"Undocking failed: {_charge_error_text(error)}."
-                    if self._fresh_charge_status() == CHARGE_IDLE:
+                    if self._fresh_charge_status() != CHARGE_IDLE:
+                        idle_since = None
+                    elif idle_since is None:
+                        idle_since = report.received_at
+                    # Idle in a second report, so the error list sent alongside the first has landed.
+                    elif report.received_at > idle_since:
                         return None
+                elapsed = time.monotonic() - started_at
                 if elapsed >= self.config.undock_timeout_s:
                     return f"Undocking failed: not off the dock after {elapsed:.0f} s."
-                # Reports and stop notify; the deadlines are the grace and the undock timeout.
+                # Reports and stop notify; the deadline is the undock timeout.
                 self._state_condition.wait(
-                    timeout=_seconds_until(
-                        started_at + _CHARGE_COMMAND_GRACE_S,
-                        started_at + self.config.undock_timeout_s,
-                    )
+                    timeout=_seconds_until(started_at + self.config.undock_timeout_s)
                 )
 
     def _refuse_while_charging(self, action: str) -> bool:
@@ -766,6 +774,8 @@ class M20Connection(Module):
 
     def _on_basic_server_report(self) -> None:
         with self._state_condition:
+            if not self._charge_busy():
+                self._busy_goal_cancelled = False
             self._state_condition.notify_all()
 
     def _on_battery_report(self, report: BatteryReport) -> None:
@@ -777,14 +787,14 @@ class M20Connection(Module):
         if not self._charge_busy():
             # checked and published under the lock, so nothing lands after stop()'s zero
             with self._lock:
+                self._busy_goal_cancelled = False
                 if not self._stopping.is_set():
                     self.cmd_vel.publish(twist)
             return
-        now = time.monotonic()
+        # Cancel once per busy period; a report or velocity seen while not busy rearms it.
         with self._lock:
-            cancel = now - self._last_busy_goal_cancel >= _BUSY_GOAL_CANCEL_PERIOD_S
-            if cancel:
-                self._last_busy_goal_cancel = now
+            cancel = not self._busy_goal_cancelled
+            self._busy_goal_cancelled = True
         if cancel:
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
             self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
@@ -834,7 +844,7 @@ class M20Connection(Module):
 
     def _set_gait_and_wait(self, gait: int) -> bool:
         # The robot drops a gait command that arrives with its own reset to Basic.
-        for _attempt in range(_GAIT_COMMAND_ATTEMPTS):
+        for _attempt in range(self.config.gait_command_attempts):
             self._command(self.gait_cmd, UInt32(gait))
             if self._wait_unless_stopping(
                 lambda: self._gait_state == gait, self.config.gait_timeout_s
