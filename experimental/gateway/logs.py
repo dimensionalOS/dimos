@@ -22,6 +22,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import LOG_DIR
+from dimos.core.log_viewer import is_safe_run_id, iter_run_logs, safe_log_file
 from experimental.gateway import constants
 
 if TYPE_CHECKING:
@@ -71,26 +72,31 @@ def parse_line(line: str) -> dict[str, Any] | None:
 
 
 def matches(record: dict[str, Any], query: str | None, min_level: str | None) -> bool:
-    if min_level and LEVEL_RANK.get(record["level"], 20) < LEVEL_RANK.get(min_level, 20):
+    if min_level and LEVEL_RANK.get(record["level"], 20) < LEVEL_RANK.get(min_level.lower(), 20):
         return False
     return not query or query.lower() in record["raw"].lower()
 
 
 def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple[str, Path]]:
     """Yield the registry's log location first when a run also appears under a checkout."""
+    registered_ids: set[str] = set()
     for run in registered:
-        file = Path(run.log_dir) / "main.jsonl"
-        if file.is_file():
+        if not is_safe_run_id(run.run_id):
+            continue
+        registered_ids.add(run.run_id)
+        if (file := safe_log_file(run.log_dir)) is not None:
             yield run.run_id, file
     for root in sorted(logs_dirs(dimos_dir), reverse=True):
-        for file in root.glob("*/main.jsonl"):
-            if file.is_file():
-                yield file.parent.name, file
+        for run_id, file in iter_run_logs(root):
+            if run_id not in registered_ids:
+                yield run_id, file
 
 
 def find(dimos_dir: Path, run_id: str) -> tuple[str, Path] | None:
     from dimos.core.run_registry import list_runs
 
+    if run_id != "latest" and not is_safe_run_id(run_id):
+        return None
     files = _run_logs(dimos_dir, list_runs(alive_only=False))
     if run_id == "latest":
         return max(files, key=itemgetter(0), default=None)

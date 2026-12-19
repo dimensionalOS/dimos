@@ -33,7 +33,7 @@ from pytest_mock import MockerFixture
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
-from experimental.gateway import launches, shared_config
+from experimental.gateway import launches, logs, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
 from experimental.gateway.state import State
@@ -915,6 +915,63 @@ def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path)
         assert page == client.get(f"/history/{newest}/logs").json()
         assert page["runId"] == newest
         assert [record["event"] for record in page["records"]] == [newest]
+
+
+def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
+    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def write_log(directory: Path, *records: dict[str, str]) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "main.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    logs_dir, run_a, custom_id = home / "logs", "20260101-120000-demo", "20260101-100000-custom"
+    write_log(
+        logs_dir / run_a,
+        {"level": "warning", "event": "warn_a"},
+        {"level": "error", "event": "fault_a"},
+    )
+    custom_dir = home / "custom-logs"
+    write_log(custom_dir, {"event": "custom_ok"})
+    write_log(logs_dir / custom_id, {"event": "shadowed"})
+    RunEntry(custom_id, os.getpid(), "custom", "2026-01-01T10:00:00Z", str(custom_dir)).save()
+
+    outside = home / "outside"
+    write_log(outside, {"level": "error", "event": "leaked"})
+    sym_dir, sym_file, reg_sym = (
+        "20260101-130000-symd",
+        "20260101-140000-symf",
+        "20260101-150000-regsym",
+    )
+    (logs_dir / sym_dir).symlink_to(outside)
+    (logs_dir / sym_file).mkdir()
+    (logs_dir / sym_file / "main.jsonl").symlink_to(outside / "main.jsonl")
+    write_log(logs_dir / reg_sym, {"event": "wrong_fallback"})
+    RunEntry(reg_sym, os.getpid(), "sym", "2026-01-01T15:00:00Z", str(logs_dir / sym_dir)).save()
+
+    assert [r["runId"] for r in client.get("/history").json()["runs"]] == [run_a, custom_id]
+    assert client.get("/history/latest").json()["runId"] == run_a
+    assert [r["event"] for r in client.get(f"/history/{custom_id}/logs").json()["records"]] == [
+        "custom_ok"
+    ]
+    assert [
+        r["event"] for r in client.get(f"/history/{run_a}/logs?level=ERROR").json()["records"]
+    ] == ["fault_a"]
+    assert [
+        r["event"] for r in client.get(f"/history/{run_a}/logs?level=WARNING").json()["records"]
+    ] == [
+        "warn_a",
+        "fault_a",
+    ]
+    assert client.get("/active/log").status_code == 404
+    for bad in (sym_dir, sym_file, reg_sym, f"{run_a}%2F..%2F{custom_id}"):
+        assert client.get(f"/history/{bad}/logs").status_code == 404, bad
+
+    logs_link = home / "logs-link"
+    logs_link.symlink_to(logs_dir)
+    monkeypatch.setattr(logs, "LOG_DIR", logs_link)
+    assert client.get(f"/history/{run_a}/logs").status_code == 200
+    assert client.get(f"/history/{sym_dir}/logs").status_code == 404
+    assert client.get(f"/history/{sym_file}/logs").status_code == 404
 
 
 def test_recordings_is_the_standard_directory(

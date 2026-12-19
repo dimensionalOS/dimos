@@ -19,12 +19,13 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime
 import json
+import os
 from pathlib import Path
+import stat
 import time
 from typing import TYPE_CHECKING
 
 from dimos.constants import LOG_DIR
-from dimos.core.run_registry import get_most_recent, list_runs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -34,6 +35,41 @@ _LEVEL_COLORS = {"err": "\033[31m", "war": "\033[33m", "deb": "\033[2m"}
 _RESET = "\033[0m"
 
 
+def is_safe_run_id(run_id: str) -> bool:
+    """True when *run_id* names one direct child folder without separators or traversal."""
+    return (
+        isinstance(run_id, str)
+        and bool(run_id)
+        and run_id not in (".", "..")
+        and "/" not in run_id
+        and "\\" not in run_id
+        and "\x00" not in run_id
+    )
+
+
+def safe_log_file(log_dir: str | Path) -> Path | None:
+    """Return ``<log_dir>/main.jsonl`` when run folder and log file are regular non-symlinks."""
+    try:
+        directory = Path(log_dir)
+        if directory.name in ("", ".", "..") or not stat.S_ISDIR(directory.lstat().st_mode):
+            return None
+        path = directory / "main.jsonl"
+        return path if stat.S_ISREG(path.lstat().st_mode) else None
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def iter_run_logs(root: Path) -> Iterator[tuple[str, Path]]:
+    """Yield ``(run_id, main_jsonl)`` for direct regular non-symlink run folders under *root*."""
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if is_safe_run_id(entry.name) and (path := safe_log_file(entry.path)) is not None:
+                    yield entry.name, path
+    except (OSError, TypeError, ValueError):
+        return
+
+
 def resolve_log_path(
     run_id: str = "",
     *,
@@ -41,22 +77,33 @@ def resolve_log_path(
     include_legacy: bool = False,
 ) -> Path | None:
     """Find the requested log, the domain's live log, or the latest stopped log."""
+    from dimos.core.run_registry import get_most_recent, list_runs
+
     # A run leaves the registry when it exits, but its log stays in LOG_DIR.
     if run_id:
+        if not is_safe_run_id(run_id):
+            return None
         for entry in list_runs(alive_only=False):
             if entry.run_id == run_id:
-                return _log_path_if_exists(entry.log_dir)
-        return _log_path_if_exists(LOG_DIR / run_id)
+                return safe_log_file(entry.log_dir)
+        return safe_log_file(LOG_DIR / run_id)
 
     # Prefer alive run in this domain, fall back to most recent stopped run.
     alive = get_most_recent(alive_only=True, domain_id=domain_id, include_legacy=include_legacy)
     if alive is not None:
-        return _log_path_if_exists(alive.log_dir)
-    other_alive_dirs = {Path(run.log_dir).resolve() for run in list_runs(alive_only=True)}
+        return safe_log_file(alive.log_dir) if is_safe_run_id(alive.run_id) else None
+    other_alive = list_runs(alive_only=True)
+    other_alive_ids = {run.run_id for run in other_alive}
+    other_alive_dirs = {
+        log_path.parent.resolve()
+        for run in other_alive
+        if (log_path := safe_log_file(run.log_dir)) is not None
+    }
     candidates = (
         path
-        for path in LOG_DIR.glob("*/main.jsonl")
-        if path.parent.resolve() not in other_alive_dirs
+        for name, path in iter_run_logs(LOG_DIR)
+        if name not in other_alive_ids
+        and (not other_alive_dirs or path.parent.resolve() not in other_alive_dirs)
     )
     # Timestamped run IDs sort by start time, matching the registry's ordering.
     return max(candidates, key=lambda path: path.parent.name, default=None)
@@ -128,8 +175,3 @@ def follow_log(
                 yield line
             else:
                 time.sleep(0.1)
-
-
-def _log_path_if_exists(log_dir: str | Path) -> Path | None:
-    path = Path(log_dir) / "main.jsonl"
-    return path if path.exists() else None
