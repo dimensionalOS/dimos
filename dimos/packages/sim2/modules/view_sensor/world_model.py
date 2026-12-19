@@ -16,11 +16,13 @@
 
 from collections.abc import Sequence
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 from typing import TYPE_CHECKING
 
 import mujoco
+import numpy as np
 
 from dimos.constants import CACHE_DIR
 from dimos.packages.sim2.modules.view_sensor import (
@@ -90,8 +92,74 @@ def scene_shapes(usd: "UsdModel", simulated: Sequence[SimulatedRobot]) -> tuple[
     return (cached, False) if cached is not None else (temporary_shapes(model), True)
 
 
+def png_textures(spec: mujoco.MjSpec) -> None:
+    """Point each texture MuJoCo cannot decode (it reads PNG only) at a PNG copy in the cache, made once per image content."""
+    for texture in spec.textures:
+        source = Path(texture.file) if texture.file else None
+        if source is None or source.suffix.lower() == ".png" or not source.is_file():
+            continue
+        from PIL import Image
+
+        png = CACHE / "textures" / f"{hashlib.sha256(source.read_bytes()).hexdigest()}.png"
+        if not png.exists():
+            png.parent.mkdir(parents=True, exist_ok=True)
+            staging = png.with_suffix(f".{os.getpid()}.tmp")
+            with Image.open(source) as image:
+                image.save(staging, format="PNG")
+            staging.replace(png)
+        texture.file = str(png)
+
+
+def drop_degenerate_meshes(spec: mujoco.MjSpec) -> None:
+    """Drop each purely visual mesh MuJoCo refuses to compile (under 4 vertices, or no area); a colliding one is an error naming it."""
+    flat = []
+    for mesh in spec.meshes:
+        vertices = np.asarray(mesh.uservert, float).reshape(-1, 3)
+        faces = np.asarray(mesh.userface, int).reshape(-1, 3)
+        if len(vertices) >= 4 and (len(faces) == 0 or _area(vertices, faces) > 1e-12):
+            continue
+        flat.append(mesh.name)
+    if not flat:
+        return
+    gone = set(flat)
+    for geom in list(spec.geoms):
+        if geom.meshname not in gone:
+            continue
+        if geom.contype or geom.conaffinity:
+            raise ValueError(
+                f"{geom.name or geom.meshname}: a colliding mesh with no volume to collide with"
+            )
+        spec.delete(geom)
+    for mesh in list(spec.meshes):
+        if mesh.name in gone:
+            spec.delete(mesh)
+    logger.info(
+        f"sim2: dropped {len(flat)} visual meshes MuJoCo cannot compile (under 4 vertices or no area)"
+    )
+
+
+def _area(vertices: "np.ndarray", faces: "np.ndarray") -> float:
+    a, b, c = (vertices[faces[:, i]] for i in range(3))
+    return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
+
+
+def drop_looks(spec: mujoco.MjSpec) -> None:
+    """Drop every material and texture, which physics never reads; a geom keeps its material's alpha, which rays read (world_shapes)."""
+    materials = {material.name: material for material in spec.materials}
+    for geom in spec.geoms:
+        if geom.material:
+            material = materials.get(geom.material)
+            if material is not None:
+                geom.rgba = [*geom.rgba[:3], material.rgba[3]]
+            geom.material = ""
+    for element in [*spec.materials, *spec.textures]:
+        spec.delete(element)
+
+
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> mujoco.MjModel:
     spec = compile_world(scene, simulated)
+    drop_looks(spec)
+    drop_degenerate_meshes(spec)
     if fuse_static:
         fuse_static_bodies(spec, [robot.robot_id for robot in simulated])
     return spec.compile()

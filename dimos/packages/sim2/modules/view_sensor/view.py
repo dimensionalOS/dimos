@@ -37,6 +37,7 @@ from dimos.packages.sim2.modules.view_sensor.ray_scene import RayScene
 from dimos.packages.sim2.modules.view_sensor.renders import RenderProcess, RenderQuality, Renders
 from dimos.packages.sim2.modules.view_sensor.sensor_mount import SensorMount, mount_sensor
 from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_world
+from dimos.packages.sim2.modules.view_sensor.world_model import drop_degenerate_meshes, png_textures
 from dimos.packages.sim2.protocols.names import resolved
 from dimos.packages.sim2.protocols.sim import WORLD, Entity, WorldMirror
 
@@ -61,6 +62,7 @@ class MujocoView:
 
             stage = load_pxr().Usd.Stage.Open(str(scene))
         spec = compile_world(scene, ids=self._robots)
+        drop_degenerate_meshes(spec)
         # Only a camera draws the world, and decoding a scene's textures can take gigabytes a view.
         self._draws = mount is None or mount.kind == "camera"
         if stage is not None:
@@ -71,8 +73,10 @@ class MujocoView:
                 texture.file, texture.data = "", b""
                 texture.builtin = mujoco.mjtBuiltin.mjBUILTIN_FLAT
                 texture.width = texture.height = 1
-        elif stage is not None:
-            _textured_materials_win(spec)
+        else:
+            png_textures(spec)
+            if stage is not None:
+                _textured_materials_win(spec)
         if mount is not None:
             mount_sensor(spec, mount)
         self._tone_map = (
