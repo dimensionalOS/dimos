@@ -53,7 +53,8 @@ from dimos.perception.localize.pump_bottles import (
 from dimos.robot.unitree.g1.lio import OdometryHistory, g1_lidar_mount
 from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
-from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite
+from dimos.robot.unitree.g1.packing import PackingFeedback, PackingSite, PackingSurvey
+from dimos.robot.unitree.g1.packing_artifact import resolve_scene_model
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry
 from dimos.sim2.clock import SensorClock, SimulationConfigSpec
 from dimos.utils.generic import high_rate_worker_gc
@@ -153,7 +154,8 @@ def _register_worktops(
     # Same capture interval as PackingSurvey. Only the initial acquisition
     # restarts. The odometry check for a lost fix runs first and still fails.
     if previous and not 0.03 <= stamp - previous <= 0.09:
-        feedback = PackingFeedback(feedback.site, register_heights=True)
+        # Reset only the scan windows so the sensor keeps its loaded model.
+        feedback.survey = PackingSurvey(feedback.site)
     feedback.scan(stamp, points)
     return feedback
 
@@ -163,6 +165,7 @@ class G1PackingSensorsConfig(TfModuleConfig):
     tf_edges: list[tuple[str, str]] = [("world", "survey"), ("survey", "floor")]
     site_file: Path
     survey_file: Path
+    perception_sha256: str | None = None  # scene.onnx alongside site.json
     optical_frame: str
     simulation: bool = True
     camera: Registration | None = None
@@ -210,7 +213,13 @@ class G1PackingSensors(TfModule):
             site = PackingSite.model_validate_json(self.config.site_file.read_bytes())
             if digest(self.config.survey_file) != site.survey_sha256:
                 raise ValueError("Point map differs from the selected packing survey")
-            self._feedback = PackingFeedback(site, register_heights=True)
+            self._feedback = PackingFeedback(
+                site,
+                register_heights=True,
+                scene_model=resolve_scene_model(
+                    self.config.site_file.parent, self.config.perception_sha256
+                ),
+            )
             self._station = site.frame
             self._mount = self.config.head_mount()
             self._lidar_mount = g1_lidar_mount()
@@ -324,9 +333,8 @@ class G1PackingSensors(TfModule):
                     stamp,
                     reading.registered_points(points, self._lidar_mount),
                 )
-                if feedback is not self._feedback:
+                if feedback.survey is not survey:
                     self._survey_restarts += 1
-                self._feedback = feedback
                 self._survey_stamp = stamp
         except ValueError as exc:
             self._reject(exc)

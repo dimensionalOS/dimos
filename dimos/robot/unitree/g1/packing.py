@@ -22,7 +22,9 @@ the active whole-body controller through the 50 Hz control task.
 """
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
@@ -47,6 +49,7 @@ from dimos.perception.localize.pump_bottles import (
     inventory,
 )
 from dimos.perception.localize.rim import RimTracker
+from dimos.perception.localize.scene_centers import SceneCenters
 from dimos.perception.localize.support_plane import refine_level_support
 from dimos.robot.unitree.g1.carry import GRIP_PIVOT_M, CarryActor, CarryPitch, pitch_about_grip
 from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
@@ -416,6 +419,7 @@ class PackingCandidate(BaseModel):
     carry_actor: CarryActor | None = None
     reach_actor: ReachActor | None = None
     visual_motion: MotionSettings | None = None
+    perception_sha256: str | None = None
     # For long reaches past the rim, the head sees the back of the hand.
     # An equipped station can use the active wrist for the whole descent.
     wrist_descent_s: float | None = Field(default=None, gt=0)
@@ -611,10 +615,16 @@ class PackingFeedback:
         return phase in ("carry", "center", "place", "rest")
 
     def __init__(
-        self, site: PackingSite, *, register_heights: bool = False, bottle_only: bool = False
+        self,
+        site: PackingSite,
+        *,
+        register_heights: bool = False,
+        bottle_only: bool = False,
+        scene_model: Path | None = None,
     ) -> None:
         self.site = site
         self.bottle_only = bottle_only
+        self.scene_model = SceneCenters(scene_model) if scene_model is not None else None
         self.survey = PackingSurvey(site) if register_heights else None
         self.shafts: list[_Shaft | None] = [None, None]
         # The stepped pickup experiment records each synchronized input pair.
@@ -770,7 +780,8 @@ class PackingFeedback:
             depth,
             camera,
             floor_m=_TOTE_BASE_M,
-            blue_rim_rgb=rgb if phase == "rest" else None,
+            blue_rim_rgb=rgb if self.scene_model is not None or phase == "rest" else None,
+            model=self.scene_model,
         )
         self.count(captured, observed)
         return observed
@@ -820,8 +831,8 @@ class PackingFeedback:
         return np.median(centers, axis=0), float(np.median(gaps))
 
     def source_loaded(self, now: float) -> bool:
-        """A new session may start at a bench with all six bottles already packed."""
-        if not self._counts or self._counts[-1][1].loose:
+        """A new session may start with a loaded tote."""
+        if not self._counts or self._counts[-1][1].loose or not self._counts[-1][1].packed:
             return False
         try:
             self.stock(now, "loaded")
@@ -838,9 +849,15 @@ class PackingFeedback:
         before: Stock | None = None,
         nearest_landing: bool = False,
     ) -> Stock:
-        """Only complete, fresh inventories can authorize a reach or confirm a transfer."""
+        """Acquire the current targets and the measured worktop pose."""
         stock = self._measure(now, stage, after=after, before=before)
-        if stage == "loaded" and before is not None and before.bottle is not None:
+        if (
+            stage == "loaded"
+            and before is not None
+            and before.bottle is not None
+            and stock.view
+            and not stock.view.learned
+        ):
             self._before_final = before.view if before.loose_count == 1 else None
         if stage == "delivered" and not nearest_landing:
             if np.linalg.norm(stock.tote[:2] - self.site.goal_xy_m) > 0.025:
@@ -864,15 +881,10 @@ class PackingFeedback:
                     continue
         raise ValueError("Bring the tote rim into view")
 
-    def _measure(
-        self,
-        now: float,
-        stage: Literal["ready", "loaded", "delivered", "rim"],
-        *,
-        after: float = -np.inf,
-        before: Stock | None = None,
-    ) -> Stock:
-        self._require_supports()
+    def _legacy_counts(
+        self, stage: str, before: Stock | None
+    ) -> tuple[int, int, Callable[[PumpInventory], bool]]:
+        """Exact visible-pump contract for existing geometric candidates."""
         expected = 5 if stage == "ready" else 6
         loose = 1 if stage == "ready" else 0
         if stage == "ready" and self._counts and not self.bottle_only:
@@ -890,7 +902,6 @@ class PackingFeedback:
         elif stage == "loaded" and before is not None and before.bottle is not None:
             expected = before.packed_count + 1
             loose = max(0, before.loose_count - 1)
-        bench = self.site.destination if stage == "delivered" else self.site.source
 
         def matches_view(v: PumpInventory) -> bool:
             if len(v.loose) != loose:
@@ -909,6 +920,29 @@ class PackingFeedback:
             prior = before.view if before is not None else self._before_final
             return prior is not None and len(prior.loose) == 1 and v.added_body(prior)
 
+        return expected, loose, matches_view
+
+    def _measure(
+        self,
+        now: float,
+        stage: Literal["ready", "loaded", "delivered", "rim"],
+        *,
+        after: float = -np.inf,
+        before: Stock | None = None,
+    ) -> Stock:
+        self._require_supports()
+        bench = self.site.destination if stage == "delivered" else self.site.source
+        learned = self.scene_model is not None or bool(self._counts and self._counts[-1][1].learned)
+        matches_view: Callable[[PumpInventory], bool]
+        if learned:
+            # A grasp needs an observed target. The number of visible objects
+            # is an estimate, never a prerequisite for observing the next one.
+            def target_visible(v: PumpInventory) -> bool:
+                return stage != "ready" or bool(v.loose)
+
+            matches_view = target_visible
+        else:
+            expected, loose, matches_view = self._legacy_counts(stage, before)
         recent = [
             v
             for t, v in self._counts
@@ -924,6 +958,12 @@ class PackingFeedback:
         ):
             if stage == "rim":
                 raise ValueError("Bring the tote rim into view")
+            if learned:
+                raise InventoryOccludedError(
+                    "No current pickup target"
+                    if stage == "ready"
+                    else "Need a current view of the tote"
+                )
             raise InventoryOccludedError(
                 f"Need two recent views of {expected} packed and {loose} loose bottles"
             )
@@ -952,7 +992,9 @@ class PackingFeedback:
         if not bench.fits(tuple(center), self.site.tote_m, np.pi / 2 + angle):
             raise ValueError("Measured tote extends beyond the worktop")
         packed = recent[-1].packed
-        if stage != "rim" and len(packed) < expected:
+        if learned:
+            loose = len(recent[-1].loose)
+        elif stage != "rim" and len(packed) < expected:
             packed = recent[-1].occupied(_POCKETS)
         stock = Stock(
             center,
@@ -964,14 +1006,21 @@ class PackingFeedback:
         )
         if stage != "ready":
             return stock
-        # Select a visible front bottle, then match it spatially across
-        # observations. Pump segmentation order varies between frames.
+        # A nearby object can hide this target in a prior exposure. Never
+        # average coordinates from different objects across that occlusion.
         latest = np.asarray(recent[-1].loose)
         target = latest[np.argmax(latest[:, 0] + 0.06 * latest[:, 1])]
         matches = [
             (view, int(np.linalg.norm(np.asarray(view.loose) - target, axis=1).argmin()))
             for view in recent
         ]
+        if learned:
+            matches = [
+                (view, i)
+                for view, i in matches
+                if not view.loose_widths
+                or np.linalg.norm(np.asarray(view.loose[i]) - target) <= view.loose_widths[i] / 2
+            ]
         xy = np.array([view.loose[i] for view, i in matches])
         bottle = np.array([*np.median(xy, axis=0), center[2]])
         # Square faces repeat every quarter turn. Average in that frame
@@ -998,7 +1047,7 @@ class PackingFeedback:
             raise ValueError("Check bottle pickup and vacant insertion pocket")
         if (
             not np.isfinite(xy).all()
-            or np.ptp(xy, axis=0).max() > 0.008
+            or (not learned and np.ptp(xy, axis=0).max() > 0.008)
             or not bench.contains(tuple(bottle), margin=0.045)
         ):
             raise ValueError("Check bottle pickup and vacant insertion pocket")
@@ -1392,6 +1441,7 @@ class PackingProgram(PoseProgram):
         self._sweep = np.zeros(3)
         self.carry_pitch = CarryPitch(policy.carry_actor) if policy.carry_actor else None
         self.stock = approach.stock
+        self.observed_release: Stock | None = None
         self.hand = approach.stock.hand if approach.stock else 0
         self._pickup_opening = approach.stock.pickup_opening if approach.stock else 1.0
         self.home = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
@@ -1628,7 +1678,7 @@ class PackingProgram(PoseProgram):
             if not self.feedback.held(now, hand=self.hand, bottle=self.loading, released=True):
                 raise ValueError("Open hand and unloaded motor not confirmed")
             if self.phase in ("retract", "rest"):
-                self.feedback.stock(
+                self.observed_release = self.feedback.stock(
                     now,
                     "loaded" if self.loading else "delivered",
                     before=self.stock,

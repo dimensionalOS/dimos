@@ -29,6 +29,16 @@ from dimos.robot.unitree.g1.packing import PackingCandidate, PackingSite
 PACKING_RUNTIME = "dimos.robot.unitree.g1.packing/v2"
 
 
+def resolve_scene_model(directory: Path, perception_sha256: str | None) -> Path | None:
+    """Resolve the scene network pinned by the packing program."""
+    if perception_sha256 is None:
+        return None
+    model = directory / "scene.onnx"
+    if digest(model) != perception_sha256:
+        raise ValueError("Scene network differs from the selected perception model")
+    return model
+
+
 def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
     """Bind the policy to the sensor and reference implementation, never to the evaluator."""
     policy_paths: tuple[str, ...]
@@ -133,6 +143,7 @@ def packing_contract(*, anchor_runtime: Path | None = None) -> bytes:
                 "mapping/relocalization/position_icp.py",
                 "perception/localize/rim.py",
                 "perception/localize/pump_bottles.py",
+                "perception/localize/scene_centers.py",
                 "perception/localize/support_plane.py",
                 "orchestration/action_routine.py",
                 "orchestration/engine.py",

@@ -136,6 +136,13 @@ class PackingActions:
                 )
             elif action.verb == "carry":
                 success = "Both jaws loaded and tote centered above the receiving worktop"
+            elif (
+                program.observed_release
+                and program.observed_release.view
+                and program.observed_release.view.learned
+            ):
+                seen = program.observed_release
+                success = f"Released. Camera estimates {seen.packed_count} inside and {seen.loose_count} loose"
             elif program.loading:
                 if program.stock is not None and program.stock.loose_count > 1:
                     success = f"Source tote verified, {program.stock.packed_count + 1} packed and {program.stock.loose_count - 1} loose"
@@ -245,7 +252,11 @@ class PackingActions:
             and isinstance(self.execution.program, PackingProgram)
         ):
             prior = self.execution.program.stock
-            if prior and prior.loose_count > 1:
+            seen = self.execution.program.observed_release
+            if seen and seen.view and seen.view.learned:
+                if seen.loose_count or not seen.packed_count:
+                    state = "ready"
+            elif prior and prior.loose_count > 1:
                 state = "ready"
         if self.feedback.bottle_only and state == "loaded":
             # Keep the completed receipt until the camera sees a new bottle
@@ -289,15 +300,28 @@ class PackingActions:
         slot: Position | None = None
         destination = (*site.goal_xy_m, site.destination.height)
         alignment = False
-        repeat_pick = False
+        # The task chooses which object to move. A visible loose item
+        # can coexist with a graspable tote. Plan the two independently.
+        learned = self.candidate.perception_sha256 is not None and not self.feedback.bottle_only
+        tote_reason = blocked
+        tote_position: Position | None = None
+        if learned and state == "ready" and not blocked:
+            try:
+                tote_position = tuple(self._plan(now, False, actual).tote)
+            except ValueError as exc:
+                tote_reason = str(exc)
+        repeat_pick = learned
+        observed_load: int | None = None
         if state == "ready" or (state == "loaded" and not self.feedback.bottle_only):
             try:
                 approach = self._plan(now, state == "ready", actual)
                 position = tuple(approach.tote)
                 if approach.stock and approach.stock.bottle is not None:
-                    repeat_pick = approach.stock.loose_count > 1
+                    repeat_pick = learned or approach.stock.loose_count > 1
                     bottle = tuple(approach.stock.bottle)
                     slot = tuple(approach.stock.insertion)
+                if approach.stock and approach.stock.view and approach.stock.view.learned:
+                    observed_load = approach.stock.packed_count
                 alignment = bool(approach.stages)
             except ValueError as exc:
                 blocked = blocked or str(exc)
@@ -327,6 +351,8 @@ class PackingActions:
                 if alignment
                 else "Ready to load the loose bottle"
                 if state == "ready"
+                else f"Camera estimates {observed_load} inside the tote"
+                if observed_load is not None
                 else "Tote loaded"
             )
         else:
@@ -361,7 +387,7 @@ class PackingActions:
                         "ready",
                         "Tote already loaded" if state == "loaded" else "Finish the current grasp",
                     ),
-                    method="Line up with the observed tote, grasp the loose pump and verify one more inside",
+                    method="Line up with the observed tote, grasp the selected bottle and observe the placement",
                 ),
                 ActionOffer(
                     verb="deliver",
@@ -394,17 +420,19 @@ class PackingActions:
                     requires=("holding_bottle",),
                     produces="loaded",
                     reason=unavailable("holding_bottle", "Pick up the bottle first"),
-                    method="Insert in the measured pocket, release and count the pumps",
+                    method="Insert in the measured pocket, release and observe the tote",
                 ),
                 ActionOffer(
                     verb="pick",
                     target=site.roles.item,
                     label="Pick up the tote",
                     object_name=site.roles.item_name,
-                    position=position,
-                    requires=("loaded",),
+                    position=tote_position or position,
+                    requires=("ready", "loaded") if learned else ("loaded",),
                     produces="holding_tote",
-                    reason=unavailable("loaded", "Select a loaded tote with free hands"),
+                    reason=tote_reason
+                    if learned and state == "ready"
+                    else unavailable("loaded", "Select a tote with free hands"),
                     method="Pinch both rims and lift until the tote clears the worktop",
                 ),
                 ActionOffer(

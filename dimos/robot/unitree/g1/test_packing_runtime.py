@@ -59,6 +59,7 @@ from dimos.robot.unitree.g1.packing import (
     PivotApproach,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.packing_artifact import resolve_scene_model
 from dimos.robot.unitree.g1.packing_control import PackingReference, PickupGuidance
 from dimos.robot.unitree.g1.packing_sensors import (
     G1PackingSensors,
@@ -565,6 +566,27 @@ def test_refuse_a_different_survey_before_localization(tmp_path: Path) -> None:
         )
 
 
+def test_scene_model_is_selected_by_program_digest(tmp_path: Path) -> None:
+    model = tmp_path / "scene.onnx"
+    model.write_bytes(b"selected")
+    selected = digest(model)
+    assert resolve_scene_model(tmp_path, None) is None
+    assert resolve_scene_model(tmp_path, selected) == model
+    model.write_bytes(b"other")
+    cloud = tmp_path / "survey.npy"
+    np.save(cloud, np.zeros((8, 3)))
+    source = tmp_path / "site.json"
+    source.write_text(SITE.model_copy(update={"survey_sha256": digest(cloud)}).model_dump_json())
+    with pytest.raises(ValueError, match="Scene network"):
+        G1PackingSensors(
+            site_file=source,
+            survey_file=cloud,
+            perception_sha256=selected,
+            optical_frame="camera",
+            rpc_transport=_MemoryRPC,
+        )
+
+
 def test_interrupted_registration_requires_two_complete_new_windows() -> None:
     feedback = PackingFeedback(SITE, register_heights=True)
     prior = worktops(0.762, 0.775)
@@ -579,7 +601,7 @@ def test_interrupted_registration_requires_two_complete_new_windows() -> None:
     stamp += 0.07
     updated = worktops(0.758, 0.780)
     feedback = _register_worktops(feedback, stamp - 0.11, stamp, updated)
-    assert feedback is not original
+    assert feedback is original
     assert feedback.survey and not feedback.survey.windows
     for i in range(1, 23):
         feedback = _register_worktops(feedback, stamp + 0.04 * (i - 1), stamp + 0.04 * i, updated)

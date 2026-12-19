@@ -17,13 +17,14 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 
 from dimos.autoresearch.artifact import digest
 from dimos.orchestration.action_routine import Routine
 from dimos.perception.fiducial.registration import Registration
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingSite
-from dimos.robot.unitree.g1.packing_artifact import pack_packing_candidate
+from dimos.robot.unitree.g1.packing_artifact import pack_packing_candidate, resolve_scene_model
 from dimos.spec.actions import Action
 
 
@@ -79,8 +80,14 @@ def prepare(
             "scene_sha256": site.scene_sha256,
         }
     program = PackingCandidate.model_validate_json((source / "program.json").read_bytes())
+    model = resolve_scene_model(source, program.perception_sha256)
+    if model is not None:
+        sensors["perception_sha256"] = program.perception_sha256
     bundle = station / "candidate.zip"
     pack_packing_candidate(program, bundle, source_revision=revision, lockfile=lockfile)
+    # The stepped subject can open the same bundle without the station config.
+    if model is not None and station != source:
+        shutil.copyfile(model, station / model.name)
     item, destination_role = site.roles.item, site.roles.destination
     steps = packing_steps(item, destination_role, bottles, delivery=delivery)
     routine = Routine(name="Load and deliver" if delivery else "Bottle to tote", steps=tuple(steps))

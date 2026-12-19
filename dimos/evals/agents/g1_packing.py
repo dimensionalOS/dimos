@@ -61,7 +61,7 @@ from dimos.robot.unitree.g1.motion_reference import FloatArray
 from dimos.robot.unitree.g1.onboard_workspace import simulated_head_mount
 from dimos.robot.unitree.g1.packing import PackingFeedback, PackingProgram, PackingSite
 from dimos.robot.unitree.g1.packing_actions import PackingActions
-from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate
+from dimos.robot.unitree.g1.packing_artifact import open_packing_candidate, resolve_scene_model
 from dimos.robot.unitree.g1.packing_control import PackingControl, PackingReference
 from dimos.robot.unitree.g1.survey_tracking import SurveyOdometry, SurveyReading
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
@@ -410,7 +410,11 @@ class _Pilot:
         task = controller.get_task(params["tasks"][0].name)
         if not isinstance(task, (SonicDex1Task, AnchorPackingTask)):
             raise TypeError("Expected a packing control task with both Dex1 hands")
-        feedback = PackingFeedback(site, register_heights=register_heights)
+        feedback = PackingFeedback(
+            site,
+            register_heights=register_heights,
+            scene_model=resolve_scene_model(path.parent, policy.perception_sha256),
+        )
         actions = PackingActions(policy, selected, feedback)
         self.motion: PackingControl
         if isinstance(task, SonicDex1Task):
@@ -777,9 +781,10 @@ def replay_sensors(
     """Run the exact installed pilot from raw sensors, with no simulation or command sink.
 
     Input is a trusted, closed recording. The only other files needed are the
-    reviewed survey and bundle. Never open recorded odometry, poses, estimates,
-    contacts, observations, metrics or the compiled model. Only after producing
-    a request, compare its outputs and the corresponding tracker window.
+    reviewed survey, bundle and its selected scene model. Never open recorded
+    odometry, poses, estimates, contacts, observations, metrics or the compiled
+    model. Only after producing a request, compare its outputs and the
+    corresponding tracker window.
     The default requires success. To verify a refusal or a failed action,
     supply its exact terminal reason. This expectation never enters control.
     External interrupts and incomplete recordings cannot be inferred.

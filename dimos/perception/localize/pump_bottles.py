@@ -34,6 +34,7 @@ from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.perception.localize.rim import Cloud, RimTracker
+from dimos.perception.localize.scene_centers import SceneCenters
 from dimos.perception.localize.support_plane import refine_level_support
 
 XY = tuple[float, float]
@@ -60,6 +61,8 @@ class PumpInventory:
     # Observed height above the support inside the measured tote floor.
     # A pump hidden by a neighbour is still distinct from an empty pocket.
     contents: Cloud | None = field(default=None, repr=False, compare=False)
+
+    learned: bool = False
 
     def added_body(self, previous: "PumpInventory") -> bool:
         """A bottle-sized new surface inside the rim, allowing one cell of registration shift."""
@@ -345,6 +348,7 @@ def inventory(
     *,
     floor_m: XY | None = None,
     blue_rim_rgb: Image | None = None,
+    model: SceneCenters | None = None,
 ) -> PumpInventory:
     """Observe the rim, support and bottles at the same acquisition time."""
     mask = _blue_rim(tracker, blue_rim_rgb, depth, camera) if blue_rim_rgb is not None else None
@@ -356,6 +360,28 @@ def inventory(
         raise ValueError("Tote base does not match the observed support")
     extrinsic = camera.to_matrix().astype(np.float32)
     points = tracker.backproject(depth) @ extrinsic[:3, :3].T + extrinsic[:3, 3]
+    if model is not None:
+        assert blue_rim_rgb is not None
+        rgb = blue_rim_rgb.data[:: tracker.stride, :: tracker.stride]
+        origin = np.array([bench.x[0], bench.y[0], datum], dtype=np.float32)
+        extent = (bench.x[1] - bench.x[0], bench.y[1] - bench.y[0])
+        objects = model.infer(points, rgb, origin, extent)
+        free = [o for o in objects if o.label == 1]
+        # The auxiliary outputs encode width in cm relative to 6 cm, the
+        # quarter-turn face angle as a unit vector, and the stem-to-paddle
+        # midpoint displacement in cm. Neither size nor angle filters detections.
+        return PumpInventory(
+            container,
+            datum,
+            tuple(o.xy for o in objects if o.label == 2),
+            tuple(o.xy for o in free),
+            tuple((6 + o.attributes[0]) * 0.01 for o in free),
+            tuple(float(np.arctan2(o.attributes[2], o.attributes[1]) / 4) for o in free),
+            tuple(
+                (o.xy[0] + o.attributes[3] * 0.01, o.xy[1] + o.attributes[4] * 0.01) for o in free
+            ),
+            learned=True,
+        )
     packed: list[XY] = []
     outside: list[XY] = []
     for top in pump_tops(points, bench):

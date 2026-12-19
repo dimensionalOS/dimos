@@ -1899,3 +1899,56 @@ def test_coverage_cannot_choose_the_next_vacancy_when_pumps_are_hidden() -> None
         feedback.stock(3.13, "loaded", before=before)
     with pytest.raises(packing.InventoryOccludedError):
         feedback.stock(3.14, "ready")
+
+
+def test_learned_observations_can_select_a_target_without_an_exact_manifest() -> None:
+    feedback = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t), packed=PACKED[:2], learned=True))
+    target = feedback.stock(1.13, "ready")
+    np.testing.assert_allclose(target.bottle, [-0.4, -0.25, 0.75])
+    assert (target.packed_count, target.loose_count) == (2, 1)
+    for t in (2.0, 2.12):
+        feedback.count(t, replace(observed(t), packed=PACKED[:2], loose=(), learned=True))
+    seen = feedback.stock(2.13, "loaded", before=target)
+    assert (seen.packed_count, seen.loose_count) == (2, 0)
+
+
+def test_learned_inventory_does_not_invent_a_missing_target() -> None:
+    feedback = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t), packed=(), loose=(), learned=True))
+    assert not feedback.source_loaded(1.13)
+    with pytest.raises(packing.InventoryOccludedError, match="No current pickup target"):
+        feedback.stock(1.13, "ready")
+
+
+def test_learned_reach_excludes_a_different_object_seen_during_occlusion() -> None:
+    feedback = PackingFeedback(SITE)
+    feedback.count(
+        1.0,
+        replace(
+            observed(1.0), packed=(), loose=((-0.57, 0.24),), loose_widths=(0.066,), learned=True
+        ),
+    )
+    feedback.count(1.12, replace(observed(1.12), packed=(), loose_widths=(0.066,), learned=True))
+    target = feedback.stock(1.13, "ready")
+    np.testing.assert_allclose(target.bottle, [-0.4, -0.25, 0.75])
+
+
+def test_tote_offer_does_not_depend_on_the_loose_detection_count() -> None:
+    inputs = PackingFeedback(SITE)
+    owner = PackingActions(
+        POLICY.model_copy(update={"perception_sha256": "a" * 64}), "1" * 64, inputs
+    )
+    action = Action(verb="pick", target=SITE.roles.item)
+    for t in (10.0, 10.12):
+        inputs.count(t, replace(observed(t), learned=True))
+    menu = owner.context(10.13, None, standing())
+    menu.resolve(action, menu.revision)
+    assert menu.state == "ready"
+    pickup = owner.prepare(action, 10.13, standing())
+    assert isinstance(pickup, PackingProgram) and not pickup.loading
+    blocked = owner.context(10.13, "Operator stopped motion", standing())
+    with pytest.raises(ValueError, match="Operator stopped motion"):
+        blocked.resolve(action, blocked.revision)
