@@ -42,3 +42,10 @@ DIMPI5_LOOP = {
     )
     for shapes in (0, 10, 100, 1000)
 }
+
+# The same loop as modelled objects placed where the walk saw them (sidewalk, road and grass pieces, wall panels of each kind, vehicles, dumpsters, benches, bins, bollards, ...: YOLOE segmentation of its camera frames laid on its map), its models referenced from assets/ beside it; one archive in the data bucket, the same spawn points.
+DIMPI5_LOOP_MODELS = Environment(
+    LfsPath("711196fd664b54353d33775d6894b841/dimpi5_loop_models/scene.usda"),
+    "dimpi5_loop/spawns/robot",
+    *(f"dimpi5_loop/spawns/walker_{n}" for n in range(4)),
+)

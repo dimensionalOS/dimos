@@ -17,7 +17,7 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.m20.blueprints.m20 import m20_sim
 from dimos.packages.sim2.modules.pedestrian.module import PedestrianSim
-from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP
+from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
 
 # Every level shares the walk's spawn points.
 MOUNTS = DIMPI5_LOOP[0].mounts
@@ -88,3 +88,5 @@ m20_sim_dimpi5_loop_0 = autoconnect(m20_sim(DIMPI5_LOOP[0], MOUNTS.robot), *_WAL
 m20_sim_dimpi5_loop_10 = autoconnect(m20_sim(DIMPI5_LOOP[10], MOUNTS.robot), *_WALKING)
 m20_sim_dimpi5_loop_100 = autoconnect(m20_sim(DIMPI5_LOOP[100], MOUNTS.robot), *_WALKING)
 m20_sim_dimpi5_loop_1000 = autoconnect(m20_sim(DIMPI5_LOOP[1000], MOUNTS.robot), *_WALKING)
+# The loop as modelled objects placed where the walk saw them.
+m20_sim_dimpi5_loop_models = autoconnect(m20_sim(DIMPI5_LOOP_MODELS, MOUNTS.robot), *_WALKING)

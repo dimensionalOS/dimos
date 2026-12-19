@@ -25,9 +25,9 @@ pytest.importorskip("pxr")
 pytestmark = pytest.mark.self_hosted
 
 
-@pytest.mark.parametrize("shapes", [0, 10, 100, 1000])
+@pytest.mark.parametrize("shapes", [0, 10, 100, 1000, "models"])
 def test_the_m20_and_four_walkers_sit_on_the_walks_spawn_points_with_nav_driving_the_m20(
-    shapes: int,
+    shapes: int | str,
 ) -> None:
     from dimos.packages.m20.blueprints import m20_sim_dimpi5_loop as blueprints
     from dimos.packages.m20.modules.controller.sim import M20ControllerSim
@@ -47,9 +47,9 @@ def test_the_m20_and_four_walkers_sit_on_the_walks_spawn_points_with_nav_driving
     assert solid.remapping_map.get((m20.name, "cmd_vel"), "cmd_vel") == "cmd_vel"
 
 
-@pytest.mark.parametrize("shapes", [0, 1000])
+@pytest.mark.parametrize("shapes", [0, 1000, "models"])
 def test_the_walks_map_loads_with_its_spawn_points_and_a_walker_walks_its_route_over_it(
-    shapes: int,
+    shapes: int | str,
 ) -> None:
     """The map as MuJoCo builds it: its five spawn points, and a walker on the street's sloped ground getting to the end of its route at a walking pace."""
     import math
@@ -59,7 +59,7 @@ def test_the_walks_map_loads_with_its_spawn_points_and_a_walker_walks_its_route_
     from dimos.packages.m20.blueprints.m20_sim_dimpi5_loop import WALKERS
     from dimos.packages.sim2.modules.pedestrian.module import SERVOS, PedestrianSimConfig
     from dimos.packages.sim2.protocols.drives import usd_drives
-    from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP
+    from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
     from dimos.packages.sim2.protocols.scene import scene_spawn_points
     from dimos.packages.sim2.protocols.sim import JointCommand, SimulatedRobot, compose_usds
     from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
@@ -67,14 +67,15 @@ def test_the_walks_map_loads_with_its_spawn_points_and_a_walker_walks_its_route_
     from dimos.utils.usd_utils.assets import resolve_usd_assets
     from dimos.utils.usd_utils.layers import usd_under_namespace
 
-    scene = DIMPI5_LOOP[shapes].usd()
+    environment = DIMPI5_LOOP_MODELS if shapes == "models" else DIMPI5_LOOP[shapes]
+    scene = environment.usd()
     assert len(scene_spawn_points(scene.usd, scene.asset_root)) == 5
     mount, speed, route = WALKERS[0]
     spot = mount.frame
     walker = PedestrianSimConfig().usd
     world = compose_usds(
         [
-            (resolve_usd_assets(scene.usd, str(DIMPI5_LOOP[shapes].path.parent)), None),
+            (resolve_usd_assets(scene.usd, str(environment.path.parent)), None),
             (usd_under_namespace(walker.usd, spot), spot),
         ]
     )
@@ -99,20 +100,21 @@ def test_the_walks_map_loads_with_its_spawn_points_and_a_walker_walks_its_route_
     assert math.dist((x_servo.qpos[0], y_servo.qpos[0]), end) < 0.5
 
 
-@pytest.mark.parametrize("shapes", [0, 1000])
-def test_the_m20_fits_the_walks_robot_spawn_point(shapes: int) -> None:
+@pytest.mark.parametrize("shapes", [0, 1000, "models"])
+def test_the_m20_fits_the_walks_robot_spawn_point(shapes: int | str) -> None:
     from dimos.packages.m20.utils.usd import m20_sim_usd
-    from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP
+    from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
     from dimos.packages.sim2.protocols.sim import compose_usds
     from dimos.utils.usd_utils.assets import resolve_usd_assets
     from dimos.utils.usd_utils.layers import usd_under_namespace
 
-    spot = DIMPI5_LOOP[shapes].mounts.robot.frame
-    scene, m20 = DIMPI5_LOOP[shapes].usd(), m20_sim_usd()
+    environment = DIMPI5_LOOP_MODELS if shapes == "models" else DIMPI5_LOOP[shapes]
+    spot = environment.mounts.robot.frame
+    scene, m20 = environment.usd(), m20_sim_usd()
     # refuses a body that does not fit the spawn point's volume
     compose_usds(
         [
-            (resolve_usd_assets(scene.usd, str(DIMPI5_LOOP[shapes].path.parent)), None),
+            (resolve_usd_assets(scene.usd, str(environment.path.parent)), None),
             (usd_under_namespace(resolve_usd_assets(m20.usd, str(m20.asset_root)), spot), spot),
         ]
     )

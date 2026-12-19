@@ -113,6 +113,7 @@ all_blueprints = {
     "m20-sim-dimpi5-loop-10": "dimos.packages.m20.blueprints.m20_sim_dimpi5_loop:m20_sim_dimpi5_loop_10",
     "m20-sim-dimpi5-loop-100": "dimos.packages.m20.blueprints.m20_sim_dimpi5_loop:m20_sim_dimpi5_loop_100",
     "m20-sim-dimpi5-loop-1000": "dimos.packages.m20.blueprints.m20_sim_dimpi5_loop:m20_sim_dimpi5_loop_1000",
+    "m20-sim-dimpi5-loop-models": "dimos.packages.m20.blueprints.m20_sim_dimpi5_loop:m20_sim_dimpi5_loop_models",
     "makermods-metal-connection-control": "dimos.robot.manipulators.makermods_metal.blueprints.connection:makermods_metal_connection_control",
     "makermods-metal-planner-coordinator": "dimos.robot.manipulators.makermods_metal.blueprints.planning:makermods_metal_planner_coordinator",
     "metal-calibrate": "dimos.robot.manipulators.makermods_metal.blueprints.calibrate:metal_calibrate",
