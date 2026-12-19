@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from dataclasses import dataclass, fields
 import json
 import math
@@ -36,7 +36,8 @@ from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.robot.deeprobotics.m20 import connection as m20_connection
-from dimos.robot.deeprobotics.m20.basic_server import (
+from dimos.robot.deeprobotics.m20.connection import M20Connection, dock_failure
+from dimos.robot.deeprobotics.m20.constants import (
     CHARGE_CHARGING,
     CHARGE_COMMAND_START,
     CHARGE_COMMAND_STOP,
@@ -45,16 +46,12 @@ from dimos.robot.deeprobotics.m20.basic_server import (
     CHARGE_EXITING,
     CHARGE_IDLE,
     CHARGE_ON_DOCK,
-    USAGE_MODE_NAVIGATION,
-)
-from dimos.robot.deeprobotics.m20.connection import (
     GAIT_BASIC,
     GAIT_STAIR_AGILE,
     MOTION_RL_CONTROL,
     MOTION_SIT,
     MOTION_STAND,
-    M20Connection,
-    dock_failure,
+    USAGE_MODE_NAVIGATION,
 )
 
 INPUTS = ("requested_cmd_vel", "command_ready", "motion_state", "gait_state", "odometry")
@@ -280,7 +277,7 @@ def started(
         )
         for name in INPUTS + OUTPUTS:
             getattr(conn, name).transport = FakeTransport()
-        for name, stub in (stubs or {"standup": lambda: True}).items():
+        for name, stub in ({"standup": lambda: True} if stubs is None else stubs).items():
             mocker.patch.object(conn, name, side_effect=stub)
         conn.start()
         built.append(conn)
@@ -371,11 +368,11 @@ def test_reports_update_the_status_past_malformed_frames(
 
 
 def test_charge_status_is_unknown_when_reports_go_stale(
-    connection: M20Connection, server: FakeBasicServer, monkeypatch: pytest.MonkeyPatch
+    connection: M20Connection, server: FakeBasicServer
 ) -> None:
     _wait_for_status(connection, CHARGE_IDLE)
     server.reporting = False
-    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._REPORT_MAX_AGE_S", 0.05)
+    connection.config.report_max_age_s = 0.05
     _wait_until(lambda: connection.charge_status() == "unknown")
 
 
@@ -538,8 +535,7 @@ def test_dock_failure_names_the_vendor_error_even_after_it_clears(
     server.charge = CHARGE_ENTERING
     _wait_for_status(connection, CHARGE_ENTERING)
 
-    # The watcher reads the error right after its status. Once it has started a second round with
-    # the error up, the first round's read is done, and only then may the robot clear the error.
+    # The watcher reads the error after its status, so a second round with the error up means it has read it.
     watcher_kept_the_error = Event()
     rounds_with_the_error = 0
     fresh_charge_status = connection._fresh_charge_status
@@ -626,7 +622,7 @@ def test_gait_is_resent_when_the_robot_drops_it(connection: M20Connection, mocks
 
 
 def test_dock_rides_through_a_gap_in_the_reports(
-    connection: M20Connection, server: FakeBasicServer, monkeypatch: pytest.MonkeyPatch
+    connection: M20Connection, server: FakeBasicServer
 ) -> None:
     _wait_for_status(connection, CHARGE_IDLE)
     docked = _in_background(connection.dock)
@@ -634,7 +630,7 @@ def test_dock_rides_through_a_gap_in_the_reports(
     server.charge = CHARGE_ENTERING
     _wait_for_status(connection, CHARGE_ENTERING)
 
-    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._REPORT_MAX_AGE_S", 0.05)
+    connection.config.report_max_age_s = 0.05
     server.reporting = False
     _wait_until(lambda: connection.charge_status() == "unknown")
     assert not docked.done()
@@ -723,8 +719,15 @@ def test_undock_racing_the_dock_start_stops_after_it(
 
     def undock_while_starting(command: int) -> bool:
         if command == CHARGE_COMMAND_START:
-            undocks.append(_in_background(connection.undock))
-            wait(undocks, timeout=0.2)
+            # The undock queues on the lock the dock holds here; where it lands doesn't change the outcome.
+            undock_running = Event()
+
+            def undock() -> None:
+                undock_running.set()
+                connection.undock()
+
+            undocks.append(_in_background(undock))
+            assert undock_running.wait(timeout=3.0)
         return send(command)
 
     mocker.patch.object(connection._basic_server, "send_charge", side_effect=undock_while_starting)
@@ -851,13 +854,12 @@ def test_the_dock_guards_hold_when_reports_go_stale(
     connection: M20Connection,
     server: FakeBasicServer,
     mocks: Mocks,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server.charge = CHARGE_CHARGING
     connection.config.auto_stand = True
     _wait_for_status(connection, CHARGE_CHARGING)
     server.reporting = False
-    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._REPORT_MAX_AGE_S", 0.05)
+    connection.config.report_max_age_s = 0.05
     _wait_until(lambda: connection.charge_status() == "unknown")
 
     assert connection.move(Twist.zero()) is False
@@ -893,12 +895,11 @@ def test_auto_stand_stands_when_idle(
     assert server.charge_commands() == []
 
 
-def test_auto_stand_stands_without_status(
-    server: FakeBasicServer, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
-) -> None:
+def test_auto_stand_stands_without_status(server: FakeBasicServer, mocker: MockerFixture) -> None:
     server.reporting = False
-    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._CHARGE_STATUS_WAIT_S", 0.05)
-    module = M20Connection(basic_server_host="127.0.0.1", basic_server_udp_port=server.port)
+    module = M20Connection(
+        basic_server_host="127.0.0.1", basic_server_udp_port=server.port, charge_status_wait_s=0.05
+    )
     mocker.patch.object(module, "cmd_vel")
     stand = mocker.patch.object(module, "_stand")
     try:
@@ -957,8 +958,11 @@ def test_stop_only_zeroes_velocity_without_auto_stand(
 def test_a_stop_during_standup_leaves_sit_as_the_last_posture_command(
     started: Callable[..., M20Connection],
 ) -> None:
-    conn = started({"_enter_navigation_mode": lambda: True}, auto_stand=True, sit_timeout_s=0.1)
+    conn = started({}, auto_stand=True)
     sent = _transport(conn.motion_state_cmd).sent
+    _transport(conn.motion_state_cmd).subscribe(
+        lambda msg: _transport(conn.motion_state).publish(msg) if msg.data == MOTION_SIT else None
+    )
     _wait_until(lambda: [msg.data for msg in sent] == [MOTION_STAND])
     conn.stop()
     assert [msg.data for msg in sent] == [MOTION_STAND, MOTION_SIT]
@@ -977,7 +981,7 @@ class FakeRobot:
         mocks.motion_state_cmd.publish.side_effect = conn._on_motion_state
         mocks.gait_cmd.publish.side_effect = self._gait
 
-    def mode(self) -> bool:
+    def mode(self, _mode: int) -> bool:
         self.modes += 1
         return True
 
@@ -1001,17 +1005,16 @@ def test_stand_resends_navigation_after_the_late_gait_reset(
     connection: M20Connection,
     mocks: Mocks,
     mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
     late_resets: int,
     stood: bool,
 ) -> None:
-    monkeypatch.setattr("dimos.robot.deeprobotics.m20.connection._VENDOR_GAIT_WAIT_S", 0.3)
+    connection.config.vendor_gait_wait_s = 0.3
     connection.config.gait_timeout_s = 0.3
     connection.config.control_ready_timeout_s = 0.1
     connection._command_ready = True
     connection._motion_state = MOTION_SIT
     robot = FakeRobot(connection, mocks, late_resets)
-    mocker.patch.object(connection, "_enter_navigation_mode", side_effect=robot.mode)
+    mocker.patch.object(connection._basic_server, "set_usage_mode", side_effect=robot.mode)
     mocker.patch.object(connection, "_holds", side_effect=robot.holds)
 
     assert M20Connection._stand(connection) is stood

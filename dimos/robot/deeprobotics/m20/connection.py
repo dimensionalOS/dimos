@@ -38,7 +38,8 @@ from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32
 from dimos.navigation.spec import cancel_goal
-from dimos.robot.deeprobotics.m20.basic_server import (
+from dimos.robot.deeprobotics.m20.basic_server import BasicServerLink, BatteryReport
+from dimos.robot.deeprobotics.m20.constants import (
     CHARGE_CHARGING,
     CHARGE_COMMAND_START,
     CHARGE_COMMAND_STOP,
@@ -48,32 +49,27 @@ from dimos.robot.deeprobotics.m20.basic_server import (
     CHARGE_EXITING,
     CHARGE_IDLE,
     CHARGE_ON_DOCK,
+    GAIT_BASIC,
+    GAIT_FLAT_AGILE,
+    GAIT_STAIR_AGILE,
+    MOTION_RL_CONTROL,
+    MOTION_SIT,
+    MOTION_STAND,
     USAGE_MODE_NAVIGATION,
-    BasicServerLink,
-    BatteryReport,
+    WORLD_FRAME,
 )
-from dimos.robot.deeprobotics.m20.constants import WORLD_FRAME
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 T = TypeVar("T")
 
-MOTION_STAND = 1
-MOTION_SIT = 4
-MOTION_RL_CONTROL = 17
-
-GAIT_BASIC = 0x1001
-GAIT_FLAT_AGILE = 0x3002
-GAIT_STAIR_AGILE = 0x3003
 NavigationTerrain = Literal["flat", "stairs"]
 _NAVIGATION_GAITS: dict[NavigationTerrain, int] = {
     "flat": GAIT_FLAT_AGILE,
     "stairs": GAIT_STAIR_AGILE,
 }
 _GAIT_COMMAND_ATTEMPTS = 2
-# basic_server's own gait-change wait, logged as waitForGaitChange timeout.
-_VENDOR_GAIT_WAIT_S = 3.0
 
 _CHARGE_LABELS = {
     CHARGE_IDLE: "idle",
@@ -84,13 +80,9 @@ _CHARGE_LABELS = {
     CHARGE_ON_DOCK: "on the dock, not charging",
 }
 _CHARGE_BUSY_STATES = frozenset({CHARGE_ENTERING, CHARGE_CHARGING, CHARGE_EXITING, CHARGE_ON_DOCK})
-_REPORT_MAX_AGE_S = 3.0
-_CHARGE_STATUS_WAIT_S = 5.0
-_CHARGE_POLL_S = 0.25
 # Reports arrive at 2 Hz, so a status read this soon after a command can predate it.
 _CHARGE_COMMAND_GRACE_S = 1.0
 _BUSY_GOAL_CANCEL_PERIOD_S = 1.0
-_LIGHT_CONFIRM_S = 2.0
 
 ChargeTask = Literal["dock", "undock"]
 
@@ -127,6 +119,16 @@ class M20ConnectionConfig(ModuleConfig):
     dock_timeout_s: float = Field(default=60.0, gt=0.0)
     dock_report_gap_s: float = Field(default=15.0, gt=0.0)
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
+    # basic_server's own gait-change wait (its waitForGaitChange timeout); match it if a firmware changes it.
+    vendor_gait_wait_s: float = Field(default=3.0, gt=0.0)
+    # A basic_server report older than this counts as unknown; raise it on a lossy network.
+    report_max_age_s: float = Field(default=3.0, gt=0.0)
+    # How long auto_stand waits for a charge status before standing without one; raise it for a slow boot.
+    charge_status_wait_s: float = Field(default=5.0, gt=0.0)
+    # How long set_lights waits for a report showing the new flashlight state; raise it on a lossy network.
+    light_confirm_s: float = Field(default=2.0, gt=0.0)
+    # Pause before re-reading reports after a socket error; raise it if a broken network floods the log.
+    basic_server_read_retry_s: float = Field(default=0.25, gt=0.0)
 
 
 def dock_failure(
@@ -225,6 +227,7 @@ class M20Connection(Module):
             tcp_port=self.config.basic_server_tcp_port,
             udp_port=self.config.basic_server_udp_port,
             timeout_s=self.config.basic_server_timeout_s,
+            read_retry_s=self.config.basic_server_read_retry_s,
             on_report=self._on_basic_server_report,
             on_battery=self._on_battery_report,
         )
@@ -241,7 +244,13 @@ class M20Connection(Module):
         self.register_disposable(Disposable(self.command_ready.subscribe(self._on_command_ready)))
         self.register_disposable(Disposable(self.motion_state.subscribe(self._on_motion_state)))
         self.register_disposable(Disposable(self.gait_state.subscribe(self._on_gait_state)))
-        self.register_disposable(Disposable(self.odometry.subscribe(self._on_odometry)))
+        self.register_disposable(
+            Disposable(
+                self.odometry.subscribe(
+                    lambda odometry: self.odom.publish(odometry.to_pose_stamped())
+                )
+            )
+        )
         self._stopping.clear()
         self._basic_server.start()
         if self.config.auto_stand:
@@ -251,7 +260,7 @@ class M20Connection(Module):
             self._auto_stand_thread.start()
 
     def _auto_stand(self) -> None:
-        if not self._wait_for_charge_status(_CHARGE_STATUS_WAIT_S):
+        if not self._wait_for_charge_status(self.config.charge_status_wait_s):
             if self._stopping.is_set():
                 return
             logger.warning(
@@ -351,31 +360,36 @@ class M20Connection(Module):
         with self._lock:
             terrain = self._navigation_terrain
         gait = _NAVIGATION_GAITS[terrain]
+        gait_wait_s = self.config.vendor_gait_wait_s
 
         def navigating() -> bool:
+            # no report yet counts as navigating
             return self._basic_server.usage_mode in (None, USAGE_MODE_NAVIGATION)
 
         if not was_walking:
             # A stand makes basic_server reset the mode and gait, losing any mode sent before.
-            self._wait_for_gait_state(GAIT_BASIC, _VENDOR_GAIT_WAIT_S * attempts)
+            self._wait_unless_stopping(
+                lambda: self._gait_state == GAIT_BASIC, gait_wait_s * attempts
+            )
 
-        # Right after a stand basic_server answers OK to a usage mode but drops it.
-        # Resend if the mode or gait falls back.
+        # Right after a stand basic_server answers OK to a usage mode but drops it, so resend on a fallback.
         for attempt in range(1, attempts + 1):
-            if not self._enter_navigation_mode():
+            if not self._basic_server.set_usage_mode(USAGE_MODE_NAVIGATION):
                 logger.error("M20 basic_server rejected the navigation usage mode")
                 return False
             # A report from before the switch can still show the old mode.
-            self._wait_unless_stopping(navigating, _VENDOR_GAIT_WAIT_S)
-            # Switching usage mode resets the gait to Basic. Confirm that reset,
-            # then select the documented autonomous-navigation gait.
+            self._wait_unless_stopping(navigating, gait_wait_s)
+            # Switching usage mode resets the gait to Basic: confirm that, then select the navigation gait.
             if not self._set_gait_and_wait(GAIT_BASIC):
                 logger.error("M20 did not confirm the Basic gait")
                 return False
             if not self._set_gait_and_wait(gait):
                 logger.error("M20 did not confirm the agile %s navigation gait", terrain)
                 return False
-            if self._holds(lambda: self._gait_state == gait and navigating(), _VENDOR_GAIT_WAIT_S):
+            if self._holds(
+                lambda: self._gait_state == gait and navigating(),
+                gait_wait_s,
+            ):
                 break
             if attempt == attempts:
                 logger.error(
@@ -383,7 +397,9 @@ class M20Connection(Module):
                 )
                 return False
             logger.warning("M20 dropped navigation mode, sending it again")
-        if not self._wait_for_control_readiness(self.config.control_ready_timeout_s):
+        if not self._wait_unless_stopping(
+            lambda: self._command_ready, self.config.control_ready_timeout_s
+        ):
             logger.error("M20 robot control path did not become ready")
             return False
         return True
@@ -482,7 +498,7 @@ class M20Connection(Module):
             )
 
         try:
-            confirmed = self._wait_unless_stopping(switched, _LIGHT_CONFIRM_S)
+            confirmed = self._wait_unless_stopping(switched, self.config.light_confirm_s)
         except _StoppingError:
             return False
         if not confirmed:
@@ -506,7 +522,7 @@ class M20Connection(Module):
             self._charge_job = job
             self._basic_server.charge_error = None
 
-        self._cancel_nav_goal()
+        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         self._charge_thread = Thread(
             target=self._run_dock, args=(job,), name="m20-dock", daemon=True
         )
@@ -592,9 +608,25 @@ class M20Connection(Module):
         # The robot can clear its error as it gives up, so keep the last one seen for the verdict.
         error: int | None = None
         silent_since: float | None = None
+        first = True
         while True:
             with self._state_condition:
-                self._state_condition.wait(timeout=_CHARGE_POLL_S)
+                if not first and self._charge_job is job and not self._stopping.is_set():
+                    # Reports, undock and stop notify; the deadlines catch reports going quiet.
+                    report = self._basic_server.charge
+                    self._state_condition.wait(
+                        timeout=_seconds_until(
+                            started_at + self.config.dock_start_timeout_s,
+                            started_at + self.config.dock_timeout_s,
+                            -math.inf
+                            if report is None
+                            else report.received_at + self.config.report_max_age_s,
+                            -math.inf
+                            if silent_since is None
+                            else silent_since + self.config.dock_report_gap_s,
+                        )
+                    )
+                first = False
                 if self._charge_job is not job:
                     return "Docking cancelled by undock."
                 if self._stopping.is_set():
@@ -680,7 +712,6 @@ class M20Connection(Module):
         started_at = time.monotonic()
         with self._state_condition:
             while True:
-                self._state_condition.wait(timeout=_CHARGE_POLL_S)
                 if self._stopping.is_set():
                     return "Stopped watching undocking, module stopping."
                 elapsed = time.monotonic() - started_at
@@ -692,6 +723,13 @@ class M20Connection(Module):
                         return None
                 if elapsed >= self.config.undock_timeout_s:
                     return f"Undocking failed: not off the dock after {elapsed:.0f} s."
+                # Reports and stop notify; the deadlines are the grace and the undock timeout.
+                self._state_condition.wait(
+                    timeout=_seconds_until(
+                        started_at + _CHARGE_COMMAND_GRACE_S,
+                        started_at + self.config.undock_timeout_s,
+                    )
+                )
 
     def _refuse_while_charging(self, action: str) -> bool:
         if not self._charge_busy():
@@ -707,13 +745,13 @@ class M20Connection(Module):
 
     def _fresh_charge_status(self) -> int | None:
         report = self._basic_server.charge
-        if report is None or time.monotonic() - report.received_at > _REPORT_MAX_AGE_S:
+        if report is None or time.monotonic() - report.received_at > self.config.report_max_age_s:
             return None
         return report.status
 
     def _fresh_battery_state(self) -> BatteryState | None:
         report = self._basic_server.battery
-        if report is None or time.monotonic() - report.received_at > _REPORT_MAX_AGE_S:
+        if report is None or time.monotonic() - report.received_at > self.config.report_max_age_s:
             return None
         return _battery_state(report, self._fresh_charge_status())
 
@@ -724,9 +762,6 @@ class M20Connection(Module):
                 timeout=timeout_s,
             )
             return self._fresh_charge_status() is not None
-
-    def _cancel_nav_goal(self) -> None:
-        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
 
     def _on_basic_server_report(self) -> None:
         with self._state_condition:
@@ -751,7 +786,7 @@ class M20Connection(Module):
                 self._last_busy_goal_cancel = now
         if cancel:
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
-            self._cancel_nav_goal()
+            self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
 
     def _on_command_ready(self, msg: Bool) -> None:
         with self._state_condition:
@@ -768,9 +803,6 @@ class M20Connection(Module):
             self._gait_state = int(msg.data)
             self._state_condition.notify_all()
 
-    def _on_odometry(self, odometry: Odometry) -> None:
-        self.odom.publish(odometry.to_pose_stamped())
-
     def _ensure_rl_control(self) -> bool:
         with self._lock:
             motion_state = self._motion_state
@@ -778,11 +810,15 @@ class M20Connection(Module):
             return True
         if motion_state != MOTION_STAND:
             self._command(self.motion_state_cmd, Int32(MOTION_STAND))
-            if not self._wait_for_motion_state(MOTION_STAND, self.config.stand_timeout_s):
+            if not self._wait_unless_stopping(
+                lambda: self._motion_state == MOTION_STAND, self.config.stand_timeout_s
+            ):
                 logger.error("M20 did not confirm Stand before the transition timeout")
                 return False
         self._command(self.motion_state_cmd, Int32(MOTION_RL_CONTROL))
-        if not self._wait_for_motion_state(MOTION_RL_CONTROL, self.config.rl_control_timeout_s):
+        if not self._wait_unless_stopping(
+            lambda: self._motion_state == MOTION_RL_CONTROL, self.config.rl_control_timeout_s
+        ):
             logger.error("M20 did not confirm RL Control after standing")
             return False
         return True
@@ -791,7 +827,9 @@ class M20Connection(Module):
         # The robot drops a gait command that arrives with its own reset to Basic.
         for _attempt in range(_GAIT_COMMAND_ATTEMPTS):
             self._command(self.gait_cmd, UInt32(gait))
-            if self._wait_for_gait_state(gait, self.config.gait_timeout_s):
+            if self._wait_unless_stopping(
+                lambda: self._gait_state == gait, self.config.gait_timeout_s
+            ):
                 return True
         return False
 
@@ -800,18 +838,6 @@ class M20Connection(Module):
             if self._stopping.is_set():
                 raise _StoppingError
             stream.publish(msg)
-
-    def _enter_navigation_mode(self) -> bool:
-        return self._basic_server.set_usage_mode(USAGE_MODE_NAVIGATION)
-
-    def _wait_for_motion_state(self, expected: int, timeout_s: float) -> bool:
-        return self._wait_unless_stopping(lambda: self._motion_state == expected, timeout_s)
-
-    def _wait_for_gait_state(self, expected: int, timeout_s: float) -> bool:
-        return self._wait_unless_stopping(lambda: self._gait_state == expected, timeout_s)
-
-    def _wait_for_control_readiness(self, timeout_s: float) -> bool:
-        return self._wait_unless_stopping(lambda: self._command_ready, timeout_s)
 
     def _holds(self, condition: Callable[[], bool], duration_s: float) -> bool:
         """Watch for duration_s and return False as soon as condition stops holding."""
@@ -831,6 +857,13 @@ class M20Connection(Module):
             if self._stopping.is_set():
                 raise _StoppingError
             return ready()
+
+
+def _seconds_until(*deadlines: float) -> float | None:
+    """Seconds until the earliest monotonic deadline still ahead, or None when all have passed."""
+    now = time.monotonic()
+    ahead = [deadline - now for deadline in deadlines if deadline > now]
+    return min(ahead) if ahead else None
 
 
 def _charge_error_text(code: int) -> str:

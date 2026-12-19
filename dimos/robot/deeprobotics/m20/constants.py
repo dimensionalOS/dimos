@@ -82,3 +82,53 @@ VOXEL_SIZE_M = 0.08
 WALL_CLEARANCE_M = 0.07
 PLANNER_VIZ_HZ = 2.0
 PLANNER_VIZ_SWEEP_CELLS = 1
+
+# Vendor /MOTION_INFO motion states
+MOTION_STAND = 1
+MOTION_SIT = 4
+MOTION_RL_CONTROL = 17
+
+# Vendor gait codes: Basic, and the agile flat-ground and stair navigation gaits
+GAIT_BASIC = 0x1001
+GAIT_FLAT_AGILE = 0x3002
+GAIT_STAIR_AGILE = 0x3003
+
+# basic_server ControlUsageMode for autonomous navigation
+USAGE_MODE_NAVIGATION = 1
+
+# basic_server Charge command values
+CHARGE_COMMAND_STOP = 0
+CHARGE_COMMAND_START = 1
+
+# basic_server BasicStatus.Charge states
+CHARGE_IDLE = 0
+CHARGE_ENTERING = 1
+CHARGE_CHARGING = 2
+CHARGE_EXITING = 3
+CHARGE_ERROR = 4
+CHARGE_ON_DOCK = 5
+
+# basic_server error codes that explain a failed dock or undock
+CHARGE_ERROR_NAMES = {
+    0x8501: "location timeout",
+    0x8502: "reflector localization failed to start",
+    0x8503: "no location, reflectors not found",
+    0x8506: "no current from the dock",
+    0x8509: "dock entry timeout",
+    0x8510: "dock exit timeout",
+}
+
+# basic_server APDU (Type, Command) pairs
+BASIC_SERVER_MODE_TYPE = 1101
+BASIC_SERVER_MODE_COMMAND = 5
+BASIC_SERVER_LIGHT_COMMAND = 2
+BASIC_SERVER_HEARTBEAT_TYPE = 100
+BASIC_SERVER_HEARTBEAT_COMMAND = 100
+BASIC_SERVER_REPORT_TYPE = 1002
+BASIC_SERVER_ERROR_LIST_COMMAND = 3
+BASIC_SERVER_BATTERY_STATUS_COMMAND = 5
+BASIC_SERVER_BASIC_STATUS_COMMAND = 6
+BASIC_SERVER_CHARGE_TYPE = 2
+BASIC_SERVER_CHARGE_COMMAND = 24
+# Largest APDU payload: its length field is 16 bits, as is a UDP datagram's
+BASIC_SERVER_MAX_PAYLOAD_BYTES = 0xFFFF

@@ -25,48 +25,30 @@ from threading import Event, Thread
 import time
 from typing import Any, NamedTuple
 
+from dimos.robot.deeprobotics.m20.constants import (
+    BASIC_SERVER_BASIC_STATUS_COMMAND,
+    BASIC_SERVER_BATTERY_STATUS_COMMAND,
+    BASIC_SERVER_CHARGE_COMMAND,
+    BASIC_SERVER_CHARGE_TYPE,
+    BASIC_SERVER_ERROR_LIST_COMMAND,
+    BASIC_SERVER_HEARTBEAT_COMMAND,
+    BASIC_SERVER_HEARTBEAT_TYPE,
+    BASIC_SERVER_LIGHT_COMMAND,
+    BASIC_SERVER_MAX_PAYLOAD_BYTES,
+    BASIC_SERVER_MODE_COMMAND,
+    BASIC_SERVER_MODE_TYPE,
+    BASIC_SERVER_REPORT_TYPE,
+    CHARGE_ERROR_NAMES,
+)
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
 logger = setup_logger()
 
-USAGE_MODE_NAVIGATION = 1
-
-CHARGE_COMMAND_STOP = 0
-CHARGE_COMMAND_START = 1
-
-CHARGE_IDLE = 0
-CHARGE_ENTERING = 1
-CHARGE_CHARGING = 2
-CHARGE_EXITING = 3
-CHARGE_ERROR = 4
-CHARGE_ON_DOCK = 5
-
-CHARGE_ERROR_NAMES = {
-    0x8501: "location timeout",
-    0x8502: "reflector localization failed to start",
-    0x8503: "no location, reflectors not found",
-    0x8506: "no current from the dock",
-    0x8509: "dock entry timeout",
-    0x8510: "dock exit timeout",
-}
-
 _MAGIC = bytes.fromhex("eb91eb90")
 _JSON = 1
 _HEADER = struct.Struct("<4sHHB7s")
-_MODE_TYPE = 1101
-_MODE_COMMAND = 5
-_LIGHT_COMMAND = 2
-_HEARTBEAT_TYPE = 100
-_HEARTBEAT_COMMAND = 100
 _HEARTBEAT_PERIOD_S = 0.5
-_REPORT_TYPE = 1002
-_ERROR_LIST_COMMAND = 3
-_BATTERY_STATUS_COMMAND = 5
-_BASIC_STATUS_COMMAND = 6
-_CHARGE_TYPE = 2
-_CHARGE_COMMAND = 24
-_POLL_S = 0.25
 
 
 class ChargeReport(NamedTuple):
@@ -101,6 +83,7 @@ class BasicServerLink:
         tcp_port: int,
         udp_port: int,
         timeout_s: float,
+        read_retry_s: float,
         on_report: Callable[[], None],
         on_battery: Callable[[BatteryReport], None],
     ) -> None:
@@ -108,6 +91,7 @@ class BasicServerLink:
         self._tcp_port = tcp_port
         self._udp_port = udp_port
         self._timeout_s = timeout_s
+        self._read_retry_s = read_retry_s
         self._on_report = on_report
         self._on_battery = on_battery
         self._message_ids = SequentialIds()
@@ -126,7 +110,6 @@ class BasicServerLink:
         self._peer = (socket.gethostbyname(self._host), self._udp_port)
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.bind(("", 0))
-        udp.settimeout(_POLL_S)
         self._udp = udp
         self._threads = [
             Thread(target=self._heartbeat, name="m20-heartbeat", daemon=True),
@@ -137,6 +120,12 @@ class BasicServerLink:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._udp is not None:
+            # Wakes the report reader, which ignores a datagram that is not from the robot.
+            try:
+                self._udp.sendto(b"", ("127.0.0.1", self._udp.getsockname()[1]))
+            except OSError as exc:
+                logger.warning("M20 basic_server could not wake its report reader: %s", exc)
         for thread in self._threads:
             thread.join(timeout=self._timeout_s)
         if self._udp is not None:
@@ -144,7 +133,9 @@ class BasicServerLink:
             self._udp = None
 
     def send_charge(self, command: int) -> bool:
-        _message_id, apdu = self._encode(_CHARGE_TYPE, _CHARGE_COMMAND, {"Charge": command})
+        _message_id, apdu = self._encode(
+            BASIC_SERVER_CHARGE_TYPE, BASIC_SERVER_CHARGE_COMMAND, {"Charge": command}
+        )
         try:
             self._send(apdu)
         except OSError as exc:
@@ -153,11 +144,15 @@ class BasicServerLink:
         return True
 
     def set_usage_mode(self, mode: int) -> bool:
-        return self._checked_request(_MODE_TYPE, _MODE_COMMAND, {"Mode": mode}, "usage-mode")
+        return self._checked_request(
+            BASIC_SERVER_MODE_TYPE, BASIC_SERVER_MODE_COMMAND, {"Mode": mode}, "usage-mode"
+        )
 
     def set_lights(self, front: bool, back: bool) -> bool:
         items = {"Front": int(front), "Back": int(back)}
-        return self._checked_request(_MODE_TYPE, _LIGHT_COMMAND, items, "flashlight")
+        return self._checked_request(
+            BASIC_SERVER_MODE_TYPE, BASIC_SERVER_LIGHT_COMMAND, items, "flashlight"
+        )
 
     def _checked_request(
         self, message_type: int, command: int, items: dict[str, Any], name: str
@@ -211,7 +206,9 @@ class BasicServerLink:
     def _heartbeat(self) -> None:
         failing = False
         while not self._stop.is_set():
-            _message_id, apdu = self._encode(_HEARTBEAT_TYPE, _HEARTBEAT_COMMAND, {})
+            _message_id, apdu = self._encode(
+                BASIC_SERVER_HEARTBEAT_TYPE, BASIC_SERVER_HEARTBEAT_COMMAND, {}
+            )
             try:
                 self._send(apdu)
             except OSError as exc:
@@ -230,12 +227,10 @@ class BasicServerLink:
             return
         while not self._stop.is_set():
             try:
-                frame, sender = udp.recvfrom(0xFFFF)
-            except TimeoutError:
-                continue
+                frame, sender = udp.recvfrom(BASIC_SERVER_MAX_PAYLOAD_BYTES)
             except OSError as exc:
                 logger.warning("M20 basic_server read failed: %s", exc)
-                self._stop.wait(_POLL_S)
+                self._stop.wait(self._read_retry_s)
                 continue
             # The port is open to the robot's whole network, and a report decides whether the robot may move.
             if sender != self._peer:
@@ -244,13 +239,13 @@ class BasicServerLink:
 
     def _handle_report(self, frame: bytes) -> None:
         device = _decode_report(frame)
-        if device is None or device.get("Type") != _REPORT_TYPE:
+        if device is None or device.get("Type") != BASIC_SERVER_REPORT_TYPE:
             return
         items = device.get("Items")
         if not isinstance(items, dict):
             return
         command = device.get("Command")
-        if command == _BASIC_STATUS_COMMAND:
+        if command == BASIC_SERVER_BASIC_STATUS_COMMAND:
             basic_status = items.get("BasicStatus")
             if not isinstance(basic_status, dict):
                 return
@@ -260,7 +255,7 @@ class BasicServerLink:
                 self.charge = ChargeReport(charge, time.monotonic())
             if isinstance(usage_mode, int):
                 self.usage_mode = usage_mode
-        elif command == _ERROR_LIST_COMMAND:
+        elif command == BASIC_SERVER_ERROR_LIST_COMMAND:
             error_list = items.get("ErrorList")
             if not isinstance(error_list, list):
                 return
@@ -273,7 +268,7 @@ class BasicServerLink:
             # The list is every active error, so a charge error no longer listed has cleared.
             charge_errors = [code for code in codes if code in CHARGE_ERROR_NAMES]
             self.charge_error = charge_errors[-1] if charge_errors else None
-        elif command == _BATTERY_STATUS_COMMAND:
+        elif command == BASIC_SERVER_BATTERY_STATUS_COMMAND:
             battery = _battery_report(items.get("BatteryStatus"))
             if battery is not None:
                 self.battery = battery
@@ -297,7 +292,7 @@ class BasicServerLink:
             },
             separators=(",", ":"),
         ).encode()
-        if len(payload) > 0xFFFF:
+        if len(payload) > BASIC_SERVER_MAX_PAYLOAD_BYTES:
             raise ValueError("M20 basic_server payload exceeds the APDU limit")
 
         message_id = self._message_ids.next() & 0xFFFF
