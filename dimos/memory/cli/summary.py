@@ -21,8 +21,10 @@ Usage:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from itertools import pairwise
 from math import log
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -30,6 +32,10 @@ from dimos.utils.colors import HEAT_GRADIENT_ANSI256
 from dimos.utils.human import human_bytes
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from rich.table import Table
+
     from dimos.memory.stream import Stream
 
 # Heavy dimos imports (memory store → codecs, msgs) and rich are deferred into
@@ -59,6 +65,77 @@ def _type_name(t: type | None) -> str:
     return getattr(t, "msg_name", None) or t.__qualname__
 
 
+def _print_table(table: Table, *, dropped: int | None = None) -> None:
+    from rich.console import Console
+
+    console = Console()
+    if not console.is_terminal:  # piped: don't squeeze the table into the 80-col default
+        console = Console(width=250)
+    console.print(table)
+    if dropped is not None:
+        console.print(f"Recorder dropped {dropped:,} message{'s' if dropped != 1 else ''}")
+
+
+def _timing_table(path: Path) -> Table:
+    from rich.table import Table
+    from rich.text import Text
+
+    from dimos.memory.cli.dataset import open_store
+    from dimos.memory.errors import InvalidDatasetError
+
+    if path.suffix not in {".db", ".mcap"} or not path.is_file():
+        raise InvalidDatasetError("--timing requires a local .db or .mcap file")
+
+    # Keep MCAP nanoseconds as integers until after subtraction, even at epoch scale.
+    rows: Mapping[str, tuple[str, Sequence[float]]]
+    if path.suffix == ".mcap":
+        from dimos.memory.store.mcap import McapStore
+
+        with open_store(path) as store:
+            assert isinstance(store, McapStore)
+            rows = store.observation_times_ns()
+        scale = 10**9
+    else:
+        from dimos.memory.store.sqlite import SqliteStore
+
+        rows = {name: ("ts", ts) for name, ts in SqliteStore.read_observation_times(path).items()}
+        scale = 1
+
+    def seconds(delta: float) -> str:
+        return f"{delta / scale:.9f}".rstrip("0").rstrip(".")
+
+    origin = min((ts[0] for _, ts in rows.values() if ts), default=0)
+    table = Table(
+        title="Largest gaps between adjacent observations",
+        caption="Offsets start at the earliest observation across all streams.",
+        collapse_padding=True,
+        pad_edge=False,
+    )
+    table.add_column("Stream", style="cyan", overflow="fold", min_width=8)
+    table.add_column("Clock", overflow="fold")
+    for column in ("Items", "Hz", "Gap (s)", "Start (s)", "End (s)"):
+        table.add_column(column, justify="right", no_wrap=True)
+    for name, (clock, ts) in rows.items():
+        items = f"{len(ts):,}"
+        if len(ts) < 2:
+            table.add_row(Text(name), clock, items, "—", "—", "—", "—")
+            continue
+        # max keeps the earliest pair on ties.
+        start, end = max(pairwise(ts), key=lambda pair: pair[1] - pair[0])
+        span = ts[-1] - ts[0]
+        hz = f"{(len(ts) - 1) * scale / span:.1f}" if span else "—"
+        table.add_row(
+            Text(name),
+            clock,
+            items,
+            hz,
+            seconds(end - start),
+            seconds(start - origin),
+            seconds(end - origin),
+        )
+    return table
+
+
 def main(
     dataset: str = typer.Argument(
         ...,
@@ -67,23 +144,34 @@ def main(
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),
+    timing: Annotated[
+        bool,
+        typer.Option(
+            "--timing", help="Show each stream's largest gap in a local .db or .mcap file."
+        ),
+    ] = False,
 ) -> None:
     """Print per-stream counts, time ranges, and payload sizes for a recorded dataset."""
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
     from dimos.memory.errors import InvalidDatasetError
 
     try:
+        if timing:
+            _print_table(_timing_table(Path(dataset)))
+            return
         path = resolve_dataset(dataset)
         store = open_store(path, read_only=True)
     except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
 
-    from rich.console import Console
     from rich.progress import Progress
     from rich.table import Table
 
+    from dimos.memory.store.mcap import McapStore
+
     rows: list[tuple[str, int, float | None, float | None, int | None, str, int]] = []
     with store, Progress(transient=True) as prog:
+        dropped = store.recorder_drops if isinstance(store, McapStore) else None
         names = store.list_streams()
         poses = store.pose_counts()
         raw = store.raw_schemas()
@@ -145,10 +233,7 @@ def main(
         human_bytes(sum(sizes)) if sizes else "—",
     )
 
-    console = Console()
-    if not console.is_terminal:  # piped: don't squeeze the table into the 80-col default
-        console = Console(width=250)
-    console.print(table)
+    _print_table(table, dropped=dropped)
 
 
 if __name__ == "__main__":

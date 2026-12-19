@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import sqlite3
 from typing import Annotated, Any
 
@@ -24,6 +25,7 @@ from dimos.memory.backend import Backend
 from dimos.memory.blobstore.base import BlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
 from dimos.memory.codecs.base import codec_id
+from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.observationstore.sqlite import SqliteObservationStore
 from dimos.memory.registry import RegistryStore, deserialize_component, qual
 from dimos.memory.store.base import Store, StoreConfig
@@ -31,6 +33,7 @@ from dimos.memory.utils.sqlite import (
     close_sqlite_connection,
     conn_lock,
     open_disposable_sqlite_connection,
+    read_only_sqlite_uri,
 )
 from dimos.memory.utils.validation import validate_identifier
 from dimos.memory.vectorstore.base import VectorStore
@@ -228,6 +231,29 @@ class SqliteStore(Store):
     def list_streams(self) -> list[str]:
         db_names = set(self._registry.list_streams())
         return sorted(db_names | set(self._streams.keys()))
+
+    @staticmethod
+    def read_observation_times(path: Path) -> dict[str, list[float]]:
+        """Sorted seconds from a closed recording, without opening any payload backends."""
+        path = path.resolve()
+        # Even mode=ro can create sidecars. An immutable read ignores outstanding WAL rows.
+        wal = Path(f"{path}-wal")
+        if wal.exists() and wal.stat().st_size:
+            raise InvalidDatasetError("Close the recording and checkpoint its WAL before reading")
+        uri = read_only_sqlite_uri(path)
+        if not is_packaged_data(path):
+            uri += "&immutable=1"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            registry = RegistryStore(conn=conn, read_only_path=str(path))
+            times: dict[str, list[float]] = {}
+            for name in sorted(registry.list_streams()):
+                validate_identifier(name)
+                rows = conn.execute(f'SELECT ts FROM "{name}" ORDER BY ts')
+                times[name] = [ts for (ts,) in rows]
+            return times
+        finally:
+            close_sqlite_connection(conn)
 
     def pose_counts(self) -> dict[str, int]:
         """Observations with an attached pose, per stream."""

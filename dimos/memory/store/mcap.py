@@ -42,6 +42,7 @@ from math import inf, isfinite
 import os
 import re
 import shlex
+import struct
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
@@ -527,6 +528,7 @@ class McapStore(Store):
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
+        self._metadata_indexes = summary.metadata_indexes
         # Channels with no registered codec are still exposed, as Stream[bytes] via
         # _BYTES_CODEC — reachable but undecoded. _raw maps their stream name to the
         # source schema so summary() can flag them [raw bytes: <schema>].
@@ -649,6 +651,31 @@ class McapStore(Store):
     def list_streams(self) -> list[str]:
         return sorted((set(self._available) | set(self._streams)) - set(self._ambiguous))
 
+    def observation_times_ns(self) -> dict[str, tuple[str, list[int]]]:
+        """Observation clock and sorted nanoseconds per stream, in one pass over the file."""
+        from mcap.reader import NonSeekingReader
+
+        names = {self._stream_topic[name]: name for name in self.list_streams()}
+        times: dict[str, tuple[str, list[int]]] = {
+            name: ("publish_time" if self._observation_uses_publish_time[name] else "log_time", [])
+            for name in names.values()
+        }
+        # Only keep timestamps. Ordering messages by log time could buffer entire images
+        # and wouldn't put late source timestamps in order anyway.
+        with open(self.config.path, "rb") as f:
+            for _, channel, message in NonSeekingReader(f).iter_messages(log_time_order=False):
+                name = names.get(channel.topic)
+                if name is None:
+                    raise InvalidMcapError(
+                        f"Cannot report timing for all streams. MCAP topic {channel.topic!r} "
+                        "does not map to a unique stream."
+                    )
+                clock, stamps = times[name]
+                stamps.append(getattr(message, clock))
+        for _, stamps in times.values():
+            stamps.sort()
+        return times
+
     def ambiguous_streams(self) -> dict[str, str]:
         """Stream names two topics fold to (name -> error), left out of :meth:`list_streams`."""
         return dict(self._ambiguous)
@@ -659,6 +686,38 @@ class McapStore(Store):
 
     def raw_schemas(self) -> dict[str, str | None]:
         return dict(self._raw)
+
+    @cached_property
+    def recorder_drops(self) -> int | None:
+        """Messages the recorder rejected, if the file has one valid indexed report."""
+        from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
+        from mcap.exceptions import McapError
+        from mcap.records import Metadata
+
+        reports = [i for i in self._metadata_indexes if i.name == "dimos.recorder"]
+        # A single decimal count fits easily. Bound the read even for a damaged index.
+        if len(reports) != 1 or reports[0].length > 1024:
+            return None
+        index = reports[0]
+        try:
+            with open(self.config.path, "rb") as f:
+                f.seek(index.offset)
+                raw = f.read(index.length)
+            report = Metadata.read(ReadDataStream(io.BytesIO(raw[_RECORD_PREFIX_BYTES:])))
+        except (McapError, OSError, OverflowError, UnicodeDecodeError, struct.error):
+            return None
+        # Metadata.read accepts short strings and collapses duplicate keys. Check that
+        # the decoded record, including its opcode and lengths, matches the indexed bytes.
+        encoded = RecordBuilder()
+        report.write(encoded)
+        record_bytes: Callable[[], bytes] = encoded.end
+        if report.name != index.name or len(raw) != index.length or record_bytes() != raw:
+            return None
+        dropped = report.metadata.get("dropped", "")
+        if not re.fullmatch(r"[0-9]{1,20}", dropped):
+            return None
+        count = int(dropped)
+        return count if count < 2**64 else None
 
     @cached_property
     def _topic_bytes(self) -> dict[str, int]:

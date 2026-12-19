@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use glob::{Pattern, PatternError};
-use mcap::records::MessageHeader;
+use mcap::records::{MessageHeader, Metadata};
 use mcap::{Compression, McapError, WriteOptions, Writer};
 
 mod stamp;
@@ -227,7 +227,7 @@ struct Channel {
 pub struct Recorder {
     shared: Arc<Shared>,
     samples: Sender<Sample>,
-    writer: JoinHandle<Result<(), Error>>,
+    writer: JoinHandle<Result<Stats, Error>>,
 }
 
 impl Recorder {
@@ -343,8 +343,7 @@ impl Recorder {
     /// Returns the counts with everything queued written.
     pub fn finish(self) -> Result<Stats, Error> {
         drop(self.samples);
-        self.writer.join().expect("the writer thread panicked")?;
-        Ok(self.shared.stats())
+        self.writer.join().expect("the writer thread panicked")
     }
 }
 
@@ -355,9 +354,22 @@ fn write_file(
     shared: &Shared,
     samples: Receiver<Sample>,
     before_write: impl FnMut(),
-) -> Result<(), Error> {
-    let written = write_samples(&mut writer, options, shared, samples, before_write)
-        .and_then(|()| writer.finish().map(drop).map_err(Error::Write));
+) -> Result<Stats, Error> {
+    let written =
+        write_samples(&mut writer, options, shared, samples, before_write).and_then(|()| {
+            // The queue is drained. Save the total from the same counts finish returns.
+            let stats = shared.stats();
+            let dropped =
+                stats.keys.values().map(|key| key.dropped).sum::<u64>() + stats.dropped_on_new_keys;
+            writer
+                .write_metadata(&Metadata {
+                    name: "dimos.recorder".into(),
+                    metadata: BTreeMap::from([("dropped".into(), dropped.to_string())]),
+                })
+                .map_err(Error::Write)?;
+            writer.finish().map_err(Error::Write)?;
+            Ok(stats)
+        });
     if written.is_err() {
         // mcap's writer finishes the file when it is dropped, and panics doing so after a failed write.
         std::mem::forget(writer);
@@ -368,7 +380,9 @@ fn write_file(
         .into_inner()
         .into_inner()
         .map_err(|error| Error::Write(error.into_error().into()))?;
-    file.sync_all().map_err(|error| Error::Write(error.into()))
+    file.sync_all()
+        .map_err(|error| Error::Write(error.into()))?;
+    written
 }
 
 fn write_samples(
@@ -540,6 +554,18 @@ mod tests {
         move || std::iter::once(bytes)
     }
 
+    fn assert_drops(bytes: &[u8], summary: &mcap::Summary, dropped: u64) {
+        assert_eq!(summary.metadata_indexes.len(), 1);
+        let index = &summary.metadata_indexes[0];
+        assert_eq!(index.name, "dimos.recorder");
+        let report = mcap::read::metadata(bytes, index).unwrap();
+        assert_eq!(report.name, index.name);
+        assert_eq!(
+            report.metadata,
+            BTreeMap::from([("dropped".into(), dropped.to_string())])
+        );
+    }
+
     #[test]
     fn records_each_key_on_its_own_channel() {
         let dir = tempfile::tempdir().unwrap();
@@ -585,6 +611,7 @@ mod tests {
 
         let bytes = std::fs::read(&path).unwrap();
         let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
+        assert_drops(&bytes, &summary, 0);
         assert_eq!(summary.stats.unwrap().message_count, 5);
 
         let mut written = Vec::new();
@@ -675,6 +702,7 @@ mod tests {
         assert!(!recorder.record(odom, whole(&[0; 10]), 3).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 4).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 5).unwrap());
+        assert!(!recorder.record("dimos/new", whole(&[]), 5).unwrap());
         assert_eq!(recorder.stats().bytes_in_flight, 2 * held_bytes(10));
 
         release.send(()).unwrap();
@@ -696,6 +724,13 @@ mod tests {
         assert_eq!(finished.bytes_in_flight, 0);
         assert_eq!(finished.keys[odom], counts(2, 1));
         assert_eq!(finished.keys[scan], counts(1, 2));
+        assert_eq!(finished.dropped_on_new_keys, 1);
+
+        let bytes = std::fs::read(dir.path().join("memory.mcap")).unwrap();
+        let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
+        assert_drops(&bytes, &summary, 4);
+        assert_eq!(summary.channels.len(), 2);
+        assert_eq!(summary.stats.unwrap().message_count, 3);
     }
 
     #[test]

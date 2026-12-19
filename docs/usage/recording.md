@@ -79,6 +79,12 @@ health line every minute (memory, messages written and dropped per stream, lag
 and file size). These limits and periods are fields of `RecorderConfig` in
 `dimos/experimental/memory/rust_cli_recorder.py`.
 
+The Rust recorder saves its total drop count in MCAP metadata before writing
+the file index. `dimos mem summary memory.mcap` shows this count below the
+table, including zero. If the line is absent, the count is unknown. It covers
+only messages the recorder rejected. It cannot tell you whether every message
+reached the recorder or whether the file finished syncing to disk.
+
 ### Recording a running instance
 
 The same recorder can attach to an instance that is already running, and detach
@@ -146,7 +152,22 @@ directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
-View contents of the memory by stream:
+To find pauses in a finished local recording, run `dimos mem summary <file> --timing`
+with a `.db` or `.mcap` path. The timing table shows the largest gap between
+consecutive observations in time order for each stream. Start and end are in
+seconds from the earliest observation across all streams. SQLite uses the
+stored `ts`. MCAP uses `publish_time` on channels marked for it and `log_time`
+otherwise. If an MCAP message cannot be mapped to a unique stream, timing
+stops and names the topic. The first gap wins a tie. Fewer than two observations
+give a dash. Equal timestamps give a zero interval. A long gap can be normal
+for an event stream.
+
+Use Start as a seek offset only when replay can read the same earliest
+observation. For example, timing includes SQLite streams with unknown payload
+types that replay may skip. Seek slightly earlier to see both sides of a gap.
+
+Omit `--timing` to see the standard summary with poses and payload sizes.
+
 ```console
 $ dimos mem summary recordings/<run-id>/memory.db
 
