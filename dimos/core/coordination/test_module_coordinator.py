@@ -1637,15 +1637,35 @@ def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer(
     assert query.asked == 2
 
 
-def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline() -> None:
+def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
+    mocker: MockerFixture,
+) -> None:
+    from dimos.core.coordination import module_coordinator
     from dimos.core.introspection.module.info import StreamDescriptor
 
     slow = StreamDescriptor("Slow", "map", "out", "Map", "map", None, None)
     asked = threading.Event()
     release = threading.Event()
+    second_waiting = threading.Event()
+    # a deadline no listing reaches, so both can only return once the query answers
+    mocker.patch.object(module_coordinator, "STREAM_QUERY_TIMEOUT_S", 3600.0)
+    real_wait = module_coordinator.wait
+    waits: list[object] = []
+
+    def noted_wait(futures: Any, timeout: float | None = None) -> Any:
+        waits.append(set(futures))
+        if len(waits) == 2:
+            second_waiting.set()
+        return real_wait(futures, timeout=timeout)
+
+    mocker.patch.object(module_coordinator, "wait", noted_wait)
 
     class Query:
+        def __init__(self) -> None:
+            self.calls = 0
+
         def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            self.calls += 1
             asked.set()
             release.wait()
             return [slow]
@@ -1655,17 +1675,21 @@ def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline()
             self.instance_name = "slow"
             self.get_stream_descriptors = Query()
 
+    proxy = Proxy()
     coordinator = ModuleCoordinator()
     # no public way to deploy a module that answers on cue, so the fake goes straight in
-    coordinator._deployed_modules = {"slow": Proxy()}
+    coordinator._deployed_modules = {"slow": proxy}
     listings: list[list[StreamDescriptor]] = []
     first = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
     first.start()
     asked.wait()
-    # a second listing while the first's query is still out shares that query and waits for it too
     second = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
     second.start()
+    # the second listing is waiting, on the very query the first one started
+    second_waiting.wait()
     release.set()
     first.join()
     second.join()
+    assert waits[0] == waits[1]
+    assert proxy.get_stream_descriptors.calls == 1
     assert listings == [[slow._replace(module="slow")]] * 2

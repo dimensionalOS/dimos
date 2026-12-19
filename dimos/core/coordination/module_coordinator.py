@@ -288,19 +288,20 @@ class ModuleCoordinator(Resource):
                 asks[query] = module
             self._stream_queries = {module: query for query, module in asks.items()}
             self._missed_queries &= set(asks)
-        _done, late = wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
+        wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
         descriptors: list[StreamDescriptor] = []
         # not _modules_lock, which a restart holds throughout, so answers already in still make the deadline
         with self._stream_queries_lock:
             for future, module in asks.items():
-                if future in late or timed_out(future):
+                # done read once, so a retry finishing mid-check can't make result() raise
+                answered = future.done() and not isinstance(future.exception(), TimeoutError)
+                if not answered:
                     if future in waited:
                         logger.warning(
                             "module never answered its stream query", module=module.instance_name
                         )
-                    self._missed_queries.add(future)
-                    continue
-                if not future.done():
+                    if future.done() or future in waited:
+                        self._missed_queries.add(future)
                     continue
                 # answered: it is read now, and the next listing asks this module afresh
                 self._missed_queries.discard(future)
