@@ -70,20 +70,31 @@ With a preloaded tote, save just `steps[2:]`. The original `load` and `deliver`
 shortcuts still run the same motions continuously. Separate steps keep the
 grasp active and monitor the jaws while waiting. A pick receipt records the
 lift and measured grip. Check `context.possession` for current evidence.
-Carrying ends above the receiving bench. Placement confirms release and
-recounts six bottles. This G1 provider supports the surveyed pair of benches,
-a six-bottle manifest and measured vacant pockets. For multiple loose
-bottles, repeat the first two steps for each requested pickup. With
-`station.py --delivery --wrist --bottles 6`, the saved routine contains
-15 steps. Stage six loose bottles and an empty tote for that routine.
-The count specifies how many transfers to request. It does not move props
-or expose their simulated poses to the skills.
+Carrying ends above the receiving bench. Placement confirms release. With
+[learned perception](#train-head-camera-perception-for-an-empty-tote) the
+provider reports the estimated contents. To choose another bottle after
+each release while the provider still reports `ready`, use the five steps
+above with this call in place of `save_routine`.
+
+```python
+routine = skills.save_routine(
+    "Load and deliver", steps, repeat={"through": 2, "while_state": "ready"}
+)
+```
+
+The example targets two surveyed benches and six pockets. For a fixed
+sequence, `station.py --delivery --wrist --bottles 6` produces 15 steps.
+The count specifies how many transfers to request. It does not move props.
+A geometric candidate retains its original inventory checks.
 
 ## Evaluate a complete delivery
 
 `delivery.py` runs the contextual actions in stepped Sim2. It creates a new
-controller and rechecks the visible inventory before each reach. The experiment
-specifies how many bottles to transfer. The controller receives no reset poses,
+controller and rechecks the visible inventory before each reach. With
+learned perception, the reset count sets the experiment's time budget.
+The observed load determines whether to request another pickup. With a
+geometric candidate the reset count also sets the number of transfers.
+The controller receives no reset poses,
 contact forces or simulator object IDs. In the office fixture the final bottle
 starts outside. Additional loose bottles may be staged in
 `additional_loose_xy_m`, keyed by the corresponding load prim.
