@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -112,6 +112,9 @@ class ModuleCoordinator(Resource):
             for cls in manager_types
         }
         self._deployed_modules = {}
+        # a stream query still in flight is reused by the next listing, so a module that never answers holds one thread
+        self._stream_queries: dict[str, Future[list[StreamDescriptor]]] = {}
+        self._stream_query_pool = ThreadPoolExecutor(thread_name_prefix="stream-query")
         self._instance_classes: dict[str, type[ModuleBase]] = {}
         self._deployed_atoms: dict[str, BlueprintAtom] = {}
         self._resolved_module_refs: dict[tuple[str, str], str] = {}
@@ -146,6 +149,7 @@ class ModuleCoordinator(Resource):
             if self._coordinator_rpc is not None:
                 self._coordinator_rpc.stop()
                 self._coordinator_rpc = None
+        self._stream_query_pool.shutdown(wait=False, cancel_futures=True)
 
         def _stop_manager(m: WorkerManager) -> None:
             try:
@@ -247,10 +251,15 @@ class ModuleCoordinator(Resource):
             return [descriptor._replace(module=module.instance_name) for descriptor in answer or []]
 
         # one shared deadline, and unfinished asks are left behind, so a send blocked by congestion can't hold the answer
-        pool = ThreadPoolExecutor(max_workers=len(modules))
-        asks = {pool.submit(ask, module): module for module in modules}
+        asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
+        with self._modules_lock:
+            for module in modules:
+                query = self._stream_queries.get(module.instance_name)
+                if query is None or query.done():
+                    query = self._stream_query_pool.submit(ask, module)
+                    self._stream_queries[module.instance_name] = query
+                asks[query] = module
         _done, late = wait(asks, timeout=STREAM_QUERY_TIMEOUT_S)
-        pool.shutdown(wait=False)
         descriptors: list[StreamDescriptor] = []
         for future, module in asks.items():
             if future in late or isinstance(future.exception(), TimeoutError):
