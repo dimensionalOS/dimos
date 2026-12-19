@@ -13,7 +13,11 @@ export type LoadStatus =
   | { readonly state: "loaded"; readonly result: LoadResult; readonly at: EpochMs }
   | { readonly state: "failed"; readonly error: string; readonly attempt: number; readonly retryAt: EpochMs };
 
-export const LoadResultSchema = Type.Object({ loaded: Type.Array(Type.String()), already: Type.Array(Type.String()) });
+export const LoadResultSchema = Type.Object({
+  loaded: Type.Array(Type.String()),
+  already: Type.Array(Type.String()),
+  mcp_url: Type.String(),
+});
 
-/** The one JSON line `dimos agent load` prints: module classes it started and classes already running. */
+/** Modules and the current endpoint reported by `dimos agent load`. */
 export type LoadResult = Static<typeof LoadResultSchema>;

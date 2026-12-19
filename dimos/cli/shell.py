@@ -25,6 +25,7 @@ import typer
 from typing_extensions import NotRequired
 
 from dimos.cli import theme
+from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import ModuleInfo, RpcInfo
 from dimos.core.rpc_client import RPCClient
 from dimos.core.run_registry import get_most_recent
@@ -159,7 +160,11 @@ def _calibration(app: Dimos) -> CalibrationShell | None:
 
 
 def _print_shell_banner(cal: CalibrationShell | None = None) -> None:
-    entry = get_most_recent(alive_only=True)
+    entry = get_most_recent(
+        alive_only=True,
+        domain_id=global_config.domain_id,
+        include_legacy="domain_id" not in global_config.model_fields_set,
+    )
     run = (
         f"run {entry.run_id} ({entry.blueprint})"
         if entry is not None

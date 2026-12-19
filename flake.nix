@@ -48,12 +48,17 @@
           buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
             dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
           };
-          # every python dependency of a package, transitively
+          # every python dependency of a package, transitively, with those of the extras it asks for (torch -> cuda-toolkit[cudart] -> nvidia-cuda-runtime-cu12)
           pythonDepsOf = final: name:
             let
-              direct = builtins.attrNames (final.${name}.passthru.dependencies or { });
+              depsOf = name: extras:
+                let
+                  passthru = final.${name}.passthru;
+                  direct = lib.zipAttrsWith (_: lib.concatLists) ([ (passthru.dependencies or { }) ] ++ map (extra: passthru.optional-dependencies.${extra} or { }) extras);
+                in
+                lib.unique (builtins.attrNames direct ++ lib.concatLists (lib.mapAttrsToList depsOf direct));
             in
-            lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
+            depsOf name [ ];
 
           dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
           lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
@@ -73,14 +78,36 @@
               done
             fi
             '';
-          } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) {
-            # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
-            postFixup = (old.postFixup or "") + ''
+          } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+            postFixup = (old.postFixup or "")
+              # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
+              + lib.optionalString (lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) ''
               find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
                 changed=""
                 for dir in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib") (pythonDepsOf final name)}; do
                   # fails (and is skipped) for files that aren't Mach-O
                   if [ -d "$dir" ] && install_name_tool -add_rpath "$dir" "$file" 2>/dev/null; then changed=1; fi
+                done
+                if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
+              done
+            ''
+              # a wheel's @loader_path link into a dependency's folder (drake's ../../mosek/libmosek64.dylib) points at nothing
+              # once nix gives each package its own store path, so it's pointed at that dependency's copy
+              + lib.optionalString (pythonDepsOf final name != [ ]) ''
+              site=$out/${python.sitePackages}
+              find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
+                changed=""
+                for ref in $(otool -L "$file" 2>/dev/null | awk 'NR > 1 && $1 ~ /^@loader_path\// { print $1 }'); do
+                  target="$(dirname "$file")/''${ref#@loader_path/}"
+                  if [ -e "$target" ]; then continue; fi
+                  under_site=$(realpath -m --relative-to="$site" "$target")
+                  for dep_site in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}") (pythonDepsOf final name)}; do
+                    if [ -e "$dep_site/$under_site" ]; then
+                      install_name_tool -change "$ref" "$dep_site/$under_site" "$file"
+                      changed=1
+                      break
+                    fi
+                  done
                 done
                 if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
               done
@@ -120,7 +147,15 @@
                 }
                 // pythonFixes name old));
 
-          pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
+          # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
+          # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
+          newestMacos = lib.foldl' (latest: version: if lib.versionOlder latest version then version else latest) "11.0" (lib.concatMap (package:
+            lib.concatMap (wheel: let matched = builtins.match ".*-macosx_([0-9]+)_([0-9]+)_arm64[.]whl" wheel.url; in
+              lib.optional (matched != null) "${builtins.elemAt matched 0}.${builtins.elemAt matched 1}") (package.wheels or [ ])) lockPackages);
+          stdenv = if pkgs.stdenv.hostPlatform.isDarwin
+            then pkgs.stdenv.override { targetPlatform = pkgs.stdenv.targetPlatform // { darwinSdkVersion = newestMacos; }; }
+            else pkgs.stdenv;
+          pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python stdenv; }).overrideScope (
             lib.composeManyExtensions [
               pyproject-build-systems.overlays.wheel
               lockOverlay
@@ -143,9 +178,9 @@
           # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" "lint" ]; };
           core = py.devEnv "core" { dimos = [ ]; };
           sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
           go2 = py.devEnv "go2" go2Spec;
@@ -282,6 +317,7 @@
           { vals.pkg=pkgs.libjpeg_turbo; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.libpng;        flags={}; }
           { vals.pkg=pkgs.libidn2;       flags.ldLibraryGroup=true; }
+          { vals.pkg=pkgs.libusb1;       flags.ldLibraryGroup=true; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
 
           ### Docs generators
           { vals.pkg=pkgs.pikchr;        flags={}; }
@@ -295,12 +331,17 @@
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
 
           ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
-          # the aarch64 wheel links libgfortran
-          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the aarch64 wheel links libgfortran and libidn2
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.libidn2 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the x86_64 wheel links libidn2 and libusb-1.0
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.libidn2 pkgs.libusb1 ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # its MPI, PMIx, UCX and libfabric plugins are optional (multi-node) and loaded on demand
+          { vals.forPython=[ "nvidia-nvshmem-cu12" ];   vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.ignoreMissingLibs=[ "libmpi.so.40" "libpmix.so.2" "liboshmem.so.40" "libucs.so.0" "libucp.so.0" "libfabric.so.1" ]; }
           # its sdist compiles against it
           { vals.forPython=[ "pyaudio" ];               vals.pythonLib=pkgs.portaudio; }
           # optional parts that link libraries from elsewhere: the machine's CUDA driver, open3d's torch ops
@@ -380,17 +421,23 @@
         # the env-specific part of every dev shell
         pythonHook = env: ''
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          # the editable env imports dimos from this checkout
-          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           unset PYTHONPATH
-          # uv may edit uv.lock, but never builds or syncs an env of its own
-          export UV_NO_SYNC=1
           export UV_PYTHON="${py.python}/bin/python"
           export UV_PYTHON_DOWNLOADS=never
-          # `uv run` uses the nix env instead of making an empty .venv
-          export UV_PROJECT_ENVIRONMENT="${env}"
           # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
           export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+        '' + pkgs.lib.optionalString (!isCheckout && pkgs.stdenv.hostPlatform.isLinux) ''
+          # uv installs nixpkgs' pyaudio wheel instead of building the sdist, whose setup.py puts the host's /usr/include before nix's glibc headers
+          export UV_FIND_LINKS="${py.python.pkgs.pyaudio.dist}"
+        '' + pkgs.lib.optionalString isCheckout ''
+          # the editable env imports dimos from this checkout
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          # `uv run` uses the nix env instead of making an empty .venv
+          export UV_PROJECT_ENVIRONMENT="${env}"
+          # dimos.msgs.raw is generated from dimos/messages, which setup.py does only when uv builds dimos
+          ${py.python}/bin/python "$PROJECT_ROOT/dimos/messages/generate_python.py" "$PROJECT_ROOT/dimos/msgs/raw" || echo "warning: could not generate dimos/msgs/raw" >&2
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
@@ -416,6 +463,9 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
+        # a dimos source checkout, not a library project that only downloaded this flake
+        isCheckout = builtins.pathExists ./pyproject.toml
+          && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
           buildInputs = [ env ] ++ devPackages;
@@ -423,7 +473,8 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          default = devShell devEnvs.default;
+          # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
+          default = devShell (if isCheckout then devEnvs.default else py.python);
           # dimos with no extras, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];

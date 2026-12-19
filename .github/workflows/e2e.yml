@@ -78,6 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            bubblewrap \
             `# Compiler toolchain for the in-tree pybind11 C++ extension.` \
             build-essential \
             `# Runtime lib for opencv-python (cv2 loads libGL.so.1 on import).` \
@@ -89,6 +90,8 @@ jobs:
             libpango-1.0-0 libxcomposite1 libxdamage1 libxkbcommon0 libxrandr2 \
             `# Rerun viewer pulls in X11 keyboard bindings when DISPLAY is set.` \
             libxkbcommon-x11-0
+      - name: Check Linux namespace permissions
+        run: bwrap --ro-bind / / --unshare-uts --unshare-net --unshare-pid --proc /proc -- /bin/true
       - name: Install dependencies
         run: uv sync --group tests-self-hosted --frozen
       - name: Build C++ extensions in-place

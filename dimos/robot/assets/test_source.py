@@ -15,7 +15,9 @@
 from copy import deepcopy
 import os
 from pathlib import Path
+from typing import Any
 
+from pydantic import RootModel
 import pytest
 
 from dimos.protocol.encode.cbor import decode, encode
@@ -104,6 +106,16 @@ def test_lazy_path_metadata_uses_relative_path_without_checkout(
     assert model_path.stem == "model"
     assert model_path.suffix == ".urdf"
     assert model_path.parent.name == "testbot"
+    assert git_cache.resolve_calls == []
+
+
+def test_model_dump_preserves_lazy_path_without_checkout(
+    robot_source: tuple[RobotDescriptionSource, RecordingGitAssetCache],
+) -> None:
+    source, git_cache = robot_source
+    path = source / "robots/testbot/model.urdf"
+
+    assert RootModel[Any](path).model_dump() is path
     assert git_cache.resolve_calls == []
 
 
