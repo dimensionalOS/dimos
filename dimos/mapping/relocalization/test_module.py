@@ -23,6 +23,7 @@ import pytest
 import reactivex as rx
 from reactivex import Subject
 from reactivex.testing import TestScheduler
+from scipy.spatial.transform import Rotation
 
 from dimos.mapping.relocalization import utils
 from dimos.mapping.relocalization.fusion import (
@@ -215,7 +216,7 @@ def test_the_premap_is_placed_once_and_later_fixes_move_world_to_map(module):
 
 def _estimate(x, sigma_m, ts, frame_id="map", sigma_deg=1.0):
     """The premap *x* along *frame_id*, as a relocalization source publishes it."""
-    covariance = np.diag([sigma_m**2] * 3 + [math.radians(sigma_deg) ** 2])
+    covariance = np.diag([sigma_m**2] * 3 + [math.radians(sigma_deg) ** 2] * 3)
     map_in_frame = _fix(x, frame_id=frame_id)
     map_in_frame.ts = ts
     return RelocalizationEstimate(
@@ -258,11 +259,26 @@ def test_estimates_are_fused_into_the_fix_and_a_far_one_is_rejected(module):
     np.testing.assert_allclose(math.sqrt(covariance[0, 0]), 0.05, atol=1e-3)
 
 
+def test_an_estimates_roll_and_pitch_reach_the_fix(module):
+    m = module(map_frame="premap", live_frame="map")
+    _without_a_bus(m)
+    tilted = np.eye(4)
+    tilted[:3, :3] = Rotation.from_euler("xyz", [1.0, -2.0, 30.0], degrees=True).as_matrix()
+    tilted[:3, 3] = [2.0, 0.0, 0.5]
+    map_to_premap = Transform.from_matrix(tilted, frame_id="map", child_frame_id="premap", ts=100.0)
+    m._on_estimate(
+        RelocalizationEstimate(
+            pose_message(MapFix(map_to_premap, np.eye(6) * 1e-4)), wrong_place_chance=0.1
+        )
+    )
+    np.testing.assert_allclose(m._map_fix.to_matrix(), tilted, atol=1e-9)
+
+
 def test_an_estimate_fusion_cannot_weigh_is_dropped_and_the_next_is_still_fused(module):
     m = module(map_frame="premap", live_frame="map")
     published = _without_a_bus(m)
     unweighable = RelocalizationEstimate(
-        pose_message(MapFix(_fix(9.0, frame_id="map"), np.zeros((4, 4)))), wrong_place_chance=0.1
+        pose_message(MapFix(_fix(9.0, frame_id="map"), np.zeros((6, 6)))), wrong_place_chance=0.1
     )
     m._fuse_or_drop(unweighable)
     assert m.fix is None and published == []

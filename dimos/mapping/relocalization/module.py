@@ -31,6 +31,7 @@ import time
 from typing import Any
 import uuid
 
+import numpy as np
 import reactivex as rx
 from reactivex import Subject, operators as ops
 from reactivex.scheduler import EventLoopScheduler
@@ -45,12 +46,11 @@ from dimos.mapping.relocalization.fusion import (
     MapFix,
     Outcome,
     RelocalizationEstimate,
+    Vector,
     pose_message,
     read_pose,
     reexpressed,
-    transform_of,
     usable,
-    xyz_yaw,
 )
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
@@ -228,12 +228,14 @@ class PremapModule(Module):
                 frame=msg.frame_id,
             )
             return
-        estimate = Estimate(msg.ts, xyz_yaw(in_live), covariance, sent.wrong_place_chance)
+        estimate = Estimate(msg.ts, in_live.to_matrix(), covariance, sent.wrong_place_chance)
         with self._lock:
-            outcome = self.fusion.add(estimate, self._robot_xy())
+            outcome = self.fusion.add(estimate, self._robot_position())
             fused = self.fusion.fix
         assert fused is not None
-        live_to_map = transform_of(fused.pose, self._live_frame, self.map_frame, fused.stamp)
+        live_to_map = Transform.from_matrix(
+            fused.pose, frame_id=self._live_frame, child_frame_id=self.map_frame, ts=fused.stamp
+        )
         if outcome is Outcome.REJECTED:
             logger.info(
                 "relocalize estimate rejected: far from a fix no likelier to be in the wrong place",
@@ -258,7 +260,7 @@ class PremapModule(Module):
             self._live_frame, frame, ts, self.config.estimate_tf_tolerance_s, warn=False
         )
 
-    def _robot_xy(self) -> tuple[float, float]:
+    def _robot_position(self) -> Vector:
         """The robot in the live frame, its origin (with one warning) when tf has no body frame."""
         to_body = self.tfbuffer.get(self._live_frame, self.config.body_frame, warn=False)
         if to_body is None:
@@ -268,8 +270,8 @@ class PremapModule(Module):
                     "odometry drift is taken at the frame's origin"
                 )
             self._body_frame_missing = True
-            return 0.0, 0.0
-        return float(to_body.translation.x), float(to_body.translation.y)
+            return np.zeros(3)
+        return np.asarray(to_body.translation.to_numpy(), dtype=np.float64)
 
     def _smoothed(self, tf: Transform, ts: float) -> Transform:
         """The current fix moved toward *tf*, further the longer since the last fix."""

@@ -14,15 +14,16 @@
 
 """Fusing estimates of where the map is into one fix.
 
-An estimate is the map's pose in a frame as x, y, z, yaw, with a 4x4 covariance and the chance
-that it is in the wrong place altogether.
-The covariance is of a small motion made in that frame: a turn about its origin, then a shift.
+An estimate is the map's pose in a frame, with a 6x6 covariance and the chance that it is in the
+wrong place altogether.
+The covariance is of a small motion made in that frame, a turn about its origin, then a shift.
+Its axes are the shift along x, y, z, then the turn about x, y, z.
 Estimates that agree are fused by covariance intersection, so repeated errors never make the
 fix more certain than its best estimate. Of two that disagree, the one less likely to be in the
 wrong place is kept. Pure computation, with ``module.py`` as the runtime.
 
     fusion = EstimateFusion(FusionConfig())
-    outcome = fusion.add(Estimate(stamp, pose, covariance, wrong_place_chance), robot_xy)
+    outcome = fusion.add(Estimate(stamp, pose, covariance, wrong_place_chance), robot_position)
     fusion.fix  # the fused estimate, or None before the first
 """
 
@@ -36,19 +37,15 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import minimize_scalar
+from scipy.spatial.transform import Rotation
 from scipy.stats import chi2
 
 from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import PoseWithCovarianceStamped
-from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.service.spec import BaseConfig
 
 Vector = NDArray[np.float64]
 Matrix = NDArray[np.float64]
-
-# Where x, y, z and yaw sit in a pose message's 6x6 covariance
-_POSE_AXES = [0, 1, 2, 5]
 
 
 class FusionConfig(BaseConfig):
@@ -56,6 +53,8 @@ class FusionConfig(BaseConfig):
     position_drift_m_per_min: float = 0.1
     # Sigma (deg) that odometry drift adds to the fix's yaw in one minute
     yaw_drift_deg_per_min: float = 0.5
+    # Sigma (deg) that odometry drift adds to the fix's roll and pitch in one minute
+    tilt_drift_deg_per_min: float = 0.1
     # An estimate disagrees with the fix when it is further from it than this share of right ones would be
     gate_probability: float = 0.999
     # Between a fix and estimates equally likely to be in the wrong place: this many such estimates
@@ -68,7 +67,7 @@ class FusionConfig(BaseConfig):
 class RelocalizationEstimate(NamedTuple):
     """What a relocalization source publishes: where it puts the map, and how far to trust that."""
 
-    # The map's pose in the message's frame, any tf frame whose z is up, with its x, y, z, yaw covariance
+    # The map's pose in the message's frame, any tf frame, with its covariance
     pose: PoseWithCovarianceStamped
     # Chance (0-1) that the estimate is in the wrong place altogether, which no covariance says
     wrong_place_chance: float
@@ -78,8 +77,8 @@ class Estimate(NamedTuple):
     """The map's pose in a frame at a time, and how sure it is."""
 
     stamp: float
-    # x, y, z, yaw
-    pose: Vector
+    # frame -> map, 4x4
+    pose: Matrix
     covariance: Matrix
     wrong_place_chance: float
 
@@ -89,7 +88,7 @@ class MapFix(NamedTuple):
 
     # frame -> map
     transform: Transform
-    # Over x, y, z, yaw: a turn about the frame's origin, then a shift
+    # Over the shift along x, y, z and the turn about x, y, z: a turn about the frame's origin, then a shift
     covariance: Matrix
 
 
@@ -100,70 +99,56 @@ class Outcome(Enum):
     REPLACED = "replaced"
 
 
-def yaw_rotation(yaw: float) -> Matrix:
-    """The 3x3 rotation by *yaw* about z."""
-    cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
-    return np.array([[cos_yaw, -sin_yaw, 0.0], [sin_yaw, cos_yaw, 0.0], [0.0, 0.0, 1.0]])
+def motion_matrix(motion: Vector) -> Matrix:
+    """The 4x4 matrix of *motion*: a turn about the origin, then a shift."""
+    matrix = np.eye(4)
+    matrix[:3, :3] = Rotation.from_rotvec(motion[3:]).as_matrix()
+    matrix[:3, 3] = motion[:3]
+    return matrix
 
 
-def xyz_yaw(tf: Transform) -> Vector:
-    """A transform's x, y, z and yaw."""
-    return np.array([*tf.translation.to_numpy(), tf.rotation.euler.z], dtype=np.float64)
-
-
-def transform_of(pose: Vector, frame_id: str, child_frame_id: str, ts: float) -> Transform:
-    return Transform(
-        translation=Vector3(pose[:3]),
-        rotation=Quaternion.from_euler(Vector3(0.0, 0.0, float(pose[3]))),
-        frame_id=frame_id,
-        child_frame_id=child_frame_id,
-        ts=ts,
-    )
-
-
-def shifted(pose: Vector, motion: Vector) -> Vector:
+def shifted(pose: Matrix, motion: Vector) -> Matrix:
     """*pose* after *motion*: a turn about the frame's origin, then a shift."""
-    return np.array([*(yaw_rotation(motion[3]) @ pose[:3] + motion[:3]), pose[3] + motion[3]])
+    moved: Matrix = motion_matrix(motion) @ pose
+    return moved
 
 
-def motion_between(start: Vector, end: Vector) -> Vector:
+def motion_between(start: Matrix, end: Matrix) -> Vector:
     """The motion that takes *start* to *end*."""
-    turn = math.remainder(end[3] - start[3], math.tau)
-    return np.array([*(end[:3] - yaw_rotation(turn) @ start[:3]), turn])
+    moved = end @ np.linalg.inv(start)
+    return np.array([*moved[:3, 3], *Rotation.from_matrix(moved[:3, :3]).as_rotvec()])
 
 
-def seen_from(covariance: Matrix, frame_in_other: Vector) -> Matrix:
+def seen_from(covariance: Matrix, frame_in_other: Matrix) -> Matrix:
     """*covariance* of a motion in one frame, as that of the same motion in another.
 
-    *frame_in_other* is the first frame's pose in the other one.
+    *frame_in_other* is the first frame's pose in the other one, 4x4.
     """
-    origin_x, origin_y = frame_in_other[0], frame_in_other[1]
-    adjoint = np.eye(4)
-    adjoint[:3, :3] = yaw_rotation(frame_in_other[3])
-    adjoint[:3, 3] = [origin_y, -origin_x, 0.0]
+    rotation, (x, y, z) = frame_in_other[:3, :3], frame_in_other[:3, 3]
+    adjoint = np.zeros((6, 6))
+    adjoint[:3, :3] = adjoint[3:, 3:] = rotation
+    adjoint[:3, 3:] = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]]) @ rotation
     moved: Matrix = adjoint @ covariance @ adjoint.T
     return moved
 
 
 def reexpressed(fix: MapFix, to_frame: Transform) -> MapFix:
     """A fix given in one frame, in the frame *to_frame* leads from."""
-    return MapFix(to_frame + fix.transform, seen_from(fix.covariance, xyz_yaw(to_frame)))
+    return MapFix(to_frame + fix.transform, seen_from(fix.covariance, to_frame.to_matrix()))
 
 
 def pose_message(fix: MapFix) -> PoseWithCovarianceStamped:
-    """A fix as a message: the map's pose in the fix's frame with its x, y, z, yaw covariance."""
-    full = np.zeros((6, 6))
-    full[np.ix_(_POSE_AXES, _POSE_AXES)] = fix.covariance
+    """A fix as a message: the map's pose in the fix's frame with its covariance."""
     return PoseWithCovarianceStamped(
         ts=fix.transform.ts,
         frame_id=fix.transform.frame_id,
         pose=fix.transform.to_pose(),
-        covariance=full,
+        covariance=fix.covariance,
     )
 
 
 def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> MapFix:
-    """The fix a message holds: the map's pose in the message's frame, and its x, y, z, yaw covariance."""
+    """The fix a message holds: the map's pose in the message's frame, and its covariance."""
     map_in_frame = Transform(
         translation=msg.position,
         rotation=msg.orientation,
@@ -171,8 +156,7 @@ def read_pose(msg: PoseWithCovarianceStamped, map_frame: str) -> MapFix:
         child_frame_id=map_frame,
         ts=msg.ts,
     )
-    covariance = np.asarray(msg.covariance_matrix, dtype=np.float64)
-    return MapFix(map_in_frame, covariance[np.ix_(_POSE_AXES, _POSE_AXES)])
+    return MapFix(map_in_frame, np.asarray(msg.covariance_matrix, dtype=np.float64))
 
 
 def usable(covariance: Matrix) -> bool:
@@ -213,26 +197,28 @@ class EstimateFusion:
         self.config = config
         self.fix: Estimate | None = None
         self._rejected: deque[Estimate] = deque()
-        self._gate = float(chi2.ppf(config.gate_probability, df=4))
+        self._gate = float(chi2.ppf(config.gate_probability, df=6))
 
-    def aged(self, stamp: float, robot_xy: tuple[float, float]) -> Matrix:
+    def aged(self, stamp: float, robot_position: Vector) -> Matrix:
         """The fix's covariance at *stamp*, grown by the odometry drift since the fix."""
         assert self.fix is not None
         minutes = max(stamp - self.fix.stamp, 0.0) / 60.0
         position = self.config.position_drift_m_per_min**2 * minutes
+        tilt = math.radians(self.config.tilt_drift_deg_per_min) ** 2 * minutes
         yaw = math.radians(self.config.yaw_drift_deg_per_min) ** 2 * minutes
-        at_robot = np.diag([position, position, position, yaw])
+        at_robot = np.eye(4)
+        at_robot[:3, 3] = robot_position
         grown: Matrix = self.fix.covariance + seen_from(
-            at_robot, np.array([robot_xy[0], robot_xy[1], 0.0, 0.0])
+            np.diag([position, position, position, tilt, tilt, yaw]), at_robot
         )
         return grown
 
-    def add(self, estimate: Estimate, robot_xy: tuple[float, float]) -> Outcome:
-        """Fuse *estimate*, given in the fix's frame, with the robot at *robot_xy* in that frame."""
+    def add(self, estimate: Estimate, robot_position: Vector) -> Outcome:
+        """Fuse *estimate*, given in the fix's frame, with the robot at *robot_position* in that frame."""
         if self.fix is None:
             self.fix = estimate
             return Outcome.FIRST
-        covariance = self.aged(estimate.stamp, robot_xy)
+        covariance = self.aged(estimate.stamp, robot_position)
         if _distance_squared(estimate, self.fix, covariance) <= self._gate:
             self.fix = intersect(self.fix, covariance, estimate)
             return Outcome.FUSED

@@ -97,7 +97,7 @@ def test_replay_starts_each_attempt_once_the_last_one_ends_and_stops_after_the_f
     fix = _fix(90.0, x=1.0)
     attempts = [
         RelocAttempt(None, SimpleNamespace(fitness=0.2)),
-        RelocAttempt(MapFix(fix, np.eye(4)), SimpleNamespace(fitness=0.9)),
+        RelocAttempt(MapFix(fix, np.eye(6)), SimpleNamespace(fitness=0.9)),
     ]
     relocalizer_class = mocker.patch.object(replay_module, "CloudRelocalizer", autospec=True)
     attempt = relocalizer_class.return_value.attempt

@@ -36,7 +36,7 @@ def _surfaces(rng, faces, count=6000):
 
 
 def _sigmas(premap, live):
-    """Sigmas of x, y, z, yaw for *live* refined into *premap* from a start sure to 0.2 m and 2 deg."""
+    """Sigmas of the pose's six axes for *live* refined into *premap* from a start sure to 0.2 m and 2 deg."""
     relocalizer = CloudRelocalizer(PointCloud2.from_numpy(premap).pointcloud, MID360)
     attempt = relocalizer.attempt(
         PointCloud2.from_numpy(live).pointcloud,
@@ -44,7 +44,9 @@ def _sigmas(premap, live):
         "map",
         MapFix(
             Transform(frame_id="world", child_frame_id="map"),
-            np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2]),
+            np.diag(
+                [0.2**2, 0.2**2, 0.05**2, *[math.radians(0.5) ** 2] * 2, math.radians(2.0) ** 2]
+            ),
         ),
     )
     assert attempt.fix is not None
@@ -79,7 +81,7 @@ def test_relocalizer_refuses_below_its_own_threshold(monkeypatch):
     aligned = cloud_relocalizer._Alignment(result, None, None)
     monkeypatch.setattr(CloudRelocalizer, "_prepare", lambda self, cloud: None)
     monkeypatch.setattr(CloudRelocalizer, "_align", lambda self, cloud, initial: aligned)
-    monkeypatch.setattr(CloudRelocalizer, "_match_covariance", lambda self, aligned: np.eye(4))
+    monkeypatch.setattr(CloudRelocalizer, "_match_covariance", lambda self, aligned: np.eye(6))
 
     def relocalizer(threshold):
         return CloudRelocalizer(None, MID360.model_copy(update={"fitness_threshold": threshold}))
@@ -136,12 +138,12 @@ def test_a_near_fix_is_refined_by_icp_alone():
     world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
     live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
     near = Transform(frame_id="world", child_frame_id="map")
-    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(4) * 1e-4)).fix.transform
+    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(6) * 1e-4)).fix.transform
     assert fix is not None
     assert (fix.translation - truth.translation).length() < 0.05
 
 
-def test_a_match_holds_no_tilt_and_still_places_the_cloud_where_it_matched():
+def test_a_match_keeps_its_tilt():
     rng = np.random.default_rng(0)
     # A room 30 m from the map's origin, where a tilt about that origin moves it most
     room = _room(rng) + np.array([30.0, 0.0, 0.0], dtype=np.float32)
@@ -154,8 +156,8 @@ def test_a_match_holds_no_tilt_and_still_places_the_cloud_where_it_matched():
     world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
     live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
     near = Transform(frame_id="world", child_frame_id="map")
-    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(4) * 1e-4)).fix.transform
-    assert abs(fix.rotation.euler.x) < 1e-9 and abs(fix.rotation.euler.y) < 1e-9
+    fix = relocalizer.attempt(live, "world", "map", MapFix(near, np.eye(6) * 1e-4)).fix.transform
+    assert abs(np.degrees(fix.rotation.euler.y) - 0.5) < 0.1
     middle = np.array([*room.mean(axis=0), 1.0])
     apart = (fix.to_matrix() - truth.to_matrix()) @ middle
     assert np.linalg.norm(apart[:3]) < 0.05
@@ -188,9 +190,11 @@ def test_a_start_tighter_than_icp_reaches_is_not_rerun(monkeypatch):
     monkeypatch.setattr(relocalizer, "_refine", lambda *args: runs.append(1) or refine(*args))
     start = Transform(frame_id="world", child_frame_id="map")
     live = PointCloud2.from_numpy(room).pointcloud
-    tight = np.diag([0.02**2, 0.02**2, 0.02**2, math.radians(0.1) ** 2])
+    tight = np.diag([0.02**2] * 3 + [math.radians(0.1) ** 2] * 3)
     assert relocalizer.attempt(live, "world", "map", MapFix(start, tight)).fix is not None
     assert len(runs) == 1
-    loose = np.diag([0.2**2, 0.2**2, 0.05**2, math.radians(2.0) ** 2])
+    loose = np.diag(
+        [0.2**2, 0.2**2, 0.05**2, *[math.radians(0.5) ** 2] * 2, math.radians(2.0) ** 2]
+    )
     relocalizer.attempt(live, "world", "map", MapFix(start, loose))
-    assert len(runs) == 1 + 9
+    assert len(runs) == 1 + 13

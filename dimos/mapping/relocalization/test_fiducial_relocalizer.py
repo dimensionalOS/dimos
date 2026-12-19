@@ -70,7 +70,9 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
     rng = np.random.default_rng(0)
     truth = Transform(
         translation=Vector3(3.0, -2.0, 0.1),
-        rotation=Quaternion.from_euler(Vector3(0.0, 0.0, np.radians(40.0))),
+        rotation=Quaternion.from_euler(
+            Vector3(np.radians(-2.0), np.radians(3.0), np.radians(40.0))
+        ),
         frame_id="odom",
         child_frame_id="map/v1",
     )
@@ -103,6 +105,8 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
     yaw_error, distance_error = fix_error(live_to_map, truth)
     assert abs(yaw_error) < 1.0
     assert distance_error < 0.05
+    # The roll and pitch between the frames are solved too
+    assert np.degrees(live_to_map.rotation.angle_to(truth.rotation)) < 1.5
     # Nothing new since, so nothing to solve
     assert wrong_map.solve() is None
 
@@ -141,15 +145,17 @@ def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_p
 
 
 def test_the_solve_covariance_is_each_tags_sigma_and_the_lever_arm_between_tags():
-    config = FiducialConfig(position_sigma_m=0.03, yaw_sigma_deg=2.0)
+    config = FiducialConfig(position_sigma_m=0.03, orientation_sigma_deg=2.0)
     # One tag at the origin with an orientation: its own sigmas, nothing more
-    alone = solve_covariance(np.zeros((1, 3)), np.zeros(1), np.array([True]), config)
-    np.testing.assert_allclose(np.sqrt(np.diag(alone)), [0.03, 0.03, 0.03, math.radians(2.0)])
-    # Two tags 2 m apart, neither with an orientation: yaw is held by their separation alone
-    pair = np.array([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
-    apart = solve_covariance(pair, np.zeros(2), np.array([False, False]), config)
+    alone = solve_covariance(np.zeros((1, 3)), np.zeros(1), 1, config)
+    np.testing.assert_allclose(np.sqrt(np.diag(alone)), [0.03] * 3 + [math.radians(2.0)] * 3)
+    # Four tags 1 m from the origin on the floor plane, none with an orientation: the turn is held by their separation alone
+    square = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
+    apart = solve_covariance(square, np.zeros(4), 0, config)
+    np.testing.assert_allclose(math.sqrt(apart[0, 0]), 0.03 / 2.0)
+    # All four swing about z, two about x
+    np.testing.assert_allclose(math.sqrt(apart[5, 5]), 0.03 / 2.0)
     np.testing.assert_allclose(math.sqrt(apart[3, 3]), 0.03 / math.sqrt(2.0))
-    np.testing.assert_allclose(math.sqrt(apart[0, 0]), 0.03 / math.sqrt(2.0))
     # A looser track holds the pose less
-    spread = solve_covariance(np.zeros((1, 3)), np.array([0.04]), np.array([True]), config)
+    spread = solve_covariance(np.zeros((1, 3)), np.array([0.04]), 1, config)
     np.testing.assert_allclose(math.sqrt(spread[0, 0]), 0.05)

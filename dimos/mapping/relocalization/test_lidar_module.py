@@ -104,7 +104,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch, tmp_path
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
         asyncio.run(m.handle_map_source(String(str(path))))
-        asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(tf, np.eye(4)))))
+        asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(tf, np.eye(6)))))
         clouds.on_next(cloud)
     assert attempts == [tf]
     # Refused or not, every attempt's fitness goes out
@@ -136,7 +136,7 @@ def test_after_an_accepted_estimate_matching_waits_for_the_fused_fix_but_not_for
         def attempt(self, cloud, cloud_frame, map_frame, initial=None):
             initial_fix = None if initial is None else initial.transform
             attempts.append(initial_fix)
-            return RelocAttempt(MapFix(_fix(2.0), np.eye(4)), SimpleNamespace(fitness=0.9))
+            return RelocAttempt(MapFix(_fix(2.0), np.eye(6)), SimpleNamespace(fitness=0.9))
 
     m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
     clouds = Subject()
@@ -363,9 +363,9 @@ def test_a_cloud_in_the_map_frame_is_refined_into_an_estimate_in_that_frame(modu
     m = module(live_frame="map", relocalize_once=False)
     published = estimates(m)
     answer_tf(m, {("map", "world"): _fix(0.5, "map", "world")})
-    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0), np.eye(4)))))
+    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0), np.eye(6)))))
     seen = []
-    covariance = np.diag([0.1, 0.2, 0.3, 0.4])
+    covariance = np.diag([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
 
     class FakeRelocalizer:
         def attempt(self, cloud, cloud_frame, map_frame, initial=None):
@@ -395,7 +395,7 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
     m = module(live_frame="map", relocalize_once=False, global_after_refusals=2)
     published = estimates(m)
     answer_tf(m, {})
-    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0, "map"), np.eye(4)))))
+    asyncio.run(m.handle_relocalization_fix(pose_message(MapFix(_fix(2.0, "map"), np.eye(6)))))
     seen = []
     right = _fix(5.0, "map")
 
@@ -403,7 +403,7 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
         def attempt(self, cloud, cloud_frame, map_frame, initial=None):
             initial_fix = None if initial is None else initial.transform
             seen.append(initial_fix is None)
-            found = MapFix(right, np.eye(4)) if initial_fix is None else None
+            found = MapFix(right, np.eye(6)) if initial_fix is None else None
             return RelocAttempt(found, SimpleNamespace(fitness=0.1))
 
     m._relocalizer, m._map_frame = FakeRelocalizer(), "premap"
@@ -450,7 +450,7 @@ def test_clouds_without_a_transform_are_skipped(module):
     attempts = []
     m._relocalizer = SimpleNamespace(attempt=lambda *args: attempts.append(args))
     m._map_frame = "premap"
-    m._fix = pose_message(MapFix(Transform(frame_id="map", child_frame_id="premap"), np.eye(4)))
+    m._fix = pose_message(MapFix(Transform(frame_id="map", child_frame_id="premap"), np.eye(6)))
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="nowhere"))
     assert attempts == []
     assert m._refusals == 0

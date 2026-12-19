@@ -37,10 +37,8 @@ from dimos.mapping.relocalization.fusion import (
     MapFix,
     Matrix,
     motion_between,
+    motion_matrix,
     seen_from,
-    transform_of,
-    xyz_yaw,
-    yaw_rotation,
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.protocol.service.spec import BaseConfig
@@ -71,16 +69,6 @@ class _Alignment(NamedTuple):
     result: RegistrationResult
     source: PointCloud
     target: PointCloud
-    # Roll and pitch (deg) the registration had before they were left out
-    tilt_deg: float = 0.0
-
-
-def _level(placement: Matrix, about: Matrix) -> Matrix:
-    """*placement* without its roll and pitch, turned about the point *about* so that point lands where it did."""
-    level = np.eye(4)
-    level[:3, :3] = yaw_rotation(math.atan2(placement[1, 0], placement[0, 0]))
-    level[:3, 3] = placement[:3, :3] @ about + placement[:3, 3] - level[:3, :3] @ about
-    return level
 
 
 class RelocAttempt(NamedTuple):
@@ -126,8 +114,8 @@ class RelocalizeConfig(BaseConfig):
     # Sigmas of the error all points of a cloud share (calibration, the premap, drift inside the cloud):
     # a shift (m) and a turn about the cloud's middle (deg)
     shared_error_m: float = 0.05
-    shared_yaw_error_deg: float = 0.3
-    # A refinement's covariance also takes the spread of ICP rerun from 8 starts across the start's own covariance,
+    shared_turn_error_deg: float = 0.3
+    # A refinement's covariance also takes the spread of ICP rerun from 12 starts across the start's own covariance,
     # when those starts are further off than ICP's widest stage reaches
     spread_starts: bool = True
     # OpenMP threads one align may use (Open3D's RANSAC / ICP / FPFH); 0 keeps OpenMP's default, every core
@@ -243,24 +231,7 @@ class CloudRelocalizer:
             coarse_T = result.transformation
         return _Alignment(result, source, target)
 
-    def _leveled(self, aligned: _Alignment) -> _Alignment:
-        """*aligned* without its roll and pitch, which a fix does not hold, scored again as it then lies."""
-        import open3d as o3d
-
-        cfg = self.config
-        placement = np.asarray(aligned.result.transformation)
-        middle = np.asarray(aligned.source.points).mean(axis=0)
-        result = o3d.pipelines.registration.evaluate_registration(
-            aligned.source,
-            aligned.target,
-            cfg.voxel_fine * cfg.icp_dist_factor,
-            _level(placement, middle),
-        )
-        tilt_deg = math.degrees(math.acos(min(max(float(placement[2, 2]), -1.0), 1.0)))
-        return _Alignment(result, aligned.source, aligned.target, tilt_deg)
-
     def _align(self, local_map: PointCloud, initial: Matrix | None) -> _Alignment:
-        """The best registration, level: its fitness is that of the placement a fix can hold."""
         import open3d as o3d
 
         cfg = self.config
@@ -268,7 +239,7 @@ class CloudRelocalizer:
         _limit_openmp_threads(cfg.threads)
 
         if initial is not None:
-            return self._leveled(self._refine(self._fine(local_map), initial))
+            return self._refine(self._fine(local_map), initial)
         source = self._prepare(local_map)
         dist = cfg.voxel_coarse * cfg.coarse_dist_factor
 
@@ -290,7 +261,7 @@ class CloudRelocalizer:
             )
 
         scored = [
-            self._leveled(self._refine(source.fine, np.asarray(hypothesis().transformation)))
+            self._refine(source.fine, np.asarray(hypothesis().transformation))
             for _ in range(max(cfg.ransac_restarts, 1))
         ]
         return max(scored, key=lambda aligned: aligned.result.fitness)
@@ -302,22 +273,22 @@ class CloudRelocalizer:
         placement = np.asarray(aligned.result.transformation)
         placed = np.asarray(aligned.source.points)[pairs[:, 0]] @ placement[:3, :3].T
         normals = np.asarray(aligned.target.normals)[pairs[:, 1]]
-        rows = np.column_stack(
-            [normals, normals[:, 1] * placed[:, 0] - normals[:, 0] * placed[:, 1]]
-        )
+        rows = np.column_stack([normals, np.cross(placed, normals)])
         values, vectors = np.linalg.eigh(rows.T @ rows)
         inverse = (vectors / np.maximum(values, values.max() * 1e-9)) @ vectors.T
         held = inverse @ rows.T @ rows
-        middle = placed.mean(axis=0)
+        at_middle = np.eye(4)
+        at_middle[:3, 3] = placed.mean(axis=0)
         shared = seen_from(
-            np.diag([cfg.shared_error_m**2] * 3 + [math.radians(cfg.shared_yaw_error_deg) ** 2]),
-            np.array([middle[0], middle[1], 0.0, 0.0]),
+            np.diag(
+                [cfg.shared_error_m**2] * 3 + [math.radians(cfg.shared_turn_error_deg) ** 2] * 3
+            ),
+            at_middle,
         )
         in_map = cfg.point_noise_m**2 * inverse + held @ shared @ held.T
         to_live = np.eye(4)
-        to_live[:3, :3] = yaw_rotation(-math.atan2(placement[1, 0], placement[0, 0]))
-        covariance: Matrix = to_live @ in_map @ to_live.T
-        return covariance
+        to_live[:3, :3] = placement[:3, :3].T
+        return seen_from(in_map, to_live)
 
     def _start_spread(
         self, aligned: _Alignment, initial: Matrix, initial_covariance: Matrix
@@ -331,26 +302,19 @@ class CloudRelocalizer:
         root = vectors * np.sqrt(np.maximum(values, 0.0) * len(values))
         motions = [sign * column for column in root.T for sign in (1.0, -1.0)]
         points = np.asarray(aligned.source.points)
-        turned = np.column_stack([-points[:, 1], points[:, 0], np.zeros(len(points))])
         moved = max(
-            float(np.linalg.norm(motion[:3] + motion[3] * turned, axis=1).max())
+            float(np.linalg.norm(motion[:3] + np.cross(motion[3:], points), axis=1).max())
             for motion in motions
         )
         if moved <= cfg.voxel_fine * cfg.icp_dist_factor * 2 ** (max(cfg.icp_stages, 1) - 1):
-            return np.zeros((4, 4))
+            return np.zeros((6, 6))
         target = aligned.target if moved <= _ICP_MARGIN_M else None
-        found = xyz_yaw(Transform.from_matrix(np.linalg.inv(aligned.result.transformation)))
-        middle = points.mean(axis=0)
-        spread = np.zeros((4, 4))
+        found = np.linalg.inv(aligned.result.transformation)
+        spread = np.zeros((6, 6))
         for motion in motions:
-            start = transform_of(motion, "", "", 0.0).to_matrix()
-            rerun = self._refine(aligned.source, initial @ np.linalg.inv(start), target).result
-            landed = xyz_yaw(
-                Transform.from_matrix(
-                    np.linalg.inv(_level(np.asarray(rerun.transformation), middle))
-                )
-            )
-            off = motion_between(found, landed)
+            start = initial @ np.linalg.inv(motion_matrix(motion))
+            rerun = self._refine(aligned.source, start, target).result
+            off = motion_between(found, np.linalg.inv(rerun.transformation))
             spread += np.outer(off, off)
         return spread / len(motions)
 
@@ -375,10 +339,7 @@ class CloudRelocalizer:
         start = None if initial is None else np.asarray(initial.transform.inverse().to_matrix())
         aligned = self._align(local_map, start)
         result = aligned.result
-        logger.info(
-            f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f} "
-            f"without its {aligned.tilt_deg:.2f} deg of tilt"
-        )
+        logger.info(f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f}")
         if result.fitness < self.config.fitness_threshold:
             return RelocAttempt(None, result)
         covariance = self._match_covariance(aligned)

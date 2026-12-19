@@ -15,7 +15,7 @@
 """Placing the live frame in a map of fiducial tags.
 
 One track of sightings per tag, a cross-check of the tracks against the tag map, then one
-x, y, z, yaw solve. Pure computation, with ``fiducial_module.py`` as the runtime.
+solve of the full pose. Pure computation, with ``fiducial_module.py`` as the runtime.
 
     relocalizer = FiducialRelocalizer(tag_map, FiducialConfig())
     relocalizer.add(sighting)
@@ -33,12 +33,11 @@ import threading
 from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.optimize import least_squares
 from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
-from dimos.mapping.relocalization.fusion import MapFix, Matrix, Vector, yaw_rotation
+from dimos.mapping.relocalization.fusion import MapFix, Matrix, Vector
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -70,11 +69,11 @@ class FiducialConfig(BaseConfig):
     # Robust loss scale (m) of the solve
     loss_scale_m: float = 0.05
     # Position error (m) one radian of tag orientation error counts as, small so positions lead
-    yaw_weight_m: float = 0.2
+    orientation_weight_m: float = 0.2
     # Sigma (m) of a tracked tag's position against the tag map
     position_sigma_m: float = 0.03
-    # Sigma (deg) of a tracked tag's own orientation
-    yaw_sigma_deg: float = 2.0
+    # Sigma (deg) of a tracked tag's own orientation, about each axis
+    orientation_sigma_deg: float = 2.0
 
 
 class Sighting(NamedTuple):
@@ -162,20 +161,19 @@ def build_tag_map(sightings: Iterable[Sighting], config: FiducialConfig) -> dict
     return tag_map
 
 
-def fit(mapped: Matrix, live: Matrix) -> tuple[float, Vector]:
-    """The yaw and translation that best put the map points on the live ones."""
+def fit(mapped: Matrix, live: Matrix) -> Matrix:
+    """The 4x4 pose that best puts the map points on the live ones."""
     map_mid, live_mid = mapped.mean(axis=0), live.mean(axis=0)
-    in_map, in_live = mapped - map_mid, live - live_mid
-    yaw = math.atan2(
-        float(np.sum(in_map[:, 0] * in_live[:, 1] - in_map[:, 1] * in_live[:, 0])),
-        float(np.sum(in_map[:, 0] * in_live[:, 0] + in_map[:, 1] * in_live[:, 1])),
-    )
-    return yaw, live_mid - yaw_rotation(yaw) @ map_mid
+    left, _, right = np.linalg.svd((live - live_mid).T @ (mapped - map_mid))
+    pose = np.eye(4)
+    pose[:3, :3] = left @ np.diag([1.0, 1.0, np.linalg.det(left @ right)]) @ right
+    pose[:3, 3] = live_mid - pose[:3, :3] @ map_mid
+    return pose
 
 
 def _fit_error(mapped: Matrix, live: Matrix) -> float:
-    yaw, translation = fit(mapped, live)
-    return float(np.linalg.norm(mapped @ yaw_rotation(yaw).T + translation - live))
+    pose = fit(mapped, live)
+    return float(np.linalg.norm(mapped @ pose[:3, :3].T + pose[:3, 3] - live))
 
 
 def consistent_tags(mapped: Matrix, live: Matrix, tolerance: float) -> list[int]:
@@ -191,47 +189,71 @@ def consistent_tags(mapped: Matrix, live: Matrix, tolerance: float) -> list[int]
     return keep
 
 
+def positions_hold_rotation(mapped: Matrix, config: FiducialConfig) -> bool:
+    """Whether the tags' positions alone fix the rotation: three or more, further off one line than their noise."""
+    if len(mapped) < 3:
+        return False
+    return bool(
+        np.linalg.svd(mapped - mapped.mean(axis=0), compute_uv=False)[1] > config.position_sigma_m
+    )
+
+
 def solve_pose(
     mapped: Matrix,
     live: Matrix,
-    yaws: Vector,
+    rotations: Sequence[Rotation | None],
     weights: Vector,
     config: FiducialConfig,
-) -> tuple[float, Vector] | None:
-    """Robust x, y, z, yaw fit of the map points to the live ones, None when yaw has nothing to hold it.
+) -> Matrix | None:
+    """Robust fit of the map points to the live ones as a 4x4 pose, None when the tags do not hold the rotation.
 
-    *yaws* is each tag's own estimate of the yaw, nan where it has none.
+    *rotations* is each tag's own estimate of the rotation, None where it has none.
     """
-    known = ~np.isnan(yaws)
-    if len(live) > 1:
-        yaw, translation = fit(mapped, live)
-    elif known[0]:
-        yaw = float(yaws[0])
-        translation = live[0] - yaw_rotation(yaw) @ mapped[0]
+    known = [i for i, rotation in enumerate(rotations) if rotation is not None]
+    measured = [rotation for rotation in rotations if rotation is not None]
+    if measured:
+        start = Rotation.concatenate(measured).mean()
+        translation = live.mean(axis=0) - start.apply(mapped.mean(axis=0))
+    elif positions_hold_rotation(mapped, config):
+        fitted = fit(mapped, live)
+        start, translation = Rotation.from_matrix(fitted[:3, :3]), fitted[:3, 3]
     else:
         return None
 
     def residuals(x: Vector) -> Vector:
-        off = (mapped @ yaw_rotation(x[3]).T + x[:3] - live) * weights[:, None]
-        turn = yaws[known] - x[3]
-        turn = np.arctan2(np.sin(turn), np.cos(turn)) * weights[known] * config.yaw_weight_m
-        return np.concatenate([off.ravel(), turn])
+        rotation = Rotation.from_rotvec(x[3:]) * start
+        off = (rotation.apply(mapped) + x[:3] - live) * weights[:, None]
+        turns = [
+            (rotation * measured_rotation.inv()).as_rotvec()
+            * weights[i]
+            * config.orientation_weight_m
+            for i, measured_rotation in zip(known, measured, strict=True)
+        ]
+        return np.concatenate([off.ravel(), *turns])
 
     found = least_squares(
-        residuals, [*translation, yaw], loss="soft_l1", f_scale=config.loss_scale_m
+        residuals, [*translation, 0.0, 0.0, 0.0], loss="soft_l1", f_scale=config.loss_scale_m
     )
-    return float(found.x[3]), found.x[:3]
+    pose = np.eye(4)
+    pose[:3, :3] = (Rotation.from_rotvec(found.x[3:]) * start).as_matrix()
+    pose[:3, 3] = found.x[:3]
+    return pose
 
 
 def solve_covariance(
-    live: Matrix, spreads: Vector, has_yaw: NDArray[np.bool_], config: FiducialConfig
+    live: Matrix, spreads: Vector, with_rotation: int, config: FiducialConfig
 ) -> Matrix:
-    """Covariance of the solved pose as x, y, z, yaw: a turn about the live frame's origin, then a shift."""
-    information = np.zeros((4, 4))
-    for position, spread in zip(live, spreads, strict=True):
-        rows = np.column_stack([np.eye(3), [-position[1], position[0], 0.0]])
+    """Covariance of the solved pose: a turn about the live frame's origin, then a shift.
+
+    *with_rotation* is how many of the tags gave their own orientation.
+    """
+    information = np.zeros((6, 6))
+    for (x, y, z), spread in zip(live, spreads, strict=True):
+        rows = np.column_stack([np.eye(3), [[0.0, z, -y], [-z, 0.0, x], [y, -x, 0.0]]])
         information += rows.T @ rows / (config.position_sigma_m**2 + spread**2)
-    information[3, 3] += np.count_nonzero(has_yaw) / math.radians(config.yaw_sigma_deg) ** 2
+    information[3:, 3:] += (
+        np.eye(3) * with_rotation / math.radians(config.orientation_sigma_deg) ** 2
+    )
     covariance: Matrix = np.linalg.inv(information).astype(np.float64)
     return covariance
 
@@ -286,26 +308,23 @@ class FiducialRelocalizer:
             return None
         used = [tag_ids[i] for i in keep]
         spreads = np.array([tracks[tag_id].spread for tag_id in used])
-        yaws = np.array([self._yaw(tag_id, tracks[tag_id].rotation) for tag_id in used])
+        rotations = [self._rotation(tag_id, tracks[tag_id].rotation) for tag_id in used]
         weights = _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M)
-        solved = solve_pose(mapped[keep], live[keep], yaws, weights, self.config)
+        solved = solve_pose(mapped[keep], live[keep], rotations, weights, self.config)
         if solved is None:
             return None
-        yaw, translation = solved
-        live_to_map = Transform(
-            translation=Vector3(translation),
-            rotation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
+        live_to_map = Transform.from_matrix(
+            solved,
             frame_id=windows[used[0]][0].live_to_tag.frame_id,
             child_frame_id=self.tag_map[used[0]].frame_id,
             ts=newest,
         )
-        covariance = solve_covariance(live[keep], spreads, ~np.isnan(yaws), self.config)
+        with_rotation = sum(rotation is not None for rotation in rotations)
+        covariance = solve_covariance(live[keep], spreads, with_rotation, self.config)
         return SolvedPose(MapFix(live_to_map, covariance), used)
 
-    def _yaw(self, tag_id: str, rotation: Rotation | None) -> float:
-        """The ``live -> map`` yaw a tag's orientation in the live frame gives, nan without one."""
+    def _rotation(self, tag_id: str, rotation: Rotation | None) -> Rotation | None:
+        """The ``live -> map`` rotation a tag's orientation in the live frame gives, None without one."""
         if rotation is None:
-            return math.nan
-        map_to_tag = Rotation.from_quat(self.tag_map[tag_id].rotation.to_numpy())
-        live_to_map = (rotation * map_to_tag.inv()).as_matrix()
-        return math.atan2(live_to_map[1, 0], live_to_map[0, 0])
+            return None
+        return rotation * Rotation.from_quat(self.tag_map[tag_id].rotation.to_numpy()).inv()
