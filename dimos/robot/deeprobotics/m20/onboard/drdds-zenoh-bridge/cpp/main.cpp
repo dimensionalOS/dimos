@@ -132,13 +132,7 @@ static std::mutex g_pub_mx;
 static std::map<std::string, z_owned_publisher_t> g_pubs;  // key -> cached publisher
 static std::map<std::string, z_owned_subscriber_t> g_subs;
 
-// Get or declare the cached publisher for a key, matching DimOS's default
-// topic QoS policy in core/transport_factory.py:
-//   - high-rate clouds/images -> DROP congestion control, so a momentarily-slow
-//     link (e.g. WiFi) drops stale frames instead of building a reliable
-//     in-order backlog that makes every subscriber lag behind realtime.
-//   - everything else (odometry, etc.) -> BLOCK, never drop under congestion.
-// (zenoh-c 1.2 reliability is a no-op on the wire, but we set it for parity.)
+// Matches DimOS's default QoS (core/transport_factory.py): streams get DROP so a slow link drops stale frames instead of backlogging; everything else gets BLOCK.
 static const z_loaned_publisher_t* get_pub(const std::string& key) {
     std::lock_guard<std::mutex> lk(g_pub_mx);
     auto it = g_pubs.find(key);
@@ -241,9 +235,7 @@ static bool declare_zenoh_subscriber(InputPort* port) {
     return true;
 }
 
-// ----------------------------------------------------- drdds -> LCM msgs conv ----
-// (the drdds and LCM ROS-message layouts match, so these are straight member
-// copies.)
+// ----------------------- drdds -> LCM msgs conv (layouts match: straight member copies) --
 
 static std_msgs::Header to_lcm_header(const std_msgs::msg::Header& h) {
     static std::atomic<int32_t> seq{0};
@@ -338,10 +330,7 @@ static void on_odometry(const nav_msgs::msg::Odometry* m, Port* odometry_port,
         out.pose.covariance[index] = pcov[index];
         out.twist.covariance[index] = tcov[index];
     }
-    // Publish the transform from the same NOS callback, before the matching
-    // body cloud can reach the mapper. Generating it one process later from
-    // `slam_odom` lets the cloud handler block the mapper's dispatch loop while
-    // the required TF is already queued behind it.
+    // Publish TF from this same callback so it is already queued before the matching body cloud reaches the mapper.
     tf2_msgs::TFMessage tf;
     tf.transforms_length = 1;
     tf.transforms.resize(1);
@@ -403,8 +392,7 @@ public:
     ~M20ControlBridge() { stop(); }
 
     void start() {
-        // Robot motion runs on AOS, so these topics cross to NOS over the
-        // vendor's UDP DDS transport. The LIO outputs stay in local SHM.
+        // Robot motion runs on AOS, so these topics cross to NOS over UDP DDS (LIO outputs stay in local SHM).
         constexpr bool use_shm = false;
         hes_subscription_ = make_channel<drdds::msg::StdMsgInt32PubSubType>(
             [this](const drdds::msg::StdMsgInt32* msg) { on_hes_status(msg); },
@@ -599,9 +587,7 @@ int main() {
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
 
-    // NOS is the fixed hub between robot-side peers and the operator client.
-    // Router mode prevents offboard clients from gossiping directly with every
-    // GOS process (and then trying those processes' loopback-only locators).
+    // Router mode makes NOS the fixed hub so offboard clients never gossip directly with GOS's loopback-only locators.
     z_owned_config_t cfg;
     z_config_default(&cfg);
     zc_config_insert_json5(z_config_loan_mut(&cfg), "mode", "\"router\"");

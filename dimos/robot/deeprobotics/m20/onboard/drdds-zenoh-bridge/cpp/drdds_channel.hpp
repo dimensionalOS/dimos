@@ -42,8 +42,7 @@ inline std::string last_name(const std::string& nested) {
     return name;
 }
 
-// Calls the constructor libdrdds.so exports. A std::string argument is passed
-// by value in C++, which the ABI turns into the address of a caller-owned copy.
+// Calls libdrdds.so's exported constructor; the Itanium ABI passes a by-value std::string arg as a pointer to a caller-owned copy.
 template <class Channel, class... Handler>
 std::unique_ptr<Channel> construct(const std::string& leading_types,
                                    const char* topic_substitution, std::string topic,
@@ -78,8 +77,7 @@ std::unique_ptr<DrDDSChannel<PubSubType>> make_channel(const std::string& topic,
     return construct<DrDDSChannel<PubSubType>>("", "S9_", topic, domain, use_shm);
 }
 
-// A subscribing channel. The message has to share the PubSubType's namespace,
-// two levels deep (drdds::msg), for the symbol to be found.
+// A subscribing channel; the message type must sit two levels into PubSubType's namespace (drdds::msg) for the symbol lookup to find it.
 template <class PubSubType>
 std::unique_ptr<DrDDSChannel<PubSubType>> make_channel(
     const std::function<void(const typename PubSubType::type*)>& handler,

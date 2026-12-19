@@ -80,10 +80,7 @@ tar -C "$stage_dir" -cf - . | ssh \
     sudo systemctl daemon-reload
 
     sudo systemctl stop drdds-zenoh-bridge.service localization.service
-    # The vendor planner sends its own velocity commands. The traversability
-    # and global planner services of release 1.2 feed only that planner and
-    # run at real-time priority on the cores the LIO uses. A release that has
-    # no such unit is left alone.
+    # Masked: they only feed the vendor planner we do not use, and otherwise run at real-time priority on the cores the LIO needs.
     for unit in multicast-relay hsLidar planner traversability_estimation global_planner; do
       if [ -z "$(systemctl list-unit-files --no-legend "$unit.service")" ]; then
         continue
