@@ -51,7 +51,7 @@ dimos-module = { workspace = true }
 dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
 dimos-sim2 = { version = "=0.1.0", path = "../../.." }
 glam = "0.30"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 openh264 = "0.9"
 openusd = { workspace = true }
 openusd-schemas = { workspace = true, features = ["geom", "lux", "shade"] }

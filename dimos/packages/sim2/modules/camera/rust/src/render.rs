@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::lut::Agx;
@@ -173,6 +173,33 @@ fn shade(v: VOut, front: bool) -> vec4<f32> {
 }
 "#;
 
+// The dome's latlong texture behind everything, looked up along each pixel's ray as Hydra Storm does (+Y its top row, +Z its middle column).
+const SKY: &str = r#"
+struct Sky { inverse_view_proj: mat4x4<f32>, eye: vec4<f32>, dome_from_world: mat3x3<f32>, radiance: vec4<f32> };
+@group(0) @binding(0) var<uniform> sky: Sky;
+@group(0) @binding(1) var dome: texture_2d<f32>;
+@group(0) @binding(2) var dome_sampler: sampler;
+
+struct VOut { @builtin(position) clip: vec4<f32>, @location(0) ndc: vec2<f32> };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
+    let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var o: VOut;
+    o.clip = vec4<f32>(xy, 0.0, 1.0);
+    o.ndc = xy;
+    return o;
+}
+
+@fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
+    // A point on the near plane (depth 1, reversed) along the pixel's ray.
+    let near = sky.inverse_view_proj * vec4<f32>(v.ndc, 1.0, 1.0);
+    let d = normalize(sky.dome_from_world * (near.xyz / near.w - sky.eye.xyz));
+    let pi = 3.14159265;
+    let uv = vec2<f32>((atan2(d.z, d.x) + 0.5 * pi) / (2.0 * pi), acos(clamp(d.y, -1.0, 1.0)) / pi);
+    return vec4<f32>(sky.radiance.rgb * textureSampleLevel(dome, dome_sampler, fract(uv), 0.0).rgb, 1.0);
+}
+"#;
+
 const SHADOW: &str = r#"
 struct Frame { view_proj: mat4x4<f32>, light_view_proj: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -237,6 +264,23 @@ fn neutral(color: vec3<f32>) -> vec3<f32> {
 }
 "#;
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkyUniform {
+    inverse_view_proj: [[f32; 4]; 4],
+    eye: [f32; 4],
+    dome_from_world: [[f32; 4]; 3],
+    radiance: [f32; 4],
+}
+
+/// The dome's texture drawn behind the stage.
+struct Sky {
+    pipeline: wgpu::RenderPipeline,
+    bind: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    uniform: SkyUniform,
+}
+
 struct Draw {
     buffer: wgpu::Buffer,
     count: u32,
@@ -280,6 +324,8 @@ pub struct Renderer {
     readback: wgpu::Buffer,
     row: u32,
     sky: Vec3,
+    /// The dome's texture, drawn over `sky` when it has one.
+    sky_texture: Option<Sky>,
     light_view_proj: Mat4,
     frame: FrameUniform,
 }
@@ -338,6 +384,50 @@ fn texture(
         level = image::imageops::resize(&level, w, h, image::imageops::FilterType::Triangle);
     }
     Ok(made.create_view(&Default::default()))
+}
+
+/// A latlong HDR image (half floats, linear) and its mean radiance over the sphere, each row weighted by the solid angle it spans.
+fn latlong(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    path: &str,
+) -> Result<(wgpu::TextureView, Vec3), String> {
+    let image = image::open(path)
+        .map_err(|e| format!("{path}: {e}"))?
+        .to_rgba32f();
+    let (width, height) = image.dimensions();
+    let (mut sum, mut weights) = (Vec3::ZERO, 0.0);
+    for (y, row) in image.rows().enumerate() {
+        let weight = (std::f32::consts::PI * (y as f32 + 0.5) / height as f32).sin();
+        for pixel in row {
+            sum += Vec3::new(pixel[0], pixel[1], pixel[2]) * weight;
+            weights += weight;
+        }
+    }
+    let texels: Vec<u16> = image.as_raw().iter().map(|&c| half(c)).collect();
+    let made = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some(path),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&texels),
+    );
+    Ok((
+        made.create_view(&Default::default()),
+        sum / weights.max(f32::EPSILON),
+    ))
 }
 
 fn uniform_entry(
@@ -845,7 +935,8 @@ impl Renderer {
             bytemuck::cast_slice(
                 &agx.lut
                     .iter()
-                    .map(|c| [half(c[0]), half(c[1]), half(c[2]), half(1.0)])
+                    .map(|c| c.map(|v| half(v.clamp(0.0, 1.0))))
+                    .map(|[r, g, b]| [r, g, b, half(1.0)])
                     .collect::<Vec<[u16; 4]>>(),
             ),
         );
@@ -1008,8 +1099,18 @@ impl Renderer {
         };
         let lit_by_stage = scene.sun.is_some() || scene.dome.is_some() || !lamps.is_empty();
         let headlight = options.headlight.unwrap_or(!lit_by_stage);
-        let dome = scene.dome.unwrap_or(Vec3::ZERO);
-        let ambient = dome
+        let dome = scene.dome.as_ref().map_or(Vec3::ZERO, |d| d.radiance);
+        // A textured dome lights a surface with its mean radiance; its sky is drawn from the texture itself.
+        let (sky_texture, dome_light) = match scene.dome.as_ref().and_then(|d| d.texture.as_ref()) {
+            Some((file, dome_from_world)) => {
+                let (view, mean) = latlong(&device, &queue, file)?;
+                tracing::info!(dome = %file, ?mean, "the dome's sky is its texture");
+                let sky = Self::sky(&device, &view, dome, *dome_from_world, samples);
+                (Some(sky), dome * mean)
+            }
+            None => (None, dome),
+        };
+        let ambient = dome_light
             + if headlight {
                 Vec3::splat(options.mujoco.headlight_ambient)
             } else {
@@ -1066,10 +1167,116 @@ impl Renderer {
             readback,
             row,
             // MuJoCo's skybox shows the dome; without one, black.
-            sky: dome,
+            sky: dome_light,
+            sky_texture,
             light_view_proj,
             frame,
         })
+    }
+
+    /// The pipeline drawing a dome's latlong `texture` times `radiance` behind the stage.
+    fn sky(
+        device: &wgpu::Device,
+        texture: &wgpu::TextureView,
+        radiance: Vec3,
+        dome_from_world: Mat3,
+        samples: u32,
+    ) -> Sky {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sky"),
+            source: wgpu::ShaderSource::Wgsl(SKY.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT, false),
+                texture_entry(
+                    1,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D2,
+                ),
+                sampler_entry(2, wgpu::SamplerBindingType::Filtering),
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sky"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let columns = dome_from_world.to_cols_array_2d();
+        let uniform = SkyUniform {
+            inverse_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            eye: [0.0; 4],
+            dome_from_world: columns.map(|[x, y, z]| [x, y, z, 0.0]),
+            radiance: radiance.extend(1.0).to_array(),
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sky"),
+            contents: bytemuck::bytes_of(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(texture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            // Under everything: it neither tests nor writes depth, and is drawn first.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(LIGHT.into())],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        Sky {
+            pipeline,
+            bind,
+            buffer,
+            uniform,
+        }
     }
 
     fn draw_shadows<'a>(
@@ -1131,6 +1338,13 @@ impl Renderer {
         self.frame.light_view_proj = self.light_view_proj.to_cols_array_2d();
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&self.frame));
+        if let Some(sky) = &mut self.sky_texture {
+            sky.uniform.inverse_view_proj =
+                (projection * camera.inverse()).inverse().to_cols_array_2d();
+            sky.uniform.eye = self.frame.eye;
+            self.queue
+                .write_buffer(&sky.buffer, 0, bytemuck::bytes_of(&sky.uniform));
+        }
         for (index, body) in self.slots.iter().enumerate() {
             let pose = poses.get(body).copied().unwrap_or(Mat4::IDENTITY);
             self.queue.write_buffer(
@@ -1192,6 +1406,11 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            if let Some(sky) = &self.sky_texture {
+                pass.set_pipeline(&sky.pipeline);
+                pass.set_bind_group(0, &sky.bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
             pass.set_bind_group(0, &self.frame_bind, &[]);
             // Opaque first, then what shows through, over it.
             for blend in [false, true] {
@@ -1266,9 +1485,9 @@ impl Renderer {
     }
 }
 
-/// A value in [0, 1] as IEEE half-float bits, rounded to nearest.
+/// A value in [0, 65504] (half's largest) as IEEE half-float bits, rounded to nearest.
 fn half(value: f32) -> u16 {
-    let value = value.clamp(0.0, 1.0);
+    let value = value.clamp(0.0, 65504.0);
     if value < f32::powi(2.0, -14) {
         // Subnormal: steps of 2^-24.
         return (value * f32::powi(2.0, 24)).round() as u16;

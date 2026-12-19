@@ -359,9 +359,11 @@ impl Probe {
                 .chunks_exact(self.row as usize)
                 .take(self.height as usize)
             {
-                for texel in line.chunks_exact(8).take(self.width as usize) {
-                    let d = f32::from_le_bytes([texel[0], texel[1], texel[2], texel[3]]);
-                    let b = f32::from_le_bytes([texel[4], texel[5], texel[6], texel[7]]);
+                for [d0, d1, d2, d3, b0, b1, b2, b3] in
+                    line.as_chunks::<8>().0.iter().take(self.width as usize)
+                {
+                    let d = f32::from_le_bytes([*d0, *d1, *d2, *d3]);
+                    let b = f32::from_le_bytes([*b0, *b1, *b2, *b3]);
                     depth.push(d);
                     body.push(b.round() as u32);
                 }

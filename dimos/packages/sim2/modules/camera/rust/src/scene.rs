@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{DMat4, DVec3, Mat3, Vec2, Vec3};
-use openusd::{gf, tf, usd, vt};
+use openusd::{gf, sdf, tf, usd, vt};
 use openusd_schemas::shade::{read_preview_surface, Channel, MaterialBindingAPI};
 
 /// What MuJoCo's own renderer does by default, which a camera draws as: its headlight, a material's specular, the geom groups it shows (mjvOption.geomgroup) and how finely it draws a round geom (mjVisual.quality numslices and numstacks).
@@ -76,12 +76,19 @@ pub struct Lamp {
     pub omni: bool,
 }
 
+/// A dome (DomeLight): radiance `radiance` from every way, times its latlong texture's along the way when it has one.
+pub struct Dome {
+    pub radiance: Vec3,
+    /// The texture file and the rotation taking a world direction into its frame: Hydra Storm's latlong, +Y its top row and +Z its middle column.
+    pub texture: Option<(String, Mat3)>,
+}
+
 pub struct Scene {
     pub materials: Vec<Material>,
     pub parts: Vec<Part>,
     pub sun: Option<Sun>,
-    /// The dome's radiance: the ambient light on every surface and the sky behind them.
-    pub dome: Option<Vec3>,
+    /// The dome: the ambient light on every surface and the sky behind them.
+    pub dome: Option<Dome>,
     pub lamps: Vec<Lamp>,
     /// The tone curve the stage's RenderSettings name (look.py's stage_tone_map), None when it names none.
     pub tone_map: Option<String>,
@@ -755,17 +762,56 @@ pub fn load(
                         });
                     }
                     _ => {
-                        if prim
+                        let file = prim
                             .attribute("inputs:texture:file")
-                            .get::<vt::Value>()
+                            .get::<sdf::AssetPath>()
                             .ok()
                             .flatten()
-                            .is_some()
-                        {
-                            tracing::warn!(dome = %path, "a dome's texture is not drawn; its light and sky take its color");
-                        }
+                            .filter(|f| !f.is_empty());
+                        let format = token(&prim, "inputs:texture:format");
+                        let texture = match file {
+                            // Without textures (MuJoCo's mjVIS_TEXTURE off) a dome is its color alone.
+                            Some(_) if !textures => None,
+                            Some(_)
+                                if !matches!(
+                                    format.as_deref(),
+                                    None | Some("automatic" | "latlong")
+                                ) =>
+                            {
+                                tracing::warn!(dome = %path, ?format, "only a latlong dome texture is drawn; this dome is its color");
+                                None
+                            }
+                            Some(file) => {
+                                // DomeLight's top pole is its +Y; DomeLight_1's is the poleAxis it names, the stage's up axis for "scene".
+                                let pole_z = kind == "DomeLight_1"
+                                    && match token(&prim, "poleAxis").as_deref() {
+                                        Some("Z") => true,
+                                        Some("Y") => false,
+                                        _ => openusd_schemas::geom::stage_up_axis(&stage)
+                                            .is_ok_and(|a| a == openusd_schemas::geom::UpAxis::Z),
+                                    };
+                                let pole = if pole_z {
+                                    Mat3::from_rotation_x(-PI / 2.0)
+                                } else {
+                                    Mat3::IDENTITY
+                                };
+                                let (_, rotation, _) = placed.to_scale_rotation_translation();
+                                let world_from_dome =
+                                    Mat3::from_quat(rotation.normalize().as_quat());
+                                Some((
+                                    file.resolved_path()
+                                        .unwrap_or(file.asset_path())
+                                        .to_string(),
+                                    pole * world_from_dome.transpose(),
+                                ))
+                            }
+                            None => None,
+                        };
                         // Blender's World strength is sky radiance L, and a Lambert surface sends back a·L.
-                        dome.get_or_insert(light * diffuse);
+                        dome.get_or_insert(Dome {
+                            radiance: light * diffuse,
+                            texture,
+                        });
                     }
                 }
                 continue;
@@ -830,7 +876,9 @@ pub fn load(
     if let Some(sun) = &mut sun {
         sun.irradiance *= exposure;
     }
-    let dome = dome.map(|d| d * exposure);
+    if let Some(dome) = &mut dome {
+        dome.radiance *= exposure;
+    }
     for lamp in &mut lamps {
         lamp.intensity *= exposure;
     }
