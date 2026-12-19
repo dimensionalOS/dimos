@@ -34,7 +34,13 @@ def test_alfred_box_and_height_cover_the_model_with_the_arms_hanging() -> None:
             start = model.mesh_vertadr[mesh]
             local = model.mesh_vert[start : start + model.mesh_vertnum[mesh]]
         else:
-            local = np.array(list(itertools.product(*((-h, h) for h in model.geom_size[geom]))))
+            local = np.array(
+                list(
+                    itertools.product(
+                        *((-half_size, half_size) for half_size in model.geom_size[geom])
+                    )
+                )
+            )
         world = data.geom_xpos[geom] + local @ data.geom_xmat[geom].reshape(3, 3).T
         reach = np.maximum(reach, np.abs(world).max(axis=0))
     assert ALFRED.length / 2.0 == pytest.approx(reach[0], abs=0.005)

@@ -208,6 +208,6 @@ def test_render_store_draws_meshes_without_mapping(tmp_path, mocker, capsys, uni
 
     # One entity per chunk and no turbo colours. rerun_init() logs the root.
     paths = [call.args[0] for call in log.call_args_list]
-    assert [p for p in paths if p != "/"] == ["world/mesh/0_0_0", "world/mesh/1_0_0"]
+    assert [path for path in paths if path != "/"] == ["world/mesh/0_0_0", "world/mesh/1_0_0"]
     assert capsys.readouterr().out.count("colours by height need dimos-mapping") == 1
     assert _written(out)

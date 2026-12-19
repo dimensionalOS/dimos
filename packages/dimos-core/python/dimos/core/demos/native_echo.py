@@ -38,8 +38,8 @@ def main() -> None:
     args, _ = parser.parse_known_args()
 
     if args.output_file:
-        with open(args.output_file, "w") as f:
-            json.dump(sys.argv[1:], f)
+        with open(args.output_file, "w") as output_file:
+            json.dump(sys.argv[1:], output_file)
 
     print("my args:", json.dumps(sys.argv[1:]))
 

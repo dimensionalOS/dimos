@@ -38,20 +38,20 @@ JOINTS = [
     ("0.1 0 0", "0 1 0"),
     ("0 0 -0.08", "0 0 1"),
 ]
-NAMES = [f"joint{i}" for i in range(1, len(JOINTS) + 1)]
+NAMES = [f"joint{joint_index}" for joint_index in range(1, len(JOINTS) + 1)]
 TIP = f"link{len(JOINTS)}"
 URDF = (
     '<robot name="arm">'
     + "".join(
-        f'<link name="link{i}"><collision><geometry><box size="0.04 0.04 0.04"/></geometry>'
+        f'<link name="link{link_index}"><collision><geometry><box size="0.04 0.04 0.04"/></geometry>'
         "</collision></link>"
-        for i in range(len(JOINTS) + 1)
+        for link_index in range(len(JOINTS) + 1)
     )
     + "".join(
-        f'<joint name="joint{i}" type="revolute"><parent link="link{i - 1}"/>'
-        f'<child link="link{i}"/><origin xyz="{place}"/><axis xyz="{axis}"/>'
+        f'<joint name="joint{joint_index}" type="revolute"><parent link="link{joint_index - 1}"/>'
+        f'<child link="link{joint_index}"/><origin xyz="{place}"/><axis xyz="{axis}"/>'
         '<limit lower="-2.8" upper="2.8" effort="50" velocity="3"/></joint>'
-        for i, (place, axis) in enumerate(JOINTS, start=1)
+        for joint_index, (place, axis) in enumerate(JOINTS, start=1)
     )
     + "</robot>"
 )

@@ -58,7 +58,7 @@ def test_no_dunder_new() -> None:
     """Fail if any test file calls `__new__` to bypass `__init__`."""
     hits = find_dunder_new_calls()
     if hits:
-        listing = "\n".join(f"  - {p}:{lineno}: {line.strip()}" for p, lineno, line in hits)
+        listing = "\n".join(f"  - {path}:{lineno}: {line.strip()}" for path, lineno, line in hits)
         raise AssertionError(
             f"Found __new__ call(s) in test files:\n{listing}\n\n"
             "Tests must construct objects with the real constructor: __init__ is "

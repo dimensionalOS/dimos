@@ -154,7 +154,9 @@ def sdist_errors(sizes: dict[str, int]) -> list[str]:
     if downloads:
         errors.append(f"{len(downloads)} files below node_modules, such as {downloads[0]}")
     # A path in an sdist starts with the folder of the project, such as dimos_agents-0.1.0/.
-    recordings = sorted(p for p in sizes if p.partition("/")[2].startswith(FIXTURE_FOLDERS))
+    recordings = sorted(
+        path for path in sizes if path.partition("/")[2].startswith(FIXTURE_FOLDERS)
+    )
     if recordings:
         errors.append(f"{len(recordings)} files of test data, such as {recordings[0]}")
     megabytes = sum(sizes.values()) / 1e6

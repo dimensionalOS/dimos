@@ -180,9 +180,9 @@ def test_openyam_blueprints_plan_from_mock_home(
     roboplan_types: tuple[type[Any], type[Any]], name: str
 ) -> None:
     atom = next(
-        a
-        for a in registered_blueprint(name).active_blueprints
-        if issubclass(a.module, ManipulationModule)
+        atom
+        for atom in registered_blueprint(name).active_blueprints
+        if issubclass(atom.module, ManipulationModule)
     )
     config = atom.kwargs["model"]
     world = roboplan_types[0]()
@@ -223,9 +223,9 @@ def test_materialized_cartesian_plan_respects_reduced_joint_speeds(
     speed_mode: Literal["bounded", "time_optimal"],
 ) -> None:
     atom = next(
-        a
-        for a in seeed_b601_dm_planner_coordinator.solidify().active_blueprints
-        if issubclass(a.module, ManipulationModule)
+        atom
+        for atom in seeed_b601_dm_planner_coordinator.solidify().active_blueprints
+        if issubclass(atom.module, ManipulationModule)
     )
     config = atom.kwargs["model"]
     world_type, planner_type = roboplan_types
@@ -281,10 +281,12 @@ def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
 
     world.sync_from_joint_state(at(1.2))
     with world.scratch_context() as ctx:
-        x, y, z = (float(v) for v in world.get_link_pose(ctx, "link_tcp")[:3, 3])
-    table_top = z - 0.05
-    world.add_obstacle(box("table", [x, y, table_top - 0.015], (0.6, 0.6, 0.03)))
-    world.add_obstacle(box("held", [x, y, table_top + 0.03], (0.04, 0.04, 0.04)))
+        x_pos, y_pos, z_pos = (
+            float(coordinate) for coordinate in world.get_link_pose(ctx, "link_tcp")[:3, 3]
+        )
+    table_top = z_pos - 0.05
+    world.add_obstacle(box("table", [x_pos, y_pos, table_top - 0.015], (0.6, 0.6, 0.03)))
+    world.add_obstacle(box("held", [x_pos, y_pos, table_top + 0.03], (0.04, 0.04, 0.04)))
     monitor = SimpleNamespace(
         get_prepared_model=lambda: prepared,
         planning_groups=PlanningGroupRegistry(config.planning_groups),

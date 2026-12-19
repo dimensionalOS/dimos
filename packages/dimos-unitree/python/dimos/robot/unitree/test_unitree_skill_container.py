@@ -235,9 +235,9 @@ def test_did_you_mean() -> None:
     assert "Pose" in suggestions
 
 
-def _pose(x: float, y: float, yaw_deg: float) -> PoseStamped:
+def _pose(x_pos: float, y_pos: float, yaw_deg: float) -> PoseStamped:
     return PoseStamped(
-        position=Vector3(x, y, 0.3),
+        position=Vector3(x_pos, y_pos, 0.3),
         orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(yaw_deg))),
     )
 

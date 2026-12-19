@@ -49,7 +49,7 @@ def test_no_underscore_assignment():
     """Fail if any file assigns to a bare `_`."""
     hits = find_underscore_assignments()
     if hits:
-        listing = "\n".join(f"  - {p}:{lineno}" for p, lineno in hits)
+        listing = "\n".join(f"  - {path}:{lineno}" for path, lineno in hits)
         raise AssertionError(
             f"Found assignment(s) to `_`:\n{listing}\n\n"
             "Assigning to `_` is not allowed: it hides an unused variable instead "

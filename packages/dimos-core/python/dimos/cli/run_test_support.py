@@ -59,7 +59,8 @@ def leaked_modules(
 ) -> list[str]:
     """Run the import in a fresh interpreter and return which of the names it loaded."""
     code = (
-        f"import sys; {import_statement}; print(' '.join(m for m in {names!r} if m in sys.modules))"
+        f"import sys\n{import_statement}\n"
+        f"print(' '.join(module_name for module_name in {names!r} if module_name in sys.modules))"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, env=env
