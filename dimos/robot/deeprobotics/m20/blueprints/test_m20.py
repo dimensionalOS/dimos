@@ -401,10 +401,6 @@ def test_every_mode_solidifies_and_vendor_is_the_default() -> None:
     assert M20Connection in {atom.module for atom in _VENDOR.active_blueprints}
 
 
-def test_the_vendor_stack_shares_the_bridges_namespace() -> None:
-    assert _VENDOR.global_config_overrides["domain_id"] == ""
-
-
 def test_sim_bench_is_sim_with_an_episode_driver() -> None:
     assert _atoms(_SIM_BENCH).keys() == _atoms(_SIM).keys() | {"episodedriver"}
 

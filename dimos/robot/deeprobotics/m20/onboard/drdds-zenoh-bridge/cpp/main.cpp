@@ -85,12 +85,20 @@ constexpr char kCommandReadyKey[] = "dimos/command_ready/std_msgs.Bool";
 constexpr char kMotionStateKey[] = "dimos/motion_state/std_msgs.Int32";
 constexpr char kGaitStateKey[] = "dimos/gait_state/std_msgs.UInt32";
 
+// resend rate of the latest velocity; the vendor's motion control stops the robot when commands stop
 constexpr double kCommandRateHz = 10.0;
+// a velocity older than this is replaced by zero; keep equal to CMD_VEL_TIMEOUT_S in m20/constants.py
 constexpr double kCommandTimeoutS = 0.4;
+// motion info older than this means the robot's state is unknown, so commands are not ready
 constexpr double kStateTimeoutS = 2.5;
+// clamps on every incoming velocity (m/s, m/s, rad/s)
 constexpr double kMaxLinearX = 2.0;
 constexpr double kMaxLinearY = 1.0;
 constexpr double kMaxAngularZ = 2.0;
+// how long a cloud waits for the transform at its stamp before it is dropped
+constexpr auto kTfWait = std::chrono::milliseconds(200);
+// the gap between the two final zero commands, so one lost packet can't leave the robot moving
+constexpr auto kFinalZeroGap = std::chrono::milliseconds(20);
 
 // One wired output: its fixed Zenoh key plus counters shown in the status line.
 struct Port {
@@ -258,7 +266,7 @@ static void on_pointcloud(const sensor_msgs::msg::PointCloud2* m, Port* p,
     if (tf_gate != nullptr) {
         const int64_t cloud_stamp_ns = stamp_ns(m->header());
         std::unique_lock<std::mutex> lock(tf_gate->mutex);
-        if (!tf_gate->ready.wait_for(lock, std::chrono::milliseconds(200), [&] {
+        if (!tf_gate->ready.wait_for(lock, kTfWait, [&] {
                 return tf_gate->latest_stamp_ns >= cloud_stamp_ns;
             })) {
             return;
@@ -512,7 +520,7 @@ private:
     void publish_final_zero() {
         const geometry_msgs::Twist zero = zero_twist();
         publish_nav(zero);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::this_thread::sleep_for(kFinalZeroGap);
         publish_nav(zero);
     }
 

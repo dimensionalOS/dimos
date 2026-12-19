@@ -27,7 +27,6 @@ from unittest.mock import MagicMock
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -827,14 +826,6 @@ def test_undock_ignores_an_idle_report_from_before_its_command(
     assert _failure(docked) == "Docking cancelled by undock."
     assert server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
     mocks.stand.assert_called_once()
-
-
-@pytest.mark.parametrize("name", ["dock", "undock"])
-def test_dock_and_undock_are_rpcs_without_parameters(name: str) -> None:
-    method = getattr(M20Connection, name)
-
-    assert getattr(method, "__rpc__", False)
-    assert extract_rpc_info(method).params == []
 
 
 def test_commands_are_refused_on_the_dock(

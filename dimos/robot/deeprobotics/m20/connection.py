@@ -98,24 +98,35 @@ class _StoppingError(Exception):
 class M20ConnectionConfig(ModuleConfig):
     """State-transition and basic-server settings for M20 control."""
 
+    # how long a stand may take before standup gives up; raise it if a stand is slow on this robot
     stand_timeout_s: float = Field(default=12.0, gt=0.0)
+    # how long to wait for walking control after a stand; raise it if the switch is slow
     rl_control_timeout_s: float = Field(default=5.0, gt=0.0)
+    # how long to wait for the robot to confirm a gait change; raise it on a lossy network
     gait_timeout_s: float = Field(default=5.0, gt=0.0)
     # After a stand basic_server took two of its gait waits to settle.
     navigation_mode_attempts: int = Field(default=3, ge=1)
     # Raise if the robot drops gait commands more often than once per switch (e.g. after a firmware change).
     gait_command_attempts: int = Field(default=2, ge=1)
+    # how long standup waits for the bridge to report that commands reach the robot
     control_ready_timeout_s: float = Field(default=15.0, gt=0.0)
     basic_server_host: str = "10.21.31.103"
     basic_server_tcp_port: int = Field(default=30001, ge=1, le=65535)
     basic_server_udp_port: int = Field(default=30000, ge=1, le=65535)
+    # how long a basic_server request or shutdown join may take; raise it on a lossy network
     basic_server_timeout_s: float = Field(default=3.0, gt=0.0)
+    # how long stop() waits for the robot to sit (0 doesn't wait)
     sit_timeout_s: float = Field(default=3.0, ge=0.0)
     auto_stand: bool = False
+    # the pause after dock() is called, in which an undock can still cancel it before the robot moves
     dock_settle_s: float = Field(default=1.0, ge=0.0)
+    # how long the robot may stay idle after the dock command before it counts as refused
     dock_start_timeout_s: float = Field(default=5.0, gt=0.0)
+    # how long docking may take before it fails; raise it for a far or hard-to-reach dock
     dock_timeout_s: float = Field(default=60.0, gt=0.0)
+    # how long reports may stop during docking before it fails
     dock_report_gap_s: float = Field(default=15.0, gt=0.0)
+    # how long undocking may take before it fails
     undock_timeout_s: float = Field(default=45.0, gt=0.0)
     # basic_server's own gait-change wait (its waitForGaitChange timeout); match it if a firmware changes it.
     vendor_gait_wait_s: float = Field(default=3.0, gt=0.0)
