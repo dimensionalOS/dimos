@@ -430,7 +430,8 @@ class McapObservationStore(ObservationStore[Any]):
                 )
                 yield Observation(
                     id=(n - 1 - i) if reverse else i,
-                    ts=observation_time / 1e9,
+                    # A float divisor would round epoch nanoseconds before division.
+                    ts=observation_time / 1_000_000_000,
                     data_type=dtype,
                     _loader=partial(decode, message.data),
                 )

@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from math import inf
+from math import inf, nextafter
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,7 @@ from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.mcap import InvalidMcapError, McapStore
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
+from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.std_msgs.String import String as LcmString
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -739,6 +740,41 @@ def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, s
         writer.finish()
 
 
+@pytest.mark.parametrize("epoch", [100, 1_780_000_000])
+@pytest.mark.parametrize("use_publish_time", [False, True], ids=["log", "publish"])
+def test_adjacent_windows_keep_exact_mcap_boundaries(
+    tmp_path: Path, epoch: int, use_publish_time: bool
+) -> None:
+    path = tmp_path / "windows.mcap"
+    offsets = (0, 125_000_000, 250_000_000, 1_500_000_000)
+    times = [epoch * 10**9 + offset for offset in offsets]
+    metadata = {"dimos.observation_time": "publish_time"} if use_publish_time else {}
+    pairs = [(i, ts) if use_publish_time else (ts, i) for i, ts in enumerate(times)]
+    _write_ticks(path, pairs, metadata)
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        earlier = RecordingWindow.from_store(store, 0.0, 0.25)
+        later = RecordingWindow.from_store(store, 0.25, 1.25)
+        assert [obs.id for obs in later.apply(ticks)] == [2]
+        assert [obs.id for obs in earlier.apply(ticks)] == [0, 1]
+
+
+def test_mcap_timestamps_preserve_neighboring_floats(tmp_path: Path) -> None:
+    path = tmp_path / "neighbors.mcap"
+    boundary_ns = 1_780_000_000_250_000_000
+    # At this epoch the adjacent floats are about 238 ns away.
+    _write_ticks(path, [(boundary_ns + offset, 0) for offset in (-238, 0, 238)], {})
+
+    with McapStore(path=str(path)) as store:
+        boundary = 1_780_000_000.25
+        assert [obs.ts for obs in store.stream("ticks")] == [
+            nextafter(boundary, -inf),
+            boundary,
+            nextafter(boundary, inf),
+        ]
+
+
 def test_time_bound_stops_the_read_of_a_log_time_channel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -770,15 +806,16 @@ def test_time_bound_keeps_matches_that_round_onto_it(tmp_path: Path) -> None:
     path = tmp_path / "epoch.mcap"
     base = 1_780_097_576_471_363_500
     _write_ticks(path, [(base + step * 50, 0) for step in range(-8, 9)], {})
-    bound = base / 1e9
+    bound = 1_780_097_576.4713635
 
     with McapStore(path=str(path)) as store:
         ticks: Stream[bytes] = store.stream("ticks")
-        # A float second holds about 238 ns at this scale: ids 9 to 12 were logged up to
-        # 200 ns after the bound and still carry its timestamp.
+        # The bound is about 44 ns above base, with floats about 238 ns apart.
+        # Offsets -50 through +150 ns round to it, but +200 ns rounds above it.
         whole = [obs.id for obs in ticks if obs.ts <= bound]
-        assert whole == list(range(13))
+        assert whole == list(range(12))
         assert [obs.id for obs in ticks.time_range(-inf, bound)] == whole
+        assert [obs.id for obs in ticks.time_range(bound, bound)] == list(range(7, 12))
 
 
 def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
