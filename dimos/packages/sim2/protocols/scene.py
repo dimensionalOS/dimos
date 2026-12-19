@@ -206,7 +206,14 @@ def spawn_frames_in_file(path: Path) -> list[str]:
     layer = pxr.Sdf.Layer.FindOrOpen(str(path))
     if layer is None:
         raise ValueError(f"{path} is not a USD layer")
-    return sorted(str(spec.path)[1:] for spec in _prim_specs(layer) if _spec_is_spawn(spec))
+    return sorted(
+        {
+            str(spec.path)[1:]
+            for one in _layer_stack(layer)
+            for spec in _prim_specs(one)
+            if _spec_is_spawn(spec)
+        }
+    )
 
 
 def spawn_volume_paths(layer: Path) -> set[str]:
@@ -217,7 +224,8 @@ def spawn_volume_paths(layer: Path) -> set[str]:
         return set()
     return {
         str(child.path)
-        for spec in _prim_specs(opened)
+        for one in _layer_stack(opened)
+        for spec in _prim_specs(one)
         if _spec_is_spawn(spec)
         for child in spec.nameChildren
         if child.attributes.get("purpose") is not None
@@ -273,6 +281,22 @@ def _float_triple(vector: Any) -> tuple[float, float, float]:
 
 def _box(low: Iterable[float], high: Iterable[float]) -> str:
     return "x".join(f"{b - a:.2f}" for a, b in zip(low, high, strict=True)) + " m"
+
+
+def _layer_stack(layer: Layer) -> list[Layer]:
+    """``layer`` and every layer it sublayers, depth first (a scene that is only sublayers, one per concern, has its
+    spawn points in one of them); references are not followed."""
+    pxr = load_pxr()
+    found, stack, seen = [], [layer], set()
+    while stack:
+        one = stack.pop()
+        if one is None or one.identifier in seen:
+            continue
+        seen.add(one.identifier)
+        found.append(one)
+        for sub in reversed(one.subLayerPaths):
+            stack.append(pxr.Sdf.Layer.FindOrOpenRelativeToLayer(one, sub))
+    return found
 
 
 def _prim_specs(layer: Layer) -> Iterable[Any]:

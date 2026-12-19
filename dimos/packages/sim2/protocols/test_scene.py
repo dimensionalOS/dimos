@@ -384,3 +384,21 @@ def test_office_555_has_spawn_points_on_both_floors_and_for_objects() -> None:
         if point.name.startswith(("ground_", "upper_")) and "_on_" not in point.name
     }
     assert floors == {0.0, 4.7}
+
+
+def test_a_scene_made_only_of_sublayers_has_the_spawn_points_they_hold(tmp_path: Path) -> None:
+    """A live scene's root only sublayers one layer per concern (recording2sim's sim_live): its spawn points, and
+    their volumes, are found in those sublayers without composing anything."""
+    (tmp_path / "spawns.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "street"\n)\n\nover "street"\n{\n    over "spawns"\n    {\n'
+        '        def Xform "robot" (\n            prepend apiSchemas = ["DimosSpawnAPI"]\n        )\n        {\n'
+        '            def Cube "volume"\n            {\n                uniform token purpose = "guide"\n            }\n        }\n    }\n}\n'
+    )
+    (tmp_path / "base.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "street"\n)\n\ndef Xform "street"\n{\n    def Scope "spawns"\n    {\n    }\n}\n'
+    )
+    (tmp_path / "scene.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "street"\n    subLayers = [\n        @spawns.usda@,\n        @base.usda@\n    ]\n)\n'
+    )
+    assert spawn_frames_in_file(tmp_path / "scene.usda") == ["street/spawns/robot"]
+    assert spawn_volume_paths(tmp_path / "scene.usda") == {"/street/spawns/robot/volume"}
