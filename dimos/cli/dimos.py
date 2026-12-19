@@ -45,17 +45,18 @@ os.environ.setdefault("OPENCV_FOR_THREADS_NUM", "2")
 
 import typer
 
-from dimos.cli.project_env import load_project_dotenv
+from dimos.cli.environment import load_cli_dotenv
 
-# State paths are resolved at import time, including in a re-executed daemon.
-load_project_dotenv()
+# Load before CLI imports freeze config/state paths, so a daemon re-exec and
+# later status/stop commands resolve the same registry. Keep tests isolated.
+if "PYTEST_VERSION" not in os.environ:
+    load_cli_dotenv()
 
 from dimos.cli.cache import app as cache_app
 from dimos.cli.can import app as can_app
 from dimos.cli.cloud import login as cloud_login, logout as cloud_logout, whoami as cloud_whoami
 from dimos.cli.commands.agent import agent_app
 from dimos.cli.commands.apriltag import apriltag
-from dimos.cli.commands.bake import bake
 from dimos.cli.commands.cameracalibrate import cameracalibrate
 from dimos.cli.commands.data import data_app
 from dimos.cli.commands.docs import docs
@@ -67,6 +68,7 @@ from dimos.cli.commands.info import list_blueprints, show_config
 from dimos.cli.commands.lifecycle import log_cmd, restart, run, status, stop
 from dimos.cli.commands.map import map_app
 from dimos.cli.commands.mcp import agent_send_cmd, mcp_app
+from dimos.cli.commands.record import record_app
 from dimos.cli.commands.rerun_bridge import rerun_bridge_cmd
 from dimos.cli.commands.topic import topic_app
 from dimos.cli.commands.tuis import agentspy, humancli, lcmspy, spy, top
@@ -119,20 +121,13 @@ main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options
 main.command()(status)
 main.command()(stop)
 main.command("log")(log_cmd)
+main.add_typer(record_app, name="record")
 main.add_typer(mcp_app, name="mcp")
 main.add_typer(host_app, name="host")
 main.add_typer(agent_app, name="agent")
 main.command("agent-send")(agent_send_cmd)
 main.command()(restart)
 main.command()(show_config)
-main.command(
-    context_settings={
-        "allow_extra_args": True,
-        "ignore_unknown_options": True,
-        # let --help through to the bake command itself
-        "help_option_names": [],
-    }
-)(bake)
 main.command(name="list")(list_blueprints)
 main.command()(graph)
 main.command()(docs)

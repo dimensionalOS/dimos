@@ -18,7 +18,7 @@ The map is anchored at the robot: current data stays where raw odometry puts it.
 
 Check against the offline method on a recording::
 
-    uv run python -m dimos.navigation.go2.loop_closure.pgo_map go2_hongkong_office
+    uv run python -m dimos.navigation.go2.loop_closure.pgo_map d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office
 """
 
 from __future__ import annotations
@@ -258,8 +258,9 @@ class PGOMap:
         taken the columns they saw, and keyframes left owning none are pruned.
         None when there is nothing to save.
         """
-        # settled, not just attached, so a run outside the premap never writes into it
-        if not self.pgo.n_keyframes or (self._premap is not None and not self.pgo.settled):
+        # Require initial settlement so a run outside the premap cannot write into it.
+        # Later accepted corrections must not discard the rest of an established run.
+        if not self.pgo.n_keyframes or (self._premap is not None and not self.pgo.has_settled):
             return None
         stamps, poses, edges, measured, cov = self.pgo.joint_graph()
         owners = self._owners()
@@ -389,4 +390,6 @@ def main(dataset: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "go2_hongkong_office")
+    main(
+        sys.argv[1] if len(sys.argv) > 1 else "d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office"
+    )

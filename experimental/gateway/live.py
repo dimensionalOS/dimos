@@ -15,16 +15,42 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from http import HTTPStatus
 import importlib
 import inspect
 import threading
+import typing
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 import psutil
 
 from dimos.core.run_registry import RunEntry
+from dimos.protocol.encode import cbor
+from dimos.protocol.rpc.rpc_utils import RemoteError, SerializedException, serialize_exception
 from experimental.gateway.errors import ApiError
+
+# ModuleConfig fields the coordinator sets for its own wiring, not for editing
+INFRASTRUCTURE_FIELDS = frozenset({"rpc_transport", "g", "instance_name", "rpc_name"})
+
+
+class RpcRaisedError(Exception):
+    """The called RPC raised `error`."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+def raised_exception(error: Exception) -> SerializedException:
+    """`error` as dimos's RPC exception reply carries it, with the module's own type and traceback when it has them."""
+    serialized = serialize_exception(error)
+    remote = error if isinstance(error, RemoteError) else error.__cause__
+    if isinstance(remote, RemoteError):
+        type_module, _, type_name = remote.remote_type.rpartition(".")
+        serialized["type_name"], serialized["type_module"] = type_name, type_module
+        serialized["traceback"] = remote.remote_traceback
+    return serialized
 
 
 class NothingRunningError(ApiError):
@@ -69,24 +95,79 @@ def run_transport(entry: RunEntry) -> str | None:
     return environment.get("DIMOS_TRANSPORT")
 
 
+def _last_flag_value(argv: list[str], flags: tuple[str, ...]) -> str | None:
+    """The last `--flag=value` or `--flag value` for any flag in *flags*."""
+    found = None
+    for index, arg in enumerate(argv):
+        for flag in flags:
+            if arg.startswith(flag + "="):
+                found = arg.partition("=")[2]
+                break
+            if arg == flag and index + 1 < len(argv):
+                found = argv[index + 1]
+                break
+    return found
+
+
+def run_domain_id(entry: RunEntry) -> str | None:
+    """The domain ID a run uses: its registry entry, overrides, CLI flags, launch, env, or cwd."""
+    from dimos.core.domain_id import default_domain_id
+    from experimental.gateway.launches import current_launch
+
+    if entry.domain_id is not None:
+        return str(entry.domain_id)
+    for key in ("domain_id", "zenoh_domain"):
+        if key in entry.config_overrides and entry.config_overrides[key] is not None:
+            return str(entry.config_overrides[key])
+    domain = _last_flag_value(list(entry.original_argv), ("--domain-id", "--zenoh-domain"))
+    if domain is not None:
+        return domain
+    launch = current_launch() or {}
+    if int(launch.get("pid") or -1) == entry.pid:
+        launch_global = launch.get("config", {}).get("global", {})
+        for key in ("domain_id", "zenoh_domain"):
+            if key in launch_global and launch_global[key] is not None:
+                return str(launch_global[key])
+    try:
+        process = psutil.Process(entry.pid)
+        environment: dict[str, str] = process.environ()
+        for env_key in ("DIMOS_DOMAIN_ID", "DOMAIN_ID", "ZENOH_DOMAIN"):
+            if env_key in environment:
+                return environment[env_key]
+        cwd = entry.cwd or process.cwd()
+        return default_domain_id(cwd)
+    except psutil.Error:
+        if entry.cwd:
+            return default_domain_id(entry.cwd)
+        return None
+
+
 def connect_dimos() -> Any:
-    """`Dimos.connect()` on the transport the active run uses, since connect finds the coordinator on the gateway's
-    own GlobalConfig transport."""
+    """`Dimos.connect()` on the transport and domain the active run uses, since connect finds the
+    coordinator on the gateway's own GlobalConfig."""
     from dimos.core.global_config import GlobalConfig, global_config
     from dimos.core.run_registry import get_most_recent
     from dimos.porcelain.dimos import Dimos
 
     entry = get_most_recent(alive_only=True)
     transport = run_transport(entry) if entry is not None else None
-    # TODO(core): Dimos.connect could take a transport= instead of reading the process-wide GlobalConfig
-    global_config.update(transport=transport or GlobalConfig().transport)
+    domain_id = run_domain_id(entry) if entry is not None else None
+    # TODO(core): Dimos.connect could take transport/domain_id instead of reading the process-wide GlobalConfig
+    global_config.update(
+        transport=transport or GlobalConfig().transport,
+        domain_id=domain_id if domain_id is not None else GlobalConfig().domain_id,
+    )
     return Dimos.connect()
 
 
-def load_class(path: str) -> Any:
-    """A module class from its class path (what Dimos.restart and Dimos.unload take)."""
-    module, name = path.rsplit(".", 1)
-    return getattr(importlib.import_module(module), name)
+def config_fields(class_path: str) -> dict[str, Any]:
+    """The pydantic fields of a module class's config, by name (none when the class can't be loaded)."""
+    try:
+        module, name = class_path.rsplit(".", 1)
+        config_cls = typing.get_type_hints(getattr(importlib.import_module(module), name))["config"]
+        return dict(config_cls.model_fields)
+    except Exception:  # the class is the module's own code
+        return {}
 
 
 def live_run_id() -> str | None:
@@ -109,6 +190,9 @@ class Live:
         self._app: Any = None
         self._connected_to: str | None = None
         self._lock = threading.Lock()
+        # streams with a peek in flight: a repeat peek is dropped instead of taking another worker thread
+        self._peeking: set[tuple[str | None, str]] = set()
+        self._peeking_lock = threading.Lock()
 
     def app(self) -> Any:
         run = self._run_id()
@@ -127,8 +211,8 @@ class Live:
             return self._app
 
     def modules(self, scanned: dict[str, Any] | None) -> list[dict[str, Any]]:
-        """Each instance with its RPCs (doc, params and skill flag as the last scan found them) and streams."""
-        from experimental.gateway.introspect import base_rpcs
+        """Each instance with its RPCs (doc, params and skill flag as the last scan found them, else params from the instance itself) and streams."""
+        from experimental.gateway.introspect import base_rpcs, choices
 
         app = self.app()
         by_class = {
@@ -144,7 +228,25 @@ class Live:
             }
             rpcs = [
                 {
-                    **known.get(rpc.name, {"params": None, "return_type": None, "skill": None}),
+                    **known.get(
+                        rpc.name,
+                        {
+                            # the scan never saw this class, so the running instance's signature
+                            "params": [
+                                {
+                                    "name": param.name,
+                                    "type": param.type_name,
+                                    "default": param.default,
+                                    "required": param.default is None
+                                    and param.kind not in ("VAR_POSITIONAL", "VAR_KEYWORD"),
+                                    "choices": choices(param.annotation),
+                                }
+                                for param in rpc.params
+                            ],
+                            "return_type": rpc.return_type,
+                            "skill": None,
+                        },
+                    ),
                     "name": rpc.name,
                     "module": module_id,
                     "doc": known.get(rpc.name, {}).get("doc") or rpc.documentation or "",
@@ -192,20 +294,12 @@ class Live:
         name: str,
         args: list[Any],
         kwargs: dict[str, Any],
+        timeout: float | None = None,
     ) -> dict[str, Any]:
-        module = self.module(scanned, module_id)
-        if name not in {rpc["name"] for rpc in module["rpcs"]}:
-            listed = ", ".join(rpc["name"] for rpc in module["rpcs"])
-            raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
-        # porcelain takes a namespaced instance's key, or an un-namespaced one's class name
-        handle = self.app().get_module(
-            module_id.replace(":", "/") if ":" in module_id else module["class"]
-        )
         try:
-            result = getattr(handle, name)(*args, **kwargs)
-        except TimeoutError:
-            raise ApiError(500, f"{module_id}/{name} didn't answer in time")
-        except Exception as error:
+            result = self.invoke(scanned, module_id, name, args, kwargs, timeout)
+        except RpcRaisedError as raised:
+            error = raised.error
             return {"ok": False, "result": None, "error": f"{type(error).__name__}: {error}"}
         try:
             encoded = jsonable_encoder(result)
@@ -213,37 +307,193 @@ class Live:
             encoded = str(result)
         return {"ok": True, "result": encoded, "error": None}
 
-    # TODO(core): Dimos.restart and Dimos.unload take a module class, so with several namespaced copies of one class
-    # (robot0:go2connection, robot1:go2connection) they refuse ("Multiple instances"). Doing this cleanly needs them
-    # to take an instance name: the coordinator already has restart_module_by_name, but unloading by name has no RPC.
-    def restart(self, module_id: str) -> dict[str, Any]:
-        return self._try(lambda app, module_class: app.restart(module_class), module_id)
-
-    def unload(self, module_id: str) -> dict[str, Any]:
-        return self._try(lambda app, module_class: app.unload(module_class), module_id)
-
-    def _try(self, action: Callable[[Any, Any], None], module_id: str) -> dict[str, Any]:
-        module = self.module(None, module_id)
+    def call_cbor(
+        self, scanned: dict[str, Any] | None, module_id: str, name: str, body: bytes
+    ) -> bytes:
+        """`call` in dimos's CBOR: `{args, kwargs, timeout}` in, `{result, error}` out, messages as their LCM bytes."""
         try:
-            action(self.app(), load_class(module["catalogId"]))
+            request = cbor.decode(body) if body else {}
+        except cbor.CborDecodeError as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"the body isn't dimos CBOR: {error}")
+        if not isinstance(request, dict) or not set(request) <= {"args", "kwargs", "timeout"}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "the body is a map of args, kwargs and timeout")
+        args, kwargs, timeout = (
+            request.get("args", []),
+            request.get("kwargs", {}),
+            request.get("timeout"),
+        )
+        if not isinstance(args, list | tuple) or not isinstance(kwargs, dict):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "args is an array and kwargs a map")
+        try:
+            result = self.invoke(scanned, module_id, name, list(args), kwargs, timeout)
+        except RpcRaisedError as raised:
+            return cbor.encode({"result": None, "error": raised_exception(raised.error)})
+        try:
+            return cbor.encode({"result": result, "error": None})
+        except TypeError as error:
+            return cbor.encode({"result": None, "error": raised_exception(error)})
+
+    def invoke(
+        self,
+        scanned: dict[str, Any] | None,
+        module_id: str,
+        name: str,
+        args: list[Any],
+        kwargs: dict[str, Any],
+        timeout: float | None,
+    ) -> Any:
+        """What the instance's RPC returns; RpcRaisedError (the exception as its cause) when the method raised."""
+        module = self.module(scanned, module_id)
+        # every RPC the instance has, including the base-class ones (get_config, ...) that modules() leaves out of its list
+        callable_rpcs = sorted(
+            rpc.name
+            for instance in self.app().list_modules()
+            if instance_id(instance.instance_name) == module_id
+            for rpc in instance.rpcs
+        )
+        if name not in callable_rpcs:
+            listed = ", ".join(callable_rpcs)
+            raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
+        handle = self._handle(module_id, module)
+        try:
+            return getattr(handle, name).call_with_timeout(timeout, *args, **kwargs)
+        except TimeoutError:
+            raise ApiError(500, f"{module_id}/{name} didn't answer in time")
+        except Exception as error:
+            raise RpcRaisedError(error) from error
+
+    def _handle(self, module_id: str, module: dict[str, Any]) -> Any:
+        # porcelain takes a namespaced instance's key, or an un-namespaced one's class name
+        return self.app().get_module(
+            module_id.replace(":", "/") if ":" in module_id else module["class"]
+        )
+
+    def config(self, module_id: str) -> dict[str, Any]:
+        """The instance's config fields (its `get_config` RPC); a secret, or a field JSON can't carry, is readonly."""
+        from experimental.gateway.introspect import field_schema, is_secret_name, secret_annotation
+        from experimental.gateway.launches import HIDDEN
+
+        module = self.module(None, module_id)
+        instance = next(
+            found
+            for found in self.app().list_modules()
+            if instance_id(found.instance_name) == module_id
+        )
+        if "get_config" not in {rpc.name for rpc in instance.rpcs}:
+            raise ApiError(
+                404, f"{module_id} has no get_config RPC (its dimos is older than the gateway)"
+            )
+        try:
+            result = self._handle(module_id, module).get_config()
+        except TimeoutError:
+            raise ApiError(500, f"{module_id}/get_config didn't answer in time")
+        fields = config_fields(module["catalogId"])
+        config: dict[str, Any] = {}
+        readonly: list[str] = []
+        for field, value in dict(result).items():
+            if field in INFRASTRUCTURE_FIELDS:
+                continue
+            kind = fields[field].annotation if field in fields else None
+            if is_secret_name(field) or secret_annotation(kind):
+                config[field] = HIDDEN
+                readonly.append(field)
+                continue
+            try:
+                config[field] = jsonable_encoder(value)
+            except ValueError:  # jsonable_encoder's error for a value with no fields it can read
+                config[field] = str(value)
+                readonly.append(field)
+                continue
+            # get_config sends what JSON can't carry as its repr: the field's type says which those are
+            if field in fields and field_schema(kind) is None:
+                readonly.append(field)
+        return {"config": config, "readonly": readonly}
+
+    def module_ids(self) -> set[str]:
+        """The running blueprint's instance ids (empty when nothing runs)."""
+        try:
+            app = self.app()
+        except NothingRunningError:
+            return set()
+        return {instance_id(instance.instance_name) for instance in app.list_modules()}
+
+    def restart(
+        self, module_id: str, config: dict[str, Any] | None = None, reload_source: bool = True
+    ) -> dict[str, Any]:
+        """Restart that one instance (a namespaced robot's, not every copy of its class), with `config` (field ->
+        value) merged over its config first, so a changed setting takes effect."""
+        self.module(None, module_id)
+        try:
+            self.app().restart_instance(
+                module_id.replace(":", "/"), reload_source=reload_source, config=config
+            )
         except Exception as error:
             return {"ok": False, "error": f"{type(error).__name__}: {error}"}
         return {"ok": True, "error": None}
 
-    def peek(self, name: str, timeout: float | None = None) -> dict[str, Any]:
+    def unload(self, module_id: str) -> dict[str, Any]:
+        """Stop and remove that one instance (a namespaced robot's, not every copy of its class)."""
+        self.module(None, module_id)
+        try:
+            self.app().unload_instance(module_id.replace(":", "/"))
+        except Exception as error:
+            return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        return {"ok": True, "error": None}
+
+    def peek(
+        self, name: str, timeout: float | None = None, module_id: str | None = None
+    ) -> dict[str, Any]:
+        """The next message on `module_id`'s stream `name`, or with no `module_id` on the first module that has one."""
+        key = (module_id, name)
+        with self._peeking_lock:
+            if key in self._peeking:
+                where = f"{module_id}/{name}" if module_id else name
+                raise ApiError(HTTPStatus.CONFLICT, f"busy: {where} is already being peeked")
+            self._peeking.add(key)
+        try:
+            return self._peek(name, timeout, module_id)
+        finally:
+            with self._peeking_lock:
+                self._peeking.discard(key)
+
+    def _peek(self, name: str, timeout: float | None, module_id: str | None) -> dict[str, Any]:
+        from dimos.core.module import PeekNotFound
         from dimos.porcelain.dimos import Dimos
 
         if timeout is None:
             timeout = inspect.signature(Dimos.peek_stream).parameters["timeout"].default
-        stream = next((listed for listed in self.streams() if listed["name"] == name), None)
+        stream = next(
+            (
+                listed
+                for listed in self.streams()
+                if listed["name"] == name and module_id in (None, listed["module"])
+            ),
+            None,
+        )
         if stream is None:
-            raise ApiError(404, f"no running stream {name}")
-        try:
-            value = self.app().peek_stream(name, timeout)
-        except LookupError as error:
-            raise ApiError(404, str(error))
+            raise ApiError(
+                HTTPStatus.NOT_FOUND,
+                f"no running stream {name}" + (f" on {module_id}" if module_id else ""),
+            )
+        if module_id is None:
+            try:
+                value = self.app().peek_stream(name, timeout)
+            except LookupError as error:
+                raise ApiError(HTTPStatus.NOT_FOUND, str(error))
+        else:
+            try:
+                value = self._handle(module_id, self.module(None, module_id)).peek_stream(
+                    name, timeout
+                )
+            except TimeoutError:
+                raise ApiError(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    f"{module_id}/peek_stream didn't answer in time",
+                )
+            if isinstance(value, PeekNotFound):
+                raise ApiError(HTTPStatus.NOT_FOUND, f"{module_id} has no stream {name}")
         if value is None:
-            raise ApiError(504, f"{name} sent nothing within {timeout} s")
+            raise ApiError(HTTPStatus.GATEWAY_TIMEOUT, f"{name} sent nothing within {timeout} s")
         try:
             encoded = jsonable_encoder(value)
         except ValueError:  # jsonable_encoder's error for a value with no fields it can read (no __dict__, not iterable)

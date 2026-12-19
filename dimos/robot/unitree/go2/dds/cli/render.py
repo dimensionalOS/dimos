@@ -24,13 +24,12 @@ the per-frame pose (Transform3D) and the accumulated trajectory (nav_msgs/Path):
 Standalone — not wired into the dimos CLI:
 
     uv run python -m dimos.robot.unitree.go2.dds.cli.render \
-        go2_china_office_indoor.mcap --seconds 120
+        569b8401f15745ef68663dc3ac5fba0d/go2_china_office_indoor.mcap --seconds 120
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-import subprocess
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -46,7 +45,7 @@ from dimos.msgs.nav_msgs.Path import Path
 from dimos.robot.unitree.go2.dds.extrinsics import LIDAR_TO_BASE
 from dimos.robot.unitree.go2.dds.msgs.SportModeState import SportModeState
 from dimos.robot.unitree.go2.dds.store import Go2McapStore
-from dimos.utils.executable import find_executable
+from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -321,7 +320,7 @@ def main(
     if not no_gui:
         exe = find_executable("rerun")
         if exe:
-            subprocess.Popen([exe, out])
+            spawn_detached([exe, out])
         else:
             print(f"  rerun viewer not found; open manually:\n    rerun {out}")
 

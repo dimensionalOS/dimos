@@ -1,16 +1,41 @@
 # Ray Tracing Mapping
 
-Using ray tracing for mapping allows moving objects to be cleared while building up a global map.
+Build a 3D map from a Livox Mid-360 without ROS. Point-LIO estimates motion from LiDAR and IMU data. Ray tracing lets the map clear voxels when an object moves.
 
-The ray tracer takes point clouds from a lidar and uses the transform for the sensor to register the point cloud in the correct frame. For each point in a new point cloud, a ray is traced from the sensor origin to the point. Any voxel already in the global map that the ray passes through is a candidate to be cleared from the map.
+The ray tracer registers each scan using the sensor transform, then traces a ray from the sensor to each point. It can clear previously occupied voxels along that ray as objects move. The [mapping blueprint](/dimos/hardware/sensors/lidar/pointlio/pointlio_blueprints.py) accumulates scans in the odometry frame. It does not perform loop closure.
 
 ## How to run
 
+Use the `base` extra during [installation](/docs/installation/index.md). It includes Rerun, which this blueprint selects in dimOS 0.0.16.post1. On `main` the blueprint uses the configured viewer. Review [Rerun network exposure](/docs/usage/visualization.md#network-exposure) before running it.
+
+Inspect the driver options without starting the stack.
+
 ```bash
-dimos run mid360-pointlio-ray-trace --lidar-ip=<mid360-ip>
+dimos run mid360-pointlio-ray-trace --help
 ```
 
-This blueprint runs the Mid-360 driver, Point-LIO, and the ray tracer, and visualizes with Rerun.
+The [driver](/dimos/hardware/sensors/lidar/livox/module.py), [Point-LIO](/dimos/hardware/sensors/lidar/pointlio/module.py) and mapper are native modules.
+
+- **dimOS 0.0.16.post1** ignores `DIMOS_NATIVE_DIR`. When installed from a wheel, dimOS [clones its source](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/dimos/utils/data.py#L85-L140) on first use if needed. It uses Nix to [build missing executables](/docs/usage/native_modules.md#auto-building).
+- **On `main`**, if your installation includes all three [prebuilt binaries](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation), set `DIMOS_NATIVE_DIR` to the directory containing the three module folders. Otherwise leave it unset and use Nix to build from source.
+
+Use a Mid-360 capture with both LiDAR and IMU packets. For a sample, see the [`get_data`](/docs/development/large_file_management.md) call for `mid360_shake_stairs.pcap` in the driver test for [main](/dimos/hardware/sensors/lidar/livox/test_e2e.py) or [0.0.16.post1](https://github.com/dimensionalOS/dimos/blob/v0.0.16.post1/dimos/hardware/sensors/lidar/livox/test_e2e.py).
+
+Pass the absolute path to the capture. This example reads `mid360.pcap` from the current directory.
+
+```bash skip
+dimos run mid360-pointlio-ray-trace --mid360.pcap "$PWD/mid360.pcap"
+```
+
+For live input, replace the PCAP option and path with `--mid360.lidar-ip` followed by the sensor's IP address. The driver selects a local interface on the same subnet. Use `--mid360.host-ip` to select one explicitly.
+
+Both inputs feed the same mapper. Look for `global_map` and the smaller `local_map` around the sensor.
+
+## Livox Mid-360 mapping and replay
+
+- `mid360-pointlio` publishes odometry, transforms and sensor-frame scans without the ray tracer.
+- `mid360-pointlio-replay` runs odometry on the file named by `DIMOS_MID360_PCAP`. It does not build the voxel map shown above.
+- `mid360-pointlio-voxels` accumulates points without ray tracing.
 
 ## Input/Output
 

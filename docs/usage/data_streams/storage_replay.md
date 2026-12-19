@@ -69,21 +69,21 @@ from dimos.robot.unitree.type.odometry import Odometry
 
 # Convert raw recorded messages to typed ones on read
 replay = LegacyPickleStore(
-    "unitree_office_walk/odom",
+    "bee487130eb662bca73c7d84f14eaea0/unitree_office_walk/odom",
     autocast=Odometry.from_msg,
 )
 ```
 
 ## TimedSensorReplay
 
-Replays one stream of a dataset in the memory store with timestamp-aware iteration and seeking. Name it `"<dataset>/<stream>"`; the dataset is `data/<dataset>.db`, downloaded on first use like other data.
+Replays one stream of a dataset in the memory store with timestamp-aware iteration and seeking. Name it `"<dataset>/<stream>"`; the dataset is a reference without its `.db`, downloaded on first use like other data.
 
 ### Basic Iteration
 
 ```python skip
 from dimos.utils.testing.replay import TimedSensorReplay
 
-replay = TimedSensorReplay("go2_bigoffice/lidar")
+replay = TimedSensorReplay("e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice/lidar")
 
 # Iterate all frames (ignores timing)
 for frame in replay.iterate():
@@ -176,7 +176,7 @@ finally:
 
 ## Usage: Replay Instead of Hardware
 
-The Go2's [`ReplayConnection`](/dimos/robot/unitree/go2/connection.py) stands in for the robot by playing a recorded dataset from the memory store. `GO2Connection` uses it when replay is on, which runs the full perception pipeline against recorded data:
+[`Go2Replay`](/dimos/robot/unitree/go2/replay.py) stands in for the robot by playing a recorded dataset from the memory store. With replay on, `GO2Connection.blueprint()` gives a `Go2Replay` instead, which runs the full perception pipeline against recorded data:
 
 ```bash skip
 dimos --replay run unitree-go2
@@ -194,7 +194,7 @@ Each pickle file of a `TimedSensorStorage` recording contains a tuple `(timestam
 
 Files are numbered sequentially: `000.pickle`, `001.pickle`, etc.
 
-Recordings are stored in the `data/` directory. See [Data Loading](/docs/development/large_file_management.md) for how data storage works, including Git LFS handling for large datasets.
+Recordings are stored in the `data/` directory. See [Data Loading](/docs/development/large_file_management.md) for how data storage works, including how large datasets are downloaded.
 
 ## API Reference
 

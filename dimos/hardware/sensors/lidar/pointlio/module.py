@@ -38,7 +38,6 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 
-from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.nav_msgs.Odometry import Odometry
@@ -60,7 +59,7 @@ class PointLioConfig(NativeModuleConfig):
     base_fields: frozenset[str] = frozenset({"frame_id", "frame_id_prefix"})
     source_dir: str | None = "dimos/hardware/sensors/lidar/pointlio/rust"
     executable: str = "result/bin/pointlio_native"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-pointlio"
 
     # Odometry is published as frame_id (fixed) -> sensor_frame_id (moving sensor),
     # and also broadcast on TF. The point cloud is stamped with sensor_frame_id
@@ -150,14 +149,6 @@ class PointLio(NativeModule, perception.Lidar, perception.Odometry):
     lidar: Out[PointCloud2]
     odometry: Out[Odometry]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)

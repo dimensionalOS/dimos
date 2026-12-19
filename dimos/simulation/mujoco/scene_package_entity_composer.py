@@ -14,22 +14,15 @@
 
 """Compose ``ScenePackage.entities`` metadata into MuJoCo bodies.
 
-The cook step removes entity prims (chairs, props) from the static
-scene bake and writes their per-entity GLBs and metadata to the
-package's ``entities/`` directory. At runtime, ``MujocoSimModule``
-attaches the robot first, then calls
-:func:`add_scene_package_entities_to_spec` so the robot keeps the first
-freejoint/qpos block and cooked entities become first-class bodies after it
-in the composed model.
+The package describes movable entities separately from the static scene.
+``MujocoSimModule`` attaches the robot first to keep its freejoint/qpos
+block at the front of the model, then calls
+:func:`add_scene_package_entities_to_spec`.
 
-Entities with ``kind == "dynamic"`` and positive mass receive a
-freejoint (robot can push/grasp them); anything else is welded static.
-Collision: primitive shapes (box/sphere/cylinder) use the descriptor
-extents; mesh entities load the CoACD hulls cooked into the package
-(``collision_paths`` in ``scene.meta.json``, written by
-``dimos.experimental.scene_cooking.entities.collision``). There is no
-runtime decomposition — a mesh entity without cooked hulls falls back
-to its AABB box with a warning to re-cook the package.
+Dynamic entities with positive mass receive a freejoint. Other bodies
+are welded in place. Primitive shapes use descriptor extents. For meshes,
+load the convex hulls listed under ``collision_paths`` in ``scene.meta.json``.
+A missing or incomplete set falls back to the bounding box.
 
 A spawn-contact audit can be run on the compiled model to weld
 entities that start in deep penetration with the static scene; see
@@ -106,8 +99,8 @@ def _box_size_and_offset(entity: dict[str, Any]) -> tuple[list[float], list[floa
         h = max(extents[1] / 2.0, _MIN_HALF_EXTENT)
         return [r, r, h], [0.0, 0.0, 0.0]
 
-    # Mesh entities: box from the cooked world-frame AABB. Cook poses are
-    # identity-rotation, so the AABB is axis-aligned in the body frame too.
+    # Mesh entities: use the world-frame AABB. Initial poses have
+    # identity rotation, so the AABB is axis-aligned in the body frame too.
     aabb = entity.get("aabb")
     pose = entity.get("initial_pose")
     if not aabb or not pose:
@@ -122,14 +115,11 @@ def _box_size_and_offset(entity: dict[str, Any]) -> tuple[list[float], list[floa
 
 
 def _entity_collision_hulls(entity: dict[str, Any]) -> list[Path]:
-    """Cooked collision hulls for a mesh entity, from package metadata.
+    """Return the complete set of collision hulls or use the AABB fallback.
 
-    ``collision_paths`` is written by the cooker (CoACD decomposition of
-    the entity's visual GLB) and resolved to absolute paths by
-    ``load_scene_package``. The cooked per-entity GLBs are entity-local
-    (origin = initial_pose, world axes), so hulls drop in with zero geom
-    offset. All-or-nothing: a partially missing hull set falls back to
-    the AABB box rather than colliding with half a chair.
+    ``load_scene_package`` resolves ``collision_paths`` to absolute paths.
+    Hulls use entity-local coordinates with the origin at ``initial_pose``
+    and world axes, so they need no geom offset.
     """
     raw = entity.get("collision_paths")
     if not isinstance(raw, list) or not raw:
@@ -138,8 +128,7 @@ def _entity_collision_hulls(entity: dict[str, Any]) -> list[Path]:
     missing = [path for path in paths if not path.exists()]
     if missing or not paths:
         logger.warning(
-            "entity %s: %d/%d cooked collision hulls missing (e.g. %s); "
-            "falling back to AABB box — re-cook the scene package",
+            "entity %s: %d/%d collision hulls missing (e.g. %s), using AABB box",
             entity.get("id"),
             len(missing),
             len(paths),
@@ -243,8 +232,7 @@ def add_scene_package_entities_to_spec(
         hull_paths = _entity_collision_hulls(entity) if shape == "mesh" else []
         if shape == "mesh" and not hull_paths and "collision_paths" not in entity:
             logger.warning(
-                "entity %s: mesh entity has no cooked collision hulls; using AABB box "
-                "(re-cook the scene package with dimos.experimental.scene_cooking.cook)",
+                "entity %s: mesh entity lacks collision_paths, using AABB box",
                 entity_id,
             )
         if hull_paths:

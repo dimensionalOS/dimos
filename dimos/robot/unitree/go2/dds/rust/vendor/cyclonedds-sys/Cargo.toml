@@ -27,6 +27,3 @@ cc = "1.0"
 paste = "0.1"
 libc = "0.2"
 bitmask = "0.5"
-
-# A patch dependency, not a member of the crate above or the repo workspace.
-[workspace]

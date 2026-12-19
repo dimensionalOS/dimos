@@ -23,7 +23,7 @@ from dimos.imitation.collection.recorder import collect
 from dimos.imitation.dataprep.schema import FeatureSpec
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.manipulators.openyam.blueprints.teleop import teleop_webxr_openyam
+from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_webxr_ik
 from dimos.robot.manipulators.openyam.config import make_openyam_model_config
 from dimos.robot.manipulators.openyam.joints import OPENYAM_GRIPPER_JOINT
 
@@ -64,7 +64,8 @@ _profile = CollectionProfile(
 openyam_quest_collection = autoconnect(
     collect(profile=_profile),
     EpisodeMonitorModule.blueprint(instance_name="episodes"),
-    teleop_webxr_openyam,
+    # This profile records scalar joint targets, not Cartesian references.
+    openyam_webxr_ik(),
     WebcamModule.blueprint(
         instance_name="wrist",
         hardware=WebcamConfig(camera_index=0, fps=30, frame_id_prefix="wrist_image"),

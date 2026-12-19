@@ -29,3 +29,5 @@ jobs:
         run: uv sync --only-group docs --frozen
       - name: Build docs
         run: uv run --no-sync mkdocs build --strict
+      - name: Test docs hooks
+        run: uv run --no-sync python -m unittest discover -s misc/mkdocs

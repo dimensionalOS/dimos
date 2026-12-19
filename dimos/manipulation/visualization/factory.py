@@ -16,37 +16,20 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from dimos.manipulation.planning.spec.protocols import VisualizationSpec
 from dimos.manipulation.visualization.config import (
     ManipulationVisualizationConfig,
-    MeshcatVisualizationConfig,
     NoManipulationVisualizationConfig,
 )
 from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 
-if TYPE_CHECKING:
-    from dimos.manipulation.manipulation_module import ManipulationModule
-    from dimos.manipulation.planning.monitor.world_monitor import WorldMonitor
-    from dimos.manipulation.planning.spec.protocols import WorldSpec
-
 
 def create_manipulation_visualization(
     config: ManipulationVisualizationConfig,
-    *,
-    world: WorldSpec,
-    world_monitor: WorldMonitor,
-    manipulation_module: ManipulationModule,
 ) -> VisualizationSpec | None:
     """Create an optional manipulation visualization backend."""
     if isinstance(config, NoManipulationVisualizationConfig):
         return None
-
-    if isinstance(config, MeshcatVisualizationConfig):
-        if isinstance(world, VisualizationSpec):
-            return world
-        raise ValueError("meshcat visualization requires a world that implements VisualizationSpec")
 
     if isinstance(config, ViserVisualizationConfig):
         from dimos.manipulation.visualization.viser.visualizer import (

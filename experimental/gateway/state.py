@@ -25,6 +25,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Query, Request
 from pydantic import BeforeValidator
+import yaml
 
 from dimos.utils.logging_config import setup_logger
 from experimental.gateway import constants, events, introspect, store
@@ -33,11 +34,13 @@ from experimental.gateway.errors import ApiError as ApiError
 from experimental.gateway.launches import RunSource
 from experimental.gateway.live import Live
 from experimental.gateway.process_stats import ProcessStats
+from experimental.gateway.provides import DIMOS_YAML
 from experimental.gateway.uploads import Uploads
 
 logger = setup_logger()
 
-API_VERSION = "9.2.0"
+# the gateway API's version, as dimos.yaml declares it to Desktop
+API_VERSION: str = yaml.safe_load(DIMOS_YAML.read_text())["provides"]["info"]["version"]
 
 
 @dataclass
@@ -60,7 +63,10 @@ class State:
     @staticmethod
     def introspect_key(args: list[str], stdin: Any = None, source: RunSource | None = None) -> str:
         """The cache key of one introspection, for introspected() and for forgetting its answer."""
-        return " ".join(args) + (repr(stdin) if stdin is not None else "") + repr(source or "")
+        # the args stay apart from the rest, so forget_name can find a blueprint's name in them
+        return (
+            " ".join(args) + "\t" + (repr(stdin) if stdin is not None else "") + repr(source or "")
+        )
 
     async def introspected(
         self, args: list[str], stdin: Any = None, source: RunSource | None = None

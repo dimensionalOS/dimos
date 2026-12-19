@@ -92,6 +92,10 @@ def arm_connection(connection: type[DamiaoConnection], *, teach: bool = False) -
     Blueprints call this at the point they compose their modules, so the
     simulation swap is visible next to the coordinator it feeds instead of
     hiding inside a general-purpose composer.
+
+    Args:
+        connection: The robot's connection.
+        teach: Drive every arm joint with zero stiffness.
     """
     declaration = arm_declaration(connection)
     if global_config.simulation:

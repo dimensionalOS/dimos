@@ -15,8 +15,8 @@
 """Joint trajectory task for the ControlCoordinator.
 
 Passive trajectory execution - called by coordinator each tick.
-Unlike JointTrajectoryController which owns a thread, this task
-is compute-only and relies on the coordinator for timing.
+This task owns no thread: it is compute-only and relies on the
+coordinator for timing.
 
 """
 
@@ -164,8 +164,7 @@ class _TrajectoryRun:
 class JointTrajectoryTask(BaseControlTask):
     """Passive trajectory execution task.
 
-    Unlike JointTrajectoryController which owns a thread, this task
-    is called by the coordinator at each tick.
+    This task owns no thread: the coordinator calls it at each tick.
 
     State Machine:
         IDLE ──execute()──► EXECUTING ──done──► COMPLETED
@@ -617,7 +616,7 @@ class JointTrajectoryTaskParams(BaseConfig):
     velocity_limits: dict[str, float] | None = None
 
 
-def create_task(cfg: Any, hardware: Any) -> JointTrajectoryTask:
+def create_task(cfg: Any) -> JointTrajectoryTask:
     if cfg.name != JOINT_TRAJECTORY_TASK_NAME:
         raise ValueError(
             f"trajectory task must be named {JOINT_TRAJECTORY_TASK_NAME!r}, got {cfg.name!r}"

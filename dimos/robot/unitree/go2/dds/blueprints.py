@@ -24,8 +24,8 @@ from dimos.core.global_config import global_config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
 from dimos.mapping.ray_tracing.viz import MAP_REGIONS_ENTITY, render_map_region
-from dimos.mapping.relocalization.lidar.module import LocalMapRelocalization
-from dimos.mapping.relocalization.lidar.relocalize import MID360_NAV
+from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.relocalization.module import PremapModule
 from dimos.navigation.global_planner.mls_planner.viz import (
     SURFACE_MAP_ENTITY,
     render_surface_region,
@@ -62,7 +62,13 @@ JETSON: dict[str, Any] = {"iface": "enP8p1s0"}
 
 go2_dds = (
     GO2DDS.blueprint(**JETSON)
-    .global_config(transport="zenoh", zenoh_connect=HOST_ROUTER, robot_model="unitree_go2")
+    .global_config(
+        transport="zenoh",
+        zenoh_connect=HOST_ROUTER,
+        robot_model="unitree_go2",
+        # Shared default namespace for Jetson <-> viewer cross-machine pairing; override with --domain-id.
+        domain_id="",
+    )
     .requirements(host_router)
 )
 
@@ -84,7 +90,7 @@ _go2_nav_stack = autoconnect(
     GO2DDS.blueprint(**_MID360_KWARGS, obstacle_avoidance=False).remappings(_MID360_REMAPPINGS),
     mid360_for_pointlio(),
     _go2_nav,
-    LocalMapRelocalization.blueprint(world_frame="odom", relocalize=MID360_NAV),
+    PremapModule.blueprint(world_frame="odom", live_cloud="local_map", relocalize=MID360_NAV),
     PointLio.blueprint(),
 )
 
@@ -94,6 +100,8 @@ go2_nav = _go2_nav_stack.global_config(
     zenoh_connect=HOST_ROUTER,
     n_workers=11,
     robot_model="unitree_go2",
+    # Shared default namespace for Jetson <-> viewer cross-machine pairing; override with --domain-id.
+    domain_id="",
 ).requirements(host_router)
 
 # go2-nav plus the head L1's deskewed scans on l1_lidar, in Point-LIO's odom. The later
@@ -229,6 +237,8 @@ VIEWER_GLOBAL_CONFIG = {
     # the robot's stack owns the bus-wide `Coordinator` name; this one only watches
     "serve_coordinator_rpc": False,
     "robot_model": "unitree_go2",
+    # Matches the robot stack's default namespace across machines; override with --domain-id on both sides.
+    "domain_id": "",
 }
 
 go2_nav_viewer = autoconnect(nav_viewer()).global_config(n_workers=3, **VIEWER_GLOBAL_CONFIG)
