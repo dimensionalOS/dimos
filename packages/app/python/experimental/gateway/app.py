@@ -26,16 +26,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from experimental.gateway import events
 from experimental.gateway.errors import StatusError
 from experimental.gateway.routes import active, catalog, cloud, history, jobs, server, web
-from experimental.gateway.state import API_VERSION, State, site_dirs
+from experimental.gateway.state import API_VERSION, State
 
 
 def create_app(state: State, background: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if background:
-            watch = events.watch_blueprints(
-                state.dimos_dir, site_dirs(state.dimos_dir), state.relist, state.blueprints_changed
-            )
+            watch = events.watch_blueprints(state.dimos_dir, state.relist, state.blueprints_changed)
             state.background += [
                 asyncio.create_task(events.watch_launch(state.bus, state.process_stats)),
                 asyncio.create_task(state.uploads.work()),

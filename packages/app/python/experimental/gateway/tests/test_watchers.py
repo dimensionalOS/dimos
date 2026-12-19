@@ -80,7 +80,6 @@ def test_a_blueprint_file_or_registry_file_added_relists(
         watcher = asyncio.create_task(
             events.watch_blueprints(
                 tmp_path,
-                [tmp_path / "missing-site-packages"],
                 relist,
                 lambda added, removed: reported.append((added, removed)),
                 debounce_ms=TEST_DEBOUNCE_MS,
@@ -94,6 +93,41 @@ def test_a_blueprint_file_or_registry_file_added_relists(
 
     asyncio.run(scenario())
     assert reported == [(["new_robot"], [])]
+
+
+async def test_blueprint_watcher_follows_a_new_virtualenv(
+    tmp_path: Path, watchers: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(events.constants, "STALE_RUN_CHECK_S", 0.02)
+    site = tmp_path / ".venv/lib/python3.12/site-packages"
+    listings: list[list[str]] = []
+    changes: list[list[str]] = []
+
+    async def relist() -> list[str]:
+        listings.append(sorted(path.stem for path in site.glob("*.dist-info")))
+        return listings[-1]
+
+    watcher = asyncio.create_task(
+        events.watch_blueprints(
+            tmp_path,
+            relist,
+            lambda added, removed: changes.append(added),
+            debounce_ms=TEST_DEBOUNCE_MS,
+        )
+    )
+    try:
+        await until(lambda: bool(listings))
+        site.mkdir(parents=True)
+        python = tmp_path / ".venv/bin/python"
+        python.parent.mkdir()
+        python.touch()
+        await until(lambda: bool(watchers) and len(listings) > 1)
+        (site / "new_robot.dist-info").mkdir()
+        await until(lambda: bool(changes))
+        assert changes == [["new_robot"]]
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
 
 
 def test_only_sources_and_installs_wake_the_blueprint_watcher() -> None:

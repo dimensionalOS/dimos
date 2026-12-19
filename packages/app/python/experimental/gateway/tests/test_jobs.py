@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
+from pytest_mock import MockerFixture
 
 from experimental.gateway import catalog, constants, discovery, introspect
 from experimental.gateway.state import State
@@ -317,6 +318,25 @@ def test_the_blueprints_are_the_served_checkouts_before_its_first_listing(
     ]
 
 
+def test_catalog_switches_to_the_new_checkout_environment(
+    client: TestClient, state: State, mocker: MockerFixture
+) -> None:
+    child = mocker.patch.object(
+        introspect,
+        "run_child",
+        side_effect=[
+            {"blueprints": [{"name": "gateway", "kind": "builtin"}]},
+            {"blueprints": [{"name": "checkout", "kind": "builtin"}]},
+        ],
+    )
+    url = "/catalog/blueprints?fields=blueprints.name"
+    assert client.get(url).json()["blueprints"] == [{"name": "gateway"}]
+    (state.dimos_dir / ".venv/bin/python").touch()
+    for _ in range(2):
+        assert client.get(url).json()["blueprints"] == [{"name": "checkout"}]
+    assert child.call_count == 2
+
+
 def test_a_first_listing_that_fails_is_an_error_and_not_an_empty_catalog(
     client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,16 +377,28 @@ def test_a_checkout_of_packages_has_the_extras_of_its_packages(
     assert discovery.is_checkout(split_checkout)
     # the application's by their bare names, as the extras of dimos were before the packages
     assert list(discovery.declared(split_checkout, {})) == ["spot", "yolo", "dimos-models[yolo]"]
-    probe = {"environment": {}, "packages": {"ultralytics": "8.4"}}
+    probe = {"environment": {}, "packages": {"ultralytics": "8.4", "dimos-models": "2"}}
     status = {extra["name"]: extra for extra in discovery.extras_status(split_checkout, probe)}
     assert status["yolo"]["includes"] == ["dimos-models[yolo]"] and status["yolo"]["installed"]
     assert status["spot"]["missing"] == ["bosdyn-client"]
     missing = discovery.extras_status(split_checkout, {"packages": {}})
-    assert {extra["name"]: extra["missing"] for extra in missing}["yolo"] == ["ultralytics"]
+    assert {extra["name"]: extra["missing"] for extra in missing}["yolo"] == [
+        "dimos-models",
+        "ultralytics",
+    ]
+
+
+def test_included_extra_checks_the_package_version_and_marker(split_checkout: Path) -> None:
+    project = split_checkout / "packages/app/python/pyproject.toml"
+    project.write_text(project.read_text().replace('==2"', "==2; sys_platform == 'linux'\""))
+    for platform, expected in (("linux", ["dimos-models", "ultralytics"]), ("darwin", [])):
+        probe = {"environment": {"sys_platform": platform}, "packages": {"dimos-models": "1"}}
+        status = {extra["name"]: extra for extra in discovery.extras_status(split_checkout, probe)}
+        assert status["yolo"]["missing"] == expected
 
 
 def test_an_extra_installs_into_the_package_that_has_it(split_checkout: Path) -> None:
-    sync = ["uv", "sync", "--locked", "--inexact", "--no-progress"]
+    sync = ["uv", "sync", "--locked", "--inexact", "--no-progress", "--no-default-groups"]
     # one sync for each package: together, the application would get the extra of that name of the other package too
     assert discovery.install_commands(
         split_checkout, ["spot", "dimos-models[yolo]", "yolo"], "uv"

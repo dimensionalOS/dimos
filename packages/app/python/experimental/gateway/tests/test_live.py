@@ -23,6 +23,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
@@ -608,6 +609,36 @@ def test_a_module_the_gateway_cannot_import_describes_its_own_rpcs(
         (rpc,) = client.get("/active/modules/go2/rpcs").json()["rpcs"]
         assert (rpc["name"], [param["name"] for param in rpc["params"]]) == ("set_light", ["level"])
     assert asked == ["go2"]
+
+
+@pytest.mark.parametrize("change", ["restart", "reconnect"])
+def test_signature_fetch_that_finishes_after_a_reset_is_not_cached(
+    state: State, dimos: dict[str, Any], mocker: MockerFixture, change: str
+) -> None:
+    instance = ModuleInfo(
+        "lamp",
+        instance_name="lamp",
+        qualified_path="absent.Lamp",
+        rpcs=[RpcInfo("get_rpc_signatures")],
+    )
+    mocker.patch.object(FakeDimos, "list_modules", return_value=[instance])
+    handle = mocker.Mock()
+    mocker.patch.object(FakeDimos, "get_module", return_value=handle)
+
+    def describe() -> list[RpcInfo]:
+        # Finish the old fetch only after the new instance is in place.
+        handle.get_rpc_signatures.side_effect = None
+        handle.get_rpc_signatures.return_value = [RpcInfo("new_rpc")]
+        if change == "restart":
+            assert state.live.restart("lamp")["ok"]
+        else:
+            dimos["run"] = "run-2"
+            state.live.app()
+        return [RpcInfo("old_rpc")]
+
+    handle.get_rpc_signatures.side_effect = describe
+    state.live.modules(None)
+    assert [rpc["name"] for rpc in state.live.module(None, "lamp")["rpcs"]] == ["new_rpc"]
 
 
 def _gateway_modules() -> tuple[str, list[str]]:
