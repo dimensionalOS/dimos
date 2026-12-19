@@ -107,6 +107,8 @@ class BasicServerLink:
         self.battery: BatteryReport | None = None
         self.lights: LightReport | None = None
         self.charge_error: int | None = None
+        # when the current charge error first appeared on the clock, None while there is none
+        self.charge_error_since: float | None = None
         self.usage_mode: int | None = None
 
     def start(self) -> None:
@@ -307,7 +309,12 @@ class BasicServerLink:
                 return
             # The list is every active error, so a charge error no longer listed has cleared.
             charge_errors = [code for code in codes if code in CHARGE_ERROR_NAMES]
-            self.charge_error = charge_errors[-1] if charge_errors else None
+            charge_error = charge_errors[-1] if charge_errors else None
+            if charge_error is None:
+                self.charge_error_since = None
+            elif charge_error != self.charge_error:
+                self.charge_error_since = self._clock()
+            self.charge_error = charge_error
         elif command == BASIC_SERVER_BATTERY_STATUS_COMMAND:
             battery = _battery_report(items.get("BatteryStatus"), self._clock())
             if battery is not None:

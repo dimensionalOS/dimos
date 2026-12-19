@@ -942,6 +942,50 @@ def test_undock_fails_when_an_old_fault_comes_back(robot: Robot) -> None:
     assert _failure(undocked) == "Undocking failed: 0x8509 dock entry timeout."
 
 
+def test_undock_fails_when_an_old_fault_clears_and_returns_between_its_checks(
+    robot: Robot,
+) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.errors = [0x8509]
+    robot.report()
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.clock.advance(0.5)
+    # the clear and the return land back to back, with no settle between them
+    robot.charge = CHARGE_EXITING
+    robot.errors = []
+    robot.report()
+    robot.errors = [0x8509]
+    robot.report()
+
+    assert _failure(undocked) == "Undocking failed: 0x8509 dock entry timeout."
+
+
+def test_a_goal_started_after_undock_is_not_cancelled(robot: Robot) -> None:
+    velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    # velocity dropped during the undock belongs to a goal that must not outlive it
+    robot.publish("requested_cmd_vel", velocity)
+    robot.clock.settle(1)
+    robot.leave_dock()
+    robot.finish_stand()
+    assert undocked.result() is None
+    assert len(robot.sent("goal")) == 2
+
+    # the operator's new goal drives velocity and reports keep coming: no further cancel
+    robot.publish("requested_cmd_vel", velocity)
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+
+    assert robot.sent("cmd_vel") == [velocity, velocity]
+    assert len(robot.sent("goal")) == 2
+
+
 def test_undock_fails_when_the_robot_stays_on_the_dock(robot: Robot) -> None:
     robot.charge = CHARGE_CHARGING
     robot.report()

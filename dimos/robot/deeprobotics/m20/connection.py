@@ -551,6 +551,7 @@ class M20Connection(Module):
             job = _ChargeJob("dock")
             self._charge_job = job
             self._basic_server.charge_error = None
+            self._basic_server.charge_error_since = None
 
         self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         self._charge_thread = Thread(
@@ -575,8 +576,6 @@ class M20Connection(Module):
             previous = self._charge_thread
             job = _ChargeJob("undock")
             self._charge_job = job
-            # an error already active may be a stale one the robot clears on its next update
-            old_error = self._basic_server.charge_error
             self._clock.notify_all(self._state_condition)
 
         commanded_at = self._clock.now()
@@ -586,7 +585,7 @@ class M20Connection(Module):
             raise RuntimeError("Not undocking: could not reach the robot.")
         self._charge_thread = Thread(
             target=self._run_undock,
-            args=(job, previous, commanded_at, old_error),
+            args=(job, previous, commanded_at),
             name="m20-undock",
             daemon=True,
         )
@@ -619,7 +618,10 @@ class M20Connection(Module):
         with self._state_condition:
             if self._charge_job is job:
                 self._charge_job = None
+            late_goal = self._rearm_goal_cancel()
             self._clock.notify_all(self._state_condition)
+        if late_goal:
+            self._cancel_late_goal()
         job.done.set()
 
     def _watch_dock(self, job: _ChargeJob) -> str | None:
@@ -737,13 +739,11 @@ class M20Connection(Module):
             return "The robot did not return to navigation mode. Call standup() before navigating."
         return "The robot is standing ready to navigate."
 
-    def _run_undock(
-        self, job: _ChargeJob, previous: Thread | None, commanded_at: float, old_error: int | None
-    ) -> None:
+    def _run_undock(self, job: _ChargeJob, previous: Thread | None, commanded_at: float) -> None:
         try:
             if previous is not None:
                 previous.join()
-            job.failure = self._watch_undock(commanded_at, old_error)
+            job.failure = self._watch_undock(commanded_at)
             if job.failure is None and not self._stand():
                 job.failure = "Off the dock, but the robot did not stand ready to navigate."
         except _StoppingError:
@@ -754,10 +754,14 @@ class M20Connection(Module):
         logger.info("M20 undock: %s", job.failure or "Off the dock and ready to navigate.")
         with self._state_condition:
             self._charge_job = None
+            # a goal dropped during the job is cancelled now, so nothing stale fires at the next goal
+            late_goal = self._rearm_goal_cancel()
             self._clock.notify_all(self._state_condition)
+        if late_goal:
+            self._cancel_late_goal()
         job.done.set()
 
-    def _watch_undock(self, commanded_at: float, old_error: int | None) -> str | None:
+    def _watch_undock(self, commanded_at: float) -> str | None:
         """Wait for the robot to leave the dock and return why it did not, or None."""
         started_at = self._clock.now()
         idle_since: float | None = None
@@ -768,11 +772,10 @@ class M20Connection(Module):
                 report = self._basic_server.charge
                 # Only a report received after the stop command shows the robot's answer to it.
                 if report is not None and report.received_at > commanded_at:
+                    # an error raised after the command, new or returning, not one left from before it
                     error = self._basic_server.charge_error
-                    if error is None:
-                        # once cleared, the old error coming back is a new failure
-                        old_error = None
-                    elif error != old_error:
+                    since = self._basic_server.charge_error_since
+                    if error is not None and since is not None and since > commanded_at:
                         return f"Undocking failed: {_charge_error_text(error)}."
                     # status and freshness from this one report, so a newer one can't pass as the second
                     fresh = self._clock.now() - report.received_at <= self.config.report_max_age_s
