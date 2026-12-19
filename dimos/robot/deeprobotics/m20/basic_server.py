@@ -21,7 +21,6 @@ from contextlib import suppress
 from datetime import datetime
 import json
 import socket
-import struct
 from threading import Event, Thread
 import time
 from typing import Any, NamedTuple
@@ -32,10 +31,13 @@ from dimos.robot.deeprobotics.m20.constants import (
     BASIC_SERVER_CHARGE_COMMAND,
     BASIC_SERVER_CHARGE_TYPE,
     BASIC_SERVER_ERROR_LIST_COMMAND,
+    BASIC_SERVER_HEADER,
     BASIC_SERVER_HEARTBEAT_COMMAND,
     BASIC_SERVER_HEARTBEAT_PERIOD_S,
     BASIC_SERVER_HEARTBEAT_TYPE,
+    BASIC_SERVER_JSON_ENCODING,
     BASIC_SERVER_LIGHT_COMMAND,
+    BASIC_SERVER_MAGIC,
     BASIC_SERVER_MAX_PAYLOAD_BYTES,
     BASIC_SERVER_MODE_COMMAND,
     BASIC_SERVER_MODE_TYPE,
@@ -46,10 +48,6 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
 logger = setup_logger()
-
-_MAGIC = bytes.fromhex("eb91eb90")
-_JSON = 1
-_HEADER = struct.Struct("<4sHHB7s")
 
 
 class ChargeReport(NamedTuple):
@@ -87,6 +85,7 @@ class BasicServerLink:
         read_retry_s: float,
         on_report: Callable[[], None],
         on_battery: Callable[[BatteryReport], None],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._host = host
         self._tcp_port = tcp_port
@@ -95,6 +94,8 @@ class BasicServerLink:
         self._read_retry_s = read_retry_s
         self._on_report = on_report
         self._on_battery = on_battery
+        # the monotonic clock that stamps reports, replaceable so tests can drive time
+        self._clock = clock
         self._message_ids = SequentialIds()
         self._stop = Event()
         self._udp: socket.socket | None = None
@@ -186,14 +187,14 @@ class BasicServerLink:
                 (self._host, self._tcp_port), timeout=self._timeout_s
             ) as connection:
                 connection.sendall(apdu)
-                magic, length, response_id, encoding, _reserved = _HEADER.unpack(
-                    _recv_exact(connection, _HEADER.size)
+                magic, length, response_id, encoding, _reserved = BASIC_SERVER_HEADER.unpack(
+                    _recv_exact(connection, BASIC_SERVER_HEADER.size)
                 )
-                if magic != _MAGIC:
+                if magic != BASIC_SERVER_MAGIC:
                     raise ValueError("invalid APDU magic")
                 if response_id != message_id:
                     raise ValueError("response APDU message ID does not match request")
-                if encoding != _JSON:
+                if encoding != BASIC_SERVER_JSON_ENCODING:
                     raise ValueError("basic_server response is not JSON")
                 payload = _recv_exact(connection, length)
         except (OSError, ValueError) as exc:
@@ -242,9 +243,10 @@ class BasicServerLink:
             # The port is open to the robot's whole network, and a report decides whether the robot may move.
             if sender != self._peer:
                 continue
-            self._handle_report(frame)
+            self.handle_report(frame)
 
-    def _handle_report(self, frame: bytes) -> None:
+    def handle_report(self, frame: bytes) -> None:
+        """Apply one report datagram from the robot."""
         device = _decode_report(frame)
         if device is None or device.get("Type") != BASIC_SERVER_REPORT_TYPE:
             return
@@ -259,7 +261,7 @@ class BasicServerLink:
             charge = basic_status.get("Charge")
             usage_mode = basic_status.get("ControlUsageMode")
             if isinstance(charge, int):
-                self.charge = ChargeReport(charge, time.monotonic())
+                self.charge = ChargeReport(charge, self._clock())
             if isinstance(usage_mode, int):
                 self.usage_mode = usage_mode
         elif command == BASIC_SERVER_ERROR_LIST_COMMAND:
@@ -276,11 +278,11 @@ class BasicServerLink:
             charge_errors = [code for code in codes if code in CHARGE_ERROR_NAMES]
             self.charge_error = charge_errors[-1] if charge_errors else None
         elif command == BASIC_SERVER_BATTERY_STATUS_COMMAND:
-            battery = _battery_report(items.get("BatteryStatus"))
+            battery = _battery_report(items.get("BatteryStatus"), self._clock())
             if battery is not None:
                 self.battery = battery
                 self._on_battery(battery)
-            lights = _light_report(items.get("Led"))
+            lights = _light_report(items.get("Led"), self._clock())
             if lights is not None:
                 self.lights = lights
         else:
@@ -303,27 +305,29 @@ class BasicServerLink:
             raise ValueError("M20 basic_server payload exceeds the APDU limit")
 
         message_id = self._message_ids.next() & 0xFFFF
-        header = _HEADER.pack(_MAGIC, len(payload), message_id, _JSON, b"\0" * 7)
+        header = BASIC_SERVER_HEADER.pack(
+            BASIC_SERVER_MAGIC, len(payload), message_id, BASIC_SERVER_JSON_ENCODING, b"\0" * 7
+        )
         return message_id, header + payload
 
 
-def _battery_report(status: Any) -> BatteryReport | None:
+def _battery_report(status: Any, received_at: float) -> BatteryReport | None:
     if not isinstance(status, dict):
         return None
     packs = [_pack_report(status, side) for side in ("Left", "Right")]
     if packs[0] is None or packs[1] is None:
         return None
-    return BatteryReport(packs[0], packs[1], time.monotonic())
+    return BatteryReport(packs[0], packs[1], received_at)
 
 
-def _light_report(led: Any) -> LightReport | None:
+def _light_report(led: Any, received_at: float) -> LightReport | None:
     fill = led.get("Fill") if isinstance(led, dict) else None
     if not isinstance(fill, dict):
         return None
     front, back = fill.get("Front"), fill.get("Back")
     if front not in (0, 1) or back not in (0, 1):
         return None
-    return LightReport(bool(front), bool(back), time.monotonic())
+    return LightReport(bool(front), bool(back), received_at)
 
 
 def _pack_report(status: dict[str, Any], side: str) -> PackReport | None:
@@ -342,9 +346,9 @@ def _number(value: Any) -> float | None:
 
 
 def _decode_report(frame: bytes) -> dict[str, Any] | None:
-    if len(frame) < _HEADER.size or not frame.startswith(_MAGIC):
+    if len(frame) < BASIC_SERVER_HEADER.size or not frame.startswith(BASIC_SERVER_MAGIC):
         return None
-    return _device(frame[_HEADER.size :])
+    return _device(frame[BASIC_SERVER_HEADER.size :])
 
 
 def _device(payload: bytes) -> dict[str, Any] | None:

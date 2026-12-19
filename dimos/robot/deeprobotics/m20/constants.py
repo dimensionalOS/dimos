@@ -15,6 +15,7 @@
 """Documented and provisional geometry values for the Lynx M20."""
 
 import math
+import struct
 
 # Documented body dimensions in the vendor hardware guide.
 BODY_LENGTH_M = 0.82
@@ -117,6 +118,12 @@ CHARGE_ERROR_NAMES = {
     0x8509: "dock entry timeout",
     0x8510: "dock exit timeout",
 }
+
+# basic_server APDU header: magic, payload length, message ID, encoding, 7 reserved bytes
+BASIC_SERVER_MAGIC = bytes.fromhex("eb91eb90")
+BASIC_SERVER_HEADER = struct.Struct("<4sHHB7s")
+# the APDU encoding byte for a JSON payload
+BASIC_SERVER_JSON_ENCODING = 1
 
 # basic_server APDU (Type, Command) pairs
 BASIC_SERVER_MODE_TYPE = 1101

@@ -14,20 +14,14 @@
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
-from dataclasses import dataclass, fields
 import json
 import math
 import socket
-import struct
-from threading import Event, Thread, current_thread
-import time
+from threading import Condition, Thread, get_ident
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
-from pytest_mock import MockerFixture
 
-from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.sensor_msgs.BatteryState import BatteryState as LCMBatteryState
@@ -35,9 +29,22 @@ from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32
-from dimos.robot.deeprobotics.m20 import connection as m20_connection
 from dimos.robot.deeprobotics.m20.connection import M20Connection, dock_failure
 from dimos.robot.deeprobotics.m20.constants import (
+    BASIC_SERVER_BASIC_STATUS_COMMAND,
+    BASIC_SERVER_BATTERY_STATUS_COMMAND,
+    BASIC_SERVER_CHARGE_COMMAND,
+    BASIC_SERVER_CHARGE_TYPE,
+    BASIC_SERVER_ERROR_LIST_COMMAND,
+    BASIC_SERVER_HEADER,
+    BASIC_SERVER_HEARTBEAT_COMMAND,
+    BASIC_SERVER_HEARTBEAT_TYPE,
+    BASIC_SERVER_JSON_ENCODING,
+    BASIC_SERVER_LIGHT_COMMAND,
+    BASIC_SERVER_MAGIC,
+    BASIC_SERVER_MODE_COMMAND,
+    BASIC_SERVER_MODE_TYPE,
+    BASIC_SERVER_REPORT_TYPE,
     CHARGE_CHARGING,
     CHARGE_COMMAND_START,
     CHARGE_COMMAND_STOP,
@@ -47,6 +54,7 @@ from dimos.robot.deeprobotics.m20.constants import (
     CHARGE_IDLE,
     CHARGE_ON_DOCK,
     GAIT_BASIC,
+    GAIT_FLAT_AGILE,
     GAIT_STAIR_AGILE,
     MOTION_RL_CONTROL,
     MOTION_SIT,
@@ -56,19 +64,10 @@ from dimos.robot.deeprobotics.m20.constants import (
 
 INPUTS = ("requested_cmd_vel", "command_ready", "motion_state", "gait_state", "odometry")
 OUTPUTS = ("cmd_vel", "motion_state_cmd", "gait_cmd", "odom", "goal", "battery")
-
-MAGIC = bytes.fromhex("eb91eb90")
-HEADER = struct.Struct("<4sHHB7s")
-JSON_ENCODING = 1
-REPORT_TYPE = 1002
 MOTION_STATUS_REPORT = 4
-ERROR_LIST_REPORT = 3
-BATTERY_STATUS_REPORT = 5
-BASIC_STATUS_REPORT = 6
-CHARGE_MESSAGE = (2, 24)
-LIGHT_MESSAGE = (1101, 2)
-HEARTBEAT_MESSAGE = (100, 100)
 
+# The module's defaults, except no pause before docking and a command path that never goes stale.
+CONFIG: dict[str, Any] = {"dock_settle_s": 0.0, "command_ready_max_age_s": math.inf}
 
 # BatteryStatus of a Type 1002 Command 5 report, as an M20 sends it from its dock.
 BATTERY_STATUS: dict[str, Any] = {
@@ -89,6 +88,7 @@ class FakeTransport:
     def __init__(self) -> None:
         self.subscribers: list[Callable[[Any], None]] = []
         self.sent: list[Any] = []
+        self._grew = Condition()
 
     def subscribe(self, cb: Callable[[Any], None], stream: Any = None) -> Callable[[], None]:
         self.subscribers.append(cb)
@@ -99,128 +99,277 @@ class FakeTransport:
             cb(msg)
 
     def broadcast(self, stream: Any, msg: Any) -> None:
-        self.sent.append(msg)
+        with self._grew:
+            self.sent.append(msg)
+            self._grew.notify_all()
         self.publish(msg)
+
+    def wait_for_sent(self, count: int) -> list[Any]:
+        with self._grew:
+            self._grew.wait_for(lambda: len(self.sent) >= count)
+            return list(self.sent)
 
     def stop(self) -> None:
         self.subscribers.clear()
 
 
-class FakeBasicServer:
-    """Loopback basic_server that reports to whoever sends it heartbeats."""
+class FakeClock:
+    """Monotonic time that moves only on advance(), and can wait until the module's threads are all idle."""
 
     def __init__(self) -> None:
-        self.charge = CHARGE_IDLE
-        self.usage_mode = USAGE_MODE_NAVIGATION
-        self.errors: list[int] = []
-        self.battery: dict[str, Any] = dict(BATTERY_STATUS)
+        self.now = 100.0
+        self._books = Condition()
+        # notifies of the module's state condition so far, and the count each thread had seen when it last woke
+        self._generation = 0
+        self._seen: dict[int, int] = {}
+        self._parked: set[int] = set()
+        self._state: Condition | None = None
+
+    def __call__(self) -> float:
+        return self.now
+
+    def attach(self, state: Condition) -> None:
+        """Route the module's state-condition waits and notifies through this clock."""
+        self._state = state
+        real_wait, real_notify_all = state.wait, state.notify_all
+
+        def notify_all() -> None:
+            with self._books:
+                self._generation += 1
+                self._parked.clear()
+                self._books.notify_all()
+            real_notify_all()
+
+        def wait(timeout: float | None = None) -> bool:
+            me = get_ident()
+            with self._books:
+                # A notify since this thread last woke may have changed what it read, so it looks again first.
+                park = (timeout is None or timeout > 0) and self._seen.get(me) == self._generation
+                if park:
+                    self._parked.add(me)
+                    self._books.notify_all()
+            if park:
+                # untimed: fake time only moves with advance(), which notifies
+                real_wait()
+            with self._books:
+                self._parked.discard(me)
+                self._seen[me] = self._generation
+            return True
+
+        state.wait = wait  # type: ignore[method-assign]
+        state.notify_all = notify_all  # type: ignore[method-assign]
+
+    def advance(self, seconds: float) -> None:
+        assert self._state is not None
+        with self._state:
+            self.now += seconds
+            self._state.notify_all()
+
+    def settle(self, threads: int) -> None:
+        """Wait until exactly `threads` module threads wait on state they have fully read."""
+        with self._books:
+            self._books.wait_for(lambda: len(self._parked) == threads)
+
+
+class FakeBasicServer:
+    """basic_server on loopback: keeps the datagrams sent to it and answers requests with success."""
+
+    def __init__(self) -> None:
         self.lights = {"Front": 0, "Back": 0}
+        self.raw: list[bytes] = []
         self.received: list[dict[str, Any]] = []
         self.requests: list[dict[str, Any]] = []
-        self.raw: list[bytes] = []
-        self.reporting = True
-        self._stop = Event()
-        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._socket.bind(("127.0.0.1", 0))
-        self._socket.settimeout(0.02)
-        self.port = int(self._socket.getsockname()[1])
+        self.peer: tuple[str, int] | None = None
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp.bind(("127.0.0.1", 0))
+        self.port = int(self._udp.getsockname()[1])
         self._listener = socket.create_server(("127.0.0.1", 0))
-        self._listener.settimeout(0.02)
         self.tcp_port = int(self._listener.getsockname()[1])
-        self._threads = [
-            Thread(target=self._run, daemon=True),
-            Thread(target=self._serve_requests, daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
+        self._closing = False
+        self._thread = Thread(target=self._serve_requests, daemon=True)
+        self._thread.start()
 
     def close(self) -> None:
-        self._stop.set()
-        for thread in self._threads:
-            thread.join()
-        self._socket.close()
+        self._closing = True
+        socket.create_connection(("127.0.0.1", self.tcp_port)).close()
+        self._thread.join()
         self._listener.close()
+        self._udp.close()
 
-    def charge_commands(self) -> list[int]:
+    def next_datagram(self) -> bytes:
+        count = len(self.raw)
+        while len(self.raw) == count:
+            self._receive(blocking=True)
+        return self.raw[count]
+
+    def charge_commands(self, wait_for: int = 0) -> list[int]:
+        """The Charge commands received, waiting until there are at least wait_for."""
+        while self._receive(blocking=False):
+            pass
+        while len(commands := self._charge_commands()) < wait_for:
+            self._receive(blocking=True)
+        return commands
+
+    def mode_requests(self) -> int:
+        return sum(
+            (request["Type"], request["Command"])
+            == (BASIC_SERVER_MODE_TYPE, BASIC_SERVER_MODE_COMMAND)
+            for request in self.requests
+        )
+
+    def send(self, frame: bytes) -> None:
+        assert self.peer is not None
+        self._udp.sendto(frame, self.peer)
+
+    def _charge_commands(self) -> list[int]:
         return [
             frame["Items"]["Charge"]
-            for frame in list(self.received)
-            if (frame["Type"], frame["Command"]) == CHARGE_MESSAGE
+            for frame in self.received
+            if (frame["Type"], frame["Command"])
+            == (BASIC_SERVER_CHARGE_TYPE, BASIC_SERVER_CHARGE_COMMAND)
         ]
 
-    def _run(self) -> None:
-        peer = None
-        while not self._stop.is_set():
-            try:
-                data, peer = self._socket.recvfrom(0xFFFF)
-                self.raw.append(data)
-                self.received.append(json.loads(data[HEADER.size :])["PatrolDevice"])
-            except TimeoutError:
-                pass
-            if peer is None or not self.reporting:
-                continue
-            for frame in (
-                b"garbage",
-                MAGIC + b"\0" * 12 + b"{not json",
-                MAGIC + b"\0" * 12 + b"[" * 20_000,
-                self._report(MOTION_STATUS_REPORT, {"MotionStatus": {"Height": 0.5}}),
-                self._report(
-                    BATTERY_STATUS_REPORT,
-                    {"BatteryStatus": self.battery, "Led": {"Fill": dict(self.lights)}},
-                ),
-                self._report(
-                    BASIC_STATUS_REPORT,
-                    {
-                        "BasicStatus": {
-                            "MotionState": MOTION_RL_CONTROL,
-                            "Charge": self.charge,
-                            "ControlUsageMode": self.usage_mode,
-                        }
-                    },
-                ),
-                self._report(ERROR_LIST_REPORT, {"ErrorList": [{"errorCode": []}]}),
-                self._report(
-                    ERROR_LIST_REPORT,
-                    {"ErrorList": [{"errorCode": code} for code in [0, *self.errors]]},
-                ),
-            ):
-                self._socket.sendto(frame, peer)
+    def _receive(self, blocking: bool) -> bool:
+        try:
+            data, self.peer = self._udp.recvfrom(0xFFFF, 0 if blocking else socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return False
+        self.raw.append(data)
+        self.received.append(json.loads(data[BASIC_SERVER_HEADER.size :])["PatrolDevice"])
+        return True
 
     def _serve_requests(self) -> None:
-        while not self._stop.is_set():
-            try:
-                client, _address = self._listener.accept()
-            except TimeoutError:
-                continue
+        while True:
+            client, _address = self._listener.accept()
             with client:
-                _magic, length, message_id, _encoding, _reserved = HEADER.unpack(
-                    client.recv(HEADER.size, socket.MSG_WAITALL)
+                if self._closing:
+                    return
+                _magic, length, message_id, _encoding, _reserved = BASIC_SERVER_HEADER.unpack(
+                    client.recv(BASIC_SERVER_HEADER.size, socket.MSG_WAITALL)
                 )
                 request = json.loads(client.recv(length, socket.MSG_WAITALL))["PatrolDevice"]
                 self.requests.append(request)
-                if (request["Type"], request["Command"]) == LIGHT_MESSAGE:
+                if (request["Type"], request["Command"]) == (
+                    BASIC_SERVER_MODE_TYPE,
+                    BASIC_SERVER_LIGHT_COMMAND,
+                ):
                     self.lights = dict(request["Items"])
                 body = json.dumps({"PatrolDevice": {**request, "Items": {"ErrorCode": 0}}}).encode()
-                client.sendall(
-                    HEADER.pack(MAGIC, len(body), message_id, JSON_ENCODING, b"\0" * 7) + body
-                )
-
-    @staticmethod
-    def _report(command: int, items: dict[str, Any]) -> bytes:
-        body = json.dumps(
-            {"PatrolDevice": {"Type": REPORT_TYPE, "Command": command, "Items": items}}
-        ).encode()
-        return HEADER.pack(MAGIC, len(body), 1, JSON_ENCODING, b"\0" * 7) + body
+                client.sendall(_apdu(body, message_id))
 
 
-@dataclass
-class Mocks:
-    cmd_vel: MagicMock
-    goal: MagicMock
-    motion_state_cmd: MagicMock
-    gait_cmd: MagicMock
-    battery: MagicMock
-    stand: MagicMock
+def _apdu(body: bytes, message_id: int = 1) -> bytes:
+    return (
+        BASIC_SERVER_HEADER.pack(
+            BASIC_SERVER_MAGIC, len(body), message_id, BASIC_SERVER_JSON_ENCODING, b"\0" * 7
+        )
+        + body
+    )
+
+
+def _report(command: int, items: dict[str, Any]) -> bytes:
+    body = {"PatrolDevice": {"Type": BASIC_SERVER_REPORT_TYPE, "Command": command, "Items": items}}
+    return _apdu(json.dumps(body).encode())
+
+
+class Robot:
+    """An M20Connection on fake streams and a fake clock, and a scripted M20 answering it."""
+
+    def __init__(self, server: FakeBasicServer, **config: Any) -> None:
+        self.server = server
+        self.clock = FakeClock()
+        self.conn = M20Connection(
+            clock=self.clock,
+            basic_server_host="127.0.0.1",
+            basic_server_tcp_port=server.tcp_port,
+            basic_server_udp_port=server.port,
+            **{**CONFIG, **config},
+        )
+        for name in INPUTS + OUTPUTS:
+            getattr(self.conn, name).transport = FakeTransport()
+        self.clock.attach(self.conn._state_condition)
+        self.charge = CHARGE_IDLE
+        self.errors: list[int] = []
+        self.battery: dict[str, Any] = dict(BATTERY_STATUS)
+        # the posture commands this robot carries out, and how many gait commands it ignores first
+        self.obeys = {MOTION_STAND, MOTION_RL_CONTROL, MOTION_SIT}
+        self.ignored_gaits = 0
+        self.stopped = False
+        self.stream("motion_state_cmd").subscribe(self._posture)
+        self.stream("gait_cmd").subscribe(self._gait)
+
+    def start(self, motion: int | None = MOTION_RL_CONTROL) -> "Robot":
+        self.conn.start()
+        self.publish("command_ready", Bool(True))
+        if motion is not None:
+            self.publish("motion_state", Int32(motion))
+            self.publish("gait_state", UInt32(GAIT_STAIR_AGILE))
+        return self
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.conn.stop()
+
+    def stream(self, name: str) -> FakeTransport:
+        transport = getattr(self.conn, name).transport
+        assert isinstance(transport, FakeTransport)
+        return transport
+
+    def sent(self, name: str) -> list[Any]:
+        return [getattr(msg, "data", msg) for msg in self.stream(name).sent]
+
+    def publish(self, name: str, msg: Any) -> None:
+        self.stream(name).publish(msg)
+
+    def report(self) -> None:
+        """One round of the robot's status reports, malformed frames among them."""
+        basic_status = {
+            "MotionState": MOTION_RL_CONTROL,
+            "Charge": self.charge,
+            "ControlUsageMode": USAGE_MODE_NAVIGATION,
+        }
+        for frame in (
+            b"garbage",
+            BASIC_SERVER_MAGIC + b"\0" * 12 + b"{not json",
+            BASIC_SERVER_MAGIC + b"\0" * 12 + b"[" * 20_000,
+            _report(MOTION_STATUS_REPORT, {"MotionStatus": {"Height": 0.5}}),
+            _report(BASIC_SERVER_BASIC_STATUS_COMMAND, {"BasicStatus": basic_status}),
+            _report(
+                BASIC_SERVER_BATTERY_STATUS_COMMAND,
+                {"BatteryStatus": self.battery, "Led": {"Fill": dict(self.server.lights)}},
+            ),
+            _report(BASIC_SERVER_ERROR_LIST_COMMAND, {"ErrorList": [{"errorCode": []}]}),
+            _report(
+                BASIC_SERVER_ERROR_LIST_COMMAND,
+                {"ErrorList": [{"errorCode": code} for code in [0, *self.errors]]},
+            ),
+        ):
+            self.conn._basic_server.handle_report(frame)
+
+    def leave_dock(self) -> None:
+        """Report idle twice with time passing, then wait for the stand that follows."""
+        self.charge = CHARGE_IDLE
+        for _ in range(2):
+            self.clock.advance(0.5)
+            self.report()
+            self.clock.settle(1)
+
+    def finish_stand(self) -> None:
+        """Let the stand's final gait hold run out once the stand is waiting in it."""
+        self.clock.settle(1)
+        self.clock.advance(self.conn.config.vendor_gait_wait_s)
+
+    def _posture(self, msg: Int32) -> None:
+        if msg.data in self.obeys:
+            self.publish("motion_state", msg)
+            if msg.data == MOTION_RL_CONTROL:
+                self.publish("gait_state", UInt32(GAIT_BASIC))
+
+    def _gait(self, msg: UInt32) -> None:
+        if self.ignored_gaits > 0:
+            self.ignored_gaits -= 1
+        else:
+            self.publish("gait_state", msg)
 
 
 @pytest.fixture
@@ -233,98 +382,59 @@ def server() -> Iterator[FakeBasicServer]:
 
 
 @pytest.fixture
-def mocks() -> Mocks:
-    return Mocks(**{field.name: MagicMock() for field in fields(Mocks)})
+def make(server: FakeBasicServer) -> Iterator[Callable[..., Robot]]:
+    """Build Robots with the given config, and stop the ones a test left running."""
+    built: list[Robot] = []
+
+    def build(**config: Any) -> Robot:
+        robot = Robot(server, **config)
+        built.append(robot)
+        return robot
+
+    yield build
+    for robot in built:
+        if not robot.stopped:
+            robot.stop()
 
 
 @pytest.fixture
-def connection(
-    server: FakeBasicServer, mocks: Mocks, mocker: MockerFixture
-) -> Iterator[M20Connection]:
-    module = M20Connection(
-        basic_server_host="127.0.0.1",
-        basic_server_tcp_port=server.tcp_port,
-        basic_server_udp_port=server.port,
-        dock_settle_s=0.05,
-        dock_start_timeout_s=0.4,
-        dock_timeout_s=1.5,
-        undock_timeout_s=3.0,
-    )
-    for name in ("cmd_vel", "goal", "motion_state_cmd", "gait_cmd", "battery"):
-        mocker.patch.object(module, name, getattr(mocks, name))
-    mocks.stand.return_value = True
-    mocker.patch.object(module, "_stand", mocks.stand)
-    module._motion_state = MOTION_RL_CONTROL
-    module._basic_server.start()
-    try:
-        yield module
-    finally:
-        module.stop()
+def robot(make: Callable[..., Robot]) -> Robot:
+    """A started Robot standing ready to walk, its status reported idle."""
+    started = make().start()
+    started.report()
+    return started
 
 
-@pytest.fixture
-def started(
-    server: FakeBasicServer, mocker: MockerFixture
-) -> Iterator[Callable[..., M20Connection]]:
-    """Start M20Connections on fake streams with the given methods stubbed, and stop the ones a test left running."""
-    built: list[M20Connection] = []
-
-    def start(stubs: dict[str, Callable[..., Any]] | None = None, **config: Any) -> M20Connection:
-        conn = M20Connection(
-            basic_server_host="127.0.0.1",
-            basic_server_udp_port=server.port,
-            **config,
-        )
-        for name in INPUTS + OUTPUTS:
-            getattr(conn, name).transport = FakeTransport()
-        for name, stub in ({"standup": lambda: True} if stubs is None else stubs).items():
-            mocker.patch.object(conn, name, side_effect=stub)
-        conn.start()
-        built.append(conn)
-        return conn
-
-    yield start
-    for conn in built:
-        if not conn._stopping.is_set():
-            conn.stop()
-
-
-def _transport(stream: In[Any] | Out[Any]) -> FakeTransport:
-    transport = stream.transport
-    assert isinstance(transport, FakeTransport)
-    return transport
-
-
-def _wait_until(condition: Callable[[], bool], timeout_s: float = 3.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while not condition():
-        assert time.monotonic() < deadline, "condition not met in time"
-        time.sleep(0.01)
-
-
-def _wait_for_status(module: M20Connection, status: int) -> None:
-    _wait_until(lambda: module._fresh_charge_status() == status)
-
-
-def _in_background(call: Callable[[], None]) -> Future[None]:
-    future: Future[None] = Future()
+def _in_background(call: Callable[[], Any]) -> Future[Any]:
+    future: Future[Any] = Future()
 
     def run() -> None:
         try:
-            call()
+            result = call()
         except Exception as error:
             future.set_exception(error)
         else:
-            future.set_result(None)
+            future.set_result(result)
 
     Thread(target=run, daemon=True).start()
     return future
 
 
-def _failure(future: Future[None]) -> str:
+def _failure(future: Future[Any]) -> str:
     with pytest.raises(RuntimeError) as error:
-        future.result(timeout=3.0)
+        future.result()
     return str(error.value)
+
+
+def _dock_until_entering(robot: Robot) -> Future[None]:
+    """Dock, and have the robot report entering the dock."""
+    docked = _in_background(robot.conn.dock)
+    assert robot.server.charge_commands(wait_for=1) == [CHARGE_COMMAND_START]
+    robot.clock.settle(1)
+    robot.charge = CHARGE_ENTERING
+    robot.report()
+    robot.clock.settle(1)
+    return docked
 
 
 @pytest.mark.parametrize(
@@ -349,41 +459,54 @@ def test_dock_failure(status: int, entered: bool, elapsed_s: float, expected: st
     )
 
 
-def test_reports_update_the_status_past_malformed_frames(
-    connection: M20Connection, server: FakeBasicServer
-) -> None:
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(connection, CHARGE_CHARGING)
-    assert connection.charge_status() == "charging, battery 90%"
+def test_reports_update_the_status_past_malformed_frames(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    assert robot.conn.charge_status() == "charging, battery 90%"
 
-    server.errors = [0x8506]
-    _wait_until(lambda: connection._basic_server.charge_error == 0x8506)
+    robot.errors = [0x8506]
+    robot.report()
     assert (
-        connection.charge_status() == "charging, battery 90%, error 0x8506 no current from the dock"
+        robot.conn.charge_status() == "charging, battery 90%, error 0x8506 no current from the dock"
     )
 
-    server.errors = []
-    _wait_until(lambda: connection._basic_server.charge_error is None)
-    assert connection.charge_status() == "charging, battery 90%"
+    robot.errors = []
+    robot.report()
+    assert robot.conn.charge_status() == "charging, battery 90%"
 
 
-def test_charge_status_is_unknown_when_reports_go_stale(
-    connection: M20Connection, server: FakeBasicServer
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    server.reporting = False
-    connection.config.report_max_age_s = 0.05
-    _wait_until(lambda: connection.charge_status() == "unknown")
+def test_charge_status_is_unknown_when_reports_go_stale(robot: Robot) -> None:
+    assert robot.conn.charge_status() == "idle, battery 90%"
+    robot.clock.advance(robot.conn.config.report_max_age_s + 1.0)
+    assert robot.conn.charge_status() == "unknown"
 
 
-def test_battery_reports_publish_one_state_for_both_packs(
-    started: Callable[..., M20Connection],
-) -> None:
-    conn = started()
-    sent = _transport(conn.battery).sent
-    _wait_until(lambda: len(sent) > 0)
+def test_reports_from_another_sender_are_ignored(make: Callable[..., Robot]) -> None:
+    robot = make().start()
+    robot.server.next_datagram()
+    peer = robot.server.peer
+    assert peer is not None
+    forged_battery = dict(BATTERY_STATUS, BatteryLevelLeft=10, BatteryLevelRight=10)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        for frame in (
+            _report(
+                BASIC_SERVER_BASIC_STATUS_COMMAND, {"BasicStatus": {"Charge": CHARGE_CHARGING}}
+            ),
+            _report(BASIC_SERVER_BATTERY_STATUS_COMMAND, {"BatteryStatus": forged_battery}),
+        ):
+            other.sendto(frame, peer)
+    # The robot's own report queues behind the forged ones, so they were handled before it.
+    robot.server.send(
+        _report(BASIC_SERVER_BATTERY_STATUS_COMMAND, {"BatteryStatus": BATTERY_STATUS})
+    )
 
-    state = sent[0]
+    state = robot.stream("battery").wait_for_sent(1)[0]
+    assert state.percentage == pytest.approx(0.90)
+    assert robot.conn.charge_status() == "unknown, battery 90%"
+
+
+def test_battery_reports_publish_one_state_for_both_packs(robot: Robot) -> None:
+    (state,) = robot.sent("battery")
     assert isinstance(state, BatteryState)
     assert state.percentage == pytest.approx(0.90)
     assert state.voltage == pytest.approx(82.0)
@@ -399,29 +522,22 @@ def test_battery_reports_publish_one_state_for_both_packs(
     ],
 )
 def test_battery_state_carries_the_charge_state(
-    started: Callable[..., M20Connection],
-    server: FakeBasicServer,
-    charge: int,
-    power_supply_status: int,
+    robot: Robot, charge: int, power_supply_status: int
 ) -> None:
-    server.charge = charge
-    conn = started()
-    _wait_for_status(conn, charge)
-    sent = _transport(conn.battery).sent
-    _wait_until(lambda: any(state.power_supply_status == power_supply_status for state in sent))
+    robot.charge = charge
+    robot.report()
+    assert robot.sent("battery")[-1].power_supply_status == power_supply_status
 
 
-def test_a_pack_at_zero_volts_is_left_out(
-    started: Callable[..., M20Connection], server: FakeBasicServer
-) -> None:
-    server.battery["VoltageLeft"] = 0
-    conn = started()
-    _wait_for_status(conn, CHARGE_IDLE)
+def test_a_pack_at_zero_volts_is_left_out(make: Callable[..., Robot]) -> None:
+    robot = make().start()
+    robot.battery["VoltageLeft"] = 0
+    robot.report()
 
-    state = _transport(conn.battery).sent[0]
+    (state,) = robot.sent("battery")
     assert state.percentage == pytest.approx(0.98)
     assert state.voltage == pytest.approx(81.0)
-    assert conn.charge_status() == "idle, battery 98%"
+    assert robot.conn.charge_status() == "idle, battery 98%"
 
 
 @pytest.mark.parametrize(
@@ -429,681 +545,558 @@ def test_a_pack_at_zero_volts_is_left_out(
     [{"VoltageLeft": 0, "VoltageRight": 0}, {"BatteryLevelLeft": "82"}],
 )
 def test_a_report_without_a_usable_pack_is_dropped(
-    started: Callable[..., M20Connection], server: FakeBasicServer, battery: dict[str, Any]
+    make: Callable[..., Robot], battery: dict[str, Any]
 ) -> None:
-    server.battery.update(battery)
-    conn = started()
-    _wait_for_status(conn, CHARGE_IDLE)
+    robot = make().start()
+    robot.battery.update(battery)
+    robot.report()
 
-    assert _transport(conn.battery).sent == []
-    assert conn.charge_status() == "idle"
+    assert robot.sent("battery") == []
+    assert robot.conn.charge_status() == "idle"
 
 
-def test_set_lights_sends_the_flashlight_request_and_waits_for_the_report(
-    connection: M20Connection, server: FakeBasicServer
-) -> None:
-    assert connection.set_lights(True, False)
+def test_set_lights_sends_the_flashlight_request_and_waits_for_the_report(robot: Robot) -> None:
+    switched = _in_background(lambda: robot.conn.set_lights(True, False))
+    robot.clock.settle(1)
+    robot.clock.advance(0.5)
+    robot.report()
+
+    assert switched.result() is True
     assert [
-        (request["Type"], request["Command"], request["Items"]) for request in server.requests
-    ] == [(*LIGHT_MESSAGE, {"Front": 1, "Back": 0})]
+        (request["Type"], request["Command"], request["Items"]) for request in robot.server.requests
+    ] == [(BASIC_SERVER_MODE_TYPE, BASIC_SERVER_LIGHT_COMMAND, {"Front": 1, "Back": 0})]
+
+
+def test_set_lights_fails_without_a_report_of_the_new_state(robot: Robot) -> None:
+    switched = _in_background(lambda: robot.conn.set_lights(True, False))
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.light_confirm_s)
+
+    assert switched.result() is False
 
 
 def test_dock_cancels_nav_then_sends_the_vendor_command_and_returns_once_charging(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
+    robot: Robot,
 ) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
+    docked = _dock_until_entering(robot)
 
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-
-    mocks.goal.publish.assert_called_once()
-    goal = mocks.goal.publish.call_args.args[0]
+    (goal,) = robot.sent("goal")
     assert math.isnan(goal.x) and math.isnan(goal.y) and math.isnan(goal.z)
-    mocks.cmd_vel.publish.assert_not_called()
-
-    apdu = next(frame for frame in server.raw if b'"Command":24' in frame)
-    magic, length, _message_id, encoding, _reserved = HEADER.unpack(apdu[: HEADER.size])
-    assert (magic, encoding, length) == (MAGIC, JSON_ENCODING, len(apdu) - HEADER.size)
-
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
+    assert robot.sent("cmd_vel") == []
+    apdu = next(frame for frame in robot.server.raw if b'"Command":24' in frame)
+    magic, length, _message_id, encoding, _reserved = BASIC_SERVER_HEADER.unpack(
+        apdu[: BASIC_SERVER_HEADER.size]
+    )
+    assert (magic, encoding, length) == (
+        BASIC_SERVER_MAGIC,
+        BASIC_SERVER_JSON_ENCODING,
+        len(apdu) - BASIC_SERVER_HEADER.size,
+    )
     assert not docked.done()
-    server.charge = CHARGE_CHARGING
 
-    assert docked.result(timeout=3.0) is None
-    assert connection._charge_job is None
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    assert docked.result() is None
 
 
 @pytest.mark.parametrize(
-    "prepare,status,reason",
+    "charge,motion,reason",
     [
-        (
-            lambda module, server: setattr(server, "charge", CHARGE_CHARGING),
-            CHARGE_CHARGING,
-            "charge status is charging",
-        ),
-        (
-            lambda module, server: setattr(module, "_motion_state", MOTION_SIT),
-            CHARGE_IDLE,
-            "not standing",
-        ),
+        (CHARGE_CHARGING, MOTION_RL_CONTROL, "charge status is charging"),
+        (CHARGE_IDLE, MOTION_SIT, "not standing"),
     ],
 )
 def test_dock_refuses_from_a_bad_state(
-    connection: M20Connection,
-    server: FakeBasicServer,
-    mocks: Mocks,
-    prepare: Callable[[M20Connection, FakeBasicServer], None],
-    status: int,
-    reason: str,
+    make: Callable[..., Robot], charge: int, motion: int, reason: str
 ) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    prepare(connection, server)
-    _wait_for_status(connection, status)
+    robot = make().start(motion=motion)
+    robot.charge = charge
+    robot.report()
 
     with pytest.raises(RuntimeError, match=reason):
-        connection.dock()
+        robot.conn.dock()
 
-    assert server.charge_commands() == []
-    mocks.goal.publish.assert_not_called()
-
-
-def test_dock_refuses_without_status_reports(
-    server: FakeBasicServer, mocker: MockerFixture
-) -> None:
-    server.reporting = False
-    module = M20Connection(basic_server_host="127.0.0.1", basic_server_udp_port=server.port)
-    mocker.patch.object(module, "cmd_vel")
-    module._basic_server.start()
-    try:
-        with pytest.raises(RuntimeError, match="not reporting"):
-            module.dock()
-    finally:
-        module.stop()
-    assert server.charge_commands() == []
+    assert robot.server.charge_commands() == []
+    assert robot.sent("goal") == []
 
 
-def test_dock_failure_names_the_vendor_error_even_after_it_clears(
-    connection: M20Connection,
-    server: FakeBasicServer,
-    mocks: Mocks,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
+def test_dock_refuses_without_status_reports(make: Callable[..., Robot]) -> None:
+    robot = make().start()
+    with pytest.raises(RuntimeError, match="not reporting"):
+        robot.conn.dock()
+    assert robot.server.charge_commands() == []
 
-    # The watcher reads the error after its status, so a second round with the error up means it has read it.
-    watcher_kept_the_error = Event()
-    rounds_with_the_error = 0
-    fresh_charge_status = connection._fresh_charge_status
 
-    def counting_charge_status() -> int | None:
-        nonlocal rounds_with_the_error
-        status = fresh_charge_status()
-        if current_thread().name == "m20-dock" and connection._basic_server.charge_error == 0x8503:
-            rounds_with_the_error += 1
-            if rounds_with_the_error == 2:
-                watcher_kept_the_error.set()
-        return status
-
-    monkeypatch.setattr(connection, "_fresh_charge_status", counting_charge_status)
-    server.errors = [0x8503]
-    assert watcher_kept_the_error.wait(timeout=3.0)
-    server.errors = []
-    server.charge = CHARGE_IDLE
+def test_dock_failure_names_the_vendor_error_even_after_it_clears(robot: Robot) -> None:
+    docked = _in_background(robot.conn.dock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.charge = CHARGE_ENTERING
+    robot.errors = [0x8503]
+    robot.report()
+    robot.clock.settle(1)
+    robot.charge = CHARGE_IDLE
+    robot.errors = []
+    robot.report()
+    robot.finish_stand()
 
     assert _failure(docked) == (
         "Docking failed: the robot stopped docking and returned to idle "
         "(0x8503 no location, reflectors not found). The robot is standing ready to navigate."
     )
-    assert server.charge_commands() == [CHARGE_COMMAND_START]
-    mocks.stand.assert_called_once()
+    assert robot.server.charge_commands() == [CHARGE_COMMAND_START]
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
 
 
-def test_reports_from_another_sender_are_ignored(
-    connection: M20Connection, server: FakeBasicServer
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    link = connection._basic_server
-    seen: list[int] = []
-    notify = link._on_report
-
-    def record() -> None:
-        if link.charge is not None:
-            seen.append(link.charge.status)
-        notify()
-
-    link._on_report = record
-    assert link._udp is not None
-    forged = FakeBasicServer._report(
-        BASIC_STATUS_REPORT,
-        {"BasicStatus": {"MotionState": MOTION_RL_CONTROL, "Charge": CHARGE_CHARGING}},
-    )
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
-        other.sendto(forged, ("127.0.0.1", link._udp.getsockname()[1]))
-    # The robot's own reports queue behind the forged one, so it has been handled by now.
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
-
-    assert CHARGE_CHARGING not in seen
-
-
-def test_dock_failure_leaves_a_sitting_robot_sitting(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ERROR
-    _wait_for_status(connection, CHARGE_ERROR)
-    connection._on_motion_state(Int32(MOTION_SIT))
-    server.charge = CHARGE_IDLE
+def test_dock_failure_leaves_a_sitting_robot_sitting(robot: Robot) -> None:
+    docked = _in_background(robot.conn.dock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.charge = CHARGE_ERROR
+    robot.report()
+    robot.clock.settle(1)
+    robot.publish("motion_state", Int32(MOTION_SIT))
+    robot.charge = CHARGE_IDLE
+    robot.report()
 
     assert _failure(docked).endswith("Call standup() before navigating.")
-    mocks.stand.assert_not_called()
+    assert robot.sent("gait_cmd") == []
+    assert robot.server.mode_requests() == 0
 
 
-def test_gait_is_resent_when_the_robot_drops_it(connection: M20Connection, mocks: Mocks) -> None:
-    connection.config.gait_timeout_s = 0.1
-    sends: list[int] = []
+def test_dock_rides_through_a_gap_in_the_reports(robot: Robot) -> None:
+    docked = _dock_until_entering(robot)
+    robot.clock.advance(robot.conn.config.report_max_age_s + 1.0)
+    robot.clock.settle(1)
+    assert robot.conn.charge_status() == "unknown"
+    assert not docked.done()
 
-    def publish(msg: UInt32) -> None:
-        sends.append(msg.data)
-        if len(sends) == 2:
-            connection._on_gait_state(msg)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
-    mocks.gait_cmd.publish.side_effect = publish
+    assert docked.result() is None
+    assert robot.server.charge_commands() == [CHARGE_COMMAND_START]
 
-    assert connection._set_gait_and_wait(GAIT_STAIR_AGILE) is True
-    assert sends == [GAIT_STAIR_AGILE, GAIT_STAIR_AGILE]
+
+def test_dock_fails_when_the_reports_stop_for_too_long(robot: Robot) -> None:
+    docked = _dock_until_entering(robot)
+    robot.clock.advance(robot.conn.config.report_max_age_s + 1.0)
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.dock_report_gap_s)
+    assert robot.server.charge_commands(wait_for=2) == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.undock_timeout_s)
+
+    assert _failure(docked) == (
+        "Docking failed: the robot stopped reporting its charge status. "
+        "The robot did not return to idle, so navigation mode was not restored."
+    )
+
+
+def test_dock_timeout_sends_stop(make: Callable[..., Robot]) -> None:
+    robot = make(report_max_age_s=1000.0).start()
+    robot.report()
+    docked = _dock_until_entering(robot)
+    robot.clock.advance(robot.conn.config.dock_timeout_s)
+    assert robot.server.charge_commands(wait_for=2) == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.undock_timeout_s)
+
+    assert _failure(docked) == (
+        "Docking failed: timed out after 60 s. "
+        "The robot did not return to idle, so navigation mode was not restored."
+    )
+
+
+def test_gait_is_resent_when_the_robot_drops_it(robot: Robot) -> None:
+    robot.ignored_gaits = 1
+    switched = _in_background(lambda: robot.conn.set_navigation_terrain("flat"))
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.gait_timeout_s)
+
+    assert switched.result() is True
+    assert robot.sent("gait_cmd") == [GAIT_FLAT_AGILE, GAIT_FLAT_AGILE]
 
 
 @pytest.mark.parametrize("attempts", [1, 3])
 def test_gait_is_sent_as_many_times_as_configured(
-    connection: M20Connection, mocks: Mocks, attempts: int
+    make: Callable[..., Robot], attempts: int
 ) -> None:
-    connection.config.gait_timeout_s = 0.05
-    connection.config.gait_command_attempts = attempts
+    robot = make(gait_command_attempts=attempts).start()
+    robot.ignored_gaits = attempts
+    switched = _in_background(lambda: robot.conn.set_navigation_terrain("flat"))
+    for _ in range(attempts):
+        robot.clock.settle(1)
+        robot.clock.advance(robot.conn.config.gait_timeout_s)
 
-    assert connection._set_gait_and_wait(GAIT_STAIR_AGILE) is False
-    assert mocks.gait_cmd.publish.call_count == attempts
+    assert switched.result() is False
+    assert robot.sent("gait_cmd") == [GAIT_FLAT_AGILE] * attempts
 
 
-def test_dock_rides_through_a_gap_in_the_reports(
-    connection: M20Connection, server: FakeBasicServer
+def test_terrain_chosen_while_sitting_is_used_by_the_next_standup(
+    make: Callable[..., Robot],
 ) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
+    robot = make().start(motion=MOTION_SIT)
+    assert robot.conn.set_navigation_terrain("flat") is True
+    assert robot.sent("gait_cmd") == []
 
-    connection.config.report_max_age_s = 0.05
-    server.reporting = False
-    _wait_until(lambda: connection.charge_status() == "unknown")
-    assert not docked.done()
-    server.charge = CHARGE_CHARGING
-    server.reporting = True
+    stood = _in_background(robot.conn.standup)
+    robot.finish_stand()
 
-    assert docked.result(timeout=3.0) is None
-    assert server.charge_commands() == [CHARGE_COMMAND_START]
+    assert stood.result() is True
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_FLAT_AGILE]
 
 
-def test_dock_timeout_sends_stop(connection: M20Connection, server: FakeBasicServer) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ENTERING
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP])
-    server.charge = CHARGE_IDLE
+def test_move_reports_ready_only_while_command_ready_is_fresh(make: Callable[..., Robot]) -> None:
+    robot = make(command_ready_max_age_s=0.5).start()
+    twist = Twist(linear=Vector3(0.3, 0.0, 0.0))
 
-    assert "timed out" in _failure(docked)
+    assert robot.conn.move(twist) is True
+    robot.clock.advance(0.6)
+    assert robot.conn.move(twist) is False
+    assert robot.sent("cmd_vel") == [twist, twist]
 
 
-def test_undock_leaves_the_dock_and_stands(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(connection, CHARGE_CHARGING)
+def test_undock_leaves_the_dock_and_stands(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
-    undocked = _in_background(connection.undock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_STOP])
-    server.charge = CHARGE_EXITING
-    _wait_for_status(connection, CHARGE_EXITING)
+    undocked = _in_background(robot.conn.undock)
+    assert robot.server.charge_commands(wait_for=1) == [CHARGE_COMMAND_STOP]
+    robot.clock.settle(1)
+    robot.clock.advance(0.5)
+    robot.charge = CHARGE_EXITING
+    robot.report()
+    robot.clock.settle(1)
     assert not undocked.done()
-    mocks.stand.assert_not_called()
-    server.charge = CHARGE_IDLE
+    assert robot.sent("gait_cmd") == []
 
-    assert undocked.result(timeout=3.0) is None
-    mocks.stand.assert_called_once()
+    robot.charge = CHARGE_IDLE
+    robot.clock.advance(0.5)
+    robot.report()
+    robot.clock.settle(1)
+    # one idle report isn't enough: the error list sent with it may not have landed
+    assert not undocked.done()
+    robot.clock.advance(0.5)
+    robot.report()
+    robot.finish_stand()
+
+    assert undocked.result() is None
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
 
 
-def test_undock_cancels_a_running_dock(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
+def test_undock_cancels_a_running_dock(robot: Robot) -> None:
+    docked = _dock_until_entering(robot)
 
-    undocked = _in_background(connection.undock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP])
-    server.charge = CHARGE_IDLE
-
+    undocked = _in_background(robot.conn.undock)
+    assert robot.server.charge_commands(wait_for=2) == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
     assert _failure(docked) == "Docking cancelled by undock."
-    assert undocked.result(timeout=3.0) is None
-    mocks.stand.assert_called_once()
+    robot.clock.settle(1)
+    robot.leave_dock()
+    robot.finish_stand()
+
+    assert undocked.result() is None
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
+
+
+def test_undock_ignores_an_idle_report_from_before_its_command(robot: Robot) -> None:
+    docked = _in_background(robot.conn.dock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+
+    undocked = _in_background(robot.conn.undock)
+    assert robot.server.charge_commands(wait_for=2) == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
+    assert _failure(docked) == "Docking cancelled by undock."
+    robot.clock.settle(1)
+    assert not undocked.done()
+    robot.leave_dock()
+    robot.finish_stand()
+
+    assert undocked.result() is None
 
 
 def test_stop_during_the_settle_cancels_without_commanding_the_robot(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
+    make: Callable[..., Robot],
 ) -> None:
-    connection.config.dock_settle_s = 5.0
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: connection._charge_job is not None)
+    robot = make(dock_settle_s=5.0).start()
+    robot.report()
+    docked = _in_background(robot.conn.dock)
+    robot.clock.settle(1)
 
-    connection.stop_movement()
+    robot.conn.stop_movement()
 
     assert _failure(docked) == "Docking cancelled before it started."
-    assert connection._charge_job is None
-    assert server.charge_commands() == []
-    mocks.stand.assert_not_called()
-
-    thread = connection._charge_thread
-    assert thread is not None
-    _wait_until(lambda: not thread.is_alive())
-    connection.config.dock_settle_s = 0.05
-    _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
+    assert robot.server.charge_commands() == []
+    # the dock is gone, so velocity flows again
+    twist = Twist(linear=Vector3(0.3, 0.0, 0.0))
+    assert robot.conn.move(twist) is True
+    assert robot.sent("cmd_vel") == [twist]
 
 
-def test_undock_racing_the_dock_start_stops_after_it(
-    connection: M20Connection, server: FakeBasicServer, mocker: MockerFixture
-) -> None:
-    send = connection._basic_server.send_charge
-    undocks: list[Future[None]] = []
+def test_stop_movement_cancels_a_running_dock(robot: Robot) -> None:
+    docked = _dock_until_entering(robot)
 
-    def undock_while_starting(command: int) -> bool:
-        if command == CHARGE_COMMAND_START:
-            # The undock queues on the lock the dock holds here; where it lands doesn't change the outcome.
-            undock_running = Event()
+    robot.conn.stop_movement()
 
-            def undock() -> None:
-                undock_running.set()
-                connection.undock()
-
-            undocks.append(_in_background(undock))
-            assert undock_running.wait(timeout=3.0)
-        return send(command)
-
-    mocker.patch.object(connection._basic_server, "send_charge", side_effect=undock_while_starting)
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-
+    assert robot.server.charge_commands(wait_for=2) == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
     assert _failure(docked) == "Docking cancelled by undock."
-    assert undocks[0].result(timeout=3.0) is None
-    assert server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
+    robot.clock.settle(1)
+    robot.leave_dock()
+    # the undock succeeded: it went on to stand the robot up
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
+    assert robot.sent("cmd_vel") == []
 
 
-def test_stop_movement_cancels_a_running_dock(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.charge = CHARGE_ENTERING
-    _wait_for_status(connection, CHARGE_ENTERING)
-
-    connection.stop_movement()
-    undock = connection._charge_job
-    assert undock is not None and undock.task == "undock"
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP])
-    server.charge = CHARGE_IDLE
-
-    assert _failure(docked) == "Docking cancelled by undock."
-    assert undock.done.wait(timeout=3.0) and undock.failure is None
-    mocks.cmd_vel.publish.assert_not_called()
+def test_undock_returns_at_once_when_not_on_the_dock(robot: Robot) -> None:
+    robot.conn.undock()
+    assert robot.server.charge_commands() == []
 
 
-def test_undock_returns_at_once_when_not_on_the_dock(
-    connection: M20Connection, server: FakeBasicServer
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-
-    connection.undock()
-
-    assert server.charge_commands() == []
-
-
-def test_undock_stays_off_when_the_vendor_reports_an_exit_timeout(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(connection, CHARGE_CHARGING)
-    undocked = _in_background(connection.undock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_STOP])
-    server.errors = [0x8510]
-    server.charge = CHARGE_IDLE
+def test_undock_stays_off_when_the_vendor_reports_an_exit_timeout(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.clock.advance(0.5)
+    robot.errors = [0x8510]
+    robot.charge = CHARGE_IDLE
+    robot.report()
 
     assert _failure(undocked) == "Undocking failed: 0x8510 dock exit timeout."
-    mocks.stand.assert_not_called()
+    assert robot.sent("gait_cmd") == []
 
 
-def test_undock_ignores_an_idle_report_from_before_its_command(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks, mocker: MockerFixture
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-    connection.config.report_max_age_s = 60.0
-    connection.config.dock_start_timeout_s = 60.0
-    connection.config.undock_timeout_s = 60.0
-    docked = _in_background(connection.dock)
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_START])
-    server.reporting = False
-    # A heartbeat answered without reports means any earlier report burst has landed.
-    heartbeats = len(server.received)
-    _wait_until(lambda: len(server.received) > heartbeats)
-    undock_waiting = Event()
+def test_undock_fails_when_the_robot_stays_on_the_dock(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    undocked = _in_background(robot.conn.undock)
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
+    robot.clock.advance(robot.conn.config.undock_timeout_s)
 
-    def seconds_until(*deadlines: float) -> float | None:
-        if current_thread().name == "m20-undock":
-            undock_waiting.set()
-        return real_seconds_until(*deadlines)
-
-    real_seconds_until = m20_connection._seconds_until
-    mocker.patch.object(m20_connection, "_seconds_until", side_effect=seconds_until)
-
-    undocked = _in_background(connection.undock)
-    assert undock_waiting.wait(timeout=3.0)
-    assert not undocked.done()
-    server.reporting = True
-
-    assert undocked.result(timeout=3.0) is None
-    assert _failure(docked) == "Docking cancelled by undock."
-    assert server.charge_commands() == [CHARGE_COMMAND_START, CHARGE_COMMAND_STOP]
-    mocks.stand.assert_called_once()
+    assert _failure(undocked) == "Undocking failed: not off the dock after 45 s."
+    assert robot.sent("gait_cmd") == []
 
 
-def test_commands_are_refused_on_the_dock(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(connection, CHARGE_CHARGING)
+def test_commands_are_refused_on_the_dock(robot: Robot) -> None:
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
-    assert connection.move(Twist.zero()) is False
-    connection.stop_movement()
-    assert connection.liedown() is False
-    assert connection.standup() is False
-    assert connection.set_navigation_terrain("flat") is False
+    assert robot.conn.move(Twist.zero()) is False
+    robot.conn.stop_movement()
+    assert robot.conn.liedown() is False
+    assert robot.conn.standup() is False
+    assert robot.conn.set_navigation_terrain("flat") is False
 
-    mocks.cmd_vel.publish.assert_not_called()
-    mocks.motion_state_cmd.publish.assert_not_called()
-    mocks.gait_cmd.publish.assert_not_called()
-    mocks.stand.assert_not_called()
+    assert robot.sent("cmd_vel") == []
+    assert robot.sent("motion_state_cmd") == []
+    assert robot.sent("gait_cmd") == []
 
 
-def test_stop_does_not_sit_the_robot_on_the_dock(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    server.charge = CHARGE_CHARGING
-    connection.config.auto_stand = True
-    _wait_for_status(connection, CHARGE_CHARGING)
-
-    connection.stop()
-
-    mocks.motion_state_cmd.publish.assert_not_called()
-    mocks.cmd_vel.publish.assert_not_called()
-
-
-def test_requested_velocity_reaches_the_robot_off_the_dock(
-    started: Callable[..., M20Connection],
-) -> None:
-    conn = started()
-    _wait_for_status(conn, CHARGE_IDLE)
+def test_requested_velocity_reaches_the_robot_off_the_dock(robot: Robot) -> None:
     twist = Twist(linear=Vector3(0.3, 0.0, 0.0), angular=Vector3(0.0, 0.0, 0.1))
 
-    _transport(conn.requested_cmd_vel).publish(twist)
+    robot.publish("requested_cmd_vel", twist)
 
-    assert _transport(conn.cmd_vel).sent == [twist]
-    assert _transport(conn.goal).sent == []
+    assert robot.sent("cmd_vel") == [twist]
+    assert robot.sent("goal") == []
 
 
 def test_requested_velocity_is_dropped_on_the_dock_and_cancels_the_goal_once(
-    started: Callable[..., M20Connection], server: FakeBasicServer
+    robot: Robot,
 ) -> None:
-    server.charge = CHARGE_CHARGING
-    conn = started()
-    _wait_for_status(conn, CHARGE_CHARGING)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
     for _ in range(5):
-        _transport(conn.requested_cmd_vel).publish(Twist(linear=Vector3(0.3, 0.0, 0.0)))
+        robot.publish("requested_cmd_vel", Twist(linear=Vector3(0.3, 0.0, 0.0)))
 
-    assert _transport(conn.cmd_vel).sent == []
-    (goal,) = _transport(conn.goal).sent
+    assert robot.sent("cmd_vel") == []
+    (goal,) = robot.sent("goal")
     assert math.isnan(goal.x)
 
 
 def test_requested_velocity_cancels_the_goal_again_after_moving_off_the_dock(
-    started: Callable[..., M20Connection], server: FakeBasicServer
+    robot: Robot,
 ) -> None:
-    server.charge = CHARGE_CHARGING
-    conn = started()
-    _wait_for_status(conn, CHARGE_CHARGING)
     velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
-    _transport(conn.requested_cmd_vel).publish(velocity)
-    server.charge = CHARGE_IDLE
-    _wait_for_status(conn, CHARGE_IDLE)
-    _transport(conn.requested_cmd_vel).publish(velocity)
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(conn, CHARGE_CHARGING)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    robot.charge = CHARGE_IDLE
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
     for _ in range(3):
-        _transport(conn.requested_cmd_vel).publish(velocity)
+        robot.publish("requested_cmd_vel", velocity)
 
-    assert _transport(conn.cmd_vel).sent == [velocity]
-    assert len(_transport(conn.goal).sent) == 2
+    assert robot.sent("cmd_vel") == [velocity]
+    assert len(robot.sent("goal")) == 2
 
 
-def test_an_idle_report_rearms_the_goal_cancel_without_any_velocity(
-    started: Callable[..., M20Connection], server: FakeBasicServer
-) -> None:
-    server.charge = CHARGE_CHARGING
-    conn = started()
-    _wait_for_status(conn, CHARGE_CHARGING)
+def test_an_idle_report_rearms_the_goal_cancel_without_any_velocity(robot: Robot) -> None:
     velocity = Twist(linear=Vector3(0.3, 0.0, 0.0))
-    _transport(conn.requested_cmd_vel).publish(velocity)
-    server.charge = CHARGE_IDLE
-    _wait_for_status(conn, CHARGE_IDLE)
-    # Reports are handled in order, so a later report means the idle one was fully handled.
-    idle_report = conn._basic_server.charge
-    assert idle_report is not None
-    _wait_until(
-        lambda: (report := conn._basic_server.charge) is not None
-        and report.received_at > idle_report.received_at
-    )
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(conn, CHARGE_CHARGING)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.publish("requested_cmd_vel", velocity)
+    robot.charge = CHARGE_IDLE
+    robot.report()
+    robot.charge = CHARGE_CHARGING
+    robot.report()
 
-    _transport(conn.requested_cmd_vel).publish(velocity)
+    robot.publish("requested_cmd_vel", velocity)
 
-    assert _transport(conn.cmd_vel).sent == []
-    assert len(_transport(conn.goal).sent) == 2
+    assert robot.sent("cmd_vel") == []
+    assert len(robot.sent("goal")) == 2
 
 
-def test_the_dock_guards_hold_when_reports_go_stale(
-    connection: M20Connection,
-    server: FakeBasicServer,
-    mocks: Mocks,
-) -> None:
-    server.charge = CHARGE_CHARGING
-    connection.config.auto_stand = True
-    _wait_for_status(connection, CHARGE_CHARGING)
-    server.reporting = False
-    connection.config.report_max_age_s = 0.05
-    _wait_until(lambda: connection.charge_status() == "unknown")
+def test_stop_does_not_sit_the_robot_on_the_dock(make: Callable[..., Robot]) -> None:
+    robot = make(auto_stand=True)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.start(motion=None)
+    # on the dock, auto_stand starts by leaving it
+    robot.server.charge_commands(wait_for=1)
+    robot.clock.settle(1)
 
-    assert connection.move(Twist.zero()) is False
-    connection.stop()
+    robot.stop()
 
-    mocks.motion_state_cmd.publish.assert_not_called()
-    mocks.cmd_vel.publish.assert_not_called()
+    assert robot.sent("motion_state_cmd") == []
+    assert robot.sent("cmd_vel") == []
 
 
-def test_auto_stand_undocks_when_on_the_dock(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    server.charge = CHARGE_CHARGING
-    _wait_for_status(connection, CHARGE_CHARGING)
+def test_the_dock_guards_hold_when_reports_go_stale(make: Callable[..., Robot]) -> None:
+    robot = make(auto_stand=True)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.clock.advance(robot.conn.config.report_max_age_s + 1.0)
+    robot.start(motion=None)
+    # auto_stand waits for a fresh charge status
+    robot.clock.settle(1)
+    assert robot.conn.charge_status() == "unknown"
 
-    stood = _in_background(connection._auto_stand)
+    assert robot.conn.move(Twist.zero()) is False
+    robot.stop()
 
-    _wait_until(lambda: server.charge_commands() == [CHARGE_COMMAND_STOP])
-    mocks.stand.assert_not_called()
-    server.charge = CHARGE_IDLE
-    assert stood.result(timeout=3.0) is None
-    mocks.stand.assert_called_once()
-
-
-def test_auto_stand_stands_when_idle(
-    connection: M20Connection, server: FakeBasicServer, mocks: Mocks
-) -> None:
-    _wait_for_status(connection, CHARGE_IDLE)
-
-    connection._auto_stand()
-
-    mocks.stand.assert_called_once()
-    assert server.charge_commands() == []
+    assert robot.sent("motion_state_cmd") == []
+    assert robot.sent("cmd_vel") == []
+    assert robot.server.charge_commands() == []
 
 
-def test_auto_stand_stands_without_status(server: FakeBasicServer, mocker: MockerFixture) -> None:
-    server.reporting = False
-    module = M20Connection(
-        basic_server_host="127.0.0.1", basic_server_udp_port=server.port, charge_status_wait_s=0
-    )
-    mocker.patch.object(module, "cmd_vel")
-    stand = mocker.patch.object(module, "_stand")
-    try:
-        module._auto_stand()
-    finally:
-        module.stop()
+def test_auto_stand_undocks_when_on_the_dock(make: Callable[..., Robot]) -> None:
+    robot = make(auto_stand=True)
+    robot.charge = CHARGE_CHARGING
+    robot.report()
+    robot.start(motion=None)
 
-    stand.assert_called_once()
+    assert robot.server.charge_commands(wait_for=1) == [CHARGE_COMMAND_STOP]
+    robot.clock.settle(1)
+    assert robot.sent("motion_state_cmd") == []
+    robot.leave_dock()
+
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
 
 
-def test_heartbeat_sends_a_type_100_apdu_to_the_udp_port(
-    started: Callable[..., M20Connection], server: FakeBasicServer
-) -> None:
-    started()
-    _wait_until(lambda: len(server.raw) > 0)
-    datagram = server.raw[0]
-    magic, length, _message_id, encoding, _reserved = HEADER.unpack_from(datagram)
-    payload = datagram[HEADER.size :]
+def test_auto_stand_stands_when_idle(make: Callable[..., Robot]) -> None:
+    robot = make(auto_stand=True)
+    robot.report()
+    robot.start(motion=None)
+    robot.clock.settle(1)
+
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE]
+    assert robot.server.charge_commands() == []
+
+
+def test_auto_stand_stands_without_status(make: Callable[..., Robot]) -> None:
+    robot = make(auto_stand=True).start(motion=None)
+    robot.clock.settle(1)
+    assert robot.sent("motion_state_cmd") == []
+
+    robot.clock.advance(robot.conn.config.charge_status_wait_s)
+    robot.clock.settle(1)
+
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
+
+
+def test_heartbeat_sends_a_type_100_apdu_to_the_udp_port(make: Callable[..., Robot]) -> None:
+    robot = make().start()
+    datagram = robot.server.next_datagram()
+    magic, length, _message_id, encoding, _reserved = BASIC_SERVER_HEADER.unpack_from(datagram)
+    payload = datagram[BASIC_SERVER_HEADER.size :]
     device = json.loads(payload)["PatrolDevice"]
-    assert (magic, length, encoding) == (MAGIC, len(payload), JSON_ENCODING)
-    assert (device["Type"], device["Command"]) == HEARTBEAT_MESSAGE
+    assert (magic, length, encoding) == (
+        BASIC_SERVER_MAGIC,
+        len(payload),
+        BASIC_SERVER_JSON_ENCODING,
+    )
+    assert (device["Type"], device["Command"]) == (
+        BASIC_SERVER_HEARTBEAT_TYPE,
+        BASIC_SERVER_HEARTBEAT_COMMAND,
+    )
 
 
 @pytest.mark.parametrize("robot_sits", [True, False])
 def test_stop_lies_the_robot_down_it_stood_up_and_waits_for_sit(
-    started: Callable[..., M20Connection], mocker: MockerFixture, robot_sits: bool
+    make: Callable[..., Robot], robot_sits: bool
 ) -> None:
-    conn = started(auto_stand=True, sit_timeout_s=0)
-    motion_state = _transport(conn.motion_state)
+    robot = make(auto_stand=True)
+    robot.report()
+    robot.start(motion=None)
+    robot.finish_stand()
+    if not robot_sits:
+        robot.obeys.discard(MOTION_SIT)
 
-    def sit() -> bool:
-        if robot_sits:
-            motion_state.publish(Int32(MOTION_SIT))
-        return True
+    stopped = _in_background(robot.stop)
+    if not robot_sits:
+        robot.clock.settle(1)
+        assert not stopped.done()
+        robot.clock.advance(robot.conn.config.sit_timeout_s)
 
-    liedown = mocker.patch.object(conn, "liedown", side_effect=sit)
-    stop_movement = mocker.patch.object(conn, "stop_movement")
-    warning = mocker.patch.object(m20_connection.logger, "warning")
-    conn.stop()
-    liedown.assert_called_once()
-    stop_movement.assert_not_called()
-    assert warning.called is not robot_sits
+    assert stopped.result() is None
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL, MOTION_SIT]
+    assert robot.sent("cmd_vel") == [Twist.zero()]
 
 
-def test_stop_only_zeroes_velocity_without_auto_stand(
-    started: Callable[..., M20Connection], mocker: MockerFixture
-) -> None:
-    conn = started()
-    liedown = mocker.patch.object(conn, "liedown")
-    stop_movement = mocker.patch.object(conn, "stop_movement")
-    conn.stop()
-    stop_movement.assert_called_once()
-    liedown.assert_not_called()
+def test_stop_only_zeroes_velocity_without_auto_stand(robot: Robot) -> None:
+    robot.stop()
+    assert robot.sent("cmd_vel") == [Twist.zero()]
+    assert robot.sent("motion_state_cmd") == []
 
 
 def test_a_stop_during_standup_leaves_sit_as_the_last_posture_command(
-    started: Callable[..., M20Connection],
+    make: Callable[..., Robot],
 ) -> None:
-    conn = started({}, auto_stand=True)
-    sent = _transport(conn.motion_state_cmd).sent
-    _transport(conn.motion_state_cmd).subscribe(
-        lambda msg: _transport(conn.motion_state).publish(msg) if msg.data == MOTION_SIT else None
-    )
-    _wait_until(lambda: [msg.data for msg in sent] == [MOTION_STAND])
-    conn.stop()
-    assert [msg.data for msg in sent] == [MOTION_STAND, MOTION_SIT]
-    assert conn._auto_stand_thread is not None and not conn._auto_stand_thread.is_alive()
+    robot = make(auto_stand=True)
+    robot.obeys.discard(MOTION_STAND)
+    robot.report()
+    robot.start(motion=None)
+    robot.clock.settle(1)
 
+    robot.stop()
 
-class FakeRobot:
-    """Answers posture and gait commands, and resets the gait to Basic late_resets times after a stand."""
-
-    def __init__(self, conn: M20Connection, mocks: Mocks, late_resets: int) -> None:
-        self.conn = conn
-        self.late_resets = late_resets
-        self.gaits: list[int] = []
-        self.modes = 0
-        self.pending_reset = False
-        mocks.motion_state_cmd.publish.side_effect = conn._on_motion_state
-        mocks.gait_cmd.publish.side_effect = self._gait
-
-    def mode(self, _mode: int) -> bool:
-        self.modes += 1
-        return True
-
-    def _gait(self, msg: UInt32) -> None:
-        self.gaits.append(msg.data)
-        self.conn._on_gait_state(msg)
-        if msg.data != GAIT_BASIC and self.late_resets > 0:
-            self.late_resets -= 1
-            self.pending_reset = True
-
-    def holds(self, condition: Callable[[], bool], duration_s: float) -> bool:
-        """The late reset lands inside the hold window, after the stand."""
-        if self.pending_reset:
-            self.pending_reset = False
-            self.conn._on_gait_state(UInt32(GAIT_BASIC))
-        return M20Connection._holds(self.conn, condition, duration_s)
+    assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_SIT]
 
 
 @pytest.mark.parametrize("late_resets,stood", [(0, True), (2, True), (3, False)])
 def test_stand_resends_navigation_after_the_late_gait_reset(
-    connection: M20Connection,
-    mocks: Mocks,
-    mocker: MockerFixture,
-    late_resets: int,
-    stood: bool,
+    make: Callable[..., Robot], late_resets: int, stood: bool
 ) -> None:
-    connection.config.vendor_gait_wait_s = 0.3
-    connection.config.gait_timeout_s = 0.3
-    connection.config.control_ready_timeout_s = 0.1
-    # the fake bridge says ready once, so it must not age out during the stand
-    connection.config.command_ready_max_age_s = math.inf
-    connection._on_command_ready(Bool(True))
-    connection._motion_state = MOTION_SIT
-    robot = FakeRobot(connection, mocks, late_resets)
-    mocker.patch.object(connection._basic_server, "set_usage_mode", side_effect=robot.mode)
-    mocker.patch.object(connection, "_holds", side_effect=robot.holds)
+    robot = make().start(motion=MOTION_SIT)
+    standing = _in_background(robot.conn.standup)
+    for _ in range(late_resets):
+        robot.clock.settle(1)
+        # basic_server's late reset to Basic lands while the stand watches the gait hold
+        robot.publish("gait_state", UInt32(GAIT_BASIC))
+    if stood:
+        robot.finish_stand()
 
-    assert M20Connection._stand(connection) is stood
-
-    assert robot.modes == min(late_resets + 1, 3)
-    assert robot.gaits == [GAIT_BASIC, GAIT_STAIR_AGILE] * robot.modes
+    assert standing.result() is stood
+    modes = min(late_resets + 1, 3)
+    assert robot.server.mode_requests() == modes
+    assert robot.sent("gait_cmd") == [GAIT_BASIC, GAIT_STAIR_AGILE] * modes
