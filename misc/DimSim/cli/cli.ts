@@ -170,32 +170,43 @@ function parseArgs(args: string[]) {
 
 async function main() {
   const browsers = new BrowserLifecycle();
+  const isBuild = Deno.args[0] === "build";
   let shutdown: Promise<void> | undefined;
-  const stop = () => shutdown ??= (async () => {
+  let closing: Promise<void> | undefined;
+  const closeBrowsers = () =>
+    closing ??= browsers.close().finally(() => {
+      closing = undefined;
+    });
+  const stop = (signal: "SIGINT" | "SIGTERM") => shutdown ??= (async () => {
     try {
-      await browsers.close();
+      await closeBrowsers();
       // The bridge owns long-lived HTTP/zenoh sockets and physics timers.
       // Once Chromium is reaped, exiting releases those process resources.
-      Deno.exit(0);
+      // A cancelled `build` did not finish, so exit non-zero instead of 0.
+      Deno.exit(isBuild ? (signal === "SIGINT" ? 130 : 143) : 0);
     } catch (error) {
       console.error("[dimsim] Shutdown failed:", error);
       Deno.exit(1);
     }
   })();
-  Deno.addSignalListener("SIGTERM", stop);
-  Deno.addSignalListener("SIGINT", stop);
+  Deno.addSignalListener("SIGTERM", () => stop("SIGTERM"));
+  Deno.addSignalListener("SIGINT", () => stop("SIGINT"));
 
   try {
-    await run(browsers);
+    await run(browsers, closeBrowsers, () => shutdown !== undefined);
   } catch (error) {
     // Closing Chromium interrupts pending page operations during startup/evals.
     // Let signal cleanup finish reaping the browser before exiting.
-    if (shutdown) await shutdown;
-    else throw error;
+    if (!shutdown) throw error;
   }
+  if (shutdown) await shutdown;
 }
 
-async function run(browsers: BrowserLifecycle) {
+async function run(
+  browsers: BrowserLifecycle,
+  closeBrowsers: () => Promise<void>,
+  isShuttingDown: () => boolean,
+) {
   const subcommand = Deno.args[0];
   const opts = parseArgs(Deno.args.slice(1));
 
@@ -230,14 +241,18 @@ async function run(browsers: BrowserLifecycle) {
   // doesn't build inside the caller's startup window. CI runs this first.
   if (subcommand === "build") {
     if (opts.headless === true) {
+      if (isShuttingDown()) return;
       await browsers.launch("cpu");
-      await browsers.close();
+      if (isShuttingDown()) return;
+      await closeBrowsers();
     }
+    if (isShuttingDown()) return;
     // Always rebuild: a dist/ left from an older checkout does not match src/.
     if (!await tryBuildFromSource(PROJECT_DIR, LOCAL_DIST_DIR)) {
       console.error(`[dimsim] Building dist/ from source failed.`);
       Deno.exit(1);
     }
+    if (isShuttingDown()) return;
     console.log(`[dimsim] Frontend ready: ${LOCAL_DIST_DIR}`);
     Deno.exit(0);
   }
