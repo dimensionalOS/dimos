@@ -171,6 +171,42 @@ fn a_turn_in_place_is_made_on_its_spot_before_the_carrot_moves_on() {
     assert!(vx.hypot(vy) > 0.1, "speed={}", vx.hypot(vy));
 }
 
+/// 8 cm off a turn's spot: k_pos times that is under min_speed, so the turn starts there.
+const SHORT_OF_SPOT: f64 = 0.08;
+
+#[test]
+fn a_turn_starts_beside_its_spot_by_less_than_the_gait_can_walk() {
+    let config = cfg();
+    assert!(config.base.k_pos * SHORT_OF_SPOT < config.base.min_speed);
+    let (_, _, wz) = update(
+        (1.0, SHORT_OF_SPOT, 0.0),
+        &dense_turn(1.5),
+        None,
+        None,
+        &config,
+    );
+    assert!(wz > 0.3, "wz={wz}");
+}
+
+#[test]
+fn a_turn_starts_behind_its_spot_by_less_than_the_gait_can_walk() {
+    let path = dense_turn(1.5);
+    let (_, _, wz) = update((1.0 - SHORT_OF_SPOT, 0.0, 0.0), &path, None, None, &cfg());
+    assert!(wz > 0.3, "wz={wz}");
+}
+
+#[test]
+fn a_path_that_starts_with_a_turn_turns_from_a_start_beside_its_spot() {
+    let (turn, steps) = (1.5_f64, 30);
+    let (sin, cos) = turn.sin_cos();
+    let mut path: Vec<[f64; 3]> = (0..=steps)
+        .map(|step| [0.0, 0.0, turn * step as f64 / steps as f64])
+        .collect();
+    path.extend((1..=10).map(|step| [0.1 * step as f64 * cos, 0.1 * step as f64 * sin, turn]));
+    let (_, _, wz) = update((0.0, SHORT_OF_SPOT, 0.0), &path, None, None, &cfg());
+    assert!(wz > 0.3, "wz={wz}");
+}
+
 #[test]
 fn a_turn_in_place_is_made_the_way_the_path_turns() {
     // Just under half a turn clockwise. From 0.15 rad the short way to its end is the other way.

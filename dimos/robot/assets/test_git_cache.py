@@ -55,6 +55,18 @@ def test_the_first_clone_is_logged_and_a_cached_checkout_is_not(tmp_path: Path) 
     assert "duration" in logs[1]
 
 
+@pytest.mark.filterwarnings("error::dimos.robot.assets.git_cache.GitAssetCacheWarning")
+def test_cached_commit_needs_no_remote(tmp_path: Path) -> None:
+    remote_path, author = _make_remote(tmp_path)
+    cache = GitAssetCache(tmp_path / "cache")
+    commit = author.head.commit.hexsha
+    checkout = cache.resolve(str(remote_path), commit)
+    remote_path.rename(tmp_path / "offline.git")
+
+    assert cache.resolve(str(remote_path), commit) == checkout
+    assert Repo(checkout).head.commit.hexsha == commit
+
+
 def test_refresh_preserves_local_only_commits(tmp_path: Path) -> None:
     remote_path, _ = _make_remote(tmp_path)
     cache = GitAssetCache(tmp_path / "cache")
@@ -101,7 +113,7 @@ def test_a_shipped_source_is_used_without_git_or_the_cache(
     (shipped / "arm_description").mkdir(parents=True)
     (shipped / "arm_description" / "model.urdf").write_text("shipped")
     monkeypatch.setenv("DIMOS_ROBOT_ASSETS_DIR", str(tmp_path / "shipped"))
-    monkeypatch.setattr(Repo, "clone_from", lambda *_: pytest.fail("a shipped source was cloned"))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
     cache = GitAssetCache(tmp_path / "cache")
 
     assert cache.resolve(url, ref) == shipped / "arm_description"

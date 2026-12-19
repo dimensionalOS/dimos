@@ -33,10 +33,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use dimos_module::lcm_msgs::builtin_interfaces::Time;
+use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
+use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
 use dimos_module::Output;
-use lcm_msgs::builtin_interfaces::Time;
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::sensor_msgs::CameraInfo;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::mpsc;

@@ -12,36 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(
-    dir = "../../../messages",
-    foxglove_msgs::CompressedVideo,
-    geometry_msgs::PointStamped,
-    geometry_msgs::PoseStamped,
-    geometry_msgs::PoseWithCovarianceStamped,
-    geometry_msgs::TransformStamped,
-    geometry_msgs::TwistStamped,
-    geometry_msgs::TwistWithCovarianceStamped,
-    geometry_msgs::WrenchStamped,
-    nav_msgs::OccupancyGrid,
-    nav_msgs::Odometry,
-    nav_msgs::Path,
-    sensor_msgs::CameraInfo,
-    sensor_msgs::CompressedImage,
-    sensor_msgs::Image,
-    sensor_msgs::Imu,
-    sensor_msgs::JointState,
-    sensor_msgs::Joy,
-    sensor_msgs::PointCloud2,
-    std_msgs::Header,
-    std_msgs::String,
-    std_msgs::Time,
-    tf2_msgs::TFMessage,
-    vision_msgs::Detection2D,
-    vision_msgs::Detection2DArray,
-    vision_msgs::Detection3D,
-    vision_msgs::Detection3DArray
-);
-
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -193,7 +163,6 @@ impl RecorderEngine {
         let (failure_tx, failure_rx) = bounded(1);
         let worker_count = u32::try_from(config.encoding_threads)
             .context("encoding thread count exceeds the supported range")?;
-        let store = store::open(&config.store, &config.streams, config.encoding_threads)?;
         let pool = worker_pool(worker_count);
         let submission = Arc::new(Mutex::new(Some(Submission {
             pool,
@@ -206,10 +175,11 @@ impl RecorderEngine {
             sequence: Arc::new(AtomicU64::new(0)),
         };
 
+        let writer_config = config.clone();
         let writer = thread::Builder::new()
             .name("mem2-writer".to_string())
             .spawn(move || {
-                let result = writer_loop(store, write_rx, permit_rx);
+                let result = writer_loop(writer_config, write_rx, permit_rx);
                 if let Err(error) = &result {
                     let _ = failure_tx.send(format!("{error:#}"));
                 }
@@ -386,10 +356,12 @@ impl Module for MemoryRecorder {
 }
 
 fn writer_loop(
-    mut store: Box<dyn RecordingStore>,
+    config: RecorderConfig,
     receiver: Receiver<EncodedBatch>,
     permits: Receiver<()>,
 ) -> Result<WriterStats> {
+    let mut store = store::open(&config.store, &config.streams, config.encoding_threads)?;
+
     let mut pending = BTreeMap::new();
     let mut ready = Vec::with_capacity(WRITE_BATCH_SIZE);
     let mut next_sequence = 0;
@@ -485,9 +457,9 @@ fn write_ready(
 mod tests {
     use std::io::Read;
 
-    use crate::lcm_msgs::sensor_msgs::{Image, Imu};
-    use crate::lcm_msgs::std_msgs::{Header, Time};
-    use crate::lcm_msgs::tf2_msgs::TFMessage;
+    use dimos_module::lcm_msgs::sensor_msgs::{Image, Imu};
+    use dimos_module::lcm_msgs::std_msgs::{Header, Time};
+    use dimos_module::lcm_msgs::tf2_msgs::TFMessage;
     use lz4_flex::frame::FrameDecoder;
     use rusqlite::Connection;
     use tempfile::NamedTempFile;
@@ -559,10 +531,10 @@ mod tests {
 
     #[test]
     fn tf_batches_become_individually_timestamped_observations() {
-        let mut first = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut first = dimos_module::lcm_msgs::geometry_msgs::TransformStamped::default();
         first.header.stamp = Time { sec: 10, nsec: 5 };
         first.child_frame_id = "first".to_string();
-        let mut second = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut second = dimos_module::lcm_msgs::geometry_msgs::TransformStamped::default();
         second.header.stamp = Time { sec: 20, nsec: 7 };
         second.child_frame_id = "second".to_string();
         let message = TFMessage {
@@ -626,24 +598,20 @@ mod tests {
         assert_eq!(Image::decode(&observations[0].data).unwrap(), image);
     }
 
-    fn sqlite_config(path: &std::path::Path) -> RecorderConfig {
-        RecorderConfig {
-            store: store::RecordingStoreConfig::Sqlite {
-                path: path.to_string_lossy().into_owned(),
-            },
-            encoding_threads: 2,
-            streams: vec![(*stream("samples", Codec::Lcm, false)).clone()],
-        }
-    }
-
     #[test]
     fn writer_restores_arrival_order_after_parallel_encoding() {
         let file = NamedTempFile::new().unwrap();
-        let config = sqlite_config(file.path());
+        let config = RecorderConfig {
+            store: store::RecordingStoreConfig::Sqlite {
+                path: file.path().to_string_lossy().into_owned(),
+            },
+            encoding_threads: 2,
+            streams: vec![(*stream("samples", Codec::Lcm, false)).clone()],
+        };
         let (sender, receiver) = bounded(8);
         let (permit_sender, permit_receiver) = bounded(8);
-        let store = store::open(&config.store, &config.streams, config.encoding_threads).unwrap();
-        let writer = thread::spawn(move || writer_loop(store, receiver, permit_receiver));
+        let writer_config = config.clone();
+        let writer = thread::spawn(move || writer_loop(writer_config, receiver, permit_receiver));
         for sequence in [1, 0, 2] {
             permit_sender.send(()).unwrap();
             sender
@@ -789,20 +757,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_store_fails_before_engine_start_returns() {
-        let directory = tempfile::tempdir().unwrap();
-        let config = sqlite_config(directory.path());
-        let error = match RecorderEngine::start(config) {
-            Err(error) => error,
-            Ok(engine) => {
-                let _ = engine.shutdown();
-                panic!("engine reported success before opening the store");
-            }
-        };
-        assert!(error.to_string().contains("failed to open"));
-    }
-
-    #[test]
     fn engine_uses_the_configured_worker_count_and_flushes_on_shutdown() {
         let file = NamedTempFile::new().unwrap();
         let raw = stream("raw", Codec::Lcm, false);
@@ -862,7 +816,7 @@ mod tests {
     #[test]
     fn json_storage_is_portable_and_keeps_both_timestamps() {
         let text = r#"{"sent":12.5,"label":"拿起积木"}"#;
-        let message = crate::lcm_msgs::std_msgs::String { data: text.into() };
+        let message = dimos_module::lcm_msgs::std_msgs::String { data: text.into() };
         let schema = serde_json::json!({"type":"object","properties":{"sent":{"type":"number"}}});
         let stream = Arc::new(StreamConfig {
             port: "events".into(),

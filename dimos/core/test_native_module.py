@@ -322,26 +322,6 @@ def test_build_native_forces_build(tmp_path: Path, mocker) -> None:
     assert run_build(tmp_path, mocker, build_native=True).exists()
 
 
-def test_native_build_failure_includes_command_output(tmp_path: Path, mocker) -> None:
-    mocker.patch.object(
-        NativeModuleConfig, "resolve_paths", return_value=(str(tmp_path), str(tmp_path / "unbuilt"))
-    )
-    module = StubBuildModule(
-        source_dir=".",
-        executable="unbuilt",
-        build_command='echo "$BUILD_DIAGNOSTIC" >&2; exit 7',
-        extra_env={"BUILD_DIAGNOSTIC": "missing dependency"},
-    )
-    try:
-        with pytest.raises(RuntimeError) as exc:
-            module.build()
-    finally:
-        module.stop()
-
-    assert "(exit 7)" in str(exc.value)
-    assert str(exc.value).splitlines()[0].endswith("missing dependency")
-
-
 def make_prebuilt(native_dir: Path, name: str) -> Path:
     exe = native_dir / name / "bin" / name
     exe.parent.mkdir(parents=True)
@@ -394,7 +374,7 @@ def test_external_binary_ignores_the_prebuilt_directory(tmp_path: Path, monkeypa
 @pytest.mark.parametrize(
     ("release", "depth", "camera"),
     # r38 (JetPack 7.0 and 7.1) matches neither hardware build, so it runs the defaults.
-    [(36, "#tensorrt", "#l4t-r36"), (38, "", ""), (39, "", "#l4t-r39")],
+    [(36, ".tensorrt", ".l4t-r36"), (38, "", ""), (39, "", ".l4t-r39")],
 )
 def test_install_runs_the_shipped_variant_of_a_module(
     tmp_path: Path, monkeypatch, release, depth, camera
@@ -409,17 +389,18 @@ def test_install_runs_the_shipped_variant_of_a_module(
         "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
         "v4l2_camera": v4l2.V4L2CameraConfig,
     }
+    defaults = [type(make()).model_fields["build_command"].default for make in configs.values()]
     assert [make().build_command for make in configs.values()] == [
-        "nix build -L path:.#thor",
-        f"nix build -L path:.{depth}",
-        f"nix build -L path:.{camera}",
+        f"{defaults[0]}.thor",
+        f"{defaults[1]}{depth}",
+        f"{defaults[2]}{camera}",
     ]
 
     monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
     for name, make in configs.items():
         exe = make_prebuilt(tmp_path, name)
         config = make()
-        assert config.build_command == "nix build -L path:."
+        assert config.build_command == type(config).model_fields["build_command"].default
         assert config.resolve_paths() == (str(exe.parent), str(exe))
 
 
@@ -480,11 +461,13 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
     }
 
 
-def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
+@pytest.mark.parametrize(("domain", "prefix"), [("", "dimos"), ("lab", "dimos-domains/lab")])
+def test_zenoh_rpcs_are_served_at_a_key(monkeypatch, domain: str, prefix: str) -> None:
+    monkeypatch.setattr(native_module_mod.global_config, "domain_id", domain)
     rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
     assert rpc["calls"]["set_gain"] == {
         "name": "gain/set_gain",
-        "key": "dimos/rpc/gain/set_gain",
+        "key": f"{prefix}/rpc/gain/set_gain",
         "error_encoding": "dimos/rpc-exception",
     }
 

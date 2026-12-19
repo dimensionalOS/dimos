@@ -37,7 +37,8 @@ WORLD = "odom"
 
 
 class RecordingPlayerConfig(ReplayModuleConfig):
-    dataset: str = "go2_mid360_sf_office_outdoors_2026-05-29"  # recording stem or path; `.db`, LFS-fetched on miss
+    # A recording reference without `.db`, or a path.
+    dataset: str = "a18199b11bd440f74569823eb6a5c553/go2_mid360_sf_office_outdoors_2026-05-29"
 
 
 class RecordingPlayer(ReplayModule):
