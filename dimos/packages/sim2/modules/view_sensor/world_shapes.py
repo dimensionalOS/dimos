@@ -185,7 +185,11 @@ def take_visuals(spec: mujoco.MjSpec, opacity: Mapping[str, float]) -> tuple[lis
         placed = local @ rotation.reshape(3, 3).T + np.asarray(geom.pos, float)
         visuals.append(Visual(body, group, alpha, placed, faces))
     for name in shown_meshes - colliding_meshes:
-        meshes[name].uservert, meshes[name].userface = _TETRA, []
+        # The stand-in has none of the mesh's normals or texture coordinates: kept, they no longer match its vertices ("texcoord must be 2*nv") when a compile does process it.
+        stand_in = meshes[name]
+        stand_in.uservert, stand_in.userface = _TETRA, []
+        stand_in.usernormal, stand_in.userfacenormal = [], []
+        stand_in.usertexcoord, stand_in.userfacetexcoord = [], []
     chain: Chain = {}
     for body in spec.bodies:
         if body.parent is None or body.name == spec.worldbody.name:

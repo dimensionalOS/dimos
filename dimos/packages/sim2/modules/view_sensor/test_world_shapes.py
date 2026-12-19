@@ -22,6 +22,7 @@ import pytest
 
 from dimos.packages.sim2.modules.view_sensor.world_shapes import (
     read_world_shapes,
+    take_visuals,
     write_world_shapes,
 )
 
@@ -166,3 +167,24 @@ def test_visuals_merge_per_body_and_opacity_and_rays_read_the_usds_opacity(
     distance, _ = rays.cast(np.array([0.0, 0.0, 0.5]), toward, 20.0)
     # Through the glass at x 1.95-2.05 and the hull, onto the parts' near faces at x 2.35; and onto the half-transparent wall's near face at y 2.5.
     assert distance == pytest.approx([2.35, 2.5], abs=1e-4)
+
+
+def test_a_textured_visual_mesh_s_stand_in_compiles() -> None:
+    """A visual mesh with normals and texture coordinates, swapped for its stand-in, still compiles when the compile processes it (a fused static body's): the stand-in keeps none of the mesh's normals or texcoords."""
+    spec = mujoco.MjSpec()
+    grid = np.array([[x, y, 0.0] for x in range(3) for y in range(3)], float)
+    faces = [[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [3, 4, 7], [3, 7, 6], [4, 5, 8], [4, 8, 7]]
+    mesh = spec.add_mesh(name="road")
+    mesh.uservert = grid.ravel().tolist()
+    mesh.userface = np.ravel(faces).tolist()
+    mesh.usertexcoord = (grid[:, :2] / 2).ravel().tolist()
+    mesh.usernormal = np.tile([0.0, 0.0, 1.0], len(grid)).tolist()
+    body = spec.worldbody.add_body(name="terrain")
+    body.add_geom(
+        name="road", type=mujoco.mjtGeom.mjGEOM_MESH, meshname="road", contype=0, conaffinity=0
+    )
+    spec.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[5, 5, 0.1])
+    visuals, _ = take_visuals(spec, {})
+    assert len(visuals) == 1
+    spec.compiler.fusestatic = True
+    spec.compile()
