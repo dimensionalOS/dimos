@@ -37,23 +37,123 @@ def test_load_cli_dotenv_works_when_the_working_directory_is_gone(
     assert os.environ == {}
 
 
-def test_load_cli_dotenv_keeps_dotenv_host_values_out_of_host_config(
+def test_load_cli_dotenv_keeps_workdir_host_values_out_of_host_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checkout, workdir, connect = tmp_path / "checkout", tmp_path / "workdir", "tcp/10.0.0.1:7447"
+    checkout, workdir = tmp_path / "checkout", tmp_path / "workdir"
     checkout.mkdir()
     workdir.mkdir()
-    (checkout / ".env").write_text("HOST__NAME=checkout-host\nSHARED=from-checkout\n")
+    (checkout / ".env").write_text(
+        "ROBOT_IP=192.0.2.20\nHOST__CONNECT=tcp/${ROBOT_IP}:7447\n"
+        "HOST__LISTEN=tcp/192.0.2.20:7447\nHOST__NAME=checkout-host\nSHARED=from-checkout\n"
+    )
     (workdir / ".env").write_text("host__name=workdir-host\nHOST__TAGS=workdir-tags\nSHARED=cwd\n")
     (private := tmp_path / "host.env").write_text("HOST__NAME=private-host\n")
     monkeypatch.chdir(workdir)
-    monkeypatch.setattr(environment, "IS_CHECKOUT", True)
     monkeypatch.setattr(environment, "DIMOS_PROJECT_ROOT", checkout)
-    monkeypatch.setattr(os, "environ", {"HOST__CONNECT": connect})
+
+    monkeypatch.setattr(environment, "IS_CHECKOUT", True)
+    monkeypatch.setattr(
+        os, "environ", {"ROBOT_IP": "192.0.2.51", "host__listen": "tcp/192.0.2.51:7447"}
+    )
+    environment.load_cli_dotenv()
+    parent_env = dict(os.environ)
+    repo = HostConfig(_env_file=checkout / ".env")
+    assert os.environ["SHARED"] == "from-checkout"
+    assert (repo.name, repo.tags, repo.connect, repo.listen) == (
+        "checkout-host",
+        "",
+        "tcp/192.0.2.51:7447",
+        "tcp/192.0.2.51:7447",
+    )
+
+    # Nested children inheriting parent's checkout env drop unchanged Host values,
+    # keep non-Host dotenv values, and preserve explicit Host overrides.
+    (checkout / ".env").write_text(
+        "ROBOT_IP=192.0.2.20\nHOST__CONNECT=tcp/${ROBOT_IP}:7447\nHOST__NAME=changed-host\n"
+    )
+    monkeypatch.setattr(environment, "IS_CHECKOUT", False)
+    monkeypatch.setattr(os, "environ", dict(parent_env))
+    environment.load_cli_dotenv()
+    pkg = HostConfig(_env_file=private)
+    assert os.environ["SHARED"] == "from-checkout"
+    assert (pkg.name, pkg.tags, pkg.connect) == ("private-host", "", "")
+
+    monkeypatch.setattr(environment, "IS_CHECKOUT", True)
+    monkeypatch.setattr(os, "environ", dict(parent_env))
+    environment.load_cli_dotenv()
+    updated = HostConfig(_env_file=checkout / ".env")
+    assert (updated.name, updated.tags, updated.connect) == (
+        "changed-host",
+        "",
+        "tcp/192.0.2.51:7447",
+    )
+
+    for is_checkout, env_file in ((False, private), (True, checkout / ".env")):
+        monkeypatch.setattr(environment, "IS_CHECKOUT", is_checkout)
+        monkeypatch.setattr(
+            os,
+            "environ",
+            {**parent_env, "HOST__NAME": "explicit-host", "HOST__CONNECT": "tcp/10.0.0.1:7447"},
+        )
+        environment.load_cli_dotenv()
+        overridden = HostConfig(_env_file=env_file)
+        assert (overridden.name, overridden.tags, overridden.connect) == (
+            "explicit-host",
+            "",
+            "tcp/10.0.0.1:7447",
+        )
+
+
+def test_clear_cli_dotenv_refreshes_inherited_dotenv_and_keeps_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, saved = tmp_path / "cwd", tmp_path / "saved"
+    cwd.mkdir()
+    saved.mkdir()
+    (cwd / ".env").write_text("N_WORKERS=5\nSECRET_KEY=synth-secret\n")
+    (saved / ".env").write_text("N_WORKERS=3\n")
+    monkeypatch.setattr(environment, "IS_CHECKOUT", False)
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(os, "environ", {})
 
     environment.load_cli_dotenv()
+    inherited_env = dict(os.environ)
+    assert "synth-secret" not in inherited_env[environment.DOTENV_KEYS_ENV]
+    environment.clear_cli_dotenv()
 
-    assert os.environ["SHARED"] == "from-checkout"
-    pkg, repo = HostConfig(_env_file=private), HostConfig(_env_file=checkout / ".env")
-    assert (pkg.name, pkg.tags, pkg.connect) == ("private-host", "", connect)
-    assert (repo.name, repo.tags, repo.connect) == ("checkout-host", "", connect)
+    # Nested child inherits parent's dotenv values and refreshes them from saved cwd.
+    monkeypatch.setattr(os, "environ", dict(inherited_env))
+    environment.load_cli_dotenv()
+    environment.clear_cli_dotenv()
+    monkeypatch.chdir(saved)
+    environment.load_cli_dotenv()
+    assert os.environ["N_WORKERS"] == "3"
+    assert "SECRET_KEY" not in os.environ
+
+    # A later explicit override survives restart and leaves dotenv_keys().
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(os, "environ", {**inherited_env, "N_WORKERS": "9"})
+    environment.load_cli_dotenv()
+    assert "N_WORKERS" not in environment.dotenv_keys()
+    environment.clear_cli_dotenv()
+    monkeypatch.chdir(saved)
+    environment.load_cli_dotenv()
+    assert os.environ["N_WORKERS"] == "9"
+
+    # Legacy name-only and malformed non-ASCII markers fail safe without deleting exports.
+    monkeypatch.setattr(
+        os, "environ", {"REPLAY_DB": "exported.db", environment.DOTENV_KEYS_ENV: '["REPLAY_DB"]'}
+    )
+    assert "REPLAY_DB" in environment.dotenv_keys()
+    environment.clear_cli_dotenv()
+    assert os.environ["REPLAY_DB"] == "exported.db"
+
+    monkeypatch.setattr(
+        os,
+        "environ",
+        {"REPLAY_DB": "exported.db", environment.DOTENV_KEYS_ENV: '{"REPLAY_DB":"a:é"}'},
+    )
+    assert environment.dotenv_keys() == set()
+    environment.clear_cli_dotenv()
+    assert os.environ["REPLAY_DB"] == "exported.db"

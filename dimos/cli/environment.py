@@ -15,21 +15,62 @@
 """Load CLI settings before imports that read the environment."""
 
 from collections.abc import MutableMapping
+import hashlib
+import hmac
 import json
 import os
+import secrets
 
 from dotenv import load_dotenv
 
 from dimos import DIMOS_PROJECT_ROOT, IS_CHECKOUT
 from dimos.core.domain_id import domain_env_alias, workspace_dotenv_paths
 
-# A daemon can re-exec the CLI. Carry the names across exec without copying values.
+# A daemon can re-exec the CLI. Carry salted digests across exec without copying values.
 DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
-_loaded_values: dict[str, str] = {}
+
+
+def _fingerprint(name: str, value: str, salt: str | None = None) -> str:
+    salt = secrets.token_hex(8) if salt is None else salt
+    payload = f"{salt}\0{name}\0{value}".encode("utf-8", "surrogateescape")
+    return f"{salt}:{hashlib.blake2b(payload, digest_size=16).hexdigest()}"
+
+
+def _matches(name: str, value: str, token: str) -> bool:
+    salt, sep, _ = token.partition(":")
+    return (
+        bool(sep)
+        and token.isascii()
+        and hmac.compare_digest(_fingerprint(name, value, salt), token)
+    )
+
+
+def _dotenv_markers() -> dict[str, str | None]:
+    try:
+        raw = json.loads(os.environ.get(DOTENV_KEYS_ENV, "[]"))
+    except ValueError:
+        return {}
+    if isinstance(raw, list):
+        return {name: None for name in raw if isinstance(name, str)}
+    if not isinstance(raw, dict):
+        return {}
+    markers: dict[str, str | None] = {}
+    for name, token in raw.items():
+        if not isinstance(name, str):
+            continue
+        if token is None:
+            markers[name] = None
+        elif (
+            isinstance(token, str)
+            and (val := os.environ.get(name)) is not None
+            and _matches(name, val, token)
+        ):
+            markers[name] = token
+    return markers
 
 
 def dotenv_keys() -> set[str]:
-    return set(json.loads(os.environ.get(DOTENV_KEYS_ENV, "[]")))
+    return set(_dotenv_markers())
 
 
 def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None) -> None:
@@ -42,39 +83,47 @@ def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None)
 
 
 def load_cli_dotenv() -> None:
+    markers = _dotenv_markers()
+    for name in [
+        key for key, tok in markers.items() if tok is not None and key.upper().startswith("HOST__")
+    ]:
+        del os.environ[name]
+        del markers[name]
     inherited = set(os.environ)
-    loaded = dotenv_keys()
+    inherited_host = {name.upper() for name in inherited if name.upper().startswith("HOST__")}
     if IS_CHECKOUT:
         load_dotenv(DIMOS_PROJECT_ROOT / ".env")
+        for name in os.environ.keys() - inherited:
+            if name == DOTENV_KEYS_ENV or name.upper() in inherited_host:
+                del os.environ[name]
+    after_checkout = set(os.environ)
     # Load current directory's .env before enclosing checkout/worktree root .env
     # (load_dotenv keeps the first value set, so more specific directories win).
     for dotenv_path in reversed(workspace_dotenv_paths()):
         load_dotenv(dotenv_path)
-    added: dict[str, str] = {}
-    for name in os.environ.keys() - inherited:
+    for name in os.environ.keys() - after_checkout:
         if name == DOTENV_KEYS_ENV or name.upper().startswith("HOST__"):
             # HostConfig reads HOST_ENV_FILE; working-directory .env must not override it.
             del os.environ[name]
-        else:
-            added[name] = os.environ[name]
-    if DOTENV_KEYS_ENV not in inherited:
-        _loaded_values.clear()
-    _loaded_values.update(added)
-    loaded.update(added)
-    if loaded:
-        os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
+    for name in os.environ.keys() - inherited:
+        markers[name] = _fingerprint(name, os.environ[name])
+    if not markers:
+        os.environ.pop(DOTENV_KEYS_ENV, None)
+    elif all(token is None for token in markers.values()):
+        os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(markers))
+    else:
+        os.environ[DOTENV_KEYS_ENV] = json.dumps(markers, sort_keys=True)
 
 
 def clear_cli_dotenv() -> None:
-    """Drop values loaded from .env by this invocation so a restarted CLI reloads them."""
-    if not _loaded_values:
-        return
-    for name, value in _loaded_values.items():
-        if os.environ.get(name) == value:
+    """Drop values loaded from .env so a restarted CLI reloads them from its working directory."""
+    legacy: list[str] = []
+    for name, token in _dotenv_markers().items():
+        if token is None:
+            legacy.append(name)
+        else:
             del os.environ[name]
-    remaining = dotenv_keys() - _loaded_values.keys()
-    if remaining:
-        os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(remaining))
+    if legacy:
+        os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(legacy))
     else:
         os.environ.pop(DOTENV_KEYS_ENV, None)
-    _loaded_values.clear()
