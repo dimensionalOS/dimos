@@ -80,6 +80,11 @@ tar -C "$stage_dir" -cf - . | ssh \
     sudo systemctl daemon-reload
 
     sudo systemctl stop drdds-zenoh-bridge.service localization.service
+    # again now: a dimos Host router restarts on its own and may have taken the port since the first check
+    if [ -n "$(sudo -n ss -ltnH "sport = :7447")" ]; then
+      echo "Port 7447 on NOS is taken, so the bridge cannot listen: m20tool boot_mode vendor --now turns the dimos Hosts off" >&2
+      exit 1
+    fi
     # Masked: they only feed the vendor planner we do not use, and otherwise run at real-time priority on the cores the LIO needs.
     for unit in multicast-relay hsLidar planner traversability_estimation global_planner; do
       if [ -z "$(systemctl list-unit-files --no-legend "$unit.service")" ]; then
@@ -104,6 +109,15 @@ tar -C "$stage_dir" -cf - . | ssh \
     systemctl is-active --quiet rsdriver.service
     systemctl is-active --quiet localization.service
     systemctl is-active --quiet drdds-zenoh-bridge.service
+    # a bridge that failed to open zenoh still shows active for a moment, so wait for it to own the port
+    for _attempt in $(seq 50); do
+      sudo -n ss -ltnpH "sport = :7447" | grep -q m20_drdds_zenoh && break
+      sleep 0.1
+    done
+    if ! sudo -n ss -ltnpH "sport = :7447" | grep -q m20_drdds_zenoh; then
+      echo "the bridge is not listening on port 7447" >&2
+      exit 1
+    fi
     systemctl is-enabled --quiet rsdriver.service
     systemctl is-enabled --quiet localization.service
     systemctl is-enabled --quiet drdds-zenoh-bridge.service
