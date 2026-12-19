@@ -194,6 +194,34 @@ class TestLogCLI:
         assert result.exit_code == 1
         assert "No log files found" in result.output
 
+    def test_log_rejects_traversal_and_symlinks(self, tmp_path: Path, log_dir: Path):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "main.jsonl").write_text(json.dumps({"event": "leaked"}) + "\n")
+        (log_dir / "99999999-100000-symd").symlink_to(outside)
+        (log_dir / "99999999-100001-symf").mkdir()
+        (log_dir / "99999999-100001-symf" / "main.jsonl").symlink_to(outside / "main.jsonl")
+
+        default = CliRunner().invoke(main, ["log"])
+        assert default.exit_code == 0 and "from newer" in default.output
+
+        _entry(
+            "20261112-120000-regsym",
+            os.getpid(),
+            domain_id="sym",
+            log_dir=str(log_dir / "99999999-100001-symf"),
+        )
+        for args in (
+            ["log", "-r", f"{_NEWER_RUN_ID}/../{_OLDER_RUN_ID}"],
+            ["log", "-r", "99999999-100000-symd"],
+            ["log", "-r", "99999999-100001-symf"],
+            ["log", "-r", "20261112-120000-regsym"],
+            ["--domain-id", "sym", "log"],
+        ):
+            result = CliRunner().invoke(main, args)
+            assert result.exit_code == 1, args
+            assert "leaked" not in result.output and "from older" not in result.output
+
 
 class TestStopCLI:
     """Tests for `dimos stop` command."""

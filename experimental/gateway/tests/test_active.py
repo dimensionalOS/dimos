@@ -33,7 +33,7 @@ from pytest_mock import MockerFixture
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
-from experimental.gateway import launches, shared_config
+from experimental.gateway import launches, logs, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
 from experimental.gateway.state import State
@@ -915,6 +915,145 @@ def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path)
         assert page == client.get(f"/history/{newest}/logs").json()
         assert page["runId"] == newest
         assert [record["event"] for record in page["records"]] == [newest]
+
+
+def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
+    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def write_log(directory: Path, *records: dict[str, str]) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "main.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records)
+        )
+
+    def events(url: str) -> list[str]:
+        return [record["event"] for record in client.get(url).json()["records"]]
+
+    logs_dir, run_a, custom_id = home / "logs", "20260101-120000-demo", "20260101-100000-custom"
+    write_log(
+        logs_dir / run_a,
+        {"level": "warning", "event": "warn_a"},
+        {"level": "error", "event": "fault_a"},
+    )
+    custom_dir = home / "custom-logs"
+    write_log(custom_dir, {"event": "custom_ok"})
+    write_log(logs_dir / custom_id, {"event": "shadowed"})
+    RunEntry(custom_id, os.getpid(), "custom", "2026-01-01T10:00:00Z", str(custom_dir)).save()
+
+    outside = home / "outside"
+    write_log(outside, {"level": "error", "event": "leaked"})
+    sym_dir, sym_file, reg_sym = (
+        "20260101-130000-symd",
+        "20260101-140000-symf",
+        "20260101-150000-regsym",
+    )
+    (logs_dir / sym_dir).symlink_to(outside)
+    (logs_dir / sym_file).mkdir()
+    (logs_dir / sym_file / "main.jsonl").symlink_to(outside / "main.jsonl")
+    write_log(logs_dir / reg_sym, {"event": "wrong_fallback"})
+    RunEntry(reg_sym, os.getpid(), "sym", "2026-01-01T15:00:00Z", str(logs_dir / sym_dir)).save()
+
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_a, custom_id]
+    assert client.get("/history/latest").json()["runId"] == run_a
+    assert events(f"/history/{custom_id}/logs") == ["custom_ok"]
+    assert events(f"/history/{run_a}/logs?level=ERROR") == ["fault_a"]
+    assert events(f"/history/{run_a}/logs?level=WARNING") == ["warn_a", "fault_a"]
+    assert client.get("/active/log").status_code == 404
+    for bad in (sym_dir, sym_file, reg_sym, f"{run_a}%2F..%2F{custom_id}"):
+        assert client.get(f"/history/{bad}/logs").status_code == 404, bad
+
+    logs_link = home / "logs-link"
+    logs_link.symlink_to(logs_dir)
+    monkeypatch.setattr(logs, "LOG_DIR", logs_link)
+    assert client.get(f"/history/{run_a}/logs").status_code == 200
+    assert client.get(f"/history/{sym_dir}/logs").status_code == 404
+    assert client.get(f"/history/{sym_file}/logs").status_code == 404
+
+
+def test_history_lists_run_with_missing_registered_folder(client: TestClient, home: Path) -> None:
+    run_id = "20260101-123000-moved"
+    run_dir = home / "logs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "main.jsonl").write_text('{"event": "moved_ok"}\n')
+    RunEntry(run_id, 2_000_000_000, "moved", "2026-01-01T12:30:00Z", str(home / "gone")).save()
+    log_response = client.get(f"/history/{run_id}/logs")
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
+    assert log_response.status_code == 200
+    assert [record["event"] for record in log_response.json()["records"]] == ["moved_ok"]
+
+
+def test_live_run_without_log_does_not_fall_back_to_saved_copy(
+    client: TestClient, home: Path
+) -> None:
+    run_id = "20260101-124000-live"
+    shadow_dir = home / "logs" / run_id
+    shadow_dir.mkdir(parents=True)
+    (shadow_dir / "main.jsonl").write_text('{"event": "shadow"}\n')
+    custom_dir = home / "custom-live"
+    custom_dir.mkdir()
+    RunEntry(run_id, os.getpid(), "live", "2026-01-01T12:40:00Z", str(custom_dir)).save()
+
+    assert client.get("/history").json()["runs"] == []
+    assert client.get("/active/log").status_code == 404
+    assert client.get(f"/history/{run_id}/logs").status_code == 404
+
+    (custom_dir / "main.jsonl").write_text('{"event": "live_ok"}\n')
+    active_response = client.get("/active/log")
+    history_log_response = client.get(f"/history/{run_id}/logs")
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
+    assert active_response.status_code == 200
+    assert [record["event"] for record in active_response.json()["records"]] == ["live_ok"]
+    assert history_log_response.status_code == 200
+    assert [record["event"] for record in history_log_response.json()["records"]] == ["live_ok"]
+
+
+def test_history_recovers_moved_log_after_pid_reuse(client: TestClient, home: Path) -> None:
+    run_id = "20260101-125000-reused"
+    saved_dir = home / "logs" / run_id
+    saved_dir.mkdir(parents=True)
+    (saved_dir / "main.jsonl").write_text(
+        '{"timestamp": "2026-01-01T12:50:05Z", "event": "recovered"}\n'
+    )
+    entry = RunEntry(run_id, os.getpid(), "reused", "2026-01-01T12:50:00Z", str(home / "gone"))
+    entry.save()
+    started = launches.started_time(os.getpid())
+    assert started is not None
+    registered_at = started - 3600
+    os.utime(entry.registry_path, (registered_at, registered_at))
+
+    runs = client.get("/history").json()["runs"]
+    assert [(run["runId"], run["running"], run["endedAt"]) for run in runs] == [
+        (run_id, False, "2026-01-01T12:50:05Z")
+    ]
+    assert client.get("/history/latest").json()["logDir"] == str(saved_dir)
+    for url in (f"/history/{run_id}/logs", "/history/latest/logs"):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert [record["event"] for record in response.json()["records"]] == ["recovered"]
+    assert client.get("/active/log").status_code == 404
+
+
+@pytest.mark.parametrize("swap", ["folder", "file"])
+def test_logs_reject_swapped_symlink(home: Path, swap: str) -> None:
+    run_id = "20260101-180000-swap"
+    run_dir, other_dir = home / "logs" / run_id, home / "logs" / "20260101-170000-other"
+    for directory, line in (
+        (run_dir, '{"timestamp": "2026-01-01T18:00:01Z", "event": "ok"}\n'),
+        (other_dir, '{"timestamp": "2099-01-01T00:00:00Z", "event": "leaked"}\n'),
+    ):
+        directory.mkdir(parents=True)
+        (directory / "main.jsonl").write_text(line)
+    found = logs.find(home, run_id)
+    assert found == (run_id, run_dir / "main.jsonl")
+    log_file = found[1]
+    if swap == "folder":
+        run_dir.rename(home / "moved-swap")
+        run_dir.symlink_to(other_dir)
+    else:
+        log_file.unlink()
+        log_file.symlink_to(other_dir / "main.jsonl")
+    assert logs.read(log_file, run_id, after=None, limit=50)["records"] == []
+    assert logs.first_time(log_file) is None and logs.last_time(log_file) is None
 
 
 def test_recordings_is_the_standard_directory(
