@@ -168,7 +168,10 @@ def run_coordinator(
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
 ) -> None:
-    """Build, serve RPC, call ``on_ready`` and loop until a signal; the caller owns any registry entry."""
+    """Build, serve RPC, start recording, call ``on_ready`` and loop until a signal.
+
+    The caller owns any registry entry.
+    """
     from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.core.coordination.process_lifecycle import spawn_watchdog
@@ -189,15 +192,11 @@ def run_coordinator(
         if not coordinator.health_check():
             raise RuntimeError("health check failed, a worker process died")
         coordinator.start_rpc_service(name=rpc_name)
-    except BaseException:
-        coordinator.stop()
-        raise
-    install_signal_handlers(run_id, coordinator, sigint=sigint)
-    try:
-        if on_ready is not None:
-            on_ready(coordinator)
         with recording(coordinator):
+            install_signal_handlers(run_id, coordinator, sigint=sigint)
+            if on_ready is not None:
+                on_ready(coordinator)
             coordinator.loop()
-    except Exception:
+    except BaseException:
         coordinator.stop()
         raise
