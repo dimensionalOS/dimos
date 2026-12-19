@@ -152,6 +152,8 @@ def _compile_query(
     table: str,
     *,
     join_blob: bool = False,
+    load_blob: bool = True,
+    timestamps_only: bool = False,
 ) -> tuple[str, list[Any], list[Filter]]:
     """Compile a StreamQuery to SQL.
 
@@ -159,13 +161,33 @@ def _compile_query(
     applied as post-filters in Python.
     """
     prefix = "meta." if join_blob else ""
-    if join_blob:
-        select = f'SELECT meta.id, meta.ts, meta.value, meta.pose_x, meta.pose_y, meta.pose_z, meta.pose_qx, meta.pose_qy, meta.pose_qz, meta.pose_qw, json(meta.tags), blob.data FROM "{table}" AS meta JOIN "{table}_blob" AS blob ON blob.id = meta.id'
+    if timestamps_only:
+        columns = f"{prefix}ts"
+    elif join_blob:
+        columns = (
+            "meta.id, meta.ts, meta.value, meta.pose_x, meta.pose_y, meta.pose_z, "
+            "meta.pose_qx, meta.pose_qy, meta.pose_qz, meta.pose_qw, json(meta.tags)"
+        )
+        if load_blob:
+            columns += ", blob.data"
     else:
-        select = f'SELECT id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, json(tags) FROM "{table}"'
+        columns = (
+            "id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, json(tags)"
+        )
 
     where, params, python_filters = _compile_where(query, table, prefix)
-    sql = select + where
+    sql = f'SELECT {columns} FROM "{table}"'
+    if join_blob:
+        sql += f' AS meta JOIN "{table}_blob" AS blob ON blob.id = meta.id'
+    sql += where
+    # Other order fields still need identifier validation and SQLite column resolution.
+    if (
+        timestamps_only
+        and query.order_field in (None, "id", "ts")
+        and query.limit_val is None
+        and not query.offset_val
+    ):
+        return sql, params, python_filters
 
     # ORDER BY
     if query.order_field:
@@ -418,23 +440,28 @@ class SqliteObservationStore(ObservationStore[T]):
     def _pending_query(self) -> StreamQuery | None:
         return getattr(self._tls, "query", None)
 
-    def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
-        join = self._join_blobs
-        sql, params, python_filters = _compile_query(q, self._name, join_blob=join)
+    def query_lazy(self, q: StreamQuery) -> Iterator[Observation[T]]:
+        return self.query(q, load_blob=False)
+
+    def query(self, q: StreamQuery, *, load_blob: bool = True) -> Iterator[Observation[T]]:
+        has_blob = self._join_blobs and load_blob
+        sql, params, python_filters = _compile_query(
+            q, self._name, join_blob=self._join_blobs, load_blob=load_blob
+        )
 
         # Every cursor step runs under the connection lock, so rows stream lazily
         # without two threads stepping the shared connection at once.
         with self._lock:
             cur = self._conn.execute(sql, params)
             # Joined rows carry blob bytes, so fetch them one at a time.
-            cur.arraysize = 1 if join else self._page_size
+            cur.arraysize = 1 if has_blob else self._page_size
 
         def observations() -> Iterator[Observation[T]]:
             # Decode failures can retain this frame through their traceback.
             # Close the cursor now, before a replay error handler stops the store.
             with closing(_locked_rows(self._lock, cur)) as rows:
                 for row in rows:
-                    yield self._row_to_obs(row, has_blob=join)
+                    yield self._row_to_obs(row, has_blob=has_blob)
 
         # Don't apply python post-filters here — Backend._attach_loaders must
         # run first so that obs.data works for PredicateFilter etc.
@@ -443,6 +470,22 @@ class SqliteObservationStore(ObservationStore[T]):
         self._tls.query = q
 
         return observations()
+
+    def native_time_range(self, q: StreamQuery) -> tuple[float, float] | None:
+        # Select the same rows (including any eager join) without fetching payloads.
+        sql, params, python_filters = _compile_query(
+            q, self._name, join_blob=self._join_blobs, timestamps_only=True
+        )
+        if python_filters:
+            return None
+        self.warn_if_unposed(q)
+        with self._lock:
+            start, end = self._conn.execute(
+                f"SELECT MIN(ts), MAX(ts) FROM ({sql})", params
+            ).fetchone()
+        if start is None:
+            raise LookupError("No matching observation")
+        return start, end
 
     def count(self, q: StreamQuery) -> int:
         if q.search_vec:

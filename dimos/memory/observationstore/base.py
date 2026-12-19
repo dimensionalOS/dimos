@@ -63,6 +63,14 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
         """Total payload bytes held here rather than in a blob store, or None if not known."""
         return None
 
+    def native_time_range(self, q: StreamQuery) -> tuple[float, float] | None:
+        """Return native bounds, raise LookupError if empty, or defer to iteration with None."""
+        return None
+
+    def query_lazy(self, q: StreamQuery) -> Iterator[Observation[T]]:
+        """Return the same rows as query without preloading blobs."""
+        return self.query(q)
+
     @abstractmethod
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
         """Execute query against metadata. Blobs are NOT loaded here."""

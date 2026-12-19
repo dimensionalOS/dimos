@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import replace
+import heapq
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from dimos.core.resource import CompositeResource
@@ -40,6 +42,48 @@ if TYPE_CHECKING:
     from dimos.memory.vectorstore.base import VectorStore
 
 T = TypeVar("T")
+_Rank = TypeVar("_Rank", float, tuple[int, int, float])
+
+
+def timestamp_bounds(timestamps: Iterator[float]) -> tuple[float, float]:
+    """Reduce a finite selection in one pass, including single-use transforms."""
+    try:
+        start = end = next(timestamps)
+    except StopIteration:
+        raise LookupError("No matching observation") from None
+    for ts in timestamps:
+        start = min(start, ts)
+        end = max(end, ts)
+    return start, end
+
+
+def _selected_ranks(q: StreamQuery, ranks: Iterator[_Rank]) -> Iterator[_Rank]:
+    """Select a slice of highest ranks in any order for the min/max reduction."""
+    offset = q.offset_val or 0
+    if q.limit_val is not None:
+        page = islice(heapq.nlargest(offset + q.limit_val, ranks), offset, None)
+        return islice(page, q.limit_val)
+
+    # Keep the skipped prefix in a heap. Each displaced value belongs to the suffix.
+    skipped = list(islice(ranks, offset))
+    heapq.heapify(skipped)
+    return (heapq.heappushpop(skipped, rank) for rank in ranks)
+
+
+def ordered_timestamp_bounds(
+    q: StreamQuery, rows: Iterator[Observation[Any]]
+) -> tuple[float, float]:
+    """Apply final ID or timestamp ordering after filtering without retaining payloads."""
+    if q.limit_val is None and not q.offset_val:
+        return timestamp_bounds(obs.ts for obs in rows)
+
+    sign = 1 if q.order_desc else -1
+    if q.order_field == "id":
+        # Earlier observations win ID ties in both sort directions.
+        ranked = ((sign * (obs.id or 0), -i, obs.ts) for i, obs in enumerate(rows))
+        return timestamp_bounds(ts for _, _, ts in _selected_ranks(q, ranked))
+    times = (sign * obs.ts for obs in rows)
+    return timestamp_bounds(sign * ts for ts in _selected_ranks(q, times))
 
 
 class Backend(CompositeResource, Generic[T]):
@@ -171,27 +215,28 @@ class Backend(CompositeResource, Generic[T]):
                 obs._loader = self._make_loader(obs.id)
             yield obs
 
-    def _iterate_snapshot(self, query: StreamQuery) -> Iterator[Observation[T]]:
+    def _iterate_snapshot(
+        self, query: StreamQuery, *, lazy: bool = False
+    ) -> Iterator[Observation[T]]:
         self.metadata_store.warn_if_unposed(query)
         if query.search_vec is not None and self.vector_store is not None:
             yield from self._vector_search(query)
             return
 
-        it: Iterator[Observation[T]] = self._attach_loaders(self.metadata_store.query(query))
+        store = self.metadata_store
+        it = self._attach_loaders(store.query_lazy(query) if lazy else store.query(query))
 
         # Apply python post-filters after loaders are attached (so obs.data works)
         python_filters = getattr(self.metadata_store, "_pending_python_filters", None)
         pending_query = getattr(self.metadata_store, "_pending_query", None)
         if python_filters:
-            from itertools import islice as _islice
-
             it = (obs for obs in it if all(f.matches(obs) for f in python_filters))
             if pending_query and pending_query.offset_val:
-                it = _islice(it, pending_query.offset_val, None)
+                it = islice(it, pending_query.offset_val, None)
             if pending_query and pending_query.limit_val is not None:
-                it = _islice(it, pending_query.limit_val)
+                it = islice(it, pending_query.limit_val)
 
-        if self.eager_blobs and self.blob_store is not None:
+        if not lazy and self.eager_blobs and self.blob_store is not None:
             for obs in it:
                 obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
                 yield obs
@@ -257,6 +302,14 @@ class Backend(CompositeResource, Generic[T]):
             pass
         finally:
             sub.dispose()
+
+    def query_time_range(self, query: StreamQuery) -> tuple[float, float]:
+        if query.search_vec is None:
+            bounds = self.metadata_store.native_time_range(query)
+            if bounds is not None:
+                return bounds
+        # Predicates may need payloads. Attach loaders but don't force a decode.
+        return timestamp_bounds(obs.ts for obs in self._iterate_snapshot(query, lazy=True))
 
     def count(self, query: StreamQuery) -> int:
         if query.search_vec:

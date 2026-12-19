@@ -27,7 +27,7 @@ else:
     from typing_extensions import TypeVar
 
 from dimos.core.resource import CompositeResource
-from dimos.memory.backend import Backend
+from dimos.memory.backend import Backend, ordered_timestamp_bounds, timestamp_bounds
 from dimos.memory.buffer import BackpressureBuffer, KeepLast
 from dimos.memory.transform import FnIterTransformer, FnTransformer, Transformer
 from dimos.memory.type.filter import (
@@ -536,10 +536,26 @@ class Stream(CompositeResource, Generic[T, O]):
         return next(iter(self.limit(1)), None) is not None
 
     def get_time_range(self) -> tuple[float, float]:
-        """Return (min_ts, max_ts) for matching observations."""
-        first = self.first()
-        last = self.last()
-        return (first.ts, last.ts)
+        """Return the earliest and latest timestamps in this finite view.
+
+        For a final ID or timestamp sort, bounds read metadata as each transformed
+        row is yielded. Keep yielded IDs and timestamps stable for agreement with
+        iteration, which may buffer references. Use ``derive_lazy`` to change them.
+
+        Raises LookupError for an empty view and TypeError for a live stream.
+        """
+        if self.is_live():
+            raise TypeError(".get_time_range() on a live stream would block forever.")
+
+        if isinstance(self._source, Backend):
+            return self._source.query_time_range(self._query)
+
+        # A transform filters before its final sort, so we can rank metadata alone.
+        q = self._query
+        if q.order_field in ("ts", "id"):
+            view = self._replace_query(order_field=None, offset_val=None, limit_val=None)
+            return ordered_timestamp_bounds(q, iter(view))
+        return timestamp_bounds(obs.ts for obs in self)
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes, or None if unknown or the query narrows the stream."""

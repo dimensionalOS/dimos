@@ -45,7 +45,7 @@ import shlex
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
-from dimos.memory.backend import Backend
+from dimos.memory.backend import Backend, ordered_timestamp_bounds
 from dimos.memory.codecs.base import codec_for, codec_from_id
 from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
@@ -55,7 +55,15 @@ from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore, ObservationStoreConfig
 from dimos.memory.store.base import Store, StoreConfig
-from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
+from dimos.memory.type.filter import (
+    AfterFilter,
+    AtFilter,
+    BeforeFilter,
+    NearFilter,
+    PredicateFilter,
+    StreamQuery,
+    TimeRangeFilter,
+)
 from dimos.memory.type.observation import Observation
 from dimos.msgs.helpers import lcm_msg_type, resolve_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -397,6 +405,7 @@ class McapObservationStore(ObservationStore[Any]):
         count: int,
         size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
+        summary: Summary | None = None,
     ) -> None:
         super().__init__(name=name)
         self._path = path
@@ -407,6 +416,7 @@ class McapObservationStore(ObservationStore[Any]):
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
         self._observation_uses_publish_time = observation_uses_publish_time
+        self._index = None if observation_uses_publish_time else summary
 
     @property
     def name(self) -> str:
@@ -490,6 +500,86 @@ class McapObservationStore(ObservationStore[Any]):
     def size_bytes(self) -> int | None:
         return self._size_bytes()
 
+    def _cutoff_skips_at_least(self, end_time: int, needed: int) -> bool:
+        """Count omitted IDs in this topic's message indexes without reading later payloads."""
+        from mcap.records import MessageIndex
+        from mcap.stream_reader import StreamReader
+
+        if self._index is None:
+            return False
+        with open(self._path, "rb") as f:
+            for chunk in reversed(self._index.chunk_indexes):
+                if chunk.message_end_time < end_time:
+                    continue
+                for cid, offset in chunk.message_index_offsets.items():
+                    if self._index.channels[cid].topic != self._topic:
+                        continue
+                    f.seek(offset)
+                    index = next(StreamReader(f, skip_magic=True).records, None)
+                    if not isinstance(index, MessageIndex) or index.channel_id != cid:
+                        return False
+                    needed -= sum(ts >= end_time for ts, _ in index.records)
+                    if needed <= 0:
+                        return True
+        return False
+
+    def native_time_range(self, q: StreamQuery) -> tuple[float, float] | None:
+        if self._observation_uses_publish_time and q.order_field == "ts":
+            # Filters run in log order. Rank only timestamps, never the captured payloads.
+            self.warn_if_unposed(q)
+            source = replace(q, order_field=None, offset_val=None, limit_val=None)
+            return ordered_timestamp_bounds(q, self.query(source))
+
+        if (
+            self._index is None
+            or q.order_field not in (None, "id", "ts")
+            or any(isinstance(f, PredicateFilter) for f in q.filters)
+        ):
+            return None
+        time_only = q.search_text is None and all(
+            type(f) in (AfterFilter, AtFilter, BeforeFilter, TimeRangeFilter) for f in q.filters
+        )
+        if q.limit_val is not None and (not time_only or not isinstance(q.limit_val, int)):
+            return None
+        self.warn_if_unposed(q)
+        end_time = self._end_time(q)
+
+        def page(reverse: bool, offset: int | None) -> Iterator[Observation[Any]]:
+            # Reverse reads normally need the tail to number IDs. A time-only
+            # filter can use the same cutoff in either direction.
+            cutoff = end_time if time_only or not reverse else None
+            rows = self._iter(reverse=reverse, end_time=cutoff)
+            return replace(q, order_field=None, order_desc=False, offset_val=offset).apply(rows)
+
+        rows = page(q.order_desc, q.offset_val)
+        first = next(rows, None)
+        if first is None:
+            raise LookupError("No matching observation")
+
+        # The first ID accounts for both filtered rows and the offset. A reverse
+        # cutoff can inflate the ID, so this is an upper bound including first.
+        remaining = first.id + 1 if q.order_desc else self._count - first.id
+        limit = q.limit_val
+        last = None
+        if limit is None or limit >= remaining:
+            rows = page(not q.order_desc, None)
+            last = next(rows)
+        elif q.filters and remaining - limit < limit - 1:
+            # Each rejection shrinks the possible span. After remaining - limit
+            # rejections the limit cannot bind, so keep going to the first match.
+            other = next(page(not q.order_desc, None))
+            # Only IDs skipped by the shared cutoff can inflate the inclusive span.
+            excess = abs(other.id - first.id) + 1 - limit
+            if excess <= 0 or (
+                end_time is not None and self._cutoff_skips_at_least(end_time, excess)
+            ):
+                last = other
+        if last is None:
+            last = first
+            for obs in rows:
+                last = obs
+        return (last.ts, first.ts) if q.order_desc else (first.ts, last.ts)
+
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[Any]]:
         want = set(ids)
         return [o for o in self._iter() if o.id in want]
@@ -524,6 +614,9 @@ class McapStore(Store):
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
         summary, statistics = read_summary(self.config.path)
+        # Both scan directions need complete channel counts for a trustworthy ID span.
+        complete = sum(statistics.channel_message_counts.values()) == statistics.message_count
+        self._summary = summary if summary.chunk_indexes and complete else None
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
@@ -696,6 +789,7 @@ class McapStore(Store):
             count=self._available[name],
             size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
+            summary=self._summary,
         )
         return Backend(
             metadata_store=obs,
