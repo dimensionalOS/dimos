@@ -619,7 +619,7 @@ class PackingFeedback:
         self.shafts: list[_Shaft | None] = [None, None]
         # The stepped pickup experiment records each synchronized input pair.
         self._hands: tuple[float, JointState, JointState] | None = None
-        self._last_insertion: Stock | None = None
+        self._before_final: PumpInventory | None = None
         self._counts: deque[tuple[float, PumpInventory]] = deque(maxlen=8)
         self._rims: deque[tuple[float, RimClearance]] = deque(maxlen=8)
 
@@ -832,7 +832,7 @@ class PackingFeedback:
         """Only complete, fresh inventories can authorize a reach or confirm a transfer."""
         stock = self._measure(now, stage, after=after, before=before)
         if stage == "loaded" and before is not None and before.bottle is not None:
-            self._last_insertion = before
+            self._before_final = before.view if before.loose_count == 1 else None
         if stage == "delivered" and not nearest_landing:
             if np.linalg.norm(stock.tote[:2] - self.site.goal_xy_m) > 0.025:
                 raise ValueError("Observed delivery is outside the landing tolerance")
@@ -888,25 +888,17 @@ class PackingFeedback:
                 return False
             if len(v.packed) == expected:
                 return True
-            if self.bottle_only or len(v.packed) > expected:
+            # Complete coverage can corroborate the last release. It cannot
+            # locate a vacant pocket for another insertion: one tilted bottle
+            # can project into two adjacent pockets.
+            if self.bottle_only or loose or expected != len(_POCKETS) or len(v.packed) > expected:
                 return False
-            # A tipped or stacked bottle can hide several pump heads. Require
-            # fresh body coverage and the observed change since the last pick.
-            # A missing loose bottle alone is never evidence of placement.
-            prior = before if before is not None else self._last_insertion
-            if prior is None or len(v.occupied(_POCKETS)) != expected:
+            if len(v.occupied(_POCKETS)) != expected:
                 return False
             if stage == "delivered":
-                return prior.packed_count == expected
-            return (
-                prior.packed_count + 1 == expected
-                and prior.view is not None
-                and prior.bottle is not None
-                and all(
-                    np.linalg.norm(prior.bottle[:2] - xy) > MAX_BOTTLE_WIDTH_M / 2 for xy in v.loose
-                )
-                and v.added_body(prior.view)
-            )
+                return before is not None and before.packed_count == expected
+            prior = before.view if before is not None else self._before_final
+            return prior is not None and len(prior.loose) == 1 and v.added_body(prior)
 
         recent = [
             v

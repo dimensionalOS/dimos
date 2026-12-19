@@ -183,3 +183,13 @@ def test_front_face_constrains_a_cropped_rim_but_cannot_replace_it() -> None:
         result, surface = tracker.observe(depth, pose)
         np.testing.assert_allclose(tuple(result.translation), (0, 0, BENCH.height), atol=0.003)
         assert surface == pytest.approx(BENCH.height, abs=0.001)
+
+
+def test_bottle_crossing_both_rails_preserves_measurable_open_rim() -> None:
+    tracker = RimTracker(LENS, SIZE, [BENCH])
+    image, camera = capture(centers=(0.0,), yaw=0)
+    # A pump lying across the tote occludes the middle of both rails.
+    image.data[110:310, 287:323] = 0.51
+    pose, support = tracker.observe(image, camera)
+    np.testing.assert_allclose(tuple(pose.translation), [0.0, 0.04, 0.73], atol=0.003)
+    assert support == pytest.approx(BENCH.height, abs=0.001)

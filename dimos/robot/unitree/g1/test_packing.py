@@ -1885,7 +1885,7 @@ def test_missing_loose_bottle_alone_cannot_confirm_six(old: int, new: int) -> No
     assert not feedback.source_loaded(3.14)
 
 
-def test_next_reach_uses_measured_body_when_first_pump_is_hidden() -> None:
+def test_coverage_cannot_choose_the_next_vacancy_when_pumps_are_hidden() -> None:
     feedback = PackingFeedback(SITE)
     loose = tuple((x, y) for x in (-0.40, -0.50, -0.60) for y in (0.25, -0.25))
     for t in (1.0, 1.12):
@@ -1895,8 +1895,7 @@ def test_next_reach_uses_measured_body_when_first_pump_is_hidden() -> None:
         feedback.count(
             t, replace(observed(t), packed=(), loose=loose[1:], contents=_packed_depth(1))
         )
-    placed = feedback.stock(3.13, "loaded", before=before)
-    assert (placed.packed_count, placed.loose_count) == (1, 5)
-    next_pick = feedback.stock(3.14, "ready")
-    assert next_pick.bottle == pytest.approx((*loose[1], 0.75))
-    assert next_pick.pocket == (-0.0387, -0.084, 0.007)
+    with pytest.raises(packing.InventoryOccludedError):
+        feedback.stock(3.13, "loaded", before=before)
+    with pytest.raises(packing.InventoryOccludedError):
+        feedback.stock(3.14, "ready")

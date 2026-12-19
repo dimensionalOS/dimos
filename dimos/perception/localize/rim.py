@@ -137,6 +137,9 @@ def _inside(points: Cloud, surface: WorkSurface) -> NDArray[np.bool_]:
     return (x > surface.x[0]) & (x < surface.x[1]) & (y > surface.y[0]) & (y < surface.y[1])
 
 
+_ACQUISITION_BAND_M = 0.016
+
+
 class RimTracker:
     """Acquire from observed support geometry and re-fit each optical capture.
 
@@ -171,30 +174,46 @@ class RimTracker:
         self.last: Array | None = None
         self.stamp: float | None = None
 
-    def _acquire(self, points: Cloud, camera: Array, *, band: float = 0.016) -> Array:
+    def _acquire(self, points: Cloud, camera: Array, *, band: float = _ACQUISITION_BAND_M) -> Array:
         """Search visible worktops without a seed pose, known pixel or designated pickup coordinate."""
         candidates = []
         length, width, height = self.size
+
+        def seed(pixels: Cloud) -> Array | None:
+            (x, y), (a, b), degrees = cv2.minAreaRect(np.ascontiguousarray(pixels[:, :2]))
+            if abs(max(a, b) - length) > 0.023 or abs(min(a, b) - width) > 0.023:
+                return None
+            z = float(np.median(pixels[:, 2]) - height)
+            yaw = float(np.deg2rad(degrees if a > b else degrees + 90))
+            if (camera[:2, 3] - (x, y)) @ np.array([np.cos(yaw), np.sin(yaw)]) < 0:
+                yaw += np.pi
+            guess = np.eye(4)
+            guess[:3, :3] = Rotation.from_euler("z", yaw).as_matrix()
+            guess[:3, 3] = (x, y, z)
+            return guess
+
         for support in self.surfaces:
             inside = _inside(points, support)
             mask = inside & (abs(points[:, :, 2] - support.height - height) < band)
             _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+            sections: list[Cloud] = []
             for i, (left, top, w, h, area) in enumerate(stats[1:], start=1):
                 if area < 80:
                     continue
                 region = np.s_[top : top + h, left : left + w]
                 pixels = points[region][labels[region] == i]
-                (x, y), (a, b), degrees = cv2.minAreaRect(np.ascontiguousarray(pixels[:, :2]))
-                if abs(max(a, b) - length) > 0.023 or abs(min(a, b) - width) > 0.023:
-                    continue
-                z = float(np.median(pixels[:, 2]) - height)
-                yaw = float(np.deg2rad(degrees if a > b else degrees + 90))
-                if (camera[:2, 3] - (x, y)) @ np.array([np.cos(yaw), np.sin(yaw)]) < 0:
-                    yaw += np.pi
-                guess = np.eye(4)
-                guess[:3, :3] = Rotation.from_euler("z", yaw).as_matrix()
-                guess[:3, 3] = (x, y, z)
-                candidates.append(guess)
+                guess = seed(pixels)
+                if guess is None:
+                    sections.append(pixels)
+                else:
+                    candidates.append(guess)
+            # A bottle lying across the opening can split both long rails
+            # in the image. Keep distinct complete instances separate and
+            # fit the combined partial sections on this support as one rim.
+            if len(sections) > 1:
+                whole = seed(np.concatenate(sections))
+                if whole is not None:
+                    candidates.append(whole)
         if not candidates and band > 0.004:
             # At a grazing view a standing item can touch the lip in the
             # image. Separate it on the measured plane and re-run the same
@@ -312,7 +331,7 @@ class RimTracker:
         best = int(abs(distance).mean(axis=1).argmin())
         return np.asarray(axes[best], dtype=np.float64)
 
-    def _fit(self, image: Cloud, depth: Cloud, prior: Array) -> Array:
+    def _fit(self, image: Cloud, depth: Cloud, prior: Array, *, acquiring: bool) -> Array:
         """Fit plane normal first, then yaw and translation within that plane."""
         height = self.size[2]
         aligned = (image - prior[:3, 3].astype(np.float32)) @ prior[:3, :3].astype(np.float32)
@@ -325,6 +344,10 @@ class RimTracker:
             & (abs(z) < 0.05)
         )
         planar = self._planar(z, depth, roi)
+        # A new acquisition measured the lip against the worktop. Do not
+        # let the broader tracking window vote for the top of the occluder.
+        if acquiring:
+            planar &= abs(z) < _ACQUISITION_BAND_M
         strips = aligned[planar].astype(float)
         face = _face_normal(aligned, self.size)
         basis, offset = _rim_plane(strips, face)
@@ -374,7 +397,7 @@ class RimTracker:
         else:
             assert self.last is not None
             prior = self.last
-        found = self._fit(points, z, prior)
+        found = self._fit(points, z, prior, acquiring=start)
         measured = pose @ found
         if measured[2, 2] < 0.90:
             raise ValueError("Container orientation outside tracking range")
