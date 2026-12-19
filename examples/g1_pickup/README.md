@@ -444,6 +444,40 @@ Report the learned selection errors, measured losses and final supported,
 hands-off deliveries. All privileged data stays in the labeling and
 evaluation processes.
 
+### Train recovery through insertion and withdrawal
+
+Keep one line per development rollout in `release.txt`. Use the same stepped
+traces and compiled model as the clearance example, including `initial.npy`
+and `reset.json`. Include successful and failed placements from both hands.
+Use the active program's visual motion gain when converting measured errors
+into policy units.
+
+```bash
+"$D" "$X/release_teacher.py" release.txt "$R/release" \
+  --model "$R/office.mjb" --gain 0.5
+learn_pickup "$X/train_release.py" "$R/release" "$R/prior/motion.onnx" \
+  "$R/recovery" --steps 3600 --seed 33891
+```
+
+The example keeps each reset in one split and deduplicates recorded motions.
+Each complete upright attempt runs from the move above the pocket through
+hand withdrawal. A bottle that settles inside after a brush with the rim
+gets zero correction. For a miss, the teacher aligns the recorded trajectory
+with retained placements by the same hand in the closest pocket. It uses
+the bottle's base and tilt while held, then wrist displacement and measured
+finger travel as the hand opens and leaves. This is retrospective imitation.
+The proposed corrections still need to demonstrate a recovery in physics.
+Side pickups have their own skill and provide no upright camera sequence.
+
+The trainer uses DimOS sequence windows and the paired visual encoders above.
+Only the camera branch and measured history are added to the frozen ONNX graph.
+Pickup, torso and carry commands stay with the prior. Choose the correction
+multiplier on development data, pin the selected graph as `motion.onnx`, and
+update `visual_motion.sha256` before packing the candidate. Verify the archived
+requests against each arm's model. Evaluate from empty on fresh paired starts
+and count instances of the same bottle recovered after loss separately from
+cases where it never left the tote.
+
 ### Aggregate student visits
 
 An episode from `delivery.py --trace` includes the actor's actual camera crop,
