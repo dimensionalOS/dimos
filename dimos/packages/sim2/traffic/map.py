@@ -214,7 +214,8 @@ class TrafficMap:
             if spot.lane:
                 _rel(prim, "lane", [lanes.AppendChild(spot.lane)])
             if spot.occupant:
-                _rel(prim, "occupant", [Sdf.Path(spot.occupant)])
+                # a path, not a rel: the layer is referenced under the scene, where a rel to a prim outside it is dropped
+                _set(prim, "occupant", Sdf.ValueTypeNames.String, spot.occupant)
         attractors = group("attractors")
         for place in self.attractors:
             prim = stage.DefinePrim(attractors.AppendChild(place.name), "Xform")
@@ -335,7 +336,7 @@ class TrafficMap:
                 )
             if "DimosParkingSpotAPI" in schemas:
                 center, yaw = heading(prim)
-                occupant = _targets(prim, "occupant")
+                occupant = get("occupant")
                 out.spots.append(
                     ParkingSpot(
                         prim.GetName(),
@@ -344,7 +345,7 @@ class TrafficMap:
                         tuple(float(v) for v in get("size", (6.0, 2.4))),
                         str(get("style", "parallel")),
                         (rel("lane") or [None])[0],
-                        str(occupant[0]) if occupant else None,
+                        str(occupant) if occupant else None,
                     )
                 )
             if "DimosAttractorAPI" in schemas:

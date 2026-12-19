@@ -205,3 +205,31 @@ def test_robots_are_kept_clear_of(seed: int) -> None:
         traffic.step(0.1, robot)
         for a in traffic.agents:
             assert np.linalg.norm(a.xy - robot[0, :2]) > 0.6 + 0.3 - 0.05
+
+
+def test_a_scene_referencing_the_layer_keeps_its_parked_cars(tmp_path: Path) -> None:
+    """A spot's occupant is a prim of the scene outside the traffic layer, and it survives the reference."""
+    tmap = _street()
+    tmap.spots.append(
+        ParkingSpot(
+            "taken",
+            np.array([30.0, 1.2, 0.0]),
+            0.0,
+            (6.0, 2.4),
+            "parallel",
+            "east",
+            "/street/things/car_7",
+        )
+    )
+    (tmp_path / "traffic").mkdir()
+    tmap.write_usd(tmp_path / "traffic" / "traffic.usda")
+    (tmp_path / "scene.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "street"\n)\n\ndef Xform "street"\n{\n'
+        '    def Scope "traffic" (\n        prepend references = @traffic/traffic.usda@\n    )\n    {\n    }\n}\n'
+    )
+    back = TrafficMap.from_usd(tmp_path / "scene.usda")
+    assert {s.name: s.occupant for s in back.spots} == {
+        "free": None,
+        "taken": "/street/things/car_7",
+    }
+    assert back.lane("east").next == ["west_turn"]

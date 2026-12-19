@@ -13,7 +13,7 @@ Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the
 | `DimosWalkwayAPI` | `walkways/<name>` Scope | `centerline`, `width`, `wander`, `closed` (a loop), `agents` = pedestrian, `source`, rel `next`. People walk it either way |
 | `DimosWalkAreaAPI` | `areas/<name>` Scope | `outline` (point3f[]), `area` = sidewalk / road / grass / crosswalk, `cost:<agent kind>` (inf means never) |
 | `DimosCrosswalkAPI` | `crosswalks/<name>` Scope | `outline`, `source`, rel `lanes` (the lanes it crosses; cars yield to anyone on it) |
-| `DimosParkingSpotAPI` | `parking/<name>` Xform | its transform is the spot's centre and heading. `size` (length, width), `style` = parallel / perpendicular / angled, rel `lane` (the lane it is entered from), rel `occupant` (the parked car's prim; none means free) |
+| `DimosParkingSpotAPI` | `parking/<name>` Xform | its transform is the spot's centre and heading. `size` (length, width), `style` = parallel / perpendicular / angled, rel `lane` (the lane it is entered from), `occupant` (the parked car's prim path, a string, since a rel out of a referenced layer is dropped; none means free) |
 | `DimosAttractorAPI` | `attractors/<name>` Xform | its transform is where people stand, facing +x. `action` = sit / stand / enter, `dwell` (s, min, max), `radius` (m from a walkway) |
 | `DimosTrafficObstaclesAPI` | `obstacles` Scope | `points` (point3f[]) and `radius` (float[]): the circles everyone steers round |
 
