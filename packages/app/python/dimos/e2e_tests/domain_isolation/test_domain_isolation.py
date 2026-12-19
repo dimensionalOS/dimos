@@ -362,7 +362,6 @@ class IsolatedTests(DomainLab):
         site.symlink_to(installed, target_is_directory=True)
         env = {
             "UV_OFFLINE": "1",
-            "UV_NO_SYNC": "1",
             "UV_PYTHON_DOWNLOADS": "never",
             "DIMOS_DOMAIN_ID": "inherited-decoy",
             "ZENOH_CONNECT": free_endpoint(),
@@ -385,7 +384,7 @@ class IsolatedTests(DomainLab):
         self.ready(server, "isolated", env=client_env)
         domain, transport, endpoint, prefix, pid = self.client("isolated", env=client_env)
         self.assertEqual((domain, transport, endpoint), (ROBOT_B, "zenoh", self.endpoint))
-        self.assertEqual(Path(prefix), interpreter)
+        self.assertTrue(interpreter.samefile(prefix), prefix)
         self.assertNotEqual(int(pid), server.process.pid)
 
 

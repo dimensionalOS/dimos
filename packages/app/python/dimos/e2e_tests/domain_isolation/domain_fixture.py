@@ -87,11 +87,12 @@ class ControlCoordinator(Module):
 
 class IsolatedProbe(IsolatedPythonModule):
     project_dir = "."
-    # The fixture imports only core. With the root project, uv would have to resolve
-    # opencv-python, which the SDK of Unitree asks for and the workspace overrides away, and
-    # the test runs offline.
-    dimos_project_dir = "packages/dimos-core/python"
     implementation = "domain_fixture:IsolatedImplementation"
+
+    def _run_command(self, *command: str) -> list[str]:
+        # The test provisions this venv with the job's packages. An editable
+        # overlay would try to rebuild core offline when generated messages change.
+        return ["uv", "run", "--no-sync", *command]
 
     @rpc
     def settings(self) -> list[str]:
