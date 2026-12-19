@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -241,20 +241,25 @@ class ModuleCoordinator(Resource):
             return []
 
         def ask(module: ModuleProxyProtocol) -> list[StreamDescriptor]:
-            try:
-                query = cast("RpcCall", module.get_stream_descriptors)
-                answer = query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
-            except TimeoutError:
-                logger.warning(
-                    "module never answered its stream query", module=module.instance_name
-                )
-                return []
+            query = cast("RpcCall", module.get_stream_descriptors)
+            answer = query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
             # None: the module was unloaded or restarted after the snapshot, which closed its client
             return [descriptor._replace(module=module.instance_name) for descriptor in answer or []]
 
-        with ThreadPoolExecutor(max_workers=len(modules)) as pool:
-            answers = list(pool.map(ask, modules))
-        return [descriptor for answer in answers for descriptor in answer]
+        # one shared deadline, and unfinished asks are left behind, so a send blocked by congestion can't hold the answer
+        pool = ThreadPoolExecutor(max_workers=len(modules))
+        asks = {pool.submit(ask, module): module for module in modules}
+        _done, late = wait(asks, timeout=STREAM_QUERY_TIMEOUT_S)
+        pool.shutdown(wait=False)
+        descriptors: list[StreamDescriptor] = []
+        for future, module in asks.items():
+            if future in late or isinstance(future.exception(), TimeoutError):
+                logger.warning(
+                    "module never answered its stream query", module=module.instance_name
+                )
+                continue
+            descriptors.extend(future.result())
+        return descriptors
 
     def load_blueprint_by_name(self, name: str) -> None:
         # Avoid circular import.
