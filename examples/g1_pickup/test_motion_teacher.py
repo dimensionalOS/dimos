@@ -34,6 +34,8 @@ def retry(tmp_path: Path, mocker: MockerFixture) -> KeypointKinematics:
     phase: NDArray[np.str_] = np.repeat(stages, 10)
     qpos = np.zeros((len(phase), 89))
     qpos[:, 3] = 1
+    qpos[:, 17:19] = 0.0229
+    qpos[:, 26:28] = 0.01145
     loads = np.zeros((len(phase), 2, 7))
     loads[:, :, 3] = 1
     np.savez(tmp_path / "trajectory.npz", phase=phase, qpos=qpos, loads=loads)
@@ -74,6 +76,7 @@ def test_recorded_query_keeps_sensor_history_and_recovery(
 
     np.testing.assert_array_equal(rows["tick"], queries)
     np.testing.assert_array_equal(rows["capture"], capture)
+    np.testing.assert_allclose(rows["drive"][:, -1], [0.5, 0.5, 0.5, 1.0, 1.0])
     np.testing.assert_array_equal(rows["attempt"], [1, 1, 1, 2, 2])
     np.testing.assert_array_equal(rows["image"], image)
     np.testing.assert_array_equal(rows["history"], history)

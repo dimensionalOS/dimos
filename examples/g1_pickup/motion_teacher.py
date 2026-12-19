@@ -73,7 +73,8 @@ def response_input(
     center = goal.positions[4 + hand] + commanded.apply([GRIP_PIVOT_M, 0, 0])
     roll, pitch, _ = (commanded * wrist.inv()).as_rotvec()
     offset = np.r_[center - tip, roll, pitch, joints[14] - q[9]] / SCALE[:6]
-    fingers = 17 + 9 * hand
+    # The archived plant stores right then left. The action interface is left then right.
+    fingers = (26, 17)[hand]
     return np.asarray(np.r_[offset, q[fingers : fingers + 2].mean() / 0.0229], dtype=float)
 
 
