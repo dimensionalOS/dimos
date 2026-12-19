@@ -137,7 +137,13 @@ What each package requires is in
 
 `dimos` 0.0.16.post1 and the `dimos-*` packages install the same files. They cannot share an
 environment. pip does not know that and installs both, and the files of the one installed
-last win. `dimos-core` then stops on import with an error that names the old package.
+last win.
+
+- `dimos-core` installed last: `import dimos` stops with an error that names the old package.
+- The old `dimos` installed last: it replaced the file that holds that check, so the import
+  works and old and new files are mixed. `pip list` shows both `dimos` and `dimos-core`.
+
+Both need the same repair.
 
 The clean fix is a new virtual environment. To repair the one you have:
 

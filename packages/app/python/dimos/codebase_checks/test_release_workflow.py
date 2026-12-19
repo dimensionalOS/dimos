@@ -14,21 +14,39 @@
 
 """release.yml publishes every public package, the folders packages/dimos-*/."""
 
+import re
+
+import tomllib
 import yaml
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 
-def test_one_publish_step_per_public_package_and_core_first() -> None:
+def test_one_publish_step_per_public_package_after_the_packages_it_requires() -> None:
     workflow = yaml.safe_load((DIMOS_PROJECT_ROOT / ".github/workflows/release.yml").read_text())
     published = [
-        step["with"]["packages-dir"]
+        step["with"]["packages-dir"].removeprefix("dist/")
         for step in workflow["jobs"]["publish"]["steps"]
         if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
     ]
     packages = sorted(path.name for path in DIMOS_PROJECT_ROOT.glob("packages/dimos-*"))
 
     # A package without a step is built and never uploaded.
-    assert sorted(published) == [f"dist/{package}" for package in packages]
-    # Every other package requires core.
-    assert published[0] == "dist/dimos-core"
+    assert sorted(published) == packages
+
+    # The upload can stop at any step. What is on PyPI by then has to be installable, so
+    # a package is uploaded after every package that it names, also in an extra.
+    for package in packages:
+        project = tomllib.loads(
+            (DIMOS_PROJECT_ROOT / "packages" / package / "python/pyproject.toml").read_text()
+        )["project"]
+        requirements = project.get("dependencies", []) + [
+            requirement
+            for extra in project.get("optional-dependencies", {}).values()
+            for requirement in extra
+        ]
+        names = {re.match(r"[A-Za-z0-9._-]+", requirement).group() for requirement in requirements}  # type: ignore[union-attr]
+        for sibling in sorted(names & set(packages) - {package}):
+            assert published.index(sibling) < published.index(package), (
+                f"{package} is uploaded before {sibling}, which it requires"
+            )

@@ -14,10 +14,15 @@ import argparse
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NAME = re.compile(r'^name = "([^"]+)"$', re.MULTILINE)
 VERSION = re.compile(r'^version = "[^"]+"$', re.MULTILINE)
+# The normal form of a version. hatchling writes another spelling into the metadata as it
+# is and setuptools rewrites it, so the packages of one release would name two versions.
+_N = r"(0|[1-9]\d*)"
+NORMAL = re.compile(rf"{_N}(\.{_N})*((a|b|rc){_N})?(\.post{_N})?(\.dev{_N})?")
 
 
 def set_project(text: str, members: set[str], version: str) -> str:
@@ -37,6 +42,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("version", help="such as 0.1.1")
     version = parser.parse_args().version
+    if not NORMAL.fullmatch(version):
+        sys.exit(
+            f"{version} is not a version in its normal form, such as 0.1.1, 0.2.0rc1 or 0.1.1.post1"
+        )
 
     projects = sorted(REPO_ROOT.glob("packages/*/python/pyproject.toml"))
     texts = {path: path.read_text() for path in projects}
