@@ -1,7 +1,8 @@
 # Viewer Backends
 
-Dimos uses Rerun for visualizations. It can be disabled by using
-`dimos --viewer none ...`.
+To open Rerun in a browser, put `--rerunbridgemodule.rerun-open web` after the blueprint name. To omit Rerun, put `--viewer none` before `run`.
+
+Rerun's gRPC listener and the web viewer, when enabled, bind to all interfaces. Read [Network exposure](#network-exposure) before starting Rerun.
 
 Blueprints add Rerun stream visualization with `vis_module(...)`, which renders typed
 robot streams according to `GlobalConfig.viewer`.

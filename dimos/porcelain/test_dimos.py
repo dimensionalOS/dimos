@@ -87,7 +87,6 @@ def recording_app(app, tmp_path: Path, monkeypatch, request):
         viewer="none",
         transport=request.param,
         record="sqlite",
-        record_engine="python",
         replay=False,
     )
     monkeypatch.setattr(global_config, "record_topics", "odom,runtime_*,raw")

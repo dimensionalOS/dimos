@@ -14,12 +14,14 @@
 
 """Load CLI settings before imports that read the environment."""
 
+from collections.abc import MutableMapping
 import json
 import os
 
 from dotenv import load_dotenv
 
 from dimos import DIMOS_PROJECT_ROOT, IS_CHECKOUT
+from dimos.core.domain_id import domain_env_alias, workspace_dotenv_paths
 
 # A daemon can re-exec the CLI. Carry the names across exec without copying values.
 DOTENV_KEYS_ENV = "_DIMOS_DOTENV_KEYS"
@@ -29,13 +31,24 @@ def dotenv_keys() -> set[str]:
     return set(json.loads(os.environ.get(DOTENV_KEYS_ENV, "[]")))
 
 
+def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None) -> None:
+    """Replace domain aliases with one explicit domain, or clear them for automatic selection."""
+    for key in list(environment):
+        if domain_env_alias(key) is not None:
+            del environment[key]
+    if domain_id is not None:
+        environment["DIMOS_DOMAIN_ID"] = domain_id
+
+
 def load_cli_dotenv() -> None:
     inherited = set(os.environ)
     loaded = dotenv_keys()
     if IS_CHECKOUT:
         load_dotenv(DIMOS_PROJECT_ROOT / ".env")
-    # A relative path: Path.cwd() raises when the working directory has been deleted.
-    load_dotenv(".env")
+    # Load current directory's .env before enclosing checkout/worktree root .env
+    # (load_dotenv keeps the first value set, so more specific directories win).
+    for dotenv_path in reversed(workspace_dotenv_paths()):
+        load_dotenv(dotenv_path)
     loaded.update(os.environ.keys() - inherited)
     if loaded:
         os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
