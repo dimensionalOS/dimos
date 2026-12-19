@@ -808,9 +808,9 @@ def test_run_rejects_missing_robot_addresses_before_build(
     monkeypatch.setenv("REPLAY", "false")
     monkeypatch.setenv("SIMULATION", "")
 
-    result = CliRunner().invoke(
-        main, ["run", "robot", "--config", str(tmp_path / "absent.json"), *options]
-    )
+    config = tmp_path / "robot.json"
+    config.write_text("{}")
+    result = CliRunner().invoke(main, ["run", "robot", "--config", str(config), *options])
 
     assert result.exit_code == 2, result.output
     assert "Invalid blueprint configuration" in result.output
@@ -975,6 +975,62 @@ def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
     assert stopped.exit_code == 0, stopped.output
     stop.assert_called_once_with(recorder, force=True)
     assert f"Recording was not finished, see {recorder.log}: memory.mcap" in stopped.output
+
+
+def test_run_config_path_is_optional_only_when_omitted(
+    tmp_path: Path, stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "default"
+    monkeypatch.setattr(lifecycle, "DEFAULT_CONFIG_PATH", path)
+    runner = CliRunner()
+
+    for explicit in (path, tmp_path):
+        failed = runner.invoke(main, ["run", "alpha", "--config", str(explicit)])
+        assert failed.exit_code == 2
+        assert "read" in failed.output
+    assert "blueprint" not in stubbed_run
+
+    path.symlink_to(path.name)
+    unreadable = runner.invoke(main, ["run", "alpha"])
+    assert unreadable.exit_code == 2
+    assert "read" in unreadable.output
+    assert "blueprint" not in stubbed_run
+    path.unlink()
+
+    assert runner.invoke(main, ["run", "alpha"]).exit_code == 0
+    path.write_text('{"runmodulea": {"entity_prefix": "from-file"}}')
+    assert runner.invoke(main, ["run", "alpha"]).exit_code == 0
+    assert stubbed_run["parsed_config"].module_kwargs("runmodulea")["entity_prefix"] == "from-file"
+
+
+def test_run_reads_encoded_config_before_resolving_blueprint(
+    tmp_path: Path, stubbed_run: dict[str, Any]
+) -> None:
+    path = tmp_path / "encoded.json"
+    runner = CliRunner()
+    args = ["run", "alpha", "--config", str(path)]
+    for raw in (b"\xff\xfe{\xfd}", b'{"g":{"robot_ips":"\xed\xa0\x80"}}'):
+        path.write_bytes(raw)
+        invalid = runner.invoke(main, args)
+        assert invalid.exit_code == 2
+        assert "Invalid JSON encoding" in invalid.output
+        assert "blueprint" not in stubbed_run
+
+    for encoding in (
+        "utf-8-sig",
+        "utf-16",
+        "utf-16-le",
+        "utf-16-be",
+        "utf-32",
+        "utf-32-le",
+        "utf-32-be",
+    ):
+        stubbed_run.clear()
+        path.write_bytes('{"runmodulea":{"entity_prefix":"from-file"}}'.encode(encoding))
+        assert runner.invoke(main, args).exit_code == 0
+        assert (
+            stubbed_run["parsed_config"].module_kwargs("runmodulea")["entity_prefix"] == "from-file"
+        )
 
 
 def test_run_parses_spaced_and_equals_config_flags(stubbed_run: dict[str, Any]) -> None:
