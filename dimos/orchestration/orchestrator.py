@@ -110,6 +110,8 @@ def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str
 
 class OrchestratorConfig(ModuleConfig):
     file: Path
+    # A name the file uses for a module, to the module it means in this blueprint
+    aliases: dict[str, str] = {}
     cancel_deadline_s: float = DEFAULT_LIMITS.cancel_deadline_s
     transition_cap: int = DEFAULT_LIMITS.transition_cap
 
@@ -147,6 +149,22 @@ class Orchestrator(Module):
         # The last state published, for orchestrator_state_request. Guarded by _publishing.
         self._latest: tuple[CheckedDefinition, Runtime] | None = None
         self._publishing = threading.Lock()
+        self._descriptors: dict[str, StreamDescriptor] = {}
+        # Bumped by every engine start, so a reply or message from an earlier run is dropped.
+        self._generation = 0
+        # The current run's starts still out, by call id, so a stop can drop their retries.
+        self._pending: dict[int, Callable[[], object] | None] = {}
+        # The engine's runtime after its last step, read once the engine thread has ended.
+        self._runtime = Runtime({})
+        # Serializes starting and stopping the engine; guards _shut_down.
+        self._control = threading.Lock()
+        self._shut_down = False
+        # True while a stop waits for a stuck engine to finish its send, to cancel once more after it.
+        self._cleanup_pending = False
+        # Cancels still being sent, guarded by _wake; a restart waits for them so none hits its first goal.
+        self._senders: list[threading.Thread] = []
+        # The starts a stop left running because they have no cancel RPC, replayed with every state.
+        self._untracked: list[str] = []
 
     @rpc
     def start(self) -> None:
@@ -160,55 +178,163 @@ class Orchestrator(Module):
     @rpc
     def on_system_modules(self, modules: list[RPCClient]) -> None:
         """Check the file against the running blueprint, then start the engine. Runs once."""
-        definition = self._definition
-        if definition is None or self._checked is not None:
-            logger.info("Orchestrator ignores a change to the system's modules")
-            return
-        namespace = (self.config.instance_name or "").rpartition("/")[0]
-        self._addresses = {module.instance_name: module.remote_name for module in modules}
-        definition = resolve(definition, namespace, set(self._addresses))
-        deployed, descriptors = self._describe(definition, modules)
-        checked = bind(definition, deployed)
-        if checked.problems:
-            raise LoadError(self.config.file, checked.problems)
+        # Held through the first start, so start_orchestration can't race the setup.
+        with self._control:
+            definition = self._definition
+            if definition is None or self._checked is not None or self._shut_down:
+                logger.info("Orchestrator ignores a change to the system's modules")
+                return
+            namespace = (self.config.instance_name or "").rpartition("/")[0]
+            self._addresses = {module.instance_name: module.remote_name for module in modules}
+            definition = resolve(definition, namespace, set(self._addresses), self.config.aliases)
+            deployed, descriptors = self._describe(definition, modules)
+            checked = bind(definition, deployed)
+            if checked.problems:
+                raise LoadError(self.config.file, checked.problems)
 
-        self._checked = checked
-        self._rpcs = deployed.rpcs
-        targets = {t for a in definition.activities for t in (a.start, a.cancel) if t}
-        self._interface = {
-            "rpcs": {
-                name: {"signature": info.signature, "doc": info.documentation}
-                for name, info in deployed.rpcs.items()
-                if name in targets
-            },
-            "streams": {
-                name: getattr(deployed.streams[name], "msg_name", deployed.streams[name].__name__)
-                for name in streams(definition)
-                if name in deployed.streams
-            },
-        }
-        for activity in definition.activities:
-            self.rpc.rpc_timeouts[self._address(activity.start)] = _START_TIMEOUT_S
-        with self._wake:
-            self._running = True
-        for stream, values in streams(definition).items():
-            transport = descriptors[stream].transport.build()
-            self._transports.append(transport)
-            received = partial(self._on_message, stream, values)
-            self._unsubscribes.append(transport.subscribe(received))
-        self._thread = threading.Thread(
-            target=self._run, args=(checked,), name="orchestrator-engine", daemon=True
-        )
-        self._thread.start()
+            self._rpcs = deployed.rpcs
+            targets = {
+                target
+                for activity in definition.activities
+                for target in (activity.start, activity.cancel)
+                if target
+            }
+            self._interface = {
+                "rpcs": {
+                    name: {"signature": info.signature, "doc": info.documentation}
+                    for name, info in deployed.rpcs.items()
+                    if name in targets
+                },
+                "streams": {
+                    name: getattr(
+                        deployed.streams[name], "msg_name", deployed.streams[name].__name__
+                    )
+                    for name in streams(definition)
+                    if name in deployed.streams
+                },
+            }
+            for activity in definition.activities:
+                self.rpc.rpc_timeouts[self._address(activity.start)] = _START_TIMEOUT_S
+            self._descriptors = descriptors
+            self._checked = checked
+            self._start_engine(checked)
+
+    @rpc
+    def start_orchestration(self) -> str:
+        """Run the orchestrator file again from its start. Does nothing while it is already running."""
+        with self._control:
+            checked = self._checked
+            if self._shut_down:
+                return "The orchestrator is shutting down."
+            if checked is None:
+                return "The orchestrator has not checked its file against the blueprint yet."
+            if self._still_stopping():
+                return "The orchestration is still stopping: an RPC send has not finished."
+            if self._thread is not None and self._thread.is_alive():
+                return "The orchestration is already running."
+            self._start_engine(checked)
+            return "Started the orchestration."
+
+    @rpc
+    def stop_orchestration(self) -> str:
+        """Stop the orchestration and cancel the activities it started. The module keeps running."""
+        with self._control:
+            checked = self._checked
+            if self._cleanup_pending:
+                # the first stop's cleanup owns this run until the stuck engine ends
+                return "The orchestration is still stopping: an RPC send has not finished."
+            if checked is None or self._thread is None or not self._thread.is_alive():
+                return "The orchestration is not running."
+            ended, untracked = self._stop_and_cancel(checked)
+            # nothing is owned any more, so a later stop or unload cancels nothing
+            self._runtime = replace(self._runtime, active=frozenset(), calls=(), timers=())
+            names = sorted({call.rpc for call in untracked})
+            self._untracked = names
+            # Published under _control, so a restart's first state can't come before it.
+            self._publish(checked, self._runtime, time.monotonic(), "stop request", [])
+        result = "Stopped the orchestration"
+        if names:
+            result += f", but {', '.join(names)} has no cancel and keeps running"
+        if not ended:
+            result += ". Its engine is still finishing an RPC send; it will be cancelled again then"
+        return result + "."
 
     @rpc
     def stop(self) -> None:
+        with self._control:
+            self._shut_down = True
+            if self._checked is not None:
+                self._stop_and_cancel(self._checked)
+        super().stop()
+
+    def _stop_and_cancel(self, checked: CheckedDefinition) -> tuple[bool, tuple[Call, ...]]:
+        """Stop the engine and cancel what it owns. Returns whether it ended, and the untracked starts.
+
+        An engine stuck sending a start may deliver it after these cancels, so once it ends they are
+        sent again, and no restart is allowed until then.
+        """
+        ended = self._stop_engine()
+        runtime = self._runtime
+        untracked = self._cancel_owned(checked, runtime)
+        if not ended and self._thread is not None:
+            self._cleanup_pending = True
+            threading.Thread(
+                target=self._cancel_after,
+                args=(self._thread, checked, runtime),
+                name="orchestrator-cleanup",
+                daemon=True,
+            ).start()
+        return ended, untracked
+
+    def _still_stopping(self) -> bool:
+        """True while a stuck engine's cleanup or any cancel send has not finished."""
+        with self._wake:
+            self._senders = [sender for sender in self._senders if sender.is_alive()]
+            sending = bool(self._senders)
+        return self._cleanup_pending or sending
+
+    def _cancel_after(
+        self, engine_thread: threading.Thread, checked: CheckedDefinition, runtime: Runtime
+    ) -> None:
+        engine_thread.join()
+        with self._control:
+            self._cancel_owned(checked, runtime)
+            self._cleanup_pending = False
+
+    def _start_engine(self, checked: CheckedDefinition) -> None:
+        with self._wake:
+            self._running = True
+            self._generation += 1
+            generation = self._generation
+            self._timers = []
+            self._runtime = Runtime({})
+            self._untracked = []
+        try:
+            for stream, values in streams(checked.definition).items():
+                transport = self._descriptors[stream].transport.build()
+                self._transports.append(transport)
+                received = partial(self._on_message, generation, stream, values)
+                self._unsubscribes.append(transport.subscribe(received))
+        except Exception:
+            # Drop what was subscribed, so a retry starts clean.
+            self._halt()
+            raise
+        self._thread = threading.Thread(
+            target=self._run, args=(checked, generation), name="orchestrator-engine", daemon=True
+        )
+        self._thread.start()
+
+    def _stop_engine(self) -> bool:
+        """Halt the engine and wait for its thread. False when the thread did not end."""
         self._halt()
+        with self._wake:
+            # a new generation, so an engine still finishing a send publishes nothing after the stop
+            self._generation += 1
         # The engine thread ends first, so no start it is sending follows the cancels.
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
-        self._cancel_all()
-        super().stop()
+            self._thread.join(timeout=self.config.cancel_deadline_s)
+            return not self._thread.is_alive()
+        return True
 
     def _describe(
         self, definition: OrchestratorDefinition, modules: list[RPCClient]
@@ -228,28 +354,37 @@ class Orchestrator(Module):
         message_types = {name: descriptor.type for name, descriptor in descriptors.items()}
         return Deployed(frozenset(clients), rpcs, message_types), descriptors
 
-    def _run(self, checked: CheckedDefinition) -> None:
+    def _run(self, checked: CheckedDefinition, generation: int) -> None:
         limits = Limits(self.config.cancel_deadline_s, self.config.transition_cap)
         runtime = Runtime({})
         try:
             now = time.monotonic()
             runtime, effects = engine.start(checked, now, limits)
-            self._perform(effects)
-            self._publish(checked, runtime, now, "startup", effects)
+            self._runtime = runtime
+            self._perform(effects, generation)
+            if generation == self._generation:
+                self._publish(checked, runtime, now, "startup", effects)
             while (item := self._next()) is not None:
                 before, now = runtime, time.monotonic()
                 runtime, effects = engine.step(checked, runtime, item, now, limits)
-                self._perform(effects)
+                self._runtime = runtime
+                self._perform(effects, generation)
                 # A step that only wrote stream values is not published.
-                if effects or runtime.calls != before.calls or runtime.timers != before.timers:
+                changed = runtime.calls != before.calls or runtime.timers != before.timers
+                if (effects or changed) and generation == self._generation:
                     self._publish(checked, runtime, now, _handled(item), effects)
         except Exception as error:
             logger.exception("Orchestrator engine stopped on an error")
+            with self._wake:
+                retired = generation != self._generation
+            if retired:
+                # a stop already took this run over and does its cleanup
+                return
             self._halt()
-            self._cancel_all()
-            stopped = replace(runtime, active=frozenset(), calls=(), timers=())
+            self._cancel_owned(checked, runtime)
+            self._runtime = replace(runtime, active=frozenset(), calls=(), timers=())
             rule = f"an engine error: {type(error).__name__}: {error}"
-            self._publish(checked, stopped, time.monotonic(), "engine error", [], rule)
+            self._publish(checked, self._runtime, time.monotonic(), "engine error", [], rule)
 
     def _publish(
         self,
@@ -283,6 +418,7 @@ class Orchestrator(Module):
                 "fault": faults[0] if faults else None,
                 **_state(checked, runtime, now),
                 "definition": checked.definition.model_dump(mode="json", by_alias=True),
+                "untracked": list(self._untracked),
                 **self._interface,
             }
             # Under the lock, so the messages go out in seq order.
@@ -310,17 +446,18 @@ class Orchestrator(Module):
                 self._wake.wait(None if due is None else min(due - now, threading.TIMEOUT_MAX))
             return None
 
-    def _add(self, item: QueueItem) -> None:
+    def _add(self, item: QueueItem, generation: int) -> None:
         with self._wake:
-            if self._running:
+            # Call ids restart with each run, so an item from an earlier run could match a newer call.
+            if self._running and generation == self._generation:
                 engine.enqueue(self._queue, item)
                 self._wake.notify()
 
-    def _perform(self, effects: list[Effect]) -> None:
+    def _perform(self, effects: list[Effect], generation: int) -> None:
         for effect in effects:
             match effect:
                 case SendStart(call) | SendCancel(call):
-                    self._send(call)
+                    self._send(call, generation)
                 case SetTimer(timer):
                     self._timers.append(timer)
                 case ClearTimer(timer):
@@ -344,9 +481,9 @@ class Orchestrator(Module):
         module, _, rpc = target.partition(".")
         return f"{self._addresses.get(module, module)}/{rpc}"
 
-    def _send(self, call: Call) -> None:
+    def _send(self, call: Call, generation: int) -> None:
         with self._wake:
-            if call.kind == "start" and not self._running:
+            if call.kind == "start" and not (self._running and generation == self._generation):
                 return
         name = self._address(call.rpc)
         annotations = {param.name: param.annotation for param in self._rpcs[call.rpc].params}
@@ -358,13 +495,34 @@ class Orchestrator(Module):
             if call.node is None:
                 # A cancel sent by a fault. The engine ignores its return.
                 self.rpc.call_nowait(name, ((), arguments))
-            else:
-                self.rpc.call(name, ((), arguments), partial(self._returned, call))
+                return
+            if call.kind == "start":
+                with self._wake:
+                    # a placeholder, so a reply that comes before call() returns can clear it
+                    self._pending[call.id] = None
+            returned = partial(self._returned, call, generation)
+            unsubscribe = self.rpc.call(name, ((), arguments), returned)
         except Exception as error:
+            with self._wake:
+                if call.id in self._pending and self._pending[call.id] is None:
+                    del self._pending[call.id]
             logger.error("Orchestrator could not send an RPC", rpc=call.rpc, error=str(error))
-            self._add(ReturnItem(call, raised=True))
+            self._add(ReturnItem(call, raised=True), generation)
+            return
+        if call.kind == "start":
+            with self._wake:
+                current = self._running and generation == self._generation
+                # not pending any more when it already replied
+                if current and call.id in self._pending:
+                    self._pending[call.id] = unsubscribe
+            if not current:
+                # Stopped while it was being sent, so it must not keep retrying.
+                unsubscribe()
 
-    def _returned(self, call: Call, value: object) -> None:
+    def _returned(self, call: Call, generation: int, value: object) -> None:
+        with self._wake:
+            if generation == self._generation:
+                self._pending.pop(call.id, None)
         checked = self._checked
         wanted = (
             checked is not None
@@ -374,17 +532,19 @@ class Orchestrator(Module):
         )
         if isinstance(value, BaseException):
             logger.warning("Orchestrator RPC raised", rpc=call.rpc, error=str(value))
-            self._add(ReturnItem(call, raised=True))
+            self._add(ReturnItem(call, raised=True), generation)
         elif not wanted:
-            self._add(ReturnItem(call))
+            self._add(ReturnItem(call), generation)
         else:
             try:
-                self._add(ReturnItem(call, to_plain(value)))
+                self._add(ReturnItem(call, to_plain(value)), generation)
             except TypeError as error:
                 logger.error("Orchestrator cannot keep a result", rpc=call.rpc, error=str(error))
-                self._add(ReturnItem(call, raised=True))
+                self._add(ReturnItem(call, raised=True), generation)
 
-    def _on_message(self, stream: str, values: tuple[StreamValue, ...], message: object) -> None:
+    def _on_message(
+        self, generation: int, stream: str, values: tuple[StreamValue, ...], message: object
+    ) -> None:
         """Queue one message with every stream value read from it. One that cannot be read drops it."""
         read: dict[str, Plain] = {}
         for value in values:
@@ -399,25 +559,66 @@ class Orchestrator(Module):
                         error=str(error),
                     )
                 return
-        self._add(StreamItem(stream, read))
+        self._add(StreamItem(stream, read), generation)
 
     def _halt(self) -> None:
-        """Take no more items and drop every stream subscription."""
+        """Take no more items, drop every stream subscription and stop retrying starts still out."""
         with self._wake:
             self._running = False
             self._queue.clear()
             self._wake.notify_all()
             unsubscribes, self._unsubscribes = self._unsubscribes, []
             transports, self._transports = self._transports, []
+            pending, self._pending = list(self._pending.values()), {}
         for unsubscribe in unsubscribes:
             unsubscribe()
         for transport in transports:
             transport.stop()
+        for drop in pending:
+            if drop is not None:
+                drop()
 
-    def _cancel_all(self) -> None:
-        """Send the cancel of every activity without waiting, as a fault does."""
-        checked = self._checked
-        if checked is None:
-            return
-        for target in checked.tree.cancel_rpcs:
-            self.rpc.call_nowait(self._address(target), ((), {}))
+    def _cancel_owned(self, checked: CheckedDefinition, runtime: Runtime) -> tuple[Call, ...]:
+        """Cancel the activities this run started, waiting for each answer so none lands on a restart.
+
+        Returns the starts whose activity has no cancel RPC, which keep running.
+        """
+        tree = checked.tree
+        # an activity stays under way while its node is active, even after its start returned
+        activities = [tree.activity(tree.nodes[name]) for name in runtime.active]
+        cancels = dict.fromkeys(
+            activity.cancel for activity in activities if activity is not None and activity.cancel
+        )
+        # a start still out with no cancel RPC is work that keeps running
+        uncancellable = tuple(
+            call
+            for call in runtime.calls
+            if call.kind == "start"
+            and call.node is not None
+            and (activity := tree.activity(tree.nodes[call.node])) is not None
+            and activity.cancel is None
+        )
+        deadline = time.monotonic() + self.config.cancel_deadline_s
+
+        def cancel(target: str) -> None:
+            try:
+                self.rpc.call_sync(
+                    self._address(target), ((), {}), rpc_timeout=self.config.cancel_deadline_s
+                )
+            except Exception as error:
+                logger.error("Orchestrator cancel was not answered", rpc=target, error=str(error))
+
+        # each on its own thread, so a send blocked by congestion holds no stop past the deadline
+        senders = [
+            threading.Thread(target=cancel, args=(target,), name="orchestrator-cancel", daemon=True)
+            for target in cancels
+        ]
+        for sender in senders:
+            sender.start()
+        with self._wake:
+            self._senders.extend(senders)
+        for sender in senders:
+            sender.join(max(0.0, deadline - time.monotonic()))
+            if sender.is_alive():
+                logger.warning("Orchestrator cancel still sending at its deadline")
+        return uncancellable

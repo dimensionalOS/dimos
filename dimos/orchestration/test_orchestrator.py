@@ -174,10 +174,23 @@ class FakeBase(Module):
         super().__init__(**kwargs)
         self._calls: list[str] = []
         self._halted = threading.Event()
+        self._called = threading.Condition()
+
+    def _record(self, call: str) -> None:
+        with self._called:
+            self._calls.append(call)
+            self._called.notify_all()
+
+    @rpc
+    def calls_once_there_are(self, count: int) -> list[str]:
+        """The calls so far, once there are at least `count` of them."""
+        with self._called:
+            self._called.wait_for(lambda: len(self._calls) >= count)
+            return list(self._calls)
 
     @rpc
     def go_to(self, name: str) -> str:
-        self._calls.append(f"go_to {name}")
+        self._record(f"go_to {name}")
         reached = GoalStatus(goal_id=GoalID(id=name), status=GoalStatus.SUCCEEDED)
         threading.Thread(target=self._report, args=(reached,), daemon=True).start()
         return name
@@ -190,16 +203,16 @@ class FakeBase(Module):
 
     @rpc
     def halt(self) -> None:
-        self._calls.append("halt")
+        self._record("halt")
         self._halted.set()
 
     @rpc
     def mark(self) -> None:
-        self._calls.append("mark")
+        self._record("mark")
 
     @rpc
     def boom(self, name: str) -> str:
-        self._calls.append(f"boom {name}")
+        self._record(f"boom {name}")
         raise RuntimeError(f"cannot go to {name}")
 
     @rpc
@@ -272,6 +285,12 @@ def test_a_module_name_means_the_nearest_module_from_the_namespace_outward(
 ) -> None:
     definition = resolve(load_and_check(_written(tmp_path, JOB)), namespace, modules)
     assert definition.activities[0].start == start
+
+
+def test_an_alias_means_the_module_it_maps_to(tmp_path: Path) -> None:
+    job = _written(tmp_path, JOB.replace("FakeBase.", "Base."))
+    definition = resolve(load_and_check(job), "", {"FakeBase"}, {"base": "fakebase"})
+    assert definition.activities[0].start == "FakeBase.go_to"
 
 
 def _calls_with(coordinator: ModuleCoordinator, wanted: set[str]) -> list[str]:
@@ -360,6 +379,24 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
     assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
 
 
+def test_the_orchestration_stops_and_starts_again_on_request(tmp_path: Path, build: Build) -> None:
+    # No status ever matches, so Going stays active with go_to under way.
+    coordinator = build(
+        _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
+    )
+    orchestrator = coordinator.get_instance(Orchestrator)
+    base = coordinator.get_instance(FakeBase)
+    assert base.calls_once_there_are(1) == ["go_to lobby"]
+    assert orchestrator.stop_orchestration() == "Stopped the orchestration."
+    # the stop waits for its cancel's answer, so halt is already in
+    assert base.calls_once_there_are(2) == ["go_to lobby", "halt"]
+    assert orchestrator.stop_orchestration() == "The orchestration is not running."
+
+    assert orchestrator.start_orchestration() == "Started the orchestration."
+    assert base.calls_once_there_are(3) == ["go_to lobby", "halt", "go_to lobby"]
+    assert orchestrator.start_orchestration() == "The orchestration is already running."
+
+
 def test_a_file_that_does_not_fit_the_blueprint_fails_the_build(
     tmp_path: Path, build: Build
 ) -> None:
@@ -389,7 +426,7 @@ def test_no_start_is_sent_once_the_orchestrator_has_stopped(
     go = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
     halt = Call(2, "Going", "cancel", "sent", frozenset(), "FakeBase.halt", {})
     orchestrator._halt()
-    orchestrator._perform([SendStart(go), SendCancel(halt)])
+    orchestrator._perform([SendStart(go), SendCancel(halt)], orchestrator._generation)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/halt"]
 
 
@@ -399,10 +436,22 @@ def test_an_engine_error_cancels_every_activity(
     orchestrator, sent = bound
     assert orchestrator._checked is not None
     mocker.patch.object(engine, "step", side_effect=RuntimeError("broken"))
-    orchestrator._add(StreamItem("FakeBase.status"))
-    orchestrator._run(orchestrator._checked)
+    orchestrator._add(StreamItem("FakeBase.status"), orchestrator._generation)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/go_to"]
-    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"]
+    # only the activity this run started is cancelled
+    assert [call.args[0] for call in sent.call_sync.call_args_list] == ["FakeBase/halt"]
+
+
+def test_a_reply_from_an_earlier_run_is_dropped(bound: tuple[Orchestrator, Mock]) -> None:
+    orchestrator, _sent = bound
+    go = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
+    orchestrator._generation = 2
+    orchestrator._returned(go, 1, None)
+    orchestrator._on_message(1, "FakeBase.status", (), object())
+    assert not orchestrator._queue
+    orchestrator._returned(go, 2, None)
+    assert list(orchestrator._queue) == [ReturnItem(go)]
 
 
 ARRIVED = {
@@ -463,7 +512,7 @@ def test_a_state_request_repeats_the_last_state_and_false_asks_nothing(
     orchestrator._on_state_request(Bool(True))
     assert heard == []
     mocker.patch.object(orchestrator, "_next", return_value=None)
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     orchestrator._on_state_request(Bool(False))
     orchestrator._on_state_request(Bool(True))
     assert [(state["seq"], state["handled"]) for state in heard] == [
@@ -496,7 +545,7 @@ def test_the_state_stream_has_each_step_that_changed_more_than_a_stream_value(
         lambda: None,
     ]
     mocker.patch.object(orchestrator, "_next", side_effect=lambda: steps.pop(0)())
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
 
     going = Call(1, "Going", "start", "sent", frozenset(), "FakeBase.go_to", {"name": "lobby"})
     assert [state["handled"] for state in heard] == [
@@ -524,6 +573,7 @@ def test_the_state_stream_has_each_step_that_changed_more_than_a_stream_value(
             }
         ],
         "timers": [],
+        "untracked": [],
     }
     arrived = heard[2]
     assert arrived["transitions"] == [ARRIVED]
@@ -563,7 +613,7 @@ def test_the_state_stream_has_each_fault(
     sent.call.side_effect = lambda name, arguments, returned: returned(RuntimeError("no"))
     if engine_breaks:
         mocker.patch.object(engine, "step", side_effect=RuntimeError("broken"))
-    orchestrator._run(orchestrator._checked)
+    orchestrator._run(orchestrator._checked, orchestrator._generation)
     assert heard[-1]["handled"] == handled
     assert heard[-1]["fault"] == fault
     assert heard[-1]["active"] == []

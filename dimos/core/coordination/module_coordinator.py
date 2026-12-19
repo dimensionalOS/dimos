@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future, wait
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -68,9 +69,12 @@ from dimos.utils.safe_thread_map import ExceptionGroup, safe_thread_map
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
-    from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RPCClient
+    from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RpcCall, RPCClient
 
 logger = setup_logger()
+
+# every module is asked at once with this deadline, under the 2 s a hosted run gives each fragment's list_streams
+STREAM_QUERY_TIMEOUT_S = 1.5
 
 
 class ModuleDescriptor(NamedTuple):
@@ -108,6 +112,12 @@ class ModuleCoordinator(Resource):
             for cls in manager_types
         }
         self._deployed_modules = {}
+        # in-flight stream queries by proxy: reused while running, so a silent module holds one thread
+        self._stream_queries: dict[ModuleProxyProtocol, Future[list[StreamDescriptor]]] = {}
+        # stream queries whose module missed a listing's deadline
+        self._missed_queries: set[Future[list[StreamDescriptor]]] = set()
+        # guards the stream query bookkeeping; held only briefly, never through a restart or deploy
+        self._stream_queries_lock = threading.Lock()
         self._instance_classes: dict[str, type[ModuleBase]] = {}
         self._deployed_atoms: dict[str, BlueprintAtom] = {}
         self._resolved_module_refs: dict[tuple[str, str], str] = {}
@@ -230,14 +240,73 @@ class ModuleCoordinator(Resource):
 
     def list_streams(self) -> list[StreamDescriptor]:
         """Describe the wired streams of deployed modules using their existing RPCs."""
-        with self._modules_lock:
-            descriptors: list[StreamDescriptor] = []
+
+        def ask(module: ModuleProxyProtocol) -> list[StreamDescriptor]:
+            query = cast("RpcCall", module.get_stream_descriptors)
+            answer = query.call_with_timeout(STREAM_QUERY_TIMEOUT_S)
+            # None: the module was unloaded or restarted after the snapshot, which closed its client
+            return [descriptor._replace(module=module.instance_name) for descriptor in answer or []]
+
+        # one shared deadline, and unfinished asks are left behind, so a send blocked by congestion can't hold the answer
+        def start(module: ModuleProxyProtocol) -> Future[list[StreamDescriptor]]:
+            # its own daemon thread, so a send blocked by congestion can't crowd out other modules' asks or hold exit
+            query: Future[list[StreamDescriptor]] = Future()
+
+            def run() -> None:
+                try:
+                    query.set_result(ask(module))
+                except BaseException as error:
+                    query.set_exception(error)
+
+            threading.Thread(target=run, name="stream-query", daemon=True).start()
+            return query
+
+        def timed_out(query: Future[list[StreamDescriptor]]) -> bool:
+            return query.done() and isinstance(query.exception(), TimeoutError)
+
+        # snapshot and cache under one lock, so a stale listing can't replace a restarted module's query
+        asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
+        waited: set[Future[list[StreamDescriptor]]] = set()
+        with self._modules_lock, self._stream_queries_lock:
             for module in self._deployed_modules.values():
-                descriptors.extend(
-                    descriptor._replace(module=module.instance_name)
-                    for descriptor in module.get_stream_descriptors()
+                previous = self._stream_queries.get(module)
+                if previous is None:
+                    query = start(module)
+                elif not previous.done() or previous in self._missed_queries:
+                    # still out, or a retry that answered after it was given up on: read it as it is
+                    query = previous if not timed_out(previous) else start(module)
+                else:
+                    query = start(module)
+                # a module that missed a deadline is asked again unwaited; one still within its time is waited on
+                gave_up = previous is not None and (
+                    previous in self._missed_queries or timed_out(previous)
                 )
-            return descriptors
+                if not gave_up:
+                    waited.add(query)
+                elif query is not previous:
+                    self._missed_queries.add(query)
+                asks[query] = module
+            self._stream_queries = {module: query for query, module in asks.items()}
+            self._missed_queries &= set(asks)
+        wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
+        descriptors: list[StreamDescriptor] = []
+        # not _modules_lock, which a restart holds throughout, so answers already in still make the deadline
+        with self._stream_queries_lock:
+            for future, module in asks.items():
+                # done read once, so a retry finishing mid-check can't make result() raise
+                answered = future.done() and not isinstance(future.exception(), TimeoutError)
+                if not answered:
+                    if future in waited:
+                        logger.warning(
+                            "module never answered its stream query", module=module.instance_name
+                        )
+                    if future.done() or future in waited:
+                        self._missed_queries.add(future)
+                    continue
+                # answered: it is read now, and the next listing asks this module afresh
+                self._missed_queries.discard(future)
+                descriptors.extend(future.result())
+        return descriptors
 
     def load_blueprint_by_name(self, name: str) -> None:
         # Avoid circular import.
