@@ -105,25 +105,45 @@ def test_load_cli_dotenv_keeps_workdir_host_values_out_of_host_config(
         )
 
     # Inherited dotenv ROBOT_IP (.20) must not shadow updated checkout .env (.51) for Host,
-    # while ordinary ROBOT_IP and new ordinary checkout expansions keep .20 and explicit .77 wins.
+    # while ordinary expansions in either direction keep .20 and explicit exports (.77) win.
     (checkout / ".env").write_text("ROBOT_IP=192.0.2.20\nHOST__CONNECT=tcp/${ROBOT_IP}:7447\n")
     monkeypatch.setattr(os, "environ", {})
     environment.load_cli_dotenv()
     dotenv_parent = dict(os.environ)
-    (checkout / ".env").write_text(
-        "ROBOT_IP=192.0.2.51\nZENOH_CONNECT=tcp/${ROBOT_IP}:7447\nHOST__CONNECT=${ZENOH_CONNECT}\n"
-    )
-    for env_in, want_ip, want_host in (
-        (dict(dotenv_parent), "192.0.2.20", "tcp/192.0.2.51:7447"),
-        ({**dotenv_parent, "ROBOT_IP": "192.0.2.77"}, "192.0.2.77", "tcp/192.0.2.77:7447"),
+    for checkout_body, workdir_body in (
+        ("ZENOH_CONNECT=tcp/${ROBOT_IP}:7447\nHOST__CONNECT=${ZENOH_CONNECT}\n", ""),
+        (
+            "HOST__CONNECT=tcp/${ROBOT_IP}:7447\nZ_ALIAS=${HOST__CONNECT}\n"
+            "ZENOH_CONNECT=${Z_ALIAS}\n",
+            "",
+        ),
+        ("HOST__CONNECT=tcp/${ROBOT_IP}:7447\n", "ZENOH_CONNECT=${HOST__CONNECT}\n"),
     ):
+        (checkout / ".env").write_text(f"ROBOT_IP=192.0.2.51\n{checkout_body}")
+        (workdir / ".env").write_text(workdir_body)
+        for env_in, want_ip, want_host in (
+            (dict(dotenv_parent), "192.0.2.20", "tcp/192.0.2.51:7447"),
+            ({**dotenv_parent, "ROBOT_IP": "192.0.2.77"}, "192.0.2.77", "tcp/192.0.2.77:7447"),
+        ):
+            monkeypatch.setattr(os, "environ", env_in)
+            environment.load_cli_dotenv()
+            assert (
+                HostConfig(_env_file=checkout / ".env").connect,
+                os.environ["ROBOT_IP"],
+                os.environ["ZENOH_CONNECT"],
+            ) == (want_host, want_ip, f"tcp/{want_ip}:7447")
+
+    # PYTHON_DOTENV_DISABLED=1 must disable both isolated Host and ordinary loading
+    # whether inherited via a dotenv marker or explicitly exported.
+    (checkout / ".env").write_text("PYTHON_DOTENV_DISABLED=1\n")
+    monkeypatch.setattr(os, "environ", {})
+    environment.load_cli_dotenv()
+    disabled_parent = dict(os.environ)
+    (checkout / ".env").write_text("HOST__CONNECT=tcp/192.0.2.51:7447\nROBOT_IP=192.0.2.51\n")
+    for env_in in (dict(disabled_parent), {"PYTHON_DOTENV_DISABLED": "1"}):
         monkeypatch.setattr(os, "environ", env_in)
         environment.load_cli_dotenv()
-        assert (
-            HostConfig(_env_file=checkout / ".env").connect,
-            os.environ["ROBOT_IP"],
-            os.environ["ZENOH_CONNECT"],
-        ) == (want_host, want_ip, f"tcp/{want_ip}:7447")
+        assert "HOST__CONNECT" not in os.environ and "ROBOT_IP" not in os.environ
 
 
 def test_clear_cli_dotenv_refreshes_inherited_dotenv_and_keeps_overrides(
