@@ -15,7 +15,7 @@
 
 """Learned object locations and attributes on a registered support plane.
 
-A cell pools all RGB-D samples in its vertical column. The model sees only
+A cell pools RGB-D samples on or above its support plane. The model sees only
 local heights, return density and colour. Task-specific classes and attribute
 semantics belong to the exporter and consumer. Coordinates are X-first.
 """
@@ -37,7 +37,7 @@ def surface_image(
     """Top down RGB-D features on a grid with its lower corner at origin."""
     local = xyz.reshape(-1, 3) - origin
     index = np.floor(local[:, :2] / pitch).astype(np.int32)
-    keep = ((index >= 0) & (index < shape)).all(axis=1)
+    keep = (local[:, 2] >= 0) & ((index >= 0) & (index < shape)).all(axis=1)
     x, y = index[keep].T
     ids = x * shape[1] + y
     size = shape[0] * shape[1]
@@ -97,13 +97,23 @@ class SceneCenters:
         meta = self.model.get_modelmeta().custom_metadata_map
         self.pitch = float(meta["pixel_m"])
         self.stride = int(meta["stride"])
+        self.outputs = ["logits", "offsets"]
+        if any(o.name == "scene_score" for o in self.model.get_outputs()):
+            self.outputs.append("scene_score")
 
     def infer(
         self, xyz: Array, rgb: NDArray[np.uint8], origin: Array, extent: tuple[float, float]
     ) -> tuple[SceneCenter, ...]:
         """Estimate object positions from points and colors in one camera exposure."""
+        return self.observe(xyz, rgb, origin, extent)[0]
+
+    def observe(
+        self, xyz: Array, rgb: NDArray[np.uint8], origin: Array, extent: tuple[float, float]
+    ) -> tuple[tuple[SceneCenter, ...], float | None]:
+        """Decode objects and the optional scene classifier logit from the same exposure."""
         step = self.pitch * self.stride
         nx, ny = np.ceil(np.asarray(extent) / step).astype(int) * self.stride
         image = surface_image(xyz, rgb, origin, (int(nx), int(ny)), self.pitch)
-        logits, offsets = self.model.run(["logits", "offsets"], {"surface": image[None]})
-        return centers(logits[0], offsets[0], origin, step)
+        logits, offsets, *score = self.model.run(self.outputs, {"surface": image[None]})
+        completion = float(score[0].item()) if score else None
+        return centers(logits[0], offsets[0], origin, step), completion

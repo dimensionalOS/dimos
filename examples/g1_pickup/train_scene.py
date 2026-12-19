@@ -31,6 +31,19 @@ import torch
 from dimos.perception.localize.scene_centers import surface_image
 
 
+def inside_tote(loads: NDArray[np.float64], size: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Label each base in the tote frame, independent of visibility."""
+    base = loads[1:, :3]
+    rotations = Rotation.from_quat(loads[:, 3:], scalar_first=True).as_matrix()
+    local = (base - loads[0, :3]) @ rotations[0]
+    inside: NDArray[np.bool_] = (
+        (abs(local[:, :2]) < (size[:2] / 2 - 0.005)).all(1)
+        & (local[:, 2] > -0.003)
+        & (local[:, 2] < size[2])
+    )
+    return inside
+
+
 def sample(
     path: Path, geometry: list[dict[str, Any]], random: np.random.Generator | None
 ) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float64], NDArray[np.bool_]]:
@@ -41,12 +54,7 @@ def sample(
         )
     base = loads[1:, :3]
     rotations = Rotation.from_quat(loads[:, 3:], scalar_first=True).as_matrix()
-    local = (base - loads[0, :3]) @ rotations[0]
-    inside = (
-        (abs(local[:, :2]) < (size[:2] / 2 - 0.005)).all(1)
-        & (local[:, 2] > -0.003)
-        & (local[:, 2] < size[2])
-    )
+    inside = inside_tote(loads, size)
     # Each teacher label is a body base on this worktop or inside this tote.
     ids = (
         (base[:, 2] > origin[2] - 0.01)
@@ -112,12 +120,14 @@ def train(args: argparse.Namespace) -> None:
         targets = []
         for j in gen.integers(len(data), size=args.batch):
             img, target, xy = data[j]
-            if len(xy):
+            # Include empty worktop, foreground hands and edges in the loss.
+            # Object-centered crops alone never expose much of the workspace.
+            if len(xy) and gen.random() >= args.background:
                 a, b = xy[gen.integers(len(xy))]
+                x = min(max(int(a) - gen.integers(7, 25), 0), target.shape[1] - 32)
+                y = min(max(int(b) - gen.integers(7, 25), 0), target.shape[2] - 32)
             else:
-                a, b = np.array(target.shape[1:]) // 2
-            x = min(max(int(a) - gen.integers(7, 25), 0), target.shape[1] - 32)
-            y = min(max(int(b) - gen.integers(7, 25), 0), target.shape[2] - 32)
+                x, y = gen.integers(np.asarray(target.shape[1:]) - 31)
             crops.append(img[:, 2 * x : 2 * x + 64, 2 * y : 2 * y + 64])
             targets.append(target[:, x : x + 32, y : y + 32])
         inputs = np.stack(crops)
@@ -161,4 +171,10 @@ if __name__ == "__main__":
     parser.add_argument("--batch", type=int, default=32)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--lr", type=float, default=0.003)
+    parser.add_argument(
+        "--background",
+        type=float,
+        default=0.35,
+        help="Fraction of crops sampled uniformly over the entire support",
+    )
     train(parser.parse_args())

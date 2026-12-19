@@ -47,3 +47,12 @@ def test_distinct_classes_keep_their_own_offsets_and_attributes() -> None:
 def test_background_creates_no_objects() -> None:
     logits = np.zeros((3, 8, 8), np.float32)
     assert centers(logits, np.zeros_like(logits), np.zeros(2, dtype=np.float32), 0.01) == ()
+
+
+def test_underside_and_floor_cannot_color_an_empty_column() -> None:
+    origin = np.array([0, 0, 0.72], np.float32)
+    points = np.array([[0, 0, 0.72], [0, 0, 0.65], [1, 0, 0]], np.float32)
+    color = np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255]], np.uint8)
+    image = surface_image(points, color, origin, (2, 1), 1.0)
+    np.testing.assert_allclose(image[:, 0, 0], [0, 0, np.log(2), 1, 0, 0])
+    assert not image[:, 1, 0].any()

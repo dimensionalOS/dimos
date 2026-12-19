@@ -22,9 +22,10 @@ from center_train import CenterNet, export, objective
 import numpy as np
 from scipy.spatial.transform import Rotation
 import torch
+from train_inventory import SceneHead, attach
 from train_scene import reflect, sample
 
-from dimos.perception.localize.scene_centers import SceneCenters
+from dimos.perception.localize.scene_centers import SceneCenters, surface_image
 
 
 def test_free_body_poses_change_targets_only(tmp_path: Path) -> None:
@@ -84,3 +85,23 @@ def test_dynamic_export_with_arbitrary_classes_and_no_attributes(tmp_path: Path)
         with torch.no_grad():
             for out, expected in zip(outputs, model(image), strict=True):
                 np.testing.assert_allclose(out, expected.numpy(), atol=1e-6)
+
+
+def test_scene_score_shares_the_detector_forward_pass(tmp_path: Path) -> None:
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(77)
+        base = tmp_path / "objects.onnx"
+        combined = tmp_path / "scene.onnx"
+        export(CenterNet(2, 5), base)
+        head = SceneHead(torch.arange(8, dtype=torch.float32), torch.tensor(-1.0))
+        attach(base, head, combined)
+        model = SceneCenters(combined)
+        zeros = np.zeros(3, np.float32)
+        points = np.array([[0.2, 0.1, 0.4]], np.float32)
+        colors = np.array([[255, 40, 130]], np.uint8)
+        image = surface_image(points, colors, zeros, (80, 60), model.pitch)
+        logits = SceneCenters(base).model.run(["logits"], {"surface": image[None]})[0]
+        expected = float(head(torch.from_numpy(logits)).item())
+        _, predicted = model.observe(points, colors, zeros, (0.4, 0.3))
+        np.testing.assert_allclose(predicted, expected, rtol=1e-5)
+        assert SceneCenters(base).observe(points, colors, zeros, (0.4, 0.3))[1] is None
