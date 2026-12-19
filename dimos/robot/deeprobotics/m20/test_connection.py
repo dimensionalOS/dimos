@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from contextlib import contextmanager
 import json
 import math
 import socket
@@ -124,12 +125,15 @@ class FakeClock(MonotonicClock):
         self._seen: dict[int, int] = {}
         self._parked: set[int] = set()
         self._condition: Condition | None = None
+        self._holding = False
 
     def now(self) -> float:
         return self.time
 
     def notify_all(self, condition: Condition) -> None:
         self._condition = condition
+        if self._holding:
+            return
         with self._books:
             self._generation += 1
             self._parked.clear()
@@ -160,6 +164,18 @@ class FakeClock(MonotonicClock):
         with self._condition:
             self.time += seconds
             self.notify_all(self._condition)
+
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Keep the module's waiting threads asleep, then wake them once, so they see only the final state."""
+        self._holding = True
+        try:
+            yield
+        finally:
+            self._holding = False
+            assert self._condition is not None
+            with self._condition:
+                self.notify_all(self._condition)
 
     def settle(self, threads: int) -> None:
         """Wait until exactly `threads` module threads wait on state they have fully read."""
@@ -952,12 +968,14 @@ def test_undock_fails_when_an_old_fault_clears_and_returns_between_its_checks(
     robot.server.charge_commands(wait_for=1)
     robot.clock.settle(1)
     robot.clock.advance(0.5)
-    # the clear and the return land back to back, with no settle between them
-    robot.charge = CHARGE_EXITING
-    robot.errors = []
-    robot.report()
-    robot.errors = [0x8509]
-    robot.report()
+    robot.clock.settle(1)
+    # the watcher sleeps through both, so it never sees the fault cleared
+    with robot.clock.held():
+        robot.charge = CHARGE_EXITING
+        robot.errors = []
+        robot.report()
+        robot.errors = [0x8509]
+        robot.report()
 
     assert _failure(undocked) == "Undocking failed: 0x8509 dock entry timeout."
 

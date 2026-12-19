@@ -503,13 +503,13 @@ class M20Connection(Module):
     def charge_status(self) -> str:
         """Report the robot's charging state, its battery level and any charging error."""
         status = self._fresh_charge_status()
-        error = self._basic_server.charge_error
+        fault = self._basic_server.charge_fault
         parts = ["unknown" if status is None else _CHARGE_LABELS.get(status, "unknown")]
         battery = self._fresh_battery_state()
         if battery is not None:
             parts.append(f"battery {battery.percentage:.0%}")
-        if error is not None:
-            parts.append(f"error {_charge_error_text(error)}")
+        if fault is not None:
+            parts.append(f"error {_charge_error_text(fault.code)}")
         return ", ".join(parts)
 
     @rpc
@@ -550,10 +550,14 @@ class M20Connection(Module):
                 raise RuntimeError(f"Not docking: {refusal}.")
             job = _ChargeJob("dock")
             self._charge_job = job
-            self._basic_server.charge_error = None
-            self._basic_server.charge_error_since = None
+            self._basic_server.charge_fault = None
 
-        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
+        try:
+            self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
+        except Exception:
+            with self._state_condition:
+                self._charge_job = None
+            raise
         self._charge_thread = Thread(
             target=self._run_dock, args=(job,), name="m20-dock", daemon=True
         )
@@ -615,14 +619,7 @@ class M20Connection(Module):
             logger.exception("M20 dock failed")
             job.failure = "Docking failed with an internal error."
         logger.info("M20 dock: %s", job.failure or "Docked and charging.")
-        with self._state_condition:
-            if self._charge_job is job:
-                self._charge_job = None
-            late_goal = self._rearm_goal_cancel()
-            self._clock.notify_all(self._state_condition)
-        if late_goal:
-            self._cancel_late_goal()
-        job.done.set()
+        self._end_charge_job(job)
 
     def _watch_dock(self, job: _ChargeJob) -> str | None:
         """Wait for the robot to charge and return why it did not, or None."""
@@ -682,7 +679,8 @@ class M20Connection(Module):
                     return "Stopped watching docking, module stopping."
                 seen = self._reports_seen
                 status = self._fresh_charge_status()
-                error = self._basic_server.charge_error or error
+                fault = self._basic_server.charge_fault
+                error = fault.code if fault is not None else error
 
             if status is None:
                 now = self._clock.now()
@@ -752,14 +750,26 @@ class M20Connection(Module):
             logger.exception("M20 undock failed")
             job.failure = "Undocking failed with an internal error."
         logger.info("M20 undock: %s", job.failure or "Off the dock and ready to navigate.")
-        with self._state_condition:
-            self._charge_job = None
-            # a goal dropped during the job is cancelled now, so nothing stale fires at the next goal
-            late_goal = self._rearm_goal_cancel()
-            self._clock.notify_all(self._state_condition)
-        if late_goal:
-            self._cancel_late_goal()
-        job.done.set()
+        self._end_charge_job(job)
+
+    def _end_charge_job(self, job: _ChargeJob) -> None:
+        """Cancel a goal dropped during the job while velocity is still gated, then open the gate."""
+        try:
+            with self._lock:
+                late_goal = self._dropped_since_cancel
+            # still the current job here, so velocity from the goal being cancelled is dropped
+            if late_goal:
+                self._cancel_late_goal()
+        except Exception:
+            logger.exception("M20 could not cancel the goal sent while docking")
+            job.failure = job.failure or "Could not cancel the goal sent during the dock or undock."
+        finally:
+            with self._state_condition:
+                if self._charge_job is job:
+                    self._charge_job = None
+                self._rearm_goal_cancel()
+                self._clock.notify_all(self._state_condition)
+            job.done.set()
 
     def _watch_undock(self, commanded_at: float) -> str | None:
         """Wait for the robot to leave the dock and return why it did not, or None."""
@@ -773,10 +783,9 @@ class M20Connection(Module):
                 # Only a report received after the stop command shows the robot's answer to it.
                 if report is not None and report.received_at > commanded_at:
                     # an error raised after the command, new or returning, not one left from before it
-                    error = self._basic_server.charge_error
-                    since = self._basic_server.charge_error_since
-                    if error is not None and since is not None and since > commanded_at:
-                        return f"Undocking failed: {_charge_error_text(error)}."
+                    fault = self._basic_server.charge_fault
+                    if fault is not None and fault.since > commanded_at:
+                        return f"Undocking failed: {_charge_error_text(fault.code)}."
                     # status and freshness from this one report, so a newer one can't pass as the second
                     fresh = self._clock.now() - report.received_at <= self.config.report_max_age_s
                     if not fresh or report.status != CHARGE_IDLE:

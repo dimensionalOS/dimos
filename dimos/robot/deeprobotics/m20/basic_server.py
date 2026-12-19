@@ -55,6 +55,12 @@ class ChargeReport(NamedTuple):
     received_at: float
 
 
+class ChargeFault(NamedTuple):
+    code: int
+    # when this code first appeared on the clock
+    since: float
+
+
 class PackReport(NamedTuple):
     voltage: float
     level: float
@@ -106,9 +112,8 @@ class BasicServerLink:
         self.charge: ChargeReport | None = None
         self.battery: BatteryReport | None = None
         self.lights: LightReport | None = None
-        self.charge_error: int | None = None
-        # when the current charge error first appeared on the clock, None while there is none
-        self.charge_error_since: float | None = None
+        # one record, so a reader never pairs one fault's code with another's time
+        self.charge_fault: ChargeFault | None = None
         self.usage_mode: int | None = None
 
     def start(self) -> None:
@@ -310,11 +315,11 @@ class BasicServerLink:
             # The list is every active error, so a charge error no longer listed has cleared.
             charge_errors = [code for code in codes if code in CHARGE_ERROR_NAMES]
             charge_error = charge_errors[-1] if charge_errors else None
+            fault = self.charge_fault
             if charge_error is None:
-                self.charge_error_since = None
-            elif charge_error != self.charge_error:
-                self.charge_error_since = self._clock()
-            self.charge_error = charge_error
+                self.charge_fault = None
+            elif fault is None or charge_error != fault.code:
+                self.charge_fault = ChargeFault(charge_error, self._clock())
         elif command == BASIC_SERVER_BATTERY_STATUS_COMMAND:
             battery = _battery_report(items.get("BatteryStatus"), self._clock())
             if battery is not None:
