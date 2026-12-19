@@ -21,14 +21,15 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
-from visual_mimic import SensorPolicy, export, paired_policy, train_sequences
+from visual_mimic import FitState, SensorPolicy, export, paired_policy, train_sequences
 
-from dimos.autoresearch.sequence import ResponseModel, fit_response, windows
+from dimos.autoresearch.sequence import ResponseModel, aggregate_episodes, fit_response, windows
 
 
 def data(files: list[Path], horizon: int) -> dict[str, Any]:
@@ -136,21 +137,61 @@ def score(actor: SensorPolicy, a: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def train(source: Path, out: Path, steps: int, seed: int) -> None:
-    torch.set_num_threads(3)
+def train(
+    source: Path,
+    out: Path,
+    steps: int,
+    seed: int,
+    *,
+    append: tuple[Path, ...] = (),
+    validation_group: str | None = None,
+    decay_steps: int | None = None,
+    resume: Path | None = None,
+    threads: int = 3,
+) -> None:
+    """Fit through an absolute update count, optionally extending an earlier fit."""
+    started = perf_counter()
+    torch.set_num_threads(threads)
     torch.manual_seed(seed)
-    groups = {}
-    for path in sorted(source.glob("*.npz")):
-        with np.load(path) as a:
-            groups[path] = str(a["group"])
-    # Hold a complete start out of the fit and diagnostics of other starts.
-    key = sorted(set(groups.values()))[0]
-    train_files = [p for p, g in groups.items() if g != key]
-    valid_files = [p for p, g in groups.items() if g == key]
+    previous: dict[str, Any] = {}
+    if resume is not None:
+        previous = json.loads((resume / "fit.json").read_text())
+        if steps <= previous["steps"] or out.resolve() == resume.resolve():
+            raise ValueError("Continue to a later step in a new output directory")
+        if seed != previous["seed"]:
+            raise ValueError("Use the original seed to continue this fit")
+        validation_group = previous["validation_group"]
+        decay_steps = previous["decay_steps"]
+    if decay_steps is None:
+        decay_steps = steps
+    paths: dict[str, Path] = {}
+    groups: dict[str, str] = {}
+    files: dict[str, str] = {}
+    for folder in (source, *append):
+        for path in sorted(folder.glob("*.npz")):
+            if path.name in paths:
+                raise ValueError(f"Episode names must be unique: {path.name}")
+            paths[path.name] = path
+            with np.load(path) as a:
+                groups[path.name] = str(a["group"])
+            files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        # A new collection must never choose the diagnostic split.
+        if validation_group is None:
+            validation_group = min(groups.values())
+    order = aggregate_episodes(files, previous.get("files", {}))
+    train_files = [paths[k] for k in order if groups[k] != validation_group]
+    valid_files = [paths[k] for k in order if groups[k] == validation_group]
     tr = data(train_files, 5)
     val = data(valid_files, 5)
     out.mkdir(parents=True, exist_ok=True)
-    print("Train/diagnostic", len(tr["image"]), len(val["image"]), len(groups), key, flush=True)
+    print(
+        "Train/diagnostic",
+        len(tr["image"]),
+        len(val["image"]),
+        len(groups),
+        validation_group,
+        flush=True,
+    )
     actor = paired_policy(
         tuple(tr["image"].shape[1:]),
         tr["history"].shape[-1],
@@ -159,13 +200,21 @@ def train(source: Path, out: Path, steps: int, seed: int) -> None:
         tr["history"].shape[1],
     )
     world = ResponseModel(tr["state"].shape[1], tr["inputs"].shape[1])
-    fit_response(
-        world, tr["state"], tr["inputs"], tr["windows"][:, :4], steps=1800, batch=128, seed=seed
-    )
+    state: FitState | None = None
+    if resume is None:
+        fit_response(
+            world, tr["state"], tr["inputs"], tr["windows"][:, :4], steps=1800, batch=128, seed=seed
+        )
+    else:
+        actor.load_state_dict(torch.load(resume / "paired.pt", weights_only=True))
+        world.load_state_dict(torch.load(resume / "response.pt", weights_only=True))
+        world.eval().requires_grad_(False)
+        state = torch.load(resume / "optimizer.pt", weights_only=True)
     response = response_errors(world, val)
     print("response", response, flush=True)
     torch.save(world.state_dict(), out / "response.pt")
-    losses = train_sequences(
+    policy_start = perf_counter()
+    losses, checkpoint = train_sequences(
         actor,
         tr["privileged"],
         tr["image"],
@@ -177,7 +226,11 @@ def train(source: Path, out: Path, steps: int, seed: int) -> None:
         batch=16,
         retention=0.8**10,
         seed=seed,
+        decay_steps=decay_steps,
+        resume=state,
     )
+    policy_seconds = perf_counter() - policy_start
+    torch.save(checkpoint, out / "optimizer.pt")
     actor.eval()
     torch.save(actor.state_dict(), out / "paired.pt")
     sensor = SensorPolicy(actor).eval()
@@ -188,18 +241,25 @@ def train(source: Path, out: Path, steps: int, seed: int) -> None:
         seed=seed,
         steps=steps,
         torch=torch.__version__,
-        loss=losses,
+        loss=previous.get("loss", []) + losses,
+        decay_steps=decay_steps,
+        parent_sha256=previous.get("sha256"),
+        threads=threads,
+        updates=steps - previous.get("steps", 0),
+        window_draws=16 * steps,
+        policy_seconds=policy_seconds,
+        elapsed_seconds=perf_counter() - started,
         fit_frames=len(tr["history"]),
         supervised_frames=int(tr["windows"][:, 1:].unique().numel()),
         windows=len(tr["windows"]),
         response=response,
         validation=validation,
         hands=np.bincount(tr["hand"]).tolist(),
-        validation_group=key,
+        validation_group=validation_group,
         counts={str(p): int(sum(tr["phase"] == p)) for p in np.unique(tr["phase"])},
         fit=[p.name for p in train_files],
         held=[p.name for p in valid_files],
-        files={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in groups},
+        files={name: files[name] for name in order},
         onnx_max_error=error,
         sha256=hashlib.sha256((out / "motion.onnx").read_bytes()).hexdigest(),
     )
@@ -213,5 +273,34 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=7611)
+    parser.add_argument(
+        "--append",
+        type=Path,
+        action="append",
+        default=[],
+        help="Additional training directory. Include all earlier rounds.",
+    )
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        help="Parent fit directory. --steps counts updates including the parent.",
+    )
+    parser.add_argument(
+        "--decay-steps", type=int, help="First fit only. Hold 1e-4 after this cosine schedule."
+    )
+    parser.add_argument(
+        "--validation-group", help="Hold out all episodes sharing this initial-state hash."
+    )
+    parser.add_argument("--threads", type=int, default=3)
     args = parser.parse_args()
-    train(args.windows, args.out, args.steps, args.seed)
+    train(
+        args.windows,
+        args.out,
+        args.steps,
+        args.seed,
+        append=tuple(args.append),
+        resume=args.resume,
+        decay_steps=args.decay_steps,
+        validation_group=args.validation_group,
+        threads=args.threads,
+    )

@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import numpy as np
 import onnxruntime as ort
@@ -129,6 +129,16 @@ def export(model: MultiEncoderAE, path: Path, view: Tensor, history: Tensor) -> 
     return float(np.abs(measured - target).max())
 
 
+class FitState(TypedDict):
+    """Continuation state at the boundary between two rounds of imitation."""
+
+    steps: int
+    optimizer: dict[str, Any]
+    schedule: dict[str, Any]
+    sampler: Tensor
+    rng: Tensor
+
+
 def train_sequences(
     model: MultiEncoderAE,
     reference: Tensor,
@@ -142,22 +152,36 @@ def train_sequences(
     retention: float,
     seed: int,
     objective: Callable[[Tensor, Tensor], Tensor],
-) -> list[float]:
+    decay_steps: int,
+    resume: FitState | None = None,
+) -> tuple[list[float], FitState]:
     """Distill paired visual commands through a first-order command filter.
 
     Each row of windows indexes consecutive exposures in one demonstration.
     The two routes always train on the same sequences. The command filter is
     unrolled in time, so later targets supervise earlier requests. Frames
     themselves are recorded, not a learned simulation of image formation.
+
+    Steps count optimizer updates across all rounds. New demonstrations
+    extend the window pool. The original observation normalization and
+    cosine schedule stay fixed when the pool grows.
     """
     generator = torch.Generator().manual_seed(seed)
     model.train()
-    model.obs_normalizer.update(history[:, -1])
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps, eta_min=1e-4)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, decay_steps, eta_min=1e-4)
+    start = 0
+    if resume is None:
+        model.obs_normalizer.update(history[:, -1])
+    else:
+        start = resume["steps"]
+        optimizer.load_state_dict(resume["optimizer"])
+        schedule.load_state_dict(resume["schedule"])
+        generator.set_state(resume["sampler"])
+        torch.set_rng_state(resume["rng"])
     horizon = windows.shape[1]
     losses = []
-    for i in range(steps):
+    for i in range(start, steps):
         rows = torch.randint(len(windows), (batch,), generator=generator)
         selected = windows[rows].repeat(2, 1)
         index = selected.flatten()
@@ -169,13 +193,20 @@ def train_sequences(
         fit = torch.nn.functional.smooth_l1_loss(action, y[:, 1:], beta=0.2)
         smooth = torch.diff(u, dim=1).square().mean()
         loss = fit + 0.18 * alignment + 0.04 * smooth
-        if i >= steps // 2:
+        if i >= decay_steps // 2:
             loss = loss + objective(selected[:, 1:], action)
         optimizer.zero_grad(set_to_none=True)
         torch.autograd.backward(loss)
         optimizer.step()
-        schedule.step()
+        if i < decay_steps:
+            schedule.step()
         if i % 100 == 0 or i == steps - 1:
             losses.append(float(loss.detach()))
             print(i, "loss", round(losses[-1], 5), flush=True)
-    return losses
+    return losses, FitState(
+        steps=steps,
+        optimizer=optimizer.state_dict(),
+        schedule=schedule.state_dict(),
+        sampler=generator.get_state(),
+        rng=torch.get_rng_state(),
+    )
