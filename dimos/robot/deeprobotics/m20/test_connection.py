@@ -1022,6 +1022,8 @@ def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -
         return charge_busy()
 
     late_sends: list[Thread] = []
+    # the sender's own result, so a handler that raised can't pass for one that dropped the velocity
+    outcome: Future[None] = Future()
 
     def send_late_velocity(_goal: Any) -> None:
         if len(robot.sent("goal")) != 2:
@@ -1031,6 +1033,9 @@ def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -
         def send() -> None:
             try:
                 robot.publish("requested_cmd_vel", velocity)
+                outcome.set_result(None)
+            except BaseException as error:
+                outcome.set_exception(error)
             finally:
                 # also set when the handler drops it without reaching the lock, so nothing hangs
                 waiting.set()
@@ -1050,6 +1055,7 @@ def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -
     for sender in late_sends:
         sender.join()
     assert len(late_sends) == 1
+    outcome.result()
     assert robot.sent("cmd_vel") == []
 
 

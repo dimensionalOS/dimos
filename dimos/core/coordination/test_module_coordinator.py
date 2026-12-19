@@ -1591,18 +1591,25 @@ def test_list_streams_keeps_healthy_modules_when_one_is_silent_or_closed() -> No
     assert coordinator.list_streams() == [healthy._replace(module="healthy")]
 
 
-def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer() -> None:
+def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer(
+    mocker: MockerFixture,
+) -> None:
     from dimos.core.introspection.module.info import StreamDescriptor
 
     late = StreamDescriptor("Late", "map", "out", "Map", "map", None, None)
+    # a listing that waited on the retry would block here for good, so returning at all shows it didn't wait
+    mocker.patch("dimos.core.coordination.module_coordinator.STREAM_QUERY_TIMEOUT_S", 3600.0)
 
     class Query:
         def __init__(self) -> None:
             self.asked = 0
             self.answering = False
+            self.retry_held = threading.Event()
 
         def call_with_timeout(self, rpc_timeout: float | None) -> Any:
             self.asked += 1
+            if self.asked == 2:
+                self.retry_held.wait()
             if not self.answering:
                 raise TimeoutError("never answered")
             return [late]
@@ -1613,21 +1620,21 @@ def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer() -> N
             self.get_stream_descriptors = Query()
 
     proxy = Proxy()
+    query = proxy.get_stream_descriptors
     coordinator = ModuleCoordinator()
     # no public way to deploy a module that never answers, so the fake goes straight in
     coordinator._deployed_modules = {"late": proxy}
 
     # the first listing waits for it and it misses
     assert coordinator.list_streams() == []
-    # the next asks again in the background and returns without waiting for it
+    # the next asks again and returns while that retry is still held
     assert coordinator.list_streams() == []
-    wait([coordinator._stream_queries[proxy]])
-    assert proxy.get_stream_descriptors.asked == 2
-    # once it answers, a background ask picks it up, and a later listing includes it without waiting again
-    proxy.get_stream_descriptors.answering = True
-    coordinator.list_streams()
+    # once it answers, a later listing includes the retry's answer without waiting again
+    query.answering = True
+    query.retry_held.set()
     wait([coordinator._stream_queries[proxy]])
     assert coordinator.list_streams() == [late._replace(module="late")]
+    assert query.asked == 2
 
 
 def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline() -> None:

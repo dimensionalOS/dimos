@@ -114,8 +114,10 @@ class ModuleCoordinator(Resource):
         self._deployed_modules = {}
         # in-flight stream queries by proxy: reused while running, so a silent module holds one thread
         self._stream_queries: dict[ModuleProxyProtocol, Future[list[StreamDescriptor]]] = {}
-        # stream queries whose module missed a listing's deadline; guarded by _modules_lock
+        # stream queries whose module missed a listing's deadline
         self._missed_queries: set[Future[list[StreamDescriptor]]] = set()
+        # guards the stream query bookkeeping; held only briefly, never through a restart or deploy
+        self._stream_queries_lock = threading.Lock()
         self._instance_classes: dict[str, type[ModuleBase]] = {}
         self._deployed_atoms: dict[str, BlueprintAtom] = {}
         self._resolved_module_refs: dict[tuple[str, str], str] = {}
@@ -265,7 +267,7 @@ class ModuleCoordinator(Resource):
         # snapshot and cache under one lock, so a stale listing can't replace a restarted module's query
         asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
         waited: set[Future[list[StreamDescriptor]]] = set()
-        with self._modules_lock:
+        with self._modules_lock, self._stream_queries_lock:
             for module in self._deployed_modules.values():
                 previous = self._stream_queries.get(module)
                 if previous is None:
@@ -289,7 +291,8 @@ class ModuleCoordinator(Resource):
             self._missed_queries &= set(asks)
         _done, late = wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
         descriptors: list[StreamDescriptor] = []
-        with self._modules_lock:
+        # not _modules_lock, which a restart holds throughout, so answers already in still make the deadline
+        with self._stream_queries_lock:
             for future, module in asks.items():
                 if future in late or timed_out(future):
                     if future in waited:
