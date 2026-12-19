@@ -502,12 +502,15 @@ def inspect_episode_quality(
         report.valid = False
         return report
     timestamps = {key: series.timestamps for key, series in features.items()}
+    video_keys: dict[str, str] = {}
     for key, spec in streams.items():
         values = timestamps[key]
         if not values:
             report.rejection_reasons.append(f"{key}: stream {spec.stream!r} has no episode data")
 
         if spec.dtype == "video":
+            # Projections of one source share timestamps and selected indices.
+            video_keys[spec.stream] = key
             if len(values) > 1:
                 duration = values[-1] - values[0]
                 rate = (len(values) - 1) / duration if duration > 0 else 0.0
@@ -530,6 +533,8 @@ def inspect_episode_quality(
 
     plan = _alignment_plan(features, sync, quality)
     report.expected_frames = len(plan.targets)
+    report.reused_video_frames = dict.fromkeys(video_keys, 0)
+    previous: _AlignedFrame | None = None
     reported_frame_error = False
     for frame in plan.frames:
         errors = _frame_errors(frame, features)
@@ -538,9 +543,22 @@ def inspect_episode_quality(
             if not reported_frame_error:
                 report.rejection_reasons.extend(errors)
                 reported_frame_error = True
-        else:
-            report.emitted_frames += 1
-            report.filled_frames += frame.filled
+            continue
+        report.emitted_frames += 1
+        report.filled_frames += frame.filled
+
+        selected_times = []
+        for stream, key in video_keys.items():
+            index = frame.indices[key]
+            selected_times.append(timestamps[key][index])
+            if previous is not None and previous.indices[key] == index:
+                report.reused_video_frames[stream] += 1
+        previous = frame
+        if len(selected_times) > 1:
+            spread_ms = (max(selected_times) - min(selected_times)) * 1000.0
+            if report.max_camera_spread_ms is None or spread_ms > report.max_camera_spread_ms:
+                report.max_camera_spread_ms = spread_ms
+
     report.max_alignment_error_ms = plan.max_error_s * 1000.0
     if quality.mode == "strict" and plan.first_incomplete is not None:
         report.rejection_reasons.append(
