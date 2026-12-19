@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -35,7 +36,6 @@ from dimos.utils.testing.domain_process import run_in_workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -348,3 +348,37 @@ class TestRestartCLI:
         assert "missing original command" in result.output
         assert proc.poll() is None
         assert entry.registry_path.exists()
+
+    def test_restart_reloads_saved_cwd_dotenv_and_preserves_exports(
+        self, sleeper, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        install, saved, caller = tmp_path / "install", tmp_path / "saved", tmp_path / "caller"
+        for directory in (install, saved, caller):
+            directory.mkdir()
+        (install / "dimos").symlink_to(Path(__file__).resolve().parents[1])
+        (saved / ".env").write_text("N_WORKERS=3\nREPLAY_DB=saved.db\n")
+        (caller / ".env").write_text("N_WORKERS=5\nROBOT_MODEL=stale\n")
+        state = tmp_path / "state"
+        monkeypatch.setattr(run_registry, "REGISTRY_DIR", state / "dimos" / "runs")
+        domain = default_domain_id(saved)
+        _entry(
+            "restart-dotenv",
+            sleeper().pid,
+            cwd=str(saved),
+            domain_id=domain,
+            original_argv=["dimos", "show-config"],
+        )
+        env = {
+            "HOME": str(tmp_path),
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": os.pathsep.join([str(install), os.environ.get("PYTHONPATH", "")]),
+            "XDG_STATE_HOME": str(state),
+            "REPLAY_DB": "exported.db",
+            "_DIMOS_DOTENV_KEYS": json.dumps(["REPLAY_DB"]),
+        }
+        cmd = [sys.executable, "-m", "dimos.cli.entry", "--domain-id", domain, "restart", "--force"]
+        res = subprocess.run(cmd, cwd=caller, env=env, capture_output=True, text=True, timeout=30)
+        assert res.returncode == 0, res.stderr
+        out = set(res.stdout.splitlines())
+        assert {"n_workers: 3", "robot_model: None", "replay_db: exported.db"} <= out
+        assert f"domain_id: {domain}" in out

@@ -29,7 +29,7 @@ from pydantic import ValidationError
 import typer
 
 from dimos.cli.commands.record import stop_recorders
-from dimos.cli.environment import set_domain_env
+from dimos.cli.environment import clear_cli_dotenv, set_domain_env
 from dimos.constants import CONFIG_DIR, LOG_DIR
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
@@ -768,6 +768,7 @@ def restart(
     # another directory never moves the stack onto the caller's directory domain.
     if entry.cwd and Path(entry.cwd).is_dir():
         os.chdir(entry.cwd)
+    clear_cli_dotenv()
     if entry.has_automatic_domain:
         set_domain_env(os.environ, None)
     elif entry.domain_id is not None and not _argv_has_domain_flag(entry.original_argv):

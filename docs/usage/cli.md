@@ -292,6 +292,10 @@ Reads saved CLI args from the run registry, stops the current instance, then re-
 
 The new instance runs on the Python that runs `dimos restart`, not on the stored program path. So a restart also works after dimOS was installed again in another folder: run `restart` from the new install.
 
+Restart reloads unchanged `.env` values from the saved directory and keeps shell overrides and CLI flags passed to `dimos run` (for example `dimos --n-workers 5 run ...`). Inside `dimos shell`, setting a variable to its inherited value looks unchanged. Before restarting from IPython, return to the attached workspace (if you used `%cd`) and pass its domain, for example `!_DIMOS_DOTENV_KEYS= N_WORKERS=5 dimos --domain-id demo restart` after `dimos --domain-id demo shell`. `dimos restart` targets the most recent matching run in the current workspace, so `--domain-id` alone does not disambiguate domains shared across worktrees; omit `--domain-id` only when the command resolves the intended domain in the intended workspace.
+
+Clearing `_DIMOS_DOTENV_KEYS` treats **all** already inherited settings as exports for that one command, so edits to other already inherited `.env` keys will not reload (new keys still load) and `dimos agent` will not filter those inherited keys. Use it per command rather than exporting it globally.
+
 ### `dimos log`
 
 View logs from a dimOS run.
