@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+from concurrent.futures import wait
 import importlib
 import sys
 import threading
@@ -1588,3 +1589,42 @@ def test_list_streams_keeps_healthy_modules_when_one_is_silent_or_closed() -> No
     }
 
     assert coordinator.list_streams() == [healthy._replace(module="healthy")]
+
+
+def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer() -> None:
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    late = StreamDescriptor("Late", "map", "out", "Map", "map", None, None)
+
+    class Query:
+        def __init__(self) -> None:
+            self.asked = 0
+            self.answering = False
+
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            self.asked += 1
+            if not self.answering:
+                raise TimeoutError("never answered")
+            return [late]
+
+    class Proxy:
+        def __init__(self) -> None:
+            self.instance_name = "late"
+            self.get_stream_descriptors = Query()
+
+    proxy = Proxy()
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that never answers, so the fake goes straight in
+    coordinator._deployed_modules = {"late": proxy}
+
+    # the first listing waits for it and it misses
+    assert coordinator.list_streams() == []
+    # the next asks again in the background and returns without waiting for it
+    assert coordinator.list_streams() == []
+    wait([coordinator._stream_queries[proxy]])
+    assert proxy.get_stream_descriptors.asked == 2
+    # once it answers, the next listing asks in the background; the one after waits for it and includes it
+    proxy.get_stream_descriptors.answering = True
+    assert coordinator.list_streams() == []
+    wait([coordinator._stream_queries[proxy]])
+    assert coordinator.list_streams() == [late._replace(module="late")]

@@ -257,18 +257,28 @@ class ModuleCoordinator(Resource):
             threading.Thread(target=run, name="stream-query", daemon=True).start()
             return query
 
+        def missed(query: Future[list[StreamDescriptor]] | None) -> bool:
+            return query is not None and (
+                not query.done() or isinstance(query.exception(), TimeoutError)
+            )
+
         # snapshot and cache under one lock, so a stale listing can't replace a restarted module's query
         asks: dict[Future[list[StreamDescriptor]], ModuleProxyProtocol] = {}
+        # a module that missed its last deadline is asked again but not waited on, so it costs later listings nothing
+        waited: set[Future[list[StreamDescriptor]]] = set()
         with self._modules_lock:
             for module in self._deployed_modules.values():
-                query = self._stream_queries.get(module)
-                if query is None or query.done():
-                    query = start(module)
+                previous = self._stream_queries.get(module)
+                query = previous if previous is not None and not previous.done() else start(module)
+                if not missed(previous):
+                    waited.add(query)
                 asks[query] = module
             self._stream_queries = {module: query for query, module in asks.items()}
-        _done, late = wait(asks, timeout=STREAM_QUERY_TIMEOUT_S)
+        _done, late = wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
         descriptors: list[StreamDescriptor] = []
         for future, module in asks.items():
+            if future not in waited:
+                continue
             if future in late or isinstance(future.exception(), TimeoutError):
                 logger.warning(
                     "module never answered its stream query", module=module.instance_name
