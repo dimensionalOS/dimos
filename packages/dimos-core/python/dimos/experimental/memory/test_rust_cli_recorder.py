@@ -266,7 +266,7 @@ def test_prepare_reuses_the_built_recorder(
     monkeypatch.setattr(global_config, "build_native", False)
     executable = (
         tmp_path
-        / "dimos/experimental/memory/transport_recorder/result/bin/dimos-transport-recorder"
+        / "packages/dimos-core/crates/dimos-transport-recorder/result/bin/dimos-transport-recorder"
     )
     executable.parent.mkdir(parents=True)
     executable.touch()
@@ -311,7 +311,7 @@ def test_prepare_builds_a_missing_recorder(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(global_config, "build_native", False)
-    source = tmp_path / "dimos/experimental/memory/transport_recorder"
+    source = tmp_path / "packages/dimos-core/crates/dimos-transport-recorder"
     executable = source / "result/bin/dimos-transport-recorder"
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     mocker.patch("dimos.core.native_module.shutil.which", return_value="/usr/bin/nix")

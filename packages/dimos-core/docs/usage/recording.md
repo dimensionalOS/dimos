@@ -77,7 +77,7 @@ drops messages and counts the drops per stream, so it never slows the run. Its
 log is `logs/<run-id>/recorder-memory.log`, with a warning when it drops and a
 health line every minute (memory, messages written and dropped per stream, lag
 and file size). These limits and periods are fields of `RecorderConfig` in
-`dimos/experimental/memory/rust_cli_recorder.py`.
+`packages/dimos-core/python/dimos/experimental/memory/rust_cli_recorder.py`.
 
 ### Recording a running instance
 
