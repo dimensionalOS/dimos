@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Compare feedback choices from the same saved state before executing the winner."""
+"""Compare controls and short sequences using exact simulator restoration."""
 
-from collections.abc import Callable, Iterable
-from typing import TypeVar
+from collections.abc import Callable, Iterable, Sequence
+from typing import NamedTuple, TypeVar
 
 Policy = TypeVar("Policy")
 Sample = TypeVar("Sample")
@@ -40,3 +40,70 @@ def search(
         raise ValueError("No candidate submitted")
     restore()
     return best[1], best[2], scores
+
+
+class Progress(NamedTuple):
+    """Rank a probe at one boundary. A preferred branch is tried immediately."""
+
+    score: float
+    viable: bool
+    preferred: bool
+
+
+def plan(
+    stages: Sequence[Sequence[Policy]],
+    capture: Callable[[], Callable[[], None]],
+    probe: Callable[[tuple[Policy, ...]], Progress],
+    *,
+    budget: int,
+) -> tuple[Policy, ...]:
+    """Find a sequence by shooting one segment at a time from exact snapshots.
+
+    Probe executes just the last choice in the supplied path. Try a preferred
+    continuation immediately. Otherwise compare the viable alternatives at
+    that boundary before choosing which one to explore next. If all children
+    fail, spend the remaining probes revisiting the preceding decision.
+
+    Always rewind. When the budget runs out, return the highest-scoring path
+    at the deepest boundary reached. Its length records the actual horizon.
+    Re-execution and independent grading belong to the caller.
+    """
+    root = capture()
+    best = (-1, float("-inf"))
+    path: tuple[Policy, ...] = ()
+    spent = 0
+
+    def visit(prefix: tuple[Policy, ...], rewind: Callable[[], None]) -> bool:
+        nonlocal path, best, spent
+        step = len(prefix)
+        pending: list[tuple[float, tuple[Policy, ...], Callable[[], None]]] = []
+        for action in stages[step]:
+            if spent >= budget:
+                return False
+            rewind()
+            child = (*prefix, action)
+            value = probe(child)
+            spent += 1
+            if (step, value.score) > best:
+                best = (step, value.score)
+                path = child
+            if step + 1 == len(stages):
+                if value.preferred:
+                    path = child
+                    return True
+            elif value.preferred:
+                if visit(child, capture()):
+                    return True
+            elif value.viable:
+                pending.append((value.score, child, capture()))
+        for _, child, resume in sorted(pending, key=lambda p: p[0], reverse=True):
+            if visit(child, resume):
+                return True
+        return False
+
+    try:
+        if stages:
+            visit((), root)
+    finally:
+        root()
+    return path
