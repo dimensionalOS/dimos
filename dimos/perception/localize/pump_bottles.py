@@ -20,11 +20,15 @@ the tote rim. A neck confined to the image is not sufficient. Check the
 pump in metric 3-D and fit the loose bottle's *body* for the grasp.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from dimos.manipulation.surfaces import WorkSurface
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -45,6 +49,7 @@ class PumpInventory:
     loose: tuple[XY, ...]
     loose_widths: tuple[float, ...] = ()  # full body widths in metres, in loose order
     loose_yaws: tuple[float, ...] = ()  # nearest square face, radians. Round bodies use zero
+    loose_pumps: tuple[XY | None, ...] = ()  # visible crown centers, None for cropped necks
 
 
 def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
@@ -75,12 +80,28 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
         groups = labels[tuple(indices.T)]
         return [np.flatnonzero(groups == group) for group in range(1, count)]
 
+    def surfaces(group: NDArray[np.int64]) -> Iterator[tuple[NDArray[np.int64], bool]]:
+        # A leaning bottle can project across a neighbour's paddle. Separate
+        # surfaces in XYZ before a wall crossing the top of the search slab
+        # can become a false crown or obscure the real one underneath.
+        cloud = visible[group]
+        above = cloud[:, 2] >= bench.height + 0.189
+        if not above.any():
+            yield group, False
+            return
+        pairs = cKDTree(cloud).query_pairs(2 * cell_m, output_type="ndarray")
+        graph = coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(group), len(group)))
+        count, labels = connected_components(graph, directed=False)
+        for i in range(count):
+            if not np.any(labels[above] == i):
+                yield group[labels == i], True
+
     # Two pump levers can touch even when the stems below them are
     # completely separate. Partition a shared crown about observed necks,
     # then test the dimensions of each crown independently.
     stem_z = bench.height + 0.162
     clusters: list[tuple[NDArray[np.int64], bool]] = []
-    for group in components(bins):
+    for group, shared in (part for blob in components(bins) for part in surfaces(blob)):
         if len(group) < 20:
             continue
         points_in_group = visible[group]
@@ -95,7 +116,7 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
             nearest = np.linalg.norm(xy - np.array(stems), axis=2).argmin(axis=1)
             clusters.extend((group[nearest == i], True) for i in range(len(stems)))
         else:
-            clusters.append((group, False))
+            clusters.append((group, shared))
     result: list[XY] = []
     top_row = mask[0].sum()
     for indices, shared in clusters:
@@ -115,10 +136,20 @@ def pump_tops(points: Cloud, bench: WorkSurface) -> tuple[XY, ...]:
         if cap_z > stem_z and (len(crown) < 12 or max(sides) <= 0.026):
             crown = cluster[cluster[:, 2] > stem_z]
             center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
-        elif top < stem_z and np.any(indices < top_row):
-            # The image boundary cuts through the collar. Pair its full
-            # visible depth with a bottle-width shoulder below it.
-            crown = cluster
+        elif cap_z <= stem_z and (
+            max(sides) <= 0.026 or (top < stem_z and np.any(indices < top_row))
+        ):
+            # A clipped collar ends at the image edge. A low, inclined one
+            # must reach the shoulder band in the same neighbourhood. Both
+            # require a bottle-width shoulder and a full collar footprint.
+            if np.any(indices < top_row):
+                crown = cluster
+            else:
+                neck = points[(z > bench.height + 0.135) & (z < stem_z)]
+                distance = np.linalg.norm(neck[:, :2] - cluster[:, :2].mean(axis=0), axis=1)
+                crown = neck[distance < 0.030]
+                if not len(crown) or crown[:, 2].min() > bench.height + 0.140:
+                    continue
             center, sides, _ = cv2.minAreaRect(np.ascontiguousarray(crown[:, :2]))
             shoulder = points[(z > bench.height + 0.120) & (z < bench.height + 0.140), :2]
             radius = np.linalg.norm(shoulder - center, axis=1)
@@ -272,6 +303,7 @@ def inventory(
             outside.append(top)
         else:
             raise ValueError("Pump too close to the rim to assign reliably")
+    visible_pumps = len(outside)
     # A distant bottle can have its pump paddle above the top image row.
     # A clipped neck only seeds a measured loose-body fit, never a packed count.
     for neck in _cropped_necks(points, bench):
@@ -288,6 +320,7 @@ def inventory(
         tuple(center for center, _, _ in bodies),
         tuple(width for _, width, _ in bodies),
         tuple(yaw for _, _, yaw in bodies),
+        tuple(top if i < visible_pumps else None for i, top in enumerate(outside)),
     )
 
 

@@ -249,6 +249,28 @@ def test_tilted_pump_is_measured_below_its_tip(heading: float) -> None:
     assert not pump_tops(paddle[:, -10:], BENCH)
 
 
+def test_inclined_collar_requires_visible_shoulder() -> None:
+    x, y = np.meshgrid(np.linspace(-0.018, 0.018, 19), np.linspace(-0.008, 0.008, 9))
+    collar = np.stack((x, y, BENCH.height + 0.149 + 0.70 * x), axis=-1).astype(np.float32)
+    shoulder = np.stack((x * 1.6, y * 2.0, np.full_like(x, BENCH.height + 0.126)), axis=-1).astype(
+        np.float32
+    )
+    assert not pump_tops(np.vstack([np.zeros_like(shoulder), collar]), BENCH)
+    np.testing.assert_allclose(
+        pump_tops(np.vstack([shoulder, collar]), BENCH), [(0, 0)], atol=0.002
+    )
+
+
+def test_overhanging_body_crossing_paddle_in_projection() -> None:
+    x, y = np.meshgrid(np.linspace(-0.019, 0.019, 20), np.linspace(-0.009, 0.009, 10))
+    paddle = np.stack((x, y, np.full_like(x, BENCH.height + 0.170)), axis=-1).astype(np.float32)
+    wall = np.stack((x + 0.028, y, np.full_like(x, BENCH.height + 0.191)), axis=-1).astype(
+        np.float32
+    )
+    assert not pump_tops(wall, BENCH)
+    np.testing.assert_allclose(pump_tops(np.vstack([wall, paddle]), BENCH), [(0, 0)], atol=0.001)
+
+
 def test_camera_cut_through_collar_requires_visible_shoulder() -> None:
     x, y = np.meshgrid(np.linspace(-0.017, 0.017, 19), np.linspace(0.006, -0.006, 9))
     collar = np.stack((x, y, BENCH.height + 0.155 + y * 0.75), axis=-1).astype(np.float32)
