@@ -316,3 +316,16 @@ def Mesh "stale" (
         "a.obj": None,
         "b.usdc": None,
     }
+
+
+def test_a_kept_file_sits_in_the_tree_itself_so_a_reader_resolving_links_finds_its_neighbors(
+    tmp_path: Path,
+) -> None:
+    namespace = f"files_{uuid.uuid4().hex[:8]}"
+    with _providing(_robot(tmp_path / "robot"), namespace) as (_, announce, _asked):
+        announce()
+        usd = fetch_hardware_files(namespace, tmp_path / "cache")
+    laid_out = [path for path in usd.parent.rglob("*") if not path.is_dir()]
+    # The Rust USD reader resolves a symlinked layer to the store, where the texture named beside it is not.
+    assert laid_out and not [path for path in laid_out if path.is_symlink()]
+    assert all(path.resolve().parent == path.parent.resolve() for path in laid_out)

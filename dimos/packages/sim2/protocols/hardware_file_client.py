@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable
 import os
 from pathlib import Path
 import posixpath
+import shutil
 import threading
 import uuid
 
@@ -234,13 +235,17 @@ def _write(path: Path, data: bytes) -> Path:
 
 
 def _link(tree: Path, uri: str, stored: Path) -> Path:
-    """``uri`` under the module's tree, pointing at the kept file."""
+    """``uri`` under the module's tree, the kept file hard-linked there: a symlink would send a reader that resolves it (the Rust USD reader does) to the store, where the files the layer names beside it are not."""
     linked = tree / uri
-    if linked.is_symlink() and linked.resolve() == stored.resolve():
+    if not linked.is_symlink() and linked.exists() and linked.samefile(stored):
         return linked
     linked.parent.mkdir(parents=True, exist_ok=True)
     partial = linked.with_name(f".{linked.name}.{uuid.uuid4().hex}")
-    partial.symlink_to(stored)
+    try:
+        os.link(stored, partial)
+    except OSError:
+        # Another filesystem: a copy, the store's file left as it is.
+        shutil.copyfile(stored, partial)
     os.replace(partial, linked)
     return linked
 
