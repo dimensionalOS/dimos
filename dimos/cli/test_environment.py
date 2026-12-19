@@ -133,17 +133,40 @@ def test_load_cli_dotenv_keeps_workdir_host_values_out_of_host_config(
                 os.environ["ZENOH_CONNECT"],
             ) == (want_host, want_ip, f"tcp/{want_ip}:7447")
 
-    # PYTHON_DOTENV_DISABLED=1 must disable both isolated Host and ordinary loading
-    # whether inherited via a dotenv marker or explicitly exported.
-    (checkout / ".env").write_text("PYTHON_DOTENV_DISABLED=1\n")
-    monkeypatch.setattr(os, "environ", {})
+    # Under PYTHON_DOTENV_DISABLED, a checkout child keeps its parent's resolved Host endpoint
+    # and skips loading new checkout settings, explicit overrides win, and installed mode stays
+    # isolated on private host.env.
+    monkeypatch.setattr("dimos.hosted.config.IS_CHECKOUT", True)
+    monkeypatch.setitem(HostConfig.model_config, "env_file", checkout / ".env")
+    (checkout / ".env").write_text(
+        "ROBOT_IP=192.0.2.51\nHOST__CONNECT=tcp/${ROBOT_IP}:7447\nHOST__NAME=checkout-host\n"
+    )
+    (workdir / ".env").write_text("PYTHON_DOTENV_DISABLED=1\n")
+    monkeypatch.setattr(os, "environ", {"ROBOT_IP": "192.0.2.20"})
     environment.load_cli_dotenv()
     disabled_parent = dict(os.environ)
-    (checkout / ".env").write_text("HOST__CONNECT=tcp/192.0.2.51:7447\nROBOT_IP=192.0.2.51\n")
-    for env_in in (dict(disabled_parent), {"PYTHON_DOTENV_DISABLED": "1"}):
+    assert HostConfig().connect == "tcp/192.0.2.20:7447"
+
+    environment.load_cli_dotenv()
+    assert HostConfig().connect == "tcp/192.0.2.20:7447"
+
+    for env_in in (
+        {**disabled_parent, "HOST__CONNECT": "tcp/192.0.2.77:7447"},
+        {"host__connect": "tcp/192.0.2.77:7447", **disabled_parent},
+    ):
         monkeypatch.setattr(os, "environ", env_in)
         environment.load_cli_dotenv()
-        assert "HOST__CONNECT" not in os.environ and "ROBOT_IP" not in os.environ
+        assert HostConfig().connect == "tcp/192.0.2.77:7447"
+
+    monkeypatch.setattr(os, "environ", {"PYTHON_DOTENV_DISABLED": "1"})
+    environment.load_cli_dotenv()
+    assert HostConfig().connect == "" and "ROBOT_IP" not in os.environ
+
+    monkeypatch.setattr(environment, "IS_CHECKOUT", False)
+    monkeypatch.setattr(os, "environ", dict(disabled_parent))
+    environment.load_cli_dotenv()
+    pkg = HostConfig(_env_file=private)
+    assert (pkg.name, pkg.connect) == ("private-host", "")
 
 
 def test_clear_cli_dotenv_refreshes_inherited_dotenv_and_keeps_overrides(

@@ -19,11 +19,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 import socket
+from typing import Any
 
 from dotenv import set_key, unset_key
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dimos.cli.environment import dotenv_disabled
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, IS_CHECKOUT
 from dimos.core.global_config import ENV_FILE
 
@@ -44,6 +46,11 @@ class HostConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="HOST__", env_file=HOST_ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )
+
+    def __init__(self, **values: Any) -> None:
+        if "_env_file" not in values and IS_CHECKOUT and dotenv_disabled():
+            values["_env_file"] = None
+        super().__init__(**values)
 
     name: str = Field(default_factory=socket.gethostname)
     # Comma-separated tags, key or key=value, added to the auto-detected ones.

@@ -82,17 +82,34 @@ def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None)
         environment["DIMOS_DOMAIN_ID"] = domain_id
 
 
+def dotenv_disabled() -> bool:
+    """Match python-dotenv's PYTHON_DOTENV_DISABLED opt-out without private imports."""
+    return os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in {"1", "true", "t", "yes", "y"}
+
+
 def load_cli_dotenv() -> None:
     markers = _dotenv_markers()
+    disabled = dotenv_disabled()
+    explicit_hosts = {
+        name.upper()
+        for name in os.environ
+        if name not in markers and name.upper().startswith("HOST__")
+    }
+    # Keep checkout Host values when dotenv loading is disabled unless shadowed by an explicit
+    # case variant. Package installs still drop inherited checkout Host values.
     for name in [
-        key for key, tok in markers.items() if tok is not None and key.upper().startswith("HOST__")
+        key
+        for key, tok in markers.items()
+        if tok is not None
+        and key.upper().startswith("HOST__")
+        and (not (IS_CHECKOUT and disabled) or key.upper() in explicit_hosts)
     ]:
         del os.environ[name]
         del markers[name]
     inherited = set(os.environ)
     inherited_host = {name.upper() for name in inherited if name.upper().startswith("HOST__")}
     refreshed_hosts: dict[str, str] = {}
-    if IS_CHECKOUT:
+    if IS_CHECKOUT and not disabled:
         checkout_dotenv = DIMOS_PROJECT_ROOT / ".env"
         # When unchanged inherited dotenv vars exist, evaluate checkout HOST__* against
         # actual exports and the current checkout .env without leaving refreshed Host
