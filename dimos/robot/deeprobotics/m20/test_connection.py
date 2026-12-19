@@ -29,7 +29,7 @@ from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32
-from dimos.robot.deeprobotics.m20.connection import M20Connection, dock_failure
+from dimos.robot.deeprobotics.m20.connection import M20Connection, MonotonicClock, dock_failure
 from dimos.robot.deeprobotics.m20.constants import (
     BASIC_SERVER_BASIC_STATUS_COMMAND,
     BASIC_SERVER_BATTERY_STATUS_COMMAND,
@@ -113,57 +113,53 @@ class FakeTransport:
         self.subscribers.clear()
 
 
-class FakeClock:
+class FakeClock(MonotonicClock):
     """Monotonic time that moves only on advance(), and can wait until the module's threads are all idle."""
 
     def __init__(self) -> None:
-        self.now = 100.0
+        self.time = 100.0
         self._books = Condition()
-        # notifies of the module's state condition so far, and the count each thread had seen when it last woke
+        # wakeups of the module's state condition so far, and the count each thread had seen when it last woke
         self._generation = 0
         self._seen: dict[int, int] = {}
         self._parked: set[int] = set()
-        self._state: Condition | None = None
+        self._condition: Condition | None = None
 
-    def __call__(self) -> float:
-        return self.now
+    def now(self) -> float:
+        return self.time
 
-    def attach(self, state: Condition) -> None:
-        """Route the module's state-condition waits and notifies through this clock."""
-        self._state = state
-        real_wait, real_notify_all = state.wait, state.notify_all
+    def notify_all(self, condition: Condition) -> None:
+        self._condition = condition
+        with self._books:
+            self._generation += 1
+            self._parked.clear()
+            self._books.notify_all()
+        condition.notify_all()
 
-        def notify_all() -> None:
-            with self._books:
-                self._generation += 1
-                self._parked.clear()
-                self._books.notify_all()
-            real_notify_all()
-
-        def wait(timeout: float | None = None) -> bool:
-            me = get_ident()
-            with self._books:
-                # A notify since this thread last woke may have changed what it read, so it looks again first.
-                park = (timeout is None or timeout > 0) and self._seen.get(me) == self._generation
-                if park:
-                    self._parked.add(me)
-                    self._books.notify_all()
+    def wait(self, condition: Condition, timeout: float) -> None:
+        self._condition = condition
+        me = get_ident()
+        with self._books:
+            # A wakeup since this thread last woke may have changed what it read, so it looks again first.
+            park = timeout > 0 and self._seen.get(me) == self._generation
             if park:
-                # untimed: fake time only moves with advance(), which notifies
-                real_wait()
-            with self._books:
-                self._parked.discard(me)
-                self._seen[me] = self._generation
-            return True
-
-        state.wait = wait  # type: ignore[method-assign]
-        state.notify_all = notify_all  # type: ignore[method-assign]
+                self._parked.add(me)
+                self._books.notify_all()
+        if park:
+            # untimed: fake time only moves with advance(), which wakes the module
+            condition.wait()
+        with self._books:
+            self._parked.discard(me)
+            self._seen[me] = self._generation
 
     def advance(self, seconds: float) -> None:
-        assert self._state is not None
-        with self._state:
-            self.now += seconds
-            self._state.notify_all()
+        if self._condition is None:
+            # the module has not waited yet, and every first wait looks again before parking
+            self.time += seconds
+            return
+        with self._condition:
+            self.time += seconds
+            self.notify_all(self._condition)
 
     def settle(self, threads: int) -> None:
         """Wait until exactly `threads` module threads wait on state they have fully read."""
@@ -287,7 +283,6 @@ class Robot:
         )
         for name in INPUTS + OUTPUTS:
             getattr(self.conn, name).transport = FakeTransport()
-        self.clock.attach(self.conn._state_condition)
         self.charge = CHARGE_IDLE
         self.errors: list[int] = []
         self.battery: dict[str, Any] = dict(BATTERY_STATUS)
@@ -321,30 +316,40 @@ class Robot:
     def publish(self, name: str, msg: Any) -> None:
         self.stream(name).publish(msg)
 
-    def report(self) -> None:
-        """One round of the robot's status reports, malformed frames among them."""
+    def report(self, battery_usable: bool = True) -> None:
+        """One round of the robot's status reports over UDP, malformed frames among them.
+
+        The battery goes last, so its publish means the whole round was handled.
+        """
         basic_status = {
             "MotionState": MOTION_RL_CONTROL,
             "Charge": self.charge,
             "ControlUsageMode": USAGE_MODE_NAVIGATION,
         }
+        if self.server.peer is None:
+            # the server learns the module's address from its heartbeat
+            self.server.next_datagram()
+        published = len(self.stream("battery").sent)
         for frame in (
             b"garbage",
             BASIC_SERVER_MAGIC + b"\0" * 12 + b"{not json",
             BASIC_SERVER_MAGIC + b"\0" * 12 + b"[" * 20_000,
             _report(MOTION_STATUS_REPORT, {"MotionStatus": {"Height": 0.5}}),
-            _report(BASIC_SERVER_BASIC_STATUS_COMMAND, {"BasicStatus": basic_status}),
-            _report(
-                BASIC_SERVER_BATTERY_STATUS_COMMAND,
-                {"BatteryStatus": self.battery, "Led": {"Fill": dict(self.server.lights)}},
-            ),
             _report(BASIC_SERVER_ERROR_LIST_COMMAND, {"ErrorList": [{"errorCode": []}]}),
+            _report(BASIC_SERVER_BASIC_STATUS_COMMAND, {"BasicStatus": basic_status}),
+            # after the status, so a watcher must also wake for an error-only report
             _report(
                 BASIC_SERVER_ERROR_LIST_COMMAND,
                 {"ErrorList": [{"errorCode": code} for code in [0, *self.errors]]},
             ),
+            _report(
+                BASIC_SERVER_BATTERY_STATUS_COMMAND,
+                {"BatteryStatus": self.battery, "Led": {"Fill": dict(self.server.lights)}},
+            ),
         ):
-            self.conn._basic_server.handle_report(frame)
+            self.server.send(frame)
+        if battery_usable:
+            self.stream("battery").wait_for_sent(published + 1)
 
     def leave_dock(self) -> None:
         """Report idle twice with time passing, then wait for the stand that follows."""
@@ -549,10 +554,13 @@ def test_a_report_without_a_usable_pack_is_dropped(
 ) -> None:
     robot = make().start()
     robot.battery.update(battery)
+    robot.report(battery_usable=False)
+    robot.battery = dict(BATTERY_STATUS)
     robot.report()
 
-    assert robot.sent("battery") == []
-    assert robot.conn.charge_status() == "idle"
+    # only the second round's battery was published
+    (state,) = robot.sent("battery")
+    assert state.percentage == pytest.approx(0.90)
 
 
 def test_set_lights_sends_the_flashlight_request_and_waits_for_the_report(robot: Robot) -> None:
@@ -957,8 +965,8 @@ def test_an_idle_report_rearms_the_goal_cancel_without_any_velocity(robot: Robot
 def test_stop_does_not_sit_the_robot_on_the_dock(make: Callable[..., Robot]) -> None:
     robot = make(auto_stand=True)
     robot.charge = CHARGE_CHARGING
-    robot.report()
     robot.start(motion=None)
+    robot.report()
     # on the dock, auto_stand starts by leaving it
     robot.server.charge_commands(wait_for=1)
     robot.clock.settle(1)
@@ -969,14 +977,10 @@ def test_stop_does_not_sit_the_robot_on_the_dock(make: Callable[..., Robot]) -> 
     assert robot.sent("cmd_vel") == []
 
 
-def test_the_dock_guards_hold_when_reports_go_stale(make: Callable[..., Robot]) -> None:
-    robot = make(auto_stand=True)
+def test_the_dock_guards_hold_when_reports_go_stale(robot: Robot) -> None:
     robot.charge = CHARGE_CHARGING
     robot.report()
     robot.clock.advance(robot.conn.config.report_max_age_s + 1.0)
-    robot.start(motion=None)
-    # auto_stand waits for a fresh charge status
-    robot.clock.settle(1)
     assert robot.conn.charge_status() == "unknown"
 
     assert robot.conn.move(Twist.zero()) is False
@@ -990,8 +994,8 @@ def test_the_dock_guards_hold_when_reports_go_stale(make: Callable[..., Robot]) 
 def test_auto_stand_undocks_when_on_the_dock(make: Callable[..., Robot]) -> None:
     robot = make(auto_stand=True)
     robot.charge = CHARGE_CHARGING
-    robot.report()
     robot.start(motion=None)
+    robot.report()
 
     assert robot.server.charge_commands(wait_for=1) == [CHARGE_COMMAND_STOP]
     robot.clock.settle(1)
@@ -1004,8 +1008,8 @@ def test_auto_stand_undocks_when_on_the_dock(make: Callable[..., Robot]) -> None
 
 def test_auto_stand_stands_when_idle(make: Callable[..., Robot]) -> None:
     robot = make(auto_stand=True)
-    robot.report()
     robot.start(motion=None)
+    robot.report()
     robot.clock.settle(1)
 
     assert robot.sent("motion_state_cmd") == [MOTION_STAND, MOTION_RL_CONTROL]
@@ -1046,8 +1050,8 @@ def test_stop_lies_the_robot_down_it_stood_up_and_waits_for_sit(
     make: Callable[..., Robot], robot_sits: bool
 ) -> None:
     robot = make(auto_stand=True)
-    robot.report()
     robot.start(motion=None)
+    robot.report()
     robot.finish_stand()
     if not robot_sits:
         robot.obeys.discard(MOTION_SIT)
@@ -1074,8 +1078,8 @@ def test_a_stop_during_standup_leaves_sit_as_the_last_posture_command(
 ) -> None:
     robot = make(auto_stand=True)
     robot.obeys.discard(MOTION_STAND)
-    robot.report()
     robot.start(motion=None)
+    robot.report()
     robot.clock.settle(1)
 
     robot.stop()

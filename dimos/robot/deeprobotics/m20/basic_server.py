@@ -243,10 +243,9 @@ class BasicServerLink:
             # The port is open to the robot's whole network, and a report decides whether the robot may move.
             if sender != self._peer:
                 continue
-            self.handle_report(frame)
+            self._handle_report(frame)
 
-    def handle_report(self, frame: bytes) -> None:
-        """Apply one report datagram from the robot."""
+    def _handle_report(self, frame: bytes) -> None:
         device = _decode_report(frame)
         if device is None or device.get("Type") != BASIC_SERVER_REPORT_TYPE:
             return

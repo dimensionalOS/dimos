@@ -95,6 +95,19 @@ class _StoppingError(Exception):
     """The module started stopping during a standup or gait switch."""
 
 
+class MonotonicClock:
+    """The module's time source, and its waits and wakeups on its state condition."""
+
+    def now(self) -> float:
+        return time.monotonic()
+
+    def wait(self, condition: Condition, timeout: float) -> None:
+        condition.wait(timeout=timeout)
+
+    def notify_all(self, condition: Condition) -> None:
+        condition.notify_all()
+
+
 class M20ConnectionConfig(ModuleConfig):
     """State-transition and basic-server settings for M20 control."""
 
@@ -223,10 +236,10 @@ class M20Connection(Module):
     goal: Out[PoseStamped]
     battery: Out[BatteryState]
 
-    def __init__(self, *, clock: Callable[[], float] = time.monotonic, **kwargs: Any) -> None:
+    def __init__(self, *, clock: MonotonicClock | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        # every deadline and report age is on this monotonic clock, replaceable so tests can drive time
-        self._clock = clock
+        # every deadline, report age and state wait goes through this clock, replaceable so tests can drive time
+        self._clock = clock or MonotonicClock()
         self._lock = RLock()
         self._state_condition = Condition(self._lock)
         self._command_ready = False
@@ -244,12 +257,14 @@ class M20Connection(Module):
             read_retry_s=self.config.basic_server_read_retry_s,
             on_report=self._on_basic_server_report,
             on_battery=self._on_battery_report,
-            clock=clock,
+            clock=self._clock.now,
         )
         self._charge_job: _ChargeJob | None = None
         self._charge_thread: Thread | None = None
         # True once the goal was cancelled in the current docking/on-dock period.
         self._busy_goal_cancelled = False
+        # counts every basic_server report, so a watcher can tell one landed while it was busy
+        self._reports_seen = 0
 
     @rpc
     def start(self) -> None:
@@ -296,7 +311,7 @@ class M20Connection(Module):
     def stop(self) -> None:
         with self._state_condition:
             self._stopping.set()
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
         if self._charge_busy():
             logger.warning("M20 is on the dock, so it will stay as it is")
         elif self.config.auto_stand:
@@ -498,7 +513,7 @@ class M20Connection(Module):
     @rpc
     def set_lights(self, front: bool, back: bool) -> bool:
         """Switch the front and back flashlights. Returns True once the robot reports the new state."""
-        requested_at = self._clock()
+        requested_at = self._clock.now()
         if not self._basic_server.set_lights(front, back):
             return False
 
@@ -550,7 +565,7 @@ class M20Connection(Module):
                 raise RuntimeError("Not undocking: an undock is already under way.")
             if current is not None and not current.started:
                 self._charge_job = None
-                self._state_condition.notify_all()
+                self._clock.notify_all(self._state_condition)
                 return None
             status = self._fresh_charge_status()
             if current is None and status == CHARGE_IDLE:
@@ -559,9 +574,9 @@ class M20Connection(Module):
             job = _ChargeJob("undock")
             self._charge_job = job
             self._basic_server.charge_error = None
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
 
-        commanded_at = self._clock()
+        commanded_at = self._clock.now()
         if status != CHARGE_EXITING and not self._basic_server.send_charge(CHARGE_COMMAND_STOP):
             with self._state_condition:
                 self._charge_job = None
@@ -601,7 +616,7 @@ class M20Connection(Module):
         with self._state_condition:
             if self._charge_job is job:
                 self._charge_job = None
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
         job.done.set()
 
     def _watch_dock(self, job: _ChargeJob) -> str | None:
@@ -619,13 +634,13 @@ class M20Connection(Module):
             if not self._basic_server.send_charge(CHARGE_COMMAND_START):
                 return "Docking failed: could not reach the robot."
 
-        started_at = self._clock()
+        started_at = self._clock.now()
         entered = False
         reported: int | None = None
         # The robot can clear its error as it gives up, so keep the last one seen for the verdict.
         error: int | None = None
         silent_since: float | None = None
-        seen = self._basic_server.charge
+        seen = self._reports_seen
         first = True
         while True:
             with self._state_condition:
@@ -643,7 +658,7 @@ class M20Connection(Module):
                             deadlines.append(report.received_at + self.config.report_max_age_s)
                     # a report that landed while the last one was judged ends the wait at once
                     self._wait_for(
-                        lambda seen=seen: self._basic_server.charge is not seen
+                        lambda seen=seen: self._reports_seen != seen
                         or self._charge_job is not job
                         or self._stopping.is_set(),
                         self._seconds_until(*deadlines),
@@ -653,12 +668,12 @@ class M20Connection(Module):
                     return "Docking cancelled by undock."
                 if self._stopping.is_set():
                     return "Stopped watching docking, module stopping."
-                seen = self._basic_server.charge
+                seen = self._reports_seen
                 status = self._fresh_charge_status()
                 error = self._basic_server.charge_error or error
 
             if status is None:
-                now = self._clock()
+                now = self._clock.now()
                 if silent_since is None:
                     silent_since = now
                 if now - silent_since < self.config.dock_report_gap_s:
@@ -680,7 +695,7 @@ class M20Connection(Module):
             failure = dock_failure(
                 status,
                 entered,
-                self._clock() - started_at,
+                self._clock.now() - started_at,
                 start_timeout_s=self.config.dock_start_timeout_s,
                 dock_timeout_s=self.config.dock_timeout_s,
             )
@@ -727,12 +742,12 @@ class M20Connection(Module):
         logger.info("M20 undock: %s", job.failure or "Off the dock and ready to navigate.")
         with self._state_condition:
             self._charge_job = None
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
         job.done.set()
 
     def _watch_undock(self, commanded_at: float) -> str | None:
         """Wait for the robot to leave the dock and return why it did not, or None."""
-        started_at = self._clock()
+        started_at = self._clock.now()
         idle_since: float | None = None
         with self._state_condition:
             while True:
@@ -751,12 +766,13 @@ class M20Connection(Module):
                     # Idle in a second report, so the error list sent alongside the first has landed.
                     elif report.received_at > idle_since:
                         return None
-                elapsed = self._clock() - started_at
+                elapsed = self._clock.now() - started_at
                 if elapsed >= self.config.undock_timeout_s:
                     return f"Undocking failed: not off the dock after {elapsed:.0f} s."
                 # Reports and stop notify; the deadline is the undock timeout.
-                self._state_condition.wait(
-                    timeout=self._seconds_until(started_at + self.config.undock_timeout_s)
+                self._clock.wait(
+                    self._state_condition,
+                    self._seconds_until(started_at + self.config.undock_timeout_s),
                 )
 
     def _refuse_while_charging(self, action: str) -> bool:
@@ -773,13 +789,13 @@ class M20Connection(Module):
 
     def _fresh_charge_status(self) -> int | None:
         report = self._basic_server.charge
-        if report is None or self._clock() - report.received_at > self.config.report_max_age_s:
+        if report is None or self._clock.now() - report.received_at > self.config.report_max_age_s:
             return None
         return report.status
 
     def _fresh_battery_state(self) -> BatteryState | None:
         report = self._basic_server.battery
-        if report is None or self._clock() - report.received_at > self.config.report_max_age_s:
+        if report is None or self._clock.now() - report.received_at > self.config.report_max_age_s:
             return None
         return _battery_state(report, self._fresh_charge_status())
 
@@ -793,9 +809,10 @@ class M20Connection(Module):
 
     def _on_basic_server_report(self) -> None:
         with self._state_condition:
+            self._reports_seen += 1
             if not self._charge_busy():
                 self._busy_goal_cancelled = False
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
 
     def _on_battery_report(self, report: BatteryReport) -> None:
         state = _battery_state(report, self._fresh_charge_status())
@@ -821,25 +838,25 @@ class M20Connection(Module):
     def _on_command_ready(self, msg: Bool) -> None:
         with self._state_condition:
             self._command_ready = bool(msg.data)
-            self._command_ready_at = self._clock()
-            self._state_condition.notify_all()
+            self._command_ready_at = self._clock.now()
+            self._clock.notify_all(self._state_condition)
 
     def _ready_to_move(self) -> bool:
         # a recent True only: the bridge drops command_ready under congestion, so a lost False must not leave a stale True
         return (
             self._command_ready
-            and self._clock() - self._command_ready_at <= self.config.command_ready_max_age_s
+            and self._clock.now() - self._command_ready_at <= self.config.command_ready_max_age_s
         )
 
     def _on_motion_state(self, msg: Int32) -> None:
         with self._state_condition:
             self._motion_state = int(msg.data)
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
 
     def _on_gait_state(self, msg: UInt32) -> None:
         with self._state_condition:
             self._gait_state = int(msg.data)
-            self._state_condition.notify_all()
+            self._clock.notify_all(self._state_condition)
 
     def _ensure_rl_control(self) -> bool:
         with self._lock:
@@ -895,17 +912,17 @@ class M20Connection(Module):
     def _wait_for(self, ready: Callable[[], bool], timeout_s: float) -> bool:
         """Condition.wait_for on the state condition, timed by the module's clock."""
         with self._state_condition:
-            deadline = self._clock() + timeout_s
+            deadline = self._clock.now() + timeout_s
             while not ready():
-                remaining = deadline - self._clock()
+                remaining = deadline - self._clock.now()
                 if remaining <= 0:
                     return False
-                self._state_condition.wait(timeout=remaining)
+                self._clock.wait(self._state_condition, remaining)
             return True
 
     def _seconds_until(self, *deadlines: float) -> float:
         """Seconds until the earliest deadline on the module's clock, 0 once one is due."""
-        return max(0.0, min(deadlines) - self._clock())
+        return max(0.0, min(deadlines) - self._clock.now())
 
 
 def _charge_error_text(code: int) -> str:
