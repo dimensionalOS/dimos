@@ -33,6 +33,7 @@ from dimos.packages.sim2.utils.fit_environment import (
     wall_runs,
 )
 from dimos.packages.sim2.utils.map_environment import SPAWN, load, to_world
+from dimos.robot.assets.model import UsdModel
 
 # what each label is placed as; walls and ground are handled apart
 OBJECTS = {
@@ -525,8 +526,11 @@ def PhysicsScene "PhysicsScene"
     float physics:gravityMagnitude = 9.81
 }}
 """)
+    # Each prim naming a model declares its file's sha256, as a served scene must.
+    scene = args.out / "scene.usda"
+    scene.write_text(UsdModel.from_file(scene).with_hashes().usd)
     (args.out / "routes.json").write_text(json.dumps(routes, indent=1))
-    print(f"wrote {args.out / 'scene.usda'}")
+    print(f"wrote {scene}")
 
 
 if __name__ == "__main__":
