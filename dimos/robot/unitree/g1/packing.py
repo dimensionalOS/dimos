@@ -770,14 +770,10 @@ class PackingFeedback:
             if released:
                 if shaft < (4.8 if bottle else 2.65) or abs(effort) > 0.08:
                     return False
-            # A pinch can narrow as a pad slides towards the neck. Require
-            # opposition above the closed command, within the bottle span.
+            # A lip or neck can slide toward the calibrated closed command.
+            # Both grasps require measured opposition above that same command.
             elif not (
-                (
-                    _DEX.command_closed_rad < shaft <= _BOTTLE_SHAFT_MAX
-                    if bottle
-                    else 0.56 <= shaft <= 2.28
-                )
+                _DEX.command_closed_rad < shaft <= (_BOTTLE_SHAFT_MAX if bottle else 2.28)
                 and effort <= -0.08
             ):
                 return False
@@ -1774,7 +1770,12 @@ class PackingProgram(PoseProgram):
                     f"{self.phase}: lost blocked jaw or closing effort "
                     f"(shaft {motor.position[0]:.3f} rad, effort {motor.effort[0]:.3f})"
                 )
-            raise ValueError(f"{self.phase}: lost blocked jaw and closing effort")
+            left, right = self.feedback._fresh_hands(now)
+            raise ValueError(
+                f"{self.phase}: tote grip lost "
+                f"(left {left.position[0]:.3f} rad, effort {left.effort[0]:.3f}, "
+                f"right {right.position[0]:.3f} rad, effort {right.effort[0]:.3f})"
+            )
 
     def _check_effect(self, now: float) -> None:
         if self.phase == "align":

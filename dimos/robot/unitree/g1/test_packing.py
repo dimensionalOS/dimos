@@ -1092,6 +1092,9 @@ def test_grip_needs_fresh_independent_shafts_and_closing_force() -> None:
         (1, 0.5, -0.3, False),
         (2, 1.1, 0.0, False),
         (3, 1.2, -0.12, True),
+        (4, 0.54, -0.20, True),  # Narrow rim with both pads loaded during lift.
+        (5, 0.54, 0.0, False),
+        (6, packing._DEX.command_closed_rad, -0.20, False),
     ]:
         now = 1 + i * 0.12
         inputs.hands(now, motor(now, "left", 1.3, -0.25), motor(now, "right", angle, force))
