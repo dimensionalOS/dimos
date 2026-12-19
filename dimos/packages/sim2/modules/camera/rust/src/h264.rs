@@ -22,7 +22,7 @@ use dimos_sim2::lcm_msgs::world_msgs::WorldObservations;
 use openh264::encoder::{
     BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode,
 };
-use openh264::formats::{RgbSliceU8, YUVBuffer};
+use openh264::formats::YUVBuffer;
 use openh264::OpenH264API;
 use tokio::runtime::Handle;
 
@@ -76,6 +76,53 @@ impl H264CameraSim {
     }
 }
 
+/// The H.264 encoder a camera streams through: the platform's hardware encoder (VideoToolbox on macOS), else openh264 in software. Both give Annex-B access units, SPS and PPS before each keyframe, no B-frames.
+enum Video {
+    #[cfg(target_os = "macos")]
+    Hardware(crate::videotoolbox::Encoder),
+    Software(Encoder),
+}
+
+impl Video {
+    fn open(config: &Config) -> Result<Video, String> {
+        #[cfg(target_os = "macos")]
+        match crate::videotoolbox::Encoder::new(
+            config.camera.width,
+            config.camera.height,
+            config.bitrate_bps,
+            config.gop,
+            config.camera.rate_hz,
+        ) {
+            Ok(hardware) => return Ok(Video::Hardware(hardware)),
+            Err(error) => tracing::warn!(%error, "no hardware H.264 encoder; encoding in software"),
+        }
+        encoder(config).map(Video::Software)
+    }
+
+    /// The image format it takes from the renderer, converted on the GPU.
+    fn format(&self) -> usdcam::Format {
+        match self {
+            #[cfg(target_os = "macos")]
+            Video::Hardware(_) => usdcam::Format::Nv12,
+            Video::Software(_) => usdcam::Format::I420,
+        }
+    }
+
+    fn encode(&mut self, frame: Vec<u8>, size: (usize, usize)) -> Result<Vec<u8>, String> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Video::Hardware(encoder) => encoder.encode(&frame),
+            Video::Software(encoder) => {
+                let yuv = YUVBuffer::from_vec(frame, size.0, size.1);
+                encoder
+                    .encode(&yuv)
+                    .map(|bits| bits.to_vec())
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
 /// An encoder as a hardware encoder streams: a frame's bits at the stream's bitrate, a keyframe every gop frames, never a frame skipped.
 fn encoder(config: &Config) -> Result<Encoder, String> {
     let settings = EncoderConfig::new()
@@ -115,9 +162,10 @@ impl H264CameraSim {
         };
         let (shared, handle) = (self.shared.clone(), Handle::current());
         let (videos, infos) = (self.video.clone(), self.camera_info.clone());
+        let optical_sent = optical.clone();
         std::thread::spawn(move || {
-            let mut encoder = match encoder(&config) {
-                Ok(encoder) => encoder,
+            let mut video = match Video::open(&config) {
+                Ok(video) => video,
                 Err(error) => {
                     tracing::error!(%error, "cannot open the H.264 encoder");
                     std::process::exit(1)
@@ -125,35 +173,54 @@ impl H264CameraSim {
             };
             let info = lens(&camera, &optical);
             let size = (camera.width as usize, camera.height as usize);
-            let published = film(&camera, &shared, &optical, &shapes, &usd, |rgb, stamp| {
-                let yuv = YUVBuffer::from_rgb_source(RgbSliceU8::new(&rgb, size));
-                let data = match encoder.encode(&yuv) {
-                    Ok(bits) => bits.to_vec(),
-                    Err(error) => {
-                        tracing::warn!(%error, "cannot encode the frame");
-                        return;
-                    }
-                };
-                let mut stamped = info.clone();
-                stamped.header = header(&optical, stamp);
-                let video = CompressedVideo {
-                    timestamp: Time {
-                        sec: stamped.header.stamp.sec,
-                        nanosec: stamped.header.stamp.nsec,
-                    },
-                    frame_id: optical.clone(),
-                    data,
-                    format: "h264".into(),
-                };
-                handle.block_on(async {
-                    if let Err(error) = videos.publish(&video).await {
-                        tracing::warn!(%error, "cannot publish the video");
-                    }
-                    if let Err(error) = infos.publish(&stamped).await {
-                        tracing::warn!(%error, "cannot publish the camera_info");
-                    }
-                });
+            let format = video.format();
+            // Encoded and sent on their own thread, so a frame encodes while the next draws; a frame waits for at most one before it.
+            let (frames, drawn) = std::sync::mpsc::sync_channel::<(Vec<u8>, f64)>(1);
+            let sender = std::thread::spawn(move || {
+                for (frame, stamp) in drawn {
+                    let data = match video.encode(frame, size) {
+                        Ok(data) => data,
+                        Err(error) => {
+                            tracing::warn!(%error, "cannot encode the frame");
+                            continue;
+                        }
+                    };
+                    let mut stamped = info.clone();
+                    stamped.header = header(&optical_sent, stamp);
+                    let video_message = CompressedVideo {
+                        timestamp: Time {
+                            sec: stamped.header.stamp.sec,
+                            nanosec: stamped.header.stamp.nsec,
+                        },
+                        frame_id: optical_sent.clone(),
+                        data,
+                        format: "h264".into(),
+                    };
+                    handle.block_on(async {
+                        if let Err(error) = videos.publish(&video_message).await {
+                            tracing::warn!(%error, "cannot publish the video");
+                        }
+                        if let Err(error) = infos.publish(&stamped).await {
+                            tracing::warn!(%error, "cannot publish the camera_info");
+                        }
+                    });
+                }
             });
+            let published = film(
+                &camera,
+                format,
+                &shared,
+                &optical,
+                &shapes,
+                &usd,
+                |frame, stamp| {
+                    if frames.send((frame, stamp)).is_err() {
+                        tracing::warn!("the encoder thread stopped");
+                    }
+                },
+            );
+            drop(frames);
+            let _ = sender.join();
             if let Err(error) = published {
                 tracing::error!(%error, "the camera stopped");
                 std::process::exit(1)

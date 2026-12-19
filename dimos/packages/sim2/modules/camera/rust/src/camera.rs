@@ -30,7 +30,7 @@ use sim2_livox::shapes::Shapes;
 use sim2_livox::view::{View, ROBOT};
 
 use usdcam::render::Renderer;
-use usdcam::{Agx, Pinhole};
+use usdcam::{Agx, Format, Pinhole};
 
 pub use usdcam::look::{Headlight, Look, ToneMap};
 
@@ -146,6 +146,7 @@ fn pose(position: [f64; 3], wxyz: [f64; 4]) -> (Vec3, Quat) {
 /// The renderer of the world at `usd` as `view` poses it, seen from `optical`: its own robot (and the hardware it is mounted in) left out, as the real camera never sees inside itself.
 pub fn open(
     camera: &Camera,
+    format: Format,
     usd: &str,
     view: &mut View,
     world: &WorldMirror,
@@ -187,7 +188,7 @@ pub fn open(
         .collect();
     let owner: Vec<String> = view.owner(optical)?.into_iter().collect();
     let hidden = view.blind(Some(optical), &owner)?;
-    renderer(camera, &scene, &moving, &hidden)
+    renderer(camera, &scene, &moving, &hidden, format)
 }
 
 /// The renderer of a loaded `scene` as `camera` draws it, `moving` bodies posed each frame and `hidden` ones left out.
@@ -196,10 +197,12 @@ pub fn renderer(
     scene: &usdcam::Scene,
     moving: &BTreeSet<usize>,
     hidden: &BTreeSet<usize>,
+    format: Format,
 ) -> Result<Renderer, String> {
     let agx = Agx::read(Path::new(&camera.agx_lut))?;
     let lens = Pinhole::from_fovy(camera.width, camera.height, camera.fovy);
-    let options = camera.look.options(scene, lens, &camera.mujoco);
+    let mut options = camera.look.options(scene, lens, &camera.mujoco);
+    options.format = format;
     Renderer::new(scene, moving, hidden, &agx, options)
 }
 
@@ -223,6 +226,7 @@ pub fn posed(view: &View, frame: sim2_livox::view::Frame) -> (Vec3, Mat3, HashMa
 /// Draw `camera` from `optical` at its rate until stopped, handing each frame on time to `publish` with its world stamp.
 pub fn film(
     camera: &Camera,
+    format: Format,
     shared: &Shared,
     optical: &str,
     shapes: &Path,
@@ -234,7 +238,7 @@ pub fn film(
     let mut renderer = {
         let world = locked(&shared.world);
         view.update(&world);
-        open(camera, usd, &mut view, &world, optical)?
+        open(camera, format, usd, &mut view, &world, optical)?
     };
     let frame = view.frame(optical)?;
     let body = view.body_of(frame);

@@ -83,7 +83,13 @@ fn run() -> Result<(), String> {
         loaded.materials.len(),
         textured
     );
-    let mut drawer = renderer(&setup.camera, &loaded, &BTreeSet::new(), &BTreeSet::new())?;
+    let mut drawer = renderer(
+        &setup.camera,
+        &loaded,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        usdcam::Format::Rgb,
+    )?;
     let mut probe = if setup.probe {
         Some(Probe::new(
             &loaded,

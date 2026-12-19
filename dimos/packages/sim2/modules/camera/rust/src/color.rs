@@ -94,27 +94,35 @@ impl SimCamera {
         std::thread::spawn(move || {
             let info = lens(&camera, &optical);
             let step = camera.width * 3;
-            let published = film(&camera, &shared, &optical, &shapes, &usd, |rgb, stamp| {
-                let image = Image {
-                    header: header(&optical, stamp),
-                    height: camera.height as i32,
-                    width: camera.width as i32,
-                    encoding: "rgb8".into(),
-                    is_bigendian: 0,
-                    step: step as i32,
-                    data: rgb,
-                };
-                let mut stamped = info.clone();
-                stamped.header = header(&optical, stamp);
-                handle.block_on(async {
-                    if let Err(error) = images.publish(&image).await {
-                        tracing::warn!(%error, "cannot publish the image");
-                    }
-                    if let Err(error) = infos.publish(&stamped).await {
-                        tracing::warn!(%error, "cannot publish the camera_info");
-                    }
-                });
-            });
+            let published = film(
+                &camera,
+                usdcam::Format::Rgb,
+                &shared,
+                &optical,
+                &shapes,
+                &usd,
+                |rgb, stamp| {
+                    let image = Image {
+                        header: header(&optical, stamp),
+                        height: camera.height as i32,
+                        width: camera.width as i32,
+                        encoding: "rgb8".into(),
+                        is_bigendian: 0,
+                        step: step as i32,
+                        data: rgb,
+                    };
+                    let mut stamped = info.clone();
+                    stamped.header = header(&optical, stamp);
+                    handle.block_on(async {
+                        if let Err(error) = images.publish(&image).await {
+                            tracing::warn!(%error, "cannot publish the image");
+                        }
+                        if let Err(error) = infos.publish(&stamped).await {
+                            tracing::warn!(%error, "cannot publish the camera_info");
+                        }
+                    });
+                },
+            );
             if let Err(error) = published {
                 tracing::error!(%error, "the camera stopped");
                 std::process::exit(1)
