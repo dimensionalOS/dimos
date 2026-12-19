@@ -344,9 +344,11 @@ def inventory(
     camera: Transform,
     *,
     floor_m: XY | None = None,
+    blue_rim_rgb: Image | None = None,
 ) -> PumpInventory:
     """Observe the rim, support and bottles at the same acquisition time."""
-    container, datum = tracker.observe(depth, camera)
+    mask = _blue_rim(tracker, blue_rim_rgb, depth, camera) if blue_rim_rgb is not None else None
+    container, datum = tracker.observe(depth, camera, rim_mask=mask)
     if datum is None or abs(datum - bench.height) > 0.009:
         raise ValueError("No matching worktop under the tote")
     box = container.to_matrix()
@@ -403,6 +405,26 @@ class RimClearance:
         return self.center[0] + self.rim_to_base_m[0], self.center[1] + self.rim_to_base_m[1]
 
 
+def _blue_rim(
+    tracker: RimTracker, rgb: Image, depth: Image, camera: Transform
+) -> NDArray[np.bool_]:
+    if (
+        not np.isfinite([rgb.ts, depth.ts, camera.ts]).all()
+        or max(abs(rgb.ts - depth.ts), abs(depth.ts - camera.ts)) > RGBD_SYNC_TOLERANCE_S
+        or not rgb.frame_id
+        or not rgb.frame_id == depth.frame_id == camera.child_frame_id
+        or rgb.format != ImageFormat.RGB
+        or rgb.data.shape != (*depth.data.shape, 3)
+        or rgb.data.dtype != np.uint8
+    ):
+        raise ValueError("Expected synchronized registered RGB, depth and camera pose")
+    red, green, blue = (
+        rgb.data[:: tracker.stride, :: tracker.stride].astype(np.int16).transpose(2, 0, 1)
+    )
+    mask: NDArray[np.bool_] = (blue - red > 29) & (blue - green > 13) & (green - red > 7)
+    return mask
+
+
 def blue_rim_clearance(
     tracker: RimTracker,
     bench: WorkSurface,
@@ -418,23 +440,11 @@ def blue_rim_clearance(
     lift or descent identify the long edges by color, check metric extents
     and measure the exposed worktop separately. This does not count contents.
     """
-    if (
-        not np.isfinite([rgb.ts, depth.ts, camera.ts]).all()
-        or max(abs(rgb.ts - depth.ts), abs(depth.ts - camera.ts)) > RGBD_SYNC_TOLERANCE_S
-        or not rgb.frame_id
-        or not rgb.frame_id == depth.frame_id == camera.child_frame_id
-        or rgb.format != ImageFormat.RGB
-        or rgb.data.shape != (*depth.data.shape, 3)
-        or rgb.data.dtype != np.uint8
-    ):
-        raise ValueError("Expected synchronized registered RGB, depth and camera pose")
+    blue = _blue_rim(tracker, rgb, depth, camera)
     matrix = camera.to_matrix().astype(np.float32)
     optical = tracker.backproject(depth)
     points = optical @ matrix[:3, :3].T + matrix[:3, 3]
     x, y, z = points.transpose(2, 0, 1)
-    red, green, blue = (
-        rgb.data[:: tracker.stride, :: tracker.stride].astype(np.int16).transpose(2, 0, 1)
-    )
     span_y = (y > bench.y[0]) & (y < bench.y[1])
     above_bench = (
         (z > bench.height + 0.025)
@@ -443,7 +453,7 @@ def blue_rim_clearance(
         & (x < bench.x[1] + 0.20)
         & span_y
     )
-    region = above_bench & (blue - red > 29) & (blue - green > 13) & (green - red > 7)
+    region = above_bench & blue
     # Omit mixed-depth edge pixels, especially along a moving gripper.
     visible = cv2.erode(region.astype(np.uint8), np.ones((3, 3), dtype=np.uint8)) > 0
     sample = points[visible]

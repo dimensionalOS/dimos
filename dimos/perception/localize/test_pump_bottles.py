@@ -424,3 +424,12 @@ def test_sideways_bottle_adds_a_body_without_a_visible_paddle() -> None:
     np.testing.assert_allclose(
         loaded.occupied(((-0.06, 0.0), (0.06, 0.0))), [(-0.06, 0)], atol=0.004
     )
+
+
+def test_receiver_separates_coplanar_contents_from_the_observed_blue_lip() -> None:
+    rgb, depth, camera = observation(0)
+    # The shoulders of the loaded bottles appear at lip height.
+    depth.data[198:282, 218:360] = 0.68 - SIZE[2]
+    view = inventory(RimTracker(LENS, SIZE, [BENCH]), BENCH, depth, camera, blue_rim_rgb=rgb)
+    np.testing.assert_allclose(tuple(view.container.translation), [0, 0, BENCH.height], atol=0.003)
+    assert view.surface_z == pytest.approx(BENCH.height, abs=0.001)

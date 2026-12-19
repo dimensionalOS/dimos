@@ -379,7 +379,9 @@ class RimTracker:
         z[~valid | (z <= 0)] = 0
         return self.rays * z[..., None]
 
-    def observe(self, depth: Image, camera: Transform) -> tuple[Transform, float | None]:
+    def observe(
+        self, depth: Image, camera: Transform, *, rim_mask: NDArray[np.bool_] | None = None
+    ) -> tuple[Transform, float | None]:
         """Return the base-centred container pose and the visible worktop height in map coordinates."""
         if depth.frame_id != camera.child_frame_id or abs(depth.ts - camera.ts) > 0.001:
             raise ValueError("Depth and camera pose must have the same optical frame and capture")
@@ -397,7 +399,13 @@ class RimTracker:
         else:
             assert self.last is not None
             prior = self.last
-        found = self._fit(points, z, prior, acquiring=start)
+        # A known rim can be separated from coplanar contents by appearance.
+        # Keep the complete depth image for the independent worktop fit.
+        lip = points
+        if rim_mask is not None:
+            lip = points.copy()
+            lip[~rim_mask] = 0
+        found = self._fit(lip, z, prior, acquiring=start)
         measured = pose @ found
         if measured[2, 2] < 0.90:
             raise ValueError("Container orientation outside tracking range")

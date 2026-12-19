@@ -762,7 +762,16 @@ class PackingFeedback:
             clearance = blue_rim_clearance(tracker, bench, rgb, depth, camera, base_m=_TOTE_BASE_M)
             self.gap(captured, clearance)
             return clearance
-        observed = inventory(tracker, bench, depth, camera, floor_m=_TOTE_BASE_M)
+        # The receiver sees the same blue lip through set-down and release.
+        # Bottle shoulders can lie in the same plane as the seated lip.
+        observed = inventory(
+            tracker,
+            bench,
+            depth,
+            camera,
+            floor_m=_TOTE_BASE_M,
+            blue_rim_rgb=rgb if phase == "rest" else None,
+        )
         self.count(captured, observed)
         return observed
 
