@@ -24,6 +24,7 @@ relocalizer. In Rerun, `loaded_map` appears once a fix lands, on top of
 from typing import Any
 
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.global_config import global_config
 from dimos.core.stream import Out
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.module import PremapModule
@@ -36,7 +37,8 @@ WORLD = "odom"
 
 
 class RecordingPlayerConfig(ReplayModuleConfig):
-    dataset: str = "go2_mid360_sf_office_outdoors_2026-05-29"  # recording stem or path; `.db`, LFS-fetched on miss
+    # A recording reference without `.db`, or a path.
+    dataset: str = "a18199b11bd440f74569823eb6a5c553/go2_mid360_sf_office_outdoors_2026-05-29"
 
 
 class RecordingPlayer(ReplayModule):
@@ -79,7 +81,7 @@ relocalize_mid360 = autoconnect(
     # Scans are recorded in the sensor frame, so match the mapper's registered local map.
     PremapModule.blueprint(world_frame=WORLD, live_cloud="local_map"),
     vis_module(
-        "rerun",
+        global_config.viewer,
         {"visual_override": {"world/loaded_map": _fine_points}, "blueprint": _view},
     ),
 ).global_config(n_workers=5, robot_model="relocalize_mid360")

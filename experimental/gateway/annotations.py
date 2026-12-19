@@ -190,6 +190,7 @@ def resolved(source: dict[str, Any], registry: Collection[str]) -> dict[str, Any
                 )
                 for index, setting in enumerate(settings)
             ]
+            blueprint.setdefault("choices", {})
             blueprint.setdefault("starter", None)
             blueprint.setdefault("hidden", HIDDEN_NAME.search(name) is not None)
             blueprint["registered"] = name in registry

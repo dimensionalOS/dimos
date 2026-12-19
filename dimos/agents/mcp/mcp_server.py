@@ -16,8 +16,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 import concurrent.futures
+import errno
 import json
 import os
+import socket
 import time
 from typing import TYPE_CHECKING, Any
 import uuid
@@ -179,7 +181,7 @@ async def _handle_tools_call(
                 advice = "Call the appropriate stop tool first, then retry."
             else:
                 advice = "It is taking longer than expected; wait a moment and then retry."
-            return _jsonrpc_result_text(
+            return _jsonrpc_tool_error(
                 req_id,
                 f"Cannot start '{name}': capability '{cap}' is held by '{holder}'. {advice}",
             )
@@ -377,6 +379,8 @@ class McpServer(Module):
     config: McpServerConfig
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
+    _socket: socket.socket | None = None
+    _bound_port: int | None = None
     _tool_stream_cleanup: Callable[[], None] | None = None
 
     @rpc
@@ -405,6 +409,13 @@ class McpServer(Module):
                 self._serve_future.result(timeout=5.0)
             self._uvicorn_server = None
             self._serve_future = None
+        if self._socket is not None:
+            try:
+                self._socket.close()
+            except OSError:
+                pass
+            self._socket = None
+        self._bound_port = None
         super().stop()
 
     @rpc
@@ -431,7 +442,7 @@ class McpServer(Module):
 
         skills: list[SkillInfo] = app.state.skills
         modules = list(dict.fromkeys(s.class_name for s in skills))
-        entry = get_most_recent()
+        entry = get_most_recent(domain_id=self.config.g.domain_id)
         pid = entry.pid if entry else os.getpid()
         return json.dumps(
             {
@@ -467,14 +478,51 @@ class McpServer(Module):
     @rpc
     def mcp_url(self) -> str:
         """The HTTP endpoint for clients on this host."""
-        return mcp_url(self.config.host, self.config.port)
+        return mcp_url(self.config.host, self._bound_port or self.config.port)
+
+    def _bind_socket(self) -> socket.socket:
+        infos = socket.getaddrinfo(self.config.host, self.config.port, type=socket.SOCK_STREAM)
+        family, socktype, proto, _, sockaddr = infos[0]
+        sock = socket.socket(family, socktype, proto)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(sockaddr)
+            sock.listen(socket.SOMAXCONN)
+            return sock
+        except OSError as exc:
+            sock.close()
+            if exc.errno != errno.EADDRINUSE or "port" in self.config.model_fields_set:
+                raise
+        # Default port (9990) is held by another checkout/run; bind an ephemeral port so
+        # parallel worktrees serve independent MCP endpoints recorded in their RunEntry.
+        fallback = socket.socket(family, socktype, proto)
+        fallback.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            fallback.bind((sockaddr[0], 0))
+            fallback.listen(socket.SOMAXCONN)
+        except BaseException:
+            fallback.close()
+            raise
+        logger.info(
+            "Default MCP port busy; bound fallback port",
+            requested_port=self.config.port,
+            port=fallback.getsockname()[1],
+        )
+        return fallback
 
     def _start_server(self) -> None:
+        sock = self._bind_socket()
+        self._socket = sock
+        self._bound_port = int(sock.getsockname()[1])
         config = uvicorn.Config(
-            app, host=self.config.host, port=self.config.port, log_level="warning", access_log=False
+            app,
+            host=self.config.host,
+            port=self._bound_port,
+            log_level="warning",
+            access_log=False,
         )
         server = uvicorn.Server(config)
         self._uvicorn_server = server
         loop = self._loop
         assert loop is not None
-        self._serve_future = asyncio.run_coroutine_threadsafe(server.serve(), loop)
+        self._serve_future = asyncio.run_coroutine_threadsafe(server.serve(sockets=[sock]), loop)

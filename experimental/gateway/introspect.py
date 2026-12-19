@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 import contextlib
@@ -367,20 +368,21 @@ def blueprint_modules(blueprint: Any, registry_names: dict[str, str]) -> list[di
     ]
 
 
-def solid_blueprint(blueprint: Any) -> Any:
+def solid_blueprint(blueprint: Any, picks: dict[str, str] | None = None) -> Any:
     """Resolve choices in the worker, where DimOS is installed."""
     # DimOS is optional in the gateway process.
     from dimos.core.coordination.blueprints import autoconnect
 
     composed = autoconnect(blueprint)
     # Before blueprint choices, autoconnect returned the concrete blueprint directly.
-    return composed.solidify() if hasattr(composed, "solidify") else composed
+    return composed.solidify(choices=picks or {}) if hasattr(composed, "solidify") else composed
 
 
 def blueprint_detail(name: str) -> dict[str, Any]:
     from dimos.robot.get_all_blueprints import get_by_name
 
-    blueprint = solid_blueprint(get_by_name(name))
+    composed = get_by_name(name)
+    blueprint = solid_blueprint(composed)
     modules = []
     for atom, entry in zip(
         blueprint.active_blueprints, blueprint_modules(blueprint, {}), strict=True
@@ -397,7 +399,21 @@ def blueprint_detail(name: str) -> dict[str, Any]:
                 **source_of(atom.module),
             }
         )
-    return {"name": name, **blueprint_source(name), "modules": modules}
+    return {
+        "name": name,
+        **blueprint_source(name),
+        "modules": modules,
+        **composition_of(composed),
+    }
+
+
+def composition_of(composed: Any) -> dict[str, Any]:
+    """The blueprint with no choice applied; nothing from a run's checkout whose gateway predates it."""
+    try:
+        from experimental.gateway.composition import composition
+    except ImportError:
+        return {}
+    return {"composition": composition(composed)}
 
 
 def choices(kind: Any) -> list[Any] | None:
@@ -544,15 +560,16 @@ def target_paths(schema: Any) -> dict[str, list[str]]:
     return paths
 
 
-def targets(name: str, global_values: dict[str, Any] | None = None) -> dict[str, Any]:
+def targets(name: str, request: dict[str, Any] | None = None) -> dict[str, Any]:
     from dimos.core.global_config import global_config
     from dimos.robot.get_all_blueprints import get_by_name
 
+    request = request or {}
     # Match pre-command CLI flags before imports choose simulation/replay modules.
     global_config.update(
-        **{key: value for key, value in (global_values or {}).items() if value is not None}
+        **{key: value for key, value in (request.get("global") or {}).items() if value is not None}
     )
-    return target_paths(parser_schema(solid_blueprint(get_by_name(name))))
+    return target_paths(parser_schema(solid_blueprint(get_by_name(name), request.get("choices"))))
 
 
 def module_args(module: Any, values: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
@@ -617,10 +634,87 @@ def module_class(name: str) -> tuple[str, Any]:
     ), cls
 
 
+def blueprint_graph(name: str, request: Any) -> dict[str, Any]:
+    """The modules `request`'s picks resolve to (defaults for the rest)."""
+    from dimos.robot.get_all_blueprints import get_by_name
+    from experimental.gateway import choices
+
+    request = request if isinstance(request, dict) else {}
+    composed = get_by_name(name)
+    tree = choices.describe(name, composed)
+    try:
+        return choices.graph(composed, tree, request.get("picks"))
+    except choices.ChoicesError as error:
+        # a pick the tree refuses is the asker's mistake, told apart from a failed import
+        return {"refused": str(error)}
+
+
 def module(name: str) -> dict[str, Any]:
     registry, cls = module_class(name)
     record = module_record(registry, cls)
-    return {**{key: value for key, value in record.items() if key != "kind"}, **source_of(cls)}
+    build = native_build(cls)
+    return {
+        **{key: value for key, value in record.items() if key != "kind"},
+        **source_of(cls),
+        **({"build": build} if build is not None else {}),
+    }
+
+
+def config_defaults(cls: Any) -> Any:
+    """Its config class with only its defaults: for reading them, not validated (a required field stays unset)."""
+    return typing.get_type_hints(cls)["config"].model_construct()
+
+
+def native_build(cls: Any) -> dict[str, Any] | None:
+    """A NativeModule's default build command, the binary it runs (resolved as NativeModule does) and whether one is there."""
+    if not any(type_name(base) == "dimos.core.native_module.NativeModule" for base in cls.__mro__):
+        return None
+    config = config_defaults(cls)
+    # an install's prebuilt binary, which resolve_paths refuses while it's missing
+    prebuilt = config.prebuilt_executable()
+    cwd, executable = (
+        (str(prebuilt.parent), str(prebuilt)) if prebuilt is not None else config.resolve_paths()
+    )
+    return {
+        "command": config.build_command,
+        "cwd": cwd,
+        "executable": executable,
+        "built": Path(executable).is_file(),
+    }
+
+
+def base_hardware_files(cls: Any) -> Any:
+    """A HardwareModule's default USD (with its default usd_hashes) as it provides it: root.usda and files/<path>, un-namespaced."""
+    from dimos.hardware.hardware_files import HardwareFiles
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
+
+    config = config_defaults(cls)
+    if getattr(config, "usd", None) is None:
+        raise ValueError(f"{type_name(cls)} has no default USD")
+    usd = config.usd.with_hashes(config.usd_hashes) if config.usd_hashes else config.usd
+    source = usd.source_path
+    return HardwareFiles(
+        resolve_usd_assets(usd.usd, str(source.absolute().parent) if source else "")
+    )
+
+
+def base_usd(name: str) -> dict[str, Any]:
+    from dimos.hardware.hardware_files import FILES, HARDWARE_USD
+
+    files = base_hardware_files(module_class(name)[1])
+    return {"usd": files.reply(HARDWARE_USD).data.decode(), "filesDir": FILES}
+
+
+def hardware_files(name: str, *paths: str) -> dict[str, Any]:
+    """Files the default USD names, by the names they have there; None for any other (HardwareFiles serves only its own)."""
+    files = base_hardware_files(module_class(name)[1])
+    replies = {path: files.reply(path).data for path in paths}
+    return {
+        "files": {
+            path: base64.b64encode(data).decode() if data else None
+            for path, data in replies.items()
+        }
+    }
 
 
 def module_config(name: str) -> dict[str, Any]:
@@ -648,6 +742,15 @@ def missing_module(error: BaseException) -> str | None:
     return None
 
 
+def traits(cls: Any) -> list[str]:
+    """The traits a native launch line names for this class (each base defining native_launch_section, most basic first; Rust ``X_MODULE`` for ``XModule``), the same for a Python module."""
+    return [
+        base.__name__.removesuffix("Module").lower()
+        for base in reversed(cls.__mro__)
+        if "native_launch_section" in vars(base)
+    ]
+
+
 def module_record(name: str, cls: Any) -> dict[str, Any]:
     from dimos.core.coordination.blueprints import BlueprintAtom
 
@@ -657,6 +760,7 @@ def module_record(name: str, cls: Any) -> dict[str, Any]:
         "name": name,
         "class": type_name(cls),
         "doc": first_line(cls),
+        "traits": traits(cls),
         "inputs": [
             {"name": stream.name, "type": stream.type.__name__}
             for stream in streams
@@ -675,6 +779,7 @@ def scan(request: Any) -> dict[str, Any]:
     from dimos.robot.all_blueprints import all_blueprints, all_modules
     from dimos.robot.external_blueprints import list_external_blueprint_names
     from dimos.robot.get_all_blueprints import OptionalDependencyError, get_by_name, load_blueprint
+    from experimental.gateway import choices
 
     request = request if isinstance(request, dict) else {}
     registry_names = {path: name for name, path in all_modules.items()}
@@ -707,9 +812,9 @@ def scan(request: Any) -> dict[str, Any]:
             "builtin": ref is not None,
         }
         try:
-            blueprint = solid_blueprint(
-                load_blueprint(name) if ref is not None else get_by_name(name)
-            )
+            composed = load_blueprint(name) if ref is not None else get_by_name(name)
+            blueprint = solid_blueprint(composed)
+            tree = choices.describe(name, composed)
             file = ref.split(":")[0] if ref else None
             doc = first_line(importlib.import_module(file)) if file and per_file[file] == 1 else ""
             modules = blueprint_modules(blueprint, registry_names)
@@ -721,10 +826,12 @@ def scan(request: Any) -> dict[str, Any]:
                     "import_error": None,
                     "missing_module": None,
                     "modules": modules,
+                    "choices": tree["choices"],
                     "doc": doc,
                 }
             )
-            for atom in blueprint.active_blueprints:
+            # every option's modules, so the catalog has the ones only a non-default pick runs
+            for atom in [*blueprint.active_blueprints, *choices.every_atom(composed)]:
                 seen(registry_names.get(type_name(atom.module), atom.module.__name__), atom.module)
         except BaseException as error:
             emit(
@@ -735,6 +842,7 @@ def scan(request: Any) -> dict[str, Any]:
                     "import_error": f"{type(error).__name__}: {error}",
                     "missing_module": missing_module(error),
                     "modules": [],
+                    "choices": [],
                     "doc": "",
                 }
             )
@@ -812,12 +920,15 @@ def main(argv: list[str]) -> None:
     request = json.loads(sys.stdin.read() or "null")
     commands: dict[str, Callable[..., dict[str, Any]]] = {
         "blueprint": blueprint_detail,
+        "graph": blueprint_graph,
         "source": lambda name: {"name": name, **blueprint_source(name)},
         "config": config,
         "targets": targets,
         "validate_launch": validate_launch,
         "module": module,
         "module_config": module_config,
+        "base_usd": base_usd,
+        "hardware_files": hardware_files,
         "list": blueprint_list,
         "packages": packages,
         "scan": scan,
@@ -826,7 +937,7 @@ def main(argv: list[str]) -> None:
         command = commands[argv[0]]
         result = (
             command(*argv[1:], request)
-            if argv[0] in {"scan", "targets", "validate_launch"}
+            if argv[0] in {"scan", "targets", "validate_launch", "graph"}
             else command(*argv[1:])
         )
     except Exception as error:

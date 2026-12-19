@@ -26,6 +26,13 @@ pub struct Frame<'a> {
     pub encode_s: f64,
 }
 
+/// Why `Capture::next` failed.
+pub enum Failure {
+    Device(String),
+    /// The hardware encoder failed on a frame. The device still captures without `hardware`.
+    Encoder(String),
+}
+
 #[cfg(v4l2_capture)]
 mod ffi {
     use std::os::raw::{c_char, c_int};
@@ -145,7 +152,7 @@ impl Capture {
     }
 
     /// The next frame, None on timeout. The frame borrows the driver's buffer until the next call.
-    pub fn next(&mut self, timeout_ms: i32) -> Result<Option<Frame<'_>>, String> {
+    pub fn next(&mut self, timeout_ms: i32) -> Result<Option<Frame<'_>>, Failure> {
         #[cfg(v4l2_capture)]
         {
             let mut frame = ffi::CaptureFrame {
@@ -178,13 +185,14 @@ impl Capture {
                     driver_stamp_s: frame.stamp_s,
                     encode_s: frame.encode_s,
                 })),
-                _ => Err(error_text(&error)),
+                -2 => Err(Failure::Encoder(error_text(&error))),
+                _ => Err(Failure::Device(error_text(&error))),
             }
         }
         #[cfg(not(v4l2_capture))]
         {
             let _ = timeout_ms;
-            Err("V4L2 capture needs Linux".into())
+            Err(Failure::Device("V4L2 capture needs Linux".into()))
         }
     }
 }

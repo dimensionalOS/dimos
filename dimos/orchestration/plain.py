@@ -32,7 +32,7 @@ _EXAMPLES: tuple[tuple[object, Plain], ...] = (
 
 
 class _Generated(DimosMsg, Protocol):
-    """A generated dimos_lcm class, which lists its own fields."""
+    """A generated LCM class, which lists its own fields."""
 
     __slots__: ClassVar[list[str]]
     __dimensions__: ClassVar[list[list[int | str] | None]]

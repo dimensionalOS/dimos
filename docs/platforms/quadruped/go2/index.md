@@ -1,5 +1,9 @@
 # Unitree Go2
 
+Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-agentic` blueprint connects an LLM to Python skills over MCP.
+
+[Try the agent in MuJoCo](/docs/quickstart.md#llm-agent) or [connect to a running stack from Python](/docs/usage/python-api.md#remote-mode).
+
 - [Setup your Dog](/docs/platforms/quadruped/go2/setup.md): requirements, install, connecting to your Go2, and agentic control
 - [Simulation](/docs/platforms/quadruped/go2/simulation.md): try it with no hardware via replay or MuJoCo
 - [Mapping & Navigation](/docs/capabilities/navigation/index.md): live nav, premap recording, and relocalization
@@ -10,7 +14,7 @@
 |-----------|-------------|
 | `dimos run unitree-go2-basic` | Connection + visualization (no navigation) |
 | `dimos run unitree-go2` | Full navigation stack |
-| `dimos run unitree-go2-agentic` | Navigation + LLM agent + MCP tool access |
+| `dimos run unitree-go2-agentic` | Navigation + LLM agent + MCP tool access ([Python blueprint](/dimos/robot/unitree/go2/blueprints/agentic/unitree_go2_agentic.py)) |
 | `dimos run unitree-go2-agentic-ollama` | Agent with local Ollama models |
 | `dimos run unitree-go2-spatial` | Navigation + spatial memory |
 | `dimos run unitree-go2-detection` | Navigation + object detection |

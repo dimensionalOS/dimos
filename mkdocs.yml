@@ -90,7 +90,9 @@ markdown_extensions:
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 plugins:
-  - search
+  - search:
+      # Also split the word joiners used to keep hardware names on one line.
+      separator: '[\s\-\u2060]+'
   - mkdocstrings:
       handlers:
         python:
@@ -113,3 +115,12 @@ plugins:
       skip_classes: [no-lightbox]
   - minify:
       minify_html: true
+  # retired usage/sensor_streams/ guides moved to usage/data_streams/
+  - redirects:
+      redirect_maps:
+        usage/sensor_streams/index.md: usage/data_streams/index.md
+        usage/sensor_streams/advanced_streams.md: usage/data_streams/advanced_streams.md
+        usage/sensor_streams/quality_filter.md: usage/data_streams/quality_filter.md
+        usage/sensor_streams/reactivex.md: usage/data_streams/reactivex.md
+        usage/sensor_streams/storage_replay.md: usage/data_streams/storage_replay.md
+        usage/sensor_streams/temporal_alignment.md: usage/data_streams/temporal_alignment.md

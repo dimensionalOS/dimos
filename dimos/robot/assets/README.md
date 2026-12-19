@@ -27,13 +27,11 @@ Assets live under:
     └── drake_meshes/        # content-addressed converted mesh artifacts
 ```
 
-`GitAssetCache` uses the “fresh-when-safe” policy:
-
-- clone when the source is missing;
-- update clean cached repos before use;
-- warn and keep cached content if update fails;
-- warn and skip update for dirty cached repos or checkouts with local-only
-  commits, preserving local work.
+`GitAssetCache` clones missing repositories with a five-minute timeout.
+It reuses a local commit when the source specifies its full hash. For other
+refs, it fetches updates with a 30-second timeout. If the fetch fails or
+the checkout has local changes or local-only commits, it warns and keeps
+the cached checkout.
 
 `dimos cache clean` removes robot assets along with all other DimOS caches.
 Because source entries are Git checkouts, the command preserves checkouts with
@@ -41,6 +39,21 @@ uncommitted changes, untracked files, local-only commits, or Git state that
 cannot be inspected. It removes the remaining cache entries and exits with
 status 1 when anything is preserved. Use `dimos cache clean --force` to delete
 the preserved checkouts too.
+
+## Descriptions shipped with an installation
+
+An installation can ship its robot descriptions. Set `DIMOS_ROBOT_ASSETS_DIR` to
+the folder that holds them:
+
+```text
+$DIMOS_ROBOT_ASSETS_DIR/
+└── sources/<source key>/<repository name>/   # the files of the declared ref
+```
+
+`<source key>` and `<repository name>` are the ones the cache uses. A source that
+is there is used as it is: no clone, no fetch, no lock file. The machine needs
+neither git nor network, and the folder can be read-only. The copy needs no
+`.git` folder. A source that is not there goes through the cache as usual.
 
 ## Using a robot description source
 

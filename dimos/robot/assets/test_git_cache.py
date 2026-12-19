@@ -55,6 +55,18 @@ def test_the_first_clone_is_logged_and_a_cached_checkout_is_not(tmp_path: Path) 
     assert "duration" in logs[1]
 
 
+@pytest.mark.filterwarnings("error::dimos.robot.assets.git_cache.GitAssetCacheWarning")
+def test_cached_commit_needs_no_remote(tmp_path: Path) -> None:
+    remote_path, author = _make_remote(tmp_path)
+    cache = GitAssetCache(tmp_path / "cache")
+    commit = author.head.commit.hexsha
+    checkout = cache.resolve(str(remote_path), commit)
+    remote_path.rename(tmp_path / "offline.git")
+
+    assert cache.resolve(str(remote_path), commit) == checkout
+    assert Repo(checkout).head.commit.hexsha == commit
+
+
 def test_refresh_preserves_local_only_commits(tmp_path: Path) -> None:
     remote_path, _ = _make_remote(tmp_path)
     cache = GitAssetCache(tmp_path / "cache")
@@ -91,3 +103,32 @@ def test_refresh_updates_clean_checkout(tmp_path: Path) -> None:
     assert original_commit != updated_commit
     assert Repo(checkout).head.commit.hexsha == updated_commit
     assert (checkout / "model.urdf").read_text() == "updated"
+
+
+def test_a_shipped_source_is_used_without_git_or_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, ref = "https://example.com/vendor/arm_description.git", "0123abc"
+    shipped = tmp_path / "shipped" / "sources" / GitAssetCache._source_key(url, ref)
+    (shipped / "arm_description").mkdir(parents=True)
+    (shipped / "arm_description" / "model.urdf").write_text("shipped")
+    monkeypatch.setenv("DIMOS_ROBOT_ASSETS_DIR", str(tmp_path / "shipped"))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
+    cache = GitAssetCache(tmp_path / "cache")
+
+    assert cache.resolve(url, ref) == shipped / "arm_description"
+    assert not (tmp_path / "cache").exists()
+
+
+def test_a_source_that_is_not_shipped_is_cloned_into_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote_path, _ = _make_remote(tmp_path)
+    (tmp_path / "shipped" / "sources").mkdir(parents=True)
+    monkeypatch.setenv("DIMOS_ROBOT_ASSETS_DIR", str(tmp_path / "shipped"))
+    cache = GitAssetCache(tmp_path / "cache")
+
+    checkout = cache.resolve(str(remote_path), "main")
+
+    assert checkout.is_relative_to(tmp_path / "cache")
+    assert (checkout / "model.urdf").read_text() == "initial"

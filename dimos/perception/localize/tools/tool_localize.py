@@ -60,7 +60,7 @@ from dimos.perception.localize.types import Localization, LocalizeParams
 from dimos.utils.data import get_data
 
 XARM_DATASET = (
-    "xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
+    "05acc218484d7f2b8e4f1688962df90e/xarm6_worldbelief_realsense_d435i_stationery_calibrated/"
     "xarm6_worldbelief_20260729_203624_161992.db"
 )
 # offline bench presets, fit with SigLIP + OWLv2 + EdgeTAM on each rig's recordings
@@ -533,7 +533,7 @@ def main() -> int:
     if args.detection_chunk is not None and args.detection_chunk <= 0:
         parser.error("--detection-chunk must be positive")
 
-    store = SqliteStore(path=args.dataset or get_data(XARM_DATASET))
+    store = SqliteStore(path=args.dataset or get_data(XARM_DATASET), read_only=True)
     rig = Rig.from_store(store)
     lo, hi = rig.time_range()
     after = lo + args.start

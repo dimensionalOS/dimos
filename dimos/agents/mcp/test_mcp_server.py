@@ -15,12 +15,16 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import socket
 import threading
 from unittest.mock import MagicMock
 
+import pytest
+
 from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import app, handle_request
+from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
 
@@ -38,6 +42,18 @@ def _make_rpc_calls(
             mock_call.return_value = None
         rpc_calls[skill.func_name] = mock_call
     return rpc_calls
+
+
+def test_explicit_port_in_use_fails_without_fallback() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as occupied:
+        host, port = occupied.getsockname()
+        server = McpServer(host=host, port=port)
+        try:
+            with pytest.raises(OSError) as exc:
+                server.start()
+            assert exc.value.errno == errno.EADDRINUSE
+        finally:
+            server.stop()
 
 
 def test_mcp_module_request_flow() -> None:
@@ -292,6 +308,7 @@ def test_refusal_message_distinguishes_holder_lifecycle() -> None:
             # The requester is refused, so its RPC never runs.
             rpc_calls["follow_person"].assert_not_called()
             assert response is not None
+            assert response["result"]["isError"] is True
             return response["result"]["content"][0]["text"]
         finally:
             app.state.skills_by_name = saved_skills

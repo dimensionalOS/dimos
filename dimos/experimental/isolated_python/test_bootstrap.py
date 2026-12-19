@@ -16,7 +16,12 @@ import pytest
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
-from dimos.experimental.isolated_python.bootstrap import load_class, validate_runtime
+from dimos.core.global_config import GlobalConfig, global_config
+from dimos.experimental.isolated_python.bootstrap import (
+    _apply_global_config,
+    load_class,
+    validate_runtime,
+)
 from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
@@ -117,3 +122,13 @@ def test_load_class_rejects_non_class_reference() -> None:
 def test_load_class_preserves_import_errors(reference: str, error: type[Exception]) -> None:
     with pytest.raises(error):
         load_class(reference)
+
+
+def test_apply_global_config_propagates_zenoh_domain_dict() -> None:
+    _apply_global_config({"g": GlobalConfig(zenoh_domain="office2").model_dump()})
+    assert global_config.zenoh_domain == "office2"
+
+
+def test_apply_global_config_propagates_global_config_instance() -> None:
+    _apply_global_config({"g": GlobalConfig(zenoh_domain="lab1")})
+    assert global_config.zenoh_domain == "lab1"
