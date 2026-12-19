@@ -53,6 +53,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <pthread.h>
 #include <string>
 #include <thread>
 #include <utility>
@@ -61,7 +62,6 @@
 using drdds_channel::make_channel;
 
 static std::atomic<bool> g_running{true};
-static void on_signal(int) { g_running.store(false); }
 
 constexpr int kDomain = 0;
 constexpr char kDrddsNetwork[] = "10.21.33.106";
@@ -584,8 +584,12 @@ private:
 }  // namespace
 
 int main() {
-    std::signal(SIGINT, on_signal);
-    std::signal(SIGTERM, on_signal);
+    // blocked before any thread starts, so only the main loop's sigtimedwait receives them
+    sigset_t stop_signals;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
 
     // Router mode makes NOS the fixed hub so offboard clients never gossip directly with GOS's loopback-only locators.
     z_owned_config_t cfg;
@@ -661,8 +665,10 @@ int main() {
             kOdometryKey, kTfKey);
     fprintf(stderr, "[bridge] Fast-DDS SHM enabled, domain %d\n", kDomain);
     long elapsed_s = 0;
+    const timespec status_period{1, 0};
     while (g_running.load()) {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        // wakes at once on SIGINT/SIGTERM, otherwise prints the status line each second
+        if (sigtimedwait(&stop_signals, nullptr, &status_period) > 0) { break; }
         ++elapsed_s;
         std::string line = "t=" + std::to_string(elapsed_s) + "s";
         for (const Port* port : output_ports) {
