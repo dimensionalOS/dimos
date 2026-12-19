@@ -149,6 +149,11 @@ class Orchestrator(Module):
         # The last state published, for orchestrator_state_request. Guarded by _publishing.
         self._latest: tuple[CheckedDefinition, Runtime] | None = None
         self._publishing = threading.Lock()
+        self._descriptors: dict[str, StreamDescriptor] = {}
+        # Bumped by every engine start, so a return from an earlier run is dropped.
+        self._generation = 0
+        # Serializes starting and stopping the engine.
+        self._control = threading.Lock()
 
     @rpc
     def start(self) -> None:
@@ -191,10 +196,51 @@ class Orchestrator(Module):
         }
         for activity in definition.activities:
             self.rpc.rpc_timeouts[self._address(activity.start)] = _START_TIMEOUT_S
+        self._descriptors = descriptors
+        with self._control:
+            self._start_engine(checked)
+
+    @rpc
+    def start_orchestration(self) -> str:
+        """Run the orchestrator file again from its start. Does nothing while it is already running."""
+        with self._control:
+            checked = self._checked
+            if checked is None:
+                return "The orchestrator has not checked its file against the blueprint yet."
+            if self._thread is not None and self._thread.is_alive():
+                return "The orchestration is already running."
+            self._start_engine(checked)
+            return "Started the orchestration."
+
+    @rpc
+    def stop_orchestration(self) -> str:
+        """Stop the orchestration and cancel every activity under way. The module keeps running."""
+        with self._control:
+            if self._thread is None or not self._thread.is_alive():
+                return "The orchestration is not running."
+            self._stop_engine()
+            checked = self._checked
+            latest = self._latest
+        if checked is not None:
+            stopped = replace(
+                latest[1] if latest else Runtime({}), active=frozenset(), calls=(), timers=()
+            )
+            self._publish(checked, stopped, time.monotonic(), "stop request", [])
+        return "Stopped the orchestration."
+
+    @rpc
+    def stop(self) -> None:
+        with self._control:
+            self._stop_engine()
+        super().stop()
+
+    def _start_engine(self, checked: CheckedDefinition) -> None:
         with self._wake:
             self._running = True
-        for stream, values in streams(definition).items():
-            transport = descriptors[stream].transport.build()
+            self._generation += 1
+            self._timers = []
+        for stream, values in streams(checked.definition).items():
+            transport = self._descriptors[stream].transport.build()
             self._transports.append(transport)
             received = partial(self._on_message, stream, values)
             self._unsubscribes.append(transport.subscribe(received))
@@ -203,14 +249,12 @@ class Orchestrator(Module):
         )
         self._thread.start()
 
-    @rpc
-    def stop(self) -> None:
+    def _stop_engine(self) -> None:
         self._halt()
         # The engine thread ends first, so no start it is sending follows the cancels.
         if self._thread is not None:
             self._thread.join(timeout=2.0)
         self._cancel_all()
-        super().stop()
 
     def _describe(
         self, definition: OrchestratorDefinition, modules: list[RPCClient]
@@ -361,12 +405,17 @@ class Orchestrator(Module):
                 # A cancel sent by a fault. The engine ignores its return.
                 self.rpc.call_nowait(name, ((), arguments))
             else:
-                self.rpc.call(name, ((), arguments), partial(self._returned, call))
+                returned = partial(self._returned, call, self._generation)
+                self.rpc.call(name, ((), arguments), returned)
         except Exception as error:
             logger.error("Orchestrator could not send an RPC", rpc=call.rpc, error=str(error))
             self._add(ReturnItem(call, raised=True))
 
-    def _returned(self, call: Call, value: object) -> None:
+    def _returned(self, call: Call, generation: int, value: object) -> None:
+        with self._wake:
+            if generation != self._generation:
+                # Call ids restart with each run, so a late return could match a newer call.
+                return
         checked = self._checked
         wanted = (
             checked is not None

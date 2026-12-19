@@ -366,6 +366,27 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
     assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
 
 
+def test_the_orchestration_stops_and_starts_again_on_request(tmp_path: Path, build: Build) -> None:
+    # No status ever matches, so Going stays active with go_to under way.
+    coordinator = build(
+        _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
+    )
+    orchestrator = coordinator.get_instance(Orchestrator)
+    assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
+    assert orchestrator.stop_orchestration() == "Stopped the orchestration."
+    assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
+    assert orchestrator.stop_orchestration() == "The orchestration is not running."
+
+    assert orchestrator.start_orchestration() == "Started the orchestration."
+    wait_until(
+        lambda: coordinator.get_instance(FakeBase).calls().count("go_to lobby") == 2,
+        timeout=10.0,
+        interval=0.05,
+        message="the restarted orchestration never sent go_to",
+    )
+    assert orchestrator.start_orchestration() == "The orchestration is already running."
+
+
 def test_a_file_that_does_not_fit_the_blueprint_fails_the_build(
     tmp_path: Path, build: Build
 ) -> None:
