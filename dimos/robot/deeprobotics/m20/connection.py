@@ -618,18 +618,16 @@ class M20Connection(Module):
                 if not first and self._charge_job is job and not self._stopping.is_set():
                     # Reports, undock and stop notify; the deadlines catch reports going quiet.
                     report = self._basic_server.charge
-                    self._state_condition.wait(
-                        timeout=_seconds_until(
-                            started_at + self.config.dock_start_timeout_s,
-                            started_at + self.config.dock_timeout_s,
-                            -math.inf
-                            if report is None
-                            else report.received_at + self.config.report_max_age_s,
-                            -math.inf
-                            if silent_since is None
-                            else silent_since + self.config.dock_report_gap_s,
-                        )
-                    )
+                    if silent_since is not None:
+                        # while silent only the report gap can end the wait
+                        deadlines = [silent_since + self.config.dock_report_gap_s]
+                    else:
+                        deadlines = [started_at + self.config.dock_timeout_s]
+                        if not entered:
+                            deadlines.append(started_at + self.config.dock_start_timeout_s)
+                        if report is not None:
+                            deadlines.append(report.received_at + self.config.report_max_age_s)
+                    self._state_condition.wait(timeout=_seconds_until(*deadlines))
                 first = False
                 if self._charge_job is not job:
                     return "Docking cancelled by undock."
@@ -878,11 +876,9 @@ class M20Connection(Module):
             return ready()
 
 
-def _seconds_until(*deadlines: float) -> float | None:
-    """Seconds until the earliest monotonic deadline still ahead, or None when all have passed."""
-    now = time.monotonic()
-    ahead = [deadline - now for deadline in deadlines if deadline > now]
-    return min(ahead) if ahead else None
+def _seconds_until(*deadlines: float) -> float:
+    """Seconds until the earliest monotonic deadline, 0 once one is due."""
+    return max(0.0, min(deadlines) - time.monotonic())
 
 
 def _charge_error_text(code: int) -> str:
