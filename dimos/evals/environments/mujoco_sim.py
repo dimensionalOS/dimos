@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -30,6 +31,9 @@ from dimos.evals.environments.sim import Sim, SimConfig
 if TYPE_CHECKING:
     from dimos.e2e_tests.dimos_cli_call import DimosCliCall
     from dimos.memory.store.base import Store
+    from dimos.memory.stream import Stream
+    from dimos.memory.type.observation import Observation
+    from dimos.msgs.sensor_msgs.JointState import JointState
 
 
 class MujocoEnvironmentConfig(SimConfig):
@@ -101,3 +105,78 @@ class MujocoEnvironment(Sim):
                 else ""
             )
         )
+
+    def _settle_joints(self, recording: Store, budget_s: float) -> None:
+        """Wait for quiet joints in both elapsed and recorded time."""
+        deadline = time.monotonic() + budget_s
+        dwell = self.config.at_rest_s
+        joints = recording.streams.coordinator_joint_state
+        rest_start: tuple[float, float] | None = None
+        previous: Observation[JointState] | None = None
+        while time.monotonic() < deadline:
+            try:
+                latest = joints.last()
+                state = latest.data
+            except LookupError:
+                return
+            now = time.monotonic()
+            if now >= deadline:
+                return
+            if not self._joints_quiet(state) or not math.isfinite(latest.ts):
+                rest_start = None
+            elif rest_start is None:
+                rest_start = now, latest.ts
+            elif dwell <= 0:
+                return
+            elif previous is not None and latest.ts > previous.ts and state.ts > previous.data.ts:
+                since, stamp = rest_start
+                ready = now - since >= dwell and latest.ts - stamp >= dwell
+                start = previous.ts
+                if ready:
+                    # Keep the last poll for gap checks and include late predecessors
+                    # up to one dwell before the cutoff. Any earlier one leaves a full gap.
+                    start = min(start, max(stamp, latest.ts - 2 * dwell))
+                if not self._joint_window_at_rest(joints, start, latest):
+                    rest_start = now, latest.ts
+                elif ready:
+                    return
+            previous = latest
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(self.config.settle_poll_s, remaining))
+
+    def _joints_quiet(self, state: JointState) -> bool:
+        limit = self.config.at_rest_rad_s
+        if self.config.at_rest_s <= 0:
+            # Zero dwell retains the original speed-only poll.
+            return not any(abs(v) > limit for v in state.velocity)
+        return (
+            bool(state.velocity)
+            and len(state.velocity) == len(state.name)
+            and math.isfinite(state.ts)
+            and all(math.isfinite(v) and abs(v) <= limit for v in state.velocity)
+        )
+
+    def _joint_window_at_rest(
+        self, joints: Stream[JointState], start: float, latest: Observation[JointState]
+    ) -> bool:
+        dwell = self.config.at_rest_s
+        cutoff = latest.ts - dwell
+        names = set(latest.data.name)
+        last_ts = latest.ts
+        for sample in joints.time_range(start, latest.ts).order_by("ts", desc=True):
+            if last_ts - sample.ts >= dwell:
+                return False
+            # If no row lands at the cutoff, the nearest earlier timestamp
+            # sustains the interval. Check every row at that timestamp too.
+            if sample.ts < cutoff < last_ts:
+                cutoff = sample.ts
+            last_ts = sample.ts
+            if sample.ts < cutoff:
+                continue
+            if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
+                return False
+        # Only incremental checks may start inside the window. A deciding
+        # check needs a sample at or before the cutoff.
+        return start > cutoff or last_ts <= cutoff
