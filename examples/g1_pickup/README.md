@@ -403,6 +403,47 @@ initially, all six bases inside the tote at the end, receiver support and
 no robot contact. Report actual arrivals independently of camera receipts,
 intermediate contact or a high loading count.
 
+### Learn a wrist correction for crowded approaches
+
+Use the installed simulation environment for labeling and the pinned training
+environment for fitting. The labeler reads a list of stepped development runs
+from this same robot, scene and body order. Record them with the continuous
+actor enabled and `--trace`. Use named starts with `robot_error_m`. Each needs `result.json`, `stages.jsonl`,
+`trajectory.npz` and `continuous.npz`. Use a new directory for the labels.
+
+```bash
+"$D" "$X/clearance_teacher.py" "$R/office.mjb" "$R/input/office.json" \
+  train.txt "$R/clearance" --compile
+learn_pickup "$X/train_clearance.py" "$R/clearance" "$R/student/paired.pt" \
+  "$R/corrections" --steps 3000 --seed 9217
+```
+
+`--compile` writes the MuJoCo binary for the scene. Omit it to reuse that
+binary with the matching MuJoCo version. For this station the two deepest
+sources in the initial layout form the training subset. A classifier learns
+to select that subset from the requested source and destination relative to
+the robot, plus the active hand. There is no inventory or object ID input.
+
+The teacher reconstructs the pad locations and computes signed distances
+to collision geometries on other bottles, tote walls, ribs and handles.
+It previews the sweep through two camera intervals. The held bottle is
+excluded until the clear phase. A local distance gradient trades finger
+clearance against grasp centering and insertion alignment. The clearance
+loss uses one spatial correction unit as a training margin. It imposes no
+runtime limit. The teacher holds other bodies fixed at each measured pose.
+Contact dynamics and command tracking still require a new rollout.
+
+The trainer groups repeat starts by XY, balances the hands and reuses
+the paired visual encoders and sequence filter. It freezes the original
+`paired.pt` and exports the base and the learned correction in one graph.
+Use this recipe with the original 0.5 motion gain. Evaluate
+`motion-0.5.onnx` and `motion-1.0.onnx` on development starts before
+freezing one as `motion.onnx` with its new digest. The two filenames give
+the multiplier on the correction only. Keep the delivery test separate.
+Report the learned selection errors, measured losses and final supported,
+hands-off deliveries. All privileged data stays in the labeling and
+evaluation processes.
+
 ### Aggregate student visits
 
 An episode from `delivery.py --trace` includes the actor's actual camera crop,
