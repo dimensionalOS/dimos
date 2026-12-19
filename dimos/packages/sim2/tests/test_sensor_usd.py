@@ -132,3 +132,23 @@ def test_a_camera_looks_down_its_frame_s_x_and_its_camera_info_is_as_wide_as_its
     rendered = 2 * math.atan(math.tan(math.radians(config.fovy) / 2) * config.width / config.height)
     assert 2 * math.atan(config.width / 2 / lens_info.K[0]) == pytest.approx(rendered)
     assert lens_info.frame_id == "left/camera_optical"
+
+
+def test_a_camera_s_housing_collides_but_no_camera_draws_it() -> None:
+    # Welded to a static world, its body fuses into the world's, so it could not be hidden from its own lens.
+    from pxr import Sdf, Usd, UsdGeom, UsdPhysics
+
+    camera = _sensor("camera")
+    try:
+        usd = _served_usd(camera)
+    finally:
+        camera.stop()
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(usd)
+    stage = Usd.Stage.Open(layer)
+    shapes = [prim for prim in stage.Traverse() if prim.IsA(UsdGeom.Gprim)]
+    assert shapes, "the camera has a housing"
+    for shape in shapes:
+        assert shape.HasAPI(UsdPhysics.CollisionAPI)
+        # MuJoCo's renderers (and usdcam, which follows them) draw geom groups 0-2 only.
+        assert shape.GetAttribute("mjc:group").Get() == 3

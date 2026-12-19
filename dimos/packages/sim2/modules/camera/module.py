@@ -42,6 +42,7 @@ def Xform "sim_camera" {{
         float physics:mass = {mass_kg}
         def Cube "housing" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {{
             double size = 1
+            int mjc:group = 3
             float3 xformOp:scale = ({depth}, {width}, {height})
             uniform token[] xformOpOrder = ["xformOp:scale"]
         }}
@@ -65,7 +66,7 @@ def Xform "sim_camera" {{
 
 class SimCameraConfig(NativeCameraConfig):
     executable: str = "result/bin/sim2_camera"
-    # Its body's mass and size (x, y, z: depth, width, height), a RealSense D435's; its housing collides, as a real one would.
+    # Its body's mass and size (x, y, z: depth, width, height), a RealSense D435's; its housing collides, as a real one would, in collision group 3, which no camera draws (fused into a static world it could not be hidden from its own lens).
     mass_kg: float = 0.072
     size_m: tuple[float, float, float] = (0.025, 0.09, 0.025)
 
