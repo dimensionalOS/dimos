@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -25,7 +26,7 @@ from urllib.parse import urlparse
 import warnings
 
 from filelock import FileLock
-from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
+from git import Git, GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
 
 from dimos.constants import CACHE_DIR
 from dimos.utils.logging_config import setup_logger
@@ -33,6 +34,14 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 DEFAULT_ROBOT_ASSET_CACHE_ROOT = CACHE_DIR / "robot_assets"
+_CLONE_TIMEOUT = 300
+_FETCH_TIMEOUT = 30
+
+
+def shipped_robot_assets_dir() -> Path | None:
+    """The directory named by DIMOS_ROBOT_ASSETS_DIR. An install ships robot descriptions there."""
+    value = os.environ.get("DIMOS_ROBOT_ASSETS_DIR")
+    return Path(value).expanduser().resolve() if value else None
 
 
 class GitAssetCacheError(RuntimeError):
@@ -44,13 +53,9 @@ class GitAssetCacheWarning(RuntimeWarning):
 
 
 class GitAssetCache:
-    """Resolve `(repo_url, ref)` pairs into fresh-when-safe cached checkouts.
+    """Reuse local pinned commits and refresh other refs without overwriting local work.
 
-    Policy:
-    - clone when the cache is missing;
-    - for clean cached repositories, fetch and check out the declared ref;
-    - if fetching/updating a cached repository fails, warn and reuse the cache;
-    - if the cached repository has local changes, warn and skip updates.
+    Shipped sources bypass the cache. Failed updates leave the cached checkout available.
     """
 
     def __init__(self, cache_root: Path | str = DEFAULT_ROBOT_ASSET_CACHE_ROOT) -> None:
@@ -61,7 +66,12 @@ class GitAssetCache:
     def resolve(self, repo_url: str, ref: str) -> Path:
         """Return a local checkout for `repo_url` at `ref`."""
         key = self._source_key(repo_url, ref)
-        checkout_path = self._sources_root / key / self._repo_slug(repo_url)
+        slug = self._repo_slug(repo_url)
+        # A shipped copy is only read: no fetch, no lock file, no git.
+        shipped_dir = shipped_robot_assets_dir()
+        if shipped_dir is not None and (shipped_dir / "sources" / key / slug).is_dir():
+            return shipped_dir / "sources" / key / slug
+        checkout_path = self._sources_root / key / slug
         lock_path = self._locks_root / f"{key}.lock"
 
         self._sources_root.mkdir(parents=True, exist_ok=True)
@@ -92,8 +102,10 @@ class GitAssetCache:
         logger.info("Cloning robot assets", repo=repo_url, ref=ref, path=str(checkout_path))
         started = time.monotonic()
         try:
-            repo = Repo.clone_from(repo_url, temp_path)
-            self._checkout_ref(repo, ref)
+            # GitPython applies the timeout to synchronous commands.
+            Git.check_unsafe_protocols(repo_url)
+            Git().clone("--", repo_url, str(temp_path), kill_after_timeout=_CLONE_TIMEOUT)
+            self._checkout_ref(Repo(temp_path), ref)
             temp_path.rename(checkout_path)
         except Exception as exc:
             shutil.rmtree(temp_path, ignore_errors=True)
@@ -122,7 +134,11 @@ class GitAssetCache:
             return checkout_path
 
         try:
-            repo.remotes.origin.fetch(tags=True)
+            if Repo.re_hexsha_only.fullmatch(ref) and repo.is_valid_object(ref, "commit"):
+                if repo.head.commit.hexsha == ref.lower():
+                    return checkout_path
+            else:
+                repo.git.fetch("--tags", "--", "origin", kill_after_timeout=_FETCH_TIMEOUT)
             protection_reason = _git_protection_reason(repo)
             if protection_reason is not None:
                 warnings.warn(

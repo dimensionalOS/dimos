@@ -19,8 +19,9 @@ import difflib
 from functools import partial
 from typing import Any
 
-from fastapi import APIRouter
-from pydantic import BaseModel, JsonValue
+from fastapi import APIRouter, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from experimental.gateway import catalog, launches, responses
 from experimental.gateway.launches import LaunchConfig
@@ -39,6 +40,12 @@ class LaunchRequest(BaseModel):
     module: str | None = None
     config: JsonValue = None
 
+    def prepared(self) -> tuple[str, LaunchConfig]:
+        if (self.blueprint is None) == (self.module is None):
+            raise ApiError(400, "give exactly one of blueprint or module")
+        name = check_name(self.module if self.blueprint is None else self.blueprint)
+        return name, launches.parse(self.config)
+
 
 class ExecRequest(BaseModel):
     args: list[str]
@@ -47,6 +54,8 @@ class ExecRequest(BaseModel):
 class CallRequest(BaseModel):
     args: list[JsonValue] = []
     kwargs: dict[str, JsonValue] = {}
+    # seconds to wait for the answer; none: the RPC's own timeout
+    timeout: float | None = None
 
 
 def known_names(state: State) -> set[str] | None:
@@ -79,6 +88,8 @@ def check_known(state: State, name: str) -> None:
 async def started(state: State, name: str, config: LaunchConfig) -> dict[str, Any]:
     await asyncio.to_thread(check_known, state, name)
     launch = await asyncio.to_thread(launches.start, state.dimos_dir, name, config)
+    # the run reads its code now, so the graph and config read it again too
+    state.cache.forget_name(name)
     state.bus.launch(launch)
     return launch
 
@@ -113,11 +124,7 @@ async def active_log(
 
 @router.post("/launch", response_model=responses.Launch)
 async def launch(state: GatewayState, request: LaunchRequest) -> dict[str, Any]:
-    if (request.blueprint is None) == (request.module is None):
-        raise ApiError(400, "give exactly one of blueprint or module")
-    name = check_name(request.module if request.blueprint is None else request.blueprint)
-    launch_config = launches.parse(request.config)
-    return await started(state, name, launch_config)
+    return await started(state, *request.prepared())
 
 
 @router.post("/exec", response_model=responses.Launch)
@@ -129,10 +136,15 @@ async def exec_run(state: GatewayState, request: ExecRequest) -> dict[str, Any]:
 
 
 @router.post("/relaunch", response_model=responses.Launch)
-async def relaunch(state: GatewayState) -> dict[str, Any]:
+async def relaunch(state: GatewayState, request: LaunchRequest | None = None) -> dict[str, Any]:
     launch = await asyncio.to_thread(
-        launches.relaunch, state.dimos_dir, partial(check_known, state)
+        launches.relaunch,
+        state.dimos_dir,
+        partial(check_known, state),
+        request.prepared() if request is not None else None,
     )
+    if launch.get("blueprint"):
+        state.cache.forget_name(str(launch["blueprint"]))
     state.bus.launch(launch)
     return launch
 
@@ -170,9 +182,23 @@ async def module(state: GatewayState, id: str) -> dict[str, Any]:
     return await asyncio.to_thread(state.live.module, state.scanner.cache(), id)
 
 
+@router.get("/modules/{id}/config", response_model=responses.ModuleConfig)
+async def module_config(state: GatewayState, id: str) -> dict[str, Any]:
+    return await asyncio.to_thread(state.live.config, id)
+
+
+class RestartRequest(BaseModel):
+    # config fields (name -> value) merged over the module's config before it's deployed again
+    config: dict[str, JsonValue] | None = None
+    reloadSource: bool = True
+
+
 @router.post("/modules/{id}/restart", response_model=responses.ModuleAction)
-async def restart_module(state: GatewayState, id: str) -> dict[str, Any]:
-    return await asyncio.to_thread(state.live.restart, id)
+async def restart_module(
+    state: GatewayState, id: str, request: RestartRequest | None = None
+) -> dict[str, Any]:
+    request = request or RestartRequest()
+    return await asyncio.to_thread(state.live.restart, id, request.config, request.reloadSource)
 
 
 @router.post("/modules/{id}/stop", response_model=responses.ModuleAction)
@@ -186,13 +212,51 @@ async def module_rpcs(state: GatewayState, id: str) -> dict[str, Any]:
     return {"rpcs": found["rpcs"]}
 
 
-@router.post("/modules/{id}/rpcs/{name}", response_model=responses.CallResult)
-async def call(
-    state: GatewayState, id: str, name: str, request: CallRequest | None = None
-) -> dict[str, Any]:
-    request = request or CallRequest()
+CBOR = "application/cbor"
+
+
+@router.post(
+    "/modules/{id}/rpcs/{name}",
+    response_model=responses.CallResult,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "args": {"type": "array", "items": {}},
+                            "kwargs": {"type": "object"},
+                            "timeout": {"type": ["number", "null"]},
+                        },
+                    }
+                },
+                CBOR: {"schema": {"type": "string", "format": "binary"}},
+            }
+        }
+    },
+    responses={200: {"content": {CBOR: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def call(state: GatewayState, id: str, name: str, http: Request) -> Any:
+    """Call an RPC. With `Content-Type: application/cbor`, the body and the answer are dimos's CBOR (messages as LCM)."""
+    body = await http.body()
+    if http.headers.get("content-type", "").partition(";")[0].strip() == CBOR:
+        answer = await asyncio.to_thread(
+            state.live.call_cbor, state.scanner.cache(), id, name, body
+        )
+        return Response(answer, media_type=CBOR)
+    try:
+        request = CallRequest.model_validate_json(body) if body else CallRequest()
+    except ValidationError as error:
+        raise RequestValidationError(error.errors(include_url=False))
     return await asyncio.to_thread(
-        state.live.call, state.scanner.cache(), id, name, request.args, request.kwargs
+        state.live.call,
+        state.scanner.cache(),
+        id,
+        name,
+        request.args,
+        request.kwargs,
+        request.timeout,
     )
 
 
@@ -200,6 +264,14 @@ async def call(
 async def module_streams(state: GatewayState, id: str) -> dict[str, Any]:
     found = await asyncio.to_thread(state.live.module, None, id)
     return {"streams": found["streams"]}
+
+
+# no timeout given: Dimos.peek_stream's own default
+@router.get("/modules/{id}/streams/{name}/peek", response_model=responses.Peeked)
+async def module_peek(
+    state: GatewayState, id: str, name: str, timeout: float | None = None
+) -> dict[str, Any]:
+    return await asyncio.to_thread(state.live.peek, name, timeout, id)
 
 
 @router.get("/skills", response_model=responses.Skills)

@@ -23,7 +23,7 @@ import tempfile
 from typing import Any
 
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
-from experimental.gateway import shared_config
+from dimos.utils import desktop_settings
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -49,12 +49,12 @@ def serve(dimos_dir: Path) -> None:
 
 
 def recordings_dir(dimos_dir: Path | None = None) -> Path:
-    """The configured one (a relative one is under the checkout, where launches run), else the checkout's default."""
+    """Where the served checkout's runs record: chosen as its recorder chooses (desktop_settings), else its default."""
     dimos_dir = dimos_dir or _served
-    configured = shared_config.shared_config().recordings_dir
-    if configured:
-        return dimos_dir / Path(str(configured)).expanduser()
-    return dimos_dir / "recordings" if (dimos_dir / ".git").exists() else STATE_DIR / "recordings"
+    default = (
+        dimos_dir / "recordings" if (dimos_dir / ".git").exists() else STATE_DIR / "recordings"
+    )
+    return desktop_settings.recordings_dir(default, checkout=dimos_dir)
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -120,7 +120,7 @@ def _read_version(pyproject: Path) -> tuple[bool, str | None]:
         project = tomllib.loads(pyproject.read_text()).get("project", {})
     except (OSError, tomllib.TOMLDecodeError):
         return False, None
-    if project.get("name") != "dimos":
+    if not isinstance(project, dict) or project.get("name") != "dimos":
         return False, None
     version = project.get("version")
     return True, str(version) if version else None

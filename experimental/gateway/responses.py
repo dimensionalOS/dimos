@@ -116,6 +116,55 @@ BlueprintModule = TypedDict(
 with_config(CONFIG)(BlueprintModule)
 
 
+ChoiceModule = TypedDict("ChoiceModule", {"name": str, "class": str, "module": str})
+"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class and registry name."""
+with_config(CONFIG)(ChoiceModule)
+
+
+class ChoiceOption(Body):
+    """One option of a choice: the modules it adds, and the choices that apply only while it's picked."""
+
+    value: str
+    label: str
+    description: str | None
+    modules: list[ChoiceModule]
+    choices: list[Choice]
+    # annotations.yaml abilities picking it gives: its modules' and its nested choices' options'
+    abilities: list[str]
+
+
+class Choice(Body):
+    """A ChoiceAtom (dimos run --choice <id>=<value>), with annotations.yaml's labels; display: checkbox for off/on, buttons for 2-4 options, dropdown for more, unless annotations.yaml says otherwise."""
+
+    id: str
+    label: str
+    description: str | None
+    display: Literal["checkbox", "buttons", "dropdown"]
+    default: str | None
+    options: list[ChoiceOption]
+
+
+GraphModule = TypedDict(
+    "GraphModule",
+    {
+        "name": str,
+        "class": str,
+        "module": str,
+        "streams": list[Stream],
+    },
+)
+"""A module of a resolved graph."""
+with_config(CONFIG)(GraphModule)
+
+
+class BlueprintGraph(Body):
+    """The modules some picks resolve to (picks: every active choice's option)."""
+
+    name: str
+    picks: dict[str, str]
+    modules: list[GraphModule]
+
+
 class Arg(Body):
     """One config field: its type, default and description, and whether it's secret."""
 
@@ -191,8 +240,10 @@ class BlueprintFields(Body, total=False):
     optional_dependency: bool | None
     suggested_extras: list[str]
     scanned_at: str | None
-    # annotations.yaml abilities it has: its modules'
+    # annotations.yaml abilities it has under some pick of its choices: its modules' and every option's
     abilities: list[str]
+    # its ChoiceAtoms, labelled by annotations.yaml
+    choices: list[Choice]
 
 
 class CatalogBlueprint(BlueprintFields, total=False):
@@ -207,6 +258,9 @@ class BlueprintDetail(BlueprintFields, total=False):
     file: str | None
     line: int | None
     modules: list[BlueprintModule]
+    # the blueprint as its code wrote it, no choice applied, as YAML (the default) or, with ?format=json, as JSON
+    composition_yaml: str
+    composition: dict[str, Any]
     # set while it runs from another checkout: the one it was read from, or why that failed
     checkout: str | None
     checkoutError: str | None
@@ -228,6 +282,8 @@ ModuleFields = TypedDict(
         "name": str,
         "class": str,
         "doc": str,
+        # the traits a native launch line names for it ("tf", "hardware"), Python modules too
+        "traits": list[str],
         "inputs": list[PortType],
         "outputs": list[PortType],
         "robots": list[str],
@@ -244,12 +300,35 @@ class CatalogModule(ModuleFields, total=False):
     rpcs: list[str]
 
 
+class NativeBuild(Body):
+    """A native module's default build: its command (None to fetch a prebuilt), where it runs, the binary it makes and whether that binary is there (maybe stale)."""
+
+    command: str | None
+    cwd: str
+    executable: str
+    built: bool
+
+
 class ModuleDetail(ModuleFields, total=False):
-    """A module, the blueprints using it, and its RPCs."""
+    """A module, the blueprints using it, and its RPCs; `build` for a native module."""
 
     rpcs: list[Method]
     file: str | None
     line: int | None
+    build: NativeBuild
+
+
+class BaseUsd(Body):
+    """A hardware module's default USD, as it provides it: its files are named under `filesDir`, at /hardware_files/<that name>."""
+
+    usd: str
+    filesDir: str
+
+
+class HardwareFiles(Body):
+    """Each asked-for file base_usd names, base64; null for a name it doesn't have."""
+
+    files: dict[str, str | None]
 
 
 class ModuleList(Body, total=False):
@@ -362,9 +441,14 @@ class JobLog(JobStatus):
 
 
 LaunchConfigShown = TypedDict(
-    "LaunchConfigShown", {"global": dict[str, Any], "modules": dict[str, dict[str, Any]]}
+    "LaunchConfigShown",
+    {
+        "global": dict[str, Any],
+        "modules": dict[str, dict[str, Any]],
+        "choices": NotRequired[dict[str, str]],
+    },
 )
-"""A launch's config, with secret values shown as •••."""
+"""A launch's config, with secret values shown as •••, and its ChoiceAtom picks."""
 with_config(CONFIG)(LaunchConfigShown)
 
 
@@ -463,6 +547,13 @@ class CallResult(Body):
     ok: bool
     result: Any
     error: str | None
+
+
+class ModuleConfig(Body):
+    """A running instance's config fields; a `readonly` one is a secret (sent as •••) or not JSON-able (its text)."""
+
+    config: dict[str, Any]
+    readonly: list[str]
 
 
 class ModuleAction(Body):

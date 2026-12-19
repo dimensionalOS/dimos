@@ -85,6 +85,63 @@ def test_launcher_returns_status_pipe_for_auto_reaped_child(tmp_path: Path) -> N
         assert reader.read() == ""
 
 
+@pytest.mark.parametrize("stage", ["setsid", "second_fork"])
+def test_intermediate_child_reports_pre_exec_failure_and_hard_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    monkeypatch.delenv(DAEMON_STATUS_FD_ENV, raising=False)
+    read_fd, write_fd = os.pipe()
+    fork_effects: list[object] = [0, OSError("fork unavailable")] if stage == "second_fork" else [0]
+    setsid_effect = OSError("setsid unavailable") if stage == "setsid" else None
+    expected = (
+        "OSError: fork unavailable" if stage == "second_fork" else "OSError: setsid unavailable"
+    )
+    try:
+        with (
+            mock.patch("os.pipe", return_value=(read_fd, write_fd)),
+            mock.patch("os.fork", side_effect=fork_effects),
+            mock.patch("os.setsid", side_effect=setsid_effect),
+            mock.patch("dimos.core.daemon.write_daemon_status") as report,
+            mock.patch("os._exit", side_effect=SystemExit(1)) as hard_exit,
+            pytest.raises(SystemExit),
+        ):
+            fork_daemon(tmp_path)
+        hard_exit.assert_called_once_with(1)
+        report.assert_called_once_with(write_fd, {"ok": False, "error": expected})
+        with pytest.raises(OSError) as closed:
+            os.fstat(read_fd)
+        assert closed.value.errno == errno.EBADF
+    finally:
+        for fd in (read_fd, write_fd):
+            with suppress(OSError):
+                os.close(fd)
+
+
+def test_intermediate_child_hard_exits_zero_after_second_fork(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(DAEMON_STATUS_FD_ENV, raising=False)
+    read_fd, write_fd = os.pipe()
+    try:
+        with (
+            mock.patch("os.pipe", return_value=(read_fd, write_fd)),
+            mock.patch("os.fork", side_effect=[0, 456]),
+            mock.patch("os.setsid"),
+            mock.patch("os.execve") as execve,
+            mock.patch("dimos.core.daemon.write_daemon_status") as report,
+            mock.patch("os._exit", side_effect=SystemExit(0)) as hard_exit,
+            pytest.raises(SystemExit),
+        ):
+            fork_daemon(tmp_path)
+        hard_exit.assert_called_once_with(0)
+        report.assert_not_called()
+        execve.assert_not_called()
+    finally:
+        for fd in (read_fd, write_fd):
+            with suppress(OSError):
+                os.close(fd)
+
+
 def test_reexecuted_daemon_consumes_status_pipe_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

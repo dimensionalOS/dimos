@@ -69,6 +69,14 @@ def test_parse_takes_both_forms_and_refuses_a_mix() -> None:
         launches.parse([1])
 
 
+def test_choices_are_picked_on_the_command_line() -> None:
+    launch = launches.parse({"global": {}, "choices": {"arm": "mock"}})
+    assert launches.run_args("demo", launch) == ["run", "demo", "--choice=arm=mock"]
+    assert launches.LaunchConfig.from_json(launch.to_json()).choices == {"arm": "mock"}
+    with pytest.raises(ValueError):
+        launches.parse({"choices": {"arm": 1}})
+
+
 def test_secrets_go_in_the_environment_not_the_command_line() -> None:
     launch = LaunchConfig(
         {"robot_ip": "1.2.3.4"},
@@ -498,9 +506,9 @@ def test_normalized_flags_are_accepted_by_the_real_cli(
 
 def test_dotted_module_fields_become_one_object_flag() -> None:
     flags = launches.module_flags(
-        {"controlcoordinator": {"addresses.xarm_arm": "192.0.2.1", "addresses.piper_arm": "can0"}}
+        {"rerunbridgemodule": {"rerun_config.left": "a", "rerun_config.right": "b"}}
     )
-    assert flags == ['--controlcoordinator.addresses={"piper_arm":"can0","xarm_arm":"192.0.2.1"}']
+    assert flags == ['--rerunbridgemodule.rerun-config={"left":"a","right":"b"}']
 
 
 def test_launch_env_defaults_are_settings_dimos_reads() -> None:

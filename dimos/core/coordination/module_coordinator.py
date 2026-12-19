@@ -54,6 +54,7 @@ from dimos.core.transport import (
     pZenohTransport,
 )
 from dimos.core.transport_factory import make_transport, zenoh_prefix
+from dimos.protocol.service.lcmservice import default_lcm_url
 from dimos.spec.utils import (
     is_spec,
     spec_annotation_compliance,
@@ -191,6 +192,7 @@ class ModuleCoordinator(Resource):
             "restart_module_by_class_name": self.restart_module_by_class_name,
             "restart_module_by_name": self.restart_module_by_name,
             "unload_module_by_class_name": self.unload_module_by_class_name,
+            "unload_module_by_name": self.unload_module_by_name,
             "shutdown": self.shutdown,
         }
 
@@ -656,6 +658,10 @@ class ModuleCoordinator(Resource):
         with self._modules_lock:
             self.unload_module(self._instance_key_of_class_name(class_name))
 
+    def unload_module_by_name(self, name: str) -> None:
+        """Unload one instance by its name (``robot0/go2connection``), not every copy of its class."""
+        self.unload_module(name)
+
     def _instance_key_of_class_name(self, class_name: str) -> str:
         names = [n for n, c in self._instance_classes.items() if c.__name__ == class_name]
         if len(names) > 1:
@@ -718,15 +724,17 @@ class ModuleCoordinator(Resource):
         name: str,
         *,
         reload_source: bool = True,
+        config: Mapping[str, Any] | None = None,
     ) -> None:
         with self._modules_lock:
-            self._restart_module(name, reload_source=reload_source)
+            self._restart_module(name, reload_source=reload_source, config=config)
 
     def restart_module(
         self,
         module: type[ModuleBase] | str,
         *,
         reload_source: bool = True,
+        config: Mapping[str, Any] | None = None,
     ) -> ModuleProxyProtocol:
         """Restart a single deployed module in place.
 
@@ -735,16 +743,19 @@ class ModuleCoordinator(Resource):
         via ``importlib.reload`` so edited code is picked up, then redeploys it
         onto a fresh worker process, reconnects its streams to the existing
         transports, and re-injects the new proxy into every other module that
-        held a reference to it.
+        held a reference to it. ``config`` (field -> value) is merged over the
+        module's config first, so a changed setting takes effect, and is kept for
+        later restarts.
         """
         with self._modules_lock:
-            return self._restart_module(module, reload_source=reload_source)
+            return self._restart_module(module, reload_source=reload_source, config=config)
 
     def _restart_module(
         self,
         module: type[ModuleBase] | str,
         *,
         reload_source: bool = True,
+        config: Mapping[str, Any] | None = None,
     ) -> ModuleProxyProtocol:
         name = self._resolve_instance_key(module)
         module_class = self._instance_classes[name]
@@ -754,7 +765,7 @@ class ModuleCoordinator(Resource):
             )
 
         old_atom = self._deployed_atoms[name]
-        kwargs = dict(old_atom.kwargs)
+        kwargs = {**old_atom.kwargs, **(config or {})}
         saved_transports = dict(self._module_transports.get(name, {}))
         inbound_refs = [
             (consumer, ref_name)
@@ -884,19 +895,27 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
     else:
         raw, msg_type = transport.topic.topic, transport.topic.lcm_type
     mismatched = (want == "zenoh" and is_lcm) or (want == "lcm" and is_zenoh)
-    # A run with a zenoh domain keeps every plain zenoh transport inside it.
-    outside = (
+    # A run with a domain keeps every plain zenoh transport inside its key prefix,
+    # and rescopes unpinned LCM transports onto the active domain's multicast URL.
+    outside_zenoh = (
         want == "zenoh"
         and is_zenoh
-        and bool(global_config.zenoh_domain)
+        and bool(global_config.domain_id)
         and not raw.startswith(prefix)
     )
-    if not mismatched and not outside:
+    outside_lcm = (
+        want == "lcm"
+        and is_lcm
+        and isinstance(transport, (LCMTransport, pLCMTransport))
+        and "url" not in transport.lcm.config.model_fields_set
+        and transport.lcm.config.url != default_lcm_url(global_config)
+    )
+    if not mismatched and not outside_zenoh and not outside_lcm:
         return transport
 
     # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
     logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
-    return make_transport(logical, msg_type)
+    return make_transport(logical, msg_type, qos=is_zenoh and transport.cbor_encode()["qos"])
 
 
 def _materialize_transports(

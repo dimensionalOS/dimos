@@ -16,12 +16,10 @@
 
 Owns a single ``MujocoEngine`` and publishes:
 - camera streams (Out ports), replacing ``MujocoCamera``
-- joint state via shared memory, consumed by ``ShmMujocoAdapter`` inside
-  ``ControlCoordinator``
+- joint state via shared memory, consumed by ``MujocoArmConnection``
 
-This avoids the prior pattern of sharing engines via a global in-process
-registry, which was fragile when ``WorkerManager`` places the adapter and
-the camera in different worker processes.
+Shared memory lets the connection and the cameras run in different worker
+processes from the engine.
 """
 
 from __future__ import annotations
@@ -67,6 +65,7 @@ from dimos.simulation.engines.mujoco_shm import (
 from dimos.simulation.engines.robot_sim_binding import RobotSimSpec
 from dimos.simulation.mujoco.constants import LIDAR_RESOLUTION, MAX_HEIGHT, MAX_RANGE, MIN_RANGE
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
+from dimos.simulation.mujoco.shadows import AutoSwitch
 from dimos.spec import perception
 from dimos.utils.logging_config import setup_logger
 
@@ -269,6 +268,12 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     enable_pointcloud: bool = False
     pointcloud_fps: float = 5.0
     camera_info_fps: float = 1.0
+    # "auto" times one shadowed render per camera at start: when shadowed renders
+    # would take over 30% of real time (software GL, no GPU), shadows go off and
+    # the sim makes up the steps renders held up, in short bursts that leave the
+    # cameras their rate. "on"/"off" force either one.
+    shadows: AutoSwitch = "auto"
+    keep_realtime: AutoSwitch = "auto"
     # Optional MuJoCo-native lidar: cast rays from one or more named cameras
     # and publish world-frame PointCloud2 points on ``pointcloud``.
     enable_mujoco_lidar: bool = False
@@ -316,11 +321,10 @@ class MujocoSimModule(
     perception.DepthCamera,
 ):
     """Single Module that owns a MujocoEngine, publishes camera streams, and
-    exposes joint state/commands to a ``ShmMujocoAdapter`` via shared memory.
+    exposes joint state/commands to a ``MujocoArmConnection`` via shared memory.
 
-    The adapter attaches to the same SHM buffers using the MJCF path as the
-    discovery key - no RPC, no globals. From ControlCoordinator's perspective
-    the adapter is an ordinary ``ManipulatorAdapter``; SHM is its transport.
+    The connection attaches to the same SHM buffers using the MJCF path as
+    the discovery key.
     """
 
     config: MujocoSimModuleConfig
@@ -412,7 +416,7 @@ class MujocoSimModule(
 
     @rpc
     def scene_path(self) -> str:
-        """The MJCF the simulated manipulator adapters attach to (their SHM key)."""
+        """The MJCF the simulated arm connections attach to (their SHM key)."""
         return str(self.config.robot_mjcf or self.config.address)
 
     @rpc
@@ -425,7 +429,7 @@ class MujocoSimModule(
                 "or config.robot_mjcf (composed scene path) is required"
             )
 
-        # SHM key - adapters derive the same key from the robot/control MJCF path.
+        # SHM key - connections derive the same key from the robot/control MJCF path.
         shm_key_source = self.config.robot_mjcf or self.config.address
         shm_key = shm_key_from_path(shm_key_source)
         self._shm = ManipShmWriter(shm_key)
@@ -504,6 +508,8 @@ class MujocoSimModule(
             raycast_lidars=raycast_lidars,
             robot_sim_spec=self.config.robot_sim_spec,
             reset_joint_positions=self.config.reset_joint_positions,
+            shadows=self.config.shadows,
+            keep_realtime=self.config.keep_realtime,
         )
         if self.config.robot_mjcf is not None:
             engine_kwargs["config_path"] = Path(self.config.robot_mjcf)
@@ -785,7 +791,7 @@ class MujocoSimModule(
         """Post-step hook: SHM writes + LCM publishes.
 
         This stays in the module so odom/IMU continue to flow through normal
-        typed ports while the whole-body adapter consumes joint state via SHM.
+        typed ports while the whole-body connection consumes joint state via SHM.
         """
         if self._sim_hooks is not None:
             self._sim_hooks.post_step(engine)

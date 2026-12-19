@@ -6,11 +6,11 @@ Start with the [official installer](/docs/installation/index.md) in developer mo
 
 Before the first run:
 
-- `bin/fetch-test-data` pulls the LFS archives the code references. Tests otherwise pull lazily, and a slow link trips the 600 s per-test timeout.
+- `bin/fetch-test-data` downloads the datasets the code references. Tests otherwise download lazily, and a slow link trips the 600 s per-test timeout.
 - `uv run playwright install chromium firefox` for the browser tests.
 - If tests get killed for lack of memory, pass a smaller `--numprocesses` than `auto`, which starts one worker per core regardless of RAM.
 
-Self-hosted tests need the heavy optional extras (LFS data, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
+Self-hosted tests need the heavy optional extras (large datasets, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
 
 ```bash
 uv sync --all-groups              # all dependency groups (tests-self-hosted, lint, …)
@@ -40,7 +40,7 @@ Rather than waste time on classifying tests, it's better to separate tests by ho
 
 The purpose of running tests in a loop is to get immediate feedback. The faster the loop, the easier it is to identify a problem since the source is the tiny bit of code you changed.
 
-Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need LFS, ROS, CUDA, or other heavy deps); the default suite is everything else.
+Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need large datasets, ROS, CUDA, or other heavy deps); the default suite is everything else.
 
 ## Usage
 
@@ -85,20 +85,6 @@ pytest -m self_hosted dimos/path/to/test_something.py
 ## Testing on a fresh Ubuntu install
 
 Installation CI runs `scripts/test-install.sh` in fresh Ubuntu 22.04/24.04/26.04 containers on x86_64 and ARM64. On a pull request, library mode builds and installs a wheel from the PR's source distribution. Developer mode installs the checkout. Both render the Go2 graph without an audio server. To check the latest published PyPI package, run the **Test installation script** workflow manually. See [local installation checks](#test-a-checkout-locally).
-
-The application test suite uses pre-built images and cached dependencies. For additional application tests, the
-[misc/fresh-ubuntu-tests/](/misc/fresh-ubuntu-tests/) harness runs its install and test flow inside a fresh, official,
-**unmodified** Ubuntu Desktop 26.04 VM (VirtualBox).
-
-It's intended to be executed locally.
-
-```sh skip
-cd misc/fresh-ubuntu-tests
-
-./vmtest.sh build   # download + verify the official ISO, install, snapshot "golden" (once, ~15-30 min)
-./vmtest.sh run     # clone golden, run the doc flow, report PASS/FAIL
-./vmtest.sh clean   # delete leftover run clones and logs (keeps the ISO + golden VM)
-```
 
 ## Writing tests
 
@@ -191,7 +177,7 @@ and document their direct invocation. Do not use pytest as a manual script runne
 
 We have a few markers in use now.
 
-* `self_hosted`: used to mark tests that need the self-hosted runner (LFS, ROS, CUDA, heavy deps).
+* `self_hosted`: used to mark tests that need the self-hosted runner (large datasets, ROS, CUDA, heavy deps).
 * `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
 * `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/docs/web/development.md#tests)).
 

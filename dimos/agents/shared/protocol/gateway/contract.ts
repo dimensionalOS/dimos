@@ -1,4 +1,5 @@
 import type { Accounts, LoginState } from "#dimos/agents/shared/protocol/auth.ts";
+import type { ProfileCatalog } from "#dimos/agents/shared/protocol/profiles.ts";
 import type { StreamRef } from "#dimos/agents/shared/protocol/streams.ts";
 import type { ConversationRow } from "#dimos/agents/shared/protocol/conversation/summary.ts";
 import type { DimosRun } from "#dimos/agents/shared/protocol/runtime/runs.ts";
@@ -6,6 +7,7 @@ import type { JobRow } from "#dimos/agents/shared/protocol/jobs/state.ts";
 import type { LinkStatus } from "#dimos/agents/shared/protocol/gateway/link.ts";
 import type { LoadStatus } from "#dimos/agents/shared/protocol/runtime/load.ts";
 import type { ModuleRow } from "#dimos/agents/shared/protocol/runtime/module.ts";
+import type { SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
 import type { Settings } from "#dimos/agents/shared/protocol/settings.ts";
 import { GATEWAY_ACTIONS } from "#dimos/agents/shared/protocol/actions/gateway.ts";
 import { Type } from "typebox";
@@ -18,6 +20,7 @@ import { methodsOf } from "#dimos/agents/shared/protocol/actions/methods.ts";
  * variants of the served view, so the members are listed once.
  */
 export const GatewayState = {
+  profiles: carried<ProfileCatalog>(),
   link: carried<LinkStatus>(),
   load: carried<LoadStatus>(),
   runs: carried<readonly DimosRun[]>(),
@@ -25,6 +28,7 @@ export const GatewayState = {
   modules: carried<readonly ModuleRow[]>(),
   streams: carried<readonly StreamRef[]>(),
   jobs: carried<readonly JobRow[]>(),
+  skills: carried<readonly SkillSummary[]>(),
   settings: carried<Settings>(),
   accounts: carried<Accounts>(),
 } as const;

@@ -103,18 +103,20 @@ def fork_daemon(log_dir: Path) -> tuple[int, int]:
             raise
         return pid, read_fd
 
+    exit_code = 1
     try:
         os.close(read_fd)
         os.setsid()
         # Second fork — can never reacquire a controlling terminal.
         if os.fork() > 0:
-            os._exit(0)
-        os.execve(sys.executable, exec_argv, exec_env)
-    except OSError as exc:
+            exit_code = 0
+        else:
+            os.execve(sys.executable, exec_argv, exec_env)
+    except Exception as exc:
         write_daemon_status(write_fd, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
     finally:
         # An inherited image must never unwind the launcher's CLI or atexit handlers.
-        os._exit(1)
+        os._exit(exit_code)
 
 
 def redirect_stdio_to_devnull() -> None:

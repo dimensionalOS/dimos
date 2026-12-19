@@ -23,6 +23,7 @@ from typing import Protocol
 
 from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionResult
 from dimos.manipulation.planning.spec.models import GeneratedPlan, PlanningGroupID
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -77,6 +78,16 @@ class CommandStatus(Enum):
     SUCCEEDED = auto()
     REJECTED = auto()
     FAILED = auto()
+
+
+@dataclass(frozen=True)
+class ObjectBox:
+    """An object as perception reports it to the planner: a box in the world frame."""
+
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
+    # The highest the surface is under the box; None when no surface is known.
+    surface_top: float | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -257,7 +268,7 @@ class ManipulationSpec(Spec, Protocol):
         dy: float = 0.0,
         dz: float = 0.0,
         planning_group: PlanningGroupID | None = None,
-        check_collision: bool = False,
+        check_collision: bool = True,
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
@@ -272,3 +283,25 @@ class ManipulationSpec(Spec, Protocol):
     ) -> CommandResult: ...
 
     def cancel(self) -> ExecutionResult: ...
+
+
+class PlanningObstaclesSpec(Spec, Protocol):
+    """The planner's named obstacles."""
+
+    def list_planning_groups(self) -> tuple[PlanningGroupInfo, ...]: ...
+
+    def add_obstacle(
+        self,
+        name: str,
+        pose: Pose,
+        shape: str,
+        dimensions: list[float] | None = None,
+        mesh_path: str | None = None,
+        touch_links: list[str] | None = None,
+    ) -> str: ...
+
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool: ...
+
+    def remove_obstacle(self, obstacle_id: str) -> bool: ...

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+import base64
 from io import StringIO
 import json
 from pathlib import Path
@@ -24,16 +25,28 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.agents.annotation import skill
+from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.core import global_config as global_config_module
+from dimos.core.coordination import blueprints
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.hardware.hardware_module import (
+    HardwareModule,
+    HardwareModuleConfig,
+    native_hardware_module,
+)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
 from dimos.robot import get_all_blueprints
+from dimos.robot.assets.model import UsdModel
+from dimos.utils import data
 from experimental.gateway import introspect
 from experimental.gateway.introspect import (
     Cache,
@@ -47,6 +60,7 @@ from experimental.gateway.introspect import (
     spec_topic,
     targets,
 )
+from experimental.gateway.launches import module_flags
 
 
 def test_spec_topic_reads_lcm_and_zenoh_specs() -> None:
@@ -102,6 +116,15 @@ class Dog(Module):
     def trick(self, name: Literal["sit", "jump"]) -> str:
         """Do a trick."""
         return name
+
+
+def test_config_from_a_checkout_where_autoconnect_returns_a_concrete_blueprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dog = Dog.blueprint()
+    monkeypatch.setattr(get_all_blueprints, "get_by_name", lambda name: dog)
+    monkeypatch.setattr(blueprints, "autoconnect", lambda part: part)
+    assert list(introspect.config("demo")["modules"]) == ["dog"]
 
 
 def test_a_modules_own_rpcs_are_listed_with_a_skill_flag() -> None:
@@ -190,6 +213,61 @@ def test_a_blueprints_source_is_found_without_importing_its_missing_dependencies
     for name, line in (("unitree-go2", 7), ("go2-connection", 4)):
         found = asyncio.run(run_child(tmp_path, ["source", name], python=sys.executable))
         assert found == {"name": name, "file": "dimos/robot/go2/blueprints.py", "line": line}
+
+
+class SceneConfig(ModuleConfig):
+    scene: Path = Field(default_factory=lambda: data.LfsPath("arm/scene.xml"))
+
+
+class Scene(Module):
+    config: SceneConfig
+
+
+def test_scene_paths_stay_lazy_when_reading_and_editing_config(mocker: MockerFixture) -> None:
+    fetch = mocker.patch.object(data, "get_data", side_effect=AssertionError("asset read"))
+    scene = Scene.blueprint(scene=data.LfsPath("arm/grasp.xml"))
+    mocker.patch.object(get_all_blueprints, "get_by_name", return_value=scene)
+
+    field = introspect.config("scene")["modules"]["scene"]["args"]["scene"]
+    assert (field["default"], field["value"], field["json_compatible"]) == (
+        "arm/scene.xml",
+        "arm/grasp.xml",
+        True,
+    )
+    flags = module_flags({"scene": {"scene": "custom.xml"}})
+    parsed = BlueprintConfigParser(scene).parse(flags, environ={})
+    assert parsed.module_kwargs("scene")["scene"] == Path("custom.xml")
+    fetch.assert_not_called()
+
+
+def test_task_config_shows_nested_model_assets_offline(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    fetch = mocker.patch.object(data, "get_data", side_effect=AssertionError("asset read"))
+    task = TaskConfig(name="policy", params={"model_path": data.LfsPath("groot")})
+    blueprint = ControlCoordinator.blueprint(tasks=[task])
+    mocker.patch.object(get_all_blueprints, "get_by_name", return_value=blueprint)
+
+    fields = introspect.config("policy")["modules"][ControlCoordinator.name]["args"]
+    assert fields["tasks"]["value"][0]["params"] == {"model_path": "groot"}
+    assert not fields["tasks"]["json_compatible"]
+    assert fields["tick_rate"]["json_compatible"]
+    flags = module_flags({ControlCoordinator.name: {"tick_rate": 99}})
+    kwargs = (
+        BlueprintConfigParser(blueprint)
+        .parse(flags, environ={})
+        .module_kwargs(ControlCoordinator.name)
+    )
+    config = ControlCoordinatorConfig(**kwargs)
+    assert config.tick_rate == 99
+    path = config.tasks[0].params["model_path"]
+    fetch.assert_not_called()
+    asset = tmp_path / "model"
+    asset.write_text("weights")
+    fetch.side_effect = None
+    fetch.return_value = asset
+    assert path.read_text() == "weights"
+    fetch.assert_called_once_with("groot")
 
 
 class NeedsArgsConfig(ModuleConfig):
@@ -302,7 +380,11 @@ def test_targets_apply_launch_globals_before_selecting_blueprint(
     monkeypatch.setattr(
         sys,
         "stdin",
-        StringIO(json.dumps({"simulation": "mujoco", "replay": None, "robot_ips": "192.0.2.2"})),
+        StringIO(
+            json.dumps(
+                {"global": {"simulation": "mujoco", "replay": None, "robot_ips": "192.0.2.2"}}
+            )
+        ),
     )
     emit = mocker.patch.object(introspect, "emit")
 
@@ -313,3 +395,99 @@ def test_targets_apply_launch_globals_before_selecting_blueprint(
     assert "dog" not in paths
     assert settings.replay is True
     assert settings.processed_robot_ips == ("192.0.2.2",)
+
+
+class PlainNativeConfig(NativeModuleConfig):
+    executable: str = "true"
+
+
+class PlainNative(NativeModule):
+    config: PlainNativeConfig
+
+
+class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+    executable: str = "true"
+
+
+@native_hardware_module
+class NativeCamera(NativeModule):
+    config: CameraConfig
+
+
+class PythonCamera(HardwareModule):
+    config: HardwareModuleConfig
+
+
+class Lidar(TfModule):
+    config: TfModuleConfig
+
+
+@pytest.mark.parametrize(
+    "cls, traits",
+    [
+        (Dog, []),
+        (PlainNative, []),
+        (Lidar, ["tf"]),
+        (PythonCamera, ["tf", "hardware"]),
+        # the same names, in the same order, as the native launch line's traits
+        (NativeCamera, ["tf", "hardware"]),
+    ],
+)
+def test_a_module_lists_its_traits(cls: type, traits: list[str]) -> None:
+    assert introspect.module_record(cls.__name__, cls)["traits"] == traits
+
+
+def test_a_native_module_says_how_it_builds_and_whether_its_binary_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dimos.core.native_module.get_project_root", lambda: tmp_path)
+
+    class BuiltConfig(NativeModuleConfig):
+        executable: str = "result/bin/lidar"
+        source_dir: str | None = "native/lidar"
+        build_command: str | None = "nix build .#lidar"
+
+    class Built(NativeModule):
+        config: BuiltConfig
+
+    expected = {
+        "command": "nix build .#lidar",
+        "cwd": str(tmp_path / "native" / "lidar"),
+        "executable": str(tmp_path / "native" / "lidar" / "result" / "bin" / "lidar"),
+        "built": False,
+    }
+    assert introspect.native_build(Built) == expected
+    binary = Path(expected["executable"])
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    assert introspect.native_build(Built) == {**expected, "built": True}
+    assert introspect.native_build(Dog) is None
+
+
+def test_a_hardware_module_serves_its_default_usd_and_only_the_files_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pxr")
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "hull.obj").write_bytes(b"v 0 0 0\n")
+    (tmp_path / "secret.txt").write_text("not named by the USD")
+    robot = tmp_path / "robot.usda"
+    robot.write_text(
+        '#usda 1.0\n(\n    defaultPrim = "robot"\n)\n\ndef Xform "robot"\n{\n'
+        '    def Mesh "hull" (\n        assetInfo = {\n'
+        "            asset identifier = @meshes/hull.obj@\n        }\n    )\n    {\n    }\n}\n"
+    )
+
+    class RobotConfig(HardwareModuleConfig):
+        usd: UsdModel = UsdModel.from_file(robot)
+
+    class Robot(HardwareModule):
+        config: RobotConfig
+
+    monkeypatch.setattr(introspect, "module_class", lambda name: (name, Robot))
+    base = introspect.base_usd("robot")
+    assert base["filesDir"] == "files" and "@files/hull.obj@" in base["usd"]
+    outside = ("files/../secret.txt", "../secret.txt", str(tmp_path / "secret.txt"))
+    served = introspect.hardware_files("robot", "files/hull.obj", *outside)["files"]
+    assert base64.b64decode(served.pop("files/hull.obj")) == b"v 0 0 0\n"
+    assert served == dict.fromkeys(outside)

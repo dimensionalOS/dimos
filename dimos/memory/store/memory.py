@@ -43,3 +43,12 @@ class MemoryStore(Store):
             )
             config["observation_store"] = obs
         return super()._create_backend(name, payload_type, **config)
+
+    def pose_counts(self) -> dict[str, int]:
+        return {
+            name: sum(obs.pose_tuple is not None for obs in stream)
+            for name, stream in self.streams.items()
+        }
+
+    def raw_schemas(self) -> dict[str, str | None]:
+        return {}

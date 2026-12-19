@@ -25,7 +25,7 @@ from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.openarm.config import OPENARM_DESCRIPTION_ROOT
 from dimos.utils.data import LfsPath
 
-ALFRED_DESCRIPTION = LfsPath("alfred_description")
+ALFRED_DESCRIPTION = LfsPath("10eb049889e68d01f6f4203010a0e7ce/alfred_description")
 ALFRED_URDF = ALFRED_DESCRIPTION / "urdf" / "alfred_v1.urdf"
 # The Mid-360 sees the lower body box out to 0.61 m.
 LIO_BLIND_M = 0.65
