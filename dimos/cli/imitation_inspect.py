@@ -60,6 +60,12 @@ def _quality_metrics(console: Console, reports: list[dict[str, Any]]) -> None:
     if any(report.get("reused_video_frames") for report in reports):
         reused = sum(sum(report.get("reused_video_frames", {}).values()) for report in reports)
         metrics.append(("Video reuse", f"{reused:,}"))
+    age = max(
+        (value for report in reports for value in report.get("max_command_age_ms", {}).values()),
+        default=None,
+    )
+    if age is not None:
+        metrics.append(("Command age", f"{age:.2f} ms maximum"))
     _fields(console, metrics)
     names = sorted(
         {

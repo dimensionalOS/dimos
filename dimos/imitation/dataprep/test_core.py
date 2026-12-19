@@ -595,15 +595,85 @@ def test_sync_empty_anchor_yields_nothing() -> None:
     assert list(iter_episode_samples(store, ep, streams, sync, QualityConfig())) == []
 
 
-def _held_action():
+def _held_action(names: list[str] | None = None) -> FeatureSpec:
+    if names is None:
+        names = ["left", "right", "gripper"]
     return FeatureSpec(
         stream="commands",
         field="position",
         dtype="float32",
-        shape=(3,),
-        names=["left", "right", "gripper"],
+        shape=(len(names),),
+        names=names,
         source_kind="joint_position_updates",
     )
+
+
+@pytest.mark.parametrize(
+    ("phase_ms", "first_label", "age_ms"), [(-3, 0, 3), (0, 0, 0), (3, -1, 1000 / 30 - 3)]
+)
+def test_command_age_tracks_emitted_labels_across_zero(
+    phase_ms: int, first_label: int, age_ms: float
+) -> None:
+    period = 1 / 30
+    phase_s = phase_ms / 1000
+    names = [f"joint{i}" for i in range(14)]
+    store = _FakeStore(
+        {
+            "camera": _tagged_frames([i * period for i in range(10)]),
+            "commands": [
+                _Obs(i * period + phase_s, JointState(name=names, position=[i] * len(names)))
+                for i in range(-1, 10)
+            ],
+        }
+    )
+    streams = {"camera": _video("camera"), "target": _held_action(names)}
+    episode = Episode(id="ep", start_ts=0, end_ts=0.31)
+    sync = SyncConfig(anchor="camera", rate_hz=30, tolerance_ms=20)
+
+    report = inspect_episode_quality(store, episode, streams, sync, QualityConfig())
+    samples = list(
+        iter_episode_samples(store, episode, streams, sync, QualityConfig(), action_keys={"target"})
+    )
+
+    assert report.valid, report.rejection_reasons
+    assert report.emitted_frames == report.expected_frames == 10
+    assert report.max_alignment_error_ms == 0
+    assert report.filled_frames == 0
+    assert [s.observation["camera"][0, 0, 0] for s in samples] == list(range(10))
+    labels = [s.action["target"].tolist() for s in samples]
+    assert labels == [[first_label + i] * len(names) for i in range(10)]
+    assert report.model_dump()["max_command_age_ms"] == pytest.approx({"target": age_ms})
+
+
+def test_command_age_uses_only_projected_joints_in_emitted_frames() -> None:
+    store = _FakeStore(
+        {
+            "camera": [*_tagged_frames([0, 0.04]), _Obs(0.08, None)],
+            "commands": [
+                _Obs(-600, JointState(name=["left", "right", "gripper"], position=[1, 2, 3])),
+                _Obs(0, JointState(name=["left"], position=[4])),
+                _Obs(0, JointState(name=["gripper"], position=[5])),
+                _Obs(0.02, JointState(name=["other"], position=[6])),
+            ],
+        }
+    )
+    streams = {
+        "camera": _video("camera"),
+        "all": _held_action(),
+        "grip": _held_action(["gripper"]),
+    }
+    episode = Episode(id="ep", start_ts=0, end_ts=0.08)
+    sync = SyncConfig(anchor="camera", rate_hz=25, tolerance_ms=20)
+
+    report = inspect_episode_quality(store, episode, streams, sync, QualityConfig())
+    samples = list(
+        iter_episode_samples(store, episode, streams, sync, QualityConfig(), action_keys={"all"})
+    )
+
+    assert not report.valid  # Malformed final image must not contribute another 40 ms.
+    assert report.emitted_frames == len(samples) == 2
+    assert [s.action["all"].tolist() for s in samples] == [[4, 2, 5], [4, 2, 5]]
+    assert report.max_command_age_ms == pytest.approx({"all": 600040, "grip": 40})
 
 
 @pytest.mark.parametrize("sampling", ["nearest", "joint_position_hold"])
@@ -755,9 +825,9 @@ def test_held_action_uses_causal_recording_history_across_episodes():
     )
     streams = {"anchor": _feature("anchor"), "action": _held_action()}
     sync = SyncConfig(anchor="anchor", rate_hz=1.0, tolerance_ms=20)
-    for start, end, expected in [
-        (10.0, 12.0, [[1, 2, 1], [3, 2, 1], [4, 5, 0]]),
-        (20.0, 20.0, [[4, 5, 0]]),
+    for start, end, expected, age_ms in [
+        (10.0, 12.0, [[1, 2, 1], [3, 2, 1], [4, 5, 0]], 10_000),
+        (20.0, 20.0, [[4, 5, 0]], 8_000),
     ]:
         episode = Episode(id="episode", start_ts=start, end_ts=end)
         report = inspect_episode_quality(store, episode, streams, sync, QualityConfig())
@@ -776,6 +846,7 @@ def test_held_action_uses_causal_recording_history_across_episodes():
         assert report.filled_frames == 0
         assert report.max_alignment_error_ms == 0
         np.testing.assert_array_equal([sample.action["action"] for sample in samples], expected)
+        assert report.max_command_age_ms == {"action": age_ms}
 
 
 def test_held_action_does_not_initialize_from_future_commands():
@@ -847,6 +918,7 @@ def test_nearest_validates_selected_samples_not_unused_partial_messages():
     samples = list(iter_episode_samples(store, episode, streams, sync, QualityConfig()))
     assert report.valid, report.rejection_reasons
     assert report.emitted_frames == len(samples) == 2
+    assert report.max_command_age_ms == {}
 
 
 def test_held_action_without_history_reports_missing_joints_and_emits_nothing():
@@ -860,6 +932,7 @@ def test_held_action_without_history_reports_missing_joints_and_emits_nothing():
     assert not report.valid
     assert report.expected_frames == 1
     assert report.emitted_frames == 0
+    assert report.max_command_age_ms == {}
     assert "['left', 'right', 'gripper']" in report.rejection_reasons[0]
     assert list(iter_episode_samples(store, episode, streams, sync, QualityConfig())) == []
 

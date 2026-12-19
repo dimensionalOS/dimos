@@ -27,7 +27,7 @@ from __future__ import annotations
 import bisect
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 import math
 from typing import TYPE_CHECKING, Any
@@ -300,6 +300,7 @@ class _FeatureSeries:
     timestamps: list[float]
     values: list[NDArray[Any] | None]
     errors: list[str | None]
+    oldest_command_ts: list[float | None] = field(default_factory=list)
 
 
 def _source_messages(
@@ -316,7 +317,10 @@ def _source_messages(
 
 
 def _joint_position_updates(
-    messages: Iterator[tuple[float, Any]], start_ts: float, stream: str
+    messages: Iterator[tuple[float, Any]],
+    start_ts: float,
+    stream: str,
+    command_times: dict[str, float] | None = None,
 ) -> Iterator[tuple[float, JointState]]:
     """Reconstruct effective targets; omitted joints retain their last command."""
     targets: dict[str, float] = {}
@@ -337,6 +341,10 @@ def _joint_position_updates(
         except (TypeError, ValueError) as error:
             raise ValueError(f"{stream}: invalid update at {timestamp}: {error}") from error
         targets.update(update)
+        # Only recorded updates advance joint times, including before the synthetic seed.
+        if command_times is not None:
+            for name in update:
+                command_times[name] = timestamp
         if timestamp >= start_ts:
             yield (
                 timestamp,
@@ -361,8 +369,11 @@ def _episode_features(
     for stream, specs in projections.items():
         source_kind = next(iter(specs.values())).source_kind
         messages = _source_messages(store, episode, stream, source_kind)
+        command_times: dict[str, float] | None = None
         if source_kind == "joint_position_updates":
-            messages = _joint_position_updates(messages, episode.start_ts, stream)
+            if not retain_values:
+                command_times = {}
+            messages = _joint_position_updates(messages, episode.start_ts, stream, command_times)
         for timestamp, message in messages:
             for key, spec in specs.items():
                 series = result[key]
@@ -374,6 +385,10 @@ def _episode_features(
                     error = str(exc)
                 series.timestamps.append(timestamp)
                 series.errors.append(error)
+                if command_times is not None:
+                    series.oldest_command_ts.append(
+                        min(command_times[name] for name in spec.names) if error is None else None
+                    )
                 if retain_values and spec.dtype != "video":
                     series.values.append(value)
     return result
@@ -503,11 +518,14 @@ def inspect_episode_quality(
         return report
     timestamps = {key: series.timestamps for key, series in features.items()}
     video_keys: dict[str, str] = {}
+    command_keys: list[str] = []
     for key, spec in streams.items():
         values = timestamps[key]
         if not values:
             report.rejection_reasons.append(f"{key}: stream {spec.stream!r} has no episode data")
 
+        if spec.source_kind == "joint_position_updates":
+            command_keys.append(key)
         if spec.dtype == "video":
             # Projections of one source share timestamps and selected indices.
             video_keys[spec.stream] = key
@@ -546,6 +564,14 @@ def inspect_episode_quality(
             continue
         report.emitted_frames += 1
         report.filled_frames += frame.filled
+
+        for key in command_keys:
+            oldest = features[key].oldest_command_ts[frame.indices[key]]
+            if oldest is not None:
+                age_ms = (frame.ts - oldest) * 1000.0
+                report.max_command_age_ms[key] = max(
+                    report.max_command_age_ms.get(key, 0.0), age_ms
+                )
 
         selected_times = []
         for stream, key in video_keys.items():
