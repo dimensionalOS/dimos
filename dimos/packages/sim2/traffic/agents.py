@@ -221,7 +221,16 @@ class Traffic:
             members = []
             for slot in slots:
                 xy, z, heading = path.at(s, float(np.clip(home + slot, -band - 0.4, band + 0.4)))
-                if any(np.linalg.norm(a.xy - xy) < 2 * PERSON_RADIUS + 0.2 for a in self.agents):
+                crowded = any(
+                    np.linalg.norm(a.xy - xy) < 2 * PERSON_RADIUS + 0.2 for a in self.agents
+                )
+                blocked = len(self.obstacles) and bool(
+                    np.any(
+                        np.linalg.norm(self.obstacles[:, :2] - xy, axis=1)
+                        < self.obstacles[:, 2] + PERSON_RADIUS + 0.1
+                    )
+                )
+                if crowded or blocked:
                     break
                 members.append((xy, z, heading, slot))
             if len(members) < size:
@@ -381,7 +390,13 @@ class Traffic:
         agent.velocity = velocity
         agent.xy = agent.xy + velocity * dt
         if agent.mode != "dwell":
-            agent.s, _ = path.project(agent.xy, agent.s)
+            agent.s, offset = path.project(agent.xy, agent.s)
+            # The walkway's edge is a wall: pushed past it (by someone passing, or round an obstacle), it steps back on.
+            edge = max(0.0, path.half_width(agent.s) - agent.radius)
+            if abs(offset) > edge:
+                agent.xy = (
+                    agent.xy - (offset - math.copysign(edge, offset)) * path.n[path._i(agent.s)]
+                )
         agent.z = path.at(agent.s)[1]
         speed = float(np.linalg.norm(velocity))
         if speed > 0.2:
@@ -449,7 +464,8 @@ class Traffic:
                 (b - np.sqrt(np.maximum(disc, 0))) / np.maximum(a, 1e-9),
                 np.inf,
             )
-            t = np.where(t < 0, np.where(c < 0, 0.0, np.inf), t)  # already touching: contact now
+            # Already touching: no contact ahead to time (it would rule out every move but standing still, and it would never get free); the separation term below handles it.
+            t = np.where((t < 0) | (c < 0), np.inf, t)
             ttc = np.min(t, 1)
             with np.errstate(invalid="ignore"):
                 cost = cost + np.where(ttc < horizon, 4.0 * (horizon - ttc) / (ttc + 0.05), 0.0)

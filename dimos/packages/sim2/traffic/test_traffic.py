@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.packages.sim2.traffic.agents import Traffic
+from dimos.packages.sim2.traffic.agents import Agent, Traffic
 from dimos.packages.sim2.traffic.map import (
     Attractor,
     Crosswalk,
@@ -233,3 +233,24 @@ def test_a_scene_referencing_the_layer_keeps_its_parked_cars(tmp_path: Path) -> 
         "taken": "/street/things/car_7",
     }
     assert back.lane("east").next == ["west_turn"]
+
+
+def test_someone_touching_an_obstacle_walks_on() -> None:
+    """A walker already overlapping an obstacle (a tree beside the walk) steps clear and walks on, rather than freezing: every move from contact used to time out at zero."""
+    traffic = Traffic(_street(people=0.0), seed=0, people=0, cars=0)
+    walker = Agent(
+        "p",
+        "pedestrian",
+        np.array([19.8, 6.3]),
+        0.0,
+        0.0,
+        0.3,
+        path="walk",
+        s=19.8,
+        speed=1.3,
+        next_stop=math.inf,
+    )
+    traffic.agents.append(walker)
+    for _ in range(100):
+        traffic.step(0.1)
+    assert np.linalg.norm(walker.xy - [19.8, 6.3]) > 5.0
