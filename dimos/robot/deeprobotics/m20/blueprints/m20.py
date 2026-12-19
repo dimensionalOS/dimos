@@ -108,8 +108,6 @@ def m20_nav_stack(
     ray_subsample: int = 5,
     emit_every: int = 1,
     odom_frame: str = "",
-    # the local map spans this percentile of ray lengths: with the premap loaded, 95 made it most of the building (16 MB a message)
-    region_percentile: float = 50.0,
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
@@ -124,7 +122,8 @@ def m20_nav_stack(
             ray_subsample=ray_subsample,
             emit_every=emit_every,
             global_emit_every=50,
-            region_percentile=region_percentile,
+            # the local map spans this percentile of ray lengths: 95 shows more of what changed, but makes huge clouds
+            region_percentile=80.0,
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
             tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
             world_frame=WORLD_FRAME,
@@ -372,10 +371,8 @@ _m20_vendor = (
         UrdfManager.blueprint(model=M20_MODEL),
         # the vendor stack reports no joint angles, so the model stands
         M20StandingJointState.blueprint(),
-        # velocity goes through the connection's gate; the local map is wider than the Rust stack's median-ray one
-        m20_nav_stack(region_percentile=80.0).remappings(
-            [(MovementManager, "cmd_vel", "requested_cmd_vel")]
-        ),
+        # the connection gates the navigation's velocity before it reaches the robot
+        m20_nav_stack().remappings([(MovementManager, "cmd_vel", "requested_cmd_vel")]),
         # 7 raw scans: a right office match scores ~0.8, the best wrong one ~0.6 (fewer find wrong places, more miss right ones)
         m20_relocalization(scan_window=7),
         _patrol(M20Connection),
