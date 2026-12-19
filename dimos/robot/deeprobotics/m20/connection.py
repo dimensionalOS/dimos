@@ -754,17 +754,13 @@ class M20Connection(Module):
         self._end_charge_job(job)
 
     def _end_charge_job(self, job: _ChargeJob) -> None:
-        """Cancel goals dropped during the job while velocity is still gated, then open the gate."""
+        """Cancel a goal dropped during the job and open the velocity gate in one lock."""
         try:
-            while True:
-                with self._state_condition:
-                    # nothing dropped since the last cancel: open the gate under the same lock
-                    if not self._dropped_since_cancel:
-                        self._open_charge_gate(job)
-                        return
-                    self._dropped_since_cancel = False
-                # still the current job here, so velocity from the goal being cancelled is dropped
-                self._cancel_late_goal()
+            # under the lock, so no velocity can be dropped between the check and the gate opening
+            with self._state_condition:
+                if self._dropped_since_cancel:
+                    self._cancel_late_goal()
+                self._open_charge_gate(job)
         except Exception:
             logger.exception("M20 could not cancel the goal sent while docking")
             job.failure = job.failure or "Could not cancel the goal sent during the dock or undock."
