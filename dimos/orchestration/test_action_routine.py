@@ -80,7 +80,7 @@ class FixtureArm:
                         target="part",
                         label="Pick",
                         object_name="Part",
-                        requires=("empty",),
+                        requires=("empty", "remaining"),
                         produces="loaded",
                     )
                     for verb in ("grasp", "pick")
@@ -135,24 +135,30 @@ class FixtureArm:
     def observe(self, success: bool = True) -> None:
         assert self.last
         if success and self.last.action.verb != "carry":
-            self.state = "loaded" if self.state == "empty" else "empty"
+            self.state = "empty" if self.state == "loaded" else "loaded"
         self.last = self.last.model_copy(
             update={"state": "succeeded" if success else "failed", "detail": "measured"}
         )
 
 
 @pytest.fixture
-def owner(tmp_path: Path) -> Iterator[tuple[ContextualSkills, FixtureArm]]:
+def stepped(tmp_path: Path) -> Iterator[tuple[ContextualSkills, FixtureArm]]:
     arm = FixtureArm()
     skills = ContextualSkills(routines=tmp_path)
     skills._provider = arm
     for port in [*skills.inputs, *skills.outputs]:
         skills.set_transport(port, LocalTransport())
     try:
-        skills.start()
         yield skills, arm
     finally:
         skills.stop()
+
+
+@pytest.fixture
+def owner(stepped: tuple[ContextualSkills, FixtureArm]) -> tuple[ContextualSkills, FixtureArm]:
+    skills, _ = stepped
+    skills.start()
+    return stepped
 
 
 def state(skills: ContextualSkills) -> dict[str, Any]:
@@ -201,6 +207,74 @@ def test_order_validation_and_persistence_without_starting(
         == saved["id"]
     )
     assert arm.calls == [] and skills.interaction_state()["run"] is None
+
+
+def test_observed_prefix_rebinds_targets_and_dispatches_suffix_once(
+    stepped: tuple[ContextualSkills, FixtureArm], tmp_path: Path
+) -> None:
+    skills, arm = stepped
+    repeat = {"through": 2, "while_state": "remaining"}
+    saved = skills.save_routine("Sort", [*STEPS, *STEPS], repeat=repeat)
+    key = saved["id"]
+    stored = Routine.model_validate_json((tmp_path / f"{key}.json").read_bytes())
+    assert stored.digest == key and stored.version == 3
+    run = skills.run_routine(key, "r0", ["part", "bin", "part", "shelf"])
+    status = skills.step_run(run, observe=False, timeout_s=2.0)
+    assert status["repeat"] == repeat
+    for dispatch, (step, iteration) in enumerate(
+        [(1, 1), (2, 1), (1, 2), (2, 2), (3, 2), (4, 2)], start=1
+    ):
+        assert (status["step"], status["iteration"]) == (step, iteration)
+        assert status["total"] == 4 and status["action_id"] == str(dispatch)
+        arm.observe()
+        if dispatch == 2:
+            arm.state = "remaining"
+        status = skills.step_run(run, observe=True, timeout_s=2.0)
+    assert status["state"] == "succeeded"
+    assert [r["id"] for r in status["results"]] == ["1", "2", "3", "4", "5", "6"]
+    assert [a.target for a in arm.calls] == ["part", "bin", "part", "bin", "part", "shelf"]
+
+
+@pytest.mark.parametrize("event", ["cancel", "stale", "failed"])
+def test_repeat_stops_on_cancel_previous_receipt_or_failure(
+    stepped: tuple[ContextualSkills, FixtureArm], event: str
+) -> None:
+    skills, arm = stepped
+    saved = skills.save_routine("Repeat", STEPS, repeat={"through": 2, "while_state": "empty"})
+    run = skills.run_routine(saved["id"], "r0")
+    skills.step_run(run, observe=False, timeout_s=2.0)
+    arm.observe()
+    previous = arm.last
+    skills.step_run(run, observe=True, timeout_s=2.0)
+    arm.observe()
+    status = skills.step_run(run, observe=True, timeout_s=2.0)
+    assert status["step"] == 1 and status["action_id"] == "3"
+    if event == "cancel":
+        skills.cancel_run(run)
+    elif event == "stale":
+        arm.last = previous
+    else:
+        arm.observe(success=False)
+    status = skills.step_run(run, observe=event != "cancel", timeout_s=2.0)
+    assert status["state"] == ("cancelled" if event == "cancel" else "failed")
+    assert [r["id"] for r in status["results"]] == (
+        ["1", "2"] if event == "stale" else ["1", "2", "3"]
+    )
+    assert arm.cancels == (["3"] if event == "cancel" else [])
+    assert len(arm.calls) == 3
+
+
+def test_repeat_requires_existing_prefix_and_admissible_return_state(
+    stepped: tuple[ContextualSkills, FixtureArm],
+) -> None:
+    skills, arm = stepped
+    with pytest.raises(ValueError, match="existing step"):
+        skills.save_routine("Sort", STEPS, repeat={"through": 3, "while_state": "empty"})
+    with pytest.raises(ValueError, match="first action"):
+        skills.save_routine("Sort", STEPS, repeat={"through": 2, "while_state": "loaded"})
+    with pytest.raises(ValueError, match="collection"):
+        skills.save_routine("Sort", STEPS, "tray", repeat={"through": 2, "while_state": "empty"})
+    assert not arm.calls and not skills.interaction_state()["routines"]
 
 
 def test_collection_membership_is_unambiguous() -> None:

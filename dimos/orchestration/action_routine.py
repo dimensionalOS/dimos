@@ -27,26 +27,39 @@ from dimos.spec.actions import Action, ActionContext, ActionOffer, Identifier
 CANCEL = "Operator.cancel"
 
 
+class RepeatPrefix(BaseModel):
+    """Run steps 1 through `through` again if the provider reports `while_state` on success."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    through: int = Field(ge=1)
+    while_state: Identifier
+
+
 class Routine(BaseModel):
     """Only action arguments are editable. RPCs, resources and expressions are fixed."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
     name: str = Field(pattern=r"^[\w][\w .-]{0,62}$")
     steps: tuple[Action, ...] = Field(min_length=1, max_length=16)
     for_each: Identifier | None = None
+    repeat: RepeatPrefix | None = None
 
     @model_validator(mode="after")
     def check_version(self) -> Self:
-        if (self.for_each is None) != (self.version == 1):
+        if (self.for_each is not None) != (self.version == 2):
             raise ValueError("Only version 2 routines bind a collection")
+        if (self.repeat is not None) != (self.version == 3):
+            raise ValueError("Only version 3 routines repeat an observed prefix")
+        if self.repeat and self.repeat.through > len(self.steps):
+            raise ValueError("Repeat must end at an existing step")
         if self.for_each and not any(step.target == "item" for step in self.steps):
             raise ValueError("A loop must act on the selected item")
         return self
 
     @property
     def digest(self) -> str:
-        # Preserve the hashes of all existing version 1 files.
+        # Preserve the hashes of saved routines without optional fields.
         return hashlib.sha256(self.model_dump_json(exclude_none=True).encode()).hexdigest()
 
     def expand(self, context: ActionContext) -> Self:
@@ -82,7 +95,9 @@ class Routine(BaseModel):
         if len(targets) != len(self.steps):
             raise ValueError("Provide one target per step")
         return type(self)(
+            version=self.version,
             name=self.name,
+            repeat=self.repeat,
             steps=tuple(
                 Action(verb=step.verb, target=target)
                 for step, target in zip(self.steps, targets, strict=True)
@@ -104,20 +119,40 @@ class Routine(BaseModel):
                     f"Step {i} requires {' or '.join(offer.requires)}, after step {i - 1} the state is {result[-1].produces}"
                 )
             result.append(offer)
+        if self.repeat and self.repeat.while_state not in result[0].requires:
+            raise ValueError("The repeat state must allow the first action")
         return tuple(result)
+
+    @property
+    def step_names(self) -> tuple[str, ...]:
+        """Stable orchestrator node names, including across repeated dispatches."""
+        return tuple(f"step_{index + 1}" for index in range(len(self.steps)))
 
     def compile(self, context: ActionContext) -> CheckedDefinition:
         self.validate_order(context)
-        names = tuple(f"step_{index + 1}" for index in range(len(self.steps)))
+        names = self.step_names
         nodes = [Node(name="routine", children=names, initial=names[0], outcomes=("done",))]
         for i, (name, action) in enumerate(zip(names, self.steps, strict=True)):
             last = i + 1 == len(names)
+            loop: tuple[Transition, ...] = ()
+            if self.repeat and self.repeat.through == i + 1:
+                loop = (
+                    Transition.model_validate(
+                        {
+                            "on": "succeeded",
+                            "if": f"observed_state == {json.dumps(self.repeat.while_state)}",
+                            "goto": names[0],
+                        }
+                    ),
+                )
             nodes.append(
                 Node(
                     name=name,
                     activity="act",
                     args={"verb": json.dumps(action.verb), "target": json.dumps(action.target)},
+                    result="observed_state" if loop else None,
                     transitions=(
+                        *loop,
                         Transition(
                             on="succeeded",
                             goto="done" if last else names[i + 1],

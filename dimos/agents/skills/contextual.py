@@ -67,14 +67,14 @@ class _Run:
     tool: str
     revision: str
     state: str = "running"
-    step: int = 0
+    step: int = 0  # one-based position in the saved sequence
+    iteration: int = 0
     detail: str = "Starting"
     pending: tuple[Call, str] | None = None
     # Keep the accepted provider ID after the pending call is retired.
     # Recordings can then join a routine step to its observed physical result.
     action_id: str | None = None
-    # A routine is bounded to 16 steps. Retain the actual terminal receipts
-    # so both clients can inspect earlier items after a later attempt stops.
+    # Keep one receipt per completed dispatch, including repeated actions.
     results: list[ActionResult] = field(default_factory=list)
     cancelling: bool = False
     request_id: str | None = None
@@ -87,7 +87,7 @@ class _Run:
             raise ValueError("Request expired before dispatch. Check the current actions.")
 
     def summary(self) -> dict[str, Any]:
-        return {
+        summary = {
             "id": self.id,
             "request_id": self.request_id,
             "action_id": self.action_id,
@@ -99,6 +99,9 @@ class _Run:
             "steps": self.routine.model_dump(mode="json")["steps"],
             "results": [result.model_dump(mode="json") for result in self.results],
         }
+        if self.routine.repeat:
+            summary.update(repeat=self.routine.repeat.model_dump(), iteration=self.iteration)
+        return summary
 
 
 class ContextualSkills(Orchestrator):
@@ -174,15 +177,24 @@ class ContextualSkills(Orchestrator):
 
     @rpc
     def save_routine(
-        self, name: str, steps: list[dict[str, str]], for_each: str | None = None
+        self,
+        name: str,
+        steps: list[dict[str, str]],
+        for_each: str | None = None,
+        repeat: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Save a checked sequence without motion. A collection uses item and destination roles."""
+        """Save a sequence, optionally binding a collection or repeating a prefix.
+
+        A repeat has a one-based inclusive through step and a while_state
+        checked on that step's successful receipt. The prefix runs at least once.
+        """
         routine = Routine.model_validate(
             {
-                "version": 1 if for_each is None else 2,
+                "version": 3 if repeat is not None else 2 if for_each is not None else 1,
                 "name": name.strip(),
                 "steps": steps,
                 "for_each": for_each,
+                "repeat": repeat,
             }
         )
         context = self._provider.action_context()
@@ -350,12 +362,16 @@ class ContextualSkills(Orchestrator):
                 if not self._running or job.cancelling:
                     return  # The queued cancel transition owns this start.
                 action = Action.model_validate(call.args)
-                if job.pending or action != job.routine.steps[job.step]:
+                assert call.node is not None
+                step = job.routine.step_names.index(call.node) + 1
+                if job.pending or action != job.routine.steps[step - 1]:
                     raise RuntimeError("Unexpected action from orchestrator")
                 job.check_first_dispatch()
                 # If admission fails, report the attempted step without
                 # attributing the previous step's receipt to it.
-                job.step += 1
+                job.step = step
+                if step == 1:
+                    job.iteration += 1
                 job.action_id = None
                 result = self._provider.start_action(action, job.revision)
                 job.pending = (call, result.id)
@@ -493,7 +509,7 @@ class ContextualSkills(Orchestrator):
             job.detail = result.detail
             job.pending = None
             job.revision = context.revision
-            self._add(ReturnItem(call, raised=result.state != "succeeded"))
+            self._add(ReturnItem(call, value=context.state, raised=result.state != "succeeded"))
 
     def _publish(
         self,
