@@ -14,6 +14,7 @@
 
 """Compressed RTSP camera relay for the Deep Robotics M20."""
 
+from importlib import import_module
 import threading
 import time
 from typing import Any
@@ -74,6 +75,16 @@ class M20CameraRelay(Module):
     front_camera_info: Out[CameraInfo]
     rear_camera_info: Out[CameraInfo]
     tf: Out[TFMessage]
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        try:
+            import_module("av")
+        except ImportError as exc:
+            raise ImportError(
+                f"PyAV unavailable, so the M20 cameras can't be relayed: {exc}. "
+                "Install it with the web extra: `uv sync --extra web`."
+            ) from exc
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
