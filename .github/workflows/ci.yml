@@ -604,6 +604,15 @@ jobs:
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Extract Deno version for relay tests
+        if: matrix.package == 'dimos-web'
+        id: deno-version
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+      - name: Install Deno for relay tests
+        if: matrix.package == 'dimos-web'
+        uses: denoland/setup-deno@v2.0.5
+        with:
+          deno-version: ${{ steps.deno-version.outputs.version }}
       - name: Install system dependencies
         # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
         # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
