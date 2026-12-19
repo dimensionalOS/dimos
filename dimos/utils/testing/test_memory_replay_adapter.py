@@ -50,8 +50,12 @@ def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAd
 
 
 def test_adapter_excludes_the_end_of_an_explicit_window(replay: MemoryReplayAdapter[int]) -> None:
+    assert list(replay.iterate_ts(seek=0)) == [(10.02, 0), (10.0, 1), (10.01, 2)]
+    assert list(replay.iterate_ts(duration=0.01)) == [(10.0, 1)]
     assert list(replay.iterate_ts(seek=0, duration=0.01)) == [(10.0, 1)]
     assert list(replay.iterate_ts(from_timestamp=10.01, duration=0.01)) == [(10.01, 2)]
+    assert list(replay.iterate_ts(duration=0, loop=True)) == []
+    assert list(replay.iterate_ts(seek=0, duration=0, loop=True)) == []
 
 
 def test_replay_does_not_change_the_recording(

@@ -216,6 +216,17 @@ def test_windowed_timestamp_tie_replays_each_frame_without_static_timer(
             odom.append(PoseStamped(ts=ts, frame_id=frame_id), ts=ts)
     with sqlite3.connect(path) as conn:
         conn.execute('UPDATE "odom_blob" SET data = ? WHERE id IN (1, 4)', (b"corrupt",))
+    with SqliteStore(path=str(path), read_only=True) as check:
+        odom = check.stream("odom")
+        assert odom.first_ts() == 10.0
+        assert odom.time_bounds() == (10.0, 10.8)
+        assert odom.has_timestamp_outside(10.6)
+        windowed = RecordingWindow.from_store(check, 0.6, 0.01).apply(odom)
+        assert windowed.first_ts() == 10.6
+        assert windowed.time_bounds() == (10.6, 10.6)
+        assert not windowed.has_timestamp_outside(10.6)
+        assert windowed.filter(lambda o: o.data.frame_id == "second").time_bounds() == (10.6, 10.6)
+        assert windowed.filter(lambda o: o.data.frame_id == "missing").time_bounds() is None
     scheduler = TestScheduler()
     mocker.patch(
         "dimos.memory.replay_module.interval",

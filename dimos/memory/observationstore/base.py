@@ -31,13 +31,51 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+def _close_iter(it: Iterator[Any]) -> None:
+    close = getattr(it, "close", None)
+    if close is not None:
+        close()
+
+
 def _next_and_close(it: Iterator[Observation[T]]) -> Observation[T] | None:
     try:
         return next(it, None)
     finally:
-        close = getattr(it, "close", None)
-        if close is not None:
-            close()
+        _close_iter(it)
+
+
+def iter_first_ts(it: Iterator[Observation[Any]]) -> float | None:
+    """Earliest timestamp across *it*, or None if empty, closing *it*."""
+    try:
+        return min((float(obs.ts) for obs in it), default=None)
+    finally:
+        _close_iter(it)
+
+
+def iter_time_bounds(it: Iterator[Observation[Any]]) -> tuple[float, float] | None:
+    """(min_ts, max_ts) across *it*, or None if empty, closing *it*."""
+    try:
+        first = next(it, None)
+        if first is None:
+            return None
+        low = high = float(first.ts)
+        for obs in it:
+            ts = float(obs.ts)
+            if ts < low:
+                low = ts
+            elif ts > high:
+                high = ts
+        return (low, high)
+    finally:
+        _close_iter(it)
+
+
+def iter_has_timestamp_outside(it: Iterator[Observation[Any]], ts: float) -> bool:
+    """True if any observation in *it* carries a timestamp other than *ts*, closing *it*."""
+    try:
+        return any(obs.ts != ts for obs in it)
+    finally:
+        _close_iter(it)
 
 
 class ObservationStoreConfig(BaseConfig):
@@ -81,16 +119,20 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
     @abstractmethod
     def count(self, q: StreamQuery) -> int: ...
 
-    def first_ts(self) -> float | None:
-        """Earliest observation timestamp from metadata alone, or None if empty."""
-        obs = _next_and_close(self.query(StreamQuery(order_field="ts", limit_val=1)))
+    def first_ts(self, q: StreamQuery | None = None) -> float | None:
+        """Earliest observation timestamp matching *q* from metadata alone, or None."""
+        query = StreamQuery() if q is None else q
+        if query.limit_val is not None or query.offset_val:
+            return iter_first_ts(self.query(query))
+        obs = _next_and_close(
+            self.query(replace(query, order_field="ts", order_desc=False, limit_val=1))
+        )
         return None if obs is None else float(obs.ts)
 
     def time_bounds(self, q: StreamQuery) -> tuple[float, float] | None:
         """(min_ts, max_ts) for observations matching *q* from metadata alone, or None."""
         if q.limit_val is not None or q.offset_val:
-            stamps = [float(obs.ts) for obs in self.query(q)]
-            return None if not stamps else (min(stamps), max(stamps))
+            return iter_time_bounds(self.query(q))
         first = _next_and_close(
             self.query(replace(q, order_field="ts", order_desc=False, limit_val=1))
         )
@@ -102,23 +144,22 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
         assert last is not None
         return (float(first.ts), float(last.ts))
 
-    def has_timestamp_outside(self, ts: float) -> bool:
-        """True if any stored observation carries a timestamp other than *ts*."""
+    def has_timestamp_outside(self, ts: float, q: StreamQuery | None = None) -> bool:
+        """True if any observation matching *q* carries a timestamp other than *ts*."""
+        query = StreamQuery() if q is None else q
+        if query.limit_val is not None or query.offset_val:
+            return iter_has_timestamp_outside(self.query(query), ts)
         for desc in (False, True):
             edge = _next_and_close(
-                self.query(StreamQuery(order_field="id", order_desc=desc, limit_val=1))
+                self.query(replace(query, order_field="id", order_desc=desc, limit_val=1))
             )
             if edge is None:
                 return False
             if edge.ts != ts:
                 return True
-        it = self.query(StreamQuery(order_field="id"))
-        try:
-            return any(obs.ts != ts for obs in it)
-        finally:
-            close = getattr(it, "close", None)
-            if close is not None:
-                close()
+        return iter_has_timestamp_outside(
+            self.query(replace(query, order_field=None, order_desc=False)), ts
+        )
 
     @abstractmethod
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[T]]:

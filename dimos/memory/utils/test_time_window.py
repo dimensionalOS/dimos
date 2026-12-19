@@ -75,3 +75,56 @@ def test_adjacent_fractional_clips_share_one_epoch_boundary(session: Store) -> N
 
     assert clip(0.4) == [1]
     assert clip(0.4 + 0.2) == [2]
+
+
+def test_stream_metadata_queries_respect_selected_stream(session: Store) -> None:
+    stream = session.stream("nums", int)
+    for i in (1, 2, 3):
+        stream.append(i, ts=float(i))
+
+    filtered = stream.filter(lambda o: o.data == 2)
+    assert filtered.first_ts() == 2.0
+    assert filtered.time_bounds() == (2.0, 2.0)
+    assert not filtered.has_timestamp_outside(2.0)
+    assert filtered.has_timestamp_outside(1.0)
+
+    never = stream.filter(lambda _: False)
+    assert never.first_ts() is None
+    assert never.time_bounds() is None
+    assert not never.has_timestamp_outside(1.0)
+
+    empty = stream.limit(0)
+    assert empty.first_ts() is None
+    assert empty.time_bounds() is None
+    assert not empty.has_timestamp_outside(1.0)
+
+    head = stream.limit(1)
+    assert head.first_ts() == 1.0
+    assert head.time_bounds() == (1.0, 1.0)
+    assert not head.has_timestamp_outside(1.0)
+    assert head.has_timestamp_outside(2.0)
+
+    desc_page = stream.order_by("ts", desc=True).offset(1).limit(1)
+    assert desc_page.first_ts() == 2.0
+    assert desc_page.time_bounds() == (2.0, 2.0)
+    assert not desc_page.has_timestamp_outside(2.0)
+
+    pred_page = stream.filter(lambda o: o.data >= 2).offset(1).limit(1)
+    assert pred_page.first_ts() == 3.0
+    assert pred_page.time_bounds() == (3.0, 3.0)
+    assert not pred_page.has_timestamp_outside(3.0)
+
+    unordered = session.stream("unordered", int)
+    for value, ts in ((1, 20.0), (2, 10.0), (3, 30.0)):
+        unordered.append(value, ts=ts)
+    assert unordered.limit(1).first_ts() == 20.0
+    assert unordered.limit(1).time_bounds() == (20.0, 20.0)
+    assert not unordered.limit(1).has_timestamp_outside(20.0)
+    assert unordered.offset(1).limit(1).time_bounds() == (10.0, 10.0)
+
+    doubled = stream.map_data(lambda o: o.data * 2)
+    assert doubled.limit(0).first_ts() is None
+    assert doubled.limit(0).time_bounds() is None
+    assert not doubled.limit(1).has_timestamp_outside(1.0)
+    assert doubled.order_by("ts", desc=True).limit(1).first_ts() == 3.0
+    assert doubled.filter(lambda o: o.data == 4).time_bounds() == (2.0, 2.0)

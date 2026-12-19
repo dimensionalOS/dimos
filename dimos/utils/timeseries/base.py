@@ -230,11 +230,7 @@ class TimeSeriesStore(Generic[T], ABC):
         window = RecordingWindow.for_replay(
             self.first_timestamp, seek=seek, duration=duration, from_timestamp=from_timestamp
         )
-        start = (
-            None
-            if window.start == -inf or (seek is None and from_timestamp is None)
-            else window.start
-        )
+        start = None if window.start == -inf else window.start
         end = None if window.end == inf else window.end
 
         while True:
