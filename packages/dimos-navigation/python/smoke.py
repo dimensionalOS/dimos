@@ -17,6 +17,7 @@
 bin/check-packages runs it in an environment that holds only the wheel and what it declares.
 """
 
+from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path as FilePath
 import subprocess
@@ -68,4 +69,5 @@ if __name__ == "__main__":
     subprocess.run([dimos, "nav-bench", "--help"], check=True, stdout=subprocess.DEVNULL)
     score = subprocess.run([dimos, "nav-bench", "score", "."], stderr=subprocess.PIPE, text=True)
     assert score.returncode == 1
-    assert score.stderr == "nav-bench needs dimos-simulation: pip install dimos-simulation\n"
+    install = f"pip install dimos-simulation=={version('dimos-core')}"
+    assert score.stderr == f"nav-bench needs dimos-simulation: {install}\n", score.stderr
