@@ -52,7 +52,11 @@ def data(files: list[Path], horizon: int) -> dict[str, Any]:
                     "tick",
                 )
             }
-        indices.append(windows(r["attempt"], r["tick"], horizon, 10) + offset)
+            candidates = windows(r["attempt"], r["tick"], horizon, 10)
+            # Sample matched pools without deleting observations from the trace.
+            if "window_start" in z:
+                candidates = candidates[z["window_start"][candidates[:, 0]]]
+        indices.append(candidates + offset)
         offset += len(r["tick"])
         rows.append(r)
     result = {k: np.concatenate([r[k] for r in rows]) for k in rows[0]}

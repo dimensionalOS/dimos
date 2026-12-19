@@ -15,10 +15,12 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
 pytest.importorskip("supervisualmimic.models")
+from train_motion import data
 from visual_mimic import FitState, paired_policy, train_sequences
 
 
@@ -64,3 +66,25 @@ def test_checkpoint_continues_same_sample_stream_and_decay(tmp_path: Path) -> No
             torch.testing.assert_close(v, weights[k], atol=0, rtol=0)
         assert torch.equal(restored["sampler"], expected["sampler"])
         assert restored["optimizer"]["param_groups"][0]["lr"] == 1e-4
+
+
+def test_matched_windows_respect_episode_boundaries(tmp_path: Path) -> None:
+    path = tmp_path / "rollout.npz"
+    np.savez(
+        path,
+        privileged=np.zeros((8, 12)),
+        image=np.zeros((8, 30, 40)),
+        command=np.zeros((8, 7)),
+        drive=np.zeros((8, 7)),
+        hand=np.zeros(8),
+        phase=np.full(8, "move"),
+        attempt=np.repeat([1, 2], 4),
+        history=np.zeros((8, 3, 25)),
+        tick=np.arange(8) * 10,
+        window_start=np.isin(np.arange(8), [1, 2, 4]),
+    )
+
+    observed = data([path], 3)
+
+    assert observed["windows"].tolist() == [[1, 2, 3], [4, 5, 6]]
+    assert len(observed["history"]) == 8

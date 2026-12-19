@@ -392,6 +392,35 @@ initially, all six bases inside the tote at the end, receiver support and
 no robot contact. Report actual arrivals independently of camera receipts,
 intermediate contact or a high loading count.
 
+### Aggregate student visits
+
+An episode from `delivery.py --trace` includes the actor's actual camera crop,
+history, capture tick and requested action in `continuous.npz`. Use a folder
+of these episode directories for a new collection. Keep the demonstrator
+fixed when changing the student. The example uses its original motion ONNX
+for ordinary commands and a privileged pinch-height correction when clearing
+or retracting. Test changes to this rule through the same skill and controller
+before scaling to more episodes. The measured action and the target stay
+separate in each file.
+
+```bash
+"$D" "$X/motion_relabel.py" "$R/dynamics" "$R/seed" "$R/frozen/motion.onnx"
+learn_pickup "$X/train_motion.py" "$R/seed" "$R/first" --steps 10000 --decay-steps 2400
+# Collect full development trials using first/motion.onnx into visits.
+"$D" "$X/motion_relabel.py" "$R/visits" "$R/round2" "$R/frozen/motion.onnx" --office "$R/input/office.json"
+learn_pickup "$X/train_motion.py" "$R/seed" "$R/second" --append "$R/round2" --resume "$R/first" --steps 25000
+```
+
+The step count includes earlier rounds. Repeat every previous `--append`
+and add the next directory. Episode names must be distinct across collections.
+Continuations preserve the optimizer, sampler, response model and observation
+statistics. The optional boolean `window_start` array selects eligible starting
+rows for matched sampling. The trainer still checks continuity within each
+attempt. An episode without a wrist query remains in the outcome denominator
+and supplies no examples. A fixed collector uses the same procedure with the
+original actor collecting every round. A DAgger collector uses the latest
+student. Both query the original teacher, including on missed grasps.
+
 ## Collect another study
 
 Prepare a directory `R` containing the following files under `input/`.
