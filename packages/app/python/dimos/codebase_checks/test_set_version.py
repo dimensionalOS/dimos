@@ -17,6 +17,8 @@
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
+import pytest
+
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 _loader = SourceFileLoader("set_version", str(DIMOS_PROJECT_ROOT / "bin" / "set-version"))
@@ -66,3 +68,13 @@ version = "0.1.0"
 def test_only_the_version_and_the_pins_on_members_change() -> None:
     members = {"dimos-core", "dimos-mapping"}
     assert set_version.set_project(BEFORE, members, "0.2.0rc1") == AFTER
+
+
+@pytest.mark.parametrize("version", ["0.1.1", "0.2.0rc1", "0.0.16.post1", "1.0.0a2.dev3"])
+def test_a_version_in_its_normal_form_is_taken(version: str) -> None:
+    assert set_version.NORMAL.fullmatch(version)
+
+
+@pytest.mark.parametrize("version", ["0.2.0-rc.1", "v0.2.0", "0.2.0RC1", "0.2.0.rc1", "0.02.0", ""])
+def test_another_spelling_is_refused(version: str) -> None:
+    assert not set_version.NORMAL.fullmatch(version)
