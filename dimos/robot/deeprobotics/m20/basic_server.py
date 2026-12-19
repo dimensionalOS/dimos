@@ -32,6 +32,7 @@ from dimos.robot.deeprobotics.m20.constants import (
     BASIC_SERVER_CHARGE_TYPE,
     BASIC_SERVER_ERROR_LIST_COMMAND,
     BASIC_SERVER_HEARTBEAT_COMMAND,
+    BASIC_SERVER_HEARTBEAT_PERIOD_S,
     BASIC_SERVER_HEARTBEAT_TYPE,
     BASIC_SERVER_LIGHT_COMMAND,
     BASIC_SERVER_MAX_PAYLOAD_BYTES,
@@ -48,7 +49,6 @@ logger = setup_logger()
 _MAGIC = bytes.fromhex("eb91eb90")
 _JSON = 1
 _HEADER = struct.Struct("<4sHHB7s")
-_HEARTBEAT_PERIOD_S = 0.5
 
 
 class ChargeReport(NamedTuple):
@@ -219,7 +219,7 @@ class BasicServerLink:
                 if failing:
                     logger.info("M20 basic_server heartbeat recovered")
                 failing = False
-            self._stop.wait(_HEARTBEAT_PERIOD_S)
+            self._stop.wait(BASIC_SERVER_HEARTBEAT_PERIOD_S)
 
     def _read_reports(self) -> None:
         udp = self._udp

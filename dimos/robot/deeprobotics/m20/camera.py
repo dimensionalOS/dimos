@@ -45,9 +45,9 @@ _REAR_CAMERA_XYZ = (-0.37646, 0.0, 0.03738)
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
 
 
-def _camera_info(width: int, height: int, frame_id: str) -> CameraInfo:
-    """Intrinsics scaled from the provisional M20/Whale calibration to this image size."""
-    focal_length = 607.0 * width / 1280.0
+def _camera_info(width: int, height: int, focal_length_1280_px: float, frame_id: str) -> CameraInfo:
+    """Intrinsics scaled from a focal length measured on 1280 px wide images to this image size."""
+    focal_length = focal_length_1280_px * width / 1280.0
     return CameraInfo.from_intrinsics(
         fx=focal_length,
         fy=focal_length,
@@ -70,6 +70,12 @@ class M20CameraRelayConfig(ModuleConfig):
     # the size the vendor's push_video.sh asks the cameras for (they can do up to 1920x1080)
     camera_width: int = Field(default=800, gt=0)
     camera_height: int = Field(default=600, gt=0)
+    # the provisional M20/Whale calibration's focal length on 1280 px wide images; replace it with a real calibration
+    focal_length_1280_px: float = Field(default=607.0, gt=0.0)
+    # how often the fixed camera transforms and intrinsics are republished for subscribers that join late
+    metadata_period_s: float = Field(default=1.0, gt=0.0)
+    # how long opening or reading the RTSP stream may stall before it counts as dropped
+    rtsp_timeout_s: float = Field(default=1.0, gt=0.0)
     # How long to wait before retrying a dropped RTSP connection.
     reconnect_retry_s: float = Field(default=2.0, gt=0.0)
 
@@ -102,11 +108,13 @@ class M20CameraRelay(Module):
         self._front_camera_info = _camera_info(
             self.config.camera_width,
             self.config.camera_height,
+            self.config.focal_length_1280_px,
             self.config.front_camera_optical_frame_id,
         )
         self._rear_camera_info = _camera_info(
             self.config.camera_width,
             self.config.camera_height,
+            self.config.focal_length_1280_px,
             self.config.rear_camera_optical_frame_id,
         )
 
@@ -172,7 +180,7 @@ class M20CameraRelay(Module):
             )
             self.front_camera_info.publish(self._front_camera_info.with_ts(now))
             self.rear_camera_info.publish(self._rear_camera_info.with_ts(now))
-            self._stop_event.wait(1.0)
+            self._stop_event.wait(self.config.metadata_period_s)
 
     def _relay(self, url: str, output: Out[CompressedVideo], camera_name: str) -> None:
         import av
@@ -183,7 +191,7 @@ class M20CameraRelay(Module):
                 with av.open(
                     url,
                     options={"rtsp_transport": "tcp", "fflags": "nobuffer"},
-                    timeout=(1.0, 1.0),
+                    timeout=(self.config.rtsp_timeout_s, self.config.rtsp_timeout_s),
                 ) as container:
                     video = container.streams.video[0]
                     if video.codec_context.name != "hevc":
