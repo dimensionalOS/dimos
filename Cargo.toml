@@ -4,12 +4,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "dimos/experimental/memory/transport_recorder",
     "examples/native-modules/rust",
     "packages/dimos-core/crates/dimos-hardware-loader",
     "packages/dimos-core/crates/dimos-memory-recorder",
     "packages/dimos-core/crates/dimos-module",
     "packages/dimos-core/crates/dimos-module-macros",
+    "packages/dimos-core/crates/dimos-transport-recorder",
     "packages/dimos-core/crates/dimos-usd",
     "packages/dimos-core/crates/usd-body-mask",
     "packages/dimos-hardware/crates/dimos-livox",
