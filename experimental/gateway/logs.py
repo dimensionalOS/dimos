@@ -22,7 +22,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import LOG_DIR
-from dimos.core.log_viewer import is_safe_run_id, iter_run_logs, safe_log_file
+from dimos.core.log_viewer import is_safe_run_id, iter_run_logs, open_log_fd, safe_log_file
 from experimental.gateway import constants
 
 if TYPE_CHECKING:
@@ -83,8 +83,12 @@ def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple
     for run in registered:
         if not is_safe_run_id(run.run_id):
             continue
+        try:
+            file = safe_log_file(run.log_dir, strict=True)
+        except FileNotFoundError:
+            continue  # folder moved or deleted: discovery below may still find the run
         registered_ids.add(run.run_id)
-        if (file := safe_log_file(run.log_dir)) is not None:
+        if file is not None:
             yield run.run_id, file
     for root in sorted(logs_dirs(dimos_dir), reverse=True):
         for run_id, file in iter_run_logs(root):
@@ -136,7 +140,7 @@ def first_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_log_fd) as handle:
             lines = (
                 handle.read(constants.LOG_TIMESTAMP_PROBE_BYTES)
                 .decode("utf-8", "replace")
@@ -156,7 +160,7 @@ def last_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_log_fd) as handle:
             handle.seek(max(0, handle.seek(0, 2) - constants.LOG_TIMESTAMP_PROBE_BYTES))
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except OSError:
@@ -180,7 +184,7 @@ def read(
     if file is None:
         return empty
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_log_fd) as handle:
             size = handle.seek(0, 2)
             start = after if after is not None and after <= size else 0
             start = max(start, size - constants.LOG_MAX_READ_BYTES)

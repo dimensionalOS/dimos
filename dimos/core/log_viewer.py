@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime
+import errno
 import json
 import os
 from pathlib import Path
@@ -47,16 +48,44 @@ def is_safe_run_id(run_id: str) -> bool:
     )
 
 
-def safe_log_file(log_dir: str | Path) -> Path | None:
-    """Return ``<log_dir>/main.jsonl`` when run folder and log file are regular non-symlinks."""
+def safe_log_file(log_dir: str | Path, *, strict: bool = False) -> Path | None:
+    """Return ``<log_dir>/main.jsonl`` when run folder and log file are regular non-symlinks.
+
+    With *strict*, raise ``FileNotFoundError`` instead of returning ``None`` when the folder
+    or log file is missing.
+    """
     try:
         directory = Path(log_dir)
         if directory.name in ("", ".", "..") or not stat.S_ISDIR(directory.lstat().st_mode):
             return None
         path = directory / "main.jsonl"
         return path if stat.S_ISREG(path.lstat().st_mode) else None
+    except FileNotFoundError:
+        if strict:
+            raise
+        return None
     except (OSError, TypeError, ValueError):
         return None
+
+
+def open_log_fd(path: str | Path, flags: int) -> int:
+    """``open()`` opener that fails unless the run folder and the log file are regular non-symlinks.
+
+    ``safe_log_file`` checks with ``lstat`` before the open; this checks as part of the open,
+    so a path swapped for a symlink in between is refused instead of read.
+    """
+    path = Path(path)
+    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # O_NONBLOCK: a FIFO swapped in for the log must not hang the open.
+        fd = os.open(path.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
+    os.set_blocking(fd, True)
+    return fd
 
 
 def iter_run_logs(root: Path) -> Iterator[tuple[str, Path]]:
@@ -94,11 +123,8 @@ def resolve_log_path(
         return safe_log_file(alive.log_dir) if is_safe_run_id(alive.run_id) else None
     other_alive = list_runs(alive_only=True)
     other_alive_ids = {run.run_id for run in other_alive}
-    other_alive_dirs = {
-        log_path.parent.resolve()
-        for run in other_alive
-        if (log_path := safe_log_file(run.log_dir)) is not None
-    }
+    # Resolved, so a live run registered through a symlinked folder is still excluded.
+    other_alive_dirs = {Path(run.log_dir).resolve() for run in other_alive}
     candidates = (
         path
         for name, path in iter_run_logs(LOG_DIR)
@@ -141,14 +167,11 @@ def format_line(raw: str, *, json_output: bool = False) -> str:
 
 def read_log(path: Path, count: int | None = 50) -> list[str]:
     """Read last *count* lines from a log file (``None`` = all)."""
-    if count is None:
-        return path.read_text().splitlines(keepends=True)
-    # Only keep the tail — avoids loading the full file into a list.
-    tail: deque[str] = deque(maxlen=count)
-    with open(path) as f:
-        for line in f:
-            tail.append(line)
-    return list(tail)
+    with open(path, opener=open_log_fd) as f:
+        if count is None:
+            return f.read().splitlines(keepends=True)
+        # Only keep the tail — avoids loading the full file into a list.
+        return list(deque(f, maxlen=count))
 
 
 def follow_log(
@@ -159,7 +182,7 @@ def follow_log(
     *stop* is an optional callable; when it returns ``True`` the
     generator exits cleanly.
     """
-    with open(path) as f:
+    with open(path, opener=open_log_fd) as f:
         history: deque[str] = deque(maxlen=count)
         for line in f:
             if stop is not None and stop():

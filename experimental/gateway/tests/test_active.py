@@ -922,7 +922,12 @@ def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
 ) -> None:
     def write_log(directory: Path, *records: dict[str, str]) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "main.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+        (directory / "main.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records)
+        )
+
+    def events(url: str) -> list[str]:
+        return [record["event"] for record in client.get(url).json()["records"]]
 
     logs_dir, run_a, custom_id = home / "logs", "20260101-120000-demo", "20260101-100000-custom"
     write_log(
@@ -948,20 +953,11 @@ def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
     write_log(logs_dir / reg_sym, {"event": "wrong_fallback"})
     RunEntry(reg_sym, os.getpid(), "sym", "2026-01-01T15:00:00Z", str(logs_dir / sym_dir)).save()
 
-    assert [r["runId"] for r in client.get("/history").json()["runs"]] == [run_a, custom_id]
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_a, custom_id]
     assert client.get("/history/latest").json()["runId"] == run_a
-    assert [r["event"] for r in client.get(f"/history/{custom_id}/logs").json()["records"]] == [
-        "custom_ok"
-    ]
-    assert [
-        r["event"] for r in client.get(f"/history/{run_a}/logs?level=ERROR").json()["records"]
-    ] == ["fault_a"]
-    assert [
-        r["event"] for r in client.get(f"/history/{run_a}/logs?level=WARNING").json()["records"]
-    ] == [
-        "warn_a",
-        "fault_a",
-    ]
+    assert events(f"/history/{custom_id}/logs") == ["custom_ok"]
+    assert events(f"/history/{run_a}/logs?level=ERROR") == ["fault_a"]
+    assert events(f"/history/{run_a}/logs?level=WARNING") == ["warn_a", "fault_a"]
     assert client.get("/active/log").status_code == 404
     for bad in (sym_dir, sym_file, reg_sym, f"{run_a}%2F..%2F{custom_id}"):
         assert client.get(f"/history/{bad}/logs").status_code == 404, bad
@@ -972,6 +968,41 @@ def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
     assert client.get(f"/history/{run_a}/logs").status_code == 200
     assert client.get(f"/history/{sym_dir}/logs").status_code == 404
     assert client.get(f"/history/{sym_file}/logs").status_code == 404
+
+
+def test_history_lists_run_with_missing_registered_folder(client: TestClient, home: Path) -> None:
+    run_id = "20260101-123000-moved"
+    run_dir = home / "logs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "main.jsonl").write_text('{"event": "moved_ok"}\n')
+    RunEntry(run_id, 2_000_000_000, "moved", "2026-01-01T12:30:00Z", str(home / "gone")).save()
+    log_response = client.get(f"/history/{run_id}/logs")
+    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
+    assert log_response.status_code == 200
+    assert [record["event"] for record in log_response.json()["records"]] == ["moved_ok"]
+
+
+@pytest.mark.parametrize("swap", ["folder", "file"])
+def test_logs_reject_swapped_symlink(home: Path, swap: str) -> None:
+    run_id = "20260101-180000-swap"
+    run_dir, other_dir = home / "logs" / run_id, home / "logs" / "20260101-170000-other"
+    for directory, line in (
+        (run_dir, '{"timestamp": "2026-01-01T18:00:01Z", "event": "ok"}\n'),
+        (other_dir, '{"timestamp": "2099-01-01T00:00:00Z", "event": "leaked"}\n'),
+    ):
+        directory.mkdir(parents=True)
+        (directory / "main.jsonl").write_text(line)
+    found = logs.find(home, run_id)
+    assert found == (run_id, run_dir / "main.jsonl")
+    log_file = found[1]
+    if swap == "folder":
+        run_dir.rename(home / "moved-swap")
+        run_dir.symlink_to(other_dir)
+    else:
+        log_file.unlink()
+        log_file.symlink_to(other_dir / "main.jsonl")
+    assert logs.read(log_file, run_id, after=None, limit=50)["records"] == []
+    assert logs.first_time(log_file) is None and logs.last_time(log_file) is None
 
 
 def test_recordings_is_the_standard_directory(

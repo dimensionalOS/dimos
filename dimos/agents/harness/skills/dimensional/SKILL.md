@@ -38,9 +38,11 @@ For validation, start with the `unitree-go2` blueprint in replay mode: `dimos --
 
 ## Saved runs and recordings
 
-Inspect saved runs read-only using an explicit `<RUN_ID>`, never `latest`:
+Inspect saved runs read-only using an explicit `<RUN_ID>`, never `latest`. With Desktop:
 
-1. Look up runs with `dimos-desktop api get-dimos-history` and check logs via `dimos-desktop api get-dimos-history-runid-logs <RUN_ID> --level warning` (or `dimos log --run <RUN_ID> --json` without Desktop).
+1. Look up runs with `dimos-desktop api get-dimos-history` and check logs via `dimos-desktop api get-dimos-history-runid-logs <RUN_ID> --level warning`.
 2. List recordings with `dimos-desktop run dim-recordings get-recordings`, matching by `id` under `<RUN_ID>/`; ask if zero or multiple match.
 3. Read stream evidence via `dimos-desktop run dim-recordings get-replay-id-message <ID> --stream <STREAM> --t <SEC>`.
 4. Treat `running: false` / `endedAt` as stopped, not succeeded — verify logs and stream data. Share a returned relative replay link only if supported, without auto-opening.
+
+Without Desktop, read the log with `dimos log --run <RUN_ID> --json` and query that run's local recording as memory (above), starting with `dimos mem summary <PATH>`. Ask for the run ID or the recording path if you do not have it or more than one file could match. A log that just ends does not show the run succeeded.
