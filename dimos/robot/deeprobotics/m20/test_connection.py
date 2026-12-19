@@ -18,7 +18,7 @@ from contextlib import contextmanager
 import json
 import math
 import socket
-from threading import Condition, Thread, get_ident
+from threading import Condition, Event, Thread, get_ident
 from typing import Any
 
 import pytest
@@ -1012,18 +1012,36 @@ def test_velocity_sent_while_the_late_cancel_goes_out_is_dropped(robot: Robot) -
     undocked = _in_background(robot.conn.undock)
     robot.server.charge_commands(wait_for=1)
     robot.publish("requested_cmd_vel", velocity)
-    # the planner sends more of the old goal's velocity just as its late cancel is published
-    robot.stream("goal").subscribe(
-        lambda _goal: robot.publish("requested_cmd_vel", velocity)
-        if len(robot.sent("goal")) == 2
-        else None
-    )
+
+    # the planner sends more of the old goal's velocity from its own thread as the late cancel goes out
+    waiting = Event()
+    charge_busy = robot.conn._charge_busy
+
+    def noted_charge_busy() -> bool:
+        waiting.set()
+        return charge_busy()
+
+    late_sends: list[Thread] = []
+
+    def send_late_velocity(_goal: Any) -> None:
+        if len(robot.sent("goal")) != 2:
+            return
+        robot.conn._charge_busy = noted_charge_busy  # type: ignore[method-assign]
+        sender = Thread(target=robot.publish, args=("requested_cmd_vel", velocity))
+        late_sends.append(sender)
+        sender.start()
+        # it has read the job as running and now waits for the lock the cancel holds
+        waiting.wait()
+
+    robot.stream("goal").subscribe(send_late_velocity)
     robot.clock.settle(1)
     robot.leave_dock()
     robot.finish_stand()
 
     assert undocked.result() is None
-    assert len(robot.sent("goal")) == 2
+    for sender in late_sends:
+        sender.join()
+    assert len(late_sends) == 1
     assert robot.sent("cmd_vel") == []
 
 
