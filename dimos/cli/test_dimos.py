@@ -374,6 +374,7 @@ def stubbed_run(
 
     class FakeCoordinator:
         n_modules = 1
+        shutdown_requested = False
         transports: dict[tuple[str, type], Any] = {}
 
         @classmethod

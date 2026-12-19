@@ -212,6 +212,11 @@ class ModuleCoordinator(Resource):
                     )
         self._shutdown_event.set()
 
+    @property
+    def shutdown_requested(self) -> bool:
+        """Whether shutdown has been requested."""
+        return self._shutdown_event.is_set()
+
     def list_modules(self) -> list[ModuleDescriptor]:
         with self._modules_lock:
             descriptors: list[ModuleDescriptor] = []

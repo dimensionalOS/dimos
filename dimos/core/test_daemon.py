@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import os
 from pathlib import Path
 import re
@@ -689,7 +690,7 @@ def test_run_coordinator_serves_and_leaves_the_registry_alone(
     from dimos.core.daemon import run_coordinator
 
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    coordinator = mock.MagicMock()
+    coordinator = mock.MagicMock(shutdown_requested=False)
     coordinator.health_check.return_value = True
     entry = RunEntry("run-x", os.getpid(), "bp", "now", str(tmp_path))
     entry.save()
@@ -747,7 +748,9 @@ def test_run_coordinator_stops_before_readiness_when_store_open_fails(mocker, mo
     from dimos.core.daemon import run_coordinator
     from dimos.core.global_config import global_config
 
-    coordinator = mock.MagicMock(transports={("odom", object): mock.MagicMock()})
+    coordinator = mock.MagicMock(
+        shutdown_requested=False, transports={("odom", object): mock.MagicMock()}
+    )
     coordinator.health_check.return_value = True
     on_ready = mock.MagicMock()
     mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
@@ -762,6 +765,82 @@ def test_run_coordinator_stops_before_readiness_when_store_open_fails(mocker, mo
     with pytest.raises(sqlite3.OperationalError, match="store open failed"):
         run_coordinator("bp", "cfg", run_id="run-y", log_dir="/logs", on_ready=on_ready)  # type: ignore[arg-type]
     on_ready.assert_not_called()
-    handlers.assert_not_called()
+    handlers.assert_called_once_with("run-y", coordinator, sigint=True)
     coordinator.loop.assert_not_called()
+    coordinator.stop.assert_called_once_with()
+
+
+@pytest.fixture
+def starting_coordinator(mocker, monkeypatch):
+    from dimos.core.global_config import GlobalConfig
+
+    coordinator = ModuleCoordinator(GlobalConfig(serve_coordinator_rpc=False))
+    mocker.patch.object(coordinator, "health_check", return_value=True)
+    mocker.patch.object(coordinator, "loop")
+    mocker.spy(coordinator, "stop")
+    mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
+    mocker.patch.object(ModuleCoordinator, "build", return_value=coordinator)
+    monkeypatch.setenv("DIMOS_RUN_ID", "run-y")
+    return coordinator
+
+
+@pytest.mark.parametrize("with_callback", [False, True])
+def test_run_coordinator_returns_when_replay_finishes_during_rpc_start(
+    starting_coordinator, mocker, with_callback
+) -> None:
+    from dimos.core.daemon import run_coordinator
+
+    coordinator = starting_coordinator
+    mocker.patch.object(
+        coordinator, "start_rpc_service", side_effect=lambda **_: coordinator.shutdown()
+    )
+    mocker.patch("dimos.core.daemon.install_signal_handlers")
+    recording = mocker.patch("dimos.memory.tap.recording")
+    on_ready = mock.Mock()
+
+    run_coordinator(
+        mock.sentinel.blueprint,
+        mock.sentinel.config,
+        run_id="run-y",
+        log_dir="/logs",
+        on_ready=on_ready if with_callback else None,
+    )
+
+    recording.assert_not_called()
+    on_ready.assert_not_called()
+    coordinator.loop.assert_not_called()
+    coordinator.stop.assert_called_once_with()
+
+
+def test_run_coordinator_aborts_before_readiness_when_signaled_during_recording_start(
+    starting_coordinator, mocker, monkeypatch
+) -> None:
+    from dimos.core.daemon import run_coordinator
+    from dimos.core.global_config import global_config
+
+    coordinator = starting_coordinator
+    mocker.patch.object(ModuleCoordinator, "transports", {("odom", object): mock.Mock()})
+    registered: dict[int, Callable[[int, object], None]] = {}
+    on_ready = mock.Mock()
+    store = mock.MagicMock()
+    store.start.side_effect = lambda: registered[signal.SIGTERM](signal.SIGTERM, None)
+    mocker.patch("signal.signal", side_effect=registered.__setitem__)
+    mocker.patch("dimos.memory.tap.SqliteStore", return_value=store)
+    monkeypatch.setattr(global_config, "record", "sqlite")
+    monkeypatch.setattr(global_config, "record_topics", "*")
+    monkeypatch.setattr(global_config, "replay", False)
+
+    run_coordinator(
+        mock.sentinel.blueprint,
+        mock.sentinel.config,
+        run_id="run-y",
+        log_dir="/logs",
+        sigint=False,
+        on_ready=on_ready,
+    )
+    assert list(registered) == [signal.SIGTERM]
+    assert coordinator.shutdown_requested is True
+    on_ready.assert_not_called()
+    coordinator.loop.assert_not_called()
+    store.stop.assert_called_once_with()
     coordinator.stop.assert_called_once_with()

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 import json
 import os
 import signal
@@ -170,7 +171,8 @@ def run_coordinator(
 ) -> None:
     """Build, serve RPC, start recording, call ``on_ready`` and loop until a signal.
 
-    The caller owns any registry entry.
+    A short replay can finish during startup. Return without announcing readiness
+    if shutdown was already requested. The caller owns any registry entry.
     """
     from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -188,15 +190,18 @@ def run_coordinator(
         module_rpc_namespace=module_rpc_namespace,
         remote_module_refs=remote_module_refs,
     )
-    try:
+    with ExitStack() as startup:
+        startup.callback(coordinator.stop)
         if not coordinator.health_check():
             raise RuntimeError("health check failed, a worker process died")
         coordinator.start_rpc_service(name=rpc_name)
+        install_signal_handlers(run_id, coordinator, sigint=sigint)
+        if coordinator.shutdown_requested:
+            return
         with recording(coordinator):
-            install_signal_handlers(run_id, coordinator, sigint=sigint)
+            if coordinator.shutdown_requested:
+                return
             if on_ready is not None:
                 on_ready(coordinator)
+            startup.pop_all()  # loop() stops the coordinator in its own finally block.
             coordinator.loop()
-    except BaseException:
-        coordinator.stop()
-        raise
