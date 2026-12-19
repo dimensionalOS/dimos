@@ -34,6 +34,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.robot.all_blueprints import all_blueprints
 from dimos.utils.testing.install import link_dimos
 
 
@@ -256,6 +257,11 @@ def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> Non
 def test_recorded_rerun_config_is_empty_without_a_registered_blueprint(tmp_path: Path) -> None:
     assert recorded_rerun_config(str(tmp_path / "downloads" / "x.db")) == {}
     assert recorded_rerun_config(str(tmp_path / "20260910-135235-no-such-bp" / "m.db")) == {}
+
+
+def test_missing_recording_blueprint_dependency_uses_the_default_layout(tmp_path, monkeypatch):
+    monkeypatch.setitem(all_blueprints, "test-replay", "absent_addon.blueprints:robot")
+    assert recorded_rerun_config(str(tmp_path / "20260910-135235-test-replay" / "memory.db")) == {}
 
 
 def test_headless_replay_runs_without_the_recording_blueprint(
