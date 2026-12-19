@@ -6775,9 +6775,9 @@ dependencies = [
 
 [[package]]
 name = "usdcam"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac94d4a9dbdbfa9b0b1a9828a469cd97a4d24ae0b30abaf94b06afe9ba05fe87"
+checksum = "7df41364ed70d562899d75179457de614fa628a0b22c4abdf2e1dde604c56643"
 dependencies = [
  "bytemuck",
  "glam 0.30.10",

@@ -250,6 +250,9 @@ pub fn film(
     );
     let mut on_time = OnTime::new("color_image", optical);
     let mut ticks = Ticks::new(camera.rate_hz);
+    // Streaming: each tick starts its frame and sends the one the tick before started, with that frame's stamp.
+    let (mut rgb, mut pending) = (Vec::new(), None);
+    let mut timing = FrameTimes::default();
     while !shared.stopping.load(Ordering::Relaxed) {
         ticks.wait();
         view.update(&locked(&shared.world));
@@ -259,7 +262,53 @@ pub fn film(
             continue;
         }
         let (eye, optical_axes, bodies) = posed(&view, frame);
-        publish(renderer.render(eye, optical_axes, &bodies)?, stamp);
+        let started = std::time::Instant::now();
+        let ready = renderer.render_into(eye, optical_axes, &bodies, &mut rgb)?;
+        let drawn = started.elapsed().as_secs_f64();
+        if let Some(last) = pending.replace(stamp).filter(|_| ready) {
+            publish(std::mem::take(&mut rgb), last);
+        }
+        timing.add(drawn, started.elapsed().as_secs_f64(), optical);
+    }
+    if let Some(last) = pending {
+        if renderer.flush_into(&mut rgb)? {
+            publish(rgb, last);
+        }
     }
     Ok(())
+}
+
+/// How long each tick takes to draw (start a frame, get the last back) and in all (with sending it), logged every 300 frames with the rate sent.
+#[derive(Default)]
+struct FrameTimes {
+    drawn: Vec<f64>,
+    total: Vec<f64>,
+    since: Option<std::time::Instant>,
+}
+
+impl FrameTimes {
+    fn add(&mut self, drawn: f64, total: f64, optical: &str) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        self.drawn.push(drawn);
+        self.total.push(total);
+        if self.drawn.len() < 300 {
+            return;
+        }
+        let at = |values: &mut Vec<f64>, p: f64| {
+            values.sort_by(f64::total_cmp);
+            values[((values.len() - 1) as f64 * p).round() as usize] * 1e3
+        };
+        tracing::info!(
+            optical,
+            fps = self.drawn.len() as f64 / since.elapsed().as_secs_f64(),
+            draw_p50_ms = at(&mut self.drawn, 0.5),
+            draw_p99_ms = at(&mut self.drawn, 0.99),
+            tick_p50_ms = at(&mut self.total, 0.5),
+            tick_p99_ms = at(&mut self.total, 0.99),
+            "frame times"
+        );
+        self.drawn.clear();
+        self.total.clear();
+        self.since = Some(std::time::Instant::now());
+    }
 }
