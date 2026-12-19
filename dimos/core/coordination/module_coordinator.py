@@ -112,8 +112,7 @@ class ModuleCoordinator(Resource):
             for cls in manager_types
         }
         self._deployed_modules = {}
-        # a stream query still in flight is reused by the next listing, so a module that never answers holds one thread;
-        # keyed by the proxy, so a restarted module (a new proxy) is never answered by its old one
+        # in-flight stream queries by proxy: reused while running, so a silent module holds one thread
         self._stream_queries: dict[ModuleProxyProtocol, Future[list[StreamDescriptor]]] = {}
         self._instance_classes: dict[str, type[ModuleBase]] = {}
         self._deployed_atoms: dict[str, BlueprintAtom] = {}
