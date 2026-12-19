@@ -456,7 +456,12 @@ def recorded_rerun_config(dataset: str) -> dict[str, Any]:
 
     if name not in all_blueprints:
         return {}
-    for atom in autoconnect(get_blueprint_by_name(name)).solidify().blueprints:
+    try:
+        blueprint = get_blueprint_by_name(name)
+    except ModuleNotFoundError as error:
+        logger.warning("Using the default replay layout", blueprint=name, error=str(error))
+        return {}
+    for atom in autoconnect(blueprint).solidify().blueprints:
         if is_rerun_bridge(atom.module):
             return {k: atom.kwargs[k] for k in _VIS_KEYS if k in atom.kwargs}
     return {}
