@@ -55,6 +55,42 @@ def test_stop_halts_the_robot_before_releasing_it(mocker):
     app.stop.assert_called_once()
 
 
+def test_stop_halts_a_stack_without_skills_through_its_rpc(mocker):
+    app = MagicMock()
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    env = environment(stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    app.get_module.assert_called_once_with("LeRobotPolicyModule")
+    app.get_module.return_value.stop_rollout.assert_called_once()
+    app.stop.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"active": True},
+        {"active": False, "last_error": "Failed to cancel policy trajectory"},
+        {"active": False, "last_error": "NaN; cancel failed", "stop_error": "cancel failed"},
+    ],
+)
+def test_a_halt_the_policy_does_not_confirm_warns_the_operator(mocker, status):
+    app = MagicMock()
+    app.get_module.return_value.stop_rollout.return_value = status
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    error = mocker.patch("dimos.evals.environments.hardware.logger.error")
+    env = environment(stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    assert "HALT FAILED" in error.call_args.args[0]
+
+
 def test_a_failed_halt_warns_the_operator_and_still_stops_dimos(mocker):
     app = MagicMock()
     app.skills.cancel.side_effect = RuntimeError("Stop was not confirmed by the coordinator")
@@ -68,6 +104,40 @@ def test_a_failed_halt_warns_the_operator_and_still_stops_dimos(mocker):
 
     assert "HALT FAILED" in error.call_args.args[0]
     release.assert_called_once()
+
+
+def test_a_policy_that_failed_but_stopped_is_a_confirmed_halt(mocker):
+    app = MagicMock()
+    app.get_module.return_value.stop_rollout.return_value = {
+        "active": False,
+        "last_error": "policy returned NaN",
+        "stop_error": None,
+    }
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    error = mocker.patch("dimos.evals.environments.hardware.logger.error")
+    env = environment(stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    error.assert_not_called()
+
+
+def test_a_failed_skill_halt_does_not_skip_the_rpc_halt(mocker):
+    app = MagicMock()
+    app.skills.cancel.side_effect = RuntimeError("Stop was not confirmed by the coordinator")
+    app.get_module.return_value.stop_rollout.return_value = {"active": False, "last_error": None}
+    mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
+    mocker.patch.object(LiveEnvironment, "stop")
+    error = mocker.patch("dimos.evals.environments.hardware.logger.error")
+    env = environment(stop_tool="cancel", stop_rpc="LeRobotPolicyModule.stop_rollout")
+    env._recording = MagicMock()
+
+    env.stop()
+
+    app.get_module.return_value.stop_rollout.assert_called_once()
+    assert "HALT FAILED" in error.call_args.args[0]
 
 
 def test_a_case_that_never_started_is_not_halted(mocker):

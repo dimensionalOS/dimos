@@ -22,8 +22,6 @@ MSGS = Path(__file__).parent
 # Predate this test. Define each in dimos/messages (or move it to a dimos-only package), then drop it.
 KNOWN = {
     # Mustafa Bhadsorawala, https://github.com/dimensionalOS/dimos/pull/831
-    "sensor_msgs.JointCommand",
-    "sensor_msgs.RobotState",
     "trajectory_msgs.TrajectoryPoint",
     "trajectory_msgs.TrajectoryStatus",
     # Mustafa Bhadsorawala, https://github.com/dimensionalOS/dimos/pull/1954

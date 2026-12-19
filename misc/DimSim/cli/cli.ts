@@ -233,8 +233,12 @@ async function run(browsers: BrowserLifecycle) {
       await browsers.launch("cpu");
       await browsers.close();
     }
-    const distDir = await resolveDistDir();
-    console.log(`[dimsim] Frontend ready: ${distDir}`);
+    // Always rebuild: a dist/ left from an older checkout does not match src/.
+    if (!await tryBuildFromSource(PROJECT_DIR, LOCAL_DIST_DIR)) {
+      console.error(`[dimsim] Building dist/ from source failed.`);
+      Deno.exit(1);
+    }
+    console.log(`[dimsim] Frontend ready: ${LOCAL_DIST_DIR}`);
     Deno.exit(0);
   }
 

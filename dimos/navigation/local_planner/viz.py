@@ -46,9 +46,18 @@ _Z_LIFT = 0.02
 _VOXEL = 0.08
 
 
-def _body_centre(pose: PoseStamped, center_off: float) -> tuple[float, float]:
-    """The body centre for a pose point, offset along the pose's own heading."""
-    yaw = pose.yaw
+def _yaws(msg: Path) -> list[float]:
+    """Each pose's heading. A pose with no heading takes the heading before it, 0 at the start."""
+    yaws, yaw = [], 0.0
+    for pose in msg.poses:
+        if not pose.orientation.is_zero():
+            yaw = pose.yaw
+        yaws.append(yaw)
+    return yaws
+
+
+def _body_centre(pose: PoseStamped, yaw: float, center_off: float) -> tuple[float, float]:
+    """The body center for a pose point, offset along its heading."""
     return (
         pose.position.x + center_off * np.cos(yaw),
         pose.position.y + center_off * np.sin(yaw),
@@ -81,12 +90,12 @@ def render_body(
         return None
     if n == 1:
         # a single-pose stub is the planner's veto; red, so it does not look like a dead module
-        p = msg.poses[0]
-        cx, cy = _body_centre(p, center_off)
+        p, yaw = msg.poses[0], _yaws(msg)[0]
+        cx, cy = _body_centre(p, yaw, center_off)
         return rr.Boxes3D(
             centers=[[cx, cy, p.position.z + height / 2.0 + _Z_LIFT]],
             half_sizes=[[length / 2.0, width / 2.0, height / 2.0]],
-            rotation_axis_angles=[rr.RotationAxisAngle([0.0, 0.0, 1.0], rr.Angle(rad=p.yaw))],
+            rotation_axis_angles=[rr.RotationAxisAngle([0.0, 0.0, 1.0], rr.Angle(rad=yaw))],
             colors=[[255, 60, 60, 200]],
             radii=[line_radius],
             fill_mode="majorwireframe",
@@ -101,12 +110,13 @@ def render_body(
     picks = np.unique(np.append(np.clip(picks, 0, n - 1), n - 1))
 
     clear = plan_clearance(msg, emb)
+    yaws = _yaws(msg)
     centers, angles, colors = [], [], []
     for i in picks:
-        p = msg.poses[int(i)]
-        cx, cy = _body_centre(p, center_off)
+        p, yaw = msg.poses[int(i)], yaws[int(i)]
+        cx, cy = _body_centre(p, yaw, center_off)
         centers.append([cx, cy, p.position.z + height / 2.0 + _Z_LIFT])
-        angles.append(rr.RotationAxisAngle([0.0, 0.0, 1.0], rr.Angle(rad=p.yaw)))
+        angles.append(rr.RotationAxisAngle([0.0, 0.0, 1.0], rr.Angle(rad=yaw)))
         if clear is None:
             colors.append([100, 160, 255, 160])  # unstamped: the plan line's own blue
         else:

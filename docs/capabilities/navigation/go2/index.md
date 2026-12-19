@@ -1,8 +1,12 @@
 # Go2 mapping
 
+Build a 3D LiDAR map on a Unitree Go2 without ROS. Save and extend the map across runs, or relocalize against an existing map without changing it.
+
+Start with [Go2 setup](/docs/platforms/quadruped/go2/setup.md) or try the [navigation stack without a robot](/docs/platforms/quadruped/go2/simulation.md) using a recording or MuJoCo simulation.
+
 ## Real time mapping
 
-The default blueprint maps dynamic environments in real time.
+The default `unitree-go2` blueprint maps in real time. The [navigation stack](/docs/capabilities/navigation/deep_dive.md) turns the voxel map into a costmap for the path planner.
 
 `dimos --robot-ip ... run unitree-go2`
 

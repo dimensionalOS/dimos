@@ -28,8 +28,11 @@ MACOS_PACKAGES="gnu-sed gcc portaudio git-lfs libjpeg-turbo pre-commit libsndfil
 
 INSTALL_MODE="${DIMOS_INSTALL_MODE:-}"
 EXTRAS="${DIMOS_EXTRAS:-}"
+EXTRAS_GIVEN="${DIMOS_EXTRAS:+1}"
 NON_INTERACTIVE="${DIMOS_NO_PROMPT:-0}"
 GIT_BRANCH="${DIMOS_BRANCH:-main}"
+# The GitHub repository to clone or download the flake from, as owner/name (a fork, for its own CI).
+GIT_REPO="${DIMOS_REPO:-dimensionalOS/dimos}"
 NO_CUDA="${DIMOS_NO_CUDA:-0}"
 NO_SYSCTL="${DIMOS_NO_SYSCTL:-0}"
 DRY_RUN="${DIMOS_DRY_RUN:-0}"
@@ -42,8 +45,8 @@ HAS_NIX=0
 SETUP_METHOD=""
 INSTALL_DIR=""
 INSTALL_PYTHON="3.14"
-# TODO: Increase to 3.14 after release.
-LIBRARY_PYTHON="3.12"
+# Where the installed dimos, python and tools are; empty when the Nix dev shell puts them on PATH.
+ENV_BIN=".venv/bin/"
 GUM=""
 INSTALL_DEPS=1
 DEV_TOOLS=0
@@ -79,13 +82,43 @@ project_cmd() (
     fi
     cd "$INSTALL_DIR" || exit
     if [[ "$USE_NIX" == "1" ]]; then
-        exec nix develop --command "$@"
+        # The flag covers an existing Nix whose configuration does not enable flakes.
+        exec nix --extra-experimental-features 'nix-command flakes' develop --command "$@"
     else
         exec "$@"
     fi
 )
 
 has_cmd() { command -v "$1" &>/dev/null; }
+version_le() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]; }
+
+# The newest Python, up to INSTALL_PYTHON, that the latest dimos release on PyPI allows by its requires-python.
+# Compared by minor version: >=3.10.12 allows 3.10, and a patch exclusion (!=3.11.0) leaves 3.11 allowed.
+latest_release_python() {
+    local spec minor candidate allowed clause op bound short
+    local -a clauses
+    spec=$(curl -fsSL https://pypi.org/pypi/dimos/json | sed -n 's/.*"requires_python": *"\([^"]*\)".*/\1/p') || return 1
+    [[ -n "$spec" ]] || return 1
+    IFS=',' read -r -a clauses <<< "${spec// /}"
+    for ((minor = ${INSTALL_PYTHON#3.}; minor >= 0; minor--)); do
+        candidate="3.$minor" allowed=1
+        for clause in "${clauses[@]}"; do
+            op=${clause%%[0-9]*} bound=${clause#"${clause%%[0-9]*}"}
+            bound=${bound%.\*} short=$(cut -d. -f1-2 <<< "$bound")
+            case "$op" in
+                ">="|">"|"~=") version_le "$short" "$candidate" || allowed=0 ;;
+                "<") if [[ "$bound" == "$short" || "$bound" == "$short.0" ]]; then
+                         [[ "$candidate" != "$short" ]] && version_le "$candidate" "$short" || allowed=0
+                     else version_le "$candidate" "$short" || allowed=0; fi ;;
+                "<=") version_le "$candidate" "$short" || allowed=0 ;;
+                "=="|"===") [[ "$candidate" == "$short" ]] || allowed=0 ;;
+                "!=") [[ "$bound" != "$candidate" ]] || allowed=0 ;;
+            esac
+        done
+        if [[ "$allowed" == 1 ]]; then echo "$candidate"; return; fi
+    done
+    return 1
+}
 
 # ─── gum bootstrap ───────────────────────────────────────────────────────────
 GUM_VERSION="0.17.0"
@@ -299,7 +332,7 @@ parse_args() {
         esac
         case "$1" in
             --mode)            INSTALL_MODE="$2"; shift 2 ;;
-            --extras)          EXTRAS="$2"; shift 2 ;;
+            --extras)          EXTRAS="$2"; EXTRAS_GIVEN=1; shift 2 ;;
             --branch)          GIT_BRANCH="$2"; shift 2 ;;
             --project-dir)     PROJECT_DIR="$2"; shift 2 ;;
             --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -555,8 +588,8 @@ install_system_deps() {
             if [[ $(id -u) != 0 ]]; then privilege=(sudo); fi
             for pkg in $UBUNTU_PACKAGES; do
                 # one status line per installed architecture (multiarch), and Ubuntu 24.04 renamed some to <name>t64
-                # (dpkg-query fails for the name that doesn't exist; pipefail is on, so don't let that decide)
-                if ! { dpkg-query -W -f='${Status}\n' "$pkg" "${pkg}t64" 2>/dev/null || true; } | grep -qx "install ok installed"; then
+                # (dpkg-query fails for the name that doesn't exist, so only its output decides)
+                if ! grep -qx "install ok installed" < <(dpkg-query -W -f='${Status}\n' "$pkg" "${pkg}t64" 2>/dev/null); then
                     needed+=("$pkg")
                 fi
             done
@@ -756,7 +789,14 @@ do_install_library() {
     local dir="${PROJECT_DIR:-}"
     if [[ -z "$dir" ]]; then dir=$(prompt_install_dir "$PWD/dimensional-applications" library) || die "cancelled"; fi
     INSTALL_DIR="$dir"
-    [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$LIBRARY_PYTHON"
+    local library_python="$INSTALL_PYTHON"
+    if [[ "$DRY_RUN" == 1 ]]; then
+        dim "[dry-run] would read which Python the latest dimos release supports from pypi.org"
+    else
+        library_python=$(latest_release_python) || die "could not read which Python the latest dimos release supports from pypi.org"
+        info "the latest dimos release supports Python $library_python"
+    fi
+    [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$library_python"
     info "library install → $dir"
     run_cmd mkdir -p "$dir"
     if ! prompt_confirm "Install dependencies now?" yes; then
@@ -765,11 +805,13 @@ do_install_library() {
         return
     fi
     if [[ "$USE_NIX" == 1 ]]; then
-        local base="https://raw.githubusercontent.com/dimensionalOS/dimos/refs/heads/$GIT_BRANCH"
+        local base="https://raw.githubusercontent.com/$GIT_REPO/refs/heads/$GIT_BRANCH"
         run_cmd curl -fsSL "$base/flake.nix" -o "$dir/flake.nix"
         run_cmd curl -fsSL "$base/flake.lock" -o "$dir/flake.lock"
+        # The flake's shell provides the Python version named here.
+        if [[ "$DRY_RUN" != 1 ]]; then echo "$library_python" > "$dir/.python-version"; fi
         if [[ ! -e "$dir/.git" ]]; then run_cmd git -C "$dir" init -q; fi
-        run_cmd git -C "$dir" add flake.nix flake.lock
+        run_cmd git -C "$dir" add flake.nix flake.lock .python-version
         verify_nix_develop
     fi
     if [[ -d "$dir/.venv" && "$DRY_RUN" != 1 ]]; then
@@ -799,9 +841,18 @@ do_install_dev() {
         git -C "$dir" rev-parse --is-inside-work-tree >/dev/null || die "invalid Git checkout: $dir"
         info "using existing checkout at $(git -C "$dir" rev-parse --short HEAD)"
     else
-        run_cmd /usr/bin/env GIT_LFS_SKIP_SMUDGE=1 git clone -b "$GIT_BRANCH" https://github.com/dimensionalOS/dimos.git "$dir"
+        run_cmd /usr/bin/env GIT_LFS_SKIP_SMUDGE=1 git clone -b "$GIT_BRANCH" "https://github.com/$GIT_REPO.git" "$dir"
     fi
-    if [[ "$USE_NIX" == 1 ]]; then verify_nix_develop; fi
+    if [[ "$USE_NIX" == 1 ]]; then
+        # The flake's dev shell is the environment: dimos from this checkout, the extras flake.nix builds (on CPU), tests and lint.
+        [[ "$EXTRAS_GIVEN" != 1 ]] || die "--extras can't be used with a Nix developer install: its shell has the extras flake.nix builds. Leave out --extras, or use --no-nix"
+        info "Nix developer install: the extras flake.nix builds (devEnvs.default), on CPU"
+        verify_nix_develop
+        ENV_BIN=""
+        EXTRAS="${EXTRAS//cuda/cpu}"
+        ok "developer environment ready in $dir (built by Nix)"
+        return
+    fi
     local -a sync_args=(--locked --python "$INSTALL_PYTHON" --group tests --group lint)
     local -a extras=()
     local extra
@@ -898,7 +949,7 @@ configure_memlock() {
 # timeout and interruption also stop workers started by a blueprint.
 run_bounded() {
     info "checking (timeout ${1}s): ${*:2}"
-    project_cmd .venv/bin/python - "$@" <<'PYTHON' &
+    project_cmd "${ENV_BIN}python" - "$@" <<'PYTHON' &
 import os
 import signal
 import subprocess
@@ -943,15 +994,15 @@ PYTHON
 verify_install() {
     if [[ "$INSTALL_DEPS" != 1 || "$DRY_RUN" == 1 ]]; then return; fi
     info "verifying installation..."
-    run_bounded 60 .venv/bin/dimos --help
-    run_bounded 60 .venv/bin/dimos list
+    run_bounded 60 "${ENV_BIN}dimos" --help
+    run_bounded 60 "${ENV_BIN}dimos" list
     # Encode through dimos, so the check uses whichever JPEG binding the installed version has.
     # -I: the installed dimos, not a module in the project directory, and no PYTHON* variables.
-    run_bounded 60 .venv/bin/python -I -c 'import sqlite3, cv2, open3d, numpy; from dimos.msgs.sensor_msgs.Image import Image; assert Image.from_numpy(numpy.zeros((8, 8, 3), numpy.uint8)).to_jpeg_bytes().startswith(bytes.fromhex("ffd8"))'
+    run_bounded 60 "${ENV_BIN}python" -I -c 'import sqlite3, cv2, open3d, numpy; from dimos.msgs.sensor_msgs.Image import Image; assert Image.from_numpy(numpy.zeros((8, 8, 3), numpy.uint8)).to_jpeg_bytes().startswith(bytes.fromhex("ffd8"))'
     if [[ ",$EXTRAS," == *,cuda,* ]]; then
-        run_bounded 60 .venv/bin/python -c 'import torch; assert torch.cuda.is_available(); assert (torch.ones(1, device="cuda") + 1).item() == 2'
-    elif [[ "$NO_CUDA" == 1 ]] && project_cmd .venv/bin/python -c 'import importlib.util; raise SystemExit(importlib.util.find_spec("torch") is None)'; then
-        run_bounded 60 .venv/bin/python -c 'import torch; assert (torch.ones(1, device="cpu") + 1).item() == 2'
+        run_bounded 60 "${ENV_BIN}python" -c 'import torch; assert torch.cuda.is_available(); assert (torch.ones(1, device="cuda") + 1).item() == 2'
+    elif [[ "$NO_CUDA" == 1 ]] && project_cmd "${ENV_BIN}python" -c 'import importlib.util; raise SystemExit(importlib.util.find_spec("torch") is None)'; then
+        run_bounded 60 "${ENV_BIN}python" -c 'import torch; assert (torch.ones(1, device="cpu") + 1).item() == 2'
     fi
     ok "installation verified"
 }
@@ -961,7 +1012,7 @@ run_post_install_tests() {
     [[ ",$EXTRAS," == *,unitree,* ]] || return 0
     prompt_confirm "Run a quick smoke test? (starts unitree-go2 replay for 60s)" yes || return 0
     local exit_code=0
-    run_bounded 60 .venv/bin/dimos --viewer none --replay run unitree-go2 || exit_code=$?
+    run_bounded 60 "${ENV_BIN}dimos" --viewer none --replay run unitree-go2 || exit_code=$?
     case "$exit_code" in
         0|124) ok "smoke test passed" ;;
         *) die "smoke test failed (exit $exit_code)" ;;
@@ -974,7 +1025,9 @@ print_quickstart() {
     if [[ "$DRY_RUN" == 1 ]]; then info "dry-run complete; no installation performed"; return; fi
     printf "\n  %s%s🎉 installation complete!%s\n\n  %sget started:%s\n\n" "$BOLD" "$GREEN" "$RESET" "$BOLD" "$RESET"
 
-    if [[ "$USE_NIX" == "1" ]]; then
+    if [[ "$USE_NIX" == "1" && -z "$ENV_BIN" ]]; then
+        printf "    %s# enter the nix shell (dimos, python and the dev tools are on its PATH)%s\n    cd %s && nix develop\n\n" "$DIM" "$RESET" "$dir"
+    elif [[ "$USE_NIX" == "1" ]]; then
         printf "    %s# enter nix shell + activate python%s\n    cd %s && nix develop --command bash -c 'source .venv/bin/activate && exec bash'\n\n" "$DIM" "$RESET" "$dir"
         printf "    %s# or in two steps:%s\n    cd %s && nix develop\n    %s# then inside nix shell:%s\n    source .venv/bin/activate\n\n" "$DIM" "$RESET" "$dir" "$DIM" "$RESET"
     else
@@ -994,6 +1047,9 @@ print_quickstart() {
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"
         printf "  %s⚠%s or run: %sexec bash -l%s  to reload this shell\n\n" "$YELLOW" "$RESET" "$CYAN" "$RESET"
+        if ! grep -q flakes < <(nix config show experimental-features 2>/dev/null); then
+            printf "  %s⚠%s flakes are off in your Nix: add 'experimental-features = nix-command flakes' to ~/.config/nix/nix.conf before running 'nix develop'\n\n" "$YELLOW" "$RESET"
+        fi
     fi
     printf "  %sdocs:%s       https://github.com/dimensionalOS/dimos\n" "$DIM" "$RESET"
     printf "  %sdiscord:%s    https://discord.gg/dimos\n\n" "$DIM" "$RESET"

@@ -24,9 +24,11 @@ import traceback
 from typing import Any, ClassVar
 
 import lcm as lcm_mod
+from pydantic import Field
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.core.global_config import TransportBackend
+from dimos.core.domain_id import DEFAULT_LCM_HOST, DEFAULT_LCM_PORT, lcm_url_for_domain
+from dimos.core.global_config import GlobalConfig, TransportBackend, global_config
 from dimos.protocol.service.call_pool import CallPool
 from dimos.protocol.service.spec import Service, SessionConfig
 from dimos.protocol.service.system_configurator.base import configure_system
@@ -35,12 +37,20 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-_DEFAULT_LCM_HOST = "239.255.76.67"
-_DEFAULT_LCM_PORT = "7667"
+_DEFAULT_LCM_HOST = DEFAULT_LCM_HOST
+_DEFAULT_LCM_PORT = str(DEFAULT_LCM_PORT)
 # LCM_DEFAULT_URL is used by LCM (we didn't pick that env var name)
 _DEFAULT_LCM_URL = os.getenv(
     "LCM_DEFAULT_URL", f"udpm://{_DEFAULT_LCM_HOST}:{_DEFAULT_LCM_PORT}?ttl=0"
 )
+
+
+def default_lcm_url(config: GlobalConfig = global_config) -> str:
+    """Resolve the LCM URL: explicit ``LCM_DEFAULT_URL`` wins, else map ``domain_id``."""
+    env_url = os.getenv("LCM_DEFAULT_URL")
+    if env_url:
+        return env_url
+    return lcm_url_for_domain(config.domain_id)
 
 
 def autoconf(check_only: bool = False) -> None:
@@ -55,7 +65,7 @@ class LCMConfig(SessionConfig):
     transport: ClassVar[TransportBackend] = "lcm"
 
     ttl: int = 0
-    url: str = _DEFAULT_LCM_URL
+    url: str = Field(default_factory=default_lcm_url)
     lcm: lcm_mod.LCM | None = None
 
 

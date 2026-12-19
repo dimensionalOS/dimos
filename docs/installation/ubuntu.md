@@ -55,7 +55,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### Library environment
 
-<!-- TODO: Increase to 3.14 after release, together with LIBRARY_PYTHON in scripts/install.sh. -->
+Use the newest Python that the latest release supports ("Requires: Python" on [PyPI](https://pypi.org/project/dimos/)); for 0.0.16 that is 3.12. The installer picks it the same way.
 
 ```sh skip
 mkdir dimos-app && cd dimos-app
