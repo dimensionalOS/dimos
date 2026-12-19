@@ -18,7 +18,7 @@ from delivery import delivery
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
-from station import packing_steps
+from station import packing_routine, packing_steps
 
 from dimos.evals.environments.lib.packing_score import _Force
 from dimos.manipulation.grasping.tote import TransferRoles
@@ -112,3 +112,19 @@ def test_empty_start_loading_and_delivery_are_scored_separately(site: PackingSit
     assert loose["empty_start_delivered"]
     staged = delivery(site, poses[1:], forces[1:], 0.002)
     assert staged["delivered"] and not staged["empty_start_delivered"]
+
+
+def test_observed_routine_repeats_until_provider_reports_loaded() -> None:
+    routine = packing_routine("bin", "destination", None, delivery=True)
+    assert routine.repeat is not None
+    assert (routine.repeat.through, routine.repeat.while_state) == (2, "ready")
+    assert [(a.verb, a.target) for a in routine.steps] == [
+        ("pick", "bottle"),
+        ("place", "bin"),
+        ("pick", "bin"),
+        ("carry", "destination"),
+        ("place", "destination"),
+    ]
+    fixed = packing_routine("bin", "destination", 2, delivery=True)
+    assert fixed.repeat is None
+    assert len(fixed.steps) == 7

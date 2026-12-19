@@ -1952,3 +1952,17 @@ def test_tote_offer_does_not_depend_on_the_loose_detection_count() -> None:
     blocked = owner.context(10.13, "Operator stopped motion", standing())
     with pytest.raises(ValueError, match="Operator stopped motion"):
         blocked.resolve(action, blocked.revision)
+
+
+def test_scene_decision_uses_observations_independently_of_the_count() -> None:
+    feedback = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        feedback.count(t, replace(observed(t, full=True), learned=True, completion_logit=-2.0))
+    assert not feedback.source_loaded(1.13)
+    for t, score in ((2.0, 3.0), (2.12, 2.0), (2.24, -1.0)):
+        feedback.count(
+            t,
+            replace(observed(t), packed=PACKED[:3], loose=(), learned=True, completion_logit=score),
+        )
+    assert feedback.source_loaded(2.25)
+    assert feedback.stock(2.25, "loaded").packed_count == 3

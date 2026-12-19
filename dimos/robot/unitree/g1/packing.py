@@ -832,13 +832,13 @@ class PackingFeedback:
 
     def source_loaded(self, now: float) -> bool:
         """A new session may start with a loaded tote."""
-        if not self._counts or self._counts[-1][1].loose or not self._counts[-1][1].packed:
+        if not self._counts:
             return False
         try:
-            self.stock(now, "loaded")
+            view = self.stock(now, "loaded").view
         except ValueError:
             return False
-        return True
+        return view is not None and view.load_complete
 
     def stock(
         self,
@@ -991,7 +991,11 @@ class PackingFeedback:
         angle = float(np.median(offsets))
         if not bench.fits(tuple(center), self.site.tote_m, np.pi / 2 + angle):
             raise ValueError("Measured tote extends beyond the worktop")
-        packed = recent[-1].packed
+        view = recent[-1]
+        if view.completion_logit is not None:
+            scores = [v.completion_logit for v in recent if v.completion_logit is not None]
+            view = replace(view, completion_logit=float(np.mean(scores)))
+        packed = view.packed
         if learned:
             loose = len(recent[-1].loose)
         elif stage != "rim" and len(packed) < expected:
@@ -1002,7 +1006,7 @@ class PackingFeedback:
             angle if abs(angle) * self.site.tote_m[0] / 2 >= 0.001 else 0.0,
             packed_count=len(packed),
             loose_count=loose,
-            view=recent[-1],
+            view=view,
         )
         if stage != "ready":
             return stock

@@ -63,6 +63,14 @@ class PumpInventory:
     contents: Cloud | None = field(default=None, repr=False, compare=False)
 
     learned: bool = False
+    completion_logit: float | None = None
+
+    @property
+    def load_complete(self) -> bool:
+        """Learned scene decision or the observed loose status of a centers-only model."""
+        if self.completion_logit is not None:
+            return self.completion_logit > 0
+        return bool(self.packed) and not self.loose
 
     def added_body(self, previous: "PumpInventory") -> bool:
         """A bottle-sized new surface inside the rim, allowing one cell of registration shift."""
@@ -365,7 +373,7 @@ def inventory(
         rgb = blue_rim_rgb.data[:: tracker.stride, :: tracker.stride]
         origin = np.array([bench.x[0], bench.y[0], datum], dtype=np.float32)
         extent = (bench.x[1] - bench.x[0], bench.y[1] - bench.y[0])
-        objects = model.infer(points, rgb, origin, extent)
+        objects, score = model.observe(points, rgb, origin, extent)
         free = [o for o in objects if o.label == 1]
         # The auxiliary outputs encode width in cm relative to 6 cm, the
         # quarter-turn face angle as a unit vector, and the stem-to-paddle
@@ -381,6 +389,7 @@ def inventory(
                 (o.xy[0] + o.attributes[3] * 0.01, o.xy[1] + o.attributes[4] * 0.01) for o in free
             ),
             learned=True,
+            completion_logit=score,
         )
     packed: list[XY] = []
     outside: list[XY] = []

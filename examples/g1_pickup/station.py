@@ -21,7 +21,7 @@ import shutil
 from typing import Any
 
 from dimos.autoresearch.artifact import digest
-from dimos.orchestration.action_routine import Routine
+from dimos.orchestration.action_routine import RepeatPrefix, Routine
 from dimos.perception.fiducial.registration import Registration
 from dimos.robot.unitree.g1.packing import PackingCandidate, PackingSite
 from dimos.robot.unitree.g1.packing_artifact import pack_packing_candidate, resolve_scene_model
@@ -44,6 +44,21 @@ def packing_steps(
     return steps
 
 
+def packing_routine(item: str, goal: str, bottles: int | None, *, delivery: bool) -> Routine:
+    """One routine for both the station and the stepped evaluator."""
+    if bottles is None and delivery:
+        return Routine(
+            version=3,
+            name="Load and deliver",
+            steps=tuple(packing_steps(item, goal, 1, delivery=True)),
+            repeat=RepeatPrefix(through=2, while_state="ready"),
+        )
+    return Routine(
+        name="Load and deliver" if delivery else "Bottle to tote",
+        steps=tuple(packing_steps(item, goal, bottles or 1, delivery=delivery)),
+    )
+
+
 def prepare(
     inputs: Path,
     destination: Path,
@@ -51,7 +66,7 @@ def prepare(
     lockfile: Path,
     scene: Path | None,
     *,
-    bottles: int = 1,
+    bottles: int | None = None,
     wrist: bool = False,
     delivery: bool = False,
 ) -> Path:
@@ -89,8 +104,9 @@ def prepare(
     if model is not None and station != source:
         shutil.copyfile(model, station / model.name)
     item, destination_role = site.roles.item, site.roles.destination
-    steps = packing_steps(item, destination_role, bottles, delivery=delivery)
-    routine = Routine(name="Load and deliver" if delivery else "Bottle to tote", steps=tuple(steps))
+    routine = packing_routine(
+        item, destination_role, bottles if model is not None else bottles or 1, delivery=delivery
+    )
     (saved / f"{routine.digest}.json").write_text(
         routine.model_dump_json(indent=2, exclude_none=True) + "\n"
     )
@@ -136,8 +152,8 @@ def main() -> None:
         "--bottles",
         type=int,
         choices=range(1, 7),
-        default=1,
-        help="Loose bottles to load in the staged six-bottle scene",
+        default=None,
+        help="Request a fixed number of picks. Learned delivery observes each release by default",
     )
     args = parser.parse_args()
     print(

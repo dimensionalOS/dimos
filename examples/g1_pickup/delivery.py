@@ -31,7 +31,7 @@ from numpy.typing import NDArray
 from pickup import Control, PickupCamera, pickup_model
 from reach_data import ReachPilot, events
 from scipy.spatial.transform import Rotation
-from station import packing_steps
+from station import packing_routine
 
 from dimos.autoresearch.artifact import digest
 from dimos.evals.agents.g1_packing import PackingSubject, _Pilot, _Routine
@@ -101,14 +101,16 @@ def delivery(
 
 
 class _Delivery(_Routine):
-    picks: int = 1
+    picks: int | None = None
 
     def start(self, item: str, goal: str) -> None:
         menu = ActionContext.model_validate(json.loads(self.skills.list_actions())["context"])
-        steps = packing_steps(item, goal, self.picks, delivery=True)
-        menu.resolve(steps[0], menu.revision)
+        routine = packing_routine(item, goal, self.picks, delivery=True)
+        menu.resolve(routine.steps[0], menu.revision)
         self.routine_id = self.skills.save_routine(
-            "Load bottles and deliver", [a.model_dump(exclude_none=True) for a in steps]
+            routine.name,
+            [a.model_dump(exclude_none=True) for a in routine.steps],
+            repeat=routine.repeat.model_dump() if routine.repeat else None,
         )["id"]
         self.run_id = self.skills.run_routine(self.routine_id, menu.revision)
         self._barrier()
@@ -173,7 +175,9 @@ def run(
             register_heights=env.settings.register_heights,
         )
         routine = _Delivery(stack, pilot.motion, Path(tmp))
-        routine.picks = 1 + len(env.settings.additional_loose_xy_m)
+        count = 1 + len(env.settings.additional_loose_xy_m)
+        if pilot.feedback.scene_model is None:
+            routine.picks = count
         pilot.routine = routine
         env.initialize(pilot.task.default_q, sha)
         sensors = PickupCamera(stack, env, pilot.feedback, wrist=method == "wrist")
@@ -215,7 +219,7 @@ def run(
         pilot.motion.guidance = guidance
         started = time.monotonic_ns()
         failure = PackingSubject._trial(
-            env, pilot, sensors, started + 1800 * 10**9, max_ticks=50 * (95 + 45 * routine.picks)
+            env, pilot, sensors, started + 1800 * 10**9, max_ticks=50 * (95 + 45 * count)
         )
         audit = env.audit
         forces = np.asarray(audit._forces)

@@ -254,7 +254,7 @@ class PackingActions:
             prior = self.execution.program.stock
             seen = self.execution.program.observed_release
             if seen and seen.view and seen.view.learned:
-                if seen.loose_count or not seen.packed_count:
+                if not seen.view.load_complete:
                     state = "ready"
             elif prior and prior.loose_count > 1:
                 state = "ready"
