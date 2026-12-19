@@ -221,8 +221,14 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         self,
         callback: Callable[[bytes, Topic], Any],
         keyed: Mapping[str, Callable[[bytes], Hashable]] | None = None,
+        *,
+        prefix: str | None = None,
     ) -> Callable[[], None]:
-        """Subscribe to all dimos topics of every domain, delivering only the latest per topic.
+        """Subscribe to dimos topics, delivering only the latest per topic.
+
+        When *prefix* is ``None``, watches every domain (``dimos/**`` and
+        ``dimos-domains/**``). When *prefix* is provided (e.g. from
+        ``zenoh_prefix()``), subscribes only under ``<prefix>**``.
 
         Unlike `subscribe`, this is best effort. If it's done otherwise, rerun lags behind.
         A channel in `keyed` delivers the latest message per key instead, in the order
@@ -281,9 +287,8 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             self._drain_stops.append(stop_drain)
             thread.start()
 
-        inner_unsubs = [
-            self.subscribe(Topic(key), collect) for key in ("dimos/**", "dimos-domains/**")
-        ]
+        keys = (f"{prefix}**",) if prefix is not None else ("dimos/**", "dimos-domains/**")
+        inner_unsubs = [self.subscribe(Topic(key), collect) for key in keys]
 
         def unsubscribe() -> None:
             with self._subscriber_lock:

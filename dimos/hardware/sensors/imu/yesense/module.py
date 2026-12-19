@@ -36,7 +36,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 class YesenseImuConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/imu/yesense/rust"
     executable: str = "result/bin/yesense_imu"
-    build_command: str | None = "nix build -L path:."
+    build_command: str | None = "nix build -L -f ../../../../../../native/rust dimos-yesense-imu"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 

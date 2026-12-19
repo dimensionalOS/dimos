@@ -131,7 +131,8 @@ def test_export_loadable_and_autogen(exported: Path, monkeypatch: pytest.MonkeyP
 
 def test_export_and_load_from_state_with_packaged_inputs(tmp_path, monkeypatch) -> None:
     packaged = tmp_path / "data"
-    _fake_xarm7(packaged)
+    xarm7 = packaged / "a0b71cd27fee10127f52010b54628c55"
+    _fake_xarm7(xarm7)
     source = _fake_libero(tmp_path / "upstream")
     state = tmp_path / "state"
     monkeypatch.setenv("DIMOS_DATA_DIR", str(packaged))
@@ -143,7 +144,7 @@ def test_export_and_load_from_state_with_packaged_inputs(tmp_path, monkeypatch) 
     scene = suite[0].environment.config.scene
     assert scene == state / "libero_pro/smoke/scene.xml"
     assert mujoco.MjModel.from_xml_path(str(scene)).nbody > 1
-    assert list(packaged.iterdir()) == [packaged / "xarm7"]
+    assert list(packaged.iterdir()) == [xarm7]
 
 
 def test_scene_flag(exported: Path) -> None:

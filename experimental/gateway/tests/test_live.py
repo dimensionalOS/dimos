@@ -12,12 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import subprocess
-import sys
 import threading
 import time
 from typing import Any
@@ -25,12 +22,15 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
+from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
 from dimos.porcelain.module_handle import RemoteModuleProxy
+from dimos.protocol.encode import cbor
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCClient
+from dimos.utils.testing.domain_process import run_domain_probe
 from experimental.gateway import launches, live
 from experimental.gateway.state import State
 
@@ -54,6 +54,7 @@ class FakeDimos:
     """What the gateway uses of a connected `Dimos`: two Speaker instances (namespaced) and a Camera."""
 
     calls: list[tuple[str, Any]] = field(default_factory=list)
+    timeouts: list[float | None] = field(default_factory=list)
     stopped: bool = False
 
     def list_modules(self) -> list[ModuleInfo]:
@@ -100,6 +101,7 @@ class FakeDimos:
         return [
             StreamInfo("image", "Image", "Camera", "out", "/image"),
             StreamInfo("odom", "Odometry", "robot0/speaker", "in", "/robot0/odom"),
+            StreamInfo("odom", "Odometry", "robot1/speaker", "in", "/robot1/odom"),
         ]
 
     def get_module(self, name: str) -> Any:
@@ -109,12 +111,24 @@ class FakeDimos:
             def __getattr__(self, rpc: str) -> Any:
                 def call(*args: Any, **kwargs: Any) -> Any:
                     fake.calls.append((f"{name}/{rpc}", kwargs))
+                    if rpc == "peek_stream":
+                        # each robot's own odom: robot0 is at 1.0 m/s, robot1 at 2.0
+                        return (
+                            Reading(7.0, float(name[5]) + 1)
+                            if args[0] == "odom"
+                            else PeekNotFound()
+                        )
                     if rpc == "get_config":
                         return {"volume": 3, "voice": {"pitch": 1.5}, "lock": object(), "g": {}}
                     if kwargs.get("text") == "explode":
                         raise RuntimeError("speaker on fire")
                     return {"said": kwargs.get("text")}
 
+                def call_with_timeout(timeout: float | None, *args: Any, **kwargs: Any) -> Any:
+                    fake.timeouts.append(timeout)
+                    return call(*args, **kwargs)
+
+                call.call_with_timeout = call_with_timeout  # type: ignore[attr-defined]
                 return call
 
         return Handle()
@@ -194,6 +208,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
     assert [stream["module"] for stream in client.get("/active/streams").json()["streams"]] == [
         "camera",
         "robot0:speaker",
+        "robot1:speaker",
     ]
     assert (
         client.get("/active/modules/robot0:speaker/streams").json()["streams"][0]["name"] == "odom"
@@ -231,6 +246,46 @@ def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, A
         rpc["name"] for rpc in client.get("/active/modules/robot0:speaker").json()["rpcs"]
     ]
     assert client.post("/active/modules/robot0:speaker/rpcs/start").json()["ok"]
+
+
+def test_an_rpc_call_waits_the_timeout_it_asks_for(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    client.post("/active/modules/robot0:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}})
+    client.post(
+        "/active/modules/robot0:speaker/rpcs/speak", json={"kwargs": {"text": "hi"}, "timeout": 3}
+    )
+    assert dimos["apps"][-1].timeouts == [None, 3.0]
+
+
+def test_an_rpc_called_in_cbor_answers_in_cbor_with_messages_as_messages(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    def post(id: str, name: str, request: Any) -> Any:
+        answer = client.post(
+            f"/active/modules/{id}/rpcs/{name}",
+            content=cbor.encode(request),
+            headers={"content-type": "application/cbor"},
+        )
+        assert answer.headers["content-type"] == "application/cbor"
+        return cbor.decode(answer.content)
+
+    point = Vector3(1.0, 2.0, 3.0)
+    said = post("robot1:speaker", "speak", {"kwargs": {"text": point}, "timeout": 3})
+    assert said["error"] is None
+    assert isinstance(said["result"]["said"], Vector3) and said["result"]["said"] == point
+    assert dimos["apps"][-1].timeouts == [3.0]
+    failed = post("robot0:speaker", "speak", {"kwargs": {"text": "explode"}})
+    assert failed["result"] is None
+    assert failed["error"]["type_name"] == "RuntimeError"
+    assert failed["error"]["args"] == ("speaker on fire",)
+    assert "speaker on fire" in failed["error"]["traceback"]
+    bad = client.post(
+        "/active/modules/robot0:speaker/rpcs/speak",
+        content=b"not cbor",
+        headers={"content-type": "application/cbor"},
+    )
+    assert bad.status_code == 400
 
 
 def test_restart_and_stop_go_by_instance_not_class(
@@ -298,6 +353,19 @@ def test_peek_returns_one_message(client: TestClient, dimos: dict[str, Any]) -> 
     }
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
     assert client.get("/active/streams/nope/peek").status_code == 404
+
+
+def test_peek_by_module_id_reads_that_robots_stream(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    speeds = [
+        client.get(f"/active/modules/{robot}:speaker/streams/odom/peek").json()["value"]["speed"]
+        for robot in ("robot0", "robot1")
+    ]
+    assert speeds == [1.0, 2.0]
+    assert dimos["apps"][-1].calls[-1] == ("robot1/speaker/peek_stream", {})
+    assert client.get("/active/modules/camera/streams/odom/peek").status_code == 404
+    assert client.get("/active/modules/nope/streams/odom/peek").status_code == 404
 
 
 class Unreachable(RPCClient):
@@ -394,35 +462,18 @@ def test_instance_ids_are_the_coordinators_keys() -> None:
     assert live.instance_id("GO2Connection") == "go2connection"
 
 
-@pytest.fixture
-def terminal_run(home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[subprocess.Popen[bytes]]:
-    """A `dimos run` started in a terminal, its env without DIMOS_TRANSPORT, and the transport connect would use."""
-    monkeypatch.delenv("DIMOS_TRANSPORT", raising=False)
-    environment = {name: value for name, value in os.environ.items() if name != "DIMOS_TRANSPORT"}
-    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
-    process = subprocess.Popen(sleeper, env=environment, start_new_session=True)
-    threading.Thread(target=process.wait, daemon=True).start()
-    monkeypatch.setattr(Dimos, "connect", staticmethod(lambda: global_config.transport))
-    monkeypatch.setattr(global_config, "transport", global_config.transport)
-    yield process
-    process.kill()
-
-
-def registered(pid: int, **fields: Any) -> None:
-    RunEntry(
+def _terminal_entry(**fields: Any) -> RunEntry:
+    return RunEntry(
         run_id="20260101-120000-demo",
-        pid=pid,
+        pid=os.getpid(),
         blueprint="demo",
         started_at="2026-01-01T12:00:00+00:00",
         log_dir="/tmp",
         **fields,
-    ).save()
+    )
 
 
-def test_connect_uses_the_active_runs_transport_not_the_last_launchs(
-    terminal_run: subprocess.Popen[bytes],
-) -> None:
-    # the gateway's last launch ran on lcm and has since stopped
+def _check_transport_sources() -> None:
     launches._save(
         {
             "blueprint": "demo",
@@ -431,14 +482,35 @@ def test_connect_uses_the_active_runs_transport_not_the_last_launchs(
             "config": {"global": {"transport": "lcm"}, "modules": {}},
         }
     )
-    registered(terminal_run.pid)
-    assert live.connect_dimos() == GlobalConfig().transport == "zenoh"
-    registered(terminal_run.pid, config_overrides={"transport": "lcm"})
-    assert live.connect_dimos() == "lcm"
-    registered(terminal_run.pid, original_argv=["dimos", "run", "demo", "--transport", "lcm"])
-    assert live.connect_dimos() == "lcm"
-    registered(terminal_run.pid, original_argv=["dimos", "--transport=lcm", "run", "demo"])
-    assert live.connect_dimos() == "lcm"
+    assert live.run_transport(_terminal_entry()) is None
+    assert live.run_transport(_terminal_entry(config_overrides={"transport": "lcm"})) == "lcm"
+    for args in (["run", "demo", "--transport", "lcm"], ["--transport=lcm", "run", "demo"]):
+        assert live.run_transport(_terminal_entry(original_argv=["dimos", *args])) == "lcm"
+
+
+def test_active_runs_transport_ignores_stopped_launch(tmp_path: Path) -> None:
+    run_domain_probe(_check_transport_sources, cwd=tmp_path)
+
+
+def test_gateway_selects_recorded_domain_and_legacy_overrides() -> None:
+    for domain in ("other-worktree-1234abcd", ""):
+        assert live.run_domain_id(_terminal_entry(domain_id=domain)) == domain
+    assert (
+        live.run_domain_id(_terminal_entry(config_overrides={"domain_id": "override-domain"}))
+        == "override-domain"
+    )
+    assert (
+        live.run_domain_id(
+            _terminal_entry(original_argv=["dimos", "--domain-id", "flag-domain", "run", "demo"])
+        )
+        == "flag-domain"
+    )
+    assert (
+        live.run_domain_id(
+            _terminal_entry(original_argv=["dimos", "--zenoh-domain=legacy-flag", "run", "demo"])
+        )
+        == "legacy-flag"
+    )
 
 
 def test_config_leaves_out_infrastructure_and_marks_unencodable_readonly(

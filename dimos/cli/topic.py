@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import pkgutil
 import re
+import threading
 import time
 from typing import NoReturn, TypeAlias
 
@@ -24,7 +25,7 @@ import typer
 import zenoh
 
 from dimos.core.global_config import global_config
-from dimos.core.transport import PubSubTransport
+from dimos.core.transport import PubSubTransport, ZenohTransport, pZenohTransport
 from dimos.core.transport_factory import make_transport, transport_topic, zenoh_prefix
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.protocol import DimosMsg
@@ -243,5 +244,18 @@ def topic_send(topic: str, message_expr: str) -> None:
     transport: PubSubTransport[object] = make_transport(topic, msg_type)
 
     with transport:
+        if isinstance(transport, (ZenohTransport, pZenohTransport)):
+            # A fresh session may discover the coordinator before the topic subscriber.
+            matched = threading.Event()
+            with (
+                transport.zenoh.session.declare_publisher(transport.channel) as probe,
+                probe.declare_matching_listener(
+                    lambda status: matched.set() if status.matching else None
+                ),
+            ):
+                timeout = global_config.zenoh_connect_timeout
+                already_matched = probe.matching_status.matching  # type: ignore[attr-defined]
+                if not already_matched and not matched.wait(timeout):
+                    _fail(f"No Zenoh subscriber for '{topic}' within {timeout:g}s")
         transport.broadcast(None, message)
     typer.echo(f"Sent to {topic}: {message}")

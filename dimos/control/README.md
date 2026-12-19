@@ -29,45 +29,25 @@ Centralized control system for multi-arm robots with per-joint arbitration.
 
 ## Quick Start
 
-Start a mock coordinator in one terminal (`coordinator-xarm7` connects to a real arm at `--xarmconnection.ip`; pass `--choice arm=mock` without hardware):
+Start a mock-only coordinator in one terminal (no physical hardware):
 
 ```bash
-# Terminal 1: Run coordinator
-dimos run coordinator-mock          # Single 7-DOF mock arm
-dimos run coordinator-dual-mock     # Dual arms (7+6 DOF)
-dimos run coordinator-xarm7 --xarmconnection.ip 192.168.1.185  # Real arm
+# Terminal 1: Run a mock coordinator
+dimos run coordinator-mock                     # Single 7-DOF mock arm
+dimos run coordinator-dual-mock                # Dual mock arms (7+6 DOF)
+dimos run coordinator-xarm7 --choice arm=mock  # xArm7 joints on mock hardware
+
+# Terminal 2: Open an IPython session attached to the coordinator
+dimos shell
 ```
 
-In a second terminal, connect from Python (or run `dimos shell`, which preloads `app`) and send a trajectory that names the target joints:
+> **Warning:** This quick start is mock-only and read-only. `coordinator-xarm7` without `--choice arm=mock` connects to a real arm (requiring `--xarmconnection.ip` or `XARMCONNECTION__IP`), and `dimos shell` attaches to whichever coordinator is active on the current bus/domain. Do not run quick-start commands against physical hardware.
 
-```python skip
-import time
+In the shell, call the coordinator's read-only RPCs through `app`:
 
-from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
-from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
-from dimos.porcelain.dimos import Dimos
-
-app = Dimos.connect()
-try:
-    joints = app.ControlCoordinator.list_joints()
-    q = app.ControlCoordinator.get_joint_positions()
-    start = [q[name] for name in joints]
-    goal = [start[0] + 0.2, *start[1:]]
-    print(
-        app.ControlCoordinator.execute_trajectory(
-            JointTrajectory(
-                joint_names=joints,
-                points=[
-                    TrajectoryPoint(time_from_start=0.0, positions=start),
-                    TrajectoryPoint(time_from_start=1.0, positions=goal),
-                ],
-            )
-        )
-    )
-    time.sleep(1.2)
-    print(app.ControlCoordinator.get_joint_positions())
-finally:
-    app.stop()
+```python
+app.ControlCoordinator.list_joints()
+app.ControlCoordinator.get_joint_positions()
 ```
 
 ## Core Concepts
@@ -411,7 +391,7 @@ reads `/g1/joints`, and the Go2 controller blueprints pin the connection's
 
 The G1 replay script follows the same transport settings as the coordinator.
 Use the same `DIMOS_TRANSPORT` in both processes (default `zenoh`, or `lcm`)
-and, when using a Zenoh domain, the same `ZENOH_DOMAIN`.
+and the same `DIMOS_DOMAIN_ID` (or run both from the same workspace directory).
 
 ### Unitree connection boundary
 

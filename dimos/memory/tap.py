@@ -135,28 +135,16 @@ class TransportRecorder:
 
 @contextmanager
 def recording(coordinator: ModuleCoordinator) -> Iterator[None]:
-    """Record streams while ``--record`` is set.
+    """Record streams with the Python engine while ``--record`` selects it.
 
-    The Python engine follows runtime additions to the coordinator.
+    It follows runtime additions to the coordinator. The Rust engine is a process
+    ``dimos run`` starts beside the run, so there is nothing to do for it here.
     """
-    if not global_config.record or global_config.replay:
+    if global_config.record != "sqlite" or global_config.replay:
         yield
         return
     transports = coordinator.transports
     check_topics(global_config.record_topics, {n for n, _ in transports})
-    if global_config.record_engine == "rust":
-        from dimos.experimental.memory.rust_cli_recorder import (
-            RustRecordingSession,
-            make_plan,
-        )
-
-        session = RustRecordingSession(make_plan(dict(transports)))
-        session.start()
-        try:
-            yield
-        finally:
-            session.stop()
-        return
 
     path = recording_dir() / "memory.db"
     store = SqliteStore(path=str(path))
