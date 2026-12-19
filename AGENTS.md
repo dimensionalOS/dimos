@@ -403,7 +403,7 @@ CI also runs these checks on every PR; run the row for the code you changed befo
 |--------------|-------------|
 | `web/` relay, `web/sdk/`, `web/cockpit/` | `deno lint` in `web/`, then `deno task check` and `deno task test` in each workspace you changed |
 | TypeScript agent in `dimos/agents/` | `npm ci`, then `npm run check` (typecheck, tests, build), both in `dimos/agents/` |
-| Rust crates, `.lcm` message schemas | `cargo fmt --all -- --check` in the changed Rust workspace; `python3 bin/rust-messages-check` from the repository root |
+| Rust crates | `cargo fmt --all -- --check` from the repository root |
 
 ---
 
