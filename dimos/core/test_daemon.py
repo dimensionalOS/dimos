@@ -739,3 +739,29 @@ def test_run_coordinator_stops_the_build_when_the_health_check_fails(mocker, mon
     ):
         run_coordinator("bp", "cfg", run_id="run-y", log_dir="/logs")  # type: ignore[arg-type]
     coordinator.stop.assert_called_once_with()
+
+
+def test_run_coordinator_stops_before_readiness_when_store_open_fails(mocker, monkeypatch) -> None:
+    import sqlite3
+
+    from dimos.core.daemon import run_coordinator
+    from dimos.core.global_config import global_config
+
+    coordinator = mock.MagicMock(transports={("odom", object): mock.MagicMock()})
+    coordinator.health_check.return_value = True
+    on_ready = mock.MagicMock()
+    mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
+    handlers = mocker.patch("dimos.core.daemon.install_signal_handlers")
+    mocker.patch.object(ModuleCoordinator, "build", return_value=coordinator)
+    err = sqlite3.OperationalError("store open failed")
+    mocker.patch("dimos.memory.tap.SqliteStore", side_effect=err)
+    monkeypatch.setenv("DIMOS_RUN_ID", "run-y")
+    monkeypatch.setattr(global_config, "record", "sqlite")
+    monkeypatch.setattr(global_config, "record_topics", "*")
+    monkeypatch.setattr(global_config, "replay", False)
+    with pytest.raises(sqlite3.OperationalError, match="store open failed"):
+        run_coordinator("bp", "cfg", run_id="run-y", log_dir="/logs", on_ready=on_ready)  # type: ignore[arg-type]
+    on_ready.assert_not_called()
+    handlers.assert_not_called()
+    coordinator.loop.assert_not_called()
+    coordinator.stop.assert_called_once_with()
