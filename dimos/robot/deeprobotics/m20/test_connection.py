@@ -558,12 +558,12 @@ def test_a_report_without_a_usable_pack_is_dropped(
     robot = make().start()
     robot.battery.update(battery)
     robot.report(battery_usable=False)
-    robot.battery = dict(BATTERY_STATUS)
+    # a level the first round never had, so a wrongly accepted first round can't pass for the second
+    robot.battery = {**BATTERY_STATUS, "BatteryLevelLeft": 70, "BatteryLevelRight": 80}
     robot.report()
 
-    # only the second round's battery was published
     (state,) = robot.sent("battery")
-    assert state.percentage == pytest.approx(0.90)
+    assert state.percentage == pytest.approx(0.75)
 
 
 def test_set_lights_sends_the_flashlight_request_and_waits_for_the_report(robot: Robot) -> None:
