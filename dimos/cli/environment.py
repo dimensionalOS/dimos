@@ -92,7 +92,21 @@ def load_cli_dotenv() -> None:
     inherited = set(os.environ)
     inherited_host = {name.upper() for name in inherited if name.upper().startswith("HOST__")}
     if IS_CHECKOUT:
-        load_dotenv(DIMOS_PROJECT_ROOT / ".env")
+        checkout_dotenv = DIMOS_PROJECT_ROOT / ".env"
+        # When unchanged inherited dotenv vars exist, first isolate checkout HOST__*
+        # expansion against actual exports and the current checkout .env, then restore
+        # inherited vars for ordinary loading.
+        stashed = {name: os.environ.pop(name) for name, tok in markers.items() if tok is not None}
+        if stashed:
+            before_host = set(os.environ)
+            try:
+                load_dotenv(checkout_dotenv)
+                for name in os.environ.keys() - before_host:
+                    if not name.upper().startswith("HOST__") or name.upper() in inherited_host:
+                        del os.environ[name]
+            finally:
+                os.environ.update(stashed)
+        load_dotenv(checkout_dotenv)
         for name in os.environ.keys() - inherited:
             if name == DOTENV_KEYS_ENV or name.upper() in inherited_host:
                 del os.environ[name]
