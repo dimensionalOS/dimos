@@ -14,10 +14,11 @@
 
 """Relocalization: place the live ``world`` frame inside a prior map's ``map`` frame.
 
-With a ``live_cloud`` it also matches that cloud against the premap (FPFH+RANSAC then ICP) and
-publishes the fix; other strategies read ``self.premap`` after ``super().start()`` and call
-:meth:`PremapModule.submit`.
-Named locations live in the ``map`` frame; ``named_locations`` carries the whole list both ways
+Loads the premap, tells the modules that estimate where it is which map file is in use, and
+fuses their ``relocalization_estimate`` messages into the one fix on tf. An estimate is the
+map's pose in any tf frame with a covariance (``fusion.py``). ``lidar_module.py`` and
+``fiducial_module.py`` publish them, each loading what it needs from the map file.
+Named locations live in the ``map`` frame, and ``named_locations`` carries the whole list both ways
 (last writer wins). They persist only in the map file, so edits made without a recording are lost.
 """
 
@@ -27,37 +28,43 @@ import math
 from pathlib import Path
 import threading
 import time
-from typing import Any, Literal, cast
+from typing import Any
 import uuid
 
 import numpy as np
-from pydantic import Field
 import reactivex as rx
-from reactivex import Observable, Subject, operators as ops
+from reactivex import Subject, operators as ops
+from reactivex.scheduler import EventLoopScheduler
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO, In, Out
-from dimos.mapping.relocalization.cloud_relocalizer import (
-    MID360,
-    CloudRelocalizer,
-    RelocalizeConfig,
+from dimos.mapping.relocalization.fusion import (
+    Estimate,
+    EstimateFusion,
+    FusionConfig,
+    MapFix,
+    Outcome,
+    RelocalizationEstimate,
+    Vector,
+    pose_message,
+    read_pose,
+    reexpressed,
+    usable,
 )
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
-    LiveMap,
+    ResolvedMap,
     blend,
     load_locations,
     load_premap,
-    moved,
     resolve_map,
-    window,
     yaw_deg,
 )
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import PoseWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
@@ -67,7 +74,6 @@ from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
 )
 from dimos.utils.data import resolve_named_path
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
 
@@ -95,110 +101,80 @@ class Config(ModuleConfig):
     world_frame: str = "world"
     # Frame for the loaded premap; None: the frame its stream names
     map_frame: str | None = None
-    # Stop attempting once a fix is accepted; otherwise every later attempt refines the current
-    # fix by ICP alone, and with local_map matches only its non-premap voxels (needs the premap bit)
-    relocalize_once: bool = True
+    # The odometry frame when it is a child of world_frame, one this module moves (world -> live_frame) with each
+    # fix so the placed premap stays put. None: world_frame is itself the odometry frame, and fixes move the premap
+    live_frame: str | None = None
     # No map_file: this run's world frame is the map
     new_map: bool = False
-    # Live cloud to match against the premap: the ray tracer's local_map, a window of lidar scans, or none
-    live_cloud: Literal["none", "local_map", "lidar"] = "none"
-    # local_map or lidar_live_map: skip live clouds sparser than this, too small a patch to match
-    min_local_points: int = 20_000
-    # Seconds live clouds may stay under min_local_points (normal while the map builds) before that warns, once
-    sparse_cloud_grace_s: float = 10.0
-    # Rig preset to align with, see cloud_relocalizer.PRESETS
-    relocalize: RelocalizeConfig = MID360
-    # relocalize_once off, lidar: fold the scans into the kept live map and match that, not the preset's window of scans
-    lidar_live_map: bool = False
-    # relocalize_once off, local_map or lidar_live_map: the kept live map's voxel edge (m)
-    live_voxel_m: float = 0.1
-    # ... match kept live points within this xy distance (m) of the robot; 0 matches them all
-    match_radius_m: float = 30.0
-    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
-    attempt_after_frames: list[str] = []
-    # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
-    attempt_every_sweeps: int = Field(default=1, ge=1)
-    # ... a frame that has added no scan for this long (s) no longer holds the attempts back: one live lidar still paces them
-    silent_frame_after_s: float = Field(default=3.0, gt=0)
-    # ... lidar: a scan's tf must be stamped within this of the scan (s)
-    scan_tf_tolerance_s: float = 0.1
-    # Refused ICP refinements in a row before searching the whole premap again; 0 never does
-    global_after_refusals: int = 3
-    # Least time (s) from one match's start to the next, 0 matches back to back
-    match_interval_s: float = 1.0
-    # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
+    # The robot's frame, where odometry drift loosens the fix
+    body_frame: str = "base_link"
+    # An estimate given in a frame that moves needs a tf stamped within this of it (s)
+    estimate_tf_tolerance_s: float = 0.1
+    # Time constant (s) for easing a fused estimate into the fix, 0 applies it at once
     fix_smoothing_s: float = 2.0
+    fusion: FusionConfig = FusionConfig()
 
 
 class PremapModule(Module):
     """Loads the premap, keeps its named locations, and places it in the live world frame.
 
-    With ``relocalize_once`` off and ``live_cloud="local_map"`` it matches its own map of
-    local_map's live (non-premap) voxels, so the premap never confirms itself, and with
-    ``live_cloud="lidar"`` the preset's window of scans (or, with ``lidar_live_map``, its own map of
-    the scans, attempted once per sweep of ``attempt_after_frames``). The first fix
-    searches the whole premap and places it in the ray tracer; every later one refines the
-    current fix by ICP and only moves ``world -> map``. world_frame must be the frame the
-    ray tracer maps in.
+    The first fix places the premap in the ray tracer. Every later estimate is fused into the
+    fix, which with a ``live_frame`` only moves ``world -> live_frame``.
+    world_frame must be the frame the ray tracer maps in.
     """
 
     config: Config
     tf: IO[TFMessage]
     loaded_map: Out[PointCloud2]
-    # Every match attempt's fitness (0-1, the share of live points the premap explains), accepted or not
-    relocalization_strength: Out[Float32]
+    # The path of the map file in use, empty when there is none, at start and on every map_source_request
+    map_source: Out[String]
+    map_source_request: In[String]
+    # Every source's estimates: the map's pose in any tf frame, its covariance, and its chance of the wrong place
+    relocalization_estimate: In[RelocalizationEstimate]
+    # The fix as the map's pose in the live frame, with the fused covariance
+    relocalization_fix: Out[PoseWithCovarianceStamped]
     named_locations: IO[InteractiveMarkerUpdate]
     named_locations_request: In[String]
-    local_map: In[PointCloud2]
-    # TODO: clean up relocalization once the ray tracer outputs a CloudUpdate message: remove the scan input and only use that
     lidar: In[PointCloud2]
-
-    _placed: bool = False
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.fixes: Subject[Transform] = Subject()
         self.premap: PointCloud2 | None = None
+        # Known once start() has read the map file, or found there is none
+        self.source: String | None = None
         # The last accepted world_frame -> map fix; split, where the first one placed the premap for good
         self.fix: Transform | None = None
-        # Split: the latest map -> premap fix, which world -> map follows
+        # Split: the latest live -> premap fix, which world -> live follows
         self._map_fix: Transform | None = None
+        self.fusion = EstimateFusion(self.config.fusion)
         self._lock = threading.Lock()
         self._locations: dict[str, PoseStamped] = {}
         self._server_id = uuid.uuid4().hex
         self._revision = 0
-        self._cloud_stream: str | None = None
-        self._map_frame: str | None = None
-        self._locations_stream: str | None = None
-        self._relocalizer: CloudRelocalizer | None = None
-        # When live clouds went under min_local_points, None while they have enough
-        self._sparse_since: float | None = None
-        self._sparse_warned = False
-        self.live = LiveMap(self.config.live_voxel_m)
-        # Fires whenever the kept live map grows, the continuous match's cue
-        self._live_changed: Subject[None] = Subject()
-        self._center: tuple[float, float] | None = None
-        # lidar_live_map: scans placed since the last fold, and the frames that have joined the live map since the last attempt
-        self._scans: list[np.ndarray] = []
-        self._frames_since_attempt: set[str] = set()
-        # when each listed frame last added a scan (monotonic s); a frame never heard counts from the module's start
-        self._started_s = time.monotonic()
-        self._frame_seen_s: dict[str, float] = {}
-        self._sweeps_since_attempt = 0
-        self._refusals = 0
-        # Stamp of the cloud the last accepted fix came from
+        # The map in use and its streams, once the map file has been read
+        self._resolved: ResolvedMap | None = None
+        # Stamp of the estimate the fix last moved for
         self._fix_ts: float | None = None
+        self._body_frame_missing = False
 
     @rpc
     def start(self) -> None:
         super().start()
         if self.config.map_file:
             self._resolve_map(self.config.map_file)
+        if self._split and self.map_frame == self._live_frame:
+            raise ValueError(
+                f"map_frame {self.map_frame!r} is also live_frame: the premap needs a frame of its own, "
+                "since world -> live_frame moves with every fix"
+            )
         self._start_tf()
         self.open_locations()
         # Clients connected before start() would otherwise never hear the list
         self.named_locations.publish(self.locations_snapshot())
         if not self.config.map_file:
+            self.source = String("")
+            self.map_source.publish(self.source)
             if self.config.new_map:
                 logger.info("Relocalization: new map, this run's world frame is the map frame")
                 self.submit(self._identity(), "new map")
@@ -206,204 +182,96 @@ class PremapModule(Module):
                 logger.info("Relocalization module disabled (no map_file configured)")
             return
         self._load_premap(self.config.map_file)
-        logger.info(f"Relocalization module started: map_file={self.config.map_file!r}")
-        if self.config.live_cloud != "none":
-            self._start_matching()
+        logger.info("Relocalization module started", map_file=self.config.map_file)
+        self._start_fusing()
+        assert self.source is not None
+        self.map_source.publish(self.source)
 
-    def _start_matching(self) -> None:
-        assert self.premap is not None
-        # Premap preprocessing is the dominant cost, paid once here.
-        self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
-        interval = self.config.match_interval_s
-        throttle = [ops.throttle_first(interval)] if interval > 0 else []
+    def _start_fusing(self) -> None:
+        """Fuse every estimate, one at a time in the order they arrive."""
+        # Built now, so tf is already buffered when the first estimate needs a lookup
+        _ = self.tfbuffer
+        one_at_a_time = EventLoopScheduler()
+        self.register_disposable(one_at_a_time)
         self.register_disposable(
-            self._clouds()
-            .pipe(
-                ops.filter(lambda _: not (self._placed and self.config.relocalize_once)),
-                ops.do_action(self._log_point_count_change),
-                ops.filter(self._has_enough_points),
-                *throttle,
-            )
-            .subscribe(self._relocalize)
+            self.relocalization_estimate.pure_observable()
+            .pipe(ops.observe_on(one_at_a_time))
+            .subscribe(self._fuse_or_drop)
         )
 
-    def _clouds(self) -> Observable[PointCloud2]:
-        """The live cloud to match, on one worker: each attempt takes the latest cloud the moment the last one ends, those between are dropped."""
-        scans = self.lidar.observable()  # type: ignore[no-untyped-call]
-        local_maps = self.local_map.observable()  # type: ignore[no-untyped-call]
-        if self.config.relocalize_once:
-            if self.config.live_cloud == "lidar":
-                return window(scans, self.config.relocalize)
-            return backpressure(local_maps)
-        if self.config.live_cloud == "lidar" and not self.config.lidar_live_map:
-            # Each scan is placed by the tf at its stamp as it lands
-            placed = scans.pipe(
-                ops.map(self._place_scan), ops.filter(lambda scan: scan is not None)
+    def _fuse_or_drop(self, sent: RelocalizationEstimate) -> None:
+        """Fuse one estimate. One that raises is dropped, so the estimates after it are still fused."""
+        try:
+            self._on_estimate(sent)
+        except Exception:
+            logger.exception("relocalize estimate dropped: it could not be fused")
+
+    async def handle_map_source_request(self, _: String) -> None:
+        """Resend the map source, since zenoh keeps no history for late subscribers."""
+        if self.source is not None:
+            self.map_source.publish(self.source)
+
+    def _on_estimate(self, sent: RelocalizationEstimate) -> None:
+        msg = sent.pose
+        live_to_frame = self._live_to(msg.frame_id, msg.ts)
+        if live_to_frame is None:
+            logger.warning(
+                "estimate skipped: no transform to its frame at its stamp",
+                frame=msg.frame_id,
+                live_frame=self._live_frame,
             )
-            return window(cast("Observable[PointCloud2]", placed), self.config.relocalize)
-        if self.config.live_cloud == "lidar":
-            # Each scan is placed by the tf at its stamp as it lands; those placed during a fold go in the next one
-            self.register_disposable(
-                backpressure(scans.pipe(ops.filter(self._on_scan))).subscribe(
-                    lambda _: self._keep_scans()
-                )
+            return
+        in_live, covariance = reexpressed(read_pose(msg, self.map_frame), live_to_frame)
+        if not usable(covariance):
+            logger.warning(
+                "estimate skipped: its covariance is not finite and positive definite",
+                frame=msg.frame_id,
+            )
+            return
+        estimate = Estimate(msg.ts, in_live.to_matrix(), covariance, sent.wrong_place_chance)
+        with self._lock:
+            outcome = self.fusion.add(estimate, self._robot_position())
+            fused = self.fusion.fix
+        assert fused is not None
+        live_to_map = Transform.from_matrix(
+            fused.pose, frame_id=self._live_frame, child_frame_id=self.map_frame, ts=fused.stamp
+        )
+        if outcome is Outcome.REJECTED:
+            logger.info(
+                "relocalize estimate rejected: far from a fix no likelier to be in the wrong place",
+                frame=msg.frame_id,
+                wrong_place_chance=sent.wrong_place_chance,
             )
         else:
-            # A local map is the whole window around the robot, so the latest replaces any waiting during a fold
-            self.register_disposable(backpressure(local_maps).subscribe(self._on_local_map))
-        return backpressure(self._live_changed).pipe(
-            ops.map(
-                lambda _: self.live.cloud(
-                    self._live_frame, self._center, self.config.match_radius_m
-                )
-            )
+            tf = self._world_to_live() + live_to_map if self._split else live_to_map
+            if outcome is Outcome.FUSED:
+                tf = self._smoothed(tf, msg.ts)
+            self._fix_ts = msg.ts
+            self.submit(tf, outcome.value)
+        # The fused fix as it stands, not the eased one on tf. Sent after a rejection too, so the source learns
+        # the fix it was measured against
+        self.relocalization_fix.publish(pose_message(MapFix(live_to_map, fused.covariance)))
+
+    def _live_to(self, frame: str, ts: float) -> Transform | None:
+        """``live frame -> frame`` at *ts*, from our own fix for the frames it places."""
+        if frame in (self._live_frame, self.config.world_frame):
+            return self.frame_to(self._live_frame, frame)
+        return self.tfbuffer.get(
+            self._live_frame, frame, ts, self.config.estimate_tf_tolerance_s, warn=False
         )
 
-    def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
-        """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
-        to_live = self.tfbuffer.get(
-            self._live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
-        )
-        if to_live is None:
-            logger.warning(
-                f"scan skipped: no transform from {scan.frame_id!r} to {self._live_frame!r} at its stamp"
-            )
-        return to_live
-
-    def _place_scan(self, scan: PointCloud2) -> PointCloud2 | None:
-        """*scan* in the live frame; None when it has no tf at its stamp."""
-        to_live = self._scan_to_live(scan)
-        if to_live is None:
-            return None
-        points = moved(scan.points_f32().reshape(-1, 3), to_live)
-        return PointCloud2.from_numpy(points, frame_id=self._live_frame, timestamp=scan.ts)
-
-    def _on_scan(self, scan: PointCloud2) -> bool:
-        """lidar_live_map: place *scan* in the live frame for the next fold; False when it has no tf at its stamp."""
-        to_live = self._scan_to_live(scan)
-        if to_live is None:
-            return False
-        points = moved(scan.points_f32().reshape(-1, 3), to_live)
-        with self._lock:
-            self._scans.append(points)
-            self._frames_since_attempt.add(scan.frame_id)
-            self._frame_seen_s[scan.frame_id] = time.monotonic()
-        self._center = (float(to_live.translation.x), float(to_live.translation.y))
-        return True
-
-    def _keep_scans(self) -> None:
-        with self._lock:
-            scans, self._scans = self._scans, []
-            now = time.monotonic()
-            silent = {
-                frame
-                for frame in self.config.attempt_after_frames
-                if now - self._frame_seen_s.get(frame, self._started_s)
-                > self.config.silent_frame_after_s
-            }
-            complete = set(self.config.attempt_after_frames) <= (
-                self._frames_since_attempt | silent
-            )
-            if complete:
-                self._frames_since_attempt = set()
-                self._sweeps_since_attempt += 1
-                complete = self._sweeps_since_attempt >= self.config.attempt_every_sweeps
-                if complete:
-                    self._sweeps_since_attempt = 0
-        if scans:
-            self.live.add(np.concatenate(scans))
-            if complete:
-                self._live_changed.on_next(None)
-
-    def _on_local_map(self, cloud: PointCloud2) -> None:
-        to_live = self.frame_to(self._live_frame, cloud.frame_id)
-        if to_live is None:
-            logger.warning(
-                f"local_map skipped: no transform from {cloud.frame_id!r} to {self._live_frame!r}"
-            )
-            return
-        self.live.fold(cloud, to_live)
-        points = cloud.points_f32().reshape(-1, 3)
-        if len(points):
-            # The local map is a window around the robot, so its xy middle is close enough.
-            low, high = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
-            middle = to_live.to_matrix() @ np.array(
-                [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, 0.0, 1.0]
-            )
-            self._center = (float(middle[0]), float(middle[1]))
-        self._live_changed.on_next(None)
-
-    def _log_point_count_change(self, msg: PointCloud2) -> None:
-        """Log when live clouds drop under min_local_points and when they reach it again; warn once if they stay under past the grace."""
-        fields = {"n_pts": len(msg), "min_local_points": self.config.min_local_points}
-        if self._has_enough_points(msg):
-            if self._sparse_since is not None:
-                logger.info("relocalize resumed: enough local points", **fields)
-            self._sparse_since = None
-            return
-        now = time.monotonic()
-        if self._sparse_since is None:
-            self._sparse_since, self._sparse_warned = now, False
-            logger.info("relocalize skipped until there are enough local points", **fields)
-        elif (
-            not self._sparse_warned and now - self._sparse_since >= self.config.sparse_cloud_grace_s
-        ):
-            self._sparse_warned = True
-            logger.warning(
-                f"relocalize still skipped after {self.config.sparse_cloud_grace_s:.0f}s: not enough local points",
-                **fields,
-            )
-
-    def _has_enough_points(self, msg: PointCloud2) -> bool:
-        matches_live_map = self.config.live_cloud == "local_map" or (
-            self.config.live_cloud == "lidar"
-            and self.config.lidar_live_map
-            and not self.config.relocalize_once
-        )
-        return not matches_live_map or len(msg) >= self.config.min_local_points
-
-    def _relocalize(self, msg: PointCloud2) -> None:
-        assert self._relocalizer is not None
-        t0 = time.monotonic()
-        # The cloud is in the frame its mapper works in: world, or the map frame the fixes move
-        world_to_cloud = self.frame_to(self.config.world_frame, msg.frame_id)
-        if world_to_cloud is None:
-            logger.warning(
-                f"relocalize skipped: no transform to the cloud's frame {msg.frame_id!r}"
-            )
-            return
-        n_global = self.config.global_after_refusals
-        lost = n_global > 0 and self._refusals >= n_global
-        initial_fix = None
-        if not self.config.relocalize_once and self.fix is not None and not lost:
-            initial_fix = world_to_cloud.inverse() + self.fix
-        try:
-            attempt = self._relocalizer.attempt(
-                msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
-            )
-        except Exception:
-            logger.exception("relocalize() failed")
-            return
-        self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
-        tf = None if attempt.fix is None else world_to_cloud + attempt.fix
-        dt = time.monotonic() - t0
-        if tf is None:
-            self._refusals += 1
-            logger.info(
-                f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
-                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
-            )
-            if n_global > 0 and self._refusals == n_global and self.fix is not None:
+    def _robot_position(self) -> Vector:
+        """The robot in the live frame, its origin (with one warning) when tf has no body frame."""
+        to_body = self.tfbuffer.get(self._live_frame, self.config.body_frame, warn=False)
+        if to_body is None:
+            if not self._body_frame_missing:
                 logger.warning(
-                    f"relocalize: {n_global} refusals in a row, searching the whole premap again"
+                    f"no transform from {self._live_frame!r} to {self.config.body_frame!r}: "
+                    "odometry drift is taken at the frame's origin"
                 )
-            return
-        self._refusals = 0
-        logger.info(f"relocalize lidar: time_cost={dt:.1f}s n_pts={len(msg)}")
-        if initial_fix is not None:
-            tf = self._smoothed(tf, msg.ts)
-        self._fix_ts = msg.ts
-        self.submit(tf, "lidar")
+            self._body_frame_missing = True
+            return np.zeros(3)
+        return np.asarray(to_body.translation.to_numpy(), dtype=np.float64)
 
     def _smoothed(self, tf: Transform, ts: float) -> Transform:
         """The current fix moved toward *tf*, further the longer since the last fix."""
@@ -424,23 +292,27 @@ class PremapModule(Module):
 
     @property
     def _split(self) -> bool:
-        """Odometry is in map, a frame apart from world and the premap: world -> map and world -> premap."""
-        return DEFAULT_MAP_FRAME not in (self.config.world_frame, self.map_frame)
+        """Odometry is in a frame under world: fixes move world -> live_frame and leave the placed premap where it is."""
+        return self._live_frame != self.config.world_frame
 
     @property
     def _live_frame(self) -> str:
-        """Split: live voxels are kept in map, the odometry frame no fix moves, so they never go stale."""
-        return DEFAULT_MAP_FRAME if self._split else self.config.world_frame
+        """The odometry frame, which no fix moves, so live clouds and sightings kept in it never go stale."""
+        return self.config.live_frame or self.config.world_frame
 
-    def _world_to_map(self) -> Transform:
-        """world -> map: identity until the first fix, then whatever puts the latest map -> premap fix on the placed premap."""
+    def _world_to_live(self) -> Transform:
+        """world -> live: identity until the first fix, then whatever puts the latest live -> premap fix on the placed premap."""
         if self.fix is None or self._map_fix is None:
-            return Transform(frame_id=self.config.world_frame, child_frame_id=DEFAULT_MAP_FRAME)
+            return Transform(frame_id=self.config.world_frame, child_frame_id=self._live_frame)
         return self.fix + self._map_fix.inverse()
 
     @property
     def map_frame(self) -> str:
-        return self.config.map_frame or self._map_frame or DEFAULT_MAP_FRAME
+        return (
+            self.config.map_frame
+            or (self._resolved and self._resolved.map_frame)
+            or DEFAULT_MAP_FRAME
+        )
 
     def _identity(self) -> Transform:
         return Transform(frame_id=self.config.world_frame, child_frame_id=self.map_frame)
@@ -451,41 +323,35 @@ class PremapModule(Module):
         path = resolve_named_path(map_file, Path(map_file).suffix)
         with open_store(path, decode_metadata=True) as store:
             streams = store.list_streams()
-        self._cloud_stream, self._map_frame, self._locations_stream = resolve_map(
-            streams, self.config.cloud_stream
-        )
+        self._resolved = resolve_map(streams, self.config.cloud_stream)
+        self.source = String(str(path.resolve()))
         logger.info(
             "map chosen",
-            stream=self._cloud_stream,
+            stream=self._resolved.cloud_stream,
             map_frame=self.map_frame,
-            locations_stream=self._locations_stream,
+            locations_stream=self._resolved.locations_stream,
         )
 
     def _load_premap(self, map_file: str) -> None:
-        assert self._cloud_stream is not None, "_resolve_map runs before this"
-        premap = load_premap(map_file, self._cloud_stream)
+        assert self._resolved is not None, "_resolve_map runs before this"
+        premap = load_premap(map_file, self._resolved.cloud_stream)
 
         premap.frame_id = self.map_frame
         self.premap = premap
 
-        # Only the first fix places the premap, once: split, later ones move world -> map instead.
+        # Only the first fix places the premap, once: split, later ones move world -> live instead.
         self.register_disposable(
             self.fixes.pipe(ops.take(1)).subscribe(lambda _: self.loaded_map.publish(premap))
         )
 
     def publish_tf(self, ts: float | None = None) -> None:
-        """Split: world -> map always, world -> premap once placed. Otherwise world -> premap once fixed. Stamped *ts*, or now."""
+        """Split: world -> live always, world -> premap once placed. Otherwise world -> premap once fixed. Stamped *ts*, or now."""
         stamp = time.time() if ts is None else ts
         if self._split:
-            edges = [self._world_to_map()] + ([self.fix] if self.fix is not None else [])
+            edges = [self._world_to_live()] + ([self.fix] if self.fix is not None else [])
             self.tf.publish(TFMessage(*(_stamped(edge, stamp) for edge in edges)))
         elif self.fix is not None:
             self.tf.publish(TFMessage(_stamped(self.fix, stamp)))
-
-    @property
-    def placed(self) -> bool:
-        """Whether any fix has been accepted yet."""
-        return self._placed
 
     def submit(self, tf: Transform, source: str = "") -> None:
         """Publish a ``world_frame -> map`` fix the implementation already decided to believe."""
@@ -503,24 +369,21 @@ class PremapModule(Module):
             yaw_deg=round(yaw_deg(tf), 1),
         )
         if self._split:
-            # tf is world -> premap under the current world -> map; keep its map -> premap part
-            self._map_fix = self._world_to_map().inverse() + tf
+            # tf is world -> premap under the current world -> live, so keep its live -> premap part
+            self._map_fix = self._world_to_live().inverse() + tf
             if self.fix is None:
                 self.fix = tf
         else:
             self.fix = tf
         self.fixes.on_next(tf)
-        if not self._placed and self.config.relocalize_once:
-            logger.info(f"relocalize {source}: placed, no further attempts (relocalize_once)")
-        self._placed = True
 
     def open_locations(self) -> None:
         if self.config.map_file:
             source = str(
                 resolve_named_path(self.config.map_file, Path(self.config.map_file).suffix)
             )
-            assert self._locations_stream is not None, "_resolve_map runs before this"
-            self._locations = load_locations(source, self._locations_stream)
+            assert self._resolved is not None, "_resolve_map runs before this"
+            self._locations = load_locations(source, self._resolved.locations_stream)
             # Locations are in premap coordinates whatever frame their writer named
             for pose in self._locations.values():
                 pose.frame_id = self.map_frame
@@ -562,10 +425,10 @@ class PremapModule(Module):
             return self.fix
         if self.fix is not None and (frame, child) == (map_frame, world):
             return self.fix.inverse()
-        if self._split and (frame, child) == (world, DEFAULT_MAP_FRAME):
-            return self._world_to_map()
-        if self._split and (frame, child) == (DEFAULT_MAP_FRAME, world):
-            return self._world_to_map().inverse()
+        if self._split and (frame, child) == (world, self._live_frame):
+            return self._world_to_live()
+        if self._split and (frame, child) == (self._live_frame, world):
+            return self._world_to_live().inverse()
         return self.tfbuffer.get(frame, child)
 
     def reexpress(self, pose: PoseStamped, frame: str) -> PoseStamped | None:

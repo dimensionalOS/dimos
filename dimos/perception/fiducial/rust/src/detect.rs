@@ -25,8 +25,6 @@ use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
 /// Detector settings. Every value comes from the module config.
 #[derive(Clone, Debug)]
 pub struct Settings {
-    /// Side of the black square, meters.
-    pub tag_size_m: f64,
     /// The quad search runs on the frame shrunk by this factor, 1 keeps full resolution.
     pub decimation: usize,
     /// Threads per frame, 0 uses one per core.
@@ -40,6 +38,8 @@ pub struct Settings {
 #[derive(Clone, Debug)]
 pub struct Observation {
     pub id: u32,
+    /// Side of the tag's black square, meters: what its pose was worked out with.
+    pub size_m: f64,
     /// Corners in pixels with centers at integers: top-left, top-right, bottom-right, bottom-left of the tag.
     pub corners_px: [[f64; 2]; 4],
     /// The tag's pose in the camera optical frame. Its axes are x right, y up and z out of its face, seen from the front.
@@ -55,6 +55,8 @@ pub struct Observation {
 pub struct Rejected {
     pub hamming: usize,
     pub small: usize,
+    /// Tags nothing gives a size for.
+    pub no_size: usize,
     pub no_pose: usize,
     pub reprojection: usize,
 }
@@ -63,6 +65,7 @@ impl std::ops::AddAssign for Rejected {
     fn add_assign(&mut self, other: Self) {
         self.hamming += other.hamming;
         self.small += other.small;
+        self.no_size += other.no_size;
         self.no_pose += other.no_pose;
         self.reprojection += other.reprojection;
     }
@@ -126,15 +129,14 @@ impl TagDetector {
         Self { detector, settings }
     }
 
-    pub fn tag_size_m(&self) -> f64 {
-        self.settings.tag_size_m
-    }
-
-    /// Tags in `frame` seen through `intrinsics` (see [`intrinsics`]).
+    /// Tags in `frame` seen through `intrinsics` (see [`intrinsics`]), each posed as a tag of the size `size_of` gives its id.
+    ///
+    /// A tag `size_of` gives no size for is left out.
     pub fn detect(
         &mut self,
         frame: &Gray,
         intrinsics: &CameraIntrinsics,
+        size_of: &dyn Fn(u32) -> Option<f64>,
     ) -> Result<(Vec<Observation>, Rejected), String> {
         self.detect_view(
             &frame.pixels,
@@ -142,6 +144,7 @@ impl TagDetector {
             frame.height,
             frame.width,
             intrinsics,
+            size_of,
         )
     }
 
@@ -151,6 +154,7 @@ impl TagDetector {
         frame: &Gray,
         window: Window,
         intrinsics: &CameraIntrinsics,
+        size_of: &dyn Fn(u32) -> Option<f64>,
     ) -> Result<(Vec<Observation>, Rejected), String> {
         if window.x + window.width > frame.width || window.y + window.height > frame.height {
             return Err(format!(
@@ -170,6 +174,7 @@ impl TagDetector {
             window.height,
             frame.width,
             &shifted,
+            size_of,
         )?;
         for tag in &mut observations {
             for corner in &mut tag.corners_px {
@@ -188,6 +193,7 @@ impl TagDetector {
         height: usize,
         stride: usize,
         intrinsics: &CameraIntrinsics,
+        size_of: &dyn Fn(u32) -> Option<f64>,
     ) -> Result<(Vec<Observation>, Rejected), String> {
         let image = ImageView::new(pixels, width, height, stride)?;
         let candidates = self
@@ -212,13 +218,17 @@ impl TagDetector {
                 rejected.small += 1;
                 continue;
             }
+            let Some(size_m) = size_of(candidate.id) else {
+                rejected.no_size += 1;
+                continue;
+            };
             let (Some(pose), covariance) =
-                estimate_tag_pose(intrinsics, &corners, settings.tag_size_m, Some(&image))
+                estimate_tag_pose(intrinsics, &corners, size_m, Some(&image))
             else {
                 rejected.no_pose += 1;
                 continue;
             };
-            let reprojection_px = (locus_tag_corners(settings.tag_size_m)
+            let reprojection_px = (locus_tag_corners(size_m)
                 .iter()
                 .zip(&corners)
                 .map(|(point, seen)| distance(pose.project(point, intrinsics), *seen).powi(2))
@@ -232,6 +242,7 @@ impl TagDetector {
             let rotation = pose.quaternion() * flip_y_and_z();
             observations.push(Observation {
                 id: candidate.id,
+                size_m,
                 corners_px: corners.map(|[x, y]| [x - LOCUS_PIXEL_OFFSET, y - LOCUS_PIXEL_OFFSET]),
                 camera_from_tag: Isometry3::from_parts(
                     Translation3::from(pose.translation()),
@@ -382,9 +393,12 @@ pub(crate) mod tests {
         )
     }
 
+    pub(crate) fn test_size(_: u32) -> Option<f64> {
+        Some(TAG_SIZE_M)
+    }
+
     pub(crate) fn settings() -> Settings {
         Settings {
-            tag_size_m: TAG_SIZE_M,
             decimation: 1,
             threads: 1,
             max_hamming: 0,
@@ -407,7 +421,7 @@ pub(crate) mod tests {
         for info in [pinhole, fisheye] {
             let image = gray(render(&info, &truth), 0, 0);
             let (observations, rejected) = detector
-                .detect(&image, &intrinsics(&info).unwrap())
+                .detect(&image, &intrinsics(&info).unwrap(), &test_size)
                 .unwrap();
             assert_eq!(rejected, Rejected::default(), "{}", info.distortion_model);
             assert_eq!(observations.len(), 1, "{}", info.distortion_model);
@@ -451,7 +465,7 @@ pub(crate) mod tests {
                 height: ys.iter().copied().fold(0.0, f64::max) as usize + 64 - y,
             };
             let (windowed, _) = detector
-                .detect_window(&image, window, &intrinsics(&info).unwrap())
+                .detect_window(&image, window, &intrinsics(&info).unwrap(), &test_size)
                 .unwrap();
             assert_eq!(windowed.len(), 1, "{}", info.distortion_model);
             assert_eq!(windowed[0].id, 7);
@@ -471,6 +485,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_tag_is_posed_as_a_tag_of_its_own_size_and_left_out_without_one() {
+        let info = pinhole();
+        let truth = tilted_tag();
+        let image = gray(render(&info, &truth), 0, 0);
+        let intrinsics = intrinsics(&info).unwrap();
+        let mut detector = TagDetector::new(settings());
+
+        // the same corners from a tag half the size put it at half the distance
+        let half = |_| Some(TAG_SIZE_M / 2.0);
+        let (observations, _) = detector.detect(&image, &intrinsics, &half).unwrap();
+        assert_eq!(observations[0].size_m, TAG_SIZE_M / 2.0);
+        let error = (observations[0].camera_from_tag.translation.vector
+            - truth.translation.vector / 2.0)
+            .norm();
+        assert!(error < 0.005, "{error} m");
+
+        let (observations, rejected) = detector.detect(&image, &intrinsics, &|_| None).unwrap();
+        assert!(observations.is_empty());
+        assert_eq!(rejected.no_size, 1);
+    }
+
+    #[test]
     fn a_window_past_the_frame_edge_is_refused() {
         let frame = gray(vec![0; WIDTH * HEIGHT], 0, 0);
         let window = Window {
@@ -480,7 +516,8 @@ pub(crate) mod tests {
             height: 20,
         };
         let mut detector = TagDetector::new(settings());
-        let found = detector.detect_window(&frame, window, &intrinsics(&pinhole()).unwrap());
+        let found =
+            detector.detect_window(&frame, window, &intrinsics(&pinhole()).unwrap(), &test_size);
         assert!(found.is_err());
     }
 

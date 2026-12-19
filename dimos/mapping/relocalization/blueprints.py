@@ -27,6 +27,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.stream import Out
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
+from dimos.mapping.relocalization.lidar_module import LidarRelocalization
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -79,7 +80,8 @@ relocalize_mid360 = autoconnect(
         [(RayTracingVoxelMap, "loaded_map", "loaded_map_unused")]
     ),
     # Scans are recorded in the sensor frame, so match the mapper's registered local map.
-    PremapModule.blueprint(world_frame=WORLD, live_cloud="local_map"),
+    PremapModule.blueprint(world_frame=WORLD),
+    LidarRelocalization.blueprint(live_frame=WORLD, live_cloud="local_map"),
     vis_module(
         global_config.viewer,
         {"visual_override": {"world/loaded_map": _fine_points}, "blueprint": _view},

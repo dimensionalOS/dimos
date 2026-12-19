@@ -57,6 +57,8 @@ from dimos.mapping.dim_slam.dim_slam import (
 )
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.relocalization.fiducial_module import FiducialRelocalization
+from dimos.mapping.relocalization.lidar_module import LidarRelocalization
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
@@ -66,6 +68,7 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
+from dimos.perception.fiducial.detector import FiducialDetector
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.constants import (
     MAP_FRAME,
@@ -144,18 +147,22 @@ def m20_relocalization(
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
-    return PremapModule.blueprint(
+    """Continuous relocalization against the premap: a live map built from the scans on `lidar` (each placed by tf at its stamp) matched to it, and the premap's tags when a detector publishes `detections`."""
+    premap = PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
+        # odometry is in map, so a fix moves world -> map and leaves the live map and tag sightings kept there as they were
+        live_frame=MAP_FRAME,
+        new_map=True,
+    ).remappings([(PremapModule, "lidar", lidar)])
+    matcher = LidarRelocalization.blueprint(
+        live_frame=MAP_FRAME,
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
         live_cloud="lidar",
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
         relocalize_once=False,
-        new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
         match_interval_s=0.0,
         # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
@@ -169,7 +176,9 @@ def m20_relocalization(
         global_after_refusals=0,
         attempt_after_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
-    ).remappings([(PremapModule, "lidar", lidar)])
+    ).remappings([(LidarRelocalization, "lidar", lidar)])
+    tags = FiducialRelocalization.blueprint(live_frame=MAP_FRAME)
+    return autoconnect(premap, matcher, tags).solidify()
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
@@ -366,6 +375,24 @@ _m20_real = autoconnect(
         lidar="deskewed_cloud",
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
+    ),
+    # tags seen by the front camera, sized by the premap's tag map or by tag_sizes_m while mapping
+    # Off by default: the cameras' CameraInfo is not calibrated and the decode's load on GOS is not measured
+    ChoiceAtom(
+        name="M20TagDetector",
+        default="off",
+        choices={
+            "on": FiducialDetector.blueprint(
+                tf_frames_local={"camera": constants.FRONT_CAMERA_OPTICAL_FRAME}
+            ).remappings(
+                [
+                    (FiducialDetector, "video", "front_camera"),
+                    (FiducialDetector, "camera_info", "front_camera_info"),
+                    (FiducialDetector, "image", "_image"),
+                ]
+            ),
+            "off": autoconnect(),
+        },
     ),
     # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
     ChoiceAtom(

@@ -14,7 +14,8 @@
 
 //! `fiducial_detector`: tag36h11 detections, each a camera -> tag measurement named by the tag's frame.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
 use dimos_module::lcm_msgs::sensor_msgs::{CameraInfo, Image};
-use dimos_module::lcm_msgs::std_msgs::{Header, Time};
+use dimos_module::lcm_msgs::std_msgs::{self, Header, Time};
 use dimos_module::lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
@@ -35,14 +36,18 @@ use tracing::{info, warn};
 
 use crate::detect::{intrinsics, Observation, Rejected, Settings, TagDetector};
 use crate::frames::{from_image, seconds, Gray, VideoDecoder};
+use crate::premap;
 use crate::tracking::{Region, Tracker};
 
 #[native_config]
 #[derive(Clone)]
 pub struct Config {
-    /// Side of the tags' black square, meters.
+    /// Side of the black square of each tag the premap does not hold, meters, by tag id.
+    #[validate(custom(function = "positive_sizes"))]
+    tag_sizes_m: BTreeMap<u32, f64>,
+    /// Seconds between asks for the map source until it arrives.
     #[validate(range(exclusive_min = 0.0))]
-    tag_size_m: f64,
+    map_source_ask_s: f64,
     /// Frames searched whole per second while no tag is in view, by capture time.
     #[validate(range(exclusive_min = 0.0, max = 1000.0))]
     search_rate_hz: f64,
@@ -81,6 +86,16 @@ pub struct Config {
     warn_interval_s: f64,
 }
 
+fn positive_sizes(sizes: &BTreeMap<u32, f64>) -> Result<(), validator::ValidationError> {
+    if sizes.values().all(|size| *size > 0.0 && size.is_finite()) {
+        Ok(())
+    } else {
+        Err(validator::ValidationError::new(
+            "every size in tag_sizes_m must be above 0",
+        ))
+    }
+}
+
 #[derive(Module)]
 #[module(setup = start, teardown = stop, traits(dimos_module::tf::TF_MODULE))]
 pub struct FiducialDetector {
@@ -93,8 +108,16 @@ pub struct FiducialDetector {
     #[input(decode = CameraInfo::decode, handler = on_camera_info)]
     camera_info: Input<CameraInfo>,
 
+    /// The path of the premap in use, which holds the size of each of its tags. Empty when there is none.
+    #[input(decode = std_msgs::String::decode, handler = on_map_source)]
+    map_source: Input<std_msgs::String>,
+
     #[output(encode = Detection3DArray::encode)]
     detections: Output<Detection3DArray>,
+
+    /// Asks `PremapModule` for the map source until it arrives.
+    #[output(encode = std_msgs::String::encode)]
+    map_source_request: Output<std_msgs::String>,
 
     /// Never published on: the Python `TfModule` always sends a `tf` topic, and a port nothing claims makes the process exit at startup.
     #[tf]
@@ -114,6 +137,7 @@ impl FiducialDetector {
         self.pipeline = Some(Pipeline::start(
             &self.config,
             self.detections.clone(),
+            self.map_source_request.clone(),
             self.frames.clone(),
             tokio::runtime::Handle::current(),
         ));
@@ -122,6 +146,12 @@ impl FiducialDetector {
     async fn stop(&mut self) {
         if let Some(pipeline) = self.pipeline.take() {
             pipeline.stop();
+        }
+    }
+
+    async fn on_map_source(&mut self, path: std_msgs::String) {
+        if let Some(pipeline) = &self.pipeline {
+            pipeline.on_map_source(&path.data);
         }
     }
 
@@ -144,11 +174,81 @@ impl FiducialDetector {
     }
 }
 
+/// Runs `ask` every `every` until `answered`, or until `ask` says no one can be asked any more.
+async fn ask_until<Ask, Asked>(answered: impl Fn() -> bool, mut ask: Ask, every: Duration)
+where
+    Ask: FnMut() -> Asked,
+    Asked: std::future::Future<Output = bool>,
+{
+    let mut ticks = tokio::time::interval(every);
+    loop {
+        ticks.tick().await;
+        if answered() || !ask().await {
+            return;
+        }
+    }
+}
+
+/// Each tag's size in meters: the premap's for a tag it holds, the configured one for any other.
+struct TagSizes {
+    /// By tag id, from `tag_sizes_m`.
+    configured: BTreeMap<u32, f64>,
+    /// By the id a tag's detections carry, from the premap of the first map source.
+    premap: Mutex<HashMap<String, f64>>,
+    has_map_source: AtomicBool,
+}
+
+impl TagSizes {
+    fn new(configured: BTreeMap<u32, f64>) -> Self {
+        Self {
+            configured,
+            premap: Mutex::new(HashMap::new()),
+            has_map_source: AtomicBool::new(false),
+        }
+    }
+
+    fn has_map_source(&self) -> bool {
+        self.has_map_source.load(Ordering::Relaxed)
+    }
+
+    /// Takes the sizes of the premap's tags from the first map source, the one in use for the run.
+    fn take_map_source(&self, path: &str) {
+        if self.has_map_source.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if path.is_empty() {
+            info!("no premap in use, only the tags in tag_sizes_m have a size");
+            return;
+        }
+        match premap::tag_sizes(path) {
+            Ok(sizes) => {
+                let mut tags: Vec<_> = sizes.iter().collect();
+                tags.sort_by(|a, b| a.0.cmp(b.0));
+                info!(premap = %path, ?tags, "tag sizes from the premap");
+                *self.premap.lock().unwrap() = sizes;
+            }
+            Err(error) => {
+                warn!(%error, "the premap's tags were not read, only the tags in tag_sizes_m have a size")
+            }
+        }
+    }
+
+    /// The size of tag `id`, whose detections carry `name`, None when nothing gives it one.
+    fn of(&self, id: u32, name: &str) -> Option<f64> {
+        let premap = self.premap.lock().unwrap();
+        premap
+            .get(name)
+            .or_else(|| self.configured.get(&id))
+            .copied()
+    }
+}
+
 /// The module's work without its ports.
 pub struct Pipeline {
     intake: Intake,
     video: SyncSender<CompressedVideo>,
     threads: Vec<JoinHandle<()>>,
+    asking: tokio::task::JoinHandle<()>,
 }
 
 struct Shared {
@@ -156,6 +256,7 @@ struct Shared {
     frames_passed: AtomicUsize,
     tracker: Mutex<Tracker>,
     camera: Mutex<Option<Camera>>,
+    sizes: TagSizes,
     dropped_packets: AtomicUsize,
     warn_interval: Duration,
     stats_interval: Duration,
@@ -195,6 +296,7 @@ impl Pipeline {
     pub fn start(
         config: &Config,
         output: Output<Detection3DArray>,
+        map_source_request: Output<std_msgs::String>,
         tf_frames: Frames,
         runtime: tokio::runtime::Handle,
     ) -> Self {
@@ -207,12 +309,24 @@ impl Pipeline {
                 config.window_min_margin_px,
             )),
             camera: Mutex::new(None),
+            sizes: TagSizes::new(config.tag_sizes_m.clone()),
             dropped_packets: AtomicUsize::new(0),
             warn_interval: Duration::from_secs_f64(config.warn_interval_s),
             stats_interval: Duration::from_secs_f64(config.stats_interval_s),
         });
+        // Asks PremapModule for the map source until it arrives
+        let asking = runtime.spawn(ask_until(
+            {
+                let shared = Arc::clone(&shared);
+                move || shared.sizes.has_map_source()
+            },
+            move || {
+                let request = map_source_request.clone();
+                async move { request.publish(&std_msgs::String::default()).await.is_ok() }
+            },
+            Duration::from_secs_f64(config.map_source_ask_s),
+        ));
         let settings = Settings {
-            tag_size_m: config.tag_size_m,
             decimation: config.decimation,
             threads: config.threads,
             max_hamming: config.max_hamming,
@@ -253,6 +367,7 @@ impl Pipeline {
             intake,
             video,
             threads,
+            asking,
         }
     }
 
@@ -288,12 +403,18 @@ impl Pipeline {
         *camera = Some(Camera { info, intrinsics });
     }
 
+    pub fn on_map_source(&self, path: &str) {
+        self.intake.shared.sizes.take_map_source(path);
+    }
+
     pub fn stop(self) {
         let Self {
             intake,
             video,
             threads,
+            asking,
         } = self;
+        asking.abort();
         drop((intake, video));
         for thread in threads {
             let _ = thread.join();
@@ -377,6 +498,7 @@ fn run_detector(
     runtime: &tokio::runtime::Handle,
 ) {
     let camera_frame = &tf_frames["camera"];
+    let tag_frame = |id: u32| tf_frames.get(&format!("tag_{id}"));
     let mut detector = TagDetector::new(settings);
     let mut stats = Stats::new();
     while runtime.block_on(frames.changed()).is_ok() {
@@ -384,9 +506,11 @@ fn run_detector(
             continue;
         };
         let camera = shared.camera.lock().unwrap().clone();
+        let size_of = |id: u32| shared.sizes.of(id, &tag_name(id, tag_frame));
         let Some(observations) = detect_frame(
             &frame,
             camera.as_ref(),
+            &size_of,
             &shared.tracker,
             &mut detector,
             &mut stats,
@@ -394,13 +518,7 @@ fn run_detector(
         ) else {
             continue;
         };
-        let msg = detections_message(
-            &observations,
-            camera_frame,
-            &frame.stamp,
-            detector.tag_size_m(),
-            |id| tf_frames.get(&format!("tag_{id}")),
-        );
+        let msg = detections_message(&observations, camera_frame, &frame.stamp, tag_frame);
         if runtime.block_on(output.publish(&msg)).is_err() {
             return;
         }
@@ -412,6 +530,7 @@ fn run_detector(
 fn detect_frame(
     frame: &Gray,
     camera: Option<&Camera>,
+    size_of: &dyn Fn(u32) -> Option<f64>,
     tracker: &Mutex<Tracker>,
     detector: &mut TagDetector,
     stats: &mut Stats,
@@ -437,8 +556,8 @@ fn detect_frame(
         .region(frame.seconds(), frame.width, frame.height);
     let started = Instant::now();
     let found = match region {
-        Region::Full => detector.detect(frame, intrinsics),
-        Region::Window(window) => detector.detect_window(frame, window, intrinsics),
+        Region::Full => detector.detect(frame, intrinsics, size_of),
+        Region::Window(window) => detector.detect_window(frame, window, intrinsics, size_of),
     };
     let detect = started.elapsed();
     let (observations, rejected) = match found {
@@ -448,6 +567,13 @@ fn detect_frame(
             return None;
         }
     };
+    if rejected.no_size > 0 {
+        warn_throttled!(
+            warn_interval,
+            tags = rejected.no_size,
+            "tags seen that neither the premap nor tag_sizes_m gives a size, not reported"
+        );
+    }
     tracker
         .lock()
         .unwrap()
@@ -456,12 +582,16 @@ fn detect_frame(
     Some(observations)
 }
 
-/// One message per processed frame, empty when it held no tags; each detection's id is the tag's frame, `tag_<id>` when `tag_frame` gives none.
+/// The id a tag's detections carry: its frame, `tag_<id>` when `tag_frame` gives none.
+fn tag_name<'a>(id: u32, tag_frame: impl Fn(u32) -> Option<&'a str>) -> String {
+    tag_frame(id).map_or_else(|| format!("tag_{id}"), str::to_string)
+}
+
+/// One message per processed frame, empty when it held no tags. Each detection is named by [`tag_name`] and carries its tag's size.
 pub fn detections_message<'a>(
     observations: &[Observation],
     frame_id: &str,
     stamp: &Time,
-    tag_size_m: f64,
     tag_frame: impl Fn(u32) -> Option<&'a str>,
 ) -> Detection3DArray {
     let header = Header {
@@ -508,12 +638,12 @@ pub fn detections_message<'a>(
                 bbox: BoundingBox3D {
                     center: pose,
                     size: Vector3 {
-                        x: tag_size_m,
-                        y: tag_size_m,
+                        x: tag.size_m,
+                        y: tag.size_m,
                         z: 0.0,
                     },
                 },
-                id: tag_frame(tag.id).map_or_else(|| format!("tag_{}", tag.id), str::to_string),
+                id: tag_name(tag.id, &tag_frame),
             }
         })
         .collect();
@@ -524,9 +654,10 @@ pub fn detections_message<'a>(
 mod tests {
     use super::*;
     use crate::detect::tests::{
-        gray, pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH,
+        gray, pinhole, render, settings, test_size, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH,
     };
     use crate::frames::tests::{h264, FRAME_NSEC, SEC};
+    use crate::premap::tests::premap_with;
 
     #[test]
     fn h264_packets_and_raw_images_both_come_out_as_tag_detections() {
@@ -560,20 +691,15 @@ mod tests {
         let intrinsics = intrinsics(&info).unwrap();
         let mut detector = TagDetector::new(settings());
         for (i, frame) in frames.iter().enumerate() {
-            let (observations, _) = detector.detect(frame, &intrinsics).unwrap();
-            let msg = detections_message(
-                &observations,
-                &frame.frame_id,
-                &frame.stamp,
-                TAG_SIZE_M,
-                |_| None,
-            );
+            let (observations, _) = detector.detect(frame, &intrinsics, &test_size).unwrap();
+            let msg = detections_message(&observations, &frame.frame_id, &frame.stamp, |_| None);
             assert_eq!(msg.header.frame_id, "front_camera_optical");
             let nsec = i as i32 * FRAME_NSEC;
             assert_eq!(msg.header.stamp, Time { sec: SEC, nsec });
             assert_eq!(msg.detections.len(), 1);
             let tag = &msg.detections[0];
             assert_eq!(tag.id, "tag_7");
+            assert_eq!(tag.bbox.size.x, TAG_SIZE_M);
             let p = &tag.bbox.center.position;
             let error = (nalgebra::Vector3::new(p.x, p.y, p.z) - truth.translation.vector).norm();
             assert!(error < 0.01, "{error} m");
@@ -619,6 +745,7 @@ mod tests {
             detect_frame(
                 frame,
                 camera,
+                &test_size,
                 &tracker,
                 &mut detector,
                 &mut stats,
@@ -644,21 +771,78 @@ mod tests {
     fn a_detection_is_named_by_its_tags_frame() {
         let tag = |id| Observation {
             id,
+            size_m: TAG_SIZE_M,
             corners_px: [[0.0; 2]; 4],
             camera_from_tag: tilted_tag(),
             covariance: None,
             side_px: 20.0,
         };
         let stamp = Time { sec: SEC, nsec: 0 };
-        let msg = detections_message(
-            &[tag(7), tag(8)],
-            "front/optical",
-            &stamp,
-            TAG_SIZE_M,
-            |id| (id == 7).then_some("door"),
-        );
+        let msg = detections_message(&[tag(7), tag(8)], "front/optical", &stamp, |id| {
+            (id == 7).then_some("door")
+        });
         let ids: Vec<_> = msg.detections.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["door", "tag_8"]);
         assert_eq!(msg.header.frame_id, "front/optical");
+    }
+
+    #[test]
+    fn a_tag_takes_its_size_from_the_premap_before_the_configured_one() {
+        let (_dir, path) = premap_with(&[("door", 0.16), ("tag_8", 0.1)]);
+        let sizes = TagSizes::new(BTreeMap::from([(7, 0.3), (9, 0.2)]));
+        assert_eq!(sizes.of(9, "tag_9"), Some(0.2));
+
+        sizes.take_map_source(&path);
+        // the premap by the id a tag's detections carry, here tag 7's frame
+        assert_eq!(sizes.of(7, "door"), Some(0.16));
+        assert_eq!(sizes.of(8, "tag_8"), Some(0.1));
+        assert_eq!(sizes.of(9, "tag_9"), Some(0.2));
+        assert_eq!(sizes.of(5, "tag_5"), None);
+    }
+
+    #[test]
+    fn only_the_first_map_source_is_taken() {
+        let (_dir, path) = premap_with(&[("tag_7", 0.16)]);
+        let sizes = TagSizes::new(BTreeMap::new());
+        assert!(!sizes.has_map_source());
+        sizes.take_map_source("");
+        sizes.take_map_source(&path);
+        assert!(sizes.has_map_source());
+        assert_eq!(sizes.of(7, "tag_7"), None);
+    }
+
+    #[test]
+    fn a_premap_that_cannot_be_read_leaves_the_configured_sizes() {
+        let sizes = TagSizes::new(BTreeMap::from([(7, 0.3)]));
+        sizes.take_map_source("/no/such/premap.db");
+        assert!(sizes.has_map_source());
+        assert_eq!(sizes.of(7, "tag_7"), Some(0.3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_map_source_is_asked_for_until_it_arrives() {
+        let sizes = Arc::new(TagSizes::new(BTreeMap::new()));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asking = tokio::spawn(ask_until(
+            {
+                let sizes = Arc::clone(&sizes);
+                move || sizes.has_map_source()
+            },
+            {
+                let asked = Arc::clone(&asked);
+                move || {
+                    asked.fetch_add(1, Ordering::Relaxed);
+                    async { true }
+                }
+            },
+            Duration::from_secs(1),
+        ));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+
+        sizes.take_map_source("");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+        assert!(asking.is_finished());
     }
 }

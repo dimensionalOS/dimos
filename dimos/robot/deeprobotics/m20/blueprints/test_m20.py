@@ -22,8 +22,13 @@ import typing
 
 import pytest
 
+from dimos.core.coordination.blueprint_config.fields import (
+    module_config_cls,
+    validate_module_config,
+)
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.global_config import GlobalConfig
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
@@ -40,6 +45,7 @@ from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.orchestration.binding import Deployed, bind, resolve
 from dimos.orchestration.loader import load_and_check
 from dimos.orchestration.orchestrator import Orchestrator
+from dimos.perception.fiducial.detector import FiducialDetector
 from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20,
     m20_dim_slam,
@@ -114,7 +120,11 @@ def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed
     assert placement["dimslam"] == "nos"
     assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
     assert _readers(blueprint, "lidar_imu") == {"dimslam"}
-    assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
+    assert _readers(blueprint, "deskewed_cloud") == {
+        "raytracingvoxelmap",
+        "premapmodule",
+        "lidarrelocalization",
+    }
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
@@ -264,9 +274,9 @@ def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars()
     lidar_frames = {
         atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
     }
-    assert set(atoms["premapmodule"].kwargs["attempt_after_frames"]) == lidar_frames
-    assert atoms["premapmodule"].kwargs["attempt_every_sweeps"] == 10
-    assert m20_atoms["premapmodule"].kwargs["attempt_after_frames"] == []
+    assert set(atoms["lidarrelocalization"].kwargs["attempt_after_frames"]) == lidar_frames
+    assert atoms["lidarrelocalization"].kwargs["attempt_every_sweeps"] == 10
+    assert m20_atoms["lidarrelocalization"].kwargs["attempt_after_frames"] == []
 
 
 def test_the_cameras_get_the_m20s_devices_mounts_and_focal_length() -> None:
@@ -447,3 +457,23 @@ def test_the_patrol_is_a_choice_on_by_default() -> None:
     assert has_orchestrator({"M20Mode": "real"})
     assert has_orchestrator({"M20Mode": "real", "M20Orchestrator": "on"})
     assert not has_orchestrator({"M20Mode": "real", "M20Orchestrator": "off"})
+
+
+def test_the_tag_detector_is_a_choice_off_by_default() -> None:
+    """M20TagDetector=on puts the front camera's tags into the tag relocalizer. The default leaves the detector out."""
+    off = m20.solidify(choices={"M20Mode": "real"})
+    assert not any(atom.module is FiducialDetector for atom in off.active_blueprints)
+
+    on = m20.solidify(choices={"M20Mode": "real", "M20TagDetector": "on"})
+    verify_no_name_conflicts(on)
+    detector = next(atom for atom in on.active_blueprints if atom.module is FiducialDetector)
+    pinned = {
+        key: value
+        for key, value in detector.kwargs.items()
+        if key in module_config_cls(detector).model_fields
+    }
+    validate_module_config(detector, pinned, GlobalConfig())
+    assert _topic(on, detector.name, "video") == "front_camera"
+    assert _readers(on, "detections") == {"fiducialrelocalization"}
+    assert detector.name in _readers(on, "map_source")
+    assert _readers(on, "relocalization_estimate") == {"premapmodule"}
