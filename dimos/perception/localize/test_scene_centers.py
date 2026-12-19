@@ -17,7 +17,12 @@
 
 import numpy as np
 
-from dimos.perception.localize.scene_centers import centers, surface_image
+from dimos.perception.localize.scene_centers import (
+    associate_centers,
+    centers,
+    fuse_centers,
+    surface_image,
+)
 
 
 def test_registered_column_keeps_all_returns_and_ignores_outside_samples() -> None:
@@ -56,3 +61,29 @@ def test_underside_and_floor_cannot_color_an_empty_column() -> None:
     image = surface_image(points, color, origin, (2, 1), 1.0)
     np.testing.assert_allclose(image[:, 0, 0], [0, 0, np.log(2), 1, 0, 0])
     assert not image[:, 1, 0].any()
+
+
+def test_stationary_centers_survive_partial_occlusion_and_permutation() -> None:
+    views = [
+        np.array([[0.11, 0.21], [0.19, 0.2]]),
+        np.array([[0.21, 0.2], [0.09, 0.19]]),
+        np.array([[0.20, 0.20]]),
+    ]
+    np.testing.assert_allclose(fuse_centers(views, 0.06), [[0.10, 0.20], [0.20, 0.20]])
+    assert fuse_centers([np.empty((0, 2))], 0.06).shape == (0, 2)
+
+
+def test_one_detection_cannot_absorb_two_centers_or_jump_between_objects() -> None:
+    views = [
+        np.array([[0.0, 0.0]]),
+        np.array([[0.01, 0.0], [-0.04, 0.0]]),
+        np.array([[0.2, 0.0]]),
+    ]
+    np.testing.assert_allclose(fuse_centers(views, 0.05), [[0.005, 0], [-0.04, 0], [0.2, 0]])
+
+
+def test_association_uses_one_track_once_and_reports_new_observations() -> None:
+    seen = np.array([[0.01, 0.02], [0.08, 0.02]])
+    now = np.array([[0.07, 0.02], [0.0, 0.02], [0.011, 0.02]])
+    np.testing.assert_array_equal(associate_centers(now, seen, 0.04), [1, -1, 0])
+    np.testing.assert_array_equal(associate_centers(now, seen[:0], 0.04), [-1, -1, -1])

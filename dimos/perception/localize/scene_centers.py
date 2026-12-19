@@ -27,8 +27,43 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 import onnxruntime as ort
+from scipy.optimize import linear_sum_assignment
+from scipy.spatial.distance import cdist
 
 Array = NDArray[np.float32]
+Points = NDArray[np.float64]
+
+
+def associate_centers(current: Points, prior: Points, separation: float) -> NDArray[np.int64]:
+    """Match current observations to distinct prior centers, with -1 for a new object.
+
+    A new center costs one object spacing in the same units as both point
+    sets. The assignment minimizes total displacement across the view.
+    """
+    distance = cdist(current, prior)
+    births = np.full((len(current), len(current)), separation)
+    _, cols = linear_sum_assignment(np.hstack((distance, births)))
+    return np.asarray(np.where(cols < len(prior), cols, -1), dtype=np.int64)
+
+
+def fuse_centers(views: list[Points], separation: float) -> Points:
+    """Track stationary centers across registered views of one support.
+
+    Each track gets at most one observation per exposure. The caller
+    chooses the interval in which the objects are stationary.
+    """
+    tracks: list[list[Points]] = []
+    for points in views:
+        if not len(points):
+            continue
+        centers = np.asarray([t[-1] for t in tracks]).reshape(-1, 2)
+        matches = associate_centers(points, centers, separation)
+        for xy, match in zip(points, matches, strict=True):
+            if match == -1:
+                tracks.append([xy])
+            else:
+                tracks[match].append(xy)
+    return np.asarray([np.median(t, axis=0) for t in tracks]).reshape(-1, 2)
 
 
 def surface_image(
