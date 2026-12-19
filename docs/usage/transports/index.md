@@ -131,7 +131,7 @@ image compression comparisons, and blueprint replay measurements.
 These historical results include the retired SHM backend. Current results depend on the
 machine, payload size, transport settings, and installed backends.
 
-![Historical pubsub benchmark results](../assets/pubsub_benchmark.png)
+![Historical pubsub benchmark results](https://docs.dimensional.org/usage/assets/pubsub_benchmark.png)
 
 ## Abstraction layers
 
@@ -283,7 +283,7 @@ dimos spy --transport zenoh   # filter to one transport (repeatable flag)
 dimos lcmspy                  # deprecated alias for: dimos spy --transport lcm
 ```
 
-![dimos spy](../assets/lcmspy.png)
+![dimos spy](https://docs.dimensional.org/usage/assets/lcmspy.png)
 
 `dimos topic echo /topic` finds the typed channel for a topic name in the active domain and decodes automatically. On Zenoh the channel is a key like `dimos-domains/<domain_id>/topic/pkg.Msg` (or `dimos/topic/pkg.Msg` when `DIMOS_DOMAIN_ID=""`). On LCM it is `/topic#pkg.Msg`. The full channel is also accepted in place of the name.
 

@@ -366,7 +366,7 @@ Transform tree:
 
 You can view these transforms in 3D using the Rerun viewer (see [Visualization](/docs/usage/visualization.md)).
 
-![transforms](assets/transforms.png)
+![transforms](https://docs.dimensional.org/usage/assets/transforms.png)
 
 Key points:
 

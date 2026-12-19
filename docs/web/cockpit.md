@@ -18,9 +18,9 @@ The browser needs WebTransport. Chromium and Firefox are the tested ones.
 
 ## What you see
 
-![The panel grid of unitree-go2-cockpit on a recorded session](assets/cockpit_grid.png)
+![The panel grid of unitree-go2-cockpit on a recorded session](https://docs.dimensional.org/web/assets/cockpit_grid.png)
 
-![The right side of the header: the panels / channels switch, the connection state, and the watched robot's name and model](assets/cockpit_header.png)
+![The right side of the header: the panels / channels switch, the connection state, and the watched robot's name and model](https://docs.dimensional.org/web/assets/cockpit_header.png)
 
 The header holds, from left to right:
 
@@ -34,7 +34,7 @@ When several robots are registered on the relay, the page shows a picker. A lone
 
 Two notices can replace the grid. "Waiting for a robot to register" means no robot is connected yet (or the page is still connecting, the header shows which). "This robot's software is newer than this Cockpit build" means the robot sent a manifest this page cannot read. Reload, the relay serves the newest cockpit.
 
-![The channels tab](assets/cockpit_channels.png)
+![The channels tab](https://docs.dimensional.org/web/assets/cockpit_channels.png)
 
 ## Describe the layout in Python
 

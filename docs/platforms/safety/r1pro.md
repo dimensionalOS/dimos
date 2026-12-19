@@ -2,13 +2,13 @@
 
 Read [Robot Safety](/docs/platforms/safety/index.md) first. This page adds what is specific to the R1 Pro.
 
-![R1 Pro standing upright](assets/r1pro-overview.png)
+![R1 Pro standing upright](https://docs.dimensional.org/platforms/safety/assets/r1pro-overview.png)
 
 Two 7-joint arms on a 4-joint torso, on a wheeled base. The base can drive and the torso can fold and stand up, so keep a clear floor around the whole robot, not just in front of the arms.
 
 ## Switches and E-stop
 
-![R1 Pro soft switch, emergency stop button, power switch and charging port](assets/r1pro-switches.png)
+![R1 Pro soft switch, emergency stop button, power switch and charging port](https://docs.dimensional.org/platforms/safety/assets/r1pro-switches.png)
 
 | Control | Where | What it does |
 |---|---|---|
@@ -19,9 +19,9 @@ Two 7-joint arms on a 4-joint torso, on a wheeled base. The base can drive and t
 
 ## Remote controller
 
-![R1 Pro remote controller](assets/r1pro-remote.png)
+![R1 Pro remote controller](https://docs.dimensional.org/platforms/safety/assets/r1pro-remote.png)
 
-![Remote controller switch positions for each mode](assets/r1pro-remote-modes.png)
+![Remote controller switch positions for each mode](https://docs.dimensional.org/platforms/safety/assets/r1pro-remote-modes.png)
 
 - Before you turn the remote on, push all four switches (SWA, SWB, SWC, SWD) **up**.
 - Whenever you are not driving, keep all four switches up. The robot stays stopped.

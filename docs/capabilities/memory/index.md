@@ -70,7 +70,7 @@ drawing.to_svg("assets/color_image.svg")
 
 our drawing system applies turbo color scheme to timestamps by default
 
-![output](assets/color_image.svg)
+![output](https://docs.dimensional.org/capabilities/memory/assets/color_image.svg)
 
 we can create new streams by querying existing streams, and we can save, further transform or draw those
 
@@ -89,7 +89,7 @@ drawing.add(
 drawing.to_svg("assets/speed.svg")
 ```
 
-![output](assets/speed.svg)
+![output](https://docs.dimensional.org/capabilities/memory/assets/speed.svg)
 
 we can do all kinds of things with this, for example map out room lighting
 
@@ -109,7 +109,7 @@ drawing.add(
 drawing.to_svg("assets/brightness.svg")
 ```
 
-![output](assets/brightness.svg)
+![output](https://docs.dimensional.org/capabilities/memory/assets/brightness.svg)
 
 ## Create image embeddings
 
@@ -138,7 +138,7 @@ drawing.add(store.streams.color_image_embedded.search(search_vector))
 drawing.to_svg("assets/embedding.svg")
 ```
 
-![output](assets/embedding.svg)
+![output](https://docs.dimensional.org/capabilities/memory/assets/embedding.svg)
 
 To focus on the top 30 matches, draw only the LiDAR scans near their timestamps.
 
@@ -168,7 +168,7 @@ Stream("color_image_embedded") | vector_search(k=30)
 12:35:32.400 [inf][dimos/mapping/voxels/grid.py  ] VoxelGrid using device: CUDA:0
 ```
 
-![output](assets/embedding_focused.svg)
+![output](https://docs.dimensional.org/capabilities/memory/assets/embedding_focused.svg)
 
 <details>
 <summary>Python</summary>
@@ -210,6 +210,6 @@ View the matching frames:
 plot_mosaic(matches.map(lambda obs: obs.data).to_list(), "assets/grid.png")
 ```
 
-![output](assets/grid.png)
+![output](https://docs.dimensional.org/capabilities/memory/assets/grid.png)
 
 For live cameras, [`SemanticSearch`](/dimos/memory/semantic_search.py) indexes incoming frames. To ask about the current view instead, see [Visual questions on a Unitree Go2](/docs/capabilities/agents/vision.md).

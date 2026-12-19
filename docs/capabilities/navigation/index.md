@@ -2,7 +2,7 @@
 
 The Go2 navigation stack uses a simple **column-carving voxel map** strategy: each new LiDAR frame replaces the corresponding region of the global map entirely, ensuring the map always reflects the latest observations. Map live as you drive, or return to a known space using a saved premap and relocalization.
 
-![Live Go2 navigation in Rerun](assets/noros_nav.gif)
+![Live Go2 navigation in Rerun](https://docs.dimensional.org/capabilities/navigation/assets/noros_nav.gif)
 
 ## go2
 

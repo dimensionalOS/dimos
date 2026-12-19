@@ -2,7 +2,7 @@
 
 The Go2 navigation stack runs entirely without ROS. It uses a **column-carving voxel map** strategy: each new LiDAR frame replaces the corresponding region of the global map entirely, ensuring the map always reflects the latest observations.
 
-![Live Go2 navigation in Rerun](assets/noros_nav.gif)
+![Live Go2 navigation in Rerun](https://docs.dimensional.org/capabilities/navigation/assets/noros_nav.gif)
 
 For return visits to a known space, use a [permanent map](/docs/capabilities/navigation/go2/index.md) instead of relying on live mapping alone.
 
@@ -47,7 +47,7 @@ text "Twist" italic at (M4.x, Nav.s.y - 0.45in)
 
 We do not connect to the LiDAR directly. Instead we use Unitree's WebRTC client via [legion's webrtc driver](https://github.com/legion1581/unitree_webrtc_connect), which streams a heavily preprocessed 5cm voxel grid rather than raw point cloud data. This lets us support stock, unjailbroken Go2 Air and Pro models out of the box.
 
-![LiDAR frame](assets/1-lidar.png)
+![LiDAR frame](https://docs.dimensional.org/capabilities/navigation/assets/1-lidar.png)
 
 ### 2. Global Voxel Map ([`VoxelGridMapper`](/dimos/mapping/voxels/module.py))
 
@@ -74,7 +74,7 @@ Live loop closure corrects odometry drift when the robot revisits a place. For r
 | `carve_columns`    | `true`    | Enable column carving (disable for append-only mapping) |
 | `emit_every`       | 1         | Publish the map every Nth frame (1 = every frame)       |
 
-![Global map](assets/2-globalmap.png)
+![Global map](https://docs.dimensional.org/capabilities/navigation/assets/2-globalmap.png)
 
 ### 3. Global Costmap ([`CostMapper`](/dimos/mapping/costmapper.py))
 
@@ -102,7 +102,7 @@ class HeightCostConfig(OccupancyConfig):
 | 100  | Steep or impassable (≥15cm rise per cell in case of go2) |
 | -1   | Unknown (no observations)                                |
 
-![Global costmap](assets/3-globalcostmap.png)
+![Global costmap](https://docs.dimensional.org/capabilities/navigation/assets/3-globalcostmap.png)
 
 ### 4. Navigation Costmap ([`ReplanningAStarPlanner`](/dimos/navigation/go2/replanning_a_star/module.py))
 
@@ -110,13 +110,13 @@ The planner processes the terrain gradient and computes its own planning costmap
 
 We run the planner in a constant loop so it dynamically reacts to obstacles as they appear.
 
-![Navigation costmap with path](assets/4-navcostmap.png)
+![Navigation costmap with path](https://docs.dimensional.org/capabilities/navigation/assets/4-navcostmap.png)
 
 ### 5. All Layers Combined
 
 All visualization layers shown together:
 
-![All layers](assets/5-all.png)
+![All layers](https://docs.dimensional.org/capabilities/navigation/assets/5-all.png)
 
 ## Frontier Exploration
 
@@ -152,11 +152,11 @@ Goal candidates are filtered through a safe mask, which is the free-space region
 
 | Coverage | Frontier | Random |
 |----------|----------|--------|
-| ![coverage](assets/coverage.png) | ![frontier](assets/frontier.png) | ![random](assets/random.png) |
+| ![coverage](https://docs.dimensional.org/capabilities/navigation/assets/coverage.png) | ![frontier](https://docs.dimensional.org/capabilities/navigation/assets/frontier.png) | ![random](https://docs.dimensional.org/capabilities/navigation/assets/random.png) |
 
 ### Sample patrol trace (26 min)
 
-![Patrol path](assets/patrol_path.png)
+![Patrol path](https://docs.dimensional.org/capabilities/navigation/assets/patrol_path.png)
 
 ## Blueprint Composition
 
