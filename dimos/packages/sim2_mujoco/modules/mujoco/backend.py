@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import mujoco
 import numpy as np
 
-from dimos.packages.sim2.modules.view_sensor.world_model import temporary_shapes, world_model
+from dimos.packages.sim2.modules.view_sensor.world_model import world_model
 from dimos.packages.sim2.modules.view_sensor.world_shapes import SHAPES
 from dimos.packages.sim2.protocols.drives import usd_with_mjc_servos
 from dimos.packages.sim2.protocols.names import resolve, resolved, short_names
@@ -72,12 +72,10 @@ class MujocoBackend:
         # MuJoCo ignores UsdPhysics drives, so a robot authored with them is respelled as mjc servos.
         self._scene_layer = usd_layer(usd, transform=usd_with_mjc_servos)
         self._robots = {robot.robot_id: robot for robot in simulated}
-        self.model, cached_shapes = world_model(
+        # A world not cached writes its shapes for this run alone, removed on close.
+        self.model, self.shapes, self._own_shapes = world_model(
             self._scene_layer, simulated, fuse_static=fuse_static, cache=cache_world
         )
-        # A world not cached writes its shapes for this run alone, removed on close.
-        self._own_shapes = cached_shapes is None
-        self.shapes = cached_shapes or temporary_shapes(self.model)
         self.data = mujoco.MjData(self.model)
         self._pending: list[Action] = []
         self._lock = Lock()

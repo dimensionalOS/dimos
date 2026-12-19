@@ -200,9 +200,13 @@ def test_a_route_it_does_not_loop_turns_its_corners_and_ends_at_its_last_waypoin
 
 
 def test_a_lidar_s_rays_and_a_camera_s_view_see_it() -> None:
-    """Rays cast as a sim lidar casts them (geom groups 0 and 3) hit it head to feet where it stands, and its shapes are in the groups a camera draws."""
+    """Rays cast as a sim lidar casts them (geom groups 0 and 3) at what rays see of the world (its shapes touch nothing, so physics has none of them) hit it head to feet where it stands, and its shapes are in the groups a camera draws."""
+    from dimos.packages.sim2.modules.view_sensor import world_model as world_models
+
     backend = _world()
-    model, data = backend.model, backend.data
+    robots = [SimulatedRobot(_SPOT, PedestrianSimConfig().usd, free=False)]
+    _, model = world_models._build(backend._scene_layer, robots, fuse_static=True)
+    data = mujoco.MjData(model)
     # Walked 2 m along its mount's x.
     data.joint(f"{_SPOT}/x").qpos[0] = 2.0
     mujoco.mj_forward(model, data)

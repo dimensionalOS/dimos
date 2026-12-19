@@ -145,7 +145,9 @@ def test_a_cached_world_is_the_one_built_and_any_changed_layer_byte_rebuilds_it(
     root.write_text(f'#usda 1.0\n(\n    defaultPrim = "scene"\n    subLayers = [@{part}@]\n)\n')
 
     def world() -> mujoco.MjModel:
-        model, _shapes = world_models.world_model(root, [], fuse_static=True, cache=True)
+        model, _shapes, _temporary = world_models.world_model(
+            root, [], fuse_static=True, cache=True
+        )
         return model
 
     first = world()

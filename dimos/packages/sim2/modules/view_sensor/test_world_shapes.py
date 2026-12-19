@@ -20,15 +20,14 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.packages.sim2.modules.view_sensor.world_shapes import write_world_shapes
+from dimos.packages.sim2.modules.view_sensor.world_shapes import SEEN, write_world_shapes
 
 _SCENE = """
 <mujoco>
-  <asset><material name="clear" rgba="1 1 1 0"/></asset>
   <worldbody>
     <geom name="floor" type="plane" size="5 5 0.1"/>
     <body name="crate" pos="1 0 0.5"><freejoint/><geom type="box" size="0.2 0.2 0.2" rgba="1 0 0 0.5"/></body>
-    <body name="ghost" pos="2 0 0.5"><geom type="sphere" size="0.1" material="clear"/></body>
+    <body name="ghost" pos="2 0 0.5"><geom type="sphere" size="0.1" rgba="1 1 1 0"/></body>
   </worldbody>
 </mujoco>
 """
@@ -47,21 +46,115 @@ def _array(header: dict, blob: bytes, name: str) -> np.ndarray:
     return np.frombuffer(blob, dtype, count, spec["offset"]).reshape(spec["shape"])
 
 
-@pytest.mark.parametrize("with_material", [False, True])
-def test_shapes_hold_each_geoms_alpha_from_its_material_or_its_own(
-    tmp_path: Path, with_material: bool
-) -> None:
-    scene = (
-        _SCENE
-        if with_material
-        else _SCENE.replace(' material="clear"', "").replace(
-            '<asset><material name="clear" rgba="1 1 1 0"/></asset>', ""
-        )
-    )
-    model = mujoco.MjModel.from_xml_string(scene)
+def test_shapes_hold_each_geoms_alpha(tmp_path: Path) -> None:
+    model = mujoco.MjModel.from_xml_string(_SCENE)
     write_world_shapes(model, tmp_path / "world.shapes")
     header, blob = _read(tmp_path / "world.shapes")
     assert header["names"]["body"] == ["world", "crate", "ghost"]
-    alpha = _array(header, blob, "geom_alpha")
-    assert alpha.tolist() == [1.0, 0.5, 0.0 if with_material else 1.0]
+    assert _array(header, blob, "geom_alpha").tolist() == [1.0, 0.5, 0.0]
     assert np.array_equal(_array(header, blob, "geom_size"), model.geom_size)
+
+
+# A car of many small visual parts (each touching nothing), its glass (a material of opacity 0), a hull that collides and is seen by nothing (displayOpacity 0), and a wall of a material made half transparent.
+_PARTS = 10
+_CAR = """#usda 1.0
+(
+    defaultPrim = "scene"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "scene"
+{{
+    def Material "Glass"
+    {{
+        token outputs:surface.connect = </scene/Glass/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:opacity = 0
+            token outputs:surface
+        }}
+    }}
+    def Material "Haze"
+    {{
+        token outputs:surface.connect = </scene/Haze/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:opacity = 0.5
+            token outputs:surface
+        }}
+    }}
+    def Xform "car" (apiSchemas = ["PhysicsRigidBodyAPI"])
+    {{
+        double3 xformOp:translate = (3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+{parts}
+        def Cube "glass" (apiSchemas = ["MaterialBindingAPI"])
+        {{
+            rel material:binding = </scene/Glass>
+            int mjc:contype = 0
+            int mjc:conaffinity = 0
+            double size = 0.1
+            double3 xformOp:translate = (-1, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}
+        def Cube "hull" (apiSchemas = ["PhysicsCollisionAPI"])
+        {{
+            float[] primvars:displayOpacity = [0]
+            double size = 1
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}
+    }}
+    def Cube "wall" (apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
+    {{
+        rel material:binding = </scene/Haze>
+        double size = 1
+        double3 xformOp:translate = (0, 3, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+}}
+"""
+_PART = """        def Cube "part{index}"
+        {{
+            int mjc:contype = 0
+            int mjc:conaffinity = 0
+            double size = 0.1
+            double3 xformOp:translate = (-0.6, {y:.3f}, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}
+"""
+
+
+def test_visuals_merge_per_body_and_opacity_and_rays_read_the_usds_opacity(
+    tmp_path: Path,
+) -> None:
+    """Physics keeps only what collides; what rays see has the car's parts as one mesh they hit, its glass apart and passed through, and each geom's alpha its USD opacity."""
+    pytest.importorskip("pxr")
+    pytest.importorskip("mujoco._usd")
+    from dimos.packages.sim2.modules.view_sensor import world_model as world_models
+    from dimos.packages.sim2.modules.view_sensor.ray_scene import RayScene
+
+    parts = "".join(_PART.format(index=index, y=-0.45 + 0.1 * index) for index in range(_PARTS))
+    scene = tmp_path / "car.usda"
+    scene.write_text(_CAR.format(parts=parts))
+    physics, seen = world_models._build(scene, [], fuse_static=True)
+
+    names = [physics.geom(geom).name for geom in range(physics.ngeom)]
+    assert physics.nmat == physics.ntex == 0
+    assert sorted(names) == ["/scene/car/hull", "/scene/wall"]
+    alpha = {seen.geom(geom).name: float(seen.geom_rgba[geom, 3]) for geom in range(seen.ngeom)}
+    merged = {name: value for name, value in alpha.items() if name.startswith(SEEN)}
+    # The parts as one mesh, the glass as another.
+    assert sorted(merged.values()) == [0.0, 1.0]
+    assert alpha["/scene/car/hull"] == 0.0 and alpha["/scene/wall"] == 0.5
+
+    data = mujoco.MjData(seen)
+    mujoco.mj_kinematics(seen, data)
+    rays = RayScene(seen, data, (0, 3))
+    toward = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    distance, _ = rays.cast(np.array([0.0, 0.0, 0.5]), toward, 20.0)
+    # Through the glass at x 1.95-2.05 and the hull, onto the parts' near faces at x 2.35; and onto the half-transparent wall's near face at y 2.5.
+    assert distance == pytest.approx([2.35, 2.5], abs=1e-4)
