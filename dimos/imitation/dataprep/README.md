@@ -159,6 +159,19 @@ Quality reports include expected/emitted/filled frame counts, source camera
 rates and maximum gaps, alignment errors, and rejection reasons. Export
 excludes invalid saved episodes and raises an error if none remain.
 
+Use `dimos imitation inspect /path/to/recording --verbose` for per-episode
+camera timing or `--json` for the unrounded values in `quality`. These diagnostics
+use the frames selected for emitted samples and do not affect acceptance.
+
+- `max_camera_spread_ms` is the largest difference between the earliest and
+  latest selected video timestamps **within one sample**. Views 15 ms before
+  and after the target are 30 ms apart. Without a sample containing at least
+  two distinct video streams, the value is `null` and the CLI omits the row.
+- `reused_video_frames` counts how often each video stream supplies the same
+  source frame as in the previous emitted sample. Multiple features from one
+  stream count once. Reuse can happen within tolerance or during fill.
+  The CLI shows the total across streams.
+
 ## Export and provenance
 
 Use `dimos imitation prepare /path/to/recording --output /path/to/new-dataset`

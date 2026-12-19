@@ -47,13 +47,20 @@ def _quality_metrics(console: Console, reports: list[dict[str, Any]]) -> None:
     emitted = sum(report["emitted_frames"] for report in reports)
     filled = sum(report["filled_frames"] for report in reports)
     alignment = max(report["max_alignment_error_ms"] for report in reports)
-    _fields(
-        console,
-        [
-            ("Reported frames", f"{emitted:,} emitted / {expected:,} expected · {filled:,} filled"),
-            ("Alignment", f"{alignment:.2f} ms maximum error"),
-        ],
+    metrics = [
+        ("Reported frames", f"{emitted:,} emitted / {expected:,} expected · {filled:,} filled"),
+        ("Alignment", f"{alignment:.2f} ms maximum error"),
+    ]
+    spread = max(
+        (value for report in reports if (value := report.get("max_camera_spread_ms")) is not None),
+        default=None,
     )
+    if spread is not None:
+        metrics.append(("Camera spread", f"{spread:.2f} ms maximum"))
+    if any(report.get("reused_video_frames") for report in reports):
+        reused = sum(sum(report.get("reused_video_frames", {}).values()) for report in reports)
+        metrics.append(("Video reuse", f"{reused:,}"))
+    _fields(console, metrics)
     names = sorted(
         {
             name

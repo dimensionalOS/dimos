@@ -230,4 +230,6 @@ class EpisodeQualityReport(BaseModel):
     source_rates_hz: dict[str, float] = Field(default_factory=dict)
     max_gaps_ms: dict[str, float] = Field(default_factory=dict)
     max_alignment_error_ms: float = 0.0
+    max_camera_spread_ms: float | None = None
+    reused_video_frames: dict[str, int] = Field(default_factory=dict)
     rejection_reasons: list[str] = Field(default_factory=list)

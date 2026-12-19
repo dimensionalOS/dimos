@@ -490,6 +490,95 @@ def test_fill_quality_accepts_gap_and_reports_filled_slot() -> None:
     )
 
 
+def _video(stream: str) -> FeatureSpec:
+    return FeatureSpec(
+        stream=stream, dtype="video", shape=(8, 8, 3), names=["height", "width", "channels"]
+    )
+
+
+def _tagged_frames(times: list[float]) -> list[_Obs]:
+    return [_Obs(ts, np.full((8, 8, 3), tag, dtype=np.uint8)) for tag, ts in enumerate(times)]
+
+
+@pytest.mark.parametrize(("left_ms", "spread_ms"), [(-15, 30), (15, 15)])
+def test_camera_spread_distinguishes_equal_target_errors(left_ms: int, spread_ms: int) -> None:
+    grid = [10 + i / 30 for i in range(4)]
+    store = _FakeStore(
+        {
+            "overhead": _tagged_frames(grid),
+            "left": _tagged_frames([ts + left_ms / 1000 for ts in grid]),
+            "right": _tagged_frames([ts + 0.015 for ts in grid]),
+            "commands": [
+                _Obs(1, JointState(name=["left", "right", "gripper"], position=[1, 2, 0]))
+            ],
+        }
+    )
+    streams = {name: _video(name) for name in ("overhead", "left", "right")}
+    streams["action"] = _held_action()
+    episode = Episode(id="ep", start_ts=9.95, end_ts=10.15)
+    sync = SyncConfig(anchor="overhead", rate_hz=30, tolerance_ms=20)
+
+    report = inspect_episode_quality(store, episode, streams, sync, QualityConfig())
+
+    assert report.valid, report.rejection_reasons
+    assert report.emitted_frames == report.expected_frames == 4
+    assert report.filled_frames == 0
+    assert report.max_alignment_error_ms == pytest.approx(15)
+    assert report.model_dump()["max_camera_spread_ms"] == pytest.approx(spread_ms)
+    assert report.reused_video_frames == {"overhead": 0, "left": 0, "right": 0}
+
+
+@pytest.mark.parametrize(
+    ("quality", "tolerance_ms", "tags", "filled", "spread_ms"),
+    [
+        (QualityConfig(), 20, [0, 1, 1, 3], [False] * 4, 1000 / 60),
+        (QualityConfig(mode="fill"), 10, [0, 0, 1, 3], [False, True, True, False], 1000 / 30),
+    ],
+)
+def test_camera_timing_matches_emitted_frames(
+    quality: QualityConfig, tolerance_ms: int, tags: list[int], filled: list[bool], spread_ms: float
+) -> None:
+    grid = [10 + i / 30 for i in range(4)]
+    store = _FakeStore(
+        {"top": _tagged_frames(grid), "side": _tagged_frames([10, 10.05, 10.09, 10.1])}
+    )
+    streams = {"top": _video("top"), "wrist": _video("side"), "copy": _video("side")}
+    episode = Episode(id="ep", start_ts=10, end_ts=10.1)
+    sync = SyncConfig(anchor="top", rate_hz=30, tolerance_ms=tolerance_ms)
+
+    report = inspect_episode_quality(store, episode, streams, sync, quality)
+    samples = list(iter_episode_samples(store, episode, streams, sync, quality))
+
+    assert report.valid, report.rejection_reasons
+    assert [s.ts for s in samples] == pytest.approx(grid)
+    assert [s.observation["wrist"][0, 0, 0] for s in samples] == tags
+    assert [s.complementary_info["is_filled"].item() for s in samples] == filled
+    assert report.filled_frames == sum(filled)
+    assert report.max_camera_spread_ms == pytest.approx(spread_ms)
+    assert report.reused_video_frames == {"top": 0, "side": 1}
+
+
+@pytest.mark.parametrize(
+    ("source", "emitted", "spread"), [("missing", 0, None), ("top", 1, None), ("side", 1, 0.0)]
+)
+def test_camera_spread_needs_distinct_sources_in_valid_frames(
+    source: str, emitted: int, spread: float | None
+) -> None:
+    # The malformed second anchor must exclude the 15 ms spread from that target.
+    store = _FakeStore(
+        {"top": [*_tagged_frames([10]), _Obs(10.04, None)], "side": _tagged_frames([10, 10.025])}
+    )
+    streams = {"anchor": _video("top"), "other": _video(source)}
+    episode = Episode(id="ep", start_ts=10, end_ts=10.1)
+    sync = SyncConfig(anchor="anchor", rate_hz=25, tolerance_ms=20)
+
+    report = inspect_episode_quality(store, episode, streams, sync, QualityConfig())
+
+    assert not report.valid
+    assert report.emitted_frames == emitted
+    assert report.max_camera_spread_ms == spread
+
+
 def test_sync_missing_anchor_raises() -> None:
     ep = Episode(id="ep_0", start_ts=0.0, end_ts=1.0)
     streams = {"x": _feature("x")}
