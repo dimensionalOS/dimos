@@ -274,14 +274,25 @@ See [Modules](/docs/usage/modules.md) for more on module architecture.
 ## Inspecting traffic (CLI)
 
 `dimos spy` is the universal transport spy: one live view of every topic moving on every
-dimOS pubsub transport (names, message rates, bandwidth, sizes, and liveness), whether the
-system runs on LCM, Zenoh, or both.
+dimOS pubsub transport (names, message rates, max arrival gap, bandwidth, sizes, and
+liveness), whether the system runs on LCM, Zenoh, or both.
 
 ```bash
 dimos spy                     # everything, all transports
 dimos spy --transport zenoh   # filter to one transport (repeatable flag)
 dimos lcmspy                  # deprecated alias for: dimos spy --transport lcm
 ```
+
+`Max Gap` reports the largest completed inter-arrival interval (in `ms` or `s`) whose
+completing arrival falls in the 5-second rolling stats window (bounded by the 60-second
+per-topic history buffer). It distinguishes steady cadence from a stall followed by a burst
+with the same average `Hz` and `Age`. `Max Gap` stays `-` when no interval completes in the
+window (such as a single-sample topic or one quiet for over 5 seconds), expires once that
+arrival leaves the 5-second window, and stays separate from ongoing silence in `Age`.
+Because `dimos spy` measures observed spy callback arrivals (and Zenoh `subscribe_all`
+conflates bursts between drains), `Max Gap` reflects observed delivery timing rather than
+publisher loss. Values are reported objectively without rate thresholds, so low-rate and
+event-driven topics are shown as observed.
 
 ![dimos spy](../assets/lcmspy.png)
 

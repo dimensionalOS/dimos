@@ -17,9 +17,13 @@
 Textual app (DataTable, 0.5s refresh, theme colors, 'q' to quit). One row per
 (transport, topic) from TransportSpy.snapshot():
 
-    Transport | Topic | Type | Freq (Hz) | Bandwidth | Total | Age
+    Source | Hz | Max Gap | Age | Topic | Type | BW | Total
 
+- Source, Hz, Max Gap, Age, and the full Topic stay visible first; remaining
+  columns scroll horizontally without losing scroll position on redraw.
 - Topic/Type come from split_type_suffix(); rows sort by total traffic.
+- Max Gap is the largest completed inter-arrival interval whose completing
+  arrival falls in the 5s rolling stats window ('-' until an interval completes).
 - Age is seconds since TopicStats.last_seen (liveness: dims/greys out stale rows).
 - `--transport lcm --transport zenoh` (repeatable) filters sources; default all.
 - LCM system config warning: call lcmservice.autoconf(check_only=True) before
@@ -29,7 +33,6 @@ Textual app (DataTable, 0.5s refresh, theme colors, 'q' to quit). One row per
 from __future__ import annotations
 
 import sys
-import time
 from typing import Any
 
 from rich.text import Text
@@ -56,6 +59,19 @@ STAT_WINDOW = 5.0
 # Values at which the freq / bandwidth cell colors saturate.
 FREQ_GRADIENT_MAX_HZ = 10.0
 BANDWIDTH_GRADIENT_MAX_BPS = 3 * 1024
+# Switch from milliseconds to seconds before rounding would display "1000ms".
+_GAP_MS_CUTOFF_S = 0.9995
+_COLUMNS = ("Source", "Hz", "Max Gap", "Age", "Topic", "Type", "BW", "Total")
+
+
+def _format_gap(gap: float | None) -> str:
+    """Format a completed inter-arrival gap in seconds, or '-' when unavailable."""
+    if gap is None:
+        return "-"
+    clamped = max(0.0, gap)
+    if clamped < _GAP_MS_CUTOFF_S:
+        return f"{clamped * 1000:.0f}ms"
+    return f"{clamped:.1f}s"
 
 
 def gradient(max_value: float, value: float) -> str:
@@ -146,13 +162,8 @@ class SpyApp(App[None]):
 
     def compose(self) -> ComposeResult:
         self.table = DataTable(cursor_type="none")
-        self.table.add_column("Transport")
-        self.table.add_column("Topic")
-        self.table.add_column("Type")
-        self.table.add_column("Freq (Hz)")
-        self.table.add_column("Bandwidth")
-        self.table.add_column("Total")
-        self.table.add_column("Age")
+        for col in _COLUMNS:
+            self.table.add_column(col)
         yield self.table
 
     def on_mount(self) -> None:
@@ -162,44 +173,58 @@ class SpyApp(App[None]):
         table = self.table
         if table is None:
             return
-        now = time.time()
         snap = self.spy.snapshot()
+        now = self.spy.now()
         rows: list[tuple[SpyKey, WindowStats]] = sorted(
             ((key, stats.window_stats(STAT_WINDOW, now)) for key, stats in snap.items()),
             key=lambda kv: kv[1].total_bytes,
             reverse=True,
         )
-        table.clear(columns=False)
+        scroll_x, scroll_y = table.scroll_x, table.scroll_y
+        # Rebuild columns so widths track current rows instead of sticking at historical maxima.
+        table.clear(columns=True)
+        for col in _COLUMNS:
+            table.add_column(col)
 
         for key, stats in rows:
             base, msg_type = split_type_suffix(key.topic)
             freq = stats.freq
             bps = stats.bytes_per_sec
-            age = now - stats.last_seen if stats.last_seen is not None else None
-            stale = age is not None and age > STALE_AGE
+            gap_str = _format_gap(stats.max_gap)
+            bw_str = f"{human_bytes(bps, concise=True, decimals=1)}/s"
+            total_str = human_bytes(stats.total_bytes, concise=True, decimals=1)
+            age = max(0.0, now - stats.last_seen) if stats.last_seen is not None else None
 
-            if stale:
+            if age is not None and age > STALE_AGE:
                 # Liveness: dim the whole row for topics gone quiet.
                 table.add_row(
                     Text(key.transport, style=theme.DIM),
+                    Text(f"{freq:.1f}", style=theme.DIM),
+                    Text(gap_str, style=theme.DIM),
+                    Text(f"{age:.0f}s", style=theme.DIM),
                     Text(base, style=theme.DIM),
                     Text(msg_type or "", style=theme.DIM),
-                    Text(f"{freq:.1f}", style=theme.DIM),
-                    Text(f"{human_bytes(bps)}/s", style=theme.DIM),
-                    Text(human_bytes(stats.total_bytes), style=theme.DIM),
-                    Text(f"{age:.0f}s", style=theme.DIM),
+                    Text(bw_str, style=theme.DIM),
+                    Text(total_str, style=theme.DIM),
                 )
                 continue
 
             age_str = f"{age:.1f}s" if age is not None else "-"
             table.add_row(
                 Text(key.transport, style=theme.BLUE),
+                Text(f"{freq:.1f}", style=gradient(FREQ_GRADIENT_MAX_HZ, freq)),
+                Text(gap_str, style=theme.ACCENT),
+                Text(age_str, style=theme.ACCENT),
                 topic_text(base),
                 Text(msg_type or "", style=theme.BLUE),
-                Text(f"{freq:.1f}", style=gradient(FREQ_GRADIENT_MAX_HZ, freq)),
-                Text(f"{human_bytes(bps)}/s", style=gradient(BANDWIDTH_GRADIENT_MAX_BPS, bps)),
-                Text(human_bytes(stats.total_bytes)),
-                Text(age_str, style=theme.ACCENT),
+                Text(bw_str, style=gradient(BANDWIDTH_GRADIENT_MAX_BPS, bps)),
+                Text(total_str),
+            )
+
+        if scroll_x or scroll_y:
+            table.scroll_to(x=scroll_x, y=scroll_y, animate=False, immediate=True)
+            table.call_after_refresh(
+                table.scroll_to, x=scroll_x, y=scroll_y, animate=False, immediate=True
             )
 
 

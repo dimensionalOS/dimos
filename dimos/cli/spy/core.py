@@ -83,14 +83,16 @@ class WindowStats:
     total_bytes: int
     total_msgs: int
     last_seen: float | None
+    max_gap: float | None = None  # largest completed inter-arrival interval ending in window (s)
 
 
 class TopicStats:
     """Sliding-window traffic statistics for one spied topic.
 
     Records only (timestamp, nbytes) pairs — no payloads are retained.
-    Timestamps are passed in explicitly (callers use time.time(); tests inject
-    values), so all stats are deterministic functions of recorded data.
+    Timestamps are passed in explicitly (TransportSpy supplies a monotonic clock
+    anchored to Unix epoch; tests inject values), so all stats are deterministic
+    functions of recorded data.
 
     Thread-safety: record() may be called from transport threads while readers
     query from a UI thread; readers must go through window_stats() (or the
@@ -105,42 +107,71 @@ class TopicStats:
         """history_window: seconds of per-message history kept for windowed stats.
 
         total_bytes/total_msgs/last_seen survive eviction; only windowed stats
-        (freq/bytes_per_sec) forget evicted messages.
+        (freq/bytes_per_sec/max_gap) forget evicted messages.
         """
         self.history_window = history_window
-        self._history: deque[tuple[float, int]] = deque()  # (timestamp, nbytes)
+        self._history: deque[tuple[float, int]] = deque()  # (timestamp, nbytes), sorted by ts
         self._lock = threading.Lock()
         self.total_bytes = 0
         self.total_msgs = 0
         self.last_seen = None
 
     def record(self, nbytes: int, timestamp: float) -> None:
-        """Hot path: O(1) amortized append + eviction of entries older than history_window."""
+        """Hot path: O(1) amortized append + eviction for monotonic timestamps.
+
+        Rare out-of-order callbacks within history_window use an O(n) reverse scan
+        to keep history sorted without regressing last_seen or distorting gaps.
+        """
         with self._lock:
-            self._history.append((timestamp, nbytes))
             self.total_bytes += nbytes
             self.total_msgs += 1
-            self.last_seen = timestamp
-            cutoff = timestamp - self.history_window
-            while self._history and self._history[0][0] < cutoff:
-                self._history.popleft()
+            if self.last_seen is None or timestamp >= self.last_seen:
+                self._history.append((timestamp, nbytes))
+                self.last_seen = timestamp
+                cutoff = timestamp - self.history_window
+                while self._history and self._history[0][0] < cutoff:
+                    self._history.popleft()
+            elif timestamp >= self.last_seen - self.history_window:
+                idx = len(self._history)
+                for ts, _ in reversed(self._history):
+                    if ts <= timestamp:
+                        break
+                    idx -= 1
+                self._history.insert(idx, (timestamp, nbytes))
 
     def window_stats(self, window: float, now: float) -> WindowStats:
-        """Rates over [now - window, now] plus totals, in one locked pass."""
+        """Rates, largest completed gap, and totals over [now - window, now] in one locked pass.
+
+        max_gap is the largest inter-arrival interval between consecutive retained
+        arrivals whose completing arrival lies in [now - window, now] (bounded by
+        history_window). Returns None when no interval completes in the window.
+        """
         cutoff = now - window
         count = 0
         nbytes = 0
+        prev_ts: float | None = None
+        max_gap = -1.0
         with self._lock:
             for ts, n in self._history:
-                if ts >= cutoff:
-                    count += 1
-                    nbytes += n
+                if ts < cutoff:
+                    prev_ts = ts
+                    continue
+                if ts > now:
+                    break
+                count += 1
+                nbytes += n
+                if prev_ts is not None:
+                    gap = ts - prev_ts
+                    if gap > max_gap:
+                        max_gap = gap
+                prev_ts = ts
             return WindowStats(
                 freq=count / window if count else 0.0,
                 bytes_per_sec=nbytes / window if count else 0.0,
                 total_bytes=self.total_bytes,
                 total_msgs=self.total_msgs,
                 last_seen=self.last_seen,
+                max_gap=max_gap if max_gap >= 0.0 else None,
             )
 
     def freq(self, window: float, now: float) -> float:
@@ -243,6 +274,21 @@ class ZenohSpySource:
         raise NotImplementedError
 
 
+def _make_monotonic_wall_clock() -> Callable[[], float]:
+    """Return a monotonic clock anchored to Unix wall time at construction.
+
+    Advances strictly with time.monotonic() so wall-clock adjustments or
+    rollbacks cannot distort inter-arrival gaps, window cutoffs, or age, while
+    keeping recorded timestamps (including last_seen) in the Unix epoch domain.
+    """
+    offset = time.time() - time.monotonic()
+
+    def clock() -> float:
+        return offset + time.monotonic()
+
+    return clock
+
+
 class TransportSpy:
     """Aggregates SpySources into per-(transport, topic) stats plus global totals.
 
@@ -261,19 +307,25 @@ class TransportSpy:
         self,
         sources: Sequence[SpySource] | None = None,
         history_window: float = DEFAULT_HISTORY_WINDOW,
+        clock: Callable[[], float] | None = None,
     ) -> None:
-        """sources=None means default_sources()."""
+        """sources=None means default_sources(); clock=None uses a monotonic epoch clock."""
         self._sources = list(sources) if sources is not None else default_sources()
         self._history_window = history_window
+        self._clock = clock if clock is not None else _make_monotonic_wall_clock()
         self._stats: dict[SpyKey, TopicStats] = {}
         self._lock = threading.Lock()
         self._untaps: list[Callable[[], None]] = []
         self._live: list[SpySource] = []  # sources currently started + tapped
         self.totals = TopicStats(history_window=history_window)
 
+    def now(self) -> float:
+        """Current timestamp in the same clock domain used to record messages."""
+        return self._clock()
+
     def _tap_callback(self, transport: str) -> Callable[[str, int], None]:
         def on_message(topic: str, nbytes: int) -> None:
-            now = time.time()
+            now = self._clock()
             key = SpyKey(transport, topic)
             with self._lock:
                 stats = self._stats.get(key)
