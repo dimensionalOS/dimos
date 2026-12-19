@@ -240,10 +240,10 @@ class TrafficMap:
 
     @classmethod
     def from_usd(cls, usd: Path | str | Any) -> TrafficMap:
-        """The traffic map of a scene (a path or an open stage): every prim applying a traffic schema, wherever it sits; an empty map for a scene without one. Positions are in the stage's world frame."""
+        """The traffic map of a scene (a path or an open stage): every prim applying a traffic schema, wherever it sits; an empty map for a scene without one. Positions are in the stage's world frame. A scene whose default prim has a `traffic` child is opened with only that child composed (not its ground, walls and objects)."""
         from pxr import Usd, UsdGeom
 
-        stage = usd if isinstance(usd, Usd.Stage) else Usd.Stage.Open(str(usd))
+        stage = usd if isinstance(usd, Usd.Stage) else _open_traffic(Path(usd))
         cache = UsdGeom.XformCache()
         out = cls()
         name_of: dict[str, str] = {}
@@ -365,6 +365,18 @@ class TrafficMap:
                 radius = np.array(get("radius"), dtype=np.float64)
                 out.obstacles = np.vstack([out.obstacles, np.c_[pts[:, :2], radius]])
         return out
+
+
+def _open_traffic(path: Path) -> Any:
+    """``path`` as a stage, composing only its default prim's `traffic` child (and the prims above it) when it has one."""
+    from pxr import Sdf, Usd
+
+    layer = Sdf.Layer.FindOrOpen(str(path))
+    root = layer.defaultPrim if layer is not None else ""
+    spec = layer.GetPrimAtPath(f"/{root}/{SCOPE}") if root else None
+    if spec is None:
+        return Usd.Stage.Open(str(path))
+    return Usd.Stage.OpenMasked(layer, Usd.StagePopulationMask([spec.path]))
 
 
 _OTHER = {
