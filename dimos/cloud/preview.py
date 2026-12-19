@@ -15,13 +15,17 @@
 """Console preview of a recording, built by `dimos data upload` while the recording is at hand:
 LiDAR map and timed scans with the robot's path (from the poses the store keeps with every
 LiDAR observation, else the recording's tf), timed camera thumbnails, joystick input, and an
-H.264 timelapse."""
+H.264 timelapse. SQLite recordings also report stored timestamp gaps."""
 
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import itertools
+import json
+import math
 from pathlib import Path
+import sqlite3
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -37,6 +41,7 @@ from dimos.cloud.constants import (
     PREVIEW_BAND,
     PREVIEW_FORMAT,
     PREVIEW_FRAMES,
+    PREVIEW_GAP_THRESHOLD_S,
     PREVIEW_JOY_SAMPLES,
     PREVIEW_MAP_POINTS,
     PREVIEW_MAP_SCANS,
@@ -44,13 +49,16 @@ from dimos.cloud.constants import (
     PREVIEW_SCALE,
     PREVIEW_SCAN_POINTS,
     PREVIEW_THUMB_PX,
+    PREVIEW_TIMING_GAPS,
     TIMELAPSE_CRF,
     TIMELAPSE_FPS,
     TIMELAPSE_HEIGHT,
     TIMELAPSE_MAX_S,
     WORLD_FRAMES,
 )
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tf import StreamTF
+from dimos.memory.utils.sqlite import read_only_sqlite_uri
 from dimos.msgs.foxglove_msgs.CompressedVideo import VIDEO_DECODERS, CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -59,12 +67,16 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo as Go2CompressedVideo
+from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from dimos.memory.store.base import Store
     from dimos.memory.type.observation import Observation
+
+
+logger = setup_logger()
 
 
 def _stream(store: Store, payload: type | tuple[type, ...], prefer: str) -> Any:
@@ -151,7 +163,7 @@ def _camera(store: Store) -> tuple[Any, Any]:
     a stream of ``Image``. One that recorded video (a ``CompressedVideo``: h264 from the M20 and
     the Go2 front camera, or h265 / AV1) is a stream of encoded packets instead: each P-frame
     refers to earlier ones, so the packets only become pictures by running the ordered stream
-    through a single decoder. That needs PyAV; without it such a recording has no camera.
+    through a single decoder.
 
     The two halves are kept apart because counts and timestamps must come from the packets:
     asking a decoded stream how long it is would decode the whole recording to find out.
@@ -183,7 +195,62 @@ def _pack(pc: PointCloud2, origin: np.ndarray) -> str:
     return base64.b64encode(q.tobytes()).decode()
 
 
-def build(store: Store) -> dict[str, Any] | None:
+def _timing(path: Path, streams: dict[str, Any], t0: float) -> dict[str, Any]:
+    """Stored SQLite timestamp intervals, not acquisition timing or dropped frames.
+
+    SELECT only ts: stream iteration may decode even without .data access when
+    eager_blobs is configured. Use a read-only connection to the staged recording,
+    explicit timestamp ordering, and the existing preview origin. Names/counts
+    live in doc.streams.
+    """
+    report = {}
+    with closing(sqlite3.connect(read_only_sqlite_uri(path), uri=True)) as db:
+        for kind, stream in streams.items():
+            if stream is None or kind == "joystick":
+                continue
+            name = stream.name.replace('"', '""')
+            rows = db.execute(f'SELECT ts FROM "{name}" ORDER BY ts')
+            row = next(rows, None)
+            if row is None:
+                continue
+            (first,) = row
+
+            last = first
+            max_gap = 0.0
+            gaps: list[list[float]] = []
+            gap_count = 0
+            for (ts,) in rows:
+                gap = ts - last
+                max_gap = max(max_gap, gap)
+                if gap > PREVIEW_GAP_THRESHOLD_S:
+                    gap_count += 1
+                    if len(gaps) < PREVIEW_TIMING_GAPS:
+                        gaps.append([last - t0, ts - t0])
+                last = ts
+            first_s = first - t0
+            last_s = last - t0
+            span = last - first
+            # Non-finite timestamps, overflowing intervals, or overflowing offsets fail closed.
+            if not all(math.isfinite(val) for val in (first_s, last_s, span, max_gap)):
+                raise ValueError("Timing timestamps, offsets, and span must be finite")
+            report[kind] = {
+                "first_s": first_s,
+                "last_s": last_s,
+                "span_s": span,
+                "max_gap_s": max_gap,
+                "gaps": gaps,
+                "gap_count": gap_count,
+                "truncated": gap_count > len(gaps),
+            }
+    return {"version": 1, "gap_threshold_s": PREVIEW_GAP_THRESHOLD_S, "streams": report}
+
+
+def build(
+    store: Store,
+    *,
+    max_bytes: int | None = None,
+    video: Callable[[], dict[str, Any] | None] | None = None,
+) -> dict[str, Any] | None:
     """`dimos-spatial-preview-v2`, or None for a recording without LiDAR, camera or poses."""
     lidar = _stream(store, PointCloud2, "lidar")
     camera, pictures = _camera(store)
@@ -226,29 +293,107 @@ def build(store: Store) -> dict[str, Any] | None:
         picked = _evenly(camera.count(), PREVIEW_FRAMES)
         shots = [o for i, o in enumerate(pictures) if i in picked]
     ends += [t for t, _ in poses[:1] + poses[-1:]] + [o.ts for o in shots[:1] + shots[-1:]]
+    spatial_ends = list(ends)
+    streams = {
+        "lidar": lidar,
+        "camera": camera,
+        "odom": odom,
+        "joystick": joy,
+    }
+    timing = None
+    if isinstance(store, SqliteStore) and any(
+        streams[kind] is not None for kind in ("lidar", "camera", "odom")
+    ):
+        try:
+            raw = _timing(Path(store.config.path), streams, 0.0)
+            if raw["streams"]:
+                timing_ends = [
+                    ts
+                    for stats in raw["streams"].values()
+                    for ts in (stats["first_s"], stats["last_s"])
+                ]
+                combined = ends + timing_ends
+                if not all(math.isfinite(ts) for ts in combined):
+                    raise ValueError("Timing timestamps must be finite")
+                origin_t0, end_t1 = min(combined), max(combined)
+                if not math.isfinite(end_t1 - origin_t0):
+                    raise ValueError("Preview duration must be finite")
+                for stats in raw["streams"].values():
+                    first_s = stats["first_s"] - origin_t0
+                    last_s = stats["last_s"] - origin_t0
+                    if not (math.isfinite(first_s) and math.isfinite(last_s)):
+                        raise ValueError("Timing offsets must be finite")
+                    stats["first_s"] = first_s
+                    stats["last_s"] = last_s
+                    stats["gaps"] = [
+                        [start - origin_t0, stop - origin_t0] for start, stop in stats["gaps"]
+                    ]
+                ends = combined
+                timing = raw
+        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
+            logger.warning("Preview timing unavailable", error=str(exc))
     if not ends:
         return None
+    if timing is None and lidar is not None:
+        streams.pop("odom")  # the spatial preview already reports the LiDAR's path
 
     z = float(np.median([p.position.z for _, p in poses])) if poses else 0.0
     lo, hi = z + PREVIEW_BAND[0], z + PREVIEW_BAND[1]
     if world is not None:
         world = _fit(world.filter_by_height(lo, hi), PREVIEW_MAP_POINTS)
     scans = [(t, _fit(pc.filter_by_height(lo, hi), PREVIEW_SCAN_POINTS)) for t, pc in scans]
+    doc = _assemble_doc(ends, poses, world, scans, shots, sticks, streams, z, timing)
+    clip_meta = video() if video is not None else None
+    if clip_meta:
+        doc["video"] = clip_meta
+    if max_bytes is not None and "timing" in doc:
+        size = len(json.dumps(doc, allow_nan=False))
+        if size > max_bytes and spatial_ends:
+            logger.warning("Preview timing omitted: preview exceeds size limit", size=size)
+            spatial_t0 = min(spatial_ends)
+            spatial_streams = dict(streams)
+            if lidar is not None:
+                spatial_streams.pop("odom", None)
+            fallback = _assemble_doc(
+                spatial_ends, poses, None, [], [], sticks, spatial_streams, z, None
+            )
+            fallback["origin"] = doc["origin"]
+            fallback["bounds"] = doc["bounds"]
+            fallback["map"] = doc["map"]
+            fallback["thumb"] = doc["thumb"]
+            fallback["scans"] = [
+                {"t": round(ts - spatial_t0, 3), "points": scan["points"]}
+                for (ts, _), scan in zip(scans, doc["scans"], strict=True)
+            ]
+            fallback["camera"] = [
+                {"t": round(obs.ts - spatial_t0, 3), "jpeg": shot["jpeg"]}
+                for obs, shot in zip(shots, doc["camera"], strict=True)
+            ]
+            if clip_meta:
+                fallback["video"] = clip_meta
+            doc = fallback
+    return doc
 
+
+def _assemble_doc(
+    ends: list[float],
+    poses: list[tuple[float, Any]],
+    world: PointCloud2 | None,
+    scans: list[tuple[float, PointCloud2]],
+    shots: list[Any],
+    sticks: list[Any],
+    streams: dict[str, Any],
+    base_z: float,
+    timing: dict[str, Any] | None,
+) -> dict[str, Any]:
     t0, t1 = min(ends), max(ends)
     traj = [[t - t0, p.position.x, p.position.y, p.position.z, p.yaw] for t, p in poses]
     traj = [traj[i] for i in sorted(_evenly(len(traj), 3000))]
     pts = world.points_f32().astype(np.float64) if world is not None else np.zeros((0, 3))
     if not len(pts):  # no map: frame the path
-        pts = np.array([r[1:4] for r in traj] or [[0.0, 0.0, z]])
+        pts = np.array([row[1:4] for row in traj] or [[0.0, 0.0, base_z]])
     origin = np.round(pts.mean(axis=0), 2)
-    streams = {
-        "lidar": lidar,
-        "camera": camera,
-        "odom": odom if lidar is None else None,
-        "joystick": joy,
-    }
-    return {
+    doc = {
         "format": PREVIEW_FORMAT,
         "duration_s": round(t1 - t0, 3),
         "origin": origin.tolist(),
@@ -275,6 +420,10 @@ def build(store: Store) -> dict[str, Any] | None:
             for o in sticks
         ],
     }
+
+    if timing is not None:
+        doc["timing"] = timing
+    return doc
 
 
 def timelapse(store: Store, out: Path) -> dict[str, Any] | None:
