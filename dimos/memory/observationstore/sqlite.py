@@ -464,23 +464,23 @@ class SqliteObservationStore(ObservationStore[T]):
         return n
 
     def _compile_metadata_where(
-        self, q: StreamQuery | None, op: str
+        self, query: StreamQuery | None, op: str
     ) -> tuple[str, list[Any]] | None:
-        if q is None:
+        if query is None:
             return ("", [])
-        if q.search_vec is not None:
+        if query.search_vec is not None:
             raise NotImplementedError(f"{op} with search_vec must go through Backend")
-        where, params, python_filters = _compile_where(q, self._name)
+        where, params, python_filters = _compile_where(query, self._name)
         if python_filters:
             raise NotImplementedError(f"{op} with Python filters must go through Backend")
-        if q.limit_val is not None or q.offset_val:
+        if query.limit_val is not None or query.offset_val:
             return None
         return (where, params)
 
-    def first_ts(self, q: StreamQuery | None = None) -> float | None:
-        compiled = self._compile_metadata_where(q, "first_ts")
+    def first_ts(self, query: StreamQuery | None = None) -> float | None:
+        compiled = self._compile_metadata_where(query, "first_ts")
         if compiled is None:
-            return super().first_ts(q)
+            return super().first_ts(query)
         where, params = compiled
         with self._lock:
             row = self._conn.execute(
@@ -488,10 +488,10 @@ class SqliteObservationStore(ObservationStore[T]):
             ).fetchone()
         return None if row is None or row[0] is None else float(row[0])
 
-    def time_bounds(self, q: StreamQuery) -> tuple[float, float] | None:
-        compiled = self._compile_metadata_where(q, "time_bounds")
+    def time_bounds(self, query: StreamQuery) -> tuple[float, float] | None:
+        compiled = self._compile_metadata_where(query, "time_bounds")
         if compiled is None:
-            return super().time_bounds(q)
+            return super().time_bounds(query)
         where, params = compiled
         sql = f'SELECT MIN(ts), MAX(ts) FROM "{self._name}"' + where
         with self._lock:
@@ -500,10 +500,10 @@ class SqliteObservationStore(ObservationStore[T]):
             return None
         return (float(row[0]), float(row[1]))
 
-    def has_timestamp_outside(self, ts: float, q: StreamQuery | None = None) -> bool:
-        compiled = self._compile_metadata_where(q, "has_timestamp_outside")
+    def has_timestamp_outside(self, ts: float, query: StreamQuery | None = None) -> bool:
+        compiled = self._compile_metadata_where(query, "has_timestamp_outside")
         if compiled is None:
-            return super().has_timestamp_outside(ts, q)
+            return super().has_timestamp_outside(ts, query)
         where, params = compiled
         clause = f"{where} AND ts != ?" if where else " WHERE ts != ?"
         with self._lock:

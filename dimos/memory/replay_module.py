@@ -181,22 +181,30 @@ class ReplayModule(Module):
         full: dict[str, Stream[Any]] = (
             {}
             if window.is_empty
-            else {n: store.stream(source) for n, source in sources.items() if source in available}
+            else {
+                name: store.stream(source)
+                for name, source in sources.items()
+                if source in available
+            }
         )
         rows: dict[str, Stream[Any]] = {
-            n: window.apply(stream).order_by("ts") for n, stream in full.items()
+            name: window.apply(stream).order_by("ts") for name, stream in full.items()
         }
-        bounds = {n: span for n, r in rows.items() if (span := _time_bounds(r)) is not None}
+        bounds = {
+            name: span
+            for name, stream in rows.items()
+            if (span := _time_bounds(stream)) is not None
+        }
         # A stream whose rows all carry one timestamp (camera_info recorded from a
         # constant stamped at import, often long before the run) is republished at
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
         static = {
-            n
-            for n, (first, last) in bounds.items()
+            name
+            for name, (first, last) in bounds.items()
             if first == last
-            and rows[n].count() > 1
-            and (window == RecordingWindow() or not full[n].has_timestamp_outside(first))
+            and rows[name].count() > 1
+            and (window == RecordingWindow() or not full[name].has_timestamp_outside(first))
         }
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         self._rows = {n: r for n, r in rows.items() if n not in static}

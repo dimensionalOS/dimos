@@ -119,9 +119,10 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
     @abstractmethod
     def count(self, q: StreamQuery) -> int: ...
 
-    def first_ts(self, q: StreamQuery | None = None) -> float | None:
-        """Earliest observation timestamp matching *q* from metadata alone, or None."""
-        query = StreamQuery() if q is None else q
+    def first_ts(self, query: StreamQuery | None = None) -> float | None:
+        """Earliest observation timestamp matching *query* from metadata alone, or None."""
+        if query is None:
+            query = StreamQuery()
         if query.limit_val is not None or query.offset_val:
             return iter_first_ts(self.query(query))
         obs = _next_and_close(
@@ -129,24 +130,25 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
         )
         return None if obs is None else float(obs.ts)
 
-    def time_bounds(self, q: StreamQuery) -> tuple[float, float] | None:
-        """(min_ts, max_ts) for observations matching *q* from metadata alone, or None."""
-        if q.limit_val is not None or q.offset_val:
-            return iter_time_bounds(self.query(q))
+    def time_bounds(self, query: StreamQuery) -> tuple[float, float] | None:
+        """(min_ts, max_ts) for observations matching *query* from metadata alone, or None."""
+        if query.limit_val is not None or query.offset_val:
+            return iter_time_bounds(self.query(query))
         first = _next_and_close(
-            self.query(replace(q, order_field="ts", order_desc=False, limit_val=1))
+            self.query(replace(query, order_field="ts", order_desc=False, limit_val=1))
         )
         if first is None:
             return None
         last = _next_and_close(
-            self.query(replace(q, order_field="ts", order_desc=True, limit_val=1))
+            self.query(replace(query, order_field="ts", order_desc=True, limit_val=1))
         )
         assert last is not None
         return (float(first.ts), float(last.ts))
 
-    def has_timestamp_outside(self, ts: float, q: StreamQuery | None = None) -> bool:
-        """True if any observation matching *q* carries a timestamp other than *ts*."""
-        query = StreamQuery() if q is None else q
+    def has_timestamp_outside(self, ts: float, query: StreamQuery | None = None) -> bool:
+        """True if any observation matching *query* carries a timestamp other than *ts*."""
+        if query is None:
+            query = StreamQuery()
         if query.limit_val is not None or query.offset_val:
             return iter_has_timestamp_outside(self.query(query), ts)
         for desc in (False, True):
