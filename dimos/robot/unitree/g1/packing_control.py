@@ -153,9 +153,7 @@ class PickupGuidance:
                     placing=program.phase == "set",
                     hand=program.hand,
                     wrist_led=program.wrist_led,
-                    pocket_xy_m=program.pocket_xy_m
-                    if program.wrist_led and program.phase == "set"
-                    else None,
+                    pocket_xy_m=program.pocket_xy_m if program.phase == "set" else None,
                     actual=actual,
                     reference=reference,
                     surface=program.feedback.site.source.height,
@@ -362,9 +360,14 @@ class PackingControl(ABC):
         if self.execution.state == "cancelled":
             self.drive.fill(0)
             return
+        # Recovery starts at the measured hand. Its clear target already
+        # includes the servo displacement at the missed pinch.
+        backing_out = pickup is not None and pickup.recovery is not None and pickup.phase == "clear"
+        if backing_out:
+            policy = None
         if update is not None:
             start = actual
-            if self._trajectory is not None:
+            if self._trajectory is not None and not backing_out:
                 current = self._trajectory.window(now - self._start_time, [0])
                 start = KeypointPoses(current.positions[0], current.orientations[0])
             if isinstance(update.walk, PlantedFeet):
@@ -497,16 +500,16 @@ class PackingControl(ABC):
                 policy.reset(key, pickup._pickup_opening)
             if update is not None and pickup.phase == "set" and pickup._refinements == 0:
                 policy.reset(f"{self.execution.execution_id}-set", pickup._pickup_opening)
-            if pickup.phase == "move":
-                # Blend the learned lift offset out along the transfer spline.
+            if pickup.phase in ("move", "retract"):
+                # Keep the lateral correction until the hand is clear.
+                # Remove it along the same spline as the horizontal transit.
                 fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
                 blend = fraction**3 * (10 + fraction * (-15 + 6 * fraction))
                 wrists[pickup.hand] += (1.0 - blend) * inv.apply(policy.command.offset)
             elif pickup.phase in ("set", "release", "clear"):
                 fraction = min(1.0, (now - self._start_time) / self._trajectory.duration)
                 policy.step(pickup, now, actual, reference, fraction)
-                weight = 1.0 - fraction if pickup.phase == "clear" else 1.0
-                wrists[pickup.hand] += weight * inv.apply(policy.command.offset)
+                wrists[pickup.hand] += inv.apply(policy.command.offset)
             elif pickup.phase == "open":
                 wrists[pickup.hand] += inv.apply(policy.command.offset)
             elif pickup.phase in ("lower", "close", "lift"):
@@ -517,6 +520,8 @@ class PackingControl(ABC):
                 )
                 policy.step(pickup, now, actual, reference, progress)
                 wrists[pickup.hand] += inv.apply(policy.command.offset)
+                if pickup.phase == "close":
+                    pickup.observe_close(policy.command.opening)
                 if pickup.phase != "lift":
                     self._opening(pickup.hand, policy.command.opening)
         # Empty-handed approach is a base move. Keep the last arm pose

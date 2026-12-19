@@ -29,6 +29,7 @@ from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
@@ -41,6 +42,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.localize.pump_bottles import (
     MAX_BOTTLE_WIDTH_M,
+    MIN_BOTTLE_WIDTH_M,
     XY,
     PumpInventory,
     RimClearance,
@@ -49,7 +51,7 @@ from dimos.perception.localize.pump_bottles import (
     inventory,
 )
 from dimos.perception.localize.rim import RimTracker
-from dimos.perception.localize.scene_centers import SceneCenters
+from dimos.perception.localize.scene_centers import SceneCenters, associate_centers, fuse_centers
 from dimos.perception.localize.support_plane import refine_level_support
 from dimos.robot.unitree.g1.carry import GRIP_PIVOT_M, CarryActor, CarryPitch, pitch_about_grip
 from dimos.robot.unitree.g1.kitchen_workspace import Station, TaskFrame
@@ -543,7 +545,16 @@ def _rim_registration(
     return odom, (openings[0], openings[1])
 
 
-def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
+def _local_centers(view: PumpInventory) -> FloatArray:
+    """Express detections in the moving container's frame, resolving the rim's half-turn symmetry."""
+    box = view.container.to_matrix()
+    axis = box[:2, 0]
+    yaw = (np.arctan2(-axis[0], axis[1]) + np.pi / 2) % np.pi - np.pi / 2
+    points = np.asarray(view.packed).reshape(-1, 2) - box[:2, 3]
+    return np.asarray(points @ Rotation.from_euler("z", yaw).as_matrix()[:2, :2], dtype=np.float64)
+
+
+def _vacancy(stock: Stock, packed: FloatArray, prior: FloatArray | None = None) -> Stock:
     """Keep each wrist on its own side, then fit the final bottle into the widest gap."""
     side = _ROW_M if stock.hand else -_ROW_M
     # A front bottle can obstruct the wrist on its way to a deeper one.
@@ -554,9 +565,20 @@ def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
         "z", stock.yaw_rad
     ).as_matrix()[:2, :2]
     cost = np.sum((local[:, None] - np.asarray(cells)) ** 2, axis=2)
-    occupied = cost.argmin(axis=1)
+    if stock.view is not None and stock.view.learned:
+        # Distinct tracks can share the same nearest nominal slot.
+        occupied = np.full(len(local), -1)
+        rows, cols = linear_sum_assignment(cost)
+        occupied[rows] = cols
+    else:
+        occupied = cost.argmin(axis=1)
+    if prior is not None:
+        # A matched track has a newer location. Only unseen tracks
+        # contribute a second clearance estimate.
+        matches = associate_centers(local, prior, MIN_BOTTLE_WIDTH_M)
+        prior = np.delete(prior, matches[matches >= 0], axis=0)
     best: Stock | None = None
-    best_gap = 0.0
+    best_gap = -np.inf
     for index, (x, y) in enumerate(cells):
         if index in occupied:
             continue
@@ -579,12 +601,18 @@ def _vacancy(stock: Stock, packed: FloatArray) -> Stock:
         # space at both ends rather than accepting the first unassigned cell.
         distances = np.linalg.norm(local - [x, center], axis=1)
         gap = float(np.min(distances, initial=MAX_BOTTLE_WIDTH_M))
-        if gap >= 0.045 and gap > best_gap:
-            best_gap = gap
+        # A previously visible object may now be occluded. Use its last
+        # location to rank free space, never to declare a slot occupied.
+        score = gap
+        if prior is not None:
+            remembered = np.linalg.norm(prior - [x, center], axis=1)
+            score = min(gap, float(remembered.min(initial=gap)))
+        if gap >= 0.045 and score > best_gap:
+            best_gap = score
             best = replace(stock, pocket=(x, y, 0.007), row_shift_m=center - y)
             # With more bottles waiting, crossing the tote trades a short
             # transfer for two long reaches with opposing wrists.
-            if stock.loose_count != 1:
+            if stock.loose_count != 1 and score == gap:
                 return best
     if best is None:
         raise ValueError("No visible vacant insertion pocket")
@@ -630,6 +658,8 @@ class PackingFeedback:
         # The stepped pickup experiment records each synchronized input pair.
         self._hands: tuple[float, JointState, JointState] | None = None
         self._before_final: PumpInventory | None = None
+        self._prior_centers: FloatArray | None = None
+        self._source_loose: tuple[XY, ...] = ()
         self._counts: deque[tuple[float, PumpInventory]] = deque(maxlen=8)
         self._rims: deque[tuple[float, RimClearance]] = deque(maxlen=8)
 
@@ -851,17 +881,20 @@ class PackingFeedback:
     ) -> Stock:
         """Acquire the current targets and the measured worktop pose."""
         stock = self._measure(now, stage, after=after, before=before)
-        if (
-            stage == "loaded"
-            and before is not None
-            and before.bottle is not None
-            and stock.view
-            and not stock.view.learned
-        ):
-            self._before_final = before.view if before.loose_count == 1 else None
+        if stage == "loaded" and before is not None and before.bottle is not None and stock.view:
+            if stock.view.learned and before.view is not None:
+                # Carry only observations from the previous pick across the
+                # manipulation. Never copy a predicted position back as evidence.
+                self._prior_centers = _local_centers(before.view)
+                self._source_loose = stock.view.loose
+            else:
+                self._before_final = before.view if before.loose_count == 1 else None
         if stage == "delivered" and not nearest_landing:
             if np.linalg.norm(stock.tote[:2] - self.site.goal_xy_m) > 0.025:
                 raise ValueError("Observed delivery is outside the landing tolerance")
+        if stage == "delivered":
+            self._prior_centers = None
+            self._source_loose = ()
         return stock
 
     def source_rim(self, now: float, *, after: float = -np.inf) -> FloatArray:
@@ -997,6 +1030,10 @@ class PackingFeedback:
             view = replace(view, completion_logit=float(np.mean(scores)))
         packed = view.packed
         if learned:
+            local_centers = fuse_centers([_local_centers(v) for v in recent], MIN_BOTTLE_WIDTH_M)
+            basis = Rotation.from_euler("z", angle).as_matrix()[:2, :2]
+            packed = tuple((float(x), float(y)) for x, y in local_centers @ basis.T + center[:2])
+            view = replace(view, packed=packed)
             loose = len(recent[-1].loose)
         elif stage != "rim" and len(packed) < expected:
             packed = recent[-1].occupied(_POCKETS)
@@ -1013,7 +1050,15 @@ class PackingFeedback:
         # A nearby object can hide this target in a prior exposure. Never
         # average coordinates from different objects across that occlusion.
         latest = np.asarray(recent[-1].loose)
-        target = latest[np.argmax(latest[:, 0] + 0.06 * latest[:, 1])]
+        # A viewpoint change can split a packed crown into a second,
+        # loose detection. Prefer targets confirmed on the source bench
+        # before the step, using only live positions to reach.
+        rank = latest[:, 0] + 0.06 * latest[:, 1]
+        if learned and self._source_loose:
+            previous = associate_centers(latest, np.asarray(self._source_loose), MIN_BOTTLE_WIDTH_M)
+            target = latest[np.lexsort((rank, previous >= 0))[-1]]
+        else:
+            target = latest[np.argmax(rank)]
         matches = [
             (view, int(np.linalg.norm(np.asarray(view.loose) - target, axis=1).argmin()))
             for view in recent
@@ -1046,7 +1091,7 @@ class PackingFeedback:
         # Test occupancy at the physical bottle center, including for the
         # last loose bottle. The wrist offset is not a second occupancy test.
         if not self.bottle_only:
-            stock = _vacancy(stock, np.asarray(packed))
+            stock = _vacancy(stock, np.asarray(packed), self._prior_centers if learned else None)
         elif any(np.linalg.norm(p - stock.insertion[:2]) < 0.045 for p in packed):
             raise ValueError("Check bottle pickup and vacant insertion pocket")
         if (
@@ -1196,10 +1241,11 @@ class PackingApproach:
             raise ValueError("Stand upright before approaching the bench")
         goal = site.frame.rotation.inv().apply(torso - site.frame.origin)
         station = Station(goal, 0.0)
-        # Both wrists can reach the rim from a stance offset from the
-        # mark. Check the same geometry before and after any footsteps.
         aligned = not station.alignment(pelvis, q)
-        if stock is not None and _within_reach(site, stock, actual, policy):
+        # A single shoulder can exploit an offset stance. Recenter both
+        # shoulders on the rim after the last one-handed reach.
+        center_on_rim = not loading and policy is not None and policy.reach_actor is not None
+        if stock is not None and not center_on_rim and _within_reach(site, stock, actual, policy):
             aligned = not Station(np.array([*pelvis[:2], goal[2]]), 0.0).alignment(pelvis, q)
         if aligned:
             if occlusion is not None:
@@ -1304,7 +1350,10 @@ def _stages(
             # towards the packed row. Leave space for both opening fingers.
             _, y, _ = stock.pocket
             if y:
-                slot[1] += np.sign(y) * 0.018
+                # Rear targets already include the wrist-to-bottle bias.
+                # Preserve the trained outer offset for the front row.
+                if front or policy.reach_actor is None:
+                    slot[1] += np.sign(y) * 0.018
                 if front:
                     seat_m = 0.078 if stock.hand else 0.070
                     slot[:2] += [0.021, -0.004] if stock.hand else [-0.002, -0.015]
@@ -1336,7 +1385,7 @@ def _stages(
         descent = policy.wrist_descent_s if stock.past_center else None
         rear = stock.tote[0] - pick[0] > site.tote_m[1] / 2
         grip_height = 0.0
-        clearance = height_m if stock.hand else 0.17
+        clearance = height_m
         if descent:
             grip_height = -0.012 if rear else -0.016
             if rear:
@@ -1624,6 +1673,14 @@ class PackingProgram(PoseProgram):
             )
         return bool(np.linalg.norm(center - self.placement_goal) <= tolerance)
 
+    def observe_close(self, opening: float) -> None:
+        """Remember a commanded reversal while the gripper is closing on a bottle."""
+        sample = self.feedback.shafts[self.hand]
+        assert sample is not None
+        shaft = sample.motor.position[0]
+        if shaft <= _BOTTLE_SHAFT_MAX and _DEX.opening_position(opening) > shaft:
+            self._empty_close = True
+
     def _grip(self, now: float) -> None:
         if self.phase not in (
             "lift",
@@ -1744,25 +1801,23 @@ class PackingProgram(PoseProgram):
             measured.positions[self.hand] = observed.positions[self.hand]
             measured.orientations[self.hand] = observed.orientations[self.hand]
             observed = measured
-        # The wrist camera already aligns a held bottle horizontally.
-        # Correct only the pinch height here. Rotating a seated bottle
-        # back to a nominal wrist pose levers it against its neighbours.
-        seating = (
-            self.phase == "set"
-            and self.wrist_led
+        # When the wrist camera owns lateral alignment, correct only
+        # pinch height. A second XY correction chases the pre-contact
+        # bottle position or levers a seated bottle against its neighbours.
+        vertical_only = (
+            self.phase in ("lower", "set")
             and self.policy.reach_actor is not None
             and self.stock is not None
             and self.stock.pocket is not None
-            and self.stock.pocket[0] > 0
         )
-        if seating or self.phase in ("tote_over", "tote_lower"):
+        if vertical_only or self.phase in ("tote_over", "tote_lower"):
             # Align the distal tips above the lip, then the grasp centers
             # when seated. Include the displacement due to wrist tilt.
             tool = [_HAND_LENGTH_M if self.phase == "tote_over" else GRIP_PIVOT_M, 0.0, 0.0]
             actual = _rotation(observed.orientations).apply(tool)
             desired = _rotation(goal.orientations[:2]).apply(tool)
             measured_tips = observed.positions + actual - desired
-            if seating:
+            if vertical_only:
                 measured_tips[:, :2] = goal.positions[:2, :2]
             xyz = refine_wrist_positions(
                 goal.positions,
@@ -1886,8 +1941,9 @@ class PackingProgram(PoseProgram):
                 True,
                 self.last_pose,
                 after=self.recovery.reference_end,
+                # The direct extended reach just missed. Reassess the
+                # normal stance from the new view before reaching again.
                 require_inventory=True,
-                policy=self.policy,
             )
             self._retry(approach)
         if self.phase == "close":
@@ -1896,7 +1952,7 @@ class PackingProgram(PoseProgram):
             sample = self.feedback.shafts[self.hand]
             if sample and sample.captured >= self.reference_end - self.stages[self.index].duration:
                 motor = sample.motor
-                if motor.position[0] < _BOTTLE_SHAFT_MIN and abs(motor.effort[0]) <= 0.08:
+                if motor.position[0] < _BOTTLE_SHAFT_MIN:
                     self._empty_close = True
         self._grip(now)
         if self.waiting:
@@ -2064,18 +2120,20 @@ class PackingRecovery(PoseProgram):
         if empty_at is None:
             pickup.check_release(initial)
         stages = []
-        raised, over = pickup.stages[:2]
+        raised = pickup.stages[0]
         if pickup.phase in ("lower", "close"):
             # First move straight up at the observed pickup, keeping the wrist
             # orientation. Never sweep across the bottle with partly closed fingers.
             high = KeypointPoses(initial.positions[[4, 5, 1]], initial.orientations[[4, 5, 1]])
             hand = pickup.hand
+            # The optional raise is absent when the wrists start parked.
+            over = next(stage for stage in pickup.stages if stage.name == "over")
             # Retreat past the dispenser even with a shallow pregrasp.
             high.positions[hand, 2] = max(
                 high.positions[hand, 2] + 0.15, over.target.positions[hand, 2]
             )
             stages.append(PoseStage("clear", high, 1.95, 1.0))
-        if pickup.phase not in ("prepare", "raise"):
+        if raised.name == "raise" and pickup.phase not in ("prepare", "raise"):
             stages.append(PoseStage("withdraw", raised.target, 2.85, 1.0))
         stages.append(PoseStage("return", pickup.home, raised.duration, 1.0))
         super().__init__(tuple(stages), settle_seconds=_TRACKING_S)

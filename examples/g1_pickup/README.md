@@ -515,8 +515,20 @@ simulated scene, including bottles outside the camera view. At inference
 the model has only the image features, so it can still miss a hidden bottle.
 The exported graph returns both the center field and a scene logit in one
 pass. After a successful release the example averages logits across the
-registered views and reports the observed state. The visible counts are
-diagnostics. They do not determine whether the learned routine advances.
+registered views and reports the observed state. The model score determines whether
+the learned routine advances. The count shown at release includes distinct
+centers observed across the current group of registered views.
+
+For placement, the provider aligns detections in the moving tote frame. It
+associates each center at most once per exposure and assigns visible centers
+to distinct slots. The view before the last pickup helps rank gaps when a
+neighbor disappears. Across a stance change the planner prefers a loose
+target seen again on the source bench. Only current detections supply
+grasp coordinates. Previously observed objects that remain visible use
+their newest positions when ranking gaps.
+After a miss, the existing retry withdraws and observes the worktop again.
+The experiment records shaft position, effort and the measured insertion
+target alongside each wrist decision in `decisions.json`.
 
 With a scene model, `--delivery` uses a version 3 contextual routine. After
 the pick and place pair, `ready` repeats the pair and `loaded` advances to

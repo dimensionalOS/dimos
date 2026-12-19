@@ -301,6 +301,8 @@ def _miss_trial(
     second_miss: bool = False,
     stop_at: str = "",
     shaft: float = 1.79,
+    closing_effort: float = 0.0,
+    reopen: float | None = None,
     inventory: bool = True,
 ) -> tuple[PackingActions, KeypointPoses, float, list[tuple[int, str]]]:
     inputs = PackingFeedback(SITE, bottle_only=True)
@@ -324,15 +326,18 @@ def _miss_trial(
         if first_tick:
             phases.append(phase)
         if program.phase == "close" and (program.attempt == 1 or second_miss):
-            # The actor reopens before the end of the squeeze. Retain the
-            # observed unloaded stroke, not just the final aperture.
+            # The shaft can cross the empty width under drive effort.
+            # The actor then reopens and the effort settles at the wider gap.
+            position, effort = (shaft, closing_effort) if first_tick else (4.5, 0.0)
             inputs.hands(
                 now,
-                motor(now, "left", shaft if first_tick else 4.5, 0),
+                motor(now, "left", position, effort),
                 motor(now, "right", 5.4, 0),
             )
         else:
             _hands(inputs, now, closed=not program.opening)
+        if program.phase == "close" and first_tick and reopen is not None:
+            program.observe_close(reopen)
         if program.phase == stop_at:
             run.cancel("Operator stopped motion", now)
             break
@@ -347,8 +352,9 @@ def _miss_trial(
     return owner, pose, now, phases
 
 
-def test_empty_close_reobserves_displaced_bottle_before_second_grasp() -> None:
-    owner, pose, now, phases = _miss_trial(retry=True)
+@pytest.mark.parametrize("closing_effort", [0.0, -0.3], ids=["unloaded", "under-drive"])
+def test_empty_close_reobserves_displaced_bottle_before_second_grasp(closing_effort: float) -> None:
+    owner, pose, now, phases = _miss_trial(retry=True, closing_effort=closing_effort)
     assert owner.execution and owner.execution.running, owner.current
     program = owner.execution.program
     assert isinstance(program, PackingProgram) and program.stock is not None
@@ -385,6 +391,13 @@ def test_no_grasp_after_withdrawal_can_start_a_new_pick(retry: bool) -> None:
     ready.resolve(PICK_BOTTLE, ready.revision)
     assert owner.execution is not None
     assert owner.prepare(PICK_BOTTLE, now + 0.23, pose) is not owner.execution.program
+
+
+def test_policy_reopening_above_empty_width_reobserves_before_retry() -> None:
+    owner, _, _, phases = _miss_trial(retry=True, shaft=2.13, reopen=0.71)
+    assert owner.execution and owner.execution.running
+    assert (1, "return") in phases and (2, "lift") in phases
+    assert (1, "lift") not in phases
 
 
 def test_ambiguous_closure_does_not_trigger_automatic_reach() -> None:

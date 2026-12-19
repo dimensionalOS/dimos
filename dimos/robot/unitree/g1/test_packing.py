@@ -44,7 +44,12 @@ from dimos.robot.unitree.g1.carry import (
 )
 from dimos.robot.unitree.g1.gravity_support import GravitySupport, _project
 from dimos.robot.unitree.g1.manipulation import ProgramExecution
-from dimos.robot.unitree.g1.motion_reference import FloatArray, KeypointPoses, MotorTargets
+from dimos.robot.unitree.g1.motion_reference import (
+    FloatArray,
+    KeypointPoses,
+    MotorTargets,
+    SparseReference,
+)
 from dimos.robot.unitree.g1.packing import (
     ArmHome,
     CarryAttitude,
@@ -58,6 +63,7 @@ from dimos.robot.unitree.g1.packing import (
     WristFeedback,
 )
 from dimos.robot.unitree.g1.packing_actions import PackingActions
+from dimos.robot.unitree.g1.pickup_policy import PickupRequest
 from dimos.robot.unitree.g1.tote_walk import OpposingTables, PickupSteps
 from dimos.spec.actions import Action
 
@@ -1966,3 +1972,117 @@ def test_scene_decision_uses_observations_independently_of_the_count() -> None:
         )
     assert feedback.source_loaded(2.25)
     assert feedback.stock(2.25, "loaded").packed_count == 3
+
+
+def test_previous_pick_protects_hidden_center_after_tote_moves() -> None:
+    feedback = PackingFeedback(SITE)
+    # A pump disappears behind its new neighbour after the fifth insertion.
+    prior = [(-33, -72), (-4, -3), (0, 83), (46, -43)]
+    visible = [(-45, -76), (-9, 86), (43, -45), (48, 24)]
+
+    def expose(t: float, points: list[tuple[int, int]], yaw: float, shift: float) -> None:
+        view = observed(t, displacement=shift)
+        m = view.container.to_matrix()
+        rotation = Rotation.from_euler("z", yaw).as_matrix()
+        m[:3, :3] = rotation @ m[:3, :3]
+        transform = Transform.from_matrix(m, frame_id="survey", child_frame_id="bin", ts=t)
+        xy = np.asarray(points) @ rotation[:2, :2].T / 1000 + m[:2, 3]
+        feedback.count(
+            t,
+            replace(
+                view,
+                container=transform,
+                packed=tuple((x, y) for x, y in xy),
+                learned=True,
+                completion_logit=-1.0,
+            ),
+        )
+
+    for t in (1.0, 1.12):
+        expose(t, prior, 0.0, 0.0)
+    before = feedback.stock(1.13, "ready")
+    for t in (2.0, 2.12):
+        expose(t, visible, 0.1, 0.015)
+    seen = feedback.stock(2.13, "loaded", before=before)
+    assert seen.view and not seen.view.load_complete
+    assert seen.packed_count == 4
+    next_pick = feedback.stock(2.13, "ready")
+    assert next_pick.pocket == pytest.approx((0.0387, 0.084, 0.007))
+    # Repeated queries do not reinforce the missing observation.
+    assert feedback.stock(2.13, "ready").pocket == next_pick.pocket
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_near_pick_uses_measured_slot_and_withdraws_vertically(side: int) -> None:
+    inputs = PackingFeedback(SITE)
+    pose = standing()
+    stock = packing.Stock(
+        np.array([-0.455, 0.0, 0.75]),
+        np.array([-0.40, side * 0.25, 0.75]),
+        pocket=(-0.0387, side * 0.084, 0.007),
+    )
+    plan = PackingApproach(True, stock.tote, stock, ())
+    policy = _learned_program()
+    program = PackingProgram(policy, inputs, plan, pose)
+    hand = stock.hand
+    poses = {stage.name: stage.target.positions[hand] for stage in program.stages}
+    assert poses["clear"][2] >= poses["move"][2]
+    np.testing.assert_allclose(poses["clear"][:2], poses["release"][:2])
+    program.index = next(i for i, stage in enumerate(program.stages) if stage.name == "set")
+    _hands(inputs, 10.0, closed=True)
+    requests: list[PickupRequest] = []
+    guidance = packing_control.PickupGuidance(requests.append)
+    reference = SparseReference("three_point", pose.positions[None], pose.orientations[None])
+    guidance.step(program, 10.0, pose, reference, 0.25)
+    assert not program.wrist_led
+    assert requests[0].pocket_xy_m == pytest.approx((0.4937, -side * 0.084))
+
+
+def test_new_view_prefers_a_live_source_track_over_a_split_crown() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        inputs.count(t, replace(observed(t), learned=True, packed=()))
+    before = inputs.stock(1.13, "ready")
+    for t in (2.0, 2.12):
+        inputs.count(
+            t, replace(observed(t), learned=True, loose=((-0.57, -0.23),), packed=PACKED[:1])
+        )
+    inputs.stock(2.13, "loaded", before=before)
+    for t in (3.0, 3.12):
+        inputs.count(
+            t,
+            replace(
+                observed(t), learned=True, loose=((-0.568, -0.23), (-0.4, -0.1)), packed=PACKED[:1]
+            ),
+        )
+    target = inputs.stock(3.13, "ready", after=2.5)
+    np.testing.assert_allclose(target.bottle, [-0.568, -0.23, SITE.source.height])
+    for t in (4.0, 4.12):
+        inputs.count(t, replace(observed(t), learned=True, loose=(), packed=PACKED[:1]))
+    with pytest.raises(packing.InventoryOccludedError):
+        inputs.stock(4.13, "ready", after=3.5)
+
+
+def test_open_row_keeps_the_short_transfer_for_the_active_wrist() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        view = replace(
+            observed(t),
+            learned=True,
+            packed=tuple((-0.49, y) for y in (-0.084, 0.0, 0.084)),
+            loose=((-0.40, -0.25), (-0.57, 0.24), (-0.57, -0.24)),
+        )
+        inputs.count(t, view)
+    stock = inputs.stock(1.13, "ready")
+    assert stock.pocket == pytest.approx((0.0387, -0.084, 0.007))
+
+
+def test_two_handed_tote_approach_recenters_after_one_armed_pick() -> None:
+    inputs = PackingFeedback(SITE)
+    for t in (1.0, 1.12):
+        inputs.count(t, replace(observed(t, full=True), learned=True, completion_logit=1.0))
+    plan = PackingApproach.plan(
+        inputs, 1.13, False, _approaching(0.0, 0.0, 0.081), policy=_learned_program()
+    )
+    assert [s.name for s in plan.stages] == ["steady", "align"]
+    assert plan.stages[-1].target.positions[2, 1] == pytest.approx(0.0)
