@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 import threading
 import time
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -262,8 +263,8 @@ def _written(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def _blueprint(job: Path) -> Blueprint:
-    return autoconnect(FakeBase.blueprint(), Orchestrator.blueprint(file=job))
+def _blueprint(job: Path, **config: Any) -> Blueprint:
+    return autoconnect(FakeBase.blueprint(), Orchestrator.blueprint(file=job, **config))
 
 
 def test_the_job_file_fits_the_blueprint(tmp_path: Path) -> None:
@@ -371,9 +372,9 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
 ) -> None:
     # No status ever matches, so Going stays active with go_to under way.
     assert JOB.count("SUCCEEDED = 3") == 1
-    coordinator = build(
-        _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
-    )
+    # no cancel deadline, so the replies don't depend on how fast the engine ends
+    job = _written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99"))
+    coordinator = build(_blueprint(job, cancel_deadline_s=threading.TIMEOUT_MAX))
     assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
     coordinator.get_instance(Orchestrator).stop()
     assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
@@ -381,9 +382,9 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
 
 def test_the_orchestration_stops_and_starts_again_on_request(tmp_path: Path, build: Build) -> None:
     # No status ever matches, so Going stays active with go_to under way.
-    coordinator = build(
-        _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
-    )
+    # no cancel deadline, so the replies don't depend on how fast the engine ends
+    job = _written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99"))
+    coordinator = build(_blueprint(job, cancel_deadline_s=threading.TIMEOUT_MAX))
     orchestrator = coordinator.get_instance(Orchestrator)
     base = coordinator.get_instance(FakeBase)
     assert base.calls_once_there_are(1) == ["go_to lobby"]
