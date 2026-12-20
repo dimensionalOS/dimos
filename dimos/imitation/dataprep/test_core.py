@@ -503,7 +503,7 @@ def _tagged_frames(times: list[float]) -> list[_Obs]:
 
 @pytest.mark.parametrize(("left_ms", "spread_ms"), [(-15, 30), (15, 15)])
 def test_camera_spread_distinguishes_equal_target_errors(left_ms: int, spread_ms: int) -> None:
-    grid = [10 + i / 30 for i in range(4)]
+    grid = [10 + frame_index / 30 for frame_index in range(4)]
     store = _FakeStore(
         {
             "overhead": _tagged_frames(grid),
@@ -539,7 +539,7 @@ def test_camera_spread_distinguishes_equal_target_errors(left_ms: int, spread_ms
 def test_camera_timing_matches_emitted_frames(
     quality: QualityConfig, tolerance_ms: int, tags: list[int], filled: list[bool], spread_ms: float
 ) -> None:
-    grid = [10 + i / 30 for i in range(4)]
+    grid = [10 + frame_index / 30 for frame_index in range(4)]
     store = _FakeStore(
         {"top": _tagged_frames(grid), "side": _tagged_frames([10, 10.05, 10.09, 10.1])}
     )
@@ -551,9 +551,9 @@ def test_camera_timing_matches_emitted_frames(
     samples = list(iter_episode_samples(store, episode, streams, sync, quality))
 
     assert report.valid, report.rejection_reasons
-    assert [s.ts for s in samples] == pytest.approx(grid)
-    assert [s.observation["wrist"][0, 0, 0] for s in samples] == tags
-    assert [s.complementary_info["is_filled"].item() for s in samples] == filled
+    assert [sample.ts for sample in samples] == pytest.approx(grid)
+    assert [sample.observation["wrist"][0, 0, 0] for sample in samples] == tags
+    assert [sample.complementary_info["is_filled"].item() for sample in samples] == filled
     assert report.filled_frames == sum(filled)
     assert report.max_camera_spread_ms == pytest.approx(spread_ms)
     assert report.reused_video_frames == {"top": 0, "side": 1}
@@ -617,13 +617,16 @@ def test_command_age_tracks_emitted_labels_across_zero(
 ) -> None:
     period = 1 / 30
     phase_s = phase_ms / 1000
-    names = [f"joint{i}" for i in range(14)]
+    names = [f"joint{joint_index}" for joint_index in range(14)]
     store = _FakeStore(
         {
-            "camera": _tagged_frames([i * period for i in range(10)]),
+            "camera": _tagged_frames([frame_index * period for frame_index in range(10)]),
             "commands": [
-                _Obs(i * period + phase_s, JointState(name=names, position=[i] * len(names)))
-                for i in range(-1, 10)
+                _Obs(
+                    command_index * period + phase_s,
+                    JointState(name=names, position=[command_index] * len(names)),
+                )
+                for command_index in range(-1, 10)
             ],
         }
     )
@@ -640,9 +643,9 @@ def test_command_age_tracks_emitted_labels_across_zero(
     assert report.emitted_frames == report.expected_frames == 10
     assert report.max_alignment_error_ms == 0
     assert report.filled_frames == 0
-    assert [s.observation["camera"][0, 0, 0] for s in samples] == list(range(10))
-    labels = [s.action["target"].tolist() for s in samples]
-    assert labels == [[first_label + i] * len(names) for i in range(10)]
+    assert [sample.observation["camera"][0, 0, 0] for sample in samples] == list(range(10))
+    labels = [sample.action["target"].tolist() for sample in samples]
+    assert labels == [[first_label + frame_index] * len(names) for frame_index in range(10)]
     assert report.model_dump()["max_command_age_ms"] == pytest.approx({"target": age_ms})
 
 
@@ -673,7 +676,7 @@ def test_command_age_uses_only_projected_joints_in_emitted_frames() -> None:
 
     assert not report.valid  # Malformed final image must not contribute another 40 ms.
     assert report.emitted_frames == len(samples) == 2
-    assert [s.action["all"].tolist() for s in samples] == [[4, 2, 5], [4, 2, 5]]
+    assert [sample.action["all"].tolist() for sample in samples] == [[4, 2, 5], [4, 2, 5]]
     assert report.max_command_age_ms == pytest.approx({"all": 600040, "grip": 40})
 
 
