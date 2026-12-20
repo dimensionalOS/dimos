@@ -137,9 +137,15 @@ class Built:
 
 
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> Built:
-    spec, geoms = world_and_geoms(scene, simulated)
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    # Each reader of the scene opens a stage of it; composed once (~2 s for a big scene), they share that one.
+    stages = pxr.Usd.StageCache()
+    with pxr.Usd.StageCacheContext(stages):
+        spec, geoms = world_and_geoms(scene, simulated)
+        opacity = usd_opacity(Path(scene))
     _colliding_meshes_have_volume(spec, geoms)
-    opacity = usd_opacity(Path(scene))
     visuals, chain = take_visuals(spec, opacity, geoms)
     # Compiling drops every geom touching nothing, every material and texture and the meshes only they used, all at once (one spec.delete each would copy the model each time).
     spec.compiler.discardvisual = True
