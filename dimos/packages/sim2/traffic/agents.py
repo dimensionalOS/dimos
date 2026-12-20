@@ -787,12 +787,23 @@ class Traffic:
             if to_line > 1.5 or agent.v > 0.3:
                 return False
             since = self.arrived.setdefault(i, self.time)
-            for k, t in self.arrived.items():
+            for k, t in list(self.arrived.items()):
                 other = self.agents[k]
+                # only a car still stopped at this junction's line counts: one that drove on, turned off or came
+                # back in elsewhere would hold everyone after it for good
+                waiting = (
+                    not other.granted
+                    and self.junction_of.get(other.turn, -1) == j
+                    and self.lanes[other.path].length - other.s - CAR_LENGTH / 2 < 3.0
+                    and other.v < 0.5
+                )
+                if not waiting:
+                    if k != i:
+                        del self.arrived[k]
+                    continue
                 if (
                     k != i
                     and t < since
-                    and self.junction_of.get(other.turn, -1) == j
                     and (other.turn == connector or other.turn in self.crossing[connector])
                 ):
                     return False

@@ -477,3 +477,43 @@ def test_crowds_meeting_face_to_face_on_a_narrow_sidewalk_pass_each_other() -> N
             )
     for name, x in furthest.items():
         assert (x > 24) if east[name] else (x < 6), (name, x)
+
+
+def test_an_all_way_stop_forgets_a_car_that_left_without_going_through() -> None:
+    """A car that stopped at an all-way stop and then left another way (re-entered elsewhere) kept its place in the
+    stop's queue: every car after it waited for good."""
+    traffic = Traffic(_crossing(signalled=False), seed=3, cars=0)
+    gone = Agent(
+        "gone",
+        "car",
+        np.array([-30.0, -1.75]),
+        0.0,
+        0.0,
+        2.3,
+        path="e_in",
+        s=30.0,
+        mode="drive",
+        turn="c_e",
+    )
+    here = Agent(
+        "here",
+        "car",
+        np.array([1.75, -12.0]),
+        0.0,
+        math.pi / 2,
+        2.3,
+        path="n_in",
+        s=48.0,
+        mode="drive",
+        turn="c_n",
+    )
+    traffic.agents += [gone, here]
+    traffic.arrived[0] = -100.0  # "gone" stopped at the line long ago, then drove off
+    for _ in range(300):
+        traffic.step(0.1)
+        gone.s, gone.v, gone.xy = (
+            30.0,
+            0.0,
+            np.array([-30.0, -1.75]),
+        )  # it stays 20 m back, never at the line
+    assert traffic.passes[0] >= 1, "the car at the line waited for one that is not there"
