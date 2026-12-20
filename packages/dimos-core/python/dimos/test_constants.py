@@ -171,9 +171,9 @@ def test_working_files_use_the_checkout_or_state_directory(
         [
             sys.executable,
             "-c",
-            "import json\nfrom dimos import constants as c\n"
-            "print(json.dumps([c.IS_CHECKOUT, c.WRITE_ROOT, c.LOG_DIR, c.RECORDINGS_DIR, "
-            "c.DOWNLOADS_DIR], default=str))",
+            "import json\nfrom dimos import constants\n"
+            "print(json.dumps([constants.IS_CHECKOUT, constants.WRITE_ROOT, constants.LOG_DIR, "
+            "constants.RECORDINGS_DIR, constants.DOWNLOADS_DIR], default=str))",
         ],
         cwd=tmp_path,
         text=True,
@@ -192,7 +192,7 @@ def test_working_files_use_the_checkout_or_state_directory(
 def recordings_dir(env: dict[str, str]) -> tuple[str, str]:
     """RECORDINGS_DIR as a fresh process sees it under `env`, and what it logged."""
     done = subprocess.run(
-        [sys.executable, "-c", "from dimos import constants as c\nprint(c.RECORDINGS_DIR)"],
+        [sys.executable, "-c", "from dimos import constants\nprint(constants.RECORDINGS_DIR)"],
         env=env,
         capture_output=True,
         text=True,
