@@ -129,8 +129,15 @@ def _drop_spawn_volumes(spec: mujoco.MjSpec, geoms: list[Any], layer: Path) -> l
     from dimos.packages.sim2.protocols.scene import spawn_volume_paths
 
     volumes = spawn_volume_paths(layer)
+    # Gathered into one frame per body and deleted a frame at a time: each spec.delete copies the whole model.
+    frames: dict[str, Any] = {}
     for geom in [geom for geom in geoms if geom.name in volumes]:
-        spec.delete(geom)
+        body = geom.parent
+        if body.name not in frames:
+            frames[body.name] = body.add_frame()
+        geom.set_frame(frames[body.name])
+    for frame in frames.values():
+        spec.delete(frame)
     return [geom for geom in geoms if geom.name not in volumes]
 
 
