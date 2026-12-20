@@ -1,0 +1,696 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Honest stepped Sim2 harness for modular 10 Hz continuous G1 skills.
+
+Runs ``SkillPolicy`` -> ``SkillChunkExecutor`` -> ``BodyTarget`` -> ``SonicDex1Task``
+with zero legacy packing overrides, clean nominal MuJoCo restoration across randomized
+resets, exact solved contact auditing, and genuine FIFO sensor/actuator latency queues.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
+
+from dimos.control.tasks.g1_sonic_wbc_task.dex1 import SonicDex1Task
+from dimos.evals.agents.lib.g1_coordinator import BodyFeedback, SteppedG1, body_command
+from dimos.evals.environments.g1_packing import PackingConfig, _stage
+from dimos.evals.environments.lib.g1_plant import DEX1_PADS, SurveyedPlant, surveyed_plant
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
+from dimos.robot.unitree.g1.body_sim import G1BodySim
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
+from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, JOINT_NAMES, FloatArray
+from dimos.robot.unitree.g1.skill_control import (
+    ExecutorLimits,
+    SkillChunkExecutor,
+    SkillGoal,
+    SkillPolicy,
+    SkillProprioception,
+    SkillSensorPacket,
+    observe_proprioception,
+)
+from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator
+from dimos.sim2.camera import SimCamera
+from dimos.sim2.projection import wall_stamp
+from dimos.sim2.scene import SimSceneConfig
+from dimos.sim2.sensors.camera.module import SimCameraModule
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.simulation.scenes.surveyed_room import reviewed_usd
+
+PerturbationFn = Callable[[int, mujoco.MjModel, mujoco.MjData], None]
+
+
+@dataclass(frozen=True)
+class NominalPhysicsSnapshot:
+    """Snapshot of mutable MuJoCo physics arrays taken once right after scene compile."""
+
+    body_mass: NDArray[np.float64]
+    body_inertia: NDArray[np.float64]
+    actuator_forcerange: NDArray[np.float64]
+    geom_friction: NDArray[np.float64]
+    geom_priority: NDArray[np.int32]
+    integrator: int
+    cone: int
+    impratio: float
+    iterations: int
+
+    @classmethod
+    def capture(cls, model: mujoco.MjModel) -> NominalPhysicsSnapshot:
+        return cls(
+            body_mass=model.body_mass.copy(),
+            body_inertia=model.body_inertia.copy(),
+            actuator_forcerange=model.actuator_forcerange.copy(),
+            geom_friction=model.geom_friction.copy(),
+            geom_priority=model.geom_priority.copy(),
+            integrator=int(model.opt.integrator),
+            cone=int(model.opt.cone),
+            impratio=float(model.opt.impratio),
+            iterations=int(model.opt.iterations),
+        )
+
+    def restore(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        model.body_mass[:] = self.body_mass
+        model.body_inertia[:] = self.body_inertia
+        model.actuator_forcerange[:] = self.actuator_forcerange
+        model.geom_friction[:] = self.geom_friction
+        model.geom_priority[:] = self.geom_priority
+        model.opt.integrator = self.integrator
+        model.opt.cone = self.cone
+        model.opt.impratio = self.impratio
+        model.opt.iterations = self.iterations
+        mujoco.mj_setConst(model, data)  # type: ignore[attr-defined]
+
+
+@dataclass(frozen=True)
+class BodyPoseSnapshot:
+    """Rigid-body pose and velocity in both world and pelvis frames."""
+
+    pos_world: FloatArray
+    quat_wxyz_world: FloatArray
+    pos_pelvis: FloatArray
+    quat_wxyz_pelvis: FloatArray
+    lin_vel_world: FloatArray
+    tilt_deg: float
+
+
+@dataclass(frozen=True)
+class ContactSummary:
+    """Peak solved normal contact forces (Newtons) over one 50 Hz control tick."""
+
+    # Per bottle: ((left_f1, left_f2), (right_f1, right_f2))
+    bottle_pad_forces: dict[str, tuple[tuple[float, float], tuple[float, float]]]
+    bottle_source_force: dict[str, float]
+    bottle_tote_floor_force: dict[str, float]
+    bottle_other_robot_force: dict[str, float]
+    tote_pad_forces: tuple[tuple[float, float], tuple[float, float]]
+    tote_source_force: float
+    tote_dest_force: float
+    tote_other_robot_force: float
+    robot_fixture_force: float
+    left_foot_force: float
+    right_foot_force: float
+
+
+@dataclass(frozen=True)
+class PrivilegedSnapshot:
+    """Simulator ground-truth state available only to privileged teachers and graders."""
+
+    tick: int
+    sim_time: float
+    pelvis_pos_world: FloatArray
+    pelvis_quat_wxyz: FloatArray
+    source_height_m: float
+    dest_height_m: float
+    tote: BodyPoseSnapshot
+    bottles: dict[str, BodyPoseSnapshot]
+    contacts: ContactSummary
+
+
+@dataclass(frozen=True)
+class TickRecord:
+    """One 50 Hz step of an episode for grading, diagnostics, and dataset export."""
+
+    tick: int
+    sim_time: float
+    proprio: SkillProprioception
+    privileged: PrivilegedSnapshot
+    target: BodyTarget | None
+    policy_active: bool
+
+
+@dataclass(frozen=True)
+class EpisodeResult:
+    """Complete single-pass episode outcome and recorded trajectory."""
+
+    goal: SkillGoal
+    config: PackingConfig
+    completed_by_policy: bool
+    fault: str | None
+    ticks: tuple[TickRecord, ...]
+    decision_count: int
+    elapsed_sim_s: float
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _tilt_deg_from_wxyz(quat_wxyz: FloatArray) -> float:
+    cos_tilt = 1.0 - 2.0 * (float(quat_wxyz[1]) ** 2 + float(quat_wxyz[2]) ** 2)
+    return float(np.rad2deg(np.arccos(np.clip(cos_tilt, -1.0, 1.0))))
+
+
+class _ContactAccumulator:
+    """Fast O(ncon) per-substep contact force tracker across all bottles, tote, and pads."""
+
+    def __init__(self, model: mujoco.MjModel, config: PackingConfig) -> None:
+        self._model = model
+        self._bottles = (config.bodies.loose, *config.bodies.packed)
+        self._bottle_id_to_name = {model.body(name).id: name for name in self._bottles}
+        self._tote_id = model.body(config.bodies.tote).id
+        self._tote_bottom_geom = model.geom(config.bodies.bottom).id
+        self._source_geom = model.geom(config.bodies.source).id
+        self._dest_geom = model.geom(config.bodies.destination).id
+        self._floor_geom = model.geom(config.bodies.floor).id
+
+        pelvis_id = model.body("main/pelvis").id
+        self._robot_bodies = set(
+            int(b) for b in range(model.nbody) if int(model.body_rootid[b]) == pelvis_id
+        )
+        self._pad_body_to_idx = {model.body(name).id: idx for idx, name in enumerate(DEX1_PADS)}
+        self._left_foot_id = model.body("main/left_ankle_roll_link").id
+        self._right_foot_id = model.body("main/right_ankle_roll_link").id
+        self._world_bodies = set(
+            int(b) for b in range(model.nbody) if int(model.body_weldid[b]) == 0
+        )
+        self._wrench = np.zeros(6, dtype=np.float64)
+        self.reset()
+
+    def reset(self) -> None:
+        self._bottle_pads: dict[str, list[float]] = {
+            name: [0.0, 0.0, 0.0, 0.0] for name in self._bottles
+        }
+        self._bottle_source: dict[str, float] = {name: 0.0 for name in self._bottles}
+        self._bottle_tote_floor: dict[str, float] = {name: 0.0 for name in self._bottles}
+        self._bottle_other_robot: dict[str, float] = {name: 0.0 for name in self._bottles}
+        self._tote_pads = [0.0, 0.0, 0.0, 0.0]
+        self._tote_source = 0.0
+        self._tote_dest = 0.0
+        self._tote_other_robot = 0.0
+        self._robot_fixture = 0.0
+        self._left_foot = 0.0
+        self._right_foot = 0.0
+
+    def observe(self, _sim_time: float, data: mujoco.MjData) -> None:
+        model = self._model
+        # Accumulate peak per-substep normal force within one 50 Hz control tick.
+        sub_bottle_pads: dict[str, list[float]] = {
+            name: [0.0, 0.0, 0.0, 0.0] for name in self._bottles
+        }
+        sub_bottle_source: dict[str, float] = {name: 0.0 for name in self._bottles}
+        sub_bottle_tote_floor: dict[str, float] = {name: 0.0 for name in self._bottles}
+        sub_bottle_other_robot: dict[str, float] = {name: 0.0 for name in self._bottles}
+        sub_tote_pads = [0.0, 0.0, 0.0, 0.0]
+        sub_tote_source = 0.0
+        sub_tote_dest = 0.0
+        sub_tote_other_robot = 0.0
+        sub_robot_fixture = 0.0
+        sub_left_foot = 0.0
+        sub_right_foot = 0.0
+
+        geom_body = model.geom_bodyid
+        wrench = self._wrench
+        for idx in range(data.ncon):
+            contact = data.contact[idx]
+            g1, g2 = int(contact.geom[0]), int(contact.geom[1])
+            b1, b2 = int(geom_body[g1]), int(geom_body[g2])
+            mujoco.mj_contactForce(model, data, idx, wrench)
+            fn = float(max(0.0, wrench[0]))
+            if fn <= 0.0:
+                continue
+
+            # Feet / fixture contacts.
+            if (b1 == self._left_foot_id and g2 == self._floor_geom) or (
+                b2 == self._left_foot_id and g1 == self._floor_geom
+            ):
+                sub_left_foot += fn
+                continue
+            if (b1 == self._right_foot_id and g2 == self._floor_geom) or (
+                b2 == self._right_foot_id and g1 == self._floor_geom
+            ):
+                sub_right_foot += fn
+                continue
+            if (b1 in self._robot_bodies and b2 in self._world_bodies) or (
+                b2 in self._robot_bodies and b1 in self._world_bodies
+            ):
+                sub_robot_fixture += fn
+                continue
+
+            # Check bottle contacts.
+            bottle_name = self._bottle_id_to_name.get(b1)
+            other_body, other_geom = b2, g2
+            if bottle_name is None:
+                bottle_name = self._bottle_id_to_name.get(b2)
+                other_body, other_geom = b1, g1
+            if bottle_name is not None:
+                if other_geom == self._source_geom:
+                    sub_bottle_source[bottle_name] += fn
+                elif other_geom == self._tote_bottom_geom:
+                    sub_bottle_tote_floor[bottle_name] += fn
+                elif other_body in self._pad_body_to_idx:
+                    sub_bottle_pads[bottle_name][self._pad_body_to_idx[other_body]] += fn
+                elif other_body in self._robot_bodies:
+                    sub_bottle_other_robot[bottle_name] += fn
+                continue
+
+            # Check tote contacts.
+            if b1 == self._tote_id or b2 == self._tote_id:
+                other_b, other_g = (b2, g2) if b1 == self._tote_id else (b1, g1)
+                if other_g == self._source_geom:
+                    sub_tote_source += fn
+                elif other_g == self._dest_geom:
+                    sub_tote_dest += fn
+                elif other_b in self._pad_body_to_idx:
+                    sub_tote_pads[self._pad_body_to_idx[other_b]] += fn
+                elif other_b in self._robot_bodies:
+                    sub_tote_other_robot += fn
+
+        for name in self._bottles:
+            for k in range(4):
+                if sub_bottle_pads[name][k] > self._bottle_pads[name][k]:
+                    self._bottle_pads[name][k] = sub_bottle_pads[name][k]
+            self._bottle_source[name] = max(self._bottle_source[name], sub_bottle_source[name])
+            self._bottle_tote_floor[name] = max(
+                self._bottle_tote_floor[name], sub_bottle_tote_floor[name]
+            )
+            self._bottle_other_robot[name] = max(
+                self._bottle_other_robot[name], sub_bottle_other_robot[name]
+            )
+        for k in range(4):
+            self._tote_pads[k] = max(self._tote_pads[k], sub_tote_pads[k])
+        self._tote_source = max(self._tote_source, sub_tote_source)
+        self._tote_dest = max(self._tote_dest, sub_tote_dest)
+        self._tote_other_robot = max(self._tote_other_robot, sub_tote_other_robot)
+        self._robot_fixture = max(self._robot_fixture, sub_robot_fixture)
+        self._left_foot = max(self._left_foot, sub_left_foot)
+        self._right_foot = max(self._right_foot, sub_right_foot)
+
+    def snapshot(self) -> ContactSummary:
+        return ContactSummary(
+            bottle_pad_forces={
+                name: ((vals[0], vals[1]), (vals[2], vals[3]))
+                for name, vals in self._bottle_pads.items()
+            },
+            bottle_source_force=dict(self._bottle_source),
+            bottle_tote_floor_force=dict(self._bottle_tote_floor),
+            bottle_other_robot_force=dict(self._bottle_other_robot),
+            tote_pad_forces=(
+                (self._tote_pads[0], self._tote_pads[1]),
+                (self._tote_pads[2], self._tote_pads[3]),
+            ),
+            tote_source_force=self._tote_source,
+            tote_dest_force=self._tote_dest,
+            tote_other_robot_force=self._tote_other_robot,
+            robot_fixture_force=self._robot_fixture,
+            left_foot_force=self._left_foot,
+            right_foot_force=self._right_foot,
+        )
+
+
+def load_reference_config(reset_json: Path) -> PackingConfig:
+    """Load a ``PackingConfig`` from either a manifest JSON (with ``config``) or raw config JSON."""
+    raw = json.loads(reset_json.read_text())
+    payload = raw["config"] if isinstance(raw, dict) and "config" in raw else raw
+    return PackingConfig.model_validate(payload)
+
+
+class G1SkillHarness:
+    """Reusable stepped Sim2 environment compiling the surveyed G1 scene once per worker."""
+
+    def __init__(
+        self,
+        base_config: PackingConfig,
+        *,
+        render_cameras: bool = False,
+    ) -> None:
+        self._base_config = base_config
+        self._render_cameras = render_cameras
+        self._stack = ExitStack()
+        self._kinematics = KeypointKinematics()
+
+        room = reviewed_usd(base_config.scene, base_config.site.scene_sha256)
+        self.plant: SurveyedPlant = surveyed_plant(
+            self._stack,
+            SimSceneConfig(usd=room),
+            plant=base_config.plant,
+            calibration=base_config.calibration,
+        )
+        self._nominal = NominalPhysicsSnapshot.capture(self.plant.backend.model)
+        body = next(part for part in self.plant.parts if isinstance(part, G1BodySim))
+        self._body_feedback = BodyFeedback(self._stack, body, self.plant.backend)
+
+        self._renderer: MujocoRenderer | None = None
+        self._head_camera_name: str | None = None
+        self._head_intrinsics: tuple[float, float, float, float] | None = None
+        self._wrist_camera_names: dict[str, str] = {}
+        if render_cameras:
+            self._setup_cameras()
+
+    def _setup_cameras(self) -> None:
+        head = next(
+            part
+            for part in self.plant.parts
+            if isinstance(part, SimCameraModule) and part.config.sensor.depth
+        )
+        head_cfg = head.camera_config(head.config.renderer_name)
+        self._head_camera_name = head_cfg.name
+        self._head_intrinsics = (
+            float(head_cfg.fx),
+            float(head_cfg.fy),
+            float(head_cfg.cx),
+            float(head_cfg.cy),
+        )
+        wrist_cfgs = []
+        for part in self.plant.parts:
+            if isinstance(part, SimCamera) and "wrist" in part.name:
+                cfg = part.camera_config(part.config.renderer_name)
+                wrist_cfgs.append(cfg)
+                if "left" in part.name:
+                    self._wrist_camera_names["left"] = cfg.name
+                elif "right" in part.name:
+                    self._wrist_camera_names["right"] = cfg.name
+        self._renderer = MujocoRenderer()
+        self._stack.callback(self._renderer.close)
+        self._renderer.load(self.plant.world, (head_cfg, *wrist_cfgs))
+
+    def close(self) -> None:
+        self._stack.close()
+
+    def __enter__(self) -> G1SkillHarness:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _capture_privileged(
+        self,
+        tick: int,
+        config: PackingConfig,
+        contacts: ContactSummary,
+    ) -> PrivilegedSnapshot:
+        model, data = self.plant.backend.model, self.plant.backend.data
+        pelvis_id = model.body("main/pelvis").id
+        pelvis_pos = data.xpos[pelvis_id].copy()
+        pelvis_quat = data.xquat[pelvis_id].copy()
+        pelvis_rot = Rotation.from_quat(pelvis_quat, scalar_first=True)
+        pelvis_rot_inv = pelvis_rot.inv()
+
+        def body_snap(name: str) -> BodyPoseSnapshot:
+            bid = model.body(name).id
+            pos_w = data.xpos[bid].copy()
+            quat_w = data.xquat[bid].copy()
+            pos_p = np.asarray(pelvis_rot_inv.apply(pos_w - pelvis_pos), dtype=np.float64)
+            rot_p = pelvis_rot_inv * Rotation.from_quat(quat_w, scalar_first=True)
+            quat_p = np.asarray(rot_p.as_quat(scalar_first=True), dtype=np.float64)
+            j = int(model.body_jntadr[bid])
+            if j >= 0 and model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
+                dof = int(model.jnt_dofadr[j])
+                lin_vel = data.qvel[dof : dof + 3].copy()
+            else:
+                lin_vel = np.zeros(3, dtype=np.float64)
+            return BodyPoseSnapshot(
+                pos_world=pos_w,
+                quat_wxyz_world=quat_w,
+                pos_pelvis=pos_p,
+                quat_wxyz_pelvis=quat_p,
+                lin_vel_world=lin_vel,
+                tilt_deg=_tilt_deg_from_wxyz(quat_w),
+            )
+
+        bottles = {name: body_snap(name) for name in (config.bodies.loose, *config.bodies.packed)}
+        return PrivilegedSnapshot(
+            tick=tick,
+            sim_time=float(data.time),
+            pelvis_pos_world=pelvis_pos,
+            pelvis_quat_wxyz=pelvis_quat,
+            source_height_m=float(config.site.source.height),
+            dest_height_m=float(config.site.destination.height),
+            tote=body_snap(config.bodies.tote),
+            bottles=bottles,
+            contacts=contacts,
+        )
+
+    def _render_sensors(self, stamp: float) -> SkillSensorPacket:
+        if self._renderer is None or self._head_camera_name is None:
+            return SkillSensorPacket()
+        self._renderer.sync(self.plant.backend.data)
+        head_rgb, head_depth = self._renderer.render(self._head_camera_name)
+        left_rgb = (
+            self._renderer.render(self._wrist_camera_names["left"])[0]
+            if "left" in self._wrist_camera_names
+            else None
+        )
+        right_rgb = (
+            self._renderer.render(self._wrist_camera_names["right"])[0]
+            if "right" in self._wrist_camera_names
+            else None
+        )
+        return SkillSensorPacket(
+            head_rgb=None if head_rgb is None else np.asarray(head_rgb, dtype=np.uint8),
+            head_depth=None if head_depth is None else np.asarray(head_depth, dtype=np.float32),
+            head_ts=stamp,
+            head_intrinsics=self._head_intrinsics,
+            left_wrist_rgb=None if left_rgb is None else np.asarray(left_rgb, dtype=np.uint8),
+            left_wrist_ts=stamp if left_rgb is not None else None,
+            right_wrist_rgb=None if right_rgb is None else np.asarray(right_rgb, dtype=np.uint8),
+            right_wrist_ts=stamp if right_rgb is not None else None,
+        )
+
+    def run_episode(
+        self,
+        config: PackingConfig,
+        goal: SkillGoal,
+        policy: SkillPolicy,
+        *,
+        max_seconds: float = 12.0,
+        settle_ticks: int = 75,
+        post_done_hold_ticks: int = 15,
+        executor_limits: ExecutorLimits | None = None,
+        perturbation_fn: PerturbationFn | None = None,
+    ) -> EpisodeResult:
+        """Run one clean single-pass episode under ``config`` without test-time rewinding."""
+        backend = self.plant.backend
+        model, data = backend.model, backend.data
+
+        # Always restore nominal MuJoCo parameters before _stage so randomization never compounds.
+        self._nominal.restore(model, data)
+        _stage(self.plant, config)
+
+        params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
+        with ExitStack() as ep_stack:
+            controller = G1Dex1MotorCoordinator(**params)
+            io = SteppedG1(ep_stack, backend, controller)
+            ep_stack.enter_context(patch("time.time", io.seconds))
+            backend.wall_origin_ns = round(io.stamp * 1e9)
+
+            task = controller.get_task(params["tasks"][0].name)
+            if not isinstance(task, SonicDex1Task):
+                raise TypeError("G1SkillHarness requires SonicDex1Task")
+
+            # Place G1 into SONIC standing posture before settling.
+            joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+            data.qpos[model.jnt_qposadr[joints]] = task.default_q
+            data.qvel[:] = 0
+            mujoco.mj_forward(model, data)
+
+            latest_body_state: list[BodyState] = []
+            ep_stack.callback(controller.body_state.subscribe(latest_body_state.append))
+            task.arm()
+
+            contacts = _ContactAccumulator(model, config)
+            executor = SkillChunkExecutor(limits=executor_limits or ExecutorLimits())
+            max_policy_ticks = round(max_seconds * CONTROL_RATE)
+            total_ticks = settle_ticks + max_policy_ticks
+
+            # Honest FIFO latency queues (delay measured in 50 Hz ticks).
+            pose_delay = int(config.pose_delay_ticks)
+            jaw_delay = int(config.jaw_delay_ticks)
+            image_delay = max(int(config.image_delay_ticks), pose_delay)
+            pose_queue: deque[tuple[BodyState, PrivilegedSnapshot]] = deque()
+            jaw_queue: deque[tuple[JointState | None, JointState | None]] = deque()
+            image_queue: deque[SkillSensorPacket] = deque()
+
+            records: list[TickRecord] = []
+            started = False
+            completed_by_policy = False
+            post_done_remaining: int | None = None
+            fault: str | None = None
+            sim_start_t = 0.0
+
+            for tick in range(total_ticks):
+                frame = backend.frame()
+                stamp = wall_stamp(frame)
+                if stamp is None:
+                    fault = "missing sensor timestamp"
+                    break
+                io.stamp = stamp
+
+                if perturbation_fn is not None and started:
+                    perturbation_fn(tick - settle_ticks, model, data)
+
+                # Publish live sensors to SONIC coordinator.
+                low_joints, low_imu = self._body_feedback.read(frame, stamp)
+                pelvis_id = model.body("main/pelvis").id
+                pelvis_pos = data.xpos[pelvis_id].copy()
+                pelvis_quat = data.xquat[pelvis_id].copy()
+                odom = Odometry(
+                    ts=stamp,
+                    frame_id="workspace",
+                    child_frame_id="main/base_link",
+                    pose=Pose(
+                        position=Vector3(
+                            float(pelvis_pos[0]), float(pelvis_pos[1]), float(pelvis_pos[2])
+                        ),
+                        orientation=Quaternion(
+                            float(pelvis_quat[1]),
+                            float(pelvis_quat[2]),
+                            float(pelvis_quat[3]),
+                            float(pelvis_quat[0]),
+                        ),
+                    ),
+                )
+                io.publish_sensors(low_joints, low_imu, odom)
+                motors = io.hands(frame, measured=True)
+
+                if tick < settle_ticks // 2:
+                    for port in (
+                        io.coordinator.left_gripper_command,
+                        io.coordinator.right_gripper_command,
+                    ):
+                        port.transport.publish(Float32(data=1.0))
+
+                live_priv = self._capture_privileged(tick, config, contacts.snapshot())
+                live_hands = (motors.get("left"), motors.get("right"))
+                live_sensors = self._render_sensors(stamp) if self._render_cameras else SkillSensorPacket()
+
+                # Query policy on settled body_state and queue BodyTarget before io.tick().
+                issued_target: BodyTarget | None = None
+                body_state_now = latest_body_state[-1] if latest_body_state else None
+                if body_state_now is not None:
+                    pose_queue.append((body_state_now, live_priv))
+                    jaw_queue.append(live_hands)
+                    image_queue.append(live_sensors)
+
+                    delayed_state, delayed_priv = (
+                        pose_queue.popleft() if len(pose_queue) > pose_delay else pose_queue[0]
+                    )
+                    delayed_hands = (
+                        jaw_queue.popleft() if len(jaw_queue) > jaw_delay else jaw_queue[0]
+                    )
+                    delayed_sensors = (
+                        image_queue.popleft() if len(image_queue) > image_delay else image_queue[0]
+                    )
+                    delayed_proprio = observe_proprioception(
+                        self._kinematics, delayed_state, delayed_hands
+                    )
+
+                    if not started and tick >= settle_ticks and body_state_now.blocking_reason is None:
+                        policy.reset(goal, delayed_proprio)
+                        executor.start(f"skill-{goal.verb}-{config.seed}", body_state_now, delayed_proprio)
+                        started = True
+                        sim_start_t = float(data.time)
+
+                    if started and executor.active:
+                        issued_target = executor.step(
+                            body_state_now,
+                            delayed_proprio,
+                            policy,
+                            sensors=delayed_sensors,
+                            privileged=delayed_priv,
+                        )
+                        if issued_target is not None:
+                            controller.body_target.transport.publish(issued_target)
+                        if executor.done and not completed_by_policy:
+                            completed_by_policy = True
+                            post_done_remaining = post_done_hold_ticks
+
+                    if started:
+                        live_proprio = observe_proprioception(
+                            self._kinematics, body_state_now, live_hands
+                        )
+                        records.append(
+                            TickRecord(
+                                tick=tick - settle_ticks,
+                                sim_time=float(data.time) - sim_start_t,
+                                proprio=live_proprio,
+                                privileged=live_priv,
+                                target=issued_target,
+                                policy_active=executor.active,
+                            )
+                        )
+
+                task._policy.wait_for_planner()
+                latest_body_state.clear()
+                command = io.tick()
+                if task.fault_reason or command is None:
+                    fault = task.fault_reason or "No motor command"
+                    break
+
+                contacts.reset()
+                delay = int(config.delay_steps) if tick else 0
+                if delay:
+                    backend.advance(delay, on_substep=contacts.observe)
+                io.write_hands(
+                    required=any(task.can_command_gripper(g.name) for g in task.grippers)
+                )
+                backend.advance(
+                    10 - delay, [body_command(command)], on_substep=contacts.observe
+                )
+
+                if post_done_remaining is not None:
+                    if post_done_remaining <= 0:
+                        break
+                    post_done_remaining -= 1
+
+            elapsed_sim_s = float(data.time) - sim_start_t if started else 0.0
+            return EpisodeResult(
+                goal=goal,
+                config=config,
+                completed_by_policy=completed_by_policy,
+                fault=fault,
+                ticks=tuple(records),
+                decision_count=executor.decision_count,
+                elapsed_sim_s=elapsed_sim_s,
+                metadata={
+                    "pose_delay_ticks": pose_delay,
+                    "jaw_delay_ticks": jaw_delay,
+                    "image_delay_ticks": image_delay,
+                    "delay_steps": int(config.delay_steps),
+                },
+            )

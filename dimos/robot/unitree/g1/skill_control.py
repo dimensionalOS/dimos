@@ -241,10 +241,11 @@ def observe_proprioception(
     pos = pelvis_pos
     if body_state.odom is not None:
         if quat is None:
-            ox, oy, oz, ow = tuple(body_state.odom.orientation)
-            quat = np.array([ow, ox, oy, oz], dtype=np.float64)
+            o = body_state.odom.orientation
+            quat = np.array([o.w, o.x, o.y, o.z], dtype=np.float64)
         if pos is None:
-            pos = np.asarray(tuple(body_state.odom.position), dtype=np.float64)
+            p = body_state.odom.position
+            pos = np.array([p.x, p.y, p.z], dtype=np.float64)
     return SkillProprioception(
         ts=body_state.ts,
         encoder_q=body_state.encoder_q.copy(),
@@ -264,10 +265,10 @@ def observe_proprioception(
 class ExecutorLimits:
     """Physical per-second rate limits for smooth 50 Hz interpolation into SONIC IK."""
 
-    max_wrist_speed_mps: float = 1.2
-    max_wrist_omega_radps: float = 6.0
-    max_pitch_rate_radps: float = 1.5
-    max_opening_rate_per_s: float = 5.0
+    max_wrist_speed_mps: float = 0.55
+    max_wrist_omega_radps: float = 2.8
+    max_pitch_rate_radps: float = 0.9
+    max_opening_rate_per_s: float = 4.0
     max_drive_xy_mps: float = 0.6
     max_drive_yaw_radps: float = 0.8
 
