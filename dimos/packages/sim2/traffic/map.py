@@ -89,6 +89,19 @@ class Junction:
 
 
 @dataclass
+class Look:
+    """How agents of a ``kind`` (vehicle, pedestrian) may look: a model (``asset``, a path relative to the traffic layer, as
+    the scene's own objects name the library) at ``scale``. Written as a class prim (abstract: never drawn where it is
+    written), which an engine's agent body inherits, so the scene, not the engine, carries the files."""
+
+    name: str
+    kind: str
+    asset: str
+    scale: float = 1.0
+    path: str = ""  # where a scene composes it (filled when read)
+
+
+@dataclass
 class ParkingSpot:
     """A spot a car parks in: its centre and heading (rad), size (length, width), style, the lane it is entered from and the car model already in it."""
 
@@ -143,6 +156,7 @@ class TrafficMap:
     flow: Flow = field(default_factory=Flow)
     doc: str = ""
     junctions: list[Junction] = field(default_factory=list)
+    looks: list[Look] = field(default_factory=list)
 
     def lane(self, name: str) -> Lane:
         return next(lane for lane in self.lanes if lane.name == name)
@@ -236,6 +250,16 @@ class TrafficMap:
                 _rel(prim, f"phase{k}", [lanes.AppendChild(n) for n in phase])
             _set(prim, "green", Sdf.ValueTypeNames.Float, junction.green)
             _set(prim, "clearance", Sdf.ValueTypeNames.Float, junction.clearance)
+        looks = group("looks")
+        for look in self.looks:
+            prim = stage.CreateClassPrim(looks.AppendChild(look.name))
+            _apply(prim, "DimosTrafficLookAPI")
+            _set(prim, "agents", Sdf.ValueTypeNames.Token, look.kind)
+            body = stage.DefinePrim(prim.GetPath().AppendChild("model"), "Xform")
+            body.GetReferences().AddReference(look.asset)
+            from pxr import UsdGeom
+
+            UsdGeom.Xformable(body).AddScaleOp().Set(Gf.Vec3f(look.scale, look.scale, look.scale))
         spots = group("parking")
         for spot in self.spots:
             prim = stage.DefinePrim(spots.AppendChild(spot.name), "Xform")
@@ -291,7 +315,8 @@ class TrafficMap:
             return m[3, :3].copy(), float(np.arctan2(m[0, 1], m[0, 0]))
 
         found = []
-        for prim in stage.Traverse():
+        # class prims too (looks are abstract: inherited by an engine's agent bodies, never drawn where written)
+        for prim in stage.TraverseAll():
             listed = prim.GetMetadata("apiSchemas")
             schemas = set(prim.GetAppliedSchemas()) | set(
                 listed.ApplyOperations([]) if listed else []
@@ -365,6 +390,17 @@ class TrafficMap:
                         rel("lanes"),
                         str(get("source", "measured")),
                     )
+                )
+            if "DimosTrafficLookAPI" in schemas:
+                model = prim.GetChild("model")
+                refs = model.GetMetadata("references") if model else None
+                asset = next(
+                    (str(r.assetPath) for r in (refs.ApplyOperations([]) if refs else [])), ""
+                )
+                scale_op = model.GetAttribute("xformOp:scale") if model else None
+                scale = float(scale_op.Get()[0]) if scale_op and scale_op.Get() is not None else 1.0
+                out.looks.append(
+                    Look(prim.GetName(), str(get("agents")), asset, scale, str(prim.GetPath()))
                 )
             if "DimosTrafficJunctionAPI" in schemas:
                 out.junctions.append(

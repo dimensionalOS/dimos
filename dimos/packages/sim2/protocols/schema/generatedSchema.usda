@@ -29,6 +29,14 @@ class "DimosTrafficJunctionAPI" (
 {
 }
 
+class "DimosTrafficLookAPI" (
+    doc = """How agents of a kind may look: a class prim (never drawn where it is written) holding a model, which an engine's agent body inherits, so the scene carries the model's files.
+
+    Its attributes are named dimos:traffic:* (dimos/packages/sim2/traffic/README.md lists them)."""
+)
+{
+}
+
 class "DimosWalkwayAPI" (
     doc = """A path people walk (a sidewalk's soft rail), either way along it: its centerline, its width at each point, how far (m) a walker may sit off its centre, and the walkways it joins.
 

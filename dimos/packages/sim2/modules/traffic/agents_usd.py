@@ -12,13 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The USD of a crowd of traffic agents for a physics world: one anchor welded to the mount, and per agent a body on four servos off it (x, y and z prismatic, yaw revolute), starting where the agent starts. Its look is a library model of its kind when it is given some (a car one of the cars, painted through its body_color, a person one of the people), else simple shapes: a person legs, a torso and a head, a car a body and a cabin, each a colour of its own."""
+"""The USD of a crowd of traffic agents for a physics world: one anchor welded to the mount, and per agent a body on four servos off it (x, y and z prismatic, yaw revolute), starting where the agent starts. Its look is one of the scene's looks of its kind when the traffic map has some (inherited, so this USD names no file; a car painted through its body_color), else simple shapes: a person legs, a torso and a head, a car a body and a cabin, each a colour of its own."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-import functools
 
 import numpy as np
 
@@ -107,22 +106,9 @@ def _car(color: Sequence[float]) -> str:
     )
 
 
-@functools.cache
-def _model_length(asset: str) -> float:
-    """A library model's length along its x (its front)."""
-    from pxr import Usd, UsdGeom
-
-    stage = Usd.Stage.Open(asset)
-    box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "render"]).ComputeWorldBound(
-        stage.GetPseudoRoot()
-    )
-    return float(box.ComputeAlignedRange().GetSize()[0])
-
-
-def _model(asset: str, length: float | None, color: Sequence[float] | None) -> str:
-    """A library model (origin on the ground at its footprint's centre, facing +x), scaled uniformly to ``length`` along
-    x (its own size when None), instanced, painted ``color`` through its body_color; it collides with nothing."""
-    scale = 1.0 if length is None else round(length / max(_model_length(asset), 1e-6), 4)
+def _look(path: str, color: Sequence[float] | None) -> str:
+    """The scene's look at ``path`` (a traffic look class prim: a model the scene carries), inherited, so this USD names
+    no file; a car painted ``color`` through its body_color."""
     paint = (
         f"\n                color3f primvars:body_color = ({color[0]}, {color[1]}, {color[2]})"
         if color is not None
@@ -130,12 +116,9 @@ def _model(asset: str, length: float | None, color: Sequence[float] | None) -> s
     )
     return f"""
             def Xform "look" (
-                instanceable = true
-                prepend references = @{asset}@
+                prepend inherits = <{path}>
             )
-            {{
-                float3 xformOp:scale = ({scale}, {scale}, {scale})
-                uniform token[] xformOpOrder = ["xformOp:scale"]{paint}
+            {{{paint}
             }}
 """
 
@@ -203,9 +186,9 @@ def gains(kind: str) -> tuple[float, float, float]:
 
 
 def agents_usd(
-    agents: Sequence[AgentBody], seed: int = 0, models: dict[str, Sequence[str]] | None = None
+    agents: Sequence[AgentBody], seed: int = 0, looks: dict[str, Sequence[str]] | None = None
 ) -> str:
-    """The USD text of ``agents``' bodies, colours (and models, from ``models``: kind -> library model USDs) drawn from ``seed``."""
+    """The USD text of ``agents``' bodies, colours (and looks, from ``looks``: kind -> the scene's look prim paths) drawn from ``seed``."""
     rng = np.random.default_rng(seed)
     links, actuators = [], []
     for agent in agents:
@@ -213,14 +196,10 @@ def agents_usd(
         damping, stiffness, yaw_damping = gains(agent.kind)
         mass = MASS[agent.kind]
         at = agent.start
-        choices = (models or {}).get(agent.kind) or []
+        choices = (looks or {}).get(agent.kind) or []
         if choices:
-            asset = choices[rng.integers(len(choices))]
-            shapes = (
-                _model(asset, 4.6, PAINT[rng.integers(len(PAINT))])
-                if agent.kind == "car"
-                else _model(asset, None, None)
-            )
+            look = choices[rng.integers(len(choices))]
+            shapes = _look(look, PAINT[rng.integers(len(PAINT))] if agent.kind == "car" else None)
         else:
             shapes = (
                 _person(SHIRTS[rng.integers(len(SHIRTS))])
