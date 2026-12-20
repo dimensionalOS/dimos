@@ -95,28 +95,57 @@ class PayloadPose(nn.Module):
     mean: Tensor
     scale: Tensor
 
-    def __init__(self, prior: Tensor, scale: Tensor) -> None:
+    def __init__(self, prior: Tensor, scale: Tensor, *, paired_axes: bool = False) -> None:
         super().__init__()
         self.count = prior.shape[0]
+        self.paired_axes = paired_axes
         self.register_buffer("mean", prior)
         self.register_buffer("scale", scale)
+        first, mid, last, hidden = (20, 36, 48, 160) if paired_axes else (16, 32, 40, 120)
+        heads = self.count // 2 if paired_axes else 1
         self.visual = nn.Sequential(
-            block(3, 16, 2),
-            block(16, 24, 2),
-            block(24, 32, 2),
-            block(32, 32),
-            block(32, 40, 2),
-            block(40, 40),
+            block(3, first, 2),
+            block(first, 24, 2),
+            block(24, mid, 2),
+            block(mid, mid),
+            block(mid, last, 2),
+            block(last, last),
         )
         self.align = nn.Sequential(
-            nn.Linear(6 * 8 * 40 + self.count + 3, 120), nn.SiLU(), nn.Linear(120, 7)
+            nn.Linear(6 * 8 * last + self.count + 3, hidden),
+            nn.SiLU(),
+            nn.Linear(hidden, 7 * heads),
         )
 
     def forward(self, image: Tensor, state: Tensor) -> Tensor:
         features = self.visual(image.contiguous()).contiguous().flatten(1)
         output = self.align(torch.cat([features, state], -1))
-        pose = state[:, : self.count] @ self.mean + self.scale * output[:, :6]
+        identity = state[:, : self.count]
+        prior = identity @ self.mean
+        if self.paired_axes:
+            # One head per bottle shape. The two instances in each pair
+            # share that head but keep their own wrist-relative prior.
+            weights = identity.reshape(-1, self.count // 2, 2).sum(2, keepdim=True)
+            output = (output.reshape(-1, self.count // 2, 7) * weights).sum(1)
+            delta = output[:, :6] * self.scale
+            axis = functional.normalize(prior[:, 3:6] + delta[:, 3:6], dim=1)
+            # Predict translation at mid-height, where the fingers grip.
+            # Recover the base of a 164 mm pump for the common controller.
+            center = prior[:, :3] + 82 * prior[:, 3:6] + delta[:, :3]
+            return torch.cat([center - 82 * axis, axis, output[:, 6:]], -1)
+        pose = prior + self.scale * output[:, :6]
         return torch.cat([pose, output[:, 6:]], -1)
+
+
+def bottle_loss(output: Tensor, labels: Tensor) -> Tensor:
+    """Supervise physical locations at the base, chamber and cap, in mm."""
+    base = output[:, :3] - labels[:, :3]
+    axis = output[:, 3:6] - labels[:, 3:6]
+    points = torch.cat([base, base + 85 * axis, base + 137 * axis], dim=1) / 25
+    error = functional.smooth_l1_loss(points, torch.zeros_like(points), beta=0.09, reduction="none")
+    held = labels[:, 6]
+    contact = functional.binary_cross_entropy_with_logits(output[:, 6], held)
+    return (error * held[:, None]).mean() + 0.135 * contact
 
 
 def grasp_loss(output: Tensor, labels: Tensor, scale: Tensor) -> Tensor:

@@ -22,7 +22,42 @@ import numpy as np
 import pytest
 import torch
 from train_vision import POSE_SCALE, errors, samples, split_paths
-from visual_models import grasp_loss, grid, spatial_loss
+from visual_models import PayloadPose, bottle_loss, grasp_loss, grid, spatial_loss
+
+
+def test_shared_shape_decodes_both_wrists_and_preserves_distinct_origins() -> None:
+    priors = torch.zeros(6, 6)
+    priors[:, 0] = torch.arange(6)
+    priors[:, 5] = 1
+    net = PayloadPose(priors, torch.ones(6), paired_axes=True).eval()
+    # Give each shape a known vertical residual and logit at the head.
+    with torch.no_grad():
+        readout = net.align[-1]
+        assert isinstance(readout, torch.nn.Linear)
+        readout.weight.zero_()
+        heads = readout.bias.view(3, 7)
+        heads.zero_()
+        heads[:, 2] = torch.tensor([2, 4, 8])
+        heads[:, 6] = torch.tensor([-1, 0, 1])
+        heads[2, 3] = 1
+        features = torch.cat([torch.eye(6), torch.zeros(6, 3)], dim=1)
+        pose = net(torch.zeros(6, 3, 96, 128), features)
+    torch.testing.assert_close(pose[:, 3:6].norm(dim=1), torch.ones(6))
+    center = pose[:, :3] + pose[:, 3:6] * 82
+    torch.testing.assert_close(center[:, 0], priors[:, 0])
+    assert center[:, 2].tolist() == [84, 84, 86, 86, 90, 90]
+    assert pose[:, 6].tolist() == [-1, -1, 0, 0, 1, 1]
+
+
+def test_axis_loss_teaches_tilt_only_for_a_held_bottle() -> None:
+    prediction = torch.zeros(2, 7, requires_grad=True)
+    labels = torch.tensor([[10, 0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1, 1]], dtype=torch.float32)
+    torch.autograd.backward(bottle_loss(prediction, labels))
+    assert prediction.grad is not None
+    assert not prediction.grad[0, :6].any()
+    assert prediction.grad[0, 6] > 0
+    assert prediction.grad[1, 5] < 0
+    assert prediction.grad[1, 6] < 0
 
 
 def test_empty_hand_trains_contact_without_chasing_a_dropped_object() -> None:

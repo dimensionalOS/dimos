@@ -220,3 +220,20 @@ unit up vector and contact of both opposing pads with the designated object.
 Even when a target is missing, a frame supervises contact. Only bilateral
 grasps supervise pose. Validate contact on a set containing misses and
 report complete physical outcomes separately from frame errors.
+
+For the pump bottles, try a second wrist fit using the same files, seed
+and number of updates. This optional model pairs the adjacent left and
+right examples of each shape. Its training order is Amber01, Amber02,
+Chestnut02, Chestnut01, Wine02, Wine01. Half of each minibatch samples
+those identities equally. It estimates the centre and a unit axis and
+supervises locations along that axis at the base, chamber and cap. The
+export still returns the wrist-relative **base**, axis and contact logit.
+
+```bash
+python "$fit" wrist axes --paired-axes --train frames/train/wrist/*.npz \
+    --valid frames/valid/wrist/*.npz --device mps --steps 3600 --seed 221
+```
+
+Keep all branches from a restored state in one split. Use the same
+approach name for a group of alternatives, for example
+`train004-s2a0.npz` and `train004-s2a1.npz`.

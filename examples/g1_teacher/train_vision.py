@@ -27,7 +27,7 @@ import numpy as np
 import onnxruntime as rt
 import torch
 from torch import Tensor
-from visual_models import LandmarkMaps, PayloadPose, grasp_loss, grid, spatial_loss
+from visual_models import LandmarkMaps, PayloadPose, bottle_loss, grasp_loss, grid, spatial_loss
 
 # 96 x 128 wrist RGB, base in mm followed by a unit axis in wrist coordinates.
 POSE_SCALE = [14.0, 7.0, 19.0, 0.18, 0.08, 0.18]
@@ -154,6 +154,7 @@ def train(
     device: str,
     steps: int,
     seed: int,
+    paired_axes: bool = False,
 ) -> dict[str, Any]:
     split_paths(train_files, valid_files)
     torch.set_num_threads(2)
@@ -164,13 +165,19 @@ def train(
     wrist = kind == "wrist"
     net: PayloadPose | LandmarkMaps
     if wrist:
-        net = PayloadPose(prior_of(train_cpu), torch.tensor(POSE_SCALE))
+        net = PayloadPose(prior_of(train_cpu), torch.tensor(POSE_SCALE), paired_axes=paired_axes)
     else:
         net = LandmarkMaps(train_cpu.target.shape[1], h, w)
     net.to(device)
     data = Batch(*(col.to(device) for col in train_cpu))
     pixels = grid(h, w).to(device)
     batch = 48 if wrist else 16
+    balanced = []
+    if wrist and paired_axes:
+        # Half of each batch samples the six identities equally. One
+        # difficult pose may have many more rehearsal branches than others.
+        identity = train_cpu.state[:, :TYPES].argmax(1).numpy()
+        balanced = [np.flatnonzero(identity == k) for k in range(TYPES)]
     opt = torch.optim.AdamW(net.parameters(), lr=0.002, weight_decay=0.002 if wrist else 0.0001)
     cycle = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=0.002 if wrist else 0.003, total_steps=steps, pct_start=0.08
@@ -178,17 +185,21 @@ def train(
     begin = time.perf_counter_ns()
     curve = []
     for step in range(1, steps + 1):
-        ids = torch.as_tensor(rng.integers(n, size=batch), device=device)
+        if balanced:
+            draw = np.concatenate(
+                [rng.integers(n, size=batch // 2), *(rng.choice(g, size=4) for g in balanced)]
+            )
+        else:
+            draw = rng.integers(n, size=batch)
+        ids = torch.as_tensor(draw, device=device)
         rgb = normal(data.image[ids])
         jitter = torch.randn((batch, c, 1, 1), device=device)
-        rgb = (
-            rgb
-            + jitter * (0.04 if wrist else 0.035)
-            + torch.randn_like(rgb) * (0.025 if wrist else 0.02)
-        )
+        noise = 0.019 if balanced else (0.025 if wrist else 0.02)
+        rgb = rgb + jitter * (0.04 if wrist else 0.035) + torch.randn_like(rgb) * noise
         target = data.target[ids]
         if isinstance(net, PayloadPose):
-            loss = grasp_loss(net(rgb, data.state[ids]), target, net.scale)
+            pose = net(rgb, data.state[ids])
+            loss = bottle_loss(pose, target) if paired_axes else grasp_loss(pose, target, net.scale)
         else:
             loss = spatial_loss(net(rgb), target, pixels)
         opt.zero_grad(set_to_none=True)
@@ -213,6 +224,7 @@ def train(
     )
     report = dict(
         kind=kind,
+        paired_axes=bool(balanced),
         device=device,
         seed=seed,
         steps=steps,
@@ -234,6 +246,11 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--steps", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=221)
+    parser.add_argument(
+        "--paired-axes",
+        action="store_true",
+        help="For wrist RGB, share each bottle shape across both hands and fit its axis and position.",
+    )
     args = parser.parse_args()
     print(
         train(
@@ -244,6 +261,7 @@ def main() -> None:
             device=args.device,
             steps=args.steps,
             seed=args.seed,
+            paired_axes=args.paired_axes,
         )
     )
 
