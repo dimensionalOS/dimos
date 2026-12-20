@@ -186,17 +186,22 @@ class Place(Follower):
 
 
 def place_from(
-    pickup: Follower, targets: list[BodyTarget | None], motion: Seat | Insertion | None
+    pickup: Follower,
+    targets: list[BodyTarget | None],
+    motion: Seat | Insertion | None,
+    *,
+    reference: Reach | None = None,
 ) -> Follower:
     """Hand off the existing servo correction at the top of the lift."""
     if motion is None:
         return pickup
     assert isinstance(pickup.style, Reach)
+    style = reference or pickup.style
     action: Follower
     if isinstance(motion, Seat):
-        action = Place(pickup.segment, targets, pickup.style, motion)
+        action = Place(pickup.segment, targets, style, motion)
     else:
-        action = Lower(pickup.segment, targets, pickup.style, motion)
+        action = Lower(pickup.segment, targets, style, motion)
     action.correction = pickup.correction.copy()
     action.aim = pickup.aim.copy()
     return action

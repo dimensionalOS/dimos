@@ -72,3 +72,18 @@ def test_release_leads_the_reference_by_the_time_to_travel_to_the_chamber() -> N
     assert commands[first - 1] == (1.0, 1.0)
     assert commands[first] == (1.0, style.opening)
     assert commands[s.ticks["release"] + 148] == (1.0, 1.0)
+
+
+def test_pickup_tuning_ends_at_the_handoff_but_its_servo_correction_continues() -> None:
+    s = pick()
+    targets: list[BodyTarget | None] = [reference()] * 800
+    pickup = Follower(s, targets, Reach(gain=0.25))
+    pickup.correction[1, 2] = 0.015
+    pickup.aim[1, 0] = 0.018
+    nominal = Reach(gain=0.42)
+    action = place_from(
+        pickup, targets, gap_target(2, np.zeros((6, 2)), np.ones(6)), reference=nominal
+    )
+    assert action.style == nominal
+    assert action.correction[1, 2] == 0.015
+    assert action.aim[1, 0] == 0.018

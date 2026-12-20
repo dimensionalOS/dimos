@@ -86,6 +86,7 @@ def pack(
         menu = options()
         student = dict(
             student,
+            placement_reaches={k: asdict(menu[k][profile[k]]) for k in (reaches or {})},
             reaches={
                 k: {name: asdict(menu[int(k)][int(name)]) for name in selector["actions"]}
                 for k, selector in student["pick"].items()

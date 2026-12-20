@@ -160,6 +160,9 @@ class Student:
             int(k): {key: Reach(**value) for key, value in m.items()}
             for k, m in policy["reaches"].items()
         }
+        self.placement_reaches = {
+            int(k): Reach(**v) for k, v in policy["placement_reaches"].items()
+        }
         self.decisions: list[Decision] = []
 
     def pickup(self, s: Segment, tick: int, tracker: Tracker) -> Reach:
@@ -209,7 +212,12 @@ class StudentFollower(Follower):
             held = held_view(self.tracker, hand, view)
             if i == s.ticks["move"] + 65:
                 motion = self.student.insertion(s, i, self.tracker, held)
-                self.active = place_from(self.active or self, self.targets, motion)
+                self.active = place_from(
+                    self.active or self,
+                    self.targets,
+                    motion,
+                    reference=self.student.placement_reaches.get(s.index),
+                )
             view = held
         if self.active is None:
             return super().command(i, nominal, view)
