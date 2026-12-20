@@ -42,15 +42,20 @@ class Deployed:
 
 
 def resolve(
-    definition: OrchestratorDefinition, namespace: str, modules: Collection[str]
+    definition: OrchestratorDefinition,
+    namespace: str,
+    modules: Collection[str],
+    aliases: Mapping[str, str] = {},
 ) -> OrchestratorDefinition:
     """Name every module as it is deployed. A name means the nearest module, from the namespace
-    outward, and its case does not matter.
+    outward, and its case does not matter. A name in `aliases` means the module it maps to.
     """
     deployed = {name.lower(): name for name in modules}
+    aliased = {name.lower(): module for name, module in aliases.items()}
 
     def full(target: str) -> str:
         module, dot, name = target.partition(".")
+        module = aliased.get(module.lower(), module)
         level = namespace
         while True:
             found = deployed.get(f"{level}/{module}".lower() if level else module.lower())

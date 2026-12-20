@@ -15,6 +15,7 @@
 """Documented and provisional geometry values for the Lynx M20."""
 
 import math
+import struct
 
 # Documented body dimensions in the vendor hardware guide.
 BODY_LENGTH_M = 0.82
@@ -28,12 +29,27 @@ BASE_LINK_HEIGHT_M = 0.48
 # and remains a hardware-tuning value rather than a vendor specification.
 PLANNING_HEIGHT_M = 0.65
 
+# Vendor AOS H.265 camera streams documented for the M20 internal network.
+FRONT_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video1"
+REAR_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video2"
+# Deep Robotics documents the camera centers relative to the body frame; the vendor publishes no factory calibration.
+FRONT_CAMERA_XYZ = (0.37646, 0.0, 0.03738)
+REAR_CAMERA_XYZ = (-0.37646, 0.0, 0.03738)
+# Hip pitch and knee of the vendor SDK's standing pose; front knees fold back, hind knees forward.
+STAND_JOINT_POSITIONS = {
+    **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
+    **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
+    **{f"{leg}_knee_joint": 0.6 for leg in ("fl", "fr")},
+    **{f"{leg}_hipy_joint": 0.3 for leg in ("hl", "hr")},
+    **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
+}
+
 # Seconds without a new cmd_vel before velocity is zeroed (the vendor bridge's watchdog).
 CMD_VEL_TIMEOUT_S = 0.4
 
 # The robot's body frame, the vendor URDF's root
 BASE_FRAME = "base_link"
-# dimSLAM's odometry frame (base_link hangs off it)
+# The odometry frame of dimSLAM and of the vendor LIO (base_link hangs off it)
 MAP_FRAME = "map"
 # The frame the ray tracer, planners and premap work in: relocalization places the premap in it
 # once and then moves world -> map (identity until a fix moves it)
@@ -78,3 +94,61 @@ VOXEL_SIZE_M = 0.08
 WALL_CLEARANCE_M = 0.07
 PLANNER_VIZ_HZ = 2.0
 PLANNER_VIZ_SWEEP_CELLS = 1
+
+# Vendor /MOTION_INFO motion states
+MOTION_STAND = 1
+MOTION_SIT = 4
+MOTION_RL_CONTROL = 17
+
+# Vendor gait codes: Basic, and the agile flat-ground and stair navigation gaits
+GAIT_BASIC = 0x1001
+GAIT_FLAT_AGILE = 0x3002
+GAIT_STAIR_AGILE = 0x3003
+
+# basic_server ControlUsageMode for autonomous navigation
+USAGE_MODE_NAVIGATION = 1
+
+# basic_server Charge command values
+CHARGE_COMMAND_STOP = 0
+CHARGE_COMMAND_START = 1
+
+# basic_server BasicStatus.Charge states
+CHARGE_IDLE = 0
+CHARGE_ENTERING = 1
+CHARGE_CHARGING = 2
+CHARGE_EXITING = 3
+CHARGE_ERROR = 4
+CHARGE_ON_DOCK = 5
+
+# basic_server error codes that explain a failed dock or undock
+CHARGE_ERROR_NAMES = {
+    0x8501: "location timeout",
+    0x8502: "reflector localization failed to start",
+    0x8503: "no location, reflectors not found",
+    0x8506: "no current from the dock",
+    0x8509: "dock entry timeout",
+    0x8510: "dock exit timeout",
+}
+
+# basic_server APDU header: magic, payload length, message ID, encoding, 7 reserved bytes
+BASIC_SERVER_MAGIC = bytes.fromhex("eb91eb90")
+BASIC_SERVER_HEADER = struct.Struct("<4sHHB7s")
+# the APDU encoding byte for a JSON payload
+BASIC_SERVER_JSON_ENCODING = 1
+
+# basic_server APDU (Type, Command) pairs
+BASIC_SERVER_MODE_TYPE = 1101
+BASIC_SERVER_MODE_COMMAND = 5
+BASIC_SERVER_LIGHT_COMMAND = 2
+BASIC_SERVER_HEARTBEAT_TYPE = 100
+BASIC_SERVER_HEARTBEAT_COMMAND = 100
+# how often the heartbeat goes to basic_server, which expects one at a steady rate
+BASIC_SERVER_HEARTBEAT_PERIOD_S = 0.5
+BASIC_SERVER_REPORT_TYPE = 1002
+BASIC_SERVER_ERROR_LIST_COMMAND = 3
+BASIC_SERVER_BATTERY_STATUS_COMMAND = 5
+BASIC_SERVER_BASIC_STATUS_COMMAND = 6
+BASIC_SERVER_CHARGE_TYPE = 2
+BASIC_SERVER_CHARGE_COMMAND = 24
+# Largest APDU payload: its length field is 16 bits, as is a UDP datagram's
+BASIC_SERVER_MAX_PAYLOAD_BYTES = 0xFFFF
