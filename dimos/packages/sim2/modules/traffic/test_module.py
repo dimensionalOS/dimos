@@ -29,7 +29,7 @@ pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd")
 
 from dimos.packages.sim2.modules.traffic import module as traffic_module
-from dimos.packages.sim2.modules.traffic.agents_usd import servo_names
+from dimos.packages.sim2.modules.traffic.agents_usd import servo_names, walk_joint
 from dimos.packages.sim2.modules.traffic.module import TrafficSim, TrafficSimConfig
 from dimos.packages.sim2.protocols.sim import SimulatedRobot, compose_usds
 from dimos.packages.sim2.traffic.map import Flow, Lane, Look, TrafficMap, Walkway
@@ -172,9 +172,14 @@ def _run(
     seconds: float,
     pace: Sequence[float] = (1.0,),
     probe: Any = None,
+    traffic: Path | None = None,
 ) -> tuple[TrafficSim, _SteppedWorld]:
     config = dict(
-        scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT, seed=4
+        scene=str(traffic or _map(tmp_path / "traffic.usda")),
+        people=2,
+        cars=1,
+        mount_xyz=MOUNT,
+        seed=4,
     )
     usd = TrafficSimConfig(**config).usd
     assert usd is not None
@@ -351,3 +356,45 @@ def test_agents_inherit_the_scene_s_looks_and_name_no_file(tmp_path: Path) -> No
         not stage.GetPrimAtPath("/traffic/looks/car_a/model/shell").IsActive()
         or stage.GetPrimAtPath("/traffic/looks/car_a").IsAbstract()
     )
+
+
+def test_a_walker_s_limbs_swing_through_its_look_s_walk_cycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look whose model carries a walk cycle (dimos:walk:*) gives each walker a body per limb part, inheriting that
+    part, on a hinge set from the cycle as the walker goes: its knee is where the cycle has it at its phase."""
+    model = tmp_path / "library" / "walker" / "model.usda"
+    model.parent.mkdir(parents=True)
+    swing = [0.0, 0.4, 0.0, -0.4]
+    model.write_text(
+        '#usda 1.0\n(defaultPrim = "m")\ndef Xform "m" {\n'
+        '    custom token[] dimos:walk:parts = ["thigh", "shin"]\n'
+        '    custom token[] dimos:walk:parents = ["torso", "thigh"]\n'
+        "    custom point3f[] dimos:walk:pivots = [(0, 0, 0.9), (0, 0, 0.5)]\n"
+        f"    custom float[] dimos:walk:angles = [{', '.join(f'{a}, {-a}' for a in swing)}]\n"
+        "    custom float dimos:walk:stride = 1.4\n    custom float dimos:walk:seconds = 1.0\n"
+        + "".join(
+            f'    def Cube "{part}" {{\n        double size = 0.1\n    }}\n'
+            for part in ("torso", "thigh", "shin")
+        )
+        + "}\n"
+    )
+    tmap = TrafficMap.from_usd(_map(tmp_path / "traffic.usda"))
+    tmap.looks = [Look("walker", "pedestrian", "./library/walker/model.usda")]
+    scene = tmp_path / "looked.usda"
+    tmap.write_usd(scene)
+    looked = TrafficSimConfig(scene=str(scene), people=2, cars=1, mount_xyz=MOUNT)
+    assert looked.usd is not None and not usd_skeleton_problems(looked.usd)
+    walk = TrafficMap.from_usd(scene).looks[0].walk
+    assert walk is not None and walk.parts == ["thigh", "shin"]
+    assert looked.usd.usd.count("inherits = </traffic/looks/walker/model/shin>") == 2
+    knees = []
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        person = next(a for a in sim._traffic.agents if a.kind == "pedestrian")
+        knees.append(world.backend.data.joint(f"{_SPOT}/{walk_joint(person.name, 'shin')}").qpos[0])
+
+    _, world = _run(tmp_path, monkeypatch, 3.0, probe=probe, traffic=scene)
+    assert not world.backend._refusals
+    # a walker at ~1.4 m/s goes through two cycles in 3 s: its knee reaches both ends of the swing
+    assert max(knees) > 0.2 and min(knees) < -0.2

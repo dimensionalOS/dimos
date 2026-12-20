@@ -21,6 +21,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from dimos.packages.sim2.traffic.map import Walk
+
 ROOT = "traffic_agents"
 # Velocity servo damping per kg (N s/m per kg): a body reaches a commanded speed in ~36 ms, as PedestrianSim's.
 DAMPING_PER_KG = 28.0
@@ -123,6 +125,44 @@ def _look(path: str, color: Sequence[float] | None) -> str:
 """
 
 
+def _part(path: str, pivot: Sequence[float]) -> str:
+    """One rigid part of a walking look (``path``: the look class's part prim, drawn in the model frame), in a body
+    whose origin is the part's ``pivot``."""
+    return f"""
+            def Xform "look" (
+                prepend inherits = <{path}>
+            )
+            {{
+                double3 xformOp:translate = ({-pivot[0]}, {-pivot[1]}, {-pivot[2]})
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }}
+"""
+
+
+def walk_joint(name: str, part: str) -> str:
+    """The hinge a walking agent's ``part`` swings on (set each tick from the look's walk cycle)."""
+    return f"{name}_{part}"
+
+
+def dress(
+    agents: Sequence[AgentBody], seed: int = 0, looks: dict[str, Sequence[str]] | None = None
+) -> list[tuple[str | None, tuple[float, float, float]]]:
+    """Each agent's look (a look prim path from ``looks``: kind -> paths, None for simple shapes) and colour, drawn from ``seed``."""
+    rng = np.random.default_rng(seed)
+    out: list[tuple[str | None, tuple[float, float, float]]] = []
+    for agent in agents:
+        choices = (looks or {}).get(agent.kind) or []
+        look = choices[rng.integers(len(choices))] if choices else None
+        palette = PAINT if agent.kind == "car" else SHIRTS
+        color = (
+            palette[rng.integers(len(palette))]
+            if look is None or agent.kind == "car"
+            else (0.0, 0.0, 0.0)
+        )
+        out.append((look, color))
+    return out
+
+
 def _link(path: str, name: str, at: Sequence[float], mass: float) -> str:
     return f'''
         def Xform "{name}" (
@@ -191,26 +231,56 @@ def xy_force_limit(kind: str) -> float:
 
 
 def agents_usd(
-    agents: Sequence[AgentBody], seed: int = 0, looks: dict[str, Sequence[str]] | None = None
+    agents: Sequence[AgentBody],
+    seed: int = 0,
+    looks: dict[str, Sequence[str]] | None = None,
+    walks: dict[str, Walk] | None = None,
 ) -> str:
-    """The USD text of ``agents``' bodies, colours (and looks, from ``looks``: kind -> the scene's look prim paths) drawn from ``seed``."""
-    rng = np.random.default_rng(seed)
+    """The USD text of ``agents``' bodies, colours (and looks, from ``looks``: kind -> the scene's look prim paths) drawn
+    from ``seed``; a person whose look walks (``walks``: look path -> its cycle) gets a body per limb part, each on a
+    hinge the runtime swings."""
     links, actuators = [], []
-    for agent in agents:
+    for agent, (look, color) in zip(agents, dress(agents, seed, looks), strict=True):
         x, y, z, yaw = servo_names(agent.name)
         damping, stiffness, yaw_damping = gains(agent.kind)
         mass = MASS[agent.kind]
         at = agent.start
-        choices = (looks or {}).get(agent.kind) or []
-        if choices:
-            look = choices[rng.integers(len(choices))]
-            shapes = _look(look, PAINT[rng.integers(len(PAINT))] if agent.kind == "car" else None)
+        walk = (walks or {}).get(look) if look is not None and agent.kind == "pedestrian" else None
+        limbs = []
+        if walk is not None:
+            shapes = _part(f"{look}/model/torso", (0, 0, 0))
+            pivots = dict(zip(walk.parts, walk.pivots, strict=True))
+            for part, parent, pivot in zip(walk.parts, walk.parents, walk.pivots, strict=True):
+                parent_body, origin = (
+                    (agent.name, np.zeros(3))
+                    if parent == "torso"
+                    else (f"{agent.name}_{parent}", pivots[parent])
+                )
+                hinge = _joint(
+                    "PhysicsRevoluteJoint",
+                    walk_joint(agent.name, part),
+                    "Y",
+                    parent_body,
+                    f"{agent.name}_{part}",
+                    pivot - origin,
+                    0.0,
+                )
+                # its mass on the hinge, so gravity never swings it between ticks
+                limbs.append(
+                    _link(
+                        hinge + _part(f"{look}/model/{part}", pivot),
+                        f"{agent.name}_{part}",
+                        np.array(at) + pivot,
+                        0.5,
+                    ).replace(
+                        "float3 physics:diagonalInertia",
+                        "point3f physics:centerOfMass = (0, 0, 0)\n            float3 physics:diagonalInertia",
+                    )
+                )
+        elif look is not None:
+            shapes = _look(look, color if agent.kind == "car" else None)
         else:
-            shapes = (
-                _person(SHIRTS[rng.integers(len(SHIRTS))])
-                if agent.kind == "pedestrian"
-                else _car(PAINT[rng.integers(len(PAINT))])
-            )
+            shapes = _person(color) if agent.kind == "pedestrian" else _car(color)
         links.append(
             _link(
                 _joint("PhysicsPrismaticJoint", x, "X", "anchor", f"{agent.name}_xl", at, damping),
@@ -270,6 +340,7 @@ def agents_usd(
                 f"point3f physics:centerOfMass = (0, 0, 0.8)\n            float3 physics:diagonalInertia = {INERTIA[agent.kind]}",
             )
         )
+        links += limbs
         geometry = f"/{ROOT}/Geometry"
         limit = xy_force_limit(agent.kind)
         actuators += [

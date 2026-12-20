@@ -30,8 +30,10 @@ from dimos.core.stream import Out
 from dimos.packages.sim2.modules.traffic.agents_usd import (
     AgentBody,
     agents_usd,
+    dress,
     gains,
     servo_names,
+    walk_joint,
 )
 from dimos.packages.sim2.protocols.sim import (
     ROBOT,
@@ -45,7 +47,7 @@ from dimos.packages.sim2.protocols.sim import (
 )
 from dimos.packages.sim2.protocols.world_msgs.WorldAction import WorldAction
 from dimos.packages.sim2.traffic.agents import Traffic
-from dimos.packages.sim2.traffic.map import TrafficMap
+from dimos.packages.sim2.traffic.map import TrafficMap, Walk
 from dimos.robot.assets.model import UsdModel
 
 # Where generated agent USDs are kept, one per (scene, counts, seed).
@@ -82,12 +84,8 @@ class TrafficSimConfig(SimSensorConfig):
             AgentBody(a.name, a.kind, tuple(float(v) for v in np.array([*a.xy, a.z]) - mount))
             for a in traffic.agents
         ]  # type: ignore[arg-type]
-        # the scene's looks per kind (traffic map look classes: vehicle -> cars, pedestrian -> people)
-        kinds = {"vehicle": "car", "pedestrian": "pedestrian"}
-        looks: dict[str, list[str]] = {}
-        for look in traffic.map.looks:
-            looks.setdefault(kinds.get(look.kind, look.kind), []).append(look.path)
-        text = agents_usd(bodies, int(values.get("seed", 0)), looks)
+        looks, walks = _looks(traffic)
+        text = agents_usd(bodies, int(values.get("seed", 0)), looks, walks)
         path = _CACHE / f"agents_{hashlib.sha256(text.encode()).hexdigest()[:16]}.usda"
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
@@ -99,6 +97,15 @@ class TrafficSimConfig(SimSensorConfig):
         return _traffic(
             self.model_dump(include={"scene", "seed", "people", "cars", "center", "near"})
         )
+
+
+def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
+    """The scene's look paths per agent kind (traffic map look classes: vehicle -> car, pedestrian -> pedestrian) and the walk cycle of each look that has one."""
+    kinds = {"vehicle": "car", "pedestrian": "pedestrian"}
+    looks: dict[str, list[str]] = {}
+    for look in traffic.map.looks:
+        looks.setdefault(kinds.get(look.kind, look.kind), []).append(look.path)
+    return looks, {look.path: look.walk for look in traffic.map.looks if look.walk is not None}
 
 
 def _traffic(values: dict[str, Any]) -> Traffic:
@@ -160,6 +167,16 @@ class TrafficSim(SimSensor):
         mount = np.array(config.mount_xyz)
         starts = {a.name: np.array([*a.xy, a.z]) - mount for a in traffic.agents}
         last_heading = {a.name: a.heading for a in traffic.agents}
+        # walkers whose look has a walk cycle: their limbs swing through it at a phase their speed advances
+        looks, walks = _looks(traffic)
+        walking = {
+            a.name: walks[look]
+            for a, (look, _) in zip(
+                traffic.agents, dress(traffic.agents, config.seed, looks), strict=True
+            )  # type: ignore[arg-type]
+            if a.kind == "pedestrian" and look in walks
+        }
+        phase = {name: 0.0 for name in walking}
         last = None
         async for _ in self._world.ticks(config.rate_hz):
             with self._world.lock:
@@ -214,5 +231,29 @@ class TrafficSim(SimSensor):
                         kd=(damping,),
                     )
                 )
+                if agent.name in walking:
+                    commands += _walk_commands(
+                        robot, agent.name, walking[agent.name], phase, float(np.hypot(vx, vy)), dt
+                    )
             self.world_actions.publish(world_action(self._world, *commands))
             self.tfbuffer.publish(*self.moving_transforms(q, now))
+
+
+def _walk_commands(
+    robot: str, name: str, walk: Walk, phase: dict[str, float], speed: float, dt: float
+) -> list[CborKeyValueCommand]:
+    """A walker's limb hinges set where its walk cycle has them now, carried at the cycle's rate until the next tick.
+    Slower than the cycle's own pace, its stride and its cadence both shrink with the square root of the speed (so the
+    feet keep pace with the ground and a walker stopping comes to stand); faster, it takes the cycle's strides quicker."""
+    swing = min(1.0, math.sqrt(speed * walk.seconds / walk.stride))
+    rate = speed / (walk.stride * swing) if swing > 0 else 0.0
+    here, ahead = walk.at(phase[name]), walk.at(phase[name] + rate * dt)
+    phase[name] = (phase[name] + rate * dt) % 1.0
+    return [
+        CborKeyValueCommand(
+            f"{robot}/{walk_joint(name, part)}",
+            SET_JOINT_STATE,
+            [float(swing * a), float(swing * (b - a) / dt)],
+        )
+        for part, a, b in zip(walk.parts, here, ahead, strict=True)
+    ]

@@ -89,6 +89,46 @@ class Junction:
 
 
 @dataclass
+class Walk:
+    """A look's walk cycle, from its model's root prim (``dimos:walk:*``): rigid ``parts`` (child prims of the model, each
+    hinged about the body's left axis +Y at its ``pivot`` in the model frame, on its ``parent`` part, "torso" the body
+    itself), their ``angles`` (frames x parts, radians, one looping cycle; standing is 0), the ``stride`` (m) the body
+    covers in one cycle and the cycle's ``seconds`` at its own pace."""
+
+    parts: list[str]
+    parents: list[str]
+    pivots: NDArray[np.float64]
+    angles: NDArray[np.float64]
+    stride: float
+    seconds: float
+
+    def at(self, phase: float) -> NDArray[np.float64]:
+        """The parts' angles at ``phase`` (cycles; looping), between frames linearly."""
+        u = (phase % 1.0) * len(self.angles)
+        k = int(u) % len(self.angles)
+        return (1 - (u - int(u))) * self.angles[k] + (u - int(u)) * self.angles[
+            (k + 1) % len(self.angles)
+        ]
+
+
+def _walk(model: Any) -> Walk | None:
+    """The walk cycle a look's model carries, if any."""
+    names = model.GetAttribute("dimos:walk:parts") if model else None
+    if not names or names.Get() is None:
+        return None
+    get = lambda name: model.GetAttribute(f"dimos:walk:{name}").Get()  # noqa: E731
+    parts = [str(p) for p in names.Get()]
+    return Walk(
+        parts,
+        [str(p) for p in get("parents")],
+        np.array(get("pivots"), dtype=np.float64).reshape(-1, 3),
+        np.array(get("angles"), dtype=np.float64).reshape(-1, len(parts)),
+        float(get("stride")),
+        float(get("seconds")),
+    )
+
+
+@dataclass
 class Look:
     """How agents of a ``kind`` (vehicle, pedestrian) may look: a model (``asset``, a path relative to the traffic layer, as
     the scene's own objects name the library) at ``scale``. Written as a class prim (abstract: never drawn where it is
@@ -99,6 +139,7 @@ class Look:
     asset: str
     scale: float = 1.0
     path: str = ""  # where a scene composes it (filled when read)
+    walk: Walk | None = None  # its model's walk cycle (filled when read)
 
 
 @dataclass
@@ -406,7 +447,14 @@ class TrafficMap:
                 scale_op = model.GetAttribute("xformOp:scale") if model else None
                 scale = float(scale_op.Get()[0]) if scale_op and scale_op.Get() is not None else 1.0
                 out.looks.append(
-                    Look(prim.GetName(), str(get("agents")), asset, scale, str(prim.GetPath()))
+                    Look(
+                        prim.GetName(),
+                        str(get("agents")),
+                        asset,
+                        scale,
+                        str(prim.GetPath()),
+                        _walk(model),
+                    )
                 )
             if "DimosTrafficJunctionAPI" in schemas:
                 out.junctions.append(
