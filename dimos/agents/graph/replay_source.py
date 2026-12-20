@@ -1,0 +1,91 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Publish replayed Image, pose, and compact depth on the live graph topics."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from dimos.agents.graph.replay_feed import iter_replay_observations
+from dimos.core.core import rpc
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.stream import Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+
+class GraphReplaySourceConfig(ModuleConfig):
+    episode: str = "002-scannet-scene0709_00"
+    stride: int = 10
+    sparse_stride: int = 8
+    max_frames: int = 0
+    publish_hz: float = 10.0
+
+
+class GraphReplaySource(Module):
+    """Replay publisher for ``color_image``, ``odom``, and ``sparse_depth``."""
+
+    config: GraphReplaySourceConfig
+
+    color_image: Out[Image]
+    odom: Out[PoseStamped]
+    sparse_depth: Out[Image]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self._thread = threading.Thread(target=self._publish_loop, name="graph-replay", daemon=True)
+        self._thread.start()
+
+    @rpc
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=2.0)
+        super().stop()
+
+    def _publish_loop(self) -> None:
+        period = 1.0 / self.config.publish_hz if self.config.publish_hz > 0 else 0.0
+        try:
+            observations = iter_replay_observations(
+                episode=self.config.episode,
+                stride=self.config.stride,
+                sparse_stride=self.config.sparse_stride,
+                max_frames=self.config.max_frames,
+            )
+            for observation in observations:
+                if self._stop.is_set():
+                    return
+                if observation.pose is not None:
+                    self.odom.publish(observation.pose)
+                if observation.sparse_depth is not None:
+                    self.sparse_depth.publish(observation.sparse_depth)
+                if observation.color is not None:
+                    self.color_image.publish(observation.color)
+                if period:
+                    time.sleep(period)
+        except FileNotFoundError:
+            logger.exception("graph replay source has no scene or artifacts")

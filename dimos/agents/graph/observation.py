@@ -1,0 +1,146 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Shared observation types for live graph ingest and replay."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+
+# DEPTH16 stores millimetres, matching ScanNet and RealSense depth images.
+_DEPTH16_SCALE_M = 0.001
+_MIN_DEPTH_M = 0.4
+_MAX_DEPTH_M = 5.0
+
+
+@dataclass
+class GraphDetection:
+    """One compact object observation: a label and an optional metric center."""
+
+    label: str
+    object_id: int | None = None
+    center: list[float] | None = None
+    kind: str = "object"
+    uv: tuple[int, int] | None = None
+    room: dict[str, object] | None = None
+
+
+@dataclass
+class GraphObservation:
+    """One keyframe the graph builder accepts from live streams or replay."""
+
+    frame_id: int
+    t: float
+    color: Image | None = None
+    pose: PoseStamped | None = None
+    sparse_depth: Image | None = None
+    detections: list[GraphDetection] = field(default_factory=list)
+    color_intrinsic: NDArray[np.float64] | None = None
+
+
+def sparsify_depth(depth: Image, stride: int) -> Image:
+    """Keep every ``stride``-th depth sample and zero the rest.
+
+    The robot can publish this compact depth image. Full lidar stays onboard.
+    """
+    if stride < 1:
+        raise ValueError("stride must be >= 1")
+    data = np.array(depth.data, copy=True)
+    if stride > 1:
+        keep = np.zeros(data.shape[:2], dtype=bool)
+        keep[::stride, ::stride] = True
+        data[~keep] = 0
+    return Image.from_numpy(data, format=depth.format, frame_id=depth.frame_id, ts=depth.ts)
+
+
+def pose_stamped_from_matrix(
+    matrix: NDArray[np.float64],
+    ts: float,
+    frame_id: str = "map",
+) -> PoseStamped:
+    """Camera-to-world 4x4 pose as ``PoseStamped``."""
+    quat = Quaternion.from_rotation_matrix(np.asarray(matrix[:3, :3], dtype=np.float64))
+    return PoseStamped(
+        ts,
+        frame_id,
+        position=np.asarray(matrix[:3, 3], dtype=np.float64),
+        orientation=quat,
+    )
+
+
+def pose_matrix(pose: PoseStamped) -> NDArray[np.float64]:
+    """4x4 camera-to-world matrix from a stamped pose."""
+    matrix = np.eye(4, dtype=np.float64)
+    matrix[:3, :3] = pose.orientation.to_rotation_matrix()
+    matrix[:3, 3] = (float(pose.x), float(pose.y), float(pose.z))
+    return matrix
+
+
+def pose_from_odom(odom: Odometry) -> PoseStamped:
+    """``slam_odom`` as the same ``PoseStamped`` the graph builder stores."""
+    return odom.to_pose_stamped()
+
+
+def depth_meters(depth: Image) -> NDArray[np.float32]:
+    """Depth image in metres. ``DEPTH16`` is treated as millimetres."""
+    raw = np.asarray(depth.data)
+    if depth.format == ImageFormat.DEPTH16 or raw.dtype == np.uint16:
+        metres = raw.astype(np.float32) * _DEPTH16_SCALE_M
+    else:
+        metres = raw.astype(np.float32)
+    if metres.ndim == 3:
+        metres = metres[:, :, 0]
+    invalid = (metres < _MIN_DEPTH_M) | (metres > _MAX_DEPTH_M)
+    metres = metres.copy()
+    metres[invalid] = 0.0
+    return metres
+
+
+def lift_uv(
+    uv: tuple[int, int],
+    depth: Image,
+    pose: PoseStamped,
+    intrinsic: NDArray[np.float64],
+    window: int = 2,
+) -> list[float] | None:
+    """Lift one pixel through compact depth and pose. Returns a world center."""
+    metres = depth_meters(depth)
+    height, width = metres.shape
+    u, v = int(uv[0]), int(uv[1])
+    if not (0 <= u < width and 0 <= v < height):
+        return None
+    u0, u1 = max(0, u - window), min(width, u + window + 1)
+    v0, v1 = max(0, v - window), min(height, v + window + 1)
+    patch = metres[v0:v1, u0:u1]
+    valid = patch[patch > 0]
+    if valid.size == 0:
+        return None
+    z = float(np.median(valid))
+    fx = float(intrinsic[0, 0])
+    fy = float(intrinsic[1, 1])
+    cx = float(intrinsic[0, 2])
+    cy = float(intrinsic[1, 2])
+    if fx == 0.0 or fy == 0.0:
+        return None
+    camera = np.array([(u - cx) * z / fx, (v - cy) * z / fy, z, 1.0], dtype=np.float64)
+    world = pose_matrix(pose) @ camera
+    return [float(world[0]), float(world[1]), float(world[2])]
