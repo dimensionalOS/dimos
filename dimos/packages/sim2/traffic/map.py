@@ -74,6 +74,21 @@ class Crosswalk:
 
 
 @dataclass
+class Junction:
+    """An intersection's box (``outline``, out to its stop lines) and the connector ``lanes`` crossing it: a car enters
+    one only when no car holds a connector crossing its way, and, with ``phases`` (signals), only while its phase is
+    green: each phase the connectors moving together, green ``green`` s then ``clearance`` s all red. Without phases
+    it is an all-way stop."""
+
+    name: str
+    outline: NDArray[np.float64]  # (n, 3)
+    lanes: list[str] = field(default_factory=list)
+    phases: list[list[str]] = field(default_factory=list)
+    green: float = 20.0
+    clearance: float = 4.0
+
+
+@dataclass
 class ParkingSpot:
     """A spot a car parks in: its centre and heading (rad), size (length, width), style, the lane it is entered from and the car model already in it."""
 
@@ -127,6 +142,7 @@ class TrafficMap:
     obstacles: NDArray[np.float64] = field(default_factory=lambda: np.zeros((0, 3)))  # x, y, radius
     flow: Flow = field(default_factory=Flow)
     doc: str = ""
+    junctions: list[Junction] = field(default_factory=list)
 
     def lane(self, name: str) -> Lane:
         return next(lane for lane in self.lanes if lane.name == name)
@@ -204,6 +220,22 @@ class TrafficMap:
             )
             _set(prim, "source", Sdf.ValueTypeNames.Token, walk.source)
             _rel(prim, "lanes", [lanes.AppendChild(n) for n in walk.lanes])
+        junctions = group("junctions")
+        for junction in self.junctions:
+            prim = stage.DefinePrim(junctions.AppendChild(junction.name), "Scope")
+            _apply(prim, "DimosTrafficJunctionAPI")
+            _set(
+                prim,
+                "outline",
+                Sdf.ValueTypeNames.Point3fArray,
+                Vt.Vec3fArray.FromNumpy(junction.outline.astype(np.float32)),
+            )
+            _rel(prim, "lanes", [lanes.AppendChild(n) for n in junction.lanes])
+            _set(prim, "phases", Sdf.ValueTypeNames.Int, len(junction.phases))
+            for k, phase in enumerate(junction.phases):
+                _rel(prim, f"phase{k}", [lanes.AppendChild(n) for n in phase])
+            _set(prim, "green", Sdf.ValueTypeNames.Float, junction.green)
+            _set(prim, "clearance", Sdf.ValueTypeNames.Float, junction.clearance)
         spots = group("parking")
         for spot in self.spots:
             prim = stage.DefinePrim(spots.AppendChild(spot.name), "Xform")
@@ -332,6 +364,17 @@ class TrafficMap:
                         world(prim, np.array(get("outline"), dtype=np.float64)),
                         rel("lanes"),
                         str(get("source", "measured")),
+                    )
+                )
+            if "DimosTrafficJunctionAPI" in schemas:
+                out.junctions.append(
+                    Junction(
+                        prim.GetName(),
+                        world(prim, np.array(get("outline"), dtype=np.float64)),
+                        rel("lanes"),
+                        [rel(f"phase{k}") for k in range(int(get("phases", 0)))],
+                        float(get("green", 20.0)),
+                        float(get("clearance", 4.0)),
                     )
                 )
             if "DimosParkingSpotAPI" in schemas:

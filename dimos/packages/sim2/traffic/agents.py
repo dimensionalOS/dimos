@@ -19,7 +19,8 @@ back to a preferred offset) inside the path's wander band, so no two trace the s
 and then (some at a bench or a door), and walk in groups of 2-3 side by side; they steer round each other, the
 obstacles and the robots by choosing, among sampled velocities, the one nearest what they want that collides with
 nothing for the next couple of seconds. Cars keep their gap with IDM (to cars, robots and people ahead, and to anyone on
-a crosswalk they reach), slow for curves, and some park: past a free spot, then back into it along an S-curve, stay a
+a crosswalk they reach), slow for curves, wait at a junction's stop line until they may cross it (a green phase or their
+turn at an all-way stop, no car holding a way across theirs, room past it), and some park: past a free spot, then back into it along an S-curve, stay a
 while, and pull out again. Every run with the same seed and steps is the same; nothing reads the clock.
 
 An engine moves its bodies to ``Traffic.agents`` after each ``step`` (sim2's TrafficSim does it with velocity servos).
@@ -127,6 +128,12 @@ class Agent:
     manoeuvre_s: float = 0.0
     idm: tuple[float, float, float, float, float] = (11.0, 1.5, 2.0, 1.5, 2.5)  # v0, T, s0, a, b
     goal: NDArray[np.float64] | None = None  # an attractor it walks to
+    turn: str = ""  # the lane a car takes on from this one, picked once per lane
+    granted: bool = False  # a car may take its junction connector (it holds it until it is through)
+    blocked_by: int = (
+        -1
+    )  # the agent a stopped car waits for (-1: none, -2: a red light or its turn at a stop)
+    held: float = 0.0  # how long a walker has stood wanting to walk (s)
 
     @property
     def size(self) -> tuple[float, float]:
@@ -172,9 +179,40 @@ class Traffic:
         )
         self.center = np.array(center) if center is not None else None
         self.near = near
+        self._init_junctions(tmap)
         self.agents: list[Agent] = []
         self._place_people(people)
         self._place_cars(cars)
+        for i, agent in enumerate(self.agents):
+            j = self.junction_of.get(agent.path, -1)
+            if j >= 0:  # placed inside a box: it holds its connector
+                agent.granted = True
+                self.holders[j][i] = agent.path
+
+    def _init_junctions(self, tmap: TrafficMap) -> None:
+        """Each junction's connectors, signal phases and a random start in its cycle; which connectors cross (their
+        lines come within a car's width), so two cars never hold crossing ways at once."""
+        self.junctions = tmap.junctions
+        self.junction_of = {
+            c: j for j, jn in enumerate(tmap.junctions) for c in jn.lanes if c in self.lanes
+        }
+        self.phase_of = [
+            {c: k for k, phase in enumerate(jn.phases) for c in phase} for jn in tmap.junctions
+        ]
+        self.cycle_start = [
+            float(self.rng.uniform(0, len(jn.phases) * (jn.green + jn.clearance)))
+            for jn in tmap.junctions
+        ]
+        self.crossing: dict[str, set[str]] = {c: set() for c in self.junction_of}
+        for c, j in self.junction_of.items():
+            for d, k in self.junction_of.items():
+                if k == j and d != c:
+                    a, b = self.lanes[c].xyz[:, :2], self.lanes[d].xyz[:, :2]
+                    if np.min(np.linalg.norm(a[:, None] - b[None], axis=2)) < CAR_WIDTH + 0.5:
+                        self.crossing[c].add(d)
+        self.holders: list[dict[int, str]] = [{} for _ in tmap.junctions]
+        self.arrived: dict[int, float] = {}  # cars stopped at an all-way stop's line: since when
+        self.passes = [0] * len(tmap.junctions)  # cars through each junction
 
     # -------------------------------------------------------------- placing
 
@@ -261,7 +299,7 @@ class Traffic:
             group_id += size > 1
 
     def _place_cars(self, count: int | None) -> None:
-        spots = self._stretches(self.lanes)
+        spots = [(n, s) for n, s in self._stretches(self.lanes) if n not in self.junction_of]
         if not spots:
             return
         if count is None:
@@ -387,7 +425,18 @@ class Traffic:
             target, _, _ = path.at(ahead, agent.offset)
             gap = target - agent.xy
             want = gap / max(float(np.linalg.norm(gap)), 1e-6) * agent.speed
-        velocity = self._avoid(i, agent, want, everyone)
+        velocity = self._avoid(i, agent, want, everyone, impatience=agent.held)
+        # held up face to face (a crowd coming the other way, as wide as the path): keep right, as people do, and the
+        # longer it gets nowhere the less it will just stand there (a step back or aside to make room), so the two
+        # sides sort themselves into files and pass instead of waiting on each other for good
+        pace = float(np.linalg.norm(want))
+        if agent.mode == "walk" and pace > 0.3 and float(velocity @ want) / pace < 0.1:
+            agent.held += dt
+            if leader is None and agent.held >= 1.5 and agent.held - dt < 1.5:
+                agent.home_offset = -agent.direction * band
+                agent.drift_until = self.time + 10.0
+        else:
+            agent.held = 0.0
         agent.velocity = velocity
         agent.xy = agent.xy + velocity * dt
         if agent.mode != "dwell":
@@ -461,8 +510,10 @@ class Traffic:
         want: NDArray[np.float64],
         everyone: NDArray[np.float64],
         horizon: float = 2.5,
+        impatience: float = 0.0,
     ) -> NDArray[np.float64]:
-        """The sampled velocity nearest ``want`` that hits nothing (agents, robots, obstacles) within ``horizon`` s."""
+        """The sampled velocity nearest ``want`` that hits nothing (agents, robots, obstacles) within ``horizon`` s;
+        standing still costs more the longer (``impatience`` s) it has got nowhere."""
         pace = float(np.linalg.norm(want))
         # a step aside in any direction, always on offer: someone standing (stopped, sitting, waiting for their group)
         # still gets out of the way of a robot or a crowd coming at them
@@ -494,6 +545,7 @@ class Traffic:
             ]
             others = np.vstack([others, obstacles])
         cost = np.sum((candidates - want) ** 2, 1)
+        cost[0] += 1.5 * min(impatience, 5.0)
         if len(others):
             rel_p = others[:, :2] - agent.xy  # (m, 2)
             radius = others[:, 4] + agent.radius + 0.1
@@ -530,6 +582,7 @@ class Traffic:
         forward = np.array([math.cos(agent.heading), math.sin(agent.heading)])
         ahead = self._path_ahead(agent, 50.0)
         gap, speed = math.inf, 0.0
+        agent.blocked_by = -1
         near = np.nonzero(np.sum((everyone[:, :2] - agent.xy) ** 2, 1) < 55.0**2)[0]
         near = near[near != i]
         if len(near):
@@ -551,6 +604,7 @@ class Traffic:
                 edge = along - CAR_LENGTH / 2 - reach[n]
                 if edge < gap:
                     gap, speed = edge, float(everyone[near[n], 2:4] @ forward)
+                    agent.blocked_by = int(near[n])
         # people on a crosswalk across its lane: stop short of it
         for k in self._occupied_crosswalks:
             outline, lanes = self.crosswalks[k]
@@ -567,7 +621,7 @@ class Traffic:
 
     def _path_ahead(self, agent: Agent, distance: float) -> NDArray[np.float64]:
         """(n, 3): x, y and distance along, every metre of the way it will drive from just ahead of it out to
-        ``distance`` m: on along its lane at its offset, then on into the lane after (the first of its next lanes)."""
+        ``distance`` m: on along its lane at its offset, then on into the lane it turns onto (and the first after)."""
         points, lane_name, s, travelled = [], agent.path, agent.s, 0.0
         for _ in range(4):
             lane = self.lanes[lane_name]
@@ -579,8 +633,13 @@ class Traffic:
             nxt = self.lane_next.get(lane_name) or []
             if not nxt:
                 break
+            following = self._turn(agent) if lane_name == agent.path else nxt[0]
+            # not let into the junction yet: its way ends at the stop line, and who is inside is the gate's business
+            # (counting them, it would stop short of the line for a car that waits on it)
+            if following in self.junction_of and not (lane_name == agent.path and agent.granted):
+                break
             travelled += max(lane.length - s - 1.0, 0.0) % 1.0
-            lane_name, s = nxt[0], -1.0
+            lane_name, s = following, -1.0
         return np.array(points).reshape(-1, 3)
 
     def _step_car(self, i: int, agent: Agent, dt: float, everyone: NDArray[np.float64]) -> None:
@@ -598,6 +657,7 @@ class Traffic:
         if (
             agent.mode == "drive"
             and agent.spot < 0
+            and not agent.granted
             and self.free_spots
             and rng.random() < self.flow.park_share * dt / 60.0
         ):
@@ -617,6 +677,25 @@ class Traffic:
         kappa = float(np.max(np.abs(ahead))) if len(ahead) else 0.0
         v0 = min(v0, math.sqrt(2.0 / max(kappa, 1e-4)))
         gap, lead_v = self._gap_ahead(i, agent, everyone)
+        # a junction ahead: stop at the line (the lane's end) until it may take its connector
+        turn = self._turn(agent)
+        j = self.junction_of.get(turn, -1) if turn else -1
+        if j >= 0 and not agent.granted:
+            to_line = path.length - agent.s - CAR_LENGTH / 2
+            first = (
+                gap >= to_line + s0 - 0.5
+            )  # nothing between it and its stop line: first in the queue
+            if (
+                first
+                and to_line < v * v / (2 * b) + 15.0
+                and self._may_enter(i, agent, j, turn, to_line)
+            ):
+                agent.granted = True
+                self.holders[j][i] = turn
+                self.arrived.pop(i, None)
+            elif to_line + s0 - 0.5 < gap:
+                gap = max(to_line + s0 - 0.5, 0.01)
+                agent.blocked_by = self._waits_for(i, j, turn)
         if agent.mode == "approach":
             spot = self.map.spots[agent.spot]
             s_spot, _ = path.project(spot.center[:2])
@@ -634,13 +713,20 @@ class Traffic:
         agent.v = v
         agent.s += v * dt
         while agent.s > path.length:
-            agent.s -= path.length
-            nxt = self.lane_next.get(agent.path) or []
-            if not nxt:
+            nxt = self._turn(agent)
+            if not nxt:  # the edge of the mapped streets: it drives off, and comes back on where a street enters
                 agent.s = path.length
                 v = 0.0
+                if self._reenter(i, agent):
+                    path = self.lanes[agent.path]
                 break
-            agent.path = nxt[int(rng.integers(len(nxt)))]
+            agent.s -= path.length
+            j = self.junction_of.get(agent.path, -1)
+            if j >= 0:  # through the junction: its connector is free again
+                self.holders[j].pop(i, None)
+                self.passes[j] += 1
+                agent.granted = False
+            agent.path, agent.turn = nxt, ""
             path = self.lanes[agent.path]
             if agent.spot >= 0 and self.map.spots[agent.spot].lane != agent.path:  # missed it
                 self.reserved.discard(agent.spot)
@@ -648,6 +734,85 @@ class Traffic:
         xy, z, heading = path.at(agent.s, agent.offset)
         agent.velocity = (xy - agent.xy) / dt if dt > 0 else np.zeros(2)
         agent.xy, agent.z, agent.heading = xy, z, heading
+
+    def _reenter(self, i: int, agent: Agent) -> bool:
+        """A car at a dead end comes back at the start of a lane no other lane leads into (where a street enters the
+        mapped ones), within reach, with 15 m clear; it waits at the end when none is."""
+        led = {n for nxt in self.lane_next.values() for n in nxt}
+        entries = [
+            n
+            for n in self.lanes
+            if n not in led
+            and n not in self.junction_of
+            and self._in_reach(self.lanes[n].at(0.0)[0])
+        ]
+        for name in self.rng.permutation(entries) if entries else []:
+            xy, z, heading = self.lanes[str(name)].at(0.0)
+            if all(
+                k == i or b.kind != "car" or np.linalg.norm(b.xy - xy) > 15.0
+                for k, b in enumerate(self.agents)
+            ):
+                agent.path, agent.s, agent.turn, agent.v = str(name), 0.0, "", 0.0
+                agent.xy, agent.z, agent.heading = xy, z, heading
+                agent.velocity = np.zeros(2)
+                return True
+        return False
+
+    def _turn(self, agent: Agent) -> str:
+        """The lane a car takes on from its lane (picked at random among the next ones, once per lane); "" at a dead end."""
+        nxt = self.lane_next.get(agent.path) or []
+        if not nxt:
+            return ""
+        if agent.turn not in nxt:
+            agent.turn = nxt[int(self.rng.integers(len(nxt)))]
+        return agent.turn
+
+    def _phase(self, j: int) -> int:
+        """The signal phase green at junction ``j`` now, -1 while all are red (or it has no signals)."""
+        jn = self.junctions[j]
+        if not jn.phases:
+            return -1
+        t = (self.time + self.cycle_start[j]) % (len(jn.phases) * (jn.green + jn.clearance))
+        k = int(t // (jn.green + jn.clearance))
+        return k if t - k * (jn.green + jn.clearance) < jn.green else -1
+
+    def _may_enter(self, i: int, agent: Agent, j: int, connector: str, to_line: float) -> bool:
+        """Whether car ``i`` may take ``connector`` into junction ``j`` now: its phase green (an all-way stop: it has
+        stopped at the line and no car stopped there before it wants a way across its own), no car holds a way across
+        it, and the lane after it has room for it (it never stops inside the box)."""
+        if self.junctions[j].phases:
+            if self.phase_of[j].get(connector, -2) != self._phase(j):
+                return False
+        else:
+            if to_line > 1.5 or agent.v > 0.3:
+                return False
+            since = self.arrived.setdefault(i, self.time)
+            for k, t in self.arrived.items():
+                other = self.agents[k]
+                if (
+                    k != i
+                    and t < since
+                    and self.junction_of.get(other.turn, -1) == j
+                    and (other.turn == connector or other.turn in self.crossing[connector])
+                ):
+                    return False
+        if any(k != i and held in self.crossing[connector] for k, held in self.holders[j].items()):
+            return False
+        after = (self.lane_next.get(connector) or [""])[0]
+        for k, other in enumerate(self.agents):
+            if k == i or other.kind != "car" or other.v > 1.0:
+                continue
+            if other.path == connector or (other.path == after and other.s < CAR_LENGTH + 2.0):
+                return False
+        return True
+
+    def _waits_for(self, i: int, j: int, connector: str) -> int:
+        """Who car ``i`` waits for at junction ``j``: a car holding a way across its own, else -2 (a red light, its
+        turn at a stop, or a full lane past it)."""
+        for k, held in self.holders[j].items():
+            if k != i and held in self.crossing[connector]:
+                return k
+        return -2
 
     def _reverse_in(self, agent: Agent) -> None:
         spot = self.map.spots[agent.spot]

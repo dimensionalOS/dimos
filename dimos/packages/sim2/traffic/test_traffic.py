@@ -23,6 +23,7 @@ from dimos.packages.sim2.traffic.map import (
     Attractor,
     Crosswalk,
     Flow,
+    Junction,
     Lane,
     ParkingSpot,
     TrafficMap,
@@ -402,3 +403,77 @@ def test_cars_round_a_u_turn_do_not_wait_on_cars_across_the_road() -> None:
     for name, track in moved.items():
         track = np.array(track)
         assert np.linalg.norm(np.diff(track[-200:], axis=0), axis=1).sum() > 20.0, name
+
+
+def _crossing(signalled: bool) -> TrafficMap:
+    """Two streets crossing at a 16 m box, one lane each way round a loop (a lane's end wraps to its start): the
+    lanes stop at the box and a connector crosses it each way."""
+    lanes = [
+        Lane("e_in", _line((-60, -1.75), (-8, -1.75)), np.full(41, 3.4), 8.0, 0.2, ["c_e"]),
+        Lane("c_e", _line((-8, -1.75), (8, -1.75), 17), np.full(17, 3.4), 6.0, 0.0, ["e_out"]),
+        Lane("e_out", _line((8, -1.75), (60, -1.75)), np.full(41, 3.4), 8.0, 0.2, ["e_in"]),
+        Lane("n_in", _line((1.75, -60), (1.75, -8)), np.full(41, 3.4), 8.0, 0.2, ["c_n"]),
+        Lane("c_n", _line((1.75, -8), (1.75, 8), 17), np.full(17, 3.4), 6.0, 0.0, ["n_out"]),
+        Lane("n_out", _line((1.75, 8), (1.75, 60)), np.full(41, 3.4), 8.0, 0.2, ["n_in"]),
+    ]
+    box = np.array([[-8, -8, 0], [8, -8, 0], [8, 8, 0], [-8, 8, 0.0]])
+    junction = Junction("j", box, ["c_e", "c_n"], [["c_e"], ["c_n"]] if signalled else [])
+    return TrafficMap(lanes, flow=Flow(park_share=0.0), junctions=[junction])
+
+
+@pytest.mark.parametrize("signalled", [True, False])
+def test_cars_take_turns_through_a_junction_and_never_lock_it(signalled: bool) -> None:
+    traffic = Traffic(_crossing(signalled), seed=3, cars=8)
+    cars = [a for a in traffic.agents if a.kind == "car"]
+    granted = {a.name: a.granted for a in cars}
+    for _ in range(3000):
+        traffic.step(0.1)
+        on = {a.path for a in cars}
+        assert not {"c_e", "c_n"} <= on, "two cars in the box on crossing ways"
+        for a in cars:
+            if a.granted and not granted[a.name] and signalled:
+                assert traffic._phase(0) == ["c_e", "c_n"].index(traffic._turn(a)), "let in on red"
+            granted[a.name] = a.granted
+        xy = np.array([a.xy for a in cars])
+        d = np.linalg.norm(xy[:, None] - xy[None], axis=2) + np.eye(len(cars)) * 99
+        assert d.min() > 2.0, "two cars ran into each other"
+    # both streets keep flowing: dozens of cars through in 5 minutes
+    assert traffic.passes[0] >= 20
+
+
+def test_crowds_meeting_face_to_face_on_a_narrow_sidewalk_pass_each_other() -> None:
+    """Three people walking east meet three walking west on a 2.4 m sidewalk: each keeps right and they pass, where
+    each side used to stand waiting for the other to move."""
+    walk = Walkway("walk", _line((0, 0), (40, 0)), np.full(41, 2.4), 0.9)
+    traffic = Traffic(TrafficMap([], [walk]), seed=0, people=0, cars=0)
+    for k, (x, y, direction) in enumerate(
+        [(12, -0.6, 1), (12, 0.0, 1), (12, 0.6, 1), (18, -0.6, -1), (18, 0.0, -1), (18, 0.6, -1)]
+    ):
+        traffic.agents.append(
+            Agent(
+                f"p{k}",
+                "pedestrian",
+                np.array([x, y], float),
+                0.0,
+                0.0 if direction > 0 else math.pi,
+                0.3,
+                path="walk",
+                s=float(x),
+                direction=direction,
+                offset=y,
+                home_offset=y,
+                speed=1.3,
+                next_stop=1e9,
+                drift_until=1e9,
+            )
+        )
+    east = {a.name: a.direction > 0 for a in traffic.agents}
+    furthest = {a.name: a.xy[0] for a in traffic.agents}
+    for _ in range(400):
+        traffic.step(0.1)
+        for a in traffic.agents:
+            furthest[a.name] = (
+                max(furthest[a.name], a.xy[0]) if east[a.name] else min(furthest[a.name], a.xy[0])
+            )
+    for name, x in furthest.items():
+        assert (x > 24) if east[name] else (x < 6), (name, x)

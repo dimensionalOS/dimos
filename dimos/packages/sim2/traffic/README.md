@@ -13,6 +13,7 @@ Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the
 | `DimosWalkwayAPI` | `walkways/<name>` Scope | `centerline`, `width`, `wander`, `closed` (a loop), `agents` = pedestrian, `source`, rel `next`. People walk it either way |
 | `DimosWalkAreaAPI` | `areas/<name>` Scope | `outline` (point3f[]), `area` = sidewalk / road / grass / crosswalk, `cost:<agent kind>` (inf means never) |
 | `DimosCrosswalkAPI` | `crosswalks/<name>` Scope | `outline`, `source`, rel `lanes` (the lanes it crosses; cars yield to anyone on it) |
+| `DimosTrafficJunctionAPI` | `junctions/<name>` Scope | `outline` (the intersection's box, out to its stop lines), rel `lanes` (the connectors crossing it), `phases` (int, how many signal phases; 0 means an all-way stop), rel `phase<k>` (the connectors green together in phase k), `green` and `clearance` (s per phase, green then all red) |
 | `DimosParkingSpotAPI` | `parking/<name>` Xform | its transform is the spot's centre and heading. `size` (length, width), `style` = parallel / perpendicular / angled, rel `lane` (the lane it is entered from), `occupant` (the parked car's prim path, a string, since a rel out of a referenced layer is dropped; none means free) |
 | `DimosAttractorAPI` | `attractors/<name>` Xform | its transform is where people stand, facing +x. `action` = sit / stand / enter, `dwell` (s, min, max), `radius` (m from a walkway) |
 | `DimosTrafficObstaclesAPI` | `obstacles` Scope | `points` (point3f[]) and `radius` (float[]): the circles everyone steers round |
@@ -21,7 +22,9 @@ Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the
 - `agents.py` is the engine-agnostic runtime (`Traffic(map, seed).step(dt, robots)`). It works in soft rails: each
   agent follows its path at an offset that drifts inside the path's wander band. People walk, jog, stop, dwell at
   attractors and walk in groups, and avoid others with sampled velocities. Cars keep their gap with IDM, wait at
-  crosswalks, and park along an S-curve.
+  crosswalks, and park along an S-curve. At a junction a car waits at its lane's end (the stop line) until it may
+  take its connector: the connector's phase is green (or, at an all-way stop, it has stopped and its turn has come),
+  no car holds a connector crossing its way, and the lane after it has room, so a junction never locks up.
 - `plot.py` draws a top-down check image.
 - `simulate.py` runs a scene's traffic with no simulator:
   `python -m dimos.packages.sim2.traffic.simulate scene.usda out.png --seconds 120`.

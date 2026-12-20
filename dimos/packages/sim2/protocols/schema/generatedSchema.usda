@@ -21,6 +21,14 @@ class "DimosTrafficLaneAPI" (
 {
 }
 
+class "DimosTrafficJunctionAPI" (
+    doc = """An intersection's box out to its stop lines and the connector lanes crossing it: a car enters a connector only when no car holds one crossing its way, and while its signal phase is green (phase<k> lists each phase's connectors; none: an all-way stop).
+
+    Its attributes are named dimos:traffic:* (dimos/packages/sim2/traffic/README.md lists them)."""
+)
+{
+}
+
 class "DimosWalkwayAPI" (
     doc = """A path people walk (a sidewalk's soft rail), either way along it: its centerline, its width at each point, how far (m) a walker may sit off its centre, and the walkways it joins.
 
