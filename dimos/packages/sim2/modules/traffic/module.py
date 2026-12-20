@@ -166,7 +166,7 @@ class TrafficSim(SimSensor):
         period = 1.0 / config.rate_hz
         mount = np.array(config.mount_xyz)
         starts = {a.name: np.array([*a.xy, a.z]) - mount for a in traffic.agents}
-        previous: dict[str, tuple[np.ndarray, float, float]] = {}
+        last_heading = {a.name: a.heading for a in traffic.agents}
         # walkers whose look has a walk cycle: their limbs swing through it at a phase their speed advances
         looks, walks = _looks(traffic)
         walking = {
@@ -191,23 +191,23 @@ class TrafficSim(SimSensor):
                 x, y, z, yaw = servo_names(agent.name)
                 start = starts[agent.name]
                 want = agent.xy - mount[:2]
-                # a tick behind its agent: put where it was, carried to where it is, so a starting turn never snaps
-                was_xy, was_heading, was_at = previous.get(agent.name, (want, agent.heading, now))
+                spin = agent.heading - last_heading[agent.name]
+                yaw_rate = math.atan2(math.sin(spin), math.cos(spin)) / dt
+                last_heading[agent.name] = agent.heading
+                # the body is put where its agent is (a jump lands at once) and carried at its velocity till the next tick
+                vx, vy = (float(v) for v in agent.velocity)
                 if agent.jumped:
-                    was_xy, was_heading = want, agent.heading
-                span = max(now - was_at, 1e-3)
-                vx, vy = (float(v) for v in (want - was_xy) / span) if now > was_at else (0.0, 0.0)
-                spin = agent.heading - was_heading
-                yaw_rate = (
-                    math.atan2(math.sin(spin), math.cos(spin)) / span if now > was_at else 0.0
+                    yaw_rate = 0.0  # it lands facing its new way, without spinning there
+                # carried at its velocity turned half a tick on, so its way and its facing stay within half a tick's turn
+                half = yaw_rate * dt / 2
+                vx, vy = (
+                    vx * math.cos(half) - vy * math.sin(half),
+                    vx * math.sin(half) + vy * math.cos(half),
                 )
-                previous[agent.name] = (np.array(want), agent.heading, now)
                 heading = q.get(yaw, 0.0) + math.atan2(
-                    math.sin(was_heading - q.get(yaw, 0.0)),
-                    math.cos(was_heading - q.get(yaw, 0.0)),
+                    math.sin(agent.heading - q.get(yaw, 0.0)),
+                    math.cos(agent.heading - q.get(yaw, 0.0)),
                 )
-                want = was_xy
-                stamp = was_at
                 for joint, position, velocity in (
                     (x, want[0] - start[0], vx),
                     (y, want[1] - start[1], vy),
@@ -217,7 +217,7 @@ class TrafficSim(SimSensor):
                         CborKeyValueCommand(
                             f"{robot}/{joint}",
                             SET_JOINT_STATE,
-                            [float(position), float(velocity), float(stamp)],
+                            [float(position), float(velocity), float(now)],
                         )
                     )
                 damping, stiffness, yaw_damping = gains(agent.kind)
