@@ -42,17 +42,19 @@ def iter_replay_observations(
     stride: int = 10,
     sparse_stride: int = 8,
     max_frames: int = 0,
+    use_artifact_centers: bool = False,
 ) -> Iterator[GraphObservation]:
     """Yield Image, pose, and compact depth in the same shape live ingest uses.
 
-    Object centers come from already-built graph artifacts when those files
-    exist. RGB, pose, and sparse depth come from the ScanNet tar when present.
+    The default path does not read prebuilt object centers. Pass
+    ``use_artifact_centers=True`` only as a fallback when segmentation is
+    unavailable. RGB, pose, and sparse depth come from the ScanNet tar.
     """
     work = episode_dir or default_episode_dir(episode)
     scene_file = scene_path or default_scene_path(episode)
-    detections = (
-        detections_by_frame(work) if (work / "moshi-objects" / "objects.json").is_file() else {}
-    )
+    detections: dict[int, list] = {}
+    if use_artifact_centers and (work / "moshi-objects" / "objects.json").is_file():
+        detections = detections_by_frame(work)
     if scene_file.exists():
         yield from _iter_scene(
             scene_file,
@@ -60,11 +62,13 @@ def iter_replay_observations(
             stride=stride,
             sparse_stride=sparse_stride,
             max_frames=max_frames,
+            use_metric_calibration=True,
         )
         return
     if not detections:
         raise FileNotFoundError(
-            f"no ScanNet scene at {scene_file} and no objects.json under {work}"
+            f"no ScanNet scene at {scene_file}"
+            + (f" and no objects.json under {work}" if use_artifact_centers else "")
         )
     frame_ids = sorted(detections)
     if max_frames:
@@ -84,13 +88,15 @@ def _iter_scene(
     stride: int,
     sparse_stride: int,
     max_frames: int,
+    use_metric_calibration: bool,
 ) -> Iterator[GraphObservation]:
     scene = SceneSync(scene_path)
     try:
         scheduled = list(scene.frames[:: max(stride, 1)])
         if max_frames:
             scheduled = scheduled[:max_frames]
-        intrinsic = np.asarray(scene.color_intrinsic, dtype=np.float64)
+        color_k = np.asarray(scene.color_intrinsic, dtype=np.float64)
+        depth_k = np.asarray(scene.depth_intrinsic, dtype=np.float64)
         for frame_id, frame in enumerate(scheduled):
             color = scene.color(frame)
             depth = sparsify_depth(scene.depth(frame), sparse_stride)
@@ -102,7 +108,8 @@ def _iter_scene(
                 pose=pose,
                 sparse_depth=depth,
                 detections=list(detections.get(frame_id) or []),
-                color_intrinsic=intrinsic,
+                color_intrinsic=color_k if use_metric_calibration else None,
+                depth_intrinsic=depth_k if use_metric_calibration else None,
             )
     finally:
         scene.close()

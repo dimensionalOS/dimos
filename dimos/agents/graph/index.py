@@ -25,12 +25,17 @@ from typing import Any
 import cv2
 import numpy as np
 
-from dimos.agents.graph.observation import GraphDetection, GraphObservation, lift_uv
+from dimos.agents.graph.observation import (
+    GraphDetection,
+    GraphObservation,
+    lift_bbox,
+    lift_uv,
+)
 from dimos.msgs.sensor_msgs.Image import ImageFormat
 
 SCHEMA = "dimos.retrieval_index.v1"
 LOOK_K = 3
-_ASSOCIATE_M = 0.5
+_ASSOCIATE_M = 0.75
 
 
 class GraphIndex:
@@ -281,19 +286,36 @@ class GraphIndex:
     def _resolve_center(self, observation: GraphObservation, det: GraphDetection) -> GraphDetection:
         if det.center is not None:
             return det
-        if (
-            det.uv is None
-            or observation.sparse_depth is None
-            or observation.pose is None
-            or observation.color_intrinsic is None
-        ):
+        if observation.sparse_depth is None or observation.pose is None:
             return det
-        center = lift_uv(
-            det.uv,
-            observation.sparse_depth,
-            observation.pose,
-            observation.color_intrinsic,
-        )
+        metric_k = observation.depth_intrinsic
+        if metric_k is None:
+            metric_k = observation.color_intrinsic
+        if metric_k is None:
+            return det
+        center = None
+        if det.bbox is not None and observation.color is not None:
+            height = int(observation.color.data.shape[0])
+            width = int(observation.color.data.shape[1])
+            center = lift_bbox(
+                det.bbox,
+                (height, width),
+                observation.sparse_depth,
+                observation.pose,
+                metric_k,
+            )
+        elif det.uv is not None:
+            uv = det.uv
+            if observation.color is not None:
+                uv = _scale_uv(
+                    det.uv,
+                    observation.color.data.shape[:2],
+                    observation.sparse_depth.data.shape[:2],
+                )
+                metric_for_point = metric_k
+            else:
+                metric_for_point = observation.color_intrinsic or metric_k
+            center = lift_uv(uv, observation.sparse_depth, observation.pose, metric_for_point)
         if center is None:
             return det
         return GraphDetection(
@@ -302,6 +324,7 @@ class GraphIndex:
             center=center,
             kind=det.kind,
             uv=det.uv,
+            bbox=det.bbox,
             room=det.room,
         )
 
@@ -433,6 +456,20 @@ def _room_from_objects(
         if room:
             return dict(room)
     return None
+
+
+def _scale_uv(
+    uv: tuple[int, int],
+    color_hw: tuple[int, ...],
+    depth_hw: tuple[int, ...],
+) -> tuple[int, int]:
+    color_h, color_w = int(color_hw[0]), int(color_hw[1])
+    depth_h, depth_w = int(depth_hw[0]), int(depth_hw[1])
+    if color_w <= 0 or color_h <= 0:
+        return uv
+    u = int(np.clip(round(uv[0] * depth_w / color_w), 0, max(depth_w - 1, 0)))
+    v = int(np.clip(round(uv[1] * depth_h / color_h), 0, max(depth_h - 1, 0)))
+    return u, v
 
 
 def _pick_frames(ids: list[int], k: int) -> list[int]:

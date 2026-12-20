@@ -37,6 +37,7 @@ class GraphReplaySourceConfig(ModuleConfig):
     sparse_stride: int = 8
     max_frames: int = 0
     publish_hz: float = 10.0
+    use_artifact_centers: bool = False
 
 
 class GraphReplaySource(Module):
@@ -75,6 +76,7 @@ class GraphReplaySource(Module):
                 stride=self.config.stride,
                 sparse_stride=self.config.sparse_stride,
                 max_frames=self.config.max_frames,
+                use_artifact_centers=self.config.use_artifact_centers,
             )
             for observation in observations:
                 if self._stop.is_set():

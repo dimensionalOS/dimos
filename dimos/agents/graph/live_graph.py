@@ -25,6 +25,7 @@ from reactivex.disposable import Disposable
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.observation import GraphObservation, pose_from_odom, sparsify_depth
 from dimos.agents.graph.replay_feed import iter_replay_observations
+from dimos.agents.graph.segment import GraphSegmenter, complete_detections, load_default_segmenter
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
@@ -44,14 +45,18 @@ class LiveGraphBuilderConfig(ModuleConfig):
     keyframe_min_dt: float = 0.0
     max_frames: int = 400
     max_replay_frames: int = 0
+    segment: bool = True
+    use_artifact_centers: bool = False
 
 
 class LiveGraphBuilder(Module):
     """Subscribe to color, pose, and compact depth, then keep a retrieval index.
 
     Raw lidar is not an input. Compact geometry is a sparse depth ``Image``.
-    When those live streams stay empty, ``fallback_episode`` replays ScanNet
-    or already-built graph artifacts through the same ``ingest_observation``.
+    RGB plus that depth cannot name objects, so an offboard OneFormer pass
+    labels each keyframe. Prebuilt artifact centers are used only when
+    ``use_artifact_centers`` is set. When the live streams stay empty,
+    ``fallback_episode`` replays the same three streams.
     """
 
     config: LiveGraphBuilderConfig
@@ -76,6 +81,8 @@ class LiveGraphBuilder(Module):
         self._saw_live = threading.Event()
         self._stop = threading.Event()
         self._fallback_thread: threading.Thread | None = None
+        self._segmenter: GraphSegmenter | None = None
+        self._segmenter_ready = False
 
     @rpc
     def start(self) -> None:
@@ -116,7 +123,17 @@ class LiveGraphBuilder(Module):
             observation.sparse_depth = sparsify_depth(
                 observation.sparse_depth, self.config.sparse_stride
             )
+        observation.detections = complete_detections(
+            observation.color,
+            observation.detections,
+            self._labels(),
+        )
         self._index.ingest_observation(observation)
+
+    def set_segmenter(self, segmenter: GraphSegmenter | None) -> None:
+        """Inject an offboard labeler. Tests use this instead of loading OneFormer."""
+        self._segmenter = segmenter
+        self._segmenter_ready = True
 
     def replay_episode(self, episode: str) -> int:
         """Feed recorded frames through ``ingest_observation``. Returns frame count."""
@@ -127,6 +144,7 @@ class LiveGraphBuilder(Module):
             stride=self.config.fallback_stride,
             sparse_stride=1,
             max_frames=self.config.max_replay_frames,
+            use_artifact_centers=self.config.use_artifact_centers,
         ):
             if self._stop.is_set():
                 break
@@ -190,3 +208,16 @@ class LiveGraphBuilder(Module):
             self.replay_episode(episode)
         except FileNotFoundError:
             logger.exception("graph replay fallback failed for %s", episode)
+
+    def _labels(self) -> GraphSegmenter | None:
+        if not self.config.segment:
+            return None
+        if not self._segmenter_ready:
+            self._segmenter = load_default_segmenter()
+            self._segmenter_ready = True
+            if self._segmenter is None:
+                logger.warning(
+                    "live graph index will store keyframes without object names: "
+                    "RGB, pose, and sparse depth do not label objects"
+                )
+        return self._segmenter

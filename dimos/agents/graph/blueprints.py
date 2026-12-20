@@ -21,20 +21,29 @@ from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
 
 # Live path: expects color_image, odom or slam_odom, and sparse_depth from
-# outside this overlay. Falls back to ScanNet replay when those streams stay empty.
+# outside this overlay. Object names come from the offboard OneFormer pass.
+# Falls back to ScanNet replay of those same three streams when they stay empty.
 m20_graph_agent = autoconnect(
     LiveGraphBuilder.blueprint(
         fallback_episode="002-scannet-scene0709_00",
         live_wait_s=2.0,
+        segment=True,
+        use_artifact_centers=False,
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
 )
 
-# Replay path: publishes the same three streams the live builder consumes.
+# Replay path: publishes RGB, pose, and sparse depth. The builder names objects
+# from that RGB; artifact centers stay off unless use_artifact_centers is set.
 m20_graph_agent_replay = autoconnect(
-    GraphReplaySource.blueprint(),
-    LiveGraphBuilder.blueprint(live_wait_s=0.0, sparse_stride=1),
+    GraphReplaySource.blueprint(use_artifact_centers=False),
+    LiveGraphBuilder.blueprint(
+        live_wait_s=0.0,
+        sparse_stride=1,
+        segment=True,
+        use_artifact_centers=False,
+    ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
 )

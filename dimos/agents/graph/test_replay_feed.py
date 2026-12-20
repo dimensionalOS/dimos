@@ -18,11 +18,26 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from dimos.agents.graph.observation import GraphDetection
 from dimos.agents.graph.replay import build_index_from_replay
 from dimos.agents.graph.replay_feed import iter_replay_observations
+from dimos.msgs.sensor_msgs.Image import Image
 
 _INTRINSIC = "1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\n"
 _POSE = "1 0 0 1\n0 1 0 2\n0 0 1 3\n0 0 0 1\n"
+
+
+class _OvenSegmenter:
+    def detect(self, image: Image) -> list[GraphDetection]:
+        del image
+        return [
+            GraphDetection(
+                label="oven",
+                kind="object",
+                uv=(1, 1),
+                bbox=(0, 0, 3, 3),
+            )
+        ]
 
 
 def _write_scene(root: Path) -> None:
@@ -45,9 +60,9 @@ def _write_artifacts(root: Path) -> None:
         "records": [
             {
                 "id": 0,
-                "label": "oven",
+                "label": "cabinet",
                 "kind": "object",
-                "center": [1.0, 2.0, 3.0],
+                "center": [9.0, 9.0, 9.0],
                 "obs_regions": [[0, [1]], [1, [1]]],
             }
         ]
@@ -55,7 +70,7 @@ def _write_artifacts(root: Path) -> None:
     (objects / "objects.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
-def test_replay_feed_uses_color_pose_and_sparse_depth(tmp_path: Path) -> None:
+def test_replay_feed_omits_artifact_centers_by_default(tmp_path: Path) -> None:
     scene = tmp_path / "scene"
     scene.mkdir()
     artifacts = tmp_path / "episode"
@@ -78,8 +93,17 @@ def test_replay_feed_uses_color_pose_and_sparse_depth(tmp_path: Path) -> None:
     assert first.pose is not None
     assert first.sparse_depth is not None
     assert int(first.sparse_depth.data[0, 1]) == 0
-    assert first.detections[0].label == "oven"
+    assert first.detections == []
     assert first.pose.x == 1.0
+
+
+def test_segmented_graph_names_objects_without_artifact_centers(tmp_path: Path) -> None:
+    scene = tmp_path / "scene"
+    scene.mkdir()
+    artifacts = tmp_path / "episode"
+    artifacts.mkdir()
+    _write_scene(scene)
+    _write_artifacts(artifacts)
 
     index = build_index_from_replay(
         episode="synthetic",
@@ -87,8 +111,33 @@ def test_replay_feed_uses_color_pose_and_sparse_depth(tmp_path: Path) -> None:
         scene_path=scene,
         stride=1,
         sparse_stride=2,
+        segmenter=_OvenSegmenter(),
     )
     hits = index.search("oven")
     assert hits[0]["label"] == "oven"
-    assert index.describe(0)["center"] == [1.0, 2.0, 3.0]
-    assert index.look_frames(oid=0, k=1)[0]["image_b64"]
+    assert index.labels() == {"oven": 1}
+    assert "cabinet" not in index.labels()
+    described = index.describe(int(hits[0]["id"]))
+    assert described["center"] is not None
+    assert index.look_frames(oid=int(hits[0]["id"]), k=1)[0]["image_b64"]
+
+
+def test_artifact_centers_remain_a_fallback(tmp_path: Path) -> None:
+    scene = tmp_path / "scene"
+    scene.mkdir()
+    artifacts = tmp_path / "episode"
+    artifacts.mkdir()
+    _write_scene(scene)
+    _write_artifacts(artifacts)
+
+    index = build_index_from_replay(
+        episode="synthetic",
+        episode_dir=artifacts,
+        scene_path=scene,
+        stride=1,
+        sparse_stride=2,
+        use_artifact_centers=True,
+    )
+    hits = index.search("cabinet")
+    assert hits[0]["label"] == "cabinet"
+    assert index.describe(0)["center"] == [9.0, 9.0, 9.0]

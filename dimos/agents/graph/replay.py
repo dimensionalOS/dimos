@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Replay ScanNet or graph artifacts through the graph tools.
+"""Replay ScanNet RGB, pose, and sparse depth through the graph tools.
+
+Default path names objects with the same offboard segmenter the live graph
+uses. Prebuilt artifact centers are a fallback only.
 
 Example::
 
@@ -29,6 +32,7 @@ from typing import Any
 from dimos.agents.graph.artifacts import default_episode_dir, load_index
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.replay_feed import iter_replay_observations
+from dimos.agents.graph.segment import GraphSegmenter, complete_detections, load_default_segmenter
 from dimos.mapping.metric.moshi555.paths import dimos_data
 
 
@@ -40,9 +44,26 @@ def build_index_from_replay(
     stride: int = 10,
     sparse_stride: int = 8,
     max_frames: int = 0,
+    use_artifact_centers: bool = False,
+    segmenter: GraphSegmenter | None = None,
 ) -> GraphIndex:
     """Ingest replay observations into a fresh index. Same call live modules use."""
-    index = GraphIndex(source={"kind": "m20-graph-agent", "mode": "replay", "episode": episode})
+    mode = "artifact-fallback" if use_artifact_centers else "replay"
+    index = GraphIndex(
+        source={
+            "kind": "m20-graph-agent",
+            "mode": mode,
+            "episode": episode,
+        }
+    )
+    labeler = segmenter
+    if not use_artifact_centers and labeler is None:
+        labeler = load_default_segmenter()
+        if labeler is None:
+            raise RuntimeError(
+                "live graph replay needs the offboard OneFormer segmenter; "
+                "RGB, pose, and sparse depth do not name objects"
+            )
     for observation in iter_replay_observations(
         episode=episode,
         episode_dir=episode_dir,
@@ -50,7 +71,13 @@ def build_index_from_replay(
         stride=stride,
         sparse_stride=sparse_stride,
         max_frames=max_frames,
+        use_artifact_centers=use_artifact_centers,
     ):
+        observation.detections = complete_detections(
+            observation.color,
+            observation.detections,
+            None if use_artifact_centers else labeler,
+        )
         index.ingest_observation(observation)
     return index
 
@@ -88,6 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--episode-dir", type=Path, default=None)
     parser.add_argument("--scene", type=Path, default=None)
     parser.add_argument("--from-index", type=Path, default=None)
+    parser.add_argument(
+        "--from-artifacts",
+        action="store_true",
+        help="Fallback: take object centers from already-built graph artifacts.",
+    )
     parser.add_argument("--stride", type=int, default=10)
     parser.add_argument("--sparse-stride", type=int, default=8)
     parser.add_argument("--max-frames", type=int, default=0)
@@ -110,9 +142,10 @@ def main(argv: list[str] | None = None) -> int:
                 stride=args.stride,
                 sparse_stride=args.sparse_stride,
                 max_frames=args.max_frames,
+                use_artifact_centers=args.from_artifacts,
             )
         except FileNotFoundError:
-            if not index_path.is_file():
+            if not args.from_artifacts or not index_path.is_file():
                 raise
             index = GraphIndex()
             index.load_snapshot(load_index(index_path))

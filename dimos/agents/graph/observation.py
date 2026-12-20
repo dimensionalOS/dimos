@@ -41,6 +41,7 @@ class GraphDetection:
     center: list[float] | None = None
     kind: str = "object"
     uv: tuple[int, int] | None = None
+    bbox: tuple[int, int, int, int] | None = None
     room: dict[str, object] | None = None
 
 
@@ -55,6 +56,7 @@ class GraphObservation:
     sparse_depth: Image | None = None
     detections: list[GraphDetection] = field(default_factory=list)
     color_intrinsic: NDArray[np.float64] | None = None
+    depth_intrinsic: NDArray[np.float64] | None = None
 
 
 def sparsify_depth(depth: Image, stride: int) -> Image:
@@ -139,6 +141,54 @@ def lift_uv(
     fy = float(intrinsic[1, 1])
     cx = float(intrinsic[0, 2])
     cy = float(intrinsic[1, 2])
+    if fx == 0.0 or fy == 0.0:
+        return None
+    camera = np.array([(u - cx) * z / fx, (v - cy) * z / fy, z, 1.0], dtype=np.float64)
+    world = pose_matrix(pose) @ camera
+    return [float(world[0]), float(world[1]), float(world[2])]
+
+
+def lift_bbox(
+    bbox: tuple[int, int, int, int],
+    color_shape: tuple[int, int],
+    depth: Image,
+    pose: PoseStamped,
+    metric_intrinsics: NDArray[np.float64],
+    *,
+    max_search: int = 16,
+) -> list[float] | None:
+    """Lift a color-image box through sparse metric depth and pose."""
+    metres = depth_meters(depth)
+    depth_h, depth_w = metres.shape
+    color_h, color_w = color_shape
+    if color_w <= 0 or color_h <= 0:
+        return None
+    x0, y0, x1, y1 = bbox
+    u0 = int(np.clip(np.floor(x0 * depth_w / color_w), 0, depth_w - 1))
+    v0 = int(np.clip(np.floor(y0 * depth_h / color_h), 0, depth_h - 1))
+    u1 = int(np.clip(np.ceil(x1 * depth_w / color_w), u0 + 1, depth_w))
+    v1 = int(np.clip(np.ceil(y1 * depth_h / color_h), v0 + 1, depth_h))
+    region = metres[v0:v1, u0:u1]
+    valid_mask = region > 0
+    if not np.any(valid_mask):
+        grow = max_search
+        u0 = max(0, u0 - grow)
+        v0 = max(0, v0 - grow)
+        u1 = min(depth_w, u1 + grow)
+        v1 = min(depth_h, v1 + grow)
+        region = metres[v0:v1, u0:u1]
+        valid_mask = region > 0
+        if not np.any(valid_mask):
+            return None
+    ys, xs = np.nonzero(valid_mask)
+    z = float(np.median(region[valid_mask]))
+    u = float(u0 + np.median(xs))
+    v = float(v0 + np.median(ys))
+    k = np.asarray(metric_intrinsics, dtype=np.float64)
+    fx = float(k[0, 0])
+    fy = float(k[1, 1])
+    cx = float(k[0, 2])
+    cy = float(k[1, 2])
     if fx == 0.0 or fy == 0.0:
         return None
     camera = np.array([(u - cx) * z / fx, (v - cy) * z / fy, z, 1.0], dtype=np.float64)
