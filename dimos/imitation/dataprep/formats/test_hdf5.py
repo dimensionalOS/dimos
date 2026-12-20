@@ -20,7 +20,11 @@ from collections.abc import Generator, Iterator
 from contextlib import closing
 from itertools import chain
 import json
+import os
 from pathlib import Path
+import struct
+import subprocess
+import sys
 
 import h5py
 import numpy as np
@@ -184,6 +188,19 @@ def test_failed_rebuild_preserves_dataset_and_metadata(build_config: DataPrepCon
     assert (path.read_bytes(), meta.read_bytes()) == previous
     assert inspect_dataset(path)["frames"] == 2
 
+    # JSON's default=str runs after the dataset has been staged.
+    class RestrictDataset:
+        def __str__(self) -> str:
+            path.chmod(0o440)
+            return "read-only"
+
+    build_config.output.metadata = {"access": RestrictDataset()}
+    with pytest.raises(PermissionError, match="read-only"):
+        run_dataprep(build_config)
+    assert (path.read_bytes(), meta.read_bytes()) == previous
+    assert path.stat().st_mode & 0o777 == 0o440
+
+    path.chmod(0o600)
     build_config.output.metadata = {"robot": "arm"}
     assert run_dataprep(build_config) == path
     info = inspect_dataset(path)
@@ -224,7 +241,15 @@ def test_publish_failure_keeps_dataset_and_sidecar_together(
     destination = build_config.output.path.with_suffix(".hdf5")
     if existing:
         run_dataprep(build_config)
-    before = {p: p.read_bytes() for p in destination.parent.glob("*")}
+        # Exercise a different group where the user belongs to more than one.
+        default_group = destination.stat().st_gid
+        group = next((gid for gid in os.getgroups() if gid != default_group), default_group)
+        for path in destination.parent.iterdir():
+            if group != default_group:
+                os.chown(path, -1, group)
+            path.chmod(0o660 if path == destination else 0o640)
+    before = {path: path.read_bytes() for path in destination.parent.glob("*")}
+    access = {path: path.stat() for path in before}
     build_config.recording_schema.episodes.ranges = [(1, 3)]
     replace = Path.replace
     error = KeyboardInterrupt() if after else PermissionError("destination busy")
@@ -248,7 +273,36 @@ def test_publish_failure_keeps_dataset_and_sidecar_together(
         assert json.loads(meta.read_text())["quality_reports"][0]["emitted_frames"] == 3
         assert set(destination.parent.iterdir()) == {destination, meta}
     else:
-        assert {p: p.read_bytes() for p in destination.parent.iterdir()} == before
+        assert {path: path.read_bytes() for path in destination.parent.iterdir()} == before
+    for path, previous in access.items():
+        current = path.stat()
+        assert (current.st_uid, current.st_gid, current.st_mode) == (
+            previous.st_uid,
+            previous.st_gid,
+            previous.st_mode,
+        )
+
+
+@pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])
+def test_rebuild_with_access_acl(build_config: DataPrepConfig, name: str) -> None:
+    dataset = run_dataprep(build_config)
+    protected = dataset.parent / name
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    if sys.platform == "darwin":
+        subprocess.run(["/bin/chmod", "+a", "everyone deny execute", protected], check=True)
+        before = {path: path.stat().st_ino for path in dataset.parent.iterdir()}
+        with pytest.raises(PermissionError, match="ACL"):
+            run_dataprep(build_config)
+        assert {path: path.stat().st_ino for path in dataset.parent.iterdir()} == before
+        assert inspect_dataset(dataset)["frames"] == 2
+    else:
+        # Linux ACL v2: owner rw, named user r, owning group none, mask rw, other none.
+        entries = [(1, 6, -1), (2, 4, 12345), (4, 0, -1), (16, 6, -1), (32, 0, -1)]
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *entry) for entry in entries)
+        os.setxattr(protected, "system.posix_acl_access", acl)
+        run_dataprep(build_config)
+        assert os.getxattr(protected, "system.posix_acl_access") == acl
+        assert inspect_dataset(dataset)["frames"] == 3
 
 
 @pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])

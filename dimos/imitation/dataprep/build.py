@@ -115,10 +115,12 @@ def _publish_hdf5(staged: Path, destination: Path) -> None:
     """
     staged_meta = _sidecar_path(staged)
     meta = destination.parent / staged_meta.name
-    hdf5.prepare_replacement(staged_meta, meta)
     previous = staged.parent / "previous.json"
-    if meta.exists():
+    if not meta.is_symlink() and meta.is_file():
         shutil.copy2(meta, previous)
+    # Either file's permissions can change while serializing or copying the sidecar.
+    hdf5.prepare_replacement(staged_meta, meta, backup=previous)
+    hdf5.prepare_replacement(staged, destination)
     try:
         staged_meta.replace(meta)
         staged.replace(destination)
@@ -295,7 +297,10 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                 )
 
         def write_metadata(path: Path) -> None:
-            written = [e.model_copy(update={"id": f"ep_{i:06d}"}) for i, e in enumerate(produced)]
+            written = [
+                episode.model_copy(update={"id": f"ep_{index:06d}"})
+                for index, episode in enumerate(produced)
+            ]
             _write_dimos_meta(path, config, written, quality_reports)
 
         stream = _all_samples()

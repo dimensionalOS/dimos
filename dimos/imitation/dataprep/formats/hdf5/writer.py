@@ -36,9 +36,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import stat
+import sys
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +59,14 @@ if TYPE_CHECKING:
 
 if os.name == "posix":
     import fcntl
+
+if sys.platform == "darwin":
+    import ctypes
+
+    _COPYFILE_ACL = 1
+    _COPYFILE_CHECK = 1 << 16
+
+_ACCESS_ACL = "system.posix_acl_access"
 
 
 class _Hdf5Writer:
@@ -189,12 +199,36 @@ def _is_open_in_hdf5(fd: int) -> bool:
     return False
 
 
-def _check_destination(destination: Path) -> int | None:
-    """Return the mode of a writable regular file, or None for a new output."""
+def _access_acl(path: Path) -> bytes | None:
+    """Read Linux POSIX ACLs. Refuse ACLs we can't reproduce on replacement and rollback."""
+    if sys.platform == "darwin":
+        # Darwin extended ACLs aren't POSIX xattrs. COPYFILE_CHECK only queries metadata.
+        copyfile = ctypes.CDLL(None, use_errno=True).copyfile
+        copyfile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+        result = copyfile(os.fsencode(path), None, None, _COPYFILE_CHECK | _COPYFILE_ACL)
+        if result < 0:
+            error_number = ctypes.get_errno()
+            raise OSError(error_number, os.strerror(error_number), path)
+        if result:
+            raise PermissionError(f"Cannot preserve the extended ACL on {path}")
+        return None
+    if sys.platform != "linux" or not hasattr(os, "getxattr"):
+        raise PermissionError(f"Cannot check access ACLs on {path}")
     try:
-        mode = destination.lstat().st_mode
+        return os.getxattr(path, _ACCESS_ACL)
+    except OSError as error:
+        if error.errno != errno.ENODATA:
+            raise
+        return None
+
+
+def _check_destination(destination: Path) -> tuple[os.stat_result, bytes | None] | None:
+    """Return the access metadata of a writable regular file, or None for a new output."""
+    try:
+        metadata = destination.lstat()
     except FileNotFoundError:
         return None
+    mode = metadata.st_mode
     if not stat.S_ISREG(mode):
         raise FileExistsError(f"Refusing to replace {destination}: expected a regular file")
     if not mode & 0o222:
@@ -205,14 +239,39 @@ def _check_destination(destination: Path) -> int | None:
             raise OSError(f"Refusing to replace {destination}: file is already open")
         if os.name == "posix":
             fcntl.flock(existing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return stat.S_IMODE(mode)
+            if metadata.st_uid != os.geteuid():
+                raise PermissionError(f"Refusing to change the owner of {destination}")
+            if mode & (stat.S_ISUID | stat.S_ISGID):
+                raise PermissionError(f"Refusing to replace set-ID file {destination}")
+        return metadata, _access_acl(destination)
 
 
-def prepare_replacement(staged: Path, destination: Path) -> None:
-    """Recheck after streaming and preserve the destination's current permissions."""
-    mode = _check_destination(destination)
-    if mode is not None:
-        staged.chmod(mode)
+def prepare_replacement(staged: Path, destination: Path, *, backup: Path | None = None) -> None:
+    """Apply current destination access to the replacement and any rollback copy."""
+    access = _check_destination(destination)
+    if access is None:
+        return
+    metadata, acl = access
+    for path in (staged, backup):
+        if path is None:
+            continue
+        if path.stat().st_gid != metadata.st_gid:
+            os.chown(path, -1, metadata.st_gid)
+        path.chmod(stat.S_IMODE(metadata.st_mode))
+        # A default ACL on the parent can grant access absent from the original.
+        if sys.platform == "linux" and _access_acl(path) != acl:
+            if acl is None:
+                os.removexattr(path, _ACCESS_ACL)
+            else:
+                os.setxattr(path, _ACCESS_ACL, acl)
+        current = path.stat()
+        if (
+            current.st_uid != metadata.st_uid
+            or current.st_gid != metadata.st_gid
+            or current.st_mode != metadata.st_mode
+            or _access_acl(path) != acl
+        ):
+            raise PermissionError(f"Cannot preserve access to {destination}")
 
 
 @contextmanager
@@ -223,8 +282,10 @@ def staged_write(
     # h5py is optional for recording inspection and other formats.
     try:
         import h5py
-    except ImportError as e:
-        raise RuntimeError("HDF5 writer requires h5py. Install with `pip install h5py`") from e
+    except ImportError as import_error:
+        raise RuntimeError(
+            "HDF5 writer requires h5py. Install with `pip install h5py`"
+        ) from import_error
 
     requested = Path(output.path)
     if requested.suffix not in (".h5", ".hdf5"):
@@ -239,18 +300,21 @@ def staged_write(
     requested.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".hdf5-", dir=destination.parent) as temporary:
         staged = Path(temporary) / destination.name
+        if sys.platform == "darwin":
+            # Inherited allow entries can override the staging directory's 0700 mode.
+            _access_acl(staged.parent)
         with h5py.File(staged, "w") as h5:
             writer = _Hdf5Writer(output, h5)
             for sample in samples:
                 writer.append(sample)
             writer.flush_episode()
             writer.finalize()
-        prepare_replacement(staged, destination)
         yield staged, destination, requested
 
 
 def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
     with staged_write(samples, output) as (staged, destination, requested):
+        prepare_replacement(staged, destination)
         staged.replace(destination)
         return requested
