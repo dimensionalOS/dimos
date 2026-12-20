@@ -28,10 +28,21 @@ from dimos.spec import perception
 
 
 def _camera_usd(
-    mass_kg: float, size_m: tuple[float, float, float], fovy: float, aspect: float
+    mass_kg: float,
+    size_m: tuple[float, float, float],
+    fovy: float,
+    aspect: float,
+    housing: bool = True,
 ) -> UsdModel:
-    """Its body (x forward) with its mass and a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x with its field of view."""
+    """Its body (x forward) with its mass and (with ``housing``) a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x with its field of view."""
     depth, width, height = size_m
+    box = f"""
+        def Cube "housing" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {{
+            double size = 1
+            int mjc:group = 3
+            float3 xformOp:scale = ({depth}, {width}, {height})
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }}"""
     # Only the lens's ratios to its aperture matter; 24 mm tall is a 35 mm film frame's.
     vertical_aperture = 24.0
     focal_length = vertical_aperture / 2 / math.tan(math.radians(fovy) / 2)
@@ -39,13 +50,7 @@ def _camera_usd(
 (defaultPrim = "sim_camera")
 def Xform "sim_camera" {{
     def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {{
-        float physics:mass = {mass_kg}
-        def Cube "housing" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {{
-            double size = 1
-            int mjc:group = 3
-            float3 xformOp:scale = ({depth}, {width}, {height})
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }}
+        float physics:mass = {mass_kg}{box if housing else ""}
         def Xform "camera_optical" (prepend apiSchemas = ["IsaacSiteAPI"]) {{
             custom string isaac:description = "optical frame"
             custom uniform token isaac:forwardAxis = "Z"

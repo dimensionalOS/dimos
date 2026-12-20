@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import model_validator
 
-from dimos.packages.sim2.modules.camera.module import SimCamera, SimCameraConfig
+from dimos.packages.sim2.modules.camera.module import SimCamera, SimCameraConfig, _camera_usd
 
 
 class ChaseCameraConfig(SimCameraConfig):
@@ -45,8 +45,23 @@ class ChaseCameraConfig(SimCameraConfig):
     height: int = 540
     fovy: float = 50.0
     rate_hz: float = 15.0
-    # Its body is a point: it sits on its mount unseen and in nothing's way.
-    size_m: tuple[float, float, float] = (0.001, 0.001, 0.001)
+
+    # Its body has no housing: it never draws from its mount, so it takes no room there and is in nothing's way.
+    @model_validator(mode="before")
+    @classmethod
+    def _no_housing(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("usd") is None:
+            fields = cls.model_fields
+
+            def value(name: str) -> Any:
+                return data.get(name, fields[name].default)
+
+            aspect = value("width") / value("height")
+            usd = _camera_usd(
+                value("mass_kg"), tuple(value("size_m")), value("fovy"), aspect, housing=False
+            )
+            data = {**data, "usd": usd}
+        return data
 
     @model_validator(mode="after")
     def _distances(self) -> "ChaseCameraConfig":
