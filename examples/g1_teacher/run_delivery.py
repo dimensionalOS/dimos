@@ -26,7 +26,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from branch_search import Progress, plan
+from branch_search import Progress, best_first, plan
 from delivery import delivery
 from delivery_motion import Follower, Segment, View
 from delivery_teacher import Choice, Teacher, options
@@ -69,6 +69,7 @@ def rehearse(
     budget: int,
     journal: Path,
     staged: Staged | None = None,
+    ranked: bool = False,
 ) -> tuple[tuple[int, ...], dict[tuple[int, ...], str], int]:
     loop = teacher.loop
     start = time.perf_counter_ns()
@@ -92,6 +93,8 @@ def rehearse(
             hashes[route] = advance(loop, section, control, observe)
             ticks += section.stop - section.start
             value, relative = staged.grade(k) if staged else teacher.evaluate(section)
+            if staged and ranked:
+                value = staged.priority(k, value)
             row = {
                 "route": route,
                 "state_sha256": hashes[route],
@@ -103,7 +106,11 @@ def rehearse(
             print(json.dumps(row), file=out, flush=True)
             return value
 
-        chosen = plan(choices, loop.mark, probe, budget=budget)
+        if ranked:
+            # Search preference in units of one seated bottle per stage.
+            chosen = best_first(choices, loop.mark, probe, budget=budget, alternative_cost=0.21)
+        else:
+            chosen = plan(choices, loop.mark, probe, budget=budget)
     return chosen, hashes, ticks
 
 
@@ -183,10 +190,10 @@ def run(
     chosen: tuple[int, ...] = ()
     hashes: dict[tuple[int, ...], str] = {}
     planning_ticks = 0
-    staged = Staged(teacher, menu) if method == "staged" else None
-    if method in ("search", "staged"):
+    staged = Staged(teacher, menu) if method in ("staged", "ranked") else None
+    if method == "search" or staged:
         chosen, hashes, planning_ticks = rehearse(
-            teacher, menu, budget, out / f"{case}.jsonl", staged
+            teacher, menu, budget, out / f"{case}.jsonl", staged, ranked=method == "ranked"
         )
         loop.reset(initial)
         assert initial_sha == digest(loop.env.artifacts["initial"])
@@ -237,7 +244,7 @@ def main() -> None:
     parser.add_argument("--case", nargs="+")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--method", choices=("replay", "feedback", "search", "staged"), required=True
+        "--method", choices=("replay", "feedback", "search", "staged", "ranked"), required=True
     )
     parser.add_argument("--budget", type=int, default=39, help="Segment probes per planning run")
     args = parser.parse_args()

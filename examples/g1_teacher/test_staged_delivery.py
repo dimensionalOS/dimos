@@ -22,8 +22,17 @@ from delivery_motion import Follower, Reach, View
 from delivery_teacher import options
 import numpy as np
 from placement import Place
-from staged_delivery import APPROACH, insertion_from, partition
+from staged_delivery import APPROACH, insertion_from, partition, storage_score
 from test_delivery_motion import pick, reference
+
+
+def test_rank_a_settled_placement_above_a_stack_or_a_displaced_next_target() -> None:
+    def score(height: float, loose: float) -> float:
+        return storage_score(np.array([height]), np.ones(1), np.array([loose]), 0.009)
+
+    assert score(0.009, 1) == 1
+    assert score(0.009, 0) == 0
+    assert 0 < score(0.095, 1) < score(0.02, 1) < 1
 
 
 def test_rehearsal_partitions_the_original_timeline_without_touching_the_carry() -> None:

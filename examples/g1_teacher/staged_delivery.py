@@ -73,6 +73,17 @@ def partition(source: Sequence[Segment]) -> list[Segment]:
     return steps
 
 
+def storage_score(height: Array, alignment: Array, loose_vertical: Array, floor: float) -> float:
+    """Reward settled bottles and account for unattempted ones knocked over.
+
+    An upright bottle on the bottom contributes one unit. A loose one
+    knocked flat costs one unit of future progress. This only ranks
+    rehearsal snapshots. A tilted bottle is allowed in the delivery.
+    """
+    seating = floor / (floor + np.abs(height - floor))
+    return float((0.85 * seating + 0.15 * alignment).sum() - (1 - loose_vertical).sum())
+
+
 def insertion_from(pickup: Follower, targets: list[BodyTarget | None], index: int) -> Follower:
     """Fork both residuals. The replay action can continue the pickup servo directly."""
     base = copy(pickup)
@@ -126,6 +137,27 @@ class Staged:
             d.xmat[t.wrists[h]].reshape(3, 3),
             d.xmat[t.bottles[step.index]].reshape(3, 3)[:, 2],
         )
+
+    def priority(self, index: int, outcome: Progress) -> Progress:
+        step = self.steps[index]
+        if step.hand is None:
+            return outcome
+        t = self.teacher
+        data, model = t.loop.d, t.loop.m
+        placed = t.bottles[: (index + 1) // 2]
+        waiting = t.bottles[step.index + 1 :]
+        normal = data.xmat[t.tote].reshape(3, 3)[:, 2]
+        floor = model.geom_pos[t.floor, 2] + model.geom_size[t.floor, 2]
+        value = storage_score(
+            (data.xpos[placed] - data.xpos[t.tote]) @ normal,
+            data.xmat[placed].reshape(-1, 3, 3)[:, :, 2] @ normal,
+            data.xmat[waiting, 8],
+            floor,
+        )
+        if index % 2 == 0:
+            # A two-pad upright pickup earns half a placement.
+            value += outcome.score / 6
+        return outcome._replace(score=value)
 
     def grade(self, index: int) -> tuple[Progress, Array | None]:
         step = self.steps[index]

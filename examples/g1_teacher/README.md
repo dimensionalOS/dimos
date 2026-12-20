@@ -122,6 +122,15 @@ The result stores the action route, selected insertion parameters, actual
 number of probes and number of stage digests matched on re-execution.
 A complete matched route has 13 stages.
 
+Use `--method ranked` with the same split and budget to revisit earlier
+decisions by best-first search. The priority rewards bases near the floor,
+upright bottles and a two-finger grip, and accounts for loose bottles
+already knocked over. Trying one more alternative at a boundary costs
+0.21 in these training score units. The search can return to an earlier
+grasp when several recent placements failed. The execution, terminal grade
+and number of available probes are unchanged. Compare the number of actual
+probes and wall time as well as the final delivery count.
+
 ## Score a camera candidate
 
 [The optical observer](delivery_vision.py) uses the calibrated torso camera,

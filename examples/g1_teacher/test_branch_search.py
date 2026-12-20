@@ -16,7 +16,43 @@
 
 from collections.abc import Callable
 
-from branch_search import Progress, plan
+from branch_search import Progress, best_first, plan
+
+
+def test_prioritize_an_earlier_choice_when_later_actions_disrupt_the_task() -> None:
+    state = ""
+    visited: list[str] = []
+
+    def snapshot() -> Callable[[], None]:
+        before = state
+
+        def resume() -> None:
+            nonlocal state
+            state = before
+
+        return resume
+
+    def try_next(path: tuple[str, ...]) -> Progress:
+        nonlocal state
+        state += path[-1]
+        assert state == "".join(path)
+        visited.append(state)
+        score = {"A": 1.0, "AX": -1.0, "AY": -0.5, "B": 1.0, "BX": 2.0, "BXZ": 3.0}
+        return Progress(score[state], True, state == "BXZ")
+
+    result = best_first(["AB", "XY", "Z"], snapshot, try_next, budget=6, alternative_cost=0.25)
+    assert visited == ["A", "AX", "AY", "B", "BX", "BXZ"]
+    assert result == ("B", "X", "Z")
+    assert state == ""
+
+
+def test_return_the_best_reached_boundary_when_ranked_practice_runs_out() -> None:
+    def measure(path: tuple[int, ...]) -> Progress:
+        return Progress(float(path[-1]), True, False)
+
+    assert best_first(
+        [[8], [2, 4], [3]], lambda: lambda: None, measure, budget=3, alternative_cost=1.0
+    ) == (8, 4)
 
 
 def test_revisit_the_first_choice_if_no_second_move_works() -> None:

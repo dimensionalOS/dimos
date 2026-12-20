@@ -15,6 +15,7 @@
 """Compare controls and short sequences using exact simulator restoration."""
 
 from collections.abc import Callable, Iterable, Sequence
+from heapq import heappop, heappush
 from typing import NamedTuple, TypeVar
 
 Policy = TypeVar("Policy")
@@ -48,6 +49,54 @@ class Progress(NamedTuple):
     score: float
     viable: bool
     preferred: bool
+
+
+def best_first(
+    stages: Sequence[Sequence[Policy]],
+    capture: Callable[[], Callable[[], None]],
+    probe: Callable[[tuple[Policy, ...]], Progress],
+    *,
+    budget: int,
+    alternative_cost: float,
+) -> tuple[Policy, ...]:
+    """Spend a probe on the most promising unfinished path, regardless of depth.
+
+    The score must be comparable between stages. Each snapshot holds a
+    cursor into its ordered action menu. Advancing that cursor lowers its
+    priority by alternative_cost. Thus several failed continuations can
+    yield to a better earlier state without exhausting the entire subtree.
+    A preferred terminal outcome finishes the search. Otherwise return
+    the best path at the deepest boundary reached.
+    """
+    root = capture()
+    best = (-1, float("-inf"))
+    path: tuple[Policy, ...] = ()
+    # The unique serial breaks ties without comparing actions or closures.
+    pending: list[tuple[float, int, tuple[Policy, ...], Callable[[], None], int]] = []
+    if stages:
+        pending.append((0.0, 0, (), root, 0))
+    try:
+        for i in range(budget):
+            if not pending:
+                break
+            cost, _, prefix, restore, index = heappop(pending)
+            restore()
+            level = len(prefix)
+            choices = stages[level]
+            if index + 1 < len(choices):
+                heappush(pending, (cost + alternative_cost, 2 * i + 1, prefix, restore, index + 1))
+            child = (*prefix, choices[index])
+            value = probe(child)
+            if (level, value.score) > best:
+                path, best = child, (level, value.score)
+            if len(child) == len(stages):
+                if value.preferred:
+                    return child
+            elif value.viable:
+                heappush(pending, (-value.score, 2 * i + 2, child, capture(), 0))
+        return path
+    finally:
+        root()
 
 
 def plan(
