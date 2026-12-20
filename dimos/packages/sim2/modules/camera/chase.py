@@ -34,6 +34,8 @@ class ChaseCameraConfig(SimCameraConfig):
     look_height_m: float = 0.0
     # Seconds it takes to settle (within 2%) on where the robot went: about a stride, so the gait's bob is smoothed out and the robot stays near the middle of the frame.
     follow_settle_s: float = 0.5
+    # Seconds it takes to settle on the robot's height: several M20 strides (each ~0.5 s), so the gait's bob averages out and the frame does not bounce.
+    height_settle_s: float = 2.0
     # Seconds a swing round the robot (and a pull in) takes to settle: slow enough to read as a camera move, not a cut; it also follows the robot's turns this way. Once straight behind has been clear this long it swings back there.
     swing_settle_s: float = 2.0
     # Seconds its line of sight may be blocked before it swings: a pole or a passing trunk is gone sooner.
@@ -69,7 +71,10 @@ class ChaseCameraConfig(SimCameraConfig):
     def _distances(self) -> "ChaseCameraConfig":
         if not 0 < self.min_distance_m <= self.distance_m:
             raise ValueError("a chase camera needs 0 < min_distance_m <= distance_m")
-        if min(self.follow_settle_s, self.swing_settle_s, self.clearance_m) <= 0:
+        if (
+            min(self.follow_settle_s, self.height_settle_s, self.swing_settle_s, self.clearance_m)
+            <= 0
+        ):
             raise ValueError("a chase camera's settle times and clearance must be positive")
         return self
 
@@ -82,6 +87,7 @@ class ChaseCameraConfig(SimCameraConfig):
             "height": self.height_m,
             "look_height": self.look_height_m,
             "follow_settle": self.follow_settle_s,
+            "height_settle": self.height_settle_s,
             "swing_settle": self.swing_settle_s,
             "patience": self.patience_s,
             "clearance": self.clearance_m,

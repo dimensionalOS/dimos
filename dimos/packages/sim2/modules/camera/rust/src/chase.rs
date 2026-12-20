@@ -31,6 +31,7 @@ pub struct Chase {
     pub height: f64,
     pub look_height: f64,
     pub follow_settle: f64,
+    pub height_settle: f64,
     pub swing_settle: f64,
     pub patience: f64,
     pub clearance: f64,
@@ -145,13 +146,20 @@ impl ChaseCamera {
             self.goal_blocked_for = 0.0;
         }
         let goal = self.goal.unwrap_or(home);
-        let follow = omega(chase.follow_settle);
-        for axis in 0..3 {
+        // Horizontal follow at the follow settle; height at the height settle, long enough to average out the gait's bob.
+        for (axis, settle) in [
+            chase.follow_settle,
+            chase.follow_settle,
+            chase.height_settle,
+        ]
+        .into_iter()
+        .enumerate()
+        {
             (self.pivot[axis], self.pivot_rate[axis]) = damped(
                 self.pivot[axis],
                 self.pivot_rate[axis],
                 target[axis],
-                follow,
+                omega(settle),
                 dt,
             );
         }
@@ -161,33 +169,28 @@ impl ChaseCamera {
         (self.azimuth, self.azimuth_rate) =
             damped(self.azimuth, self.azimuth_rate, goal_azimuth, swing, dt);
         self.azimuth = wrapped(self.azimuth);
-        (self.distance, self.distance_rate) =
-            damped(self.distance, self.distance_rate, goal.distance, swing, dt);
         let pivot = self.pivot;
         let look = [pivot[0], pivot[1], pivot[2] + chase.look_height];
-        let eye = [
-            pivot[0] + self.distance * self.azimuth.cos(),
-            pivot[1] + self.distance * self.azimuth.sin(),
-            pivot[2] + chase.height,
-        ];
-        // Never behind a wall: what its swing passes through pulls it in to a clearance short of the hit, and it eases back out.
-        let to = [eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]];
+        let eye_at_distance = |distance: f64| {
+            [
+                pivot[0] + distance * self.azimuth.cos(),
+                pivot[1] + distance * self.azimuth.sin(),
+                pivot[2] + chase.height,
+            ]
+        };
+        // How far out it can sit at this azimuth: a clearance short of whatever is behind it.
+        let far = eye_at_distance(goal.distance);
+        let to = [far[0] - look[0], far[1] - look[1], far[2] - look[2]];
         let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-        let direction = to.map(|x| x / length);
-        let room = reach(look, &[direction])[0] - chase.clearance;
-        if room < length {
-            let scale = room.max(0.0) / length;
-            self.distance *= scale;
-            self.distance_rate = self.distance_rate.min(0.0);
-            return (
-                [
-                    look[0] + to[0] * scale,
-                    look[1] + to[1] * scale,
-                    look[2] + to[2] * scale,
-                ],
-                look,
-            );
+        let room = reach(look, &[to.map(|x| x / length)])[0] - chase.clearance;
+        let fits = goal.distance * (room / length).clamp(0.0, 1.0);
+        // Eases toward the room there is (never springing out past it), and snaps in only when the wall comes faster than the spring.
+        (self.distance, self.distance_rate) =
+            damped(self.distance, self.distance_rate, fits, swing, dt);
+        if self.distance > fits {
+            (self.distance, self.distance_rate) = (fits, self.distance_rate.min(0.0));
         }
+        let eye = eye_at_distance(self.distance);
         (eye, look)
     }
 }
@@ -296,6 +299,7 @@ mod tests {
             height: 1.6,
             look_height: 0.0,
             follow_settle: 0.5,
+            height_settle: 2.0,
             swing_settle: 2.0,
             patience: 0.5,
             clearance: 0.3,
