@@ -23,6 +23,7 @@ classifiers = [
 # without one.
 dependencies = [
     "dimos-astar==0.1.0", # the compiled A* search
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "dimos-mapping==0.1.0",
     "numpy",
@@ -73,7 +74,7 @@ known_first_party = ["dimos"]
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package. No file imports dimos-astar by a name
 # of its own.
-DEP002 = ["dimos-astar", "dimos-core", "dimos-mapping"]
+DEP002 = ["dimos-astar", "dimos-contracts", "dimos-core", "dimos-mapping"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - rerun comes with the viewer, dimos-visualization, which is optional.

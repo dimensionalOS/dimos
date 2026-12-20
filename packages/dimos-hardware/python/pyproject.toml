@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "numpy",
     "opencv-contrib-python",
@@ -60,7 +61,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package.
-DEP002 = ["dimos-core"]
+DEP002 = ["dimos-contracts", "dimos-core"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - The vendor SDKs from outside PyPI: GStreamer through gi, Orbbec and ZED.

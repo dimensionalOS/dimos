@@ -77,12 +77,15 @@ def test_all_blueprints_is_current() -> None:
     folders = [root / REGISTRY_FOLDER for root in roots]
     registries = _scan_for_blueprints(roots)
     files = {_package(root): _registry_file(root) for root in roots}
+    python_files = sources.python_files()
+    # Every package with Python code has the file, also one that lists nothing. Code asks
+    # for the file to see whether the package is here.
+    for module, package in owners(python_files).items():
+        if not module.startswith(f"{REGISTRY}."):
+            registries.setdefault(files[package], ({}, {}, {}))
     optional = {
-        files[package]: imports
-        for package, imports in _optional_imports(sources.python_files()).items()
+        files[package]: imports for package, imports in _optional_imports(python_files).items()
     }
-    for path in optional:
-        registries.setdefault(path, ({}, {}, {}))
     generated = {
         path: _generate_registry_content(*registry, optional.get(path, {}))
         for path, registry in registries.items()

@@ -6,7 +6,7 @@ cost maps, estimates where the robot is (SLAM), and finds it again in a map from
 run. `dimos map` works on the maps of a recording.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`.
+needs `dimos-core` and `dimos-contracts`.
 
 - `dimos-mapping[mesh]` adds PyTorch and Warp for the live mesh of `MeshModule`.
 - `dimos-mapping[tune]` adds Optuna, to tune the relocalization.

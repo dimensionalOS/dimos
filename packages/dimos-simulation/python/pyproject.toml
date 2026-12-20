@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-mapping==0.1.0",
@@ -65,7 +66,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package.
-DEP002 = ["dimos-control", "dimos-core", "dimos-mapping"]
+DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-mapping"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - habitat_sim is in Habitat's own Python and is not on PyPI.

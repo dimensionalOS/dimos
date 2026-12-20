@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "edgetam-dimos>=1.0.1", # sam2, for EdgeTAM (models/segmentation/edge_tam.py)
     # Florence2 (models/vl/florence.py) loads via transformers trust_remote_code. Its
@@ -80,6 +81,7 @@ known_first_party = ["dimos"]
 # einops by Florence2, sentencepiece by SigLIP, timm by EdgeTAM, lap, clip-anytorch and
 # setuptools by Ultralytics.
 DEP002 = [
+    "dimos-contracts",
     "dimos-core",
     "einops",
     "sentencepiece",

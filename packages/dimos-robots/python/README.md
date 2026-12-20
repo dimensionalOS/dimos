@@ -6,8 +6,8 @@ base, the FlowBase, and a lidar and camera assembly that maps without a robot. T
 robots, the arms and the drone have packages of their own.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`, `dimos-arms`, `dimos-control`, `dimos-hardware`, `dimos-mapping`,
-`dimos-navigation`, `dimos-orchestration` and `dimos-simulation`.
+needs `dimos-core`, `dimos-contracts`, `dimos-arms`, `dimos-control`, `dimos-hardware`,
+`dimos-mapping`, `dimos-navigation`, `dimos-orchestration` and `dimos-simulation`.
 
 - `dimos run m20` drives the M20, `dimos run alfred-nav` the Alfred base and
   `dimos run r1pro-coordinator` the R1 Pro.

@@ -287,11 +287,11 @@ def _render_element(el: SpaceElement, b: Bounds) -> str:
     elif isinstance(el, OccupancyGrid):
         return _render_occupancy_grid(el, b)
     elif isinstance(el, PointCloud2):
-        from dimos.mapping.occupancy.inflation import simple_inflate
-
         # Core runs without dimos-mapping. Only a point cloud needs its height map.
         with name_missing_package("an SVG of a PointCloud2"):
             from dimos.mapping.pointclouds.occupancy import height_cost_occupancy
+        # dimos-mapping requires dimos-contracts, which has the inflation.
+        from dimos.mapping.occupancy.inflation import simple_inflate
 
         return _render_occupancy_grid(simple_inflate(height_cost_occupancy(el), 0.05), b)
     elif isinstance(el, Observation):

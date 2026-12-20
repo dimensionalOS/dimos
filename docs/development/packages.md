@@ -1,21 +1,24 @@
 # Python package boundaries
 
-The repository is a uv workspace. Its members each have a folder below `packages/`. Twenty
-are public: core, agents, arms, astar, control, drone, hardware, imitation, manipulation,
-mapping, models, navigation, orchestration, perception, robots, simulation, teleop, unitree,
-visualization and web. The twenty-first is the application, `packages/app/`, which is
-private. The root holds no Python code.
+The repository is a uv workspace. Its members each have a folder below `packages/`.
+Twenty-one are public: core, agents, arms, astar, contracts, control, drone, hardware,
+imitation, manipulation, mapping, models, navigation, orchestration, perception, robots,
+simulation, teleop, unitree, visualization and web. The twenty-second is the application,
+`packages/app/`, which is private. The root holds no Python code.
 A file belongs to the package whose folder holds it, and a package requires what its
 `pyproject.toml` names. The boundary test reads both and applies the rules below.
 
 ## The rules
 
-1. The four layers are core, capabilities, robots and application. A package imports only from layers
-   below it. Inside the capability layer it imports only what the table allows.
+1. The five layers are core, contracts, capabilities, robots and application. A package
+   imports only from layers below it. Inside the capability layer it imports only what the
+   table allows.
 2. A blueprint, demo, CLI command or test that combines packages lives in the highest package
    it imports.
-3. A contract that two packages need belongs to core. Examples include Spec protocols, value types,
-   constants, base classes without heavy imports and pure helpers for core messages.
+3. A contract that two packages need belongs to `dimos-contracts`. Examples include Spec
+   protocols, value types, constants, base classes without heavy imports and pure helpers
+   for core messages. Core knows no other package, so it takes such a file only when its
+   own code imports it.
 4. Code for one robot lives in that robot's package.
 5. Packages plug into core through one generated file each, in a folder all packages share:
    `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands,
@@ -26,7 +29,7 @@ A file belongs to the package whose folder holds it, and a package requires what
    skill containers in `dimos/agents/skills/` stay in `dimos-agents` and use the capabilities
    they wrap as optional siblings.
 7. The split changes no import path. A folder moves into its package as it is, and a file
-   that core takes over by rule 3 keeps its path. The package folder a file sits in says who
+   that `dimos-contracts` takes over by rule 3 keeps its path. The package folder a file sits in says who
    owns it, so many `dimos/` folders hold files of two packages. A file that rule 2 or 4
    sends to another package usually gets a path below its new owner.
 8. Extras exist only for an optional third-party backend of one package, such as `dds`, `webrtc` or `pgo`.
@@ -35,8 +38,8 @@ A file belongs to the package whose folder holds it, and a package requires what
    When the sibling is missing, the error names the package to install.
 10. Once a package is published, a file leaves it only upward, to a package that requires
     it, or under a new path. pip deletes a file that moves down to a dependency or sideways.
-    So what core should own is settled before a package's first release, and so is the cut
-    between two packages.
+    So what core and `dimos-contracts` should own is settled before a package's first
+    release, and so is the cut between two packages.
 11. One folder per package. `packages/<package>/` holds `python/` (the Python project),
     `crates/` (one folder per Rust crate, named after the crate), `msgs/` (message
     definitions, `<lcm package>/<Type>.lcm`) and `docs/`. Each exists only when the package
@@ -135,7 +138,8 @@ that move.
 
 | Package | Owns, of today's `dimos/` | Requires, besides core | Main weight |
 |---|---|---|---|
-| `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers in the folders of other packages | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
+| `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, the files in the folders of other packages that its own code imports, such as `@skill` and the detection types | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
+| `dimos-contracts` | the Spec protocols, value types and helpers that packages share (rule 3), in the folders `agents`, `hardware`, `mapping`, `navigation`, `perception` and `visualization` | None | |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping, astar | gtsam (backend `pgo`) |
@@ -158,9 +162,11 @@ that move.
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway, the blueprints and demos that join packages, such as the five `habitat-*` blueprints in `simulation` and `coordinator-flowbase-keyboard-teleop` in `robot/flowbase` | everything | |
 
 The table names folders. For a single file, the package folder that holds it decides.
-Mapping owns `dimos/mapping`, and `packages/dimos-core/python/dimos/mapping/models.py` is a
-file of core. `--files` of the [check](#checking-changes) lists the files of a package. The
-top-level `dimos/__init__.py` belongs to core.
+Mapping owns `dimos/mapping`, and `packages/dimos-contracts/python/dimos/mapping/models.py`
+is a file of `dimos-contracts`. `--files` of the [check](#checking-changes) lists the files
+of a package. The top-level `dimos/__init__.py` belongs to core.
+
+Most packages also require `dimos-contracts`. The table leaves that out.
 
 The application is never published. Its blueprints come with a checkout or the AppImage, and
 `dimos run` does not know them where only published packages are installed. A page that tells
@@ -231,20 +237,20 @@ no line. Fix it in one of these ways:
 - The file does two things. Split it.
 - It needs only a contract. Give it a Spec of its own with the methods it calls, such as
   the [battery Spec](/packages/dimos-teleop/python/dimos/teleop/protocols/battery_spec.py) of teleop, or give the contract
-  to core (rule 3).
+  to `dimos-contracts` (rule 3).
 
 `--shared` lists the modules that other packages import, and from how many files. It shows
-what core may have to own (rule 3):
+what `dimos-contracts` may have to own (rule 3):
 
 ```
 dimos.control.tasks.operator_hold_task.operator_hold_spec (imports only core): app 1, dimos-agents 1 as an option
 ```
 
-Core takes such a module when its user then needs nothing else from the owner. The agent's
-navigation skill needs only `NavigationInterfaceSpec` from navigation, so core owns that
-Spec. The skill that asks for the operator hold also needs the status and the routes of the
-hold, so the Spec above stays in control. Settle this before the first release of the owner.
-After it, a file can no longer go down to core (rule 10).
+`dimos-contracts` takes such a module when its user then needs nothing else from the owner.
+The agent's navigation skill needs only `NavigationInterfaceSpec` from navigation, so
+`dimos-contracts` owns that Spec. The skill that asks for the operator hold also needs the
+status and the routes of the hold, so the Spec above stays in control. Settle this before
+the first release of the owner. After it, a file can no longer go down (rule 10).
 
 A capability does not import a robot, not even as an option. The robot passes or publishes
 what the capability needs. The Go2 publishes the calibration of its camera, and the skill that

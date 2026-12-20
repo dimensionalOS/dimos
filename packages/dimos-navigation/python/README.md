@@ -6,7 +6,8 @@ replans around new obstacles, explores unknown space and patrols a known one. `d
 nav-bench` measures a navigation stack in simulated worlds.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`, `dimos-mapping` and `dimos-astar`, the compiled A* search.
+needs `dimos-core`, `dimos-contracts`, `dimos-mapping` and `dimos-astar`, the compiled A*
+search.
 
 - `dimos-navigation[pgo]` adds GTSAM for the loop closure of `PGOVoxelMapper`. It has no
   wheel for Python 3.10 on Linux.

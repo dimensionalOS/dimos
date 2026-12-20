@@ -119,7 +119,7 @@ def shared(files: list[tuple[Path, Path]], package: str) -> list[str]:
     """The modules of a package that other packages import, and from how many files.
 
     A module that imports only core, and that another package uses as an option, may have to
-    belong to core (rule 3).
+    belong to dimos-contracts (rule 3).
     """
     allowed = requirements(files)
     users: defaultdict[str, Counter[str]] = defaultdict(Counter)

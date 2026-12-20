@@ -6,8 +6,8 @@ shows its camera, point clouds, maps, paths and model in [Rerun](https://rerun.i
 and keys in the viewer go back to the robot as goals and velocities.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`. Every other package works without it: once it is installed, a blueprint
-opens the viewer, and `--viewer none` keeps it closed.
+needs `dimos-core` and `dimos-contracts`. Every other package works without it: once it is
+installed, a blueprint opens the viewer, and `--viewer none` keeps it closed.
 
 `rerun-bridge` runs the bridge as a program of its own, next to a robot that runs elsewhere.
 The model of a robot needs yourdfpy, which does not install on Linux on arm64.

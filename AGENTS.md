@@ -134,6 +134,7 @@ packages/dimos-core/         # The dimos-core package
     ├── registry/core.py         # Core's auto-generated list (DO NOT EDIT MANUALLY)
     ├── robot/all_blueprints.py  # Merged view of the per-package lists in dimos/registry/
     └── agents/annotation.py     # @skill decorator. Core owns a few files in other packages' folders
+packages/dimos-contracts/    # Spec protocols and value types that packages share, at the import paths of those packages
 packages/dimos-<name>/       # The other public packages. Each has only the folders it needs
 ├── docs/                    # The pages about the package
 ├── crates/                  # Its Rust crates

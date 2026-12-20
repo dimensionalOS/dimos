@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "fastapi>=0.115.6", # the pages of the WebXR and the phone client
@@ -60,7 +61,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package.
-DEP002 = ["dimos-control", "dimos-core"]
+DEP002 = ["dimos-contracts", "dimos-control", "dimos-core"]
 # The test tools of the root project, which the tests run with. Ignore both codes, so that
 # what is installed cannot change the result.
 DEP001 = ["pytest", "pytest_mock"]

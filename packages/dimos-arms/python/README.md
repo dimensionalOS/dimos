@@ -7,7 +7,8 @@ of Seeed and MakerMods. Each arm has a connection that turns joint commands into
 of its SDK, and blueprints that put it under the control loop and a motion planner.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core` with its extra `xacro`, `dimos-control` and `dimos-manipulation`.
+needs `dimos-core` with its extra `xacro`, `dimos-contracts`, `dimos-control` and
+`dimos-manipulation`.
 
 - `dimos run coordinator-mock` runs the control loop on an arm without hardware. A
   `coordinator-*` or `*-planner-coordinator` blueprint drives a real arm.

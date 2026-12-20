@@ -71,6 +71,7 @@ members = [
     "dimos-agents",
     "dimos-arms",
     "dimos-astar",
+    "dimos-contracts",
     "dimos-control",
     "dimos-core",
     "dimos-drone",
@@ -429,6 +430,7 @@ dependencies = [
     { name = "dimos-agents", extra = ["whisper"] },
     { name = "dimos-arms" },
     { name = "dimos-astar" },
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core", extra = ["webrtc"] },
     { name = "dimos-drone" },
@@ -520,6 +522,7 @@ requires-dist = [
     { name = "dimos-agents", extras = ["whisper"], editable = "packages/dimos-agents/python" },
     { name = "dimos-arms", editable = "packages/dimos-arms/python" },
     { name = "dimos-astar", directory = "packages/dimos-astar/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", extras = ["dds"], marker = "extra == 'dds'", editable = "packages/dimos-core/python" },
     { name = "dimos-core", extras = ["usd"], marker = "extra == 'scene'", editable = "packages/dimos-core/python" },
@@ -2670,6 +2673,7 @@ source = { editable = "packages/dimos-agents/python" }
 dependencies = [
     { name = "av" },
     { name = "click" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "dimos-web" },
     { name = "fastapi" },
@@ -2710,6 +2714,7 @@ whisper = [
 requires-dist = [
     { name = "av", specifier = ">=16.1" },
     { name = "click" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
@@ -2748,6 +2753,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-arms/python" }
 dependencies = [
     { name = "can-motor-control" },
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core", extra = ["xacro"] },
     { name = "dimos-manipulation" },
@@ -2777,6 +2783,7 @@ feetech = [
 [package.metadata]
 requires-dist = [
     { name = "can-motor-control", specifier = "==0.0.12" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", extras = ["xacro"], editable = "packages/dimos-core/python" },
     { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
@@ -2828,11 +2835,35 @@ wheels = [
 ]
 
 [[package]]
+name = "dimos-contracts"
+version = "0.1.0"
+source = { editable = "packages/dimos-contracts/python" }
+dependencies = [
+    { name = "dimos-core" },
+    { name = "langchain-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "langchain-core" },
+    { name = "numpy" },
+    { name = "reactivex" },
+    { name = "scipy" },
+]
+
+[[package]]
 name = "dimos-control"
 version = "0.1.0"
 source = { editable = "packages/dimos-control/python" }
 dependencies = [
     { name = "cmeel-tinyxml2" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "matplotlib" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -2854,6 +2885,7 @@ onnx = [
 [package.metadata]
 requires-dist = [
     { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "matplotlib" },
     { name = "numpy" },
@@ -2996,6 +3028,7 @@ name = "dimos-drone"
 version = "0.1.0"
 source = { editable = "packages/dimos-drone/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "dimos-web" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3007,6 +3040,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "numpy" },
@@ -3020,6 +3054,7 @@ name = "dimos-hardware"
 version = "0.1.0"
 source = { editable = "packages/dimos-hardware/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3046,6 +3081,7 @@ tests = [
 [package.metadata]
 requires-dist = [
     { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
@@ -3162,6 +3198,7 @@ name = "dimos-mapping"
 version = "0.1.0"
 source = { editable = "packages/dimos-mapping/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "googlemaps" },
     { name = "matplotlib" },
@@ -3194,6 +3231,7 @@ tune = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "matplotlib" },
@@ -3222,6 +3260,7 @@ name = "dimos-models"
 version = "0.1.0"
 source = { editable = "packages/dimos-models/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "edgetam-dimos" },
     { name = "einops" },
@@ -3259,6 +3298,7 @@ yolo = [
 [package.metadata]
 requires-dist = [
     { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "edgetam-dimos", specifier = ">=1.0.1" },
     { name = "einops", specifier = ">=0.8.1" },
@@ -3294,6 +3334,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-navigation/python" }
 dependencies = [
     { name = "dimos-astar" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "dimos-mapping" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3326,6 +3367,7 @@ tests = [
 [package.metadata]
 requires-dist = [
     { name = "dimos-astar", directory = "packages/dimos-astar/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'pgo') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'pgo') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'pgo')", specifier = ">=4.3a1.post1" },
@@ -3375,6 +3417,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-perception/python" }
 dependencies = [
     { name = "click" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3412,6 +3455,7 @@ tests = [
 requires-dist = [
     { name = "chromadb", marker = "extra == 'spatial-memory'", specifier = ">=1.0.0" },
     { name = "click" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
     { name = "numpy" },
@@ -3440,6 +3484,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-robots/python" }
 dependencies = [
     { name = "dimos-arms" },
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-hardware" },
@@ -3479,6 +3524,7 @@ tests = [
 [package.metadata]
 requires-dist = [
     { name = "dimos-arms", editable = "packages/dimos-arms/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
@@ -3511,6 +3557,7 @@ name = "dimos-simulation"
 version = "0.1.0"
 source = { editable = "packages/dimos-simulation/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-mapping" },
@@ -3541,6 +3588,7 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
@@ -3566,6 +3614,7 @@ name = "dimos-teleop"
 version = "0.1.0"
 source = { editable = "packages/dimos-teleop/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "fastapi" },
@@ -3584,6 +3633,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
@@ -3607,6 +3657,7 @@ dependencies = [
     { name = "av" },
     { name = "bleak" },
     { name = "cryptography" },
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-hardware" },
@@ -3654,6 +3705,7 @@ requires-dist = [
     { name = "bleak", specifier = ">=3.0.2" },
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
@@ -3698,6 +3750,7 @@ name = "dimos-visualization"
 version = "0.1.0"
 source = { editable = "packages/dimos-visualization/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "dimos-viewer" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3718,6 +3771,7 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-viewer", specifier = "==0.32.0a3" },
     { name = "numpy" },
@@ -3739,6 +3793,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-web/python" }
 dependencies = [
     { name = "aioquic" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "eclipse-zenoh" },
     { name = "langchain-core" },
@@ -3771,6 +3826,7 @@ requires-dist = [
     { name = "aioquic", specifier = "==1.3.0" },
     { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
     { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "eclipse-zenoh" },
     { name = "langchain-core" },
