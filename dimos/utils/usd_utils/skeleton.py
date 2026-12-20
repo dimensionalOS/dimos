@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Whether a USD is a skeleton: joints and bodies in light layers, everything heavy (an extra) in files whose prims declare their sha256."""
+"""Whether a USD is a skeleton: joints and bodies in light layers, everything heavy (an extra) in files of its own, each there to read (their bytes are hashed where they are loaded: nothing declares a checksum)."""
 
 from __future__ import annotations
 
@@ -44,24 +44,15 @@ class _Walk:
     problems: list[str] = field(default_factory=list)
     # Composed prim path -> the files (absolute paths) its specs in skeleton layers name.
     prim_files: dict[str, set[str]] = field(default_factory=dict)
+    # The extras skeleton layers stack as sublayers (absolute paths).
+    sublayers: set[str] = field(default_factory=set)
 
 
 def usd_skeleton_problems(usd: UsdModel) -> list[str]:
     """Every way ``usd`` is not a skeleton USD, each saying what to change; only what its stage composes (each set's selected variant) is checked, and a URL is skipped."""
     walk = _walk(usd)
-    hashes = _file_hashes(set().union(*walk.prim_files.values()), walk.problems)
-    for path, files in sorted(walk.prim_files.items()):
-        if not files <= hashes.keys():
-            continue
-        expected = files_version({file: hashes[file] for file in files})
-        found = walk.stage.GetPrimAtPath(path).GetAssetInfoByKey("version")
-        if found == expected:
-            continue
-        what = "declares no assetInfo version" if found is None else f"declares {found!r}"
-        walk.problems.append(
-            f"{path} names {', '.join(sorted(files))} but {what}: set its assetInfo version to {expected!r} "
-            f"(UsdModel.with_hashes() writes it)"
-        )
+    # each file need only be there: its bytes are hashed where it is loaded (the world cache keys on every dependency)
+    _present(set().union(*walk.prim_files.values(), walk.sublayers), walk.problems)
     return walk.problems
 
 
@@ -109,8 +100,7 @@ def skeleton_report(usd: UsdModel, problems: Iterable[str]) -> str:
     return "\n".join(
         [
             f"{where} is not a skeleton USD ({len(listed)} problem(s)). A skeleton keeps joints and "
-            f"rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim "
-            f'whose assetInfo["version"] declares its sha256:',
+            f"rigid bodies in light layers, every heavy file (mesh, image, ...) in a file of its own that is there to read:",
             *(f"  - {problem}" for problem in listed),
         ]
     )
@@ -156,10 +146,8 @@ def _walk(usd: UsdModel) -> _Walk:
                     extras.append(path)
         for path in _resolved(layer, layer.subLayerPaths):
             if not is_skeleton(path):
-                walk.problems.append(
-                    f"{shown} sublayers {path}, which is an extra, but no prim can declare "
-                    f"a sublayer's sha256: reference it from a prim instead"
-                )
+                walk.sublayers.add(path)
+                extras.append(path)
     walk.problems += _physics_in_extras(pxr, extras, specs)
     return walk
 
@@ -280,10 +268,15 @@ def _inlined(
     return problems
 
 
-def _file_hashes(paths: Iterable[str], problems: list[str]) -> dict[str, str]:
-    """Each file's sha256; one that is not there is a problem instead."""
+def _present(paths: Iterable[str], problems: list[str]) -> set[str]:
+    """The files that are there (LFS pointers pulled); one that is not there is a problem instead."""
     wanted = set(paths)
     present = {path for path in wanted if os.path.isfile(path)}
     problems += [f"names {path}, which is not there" for path in sorted(wanted - present)]
     pull_lfs_files(Path(path) for path in present)
-    return {path: asset_hash(Path(path).read_bytes()) for path in present}
+    return present
+
+
+def _file_hashes(paths: Iterable[str], problems: list[str]) -> dict[str, str]:
+    """Each file's sha256; one that is not there is a problem instead."""
+    return {path: asset_hash(Path(path).read_bytes()) for path in _present(paths, problems)}

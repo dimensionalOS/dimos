@@ -218,3 +218,19 @@ def test_a_scene_exported_unchanged_to_another_folder_keys_the_same_world(tmp_pa
         '#usda 1.0\n(defaultPrim = "part")\ndef Xform "part"\n{\n    def Xform "x"\n    {\n    }\n}\n'
     )
     assert world_models._cache_key(tmp_path / "v2" / "scene.usda", [], True) != a
+
+
+def test_changing_any_sublayer_changes_the_world_key(tmp_path: Path) -> None:
+    layer = '#usda 1.0\ndef Xform "{name}"\n{{\n}}\n'
+    (tmp_path / "scene.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "w"\n    subLayers = [@street.usda@, @dock.usda@]\n)\ndef Xform "w"\n{\n}\n'
+    )
+    (tmp_path / "dock.usda").write_text("#usda 1.0\n(\n    subLayers = [@dock_props.usda@]\n)\n")
+    for name in ("street", "dock_props"):
+        (tmp_path / f"{name}.usda").write_text(layer.format(name=name))
+    keys = [world_models._cache_key(tmp_path / "scene.usda", [], True)]
+    # a direct sublayer, then one stacked below another
+    for name in ("street", "dock_props"):
+        (tmp_path / f"{name}.usda").write_text(layer.format(name=name + "_moved"))
+        keys.append(world_models._cache_key(tmp_path / "scene.usda", [], True))
+    assert None not in keys and len(set(keys)) == len(keys)
