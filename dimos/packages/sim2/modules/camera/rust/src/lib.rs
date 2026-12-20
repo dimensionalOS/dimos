@@ -26,6 +26,7 @@
 )]
 
 pub mod camera;
+pub mod chase;
 pub mod color;
 pub mod h264;
 #[cfg(target_os = "macos")]

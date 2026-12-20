@@ -25,9 +25,12 @@ use dimos_sim2::{WorldMirror, WORLD};
 use glam::{DQuat, Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use sim2_livox::clock::{OnTime, Ticks};
+use sim2_livox::scene::RayWorld;
 use sim2_livox::shaped::{world_shapes, Started};
 use sim2_livox::shapes::Shapes;
 use sim2_livox::view::{View, ROBOT};
+
+use crate::chase::{heading, Chase, ChaseCamera};
 
 use usdcam::render::Renderer;
 use usdcam::{Agx, Format, Pinhole};
@@ -52,6 +55,9 @@ pub struct Camera {
     pub look: Look,
     /// MuJoCo's own renderer's defaults, which the camera draws as.
     pub mujoco: usdcam::Style,
+    /// Drawn from a chase camera following a robot instead of from its optical frame.
+    #[serde(default)]
+    pub chase: Option<Chase>,
 }
 
 pub fn locked(world: &Mutex<WorldMirror>) -> MutexGuard<'_, WorldMirror> {
@@ -241,6 +247,10 @@ pub fn film(
         open(camera, format, usd, &mut view, &world, optical)?
     };
     let frame = view.frame(optical)?;
+    let mut chasing = match &camera.chase {
+        Some(chase) => Some(Chasing::new(chase, &camera.mujoco.drawn_groups, &mut view)?),
+        None => None,
+    };
     let body = view.body_of(frame);
     tracing::info!(
         optical,
@@ -265,7 +275,10 @@ pub fn film(
         if !on_time.check(stamp, camera.stamp_tolerance) {
             continue;
         }
-        let (eye, optical_axes, bodies) = posed(&view, frame);
+        let (mut eye, mut optical_axes, bodies) = posed(&view, frame);
+        if let Some(chasing) = &mut chasing {
+            (eye, optical_axes) = chasing.view(&view);
+        }
         let started = std::time::Instant::now();
         let ready = renderer.render_into(eye, optical_axes, &bodies, &mut rgb)?;
         let drawn = started.elapsed().as_secs_f64();
@@ -280,6 +293,65 @@ pub fn film(
         }
     }
     Ok(())
+}
+
+/// A chase camera's state, the robot it follows and the still world it keeps a line of sight through (what moves, the robot and traffic, it looks past).
+struct Chasing {
+    chase: Chase,
+    camera: ChaseCamera,
+    target: sim2_livox::view::Frame,
+    rays: RayWorld,
+    poses: sim2_livox::scene::OwnedPoses,
+    last: Option<f64>,
+}
+
+impl Chasing {
+    fn new(chase: &Chase, drawn_groups: &[bool], view: &mut View) -> Result<Chasing, String> {
+        let target = view.frame(&chase.target)?;
+        let shapes = Arc::clone(&view.shapes);
+        let moving: BTreeSet<usize> = (0..shapes.nbody())
+            .filter(|&b| shapes.body_weld.get(b).is_some_and(|&w| w != 0))
+            .collect();
+        // The geom groups a camera draws: a line of sight is blocked by what the picture would show.
+        let groups: Vec<i32> = (0..drawn_groups.len() as i32)
+            .filter(|&g| drawn_groups[g as usize])
+            .collect();
+        let rays = RayWorld::new(view, &groups, &moving)?;
+        let poses = rays.poses(view);
+        tracing::info!(target = chase.target, "chasing");
+        Ok(Chasing {
+            chase: chase.clone(),
+            camera: ChaseCamera::default(),
+            target,
+            rays,
+            poses,
+            last: None,
+        })
+    }
+
+    /// The eye and optical axes (z at the robot, x right, y down) for the world as `view` has it now.
+    fn view(&mut self, view: &View) -> (Vec3, Mat3) {
+        let (position, wxyz) = view.pose(self.target);
+        let dt = self.last.map_or(0.0, |last| view.time - last);
+        self.last = Some(view.time);
+        let chase = &self.chase;
+        // Past the farthest eye it ever tests, by the triangle inequality.
+        let range = chase.distance + chase.height.abs() + chase.look_height.abs() + chase.clearance;
+        let (rays, poses) = (&self.rays, self.poses.view());
+        let reach = |origin: [f64; 3], directions: &[[f64; 3]]| -> Vec<f64> {
+            rays.scene
+                .cast(&poses, origin, directions, range)
+                .into_iter()
+                .map(|(hit, _)| if hit < 0.0 { f64::INFINITY } else { hit })
+                .collect()
+        };
+        let (eye, look) = self.camera.step(chase, position, heading(wxyz), dt, reach);
+        let at = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+        let (eye, look) = (at(eye), at(look));
+        let forward = (look - eye).normalize_or(Vec3::X);
+        let right = forward.cross(Vec3::Z).normalize_or(Vec3::Y);
+        (eye, Mat3::from_cols(right, forward.cross(right), forward))
+    }
 }
 
 /// How long each tick takes to draw (start a frame, get the last back) and in all (with sending it), logged every 300 frames with the rate sent.
