@@ -128,3 +128,52 @@ devices in stepped simulation. The viewer or the physical robot is not
 required. Each run saves its camera estimates, the same force and position
 traces, score and candidate digest. Sensor support in simulation does not
 establish calibration, latency or transfer on a real G1.
+
+## Fit camera models from the simulated task
+
+Use [render_vision.py](render_vision.py) with the simulation environment.
+Give each approach a unique name. Split by approach **before** rendering.
+Keep every alternate action and every exposure of a given start on one side
+of that split. The held evaluation contains no training examples.
+
+The opening model sees registered RGB and measured height. Varying the layout,
+camera and stance for its synthetic training images is independent of task
+execution. Later observations come from physics traces at the control rate.
+Use the position archives written by `run_delivery.py`, including misses.
+For example, the following commands use an existing `$REF`, disjoint start
+files and the single-pass teacher. A search run also exposes poses for fitting.
+
+```bash
+export PYTHONPATH="$PWD/examples/g1_teacher:$PWD/examples/g1_pickup"
+teach=examples/g1_teacher/run_delivery.py
+render=examples/g1_teacher/render_vision.py
+python "$render" "$REF" frames/open opening train.json --count 112 --views 8
+python "$render" "$REF" frames/spread --seed 202612202 opening train.json --count 168 --views 6 --spread
+python "$render" "$REF" frames/check --seed 202612203 opening valid.json --count 24 --views 3
+python "$teach" "$REF" --split train.json --method feedback --output train-runs
+python "$teach" "$REF" --split valid.json --method feedback --output valid-runs
+python "$render" "$REF" frames/train recorded --jitter train-runs/*.npz
+python "$render" "$REF" frames/valid recorded valid-runs/*.npz
+```
+
+[The training command](train_vision.py) only requires the separate
+[training dependencies](../g1_pickup/requirements-training.txt). The
+following recipe fits 10 opening landmarks, four rim landmarks during
+manipulation, and one shared wrist model for the six bottle identities.
+Change `--device mps` to `--device cpu` or `--device cuda` for another host.
+
+```bash
+fit=examples/g1_teacher/train_vision.py
+python "$fit" start optics --train frames/open/*.npz frames/spread/*.npz --valid frames/check/*.npz --device mps --steps 1800 --seed 220
+python "$fit" rim optics --train frames/train/*.npz --valid frames/valid/*.npz --device mps --steps 2400 --seed 321
+python "$fit" wrist optics --train frames/train/wrist/*.npz --valid frames/valid/wrist/*.npz --device mps --steps 3600 --seed 221
+```
+
+Each model writes a training receipt, PyTorch weights and a CPU-checked
+ONNX export. Use the three ONNX files as inputs to the pack command above.
+The example learns visual measurements. Its action sequences and feedback
+gains are specified separately. The wrist targets are base position in mm,
+unit up vector and contact of both opposing pads with the designated object.
+Even when a target is missing, a frame supervises contact. Only bilateral
+grasps supervise pose. Validate contact on a set containing misses and
+report complete physical outcomes separately from frame errors.
