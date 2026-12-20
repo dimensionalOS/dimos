@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections import deque
 import contextlib
 from dataclasses import dataclass
+from functools import partial
 import threading
 import time
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -84,6 +85,7 @@ class WindowStats:
     total_msgs: int
     last_seen: float | None
     max_gap: float | None = None  # largest completed inter-arrival interval ending in window (s)
+    age: float | None = None  # seconds since last_seen at the window's end
 
 
 class TopicStats:
@@ -139,27 +141,32 @@ class TopicStats:
                     idx -= 1
                 self._history.insert(idx, (timestamp, nbytes))
 
-    def window_stats(self, window: float, now: float) -> WindowStats:
+    def window_stats(self, window: float, now: float | Callable[[], float]) -> WindowStats:
         """Rates, largest completed gap, and totals over [now - window, now] in one locked pass.
+
+        Live readers pass the clock so the cutoff and age are sampled under the
+        same lock as the arrivals. An explicit timestamp selects a fixed window.
 
         max_gap is the largest inter-arrival interval between consecutive retained
         arrivals whose completing arrival lies in [now - window, now] (bounded by
         history_window). Returns None when no interval completes in the window.
         """
-        cutoff = now - window
         count = 0
         nbytes = 0
         prev_ts: float | None = None
         max_gap = -1.0
         with self._lock:
-            for ts, n in self._history:
+            if callable(now):
+                now = now()
+            cutoff = now - window
+            for ts, message_bytes in self._history:
                 if ts < cutoff:
                     prev_ts = ts
                     continue
                 if ts > now:
                     break
                 count += 1
-                nbytes += n
+                nbytes += message_bytes
                 if prev_ts is not None:
                     gap = ts - prev_ts
                     if gap > max_gap:
@@ -172,6 +179,7 @@ class TopicStats:
                 total_msgs=self.total_msgs,
                 last_seen=self.last_seen,
                 max_gap=max_gap if max_gap >= 0.0 else None,
+                age=max(0.0, now - self.last_seen) if self.last_seen is not None else None,
             )
 
     def freq(self, window: float, now: float) -> float:
@@ -277,14 +285,20 @@ class ZenohSpySource:
 def _make_monotonic_wall_clock() -> Callable[[], float]:
     """Return a monotonic clock anchored to Unix wall time at construction.
 
-    Advances strictly with time.monotonic() so wall-clock adjustments or
-    rollbacks cannot distort inter-arrival gaps, window cutoffs, or age, while
-    keeping recorded timestamps (including last_seen) in the Unix epoch domain.
+    Prefer CLOCK_BOOTTIME to include time suspended. Choose the clock once so
+    wall-clock adjustments cannot distort gaps, window cutoffs, or age.
     """
-    offset = time.time() - time.monotonic()
+    try:
+        elapsed: Callable[[], float] = partial(time.clock_gettime, time.CLOCK_BOOTTIME)
+        start = elapsed()
+    except (AttributeError, OSError):
+        # The platform may lack CLOCK_BOOTTIME or the kernel may reject it.
+        elapsed = time.monotonic
+        start = elapsed()
+    offset = time.time() - start
 
     def clock() -> float:
-        return offset + time.monotonic()
+        return offset + elapsed()
 
     return clock
 

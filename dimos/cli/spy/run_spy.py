@@ -174,9 +174,8 @@ class SpyApp(App[None]):
         if table is None:
             return
         snap = self.spy.snapshot()
-        now = self.spy.now()
         rows: list[tuple[SpyKey, WindowStats]] = sorted(
-            ((key, stats.window_stats(STAT_WINDOW, now)) for key, stats in snap.items()),
+            ((key, stats.window_stats(STAT_WINDOW, self.spy.now)) for key, stats in snap.items()),
             key=lambda kv: kv[1].total_bytes,
             reverse=True,
         )
@@ -193,7 +192,7 @@ class SpyApp(App[None]):
             gap_str = _format_gap(stats.max_gap)
             bw_str = f"{human_bytes(bps, concise=True, decimals=1)}/s"
             total_str = human_bytes(stats.total_bytes, concise=True, decimals=1)
-            age = max(0.0, now - stats.last_seen) if stats.last_seen is not None else None
+            age = stats.age
 
             if age is not None and age > STALE_AGE:
                 # Liveness: dim the whole row for topics gone quiet.

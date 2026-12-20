@@ -96,13 +96,13 @@ def test_topic_stats_empty():
 
 
 def test_topic_stats_history_eviction_keeps_totals():
-    s = TopicStats(history_window=60.0)
-    s.record(100, 0.0)
-    s.record(100, 1000.0)  # first record is now far outside the history window
-    assert s.freq(60.0, now=1000.0) == pytest.approx(1 / 60.0)
-    assert s.total_msgs == 2  # totals survive eviction
-    assert s.total_bytes == 200
-    assert s.window_stats(60.0, now=1000.0).max_gap is None  # predecessor was evicted
+    stats = TopicStats(history_window=60.0)
+    stats.record(100, 0.0)
+    stats.record(100, 1000.0)  # first record is now far outside the history window
+    assert stats.freq(60.0, now=1000.0) == pytest.approx(1 / 60.0)
+    assert stats.total_msgs == 2  # totals survive eviction
+    assert stats.total_bytes == 200
+    assert stats.window_stats(60.0, now=1000.0).max_gap is None  # predecessor was evicted
 
 
 def _record_all(stats: TopicStats, times: list[float], nbytes: int = 100) -> None:
@@ -112,8 +112,8 @@ def _record_all(stats: TopicStats, times: list[float], nbytes: int = 100) -> Non
 
 def test_topic_stats_max_gap_distinguishes_steady_from_stall_and_expires():
     steady, bursty = TopicStats(), TopicStats()
-    _record_all(steady, [i * 0.5 for i in range(1, 11)])
-    _record_all(bursty, [i * 0.5 for i in range(1, 8)] + [5.0, 5.0, 5.0])
+    _record_all(steady, [tick * 0.5 for tick in range(1, 11)])
+    _record_all(bursty, [tick * 0.5 for tick in range(1, 8)] + [5.0, 5.0, 5.0])
 
     s_view, b_view = steady.window_stats(5.0, now=5.0), bursty.window_stats(5.0, now=5.0)
     assert (s_view.freq, s_view.bytes_per_sec, s_view.total_bytes, s_view.last_seen) == (
@@ -126,20 +126,20 @@ def test_topic_stats_max_gap_distinguishes_steady_from_stall_and_expires():
     assert b_view.max_gap == pytest.approx(1.5)
 
     # Steady continuation keeps 1.5 s through closed boundary now=10.0, then expires.
-    _record_all(bursty, [i * 0.5 for i in range(11, 22)])
+    _record_all(bursty, [tick * 0.5 for tick in range(11, 22)])
     assert bursty.window_stats(5.0, now=10.0).max_gap == pytest.approx(1.5)
     assert bursty.window_stats(5.0, now=10.5).max_gap == pytest.approx(0.5)
 
 
 def test_topic_stats_max_gap_boundaries_and_zero_origin():
-    s = TopicStats()
-    assert s.window_stats(5.0, now=0.0).max_gap is None
-    s.record(10, 0.0)
-    assert s.window_stats(5.0, now=0.0).max_gap is None
-    s.record(10, 0.0)  # equal timestamp completes a 0.0 s interval (not None)
-    assert s.window_stats(5.0, now=0.0).max_gap == pytest.approx(0.0)
-    s.record(10, 0.25)  # interval after 0.0 is not skipped
-    assert s.window_stats(5.0, now=0.25).max_gap == pytest.approx(0.25)
+    stats = TopicStats()
+    assert stats.window_stats(5.0, now=0.0).max_gap is None
+    stats.record(10, 0.0)
+    assert stats.window_stats(5.0, now=0.0).max_gap is None
+    stats.record(10, 0.0)  # equal timestamp completes a 0.0 s interval (not None)
+    assert stats.window_stats(5.0, now=0.0).max_gap == pytest.approx(0.0)
+    stats.record(10, 0.25)  # interval after 0.0 is not skipped
+    assert stats.window_stats(5.0, now=0.25).max_gap == pytest.approx(0.25)
 
     # Stall exceeding the 5 s window reports full gap while completing arrival stays in window.
     stalled = TopicStats()
@@ -152,15 +152,15 @@ def test_topic_stats_max_gap_boundaries_and_zero_origin():
 
 
 def test_topic_stats_non_monotonic_callbacks_preserve_order_and_last_seen():
-    s = TopicStats()
-    _record_all(s, [100.0, 101.0, 100.4, 101.5], nbytes=10)
-    view = s.window_stats(5.0, now=101.5)
+    stats = TopicStats()
+    _record_all(stats, [100.0, 101.0, 100.4, 101.5], nbytes=10)
+    view = stats.window_stats(5.0, now=101.5)
     assert (view.total_msgs, view.last_seen) == (4, pytest.approx(101.5))
     assert view.max_gap == pytest.approx(0.6)  # max(0.4, 0.6, 0.5), not 1.1 or negative
 
     # Out-of-order arrival earlier than every retained entry (still in history_window) prepends.
-    s.record(10, 99.0)
-    prepended = s.window_stats(5.0, now=101.5)
+    stats.record(10, 99.0)
+    prepended = stats.window_stats(5.0, now=101.5)
     assert (prepended.total_msgs, prepended.freq, prepended.last_seen, prepended.max_gap) == (
         5,
         pytest.approx(1.0),
@@ -169,8 +169,8 @@ def test_topic_stats_non_monotonic_callbacks_preserve_order_and_last_seen():
     )
 
     # Late sample older than history_window still counts totals without regressing state.
-    s.record(10, 20.0)
-    after = s.window_stats(5.0, now=101.5)
+    stats.record(10, 20.0)
+    after = stats.window_stats(5.0, now=101.5)
     assert (after.total_msgs, after.freq, after.last_seen, after.max_gap) == (
         6,
         pytest.approx(1.0),

@@ -14,6 +14,8 @@
 
 """CLI arg handling for `dimos spy`: --transport parsing, validation, LCM-only alias."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import html
 import re
 import sys
@@ -215,14 +217,16 @@ def test_lcm_main_rejects_transport_override(monkeypatch):
 def _visible_lines(app: SpyApp) -> list[str]:
     """Rendered visible lines from Textual's SVG export, stripping box borders."""
     by_y: dict[str, list[str]] = {}
-    for y, raw in re.findall(r'<text[^>]*y="([^"]+)"[^>]*>([^<]*)</text>', app.export_screenshot()):
+    for row_y, raw in re.findall(
+        r'<text[^>]*y="([^"]+)"[^>]*>([^<]*)</text>', app.export_screenshot()
+    ):
         txt = html.unescape(raw).replace("\xa0", " ").strip()
         if txt and txt[0] not in "┌─┐└┘│":
-            by_y.setdefault(y, []).append(txt)
+            by_y.setdefault(row_y, []).append(txt)
     return [
-        " ".join(" ".join(by_y[y]).split())
-        for y in sorted(by_y, key=float)
-        if by_y[y] != ["SpyApp"]
+        " ".join(" ".join(by_y[row_y]).split())
+        for row_y in sorted(by_y, key=float)
+        if by_y[row_y] != ["SpyApp"]
     ]
 
 
@@ -246,26 +250,28 @@ def _make_spy(
     return spy, src
 
 
-def _emit_at(src: _StubSource, now: list[float], topic: str, times: list[float], n: int) -> None:
+def _emit_at(
+    src: _StubSource, now: list[float], topic: str, times: list[float], nbytes: int
+) -> None:
     for ts in times:
         now[0] = ts
-        src.emit(topic, n)
+        src.emit(topic, nbytes)
 
 
 def test_format_gap_units_and_rounding():
-    got = [_format_gap(v) for v in (None, 0.0, 0.033, 0.9994, 0.9995, 1.5)]
+    got = [_format_gap(gap) for gap in (None, 0.0, 0.033, 0.9994, 0.9995, 1.5)]
     assert got == ["-", "0ms", "33ms", "999ms", "1.0s", "1.5s"]
 
 
 async def test_spy_app_gap_and_age_lifecycle_visible_at_width_80(request):
     now = [0.0]
     spy, src = _make_spy(request, "lcm", clock=lambda: now[0])
-    _emit_at(src, now, "/cam/steady#sensor_msgs.Image", [i * 0.5 for i in range(1, 11)], 100)
-    _emit_at(
-        src, now, "/cam/bursty#sensor_msgs.Image", [i * 0.5 for i in range(1, 8)] + [5.0] * 3, 100
-    )
-    _emit_at(src, now, "/lidar/scan#sensor_msgs.PointCloud2", [0.5, 1.0, 1.5], 80)
-    _emit_at(src, now, "/config/once#std_msgs.String", [4.5], 40)
+    steady_times = [tick * 0.5 for tick in range(1, 11)]
+    bursty_times = [tick * 0.5 for tick in range(1, 8)] + [5.0] * 3
+    _emit_at(src, now, "/cam/steady#sensor_msgs.Image", steady_times, nbytes=100)
+    _emit_at(src, now, "/cam/bursty#sensor_msgs.Image", bursty_times, nbytes=100)
+    _emit_at(src, now, "/lidar/scan#sensor_msgs.PointCloud2", [0.5, 1.0, 1.5], nbytes=80)
+    _emit_at(src, now, "/config/once#std_msgs.String", [4.5], nbytes=40)
     now[0] = 5.0
 
     app = SpyApp(spy)
@@ -277,10 +283,11 @@ async def test_spy_app_gap_and_age_lifecycle_visible_at_width_80(request):
         assert _has_row(lines, "2.0 1.5s 0.0s /cam/bursty")
         assert _has_row(lines, "0.6 500ms 4s /lidar/scan")
         assert _has_row(lines, "0.2 - 0.5s /config/once")
-        assert all(c.style == theme.DIM for c in table.get_row_at(2))
+        assert all(cell.style == theme.DIM for cell in table.get_row_at(2))
 
         # Refresh 2: bursty gap expires to 500ms; stale gap expires to '-' while Age grows.
-        _emit_at(src, now, "/cam/bursty#sensor_msgs.Image", [i * 0.5 for i in range(11, 22)], 100)
+        resumed_times = [tick * 0.5 for tick in range(11, 22)]
+        _emit_at(src, now, "/cam/bursty#sensor_msgs.Image", resumed_times, nbytes=100)
         now[0] = 10.5
         lines2 = await _refresh(app, pilot)
         assert _has_row(lines2, "500ms 0.0s /cam/bursty")
@@ -290,9 +297,9 @@ async def test_spy_app_gap_and_age_lifecycle_visible_at_width_80(request):
         src.emit("/lidar/scan#sensor_msgs.PointCloud2", 80)
         assert _has_row(await _refresh(app, pilot), "9.0s 0.0s /lidar/scan")
         resumed = next(
-            table.get_row_at(i)
-            for i in range(table.row_count)
-            if str(table.get_row_at(i)[4]) == "/lidar/scan"
+            table.get_row_at(row_index)
+            for row_index in range(table.row_count)
+            if str(table.get_row_at(row_index)[4]) == "/lidar/scan"
         )
         assert resumed[2].style == theme.ACCENT
 
@@ -353,14 +360,65 @@ async def test_spy_app_two_domains_same_basename_visible_at_width_80(request):
     spy, src = _make_spy(request, "zenoh", clock=lambda: now[0])
     d1 = "dimos-domains/dimos-01234567/color_image"
     d2 = "dimos-domains/dimos-12345678/color_image"
-    _emit_at(src, now, f"{d1}#sensor_msgs.Image", [0.5, 1.0, 1.5], 500)
-    _emit_at(src, now, f"{d2}#sensor_msgs.Image", [0.5, 2.0], 500)
+    _emit_at(src, now, f"{d1}#sensor_msgs.Image", [0.5, 1.0, 1.5], nbytes=500)
+    _emit_at(src, now, f"{d2}#sensor_msgs.Image", [0.5, 2.0], nbytes=500)
     now[0] = 2.0
 
     app = SpyApp(spy)
     async with app.run_test(size=(80, 10)) as pilot:
         lines = await _refresh(app, pilot)
         assert _has_row(lines, f"500ms 0.5s {d1}") and _has_row(lines, f"1.5s 0.0s {d2}")
+
+
+async def test_spy_app_arrival_before_row_lock(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    now = [0.0]
+    spy, src = _make_spy(request, "lcm", clock=lambda: now[0])
+    src.emit("/scan", 50)
+    stats = spy.snapshot()[SpyKey("lcm", "/scan")]
+    lock = stats._lock
+
+    @contextmanager
+    def arrival_before_lock() -> Iterator[None]:
+        stats._lock = lock  # The callback takes the real lock first.
+        _emit_at(src, now, "/scan", [10.0], nbytes=100)
+        now[0] = 10.5
+        with lock:
+            yield
+        now[0] = 16.0  # Rendering later must not change this reading's age.
+
+    app = SpyApp(spy)
+    async with app.run_test():
+        now[0] = 9.5
+        monkeypatch.setattr(stats, "_lock", arrival_before_lock())
+        app.refresh_table()
+        row = [str(cell) for cell in app.query_one(DataTable).get_row_at(0)]
+        assert row[1:4] == ["0.2", "10.0s", "0.5s"]
+        assert row[-2:] == ["20.0B/s", "150.0B"]
+
+
+async def test_spy_app_counts_suspend_in_age_and_gap(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    boot_time = {7: 50.0}
+    clocks = SimpleNamespace(
+        time=lambda: 1_700_000_000.0,
+        monotonic=lambda: 10.0,
+        CLOCK_BOOTTIME=7,
+        clock_gettime=boot_time.__getitem__,
+    )
+    monkeypatch.setattr(core, "time", clocks)
+    spy, src = _make_spy(request, "zenoh")
+    src.emit("/scan", 100)
+    boot_time[7] += 20.0
+
+    app = SpyApp(spy)
+    async with app.run_test() as pilot:
+        assert _has_row(await _refresh(app, pilot), "0.0 - 20s /scan")
+        src.emit("/scan", 100)
+        assert _has_row(await _refresh(app, pilot), "0.2 20.0s 0.0s /scan")
+        assert spy.totals.last_seen == 1_700_000_020.0
 
 
 async def test_spy_app_resists_wall_clock_rollback_deterministically(monkeypatch, request):
