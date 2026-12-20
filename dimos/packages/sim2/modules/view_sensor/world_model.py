@@ -17,6 +17,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 from typing import TYPE_CHECKING
@@ -205,9 +206,21 @@ def _cache_key(
     if scanned is None:
         return None
     root, files = scanned
+    # keyed by content, not location: paths relative to the files' folder, that folder blanked out of their text
+    others = [str(Path(f).parent) for f in files if Path(f).resolve() != scene.resolve()]
+    base = os.path.commonpath(others) if others else ""
     for file in files:
-        digest.update(file.encode())
-        digest.update(Path(file).read_bytes())
+        digest.update(
+            (
+                os.path.relpath(file, base)
+                if Path(file).resolve() != scene.resolve()
+                else "<scene>"
+            ).encode()
+        )
+        data = Path(file).read_bytes()
+        if base and file.lower().endswith((".usda", ".usd")):
+            data = data.replace(base.encode(), b"<base>")
+        digest.update(data)
     slot = hashlib.sha256(f"{root}{robots}".encode()).hexdigest()[:8]
     return f"{root}-{slot}", digest.hexdigest()[:24]
 

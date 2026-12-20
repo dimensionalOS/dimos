@@ -201,3 +201,20 @@ def test_a_flat_look_mesh_on_a_static_or_moving_body_compiles(moving: bool) -> N
     model = world.compile()
     if moving:
         assert model.body_mass[1] == pytest.approx(2.0)
+
+
+def test_a_scene_exported_unchanged_to_another_folder_keys_the_same_world(tmp_path: Path) -> None:
+    for folder in ("v1", "v2"):
+        d = tmp_path / folder
+        d.mkdir()
+        (d / "part.usda").write_text('#usda 1.0\n(defaultPrim = "part")\ndef Xform "part"\n{\n}\n')
+        (d / "scene.usda").write_text(
+            f'#usda 1.0\n(defaultPrim = "w")\ndef Xform "w"\n{{\n    def "p" (\n        prepend references = @{d / "part.usda"}@\n    )\n    {{\n    }}\n}}\n'
+        )
+    a = world_models._cache_key(tmp_path / "v1" / "scene.usda", [], True)
+    b = world_models._cache_key(tmp_path / "v2" / "scene.usda", [], True)
+    assert a is not None and a == b
+    (tmp_path / "v2" / "part.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "part")\ndef Xform "part"\n{\n    def Xform "x"\n    {\n    }\n}\n'
+    )
+    assert world_models._cache_key(tmp_path / "v2" / "scene.usda", [], True) != a
