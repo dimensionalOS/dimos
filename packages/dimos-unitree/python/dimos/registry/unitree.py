@@ -106,3 +106,38 @@ all_commands: dict[str, str] = {
     "map replay": "dimos.robot.unitree.subcommands.map.replay",
     "map replay-marker": "dimos.robot.unitree.subcommands.map.replay_marker",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.agents.agent": "dimos-agents",
+    "dimos.agents.mcp.mcp_server": "dimos-agents",
+    "dimos.agents.ollama_agent": "dimos-agents",
+    "dimos.agents.skills.navigation": "dimos-agents",
+    "dimos.agents.skills.observe_skill": "dimos-agents",
+    "dimos.agents.skills.person_follow": "dimos-agents",
+    "dimos.agents.skills.speak_skill": "dimos-agents",
+    "dimos.agents.testing.vlm_stream_tester": "dimos-agents",
+    "dimos.agents.typesafe.navigation": "dimos-agents",
+    "dimos.agents.vlm_agent": "dimos-agents",
+    "dimos.agents.voice_input": "dimos-agents",
+    "dimos.control.tasks.pose_target_ik": "dimos-manipulation",
+    "dimos.control.teleop_coordinator": "dimos-manipulation",
+    "dimos.imitation.collection.episode_monitor": "dimos-imitation",
+    "dimos.manipulation.manipulation_module": "dimos-manipulation",
+    "dimos.manipulation.planning.groups.models": "dimos-manipulation",
+    "dimos.manipulation.planning.kinematics.config": "dimos-manipulation",
+    "dimos.manipulation.planning.spec.config": "dimos-manipulation",
+    "dimos.manipulation.visualization.viser.config": "dimos-manipulation",
+    "dimos.orchestration.orchestrator": "dimos-orchestration",
+    "dimos.teleop.hosted.camera_mux": "dimos-teleop",
+    "dimos.teleop.hosted.command_executor": "dimos-teleop",
+    "dimos.teleop.hosted.hosted_stats": "dimos-teleop",
+    "dimos.teleop.hosted.map_compress": "dimos-teleop",
+    "dimos.teleop.hosted.robot_type": "dimos-teleop",
+    "dimos.teleop.phone.phone_extensions": "dimos-teleop",
+    "dimos.teleop.webxr.extensions": "dimos-teleop",
+    "dimos.visualization.rerun.urdf_robot": "dimos-visualization",
+    "dimos.visualization.rerun.websocket_server": "dimos-visualization",
+    "dimos.web.cockpit": "dimos-web",
+}

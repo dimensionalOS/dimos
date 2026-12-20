@@ -20,10 +20,21 @@ keeps passing after code moves, because it no longer sees the moved files.
 
 from pathlib import Path
 import subprocess
+import sys
+from typing import Any
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 OLD_PLACES = ("dimos", "experimental/gateway")
+
+
+def read_toml(path: Path) -> dict[str, Any]:
+    return tomllib.loads(path.read_text())
 
 
 def source_dirs() -> dict[Path, str]:

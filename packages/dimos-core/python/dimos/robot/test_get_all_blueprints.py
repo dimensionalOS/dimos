@@ -23,8 +23,8 @@ import typer
 from dimos import DIMOS_PROJECT_ROOT
 from dimos.core import packages
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
-from dimos.core.packages import MODULE_OWNERS, MissingPackageError
-from dimos.robot.all_blueprints import all_blueprints, all_modules
+from dimos.core.packages import MissingPackageError
+from dimos.robot.all_blueprints import all_blueprints, all_modules, optional_imports
 from dimos.robot.get_all_blueprints import (
     get_by_name,
     get_by_name_or_exit,
@@ -70,7 +70,7 @@ def test_registry_preserves_unresolved_choices(monkeypatch: pytest.MonkeyPatch, 
 def register_import(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Expose the same dependency through blueprint and module lookup."""
     monkeypatch.syspath_prepend(tmp_path)
-    monkeypatch.setitem(MODULE_OWNERS, "dimos.test_sibling", "dimos-test-sibling")
+    monkeypatch.setitem(optional_imports, "dimos.test_sibling.planner", "dimos-test-sibling")
     monkeypatch.setattr(packages, "IS_CHECKOUT", False)
     version = packages.installed_version
     monkeypatch.setattr(
@@ -89,7 +89,7 @@ def register_import(monkeypatch: pytest.MonkeyPatch, tmp_path):
 
 @pytest.mark.parametrize(("name", "kind"), [("test-robot", "blueprint"), ("test-module", "module")])
 def test_missing_package_is_named(register_import, name, kind) -> None:
-    register_import("dimos.test_sibling")
+    register_import("dimos.test_sibling.planner")
 
     with pytest.raises(MissingPackageError) as error:
         get_by_name(name)
@@ -104,7 +104,7 @@ def test_missing_package_is_named(register_import, name, kind) -> None:
 def test_a_checkout_names_the_sync_of_the_missing_package(
     register_import, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    register_import("dimos.test_sibling")
+    register_import("dimos.test_sibling.planner")
     monkeypatch.setattr(packages, "IS_CHECKOUT", True)
 
     with pytest.raises(
@@ -134,7 +134,7 @@ def test_outside_the_checkout_the_sync_names_it(
     ],
 )
 def test_missing_package_is_printed_on_exit(register_import, capsys, lookup, name, kind) -> None:
-    register_import("dimos.test_sibling")
+    register_import("dimos.test_sibling.planner")
 
     with pytest.raises(typer.Exit):
         lookup(name)
@@ -159,7 +159,7 @@ def test_installed_sibling_without_registry_keeps_import_error(register_import, 
     metadata = tmp_path / "dimos_test_sibling-1.0.dist-info"
     metadata.mkdir()
     (metadata / "METADATA").write_text("Name: dimos-test-sibling\nVersion: 1.0\n")
-    register_import("dimos.test_sibling")
+    register_import("dimos.test_sibling.planner")
 
     with pytest.raises(ModuleNotFoundError) as error:
         get_by_name("test-module")

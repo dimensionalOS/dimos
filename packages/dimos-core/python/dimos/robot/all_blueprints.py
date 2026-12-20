@@ -20,53 +20,78 @@ a folder without being installed.
 """
 
 import importlib
+from importlib.metadata import PackageNotFoundError, distribution
 import pkgutil
+import re
 
-from dimos.core.packages import REGISTRY, REQUIRES, installed_version, owner
+from dimos.core.packages import CORE, REGISTRY, installed_version
+
+# A requirement such as `dimos-astar==0.1.0` or `dimos-core[dds]==0.1.0 ; extra == "dds"`.
+PIN = re.compile(r"(dimos-[\w.-]+?)\s*(?:\[[^]]*\])?\s*==\s*([^\s;,]+)")
 
 
 class MixedVersionsError(RuntimeError):
     """Two dimos packages of this install have different versions."""
 
 
-def _refuse_mixed_versions() -> None:
+def _released_together(packages: list[str]) -> set[str]:
+    """The packages, and the dimos packages that they pin to their own version.
+
+    That is how a package requires another one of its release. It finds a package without
+    a registry file, as dimos-astar is, and leaves out a library with a version of its own.
+    """
+    names = set(packages)
+    for package in packages:
+        try:
+            installed = distribution(package)
+        except PackageNotFoundError:
+            continue
+        for line in installed.requires or []:
+            pin = PIN.match(line)
+            if pin and pin[2] == installed.version:
+                names.add(pin[1])
+    return names
+
+
+def _refuse_mixed_versions(packages: list[str]) -> None:
     """Stop when an installed dimos package has another version than core.
 
     The packages are released together and pin each other exactly, but pip only warns when
-    one of them is replaced by another version. Every package of the map is asked, also
-    one without a registry file, as dimos-astar is.
+    one of them is replaced by another version.
     """
-    core = owner(__name__)
-    core_version = installed_version(core)
+    core_version = installed_version(CORE)
     if core_version is None:
         return
-    for package in REQUIRES:
-        # Only a name with dimos- is published. PyPI has another project called app.
-        package_version = installed_version(package) if package.startswith("dimos-") else None
+    for package in sorted(_released_together(packages)):
+        package_version = installed_version(package)
         if package_version and package_version != core_version:
             raise MixedVersionsError(
-                f"{package} {package_version} does not match {core} {core_version}. "
+                f"{package} {package_version} does not match {CORE} {core_version}. "
                 f"All dimos packages need the same version: "
                 f"pip install {package}=={core_version}"
             )
 
 
-def _merge() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    _refuse_mixed_versions()
+def _merge() -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
+    names = [info.name for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__)]
+    # Only a name with dimos- is published. The application has none and is never installed.
+    _refuse_mixed_versions([f"dimos-{name}" for name in names])
     blueprints: dict[str, str] = {}
     modules: dict[str, str] = {}
     commands: dict[str, str] = {}
-    for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__):
-        name = f"{REGISTRY}.{info.name}"
-        registry = importlib.import_module(name)
+    optional: dict[str, str] = {}
+    for name in names:
+        registry = importlib.import_module(f"{REGISTRY}.{name}")
         blueprints.update(registry.all_blueprints)
         modules.update(registry.all_modules)
         commands.update(registry.all_commands)
+        optional.update(registry.optional_imports)
     return (
         dict(sorted(blueprints.items())),
         dict(sorted(modules.items())),
         dict(sorted(commands.items())),
+        dict(sorted(optional.items())),
     )
 
 
-all_blueprints, all_modules, all_commands = _merge()
+all_blueprints, all_modules, all_commands, optional_imports = _merge()

@@ -54,3 +54,7 @@ all_commands: dict[str, str] = {
     "logout": "dimos.cloud.subcommands.logout",
     "whoami": "dimos.cloud.subcommands.whoami",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {}

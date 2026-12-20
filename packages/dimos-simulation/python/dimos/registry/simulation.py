@@ -26,3 +26,7 @@ all_modules: dict[str, str] = {
 
 
 all_commands: dict[str, str] = {}
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {}

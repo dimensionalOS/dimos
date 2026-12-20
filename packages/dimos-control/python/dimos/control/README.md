@@ -321,7 +321,7 @@ back to the caller. `describe_task()` reports those signatures live.
 The registry finds a task by its folder below `dimos/control/tasks/`, in every installed
 package. So a package can bring tasks of its own. The IK tasks (`cartesian_ik`,
 `eef_twist`, `teleop_ik`) belong to `dimos-manipulation` and the G1's policy (`g1_groot_wbc`)
-to `dimos-unitree`. The [package map](/docs/development/packages.md#the-packages) names the
+to `dimos-unitree`. The [package table](/docs/development/packages.md#the-packages) names the
 owner. Without that package the registry does not know the task.
 
 ### Routing rules

@@ -16,18 +16,13 @@
 
 from pathlib import Path
 import subprocess
-import sys
 from typing import Any
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 import pytest
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
+from dimos.codebase_checks.sources import read_toml
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 FOLDERS = ("python", "crates", "msgs", "docs")
@@ -42,10 +37,6 @@ def package_files(root: Path) -> list[Path]:
     )
     # A file deleted from the working tree is still in the index.
     return [Path(name) for name in output.decode().split("\0") if name and (root / name).is_file()]
-
-
-def read_toml(path: Path) -> dict[str, Any]:
-    return tomllib.loads(path.read_text())
 
 
 def layout_errors(root: Path, files: list[Path]) -> list[str]:
