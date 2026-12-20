@@ -154,6 +154,17 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
         scene=str(DIMPI5_LOOP_TRAFFIC.path),
         center=(0.0, 0.0),
         near=60.0,
+        # the scene library's cars (not its trucks and vans: a traffic car is 4.6 m) and people
+        models={
+            "car": [
+                "library/car_sedan*/model.usda",
+                "library/car_hatch/model.usda",
+                "library/car_suv*/model.usda",
+                "library/car_pickup*/model.usda",
+                "library/car_smart/model.usda",
+            ],
+            "pedestrian": ["library/person_*/model.usda"],
+        },
     ),
     SimCamera.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic_watch, width=960, height=540, fovy=50.0, rate_hz=15.0

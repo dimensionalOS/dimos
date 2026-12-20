@@ -17,6 +17,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from functools import cached_property
+import glob
 import hashlib
 import math
 from pathlib import Path
@@ -57,6 +58,9 @@ class TrafficSimConfig(SimSensorConfig):
     seed: int = 0
     # The mount's position in the scene's frame (the scene's `traffic` spawn point is its origin).
     mount_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Library models per agent kind ("car", "pedestrian"): glob patterns of model USDs (relative to the scene's folder, or absolute);
+    # each agent is one of its kind's, picked by seed (a car painted a colour of its own). None or no match: simple shapes.
+    models: dict[str, list[str]] | None = None
     # How often the runtime steps and the servos are commanded.
     rate_hz: float = 20.0
     # The agents' bodies: generated from the above when not given.
@@ -75,12 +79,22 @@ class TrafficSimConfig(SimSensorConfig):
             AgentBody(a.name, a.kind, tuple(float(v) for v in np.array([*a.xy, a.z]) - mount))
             for a in traffic.agents
         ]  # type: ignore[arg-type]
-        text = agents_usd(bodies, int(values.get("seed", 0)))
+        base = Path(values["scene"]).parent
+        models = {
+            kind: sorted(
+                str(Path(p).resolve())
+                for pattern in patterns
+                for p in glob.glob(str(base / Path(pattern).expanduser()))
+            )
+            for kind, patterns in (values.get("models") or {}).items()
+        }
+        text = agents_usd(bodies, int(values.get("seed", 0)), models)
         path = _CACHE / f"agents_{hashlib.sha256(text.encode()).hexdigest()[:16]}.usda"
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             path.write_text(text)
-        return {**values, "usd": UsdModel.from_file(path)}
+        # The library models it references declare their sha256, as a skeleton USD must.
+        return {**values, "usd": UsdModel.from_file(path).with_hashes()}
 
     def traffic(self) -> Traffic:
         """The runtime this config asks for: the same agents every time it is made."""

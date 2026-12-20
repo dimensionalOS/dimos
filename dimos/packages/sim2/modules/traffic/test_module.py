@@ -210,3 +210,47 @@ def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> Non
     names = {joint.name for joint in config.usd.joints}
     for agent in config.traffic().agents:
         assert set(servo_names(agent.name)) <= names
+
+
+def test_agents_look_like_the_library_models_they_are_given(tmp_path: Path) -> None:
+    """With models, each car is one of the car models scaled to a car's length and painted, each person one of the people at their own size; without, simple shapes."""
+    library = tmp_path / "library"
+    for kind, size in [("car_a", (2.3, 1.0, 0.7)), ("person_a", (0.4, 0.5, 1.7))]:
+        (library / kind).mkdir(parents=True)
+        (library / kind / "model.usda").write_text(f"""#usda 1.0
+(defaultPrim = "m"
+ upAxis = "Z")
+def Xform "m" {{
+    def Cube "shape" {{
+        double size = 1
+        float3 xformOp:scale = ({size[0]}, {size[1]}, {size[2]})
+        float3 xformOp:translate = (0, 0, {size[2] / 2})
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }}
+}}
+""")
+    scene = str(_map(tmp_path / "traffic.usda"))
+    models = {"car": ["library/car_*/model.usda"], "pedestrian": ["library/person_*/model.usda"]}
+    plain = TrafficSimConfig(scene=scene, people=2, cars=1, mount_xyz=MOUNT)
+    looks = TrafficSimConfig(scene=scene, people=2, cars=1, mount_xyz=MOUNT, models=models)
+    assert plain.usd is not None and looks.usd is not None
+    assert 'def Xform "look"' not in plain.usd.usd
+    text = looks.usd.usd
+    assert text.count("car_a/model.usda") == 1 and text.count("person_a/model.usda") == 2
+    from pxr import Sdf, Usd
+
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(text)
+    stage = Usd.Stage.Open(layer)
+    scales = sorted(
+        round(float(prim.GetAttribute("xformOp:scale").Get()[0]), 3)
+        for prim in stage.Traverse()
+        if prim.GetName() == "look"
+    )
+    assert scales == [
+        1.0,
+        1.0,
+        2.0,
+    ]  # people keep their size; the 2.3 m car is scaled to a car's 4.6 m
+    assert "primvars:body_color" in text
+    assert not usd_skeleton_problems(looks.usd)
