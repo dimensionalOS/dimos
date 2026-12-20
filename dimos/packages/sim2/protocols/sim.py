@@ -367,6 +367,12 @@ ROBOT = "robot"
 SET_JOINT_STATE = "set_joint_state"
 # The key a world announces its gravity under (world axes, m/s²), on its own entity.
 GRAVITY = "gravity"
+# The contact bit every collider has unless it says otherwise (MuJoCo's default contype and conaffinity).
+DEFAULT_CONTACT_BIT = 1
+# The contact bit of the people robots bump into (the traffic's pedestrians), the next one up: they touch a free robot's colliders, never the scene or each other.
+PEOPLE_BIT = DEFAULT_CONTACT_BIT << 1
+# The key a world reports the people touching a free robot under, on the robot's entity: each person's body name to its x, y, z (world axes); sent while any touches it, and once empty after.
+TOUCHING_PEOPLE = "touching_people"
 
 
 @dataclass(frozen=True)
@@ -615,13 +621,18 @@ class SimWorld(SimHardware):
 
     def _compose_and_build(self, hardware: list[Any], simulated: list[SimulatedRobot]) -> None:
         try:
+            started = time.monotonic()
             world = compose_world(hardware)
             # Sensors build their views from the composed world alone, so they start on it while the backend builds.
             self._world_usd = world.usd
             self._composed.set()
+            composed = time.monotonic()
             self._backend = self._build(world, simulated)
             # The first frame exists before anyone can ask for a snapshot, so a snapshot always has one.
             self._first_frame = self._backend.frame()
+            logger.info(
+                f"sim2: the world composed in {composed - started:.1f} s, built in {time.monotonic() - composed:.1f} s"
+            )
         except Exception as error:
             logger.exception("sim2: building the world failed")
             self._failure = error

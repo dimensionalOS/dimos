@@ -20,7 +20,7 @@ from typing import Any
 import mujoco
 
 from dimos.packages.sim2.protocols.names import resolved, shorten
-from dimos.packages.sim2.protocols.sim import SimulatedRobot, validate
+from dimos.packages.sim2.protocols.sim import PEOPLE_BIT, SimulatedRobot, validate
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 
@@ -225,7 +225,18 @@ def world_and_geoms(
     for robot_id in owners:
         if robot_id not in fixed:
             _free_if_unjointed(world, robot_id)
+    _touched_by_people(world, [robot.robot_id for robot in robots if robot.free])
     return world, geoms
+
+
+def _touched_by_people(spec: mujoco.MjSpec, robot_ids: list[str]) -> None:
+    """Every collider of these robots is touched by people (PEOPLE_BIT) too."""
+    prefixes = tuple(f"{robot_id}/" for robot_id in robot_ids)
+    for body in spec_bodies(spec):
+        if prefixes and (body.name or "").startswith(prefixes):
+            for geom in body.geoms:
+                if geom.contype or geom.conaffinity:
+                    geom.conaffinity |= PEOPLE_BIT
 
 
 def _free_if_unjointed(spec: mujoco.MjSpec, robot_id: str) -> None:

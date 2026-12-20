@@ -29,9 +29,11 @@ from dimos.packages.sim2.protocols.scene import usd_layer
 from dimos.packages.sim2.protocols.sim import (
     GRAVITY,
     ODOM_FRAME,
+    PEOPLE_BIT,
     REFUSED,
     ROBOT,
     SET_JOINT_STATE,
+    TOUCHING_PEOPLE,
     Action,
     CborKeyValueCommand,
     JointCommand,
@@ -82,6 +84,16 @@ class MujocoBackend:
         self._lock = Lock()
         self._roots = self._entity_roots()
         self._joints = {name: self._joints_of(name, body) for name, body in self._roots.items()}
+        # Each body's free robot (its index in _free), -1 for one no free robot holds: whom a person touches.
+        self._free = [
+            name for name, robot in self._robots.items() if robot.free and name in self._roots
+        ]
+        self._robot_of_body = np.full(self.model.nbody, -1)
+        for index, name in enumerate(self._free):
+            for body in range(self.model.nbody):
+                if self._descends(body, self._roots[name]):
+                    self._robot_of_body[body] = index
+        self._touching: dict[str, dict[str, list[float]]] = {}
         self.world = WorldWriter()
         self._announced = False
         self._sent: dict[str, np.ndarray] = {}
@@ -348,10 +360,32 @@ class MujocoBackend:
         self._links.update(asked)
         for link, body in self._links.items():
             self._send_body(link, body)
+        self._report_people_touching()
         for target, reason in self._refusals:
             world.set(target if target in world.ids else "world", REFUSED, {"reason": reason})
         self._refusals.clear()
         return world.end_frame(float(data.time))
+
+    def _report_people_touching(self) -> None:
+        """Each free robot's TOUCHING_PEOPLE: the people (a geom of PEOPLE_BIT) in contact with it now, and where each person's body is."""
+        model, data = self.model, self.data
+        touching: dict[str, dict[str, list[float]]] = {}
+        geoms = data.contact.geom[: data.ncon]
+        if len(geoms):
+            people = (model.geom_contype[geoms] & PEOPLE_BIT) != 0
+            robots = self._robot_of_body[model.geom_bodyid[geoms]]
+            for side in (0, 1):
+                hit = people[:, side] & (robots[:, 1 - side] >= 0)
+                for geom, robot in zip(geoms[hit, side], robots[hit, 1 - side], strict=True):
+                    body = int(model.geom_bodyid[geom])
+                    touching.setdefault(self._free[robot], {})[model.body(body).name] = data.xpos[
+                        body
+                    ].tolist()
+        for name in self._free:
+            now, before = touching.get(name, {}), self._touching.get(name, {})
+            if now or before:
+                self.world.set(name, TOUCHING_PEOPLE, now)
+        self._touching = touching
 
     def _send_body(self, name: str, body: int) -> None:
         """A body's state, sent when it moved or its velocity changed, so the last one sent of a body that stopped is still."""
