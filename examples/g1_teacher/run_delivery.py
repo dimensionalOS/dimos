@@ -31,6 +31,7 @@ from delivery import delivery
 from delivery_motion import Follower, Segment, View
 from delivery_teacher import Choice, Teacher, options
 import numpy as np
+from numpy.typing import NDArray
 from sonic_branch import Loop
 
 from dimos.autoresearch.artifact import digest
@@ -42,13 +43,12 @@ Observer = Callable[[Segment], View]
 def advance(
     loop: Loop,
     segment: Segment,
-    action: Choice | None,
+    policy: Follower | None,
     observe: Observer,
     record: Callable[[int], None] | None = None,
     audit: PackingAudit | None = None,
 ) -> str:
     """Issue only normal body requests. Hash every applied control and resulting state."""
-    policy = Follower(segment, loop.targets, action) if action else None
     trace = sha256()
     for tick in range(segment.start, segment.stop):
         target = loop.targets[tick]
@@ -79,7 +79,8 @@ def rehearse(
             k = len(route) - 1
             section = teacher.segments[k]
             assert loop.tick == section.start
-            hashes[route] = advance(loop, section, actions[k][route[-1]], teacher.observe)
+            control = Follower(section, loop.targets, actions[k][route[-1]])
+            hashes[route] = advance(loop, section, control, teacher.observe)
             ticks += section.stop - section.start
             value, relative = teacher.evaluate(section)
             row = {
@@ -95,6 +96,60 @@ def rehearse(
 
         chosen = plan([range(len(a)) for a in actions], loop.mark, probe, budget=budget)
     return chosen, hashes, ticks
+
+
+def score(
+    loop: Loop,
+    segments: Sequence[Segment],
+    phase: NDArray[np.str_],
+    control: Callable[[int], Follower | None],
+    observer: Observer,
+    path: Path,
+    display: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Score one continuous execution. Neither the observation nor motion code receives the audit."""
+    start = time.perf_counter_ns()
+    audit = PackingAudit(loop.m, loop.env.settings.bodies)
+    q = np.empty((len(loop.targets) + 1, loop.m.nq), dtype=np.float32)
+
+    def record(tick: int) -> None:
+        audit.phase = phase[tick]
+        q[tick] = loop.d.qpos
+        if display:
+            display()
+
+    executed = [
+        advance(loop, section, control(k), observer, record, audit)
+        for k, section in enumerate(segments)
+    ]
+    q[-1] = loop.d.qpos
+    stop = time.perf_counter_ns()
+    forces = np.asarray(audit._forces)
+    loads = np.asarray(audit._loads)
+    assert len(forces) == len(loop.targets) * 10
+    result = delivery(loop.env.settings.site, loads, forces, audit.dt)
+    lift = segments[-1].ticks["carry"] * 10
+    result.update(
+        initial=digest(loop.env.artifacts["initial"]),
+        execution_sha256=executed,
+        wall=(stop - start) * 1e-9,
+        carry_height_m=float(loads[lift, 0, 2] - loads[0, 0, 2]),
+        handoff_pads_n=forces[lift, _Force.TOTE : _Force.BOTTOM].tolist(),
+    )
+    np.savez_compressed(
+        path,
+        q=q,
+        forces=forces[
+            :,
+            [
+                _Force.ROBOT_LOAD,
+                _Force.TOTE_SOURCE,
+                _Force.TOTE_DESTINATION,
+                *range(_Force.TOTE, _Force.BOTTOM),
+            ],
+        ].astype("f"),
+    )
+    return result
 
 
 def run(
@@ -123,61 +178,31 @@ def run(
         chosen, hashes, planning_ticks = rehearse(teacher, menu, budget, out / f"{case}.jsonl")
         loop.reset(initial)
         assert initial_sha == digest(loop.env.artifacts["initial"])
+    search_stop = time.perf_counter_ns()
     prefix = len(chosen)
     indices = tuple(selected) if selected is not None else chosen + (0,) * (len(menu) - prefix)
-    start = time.perf_counter_ns()
-    audit = PackingAudit(loop.m, loop.env.settings.bodies)
-    q = np.empty((len(loop.targets) + 1, loop.m.nq), dtype=np.float32)
 
-    def record(tick: int) -> None:
-        audit.phase = teacher.phase[tick]
-        q[tick] = loop.d.qpos
-        if display:
-            display()
+    def controller(k: int) -> Follower | None:
+        if method == "replay":
+            return None
+        return Follower(teacher.segments[k], loop.targets, menu[k][indices[k]])
 
-    executed = []
-    for k, (section, index) in enumerate(zip(teacher.segments, indices, strict=True)):
-        action = None if method == "replay" else menu[k][index]
-        measured = advance(loop, section, action, observer, record, audit)
-        if k < prefix:
-            assert measured == hashes[indices[: k + 1]], (case, k, measured)
-        executed.append(measured)
-    q[-1] = loop.d.qpos
-    stop = time.perf_counter_ns()
-    forces = np.asarray(audit._forces)
-    loads = np.asarray(audit._loads)
-    assert len(forces) == len(loop.targets) * 10
-    result = delivery(loop.env.settings.site, loads, forces, audit.dt)
-    lift = teacher.segments[-1].ticks["carry"] * 10
+    result = score(
+        loop, teacher.segments, teacher.phase, controller, observer, out / f"{case}.npz", display
+    )
+    for k in range(prefix):
+        assert result["execution_sha256"][k] == hashes[indices[: k + 1]], (case, k)
     result.update(
         method=method,
         case=case,
-        initial=initial_sha,
         program=indices,
         actions=[asdict(a[i]) for a, i in zip(menu, indices, strict=True)]
         if method != "replay"
         else [],
-        execution_sha256=executed,
         probes=len(hashes),
         planning_ticks=planning_ticks,
         prefix_exact=prefix,
-        planning_s=(start - t) * 1e-9,
-        wall=(stop - start) * 1e-9,
-        carry_height_m=float(loads[lift, 0, 2] - loads[0, 0, 2]),
-        handoff_pads_n=forces[lift, _Force.TOTE : _Force.BOTTOM].tolist(),
-    )
-    np.savez_compressed(
-        out / f"{case}.npz",
-        q=q,
-        forces=forces[
-            :,
-            [
-                _Force.ROBOT_LOAD,
-                _Force.TOTE_SOURCE,
-                _Force.TOTE_DESTINATION,
-                *range(_Force.TOTE, _Force.BOTTOM),
-            ],
-        ].astype("f"),
+        planning_s=(search_stop - t) * 1e-9,
     )
     (out / f"{case}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     return result

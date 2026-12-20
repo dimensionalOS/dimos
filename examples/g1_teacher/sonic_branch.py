@@ -65,7 +65,7 @@ def load(path: Path) -> list[BodyTarget | None]:
 class Loop:
     """Replay references or substitute a new BodyTarget on any control tick."""
 
-    def __init__(self, resources: ExitStack, path: Path) -> None:
+    def __init__(self, resources: ExitStack, path: Path, *, recording: Path | None = None) -> None:
         cfg = json.loads((path / "reset.json").read_bytes())["config"]
         cfg["output_root"] = resources.enter_context(TemporaryDirectory())
         scene = PackingEnvironment(**cfg)
@@ -87,7 +87,7 @@ class Loop:
         self.task = task
         body = next(part for part in plant.parts if isinstance(part, G1BodySim))
         self.low = BodyFeedback(resources, body, self.backend)
-        self.targets = load(path)
+        self.targets = load(recording if recording is not None else path)
         self.tick = 0
         self.timing = np.zeros(4)
         task.arm()

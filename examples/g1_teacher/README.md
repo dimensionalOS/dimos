@@ -110,16 +110,35 @@ feet remain planted at the source, the support height is known, and unpicked
 bottles remain near their initial locations. It uses no destination vision.
 
 Package three ONNX models and the chosen motion profiles with the standard
-DimOS candidate manifest. Keep the matching retired reference alongside the
-candidate. The reference supplies the nominal body tape and relative targets.
-The evaluator derives them once, before the new approaches run. The candidate
-contains no per-test action selection or test poses.
+DimOS candidate manifest. Packing is offline. It compiles the demonstration
+into relative trajectories, timing and the original body requests. The
+[candidate program](delivery_program.py) is sufficient to issue those requests
+from optical and proprioceptive observations. There are no test poses, solver
+samples or simulator identities in the program.
+
+The evaluator needs the site and initial approach fixture. Here `fixture/`
+only contains `reset.json` referencing the installed scene and local assets.
+The example uses a fixed approach sequence for this office.
 
 ```bash
 visual=examples/g1_teacher/run_camera.py
 python "$visual" "$REF" camera.zip pack --revision "$(git rev-parse HEAD)" \
     --start start.onnx --rim rim.onnx --wrist wrist.onnx
-python "$visual" "$REF" camera.zip run --split dev.json --output camera-dev
+mkdir -p fixture
+cp "$REF/reset.json" fixture/
+python "$visual" fixture camera.zip run --split dev.json --output camera-dev
+```
+
+For the smoothed insertion experiment, add `--profile 0 2 0 0 0 0 0` and
+`--insertions placement.json` to the pack command. Indices begin at zero.
+These parameters modify the wrist trajectory around the pivot. Distances are in metres and pitch is in degrees. Model weights are part of the candidate too.
+
+```json
+{
+  "2": {"open_height_m": 0.050, "pitch_deg": 0.0},
+  "3": {"open_height_m": 0.056, "pitch_deg": 5.0, "offset_m": 0.011},
+  "4": {"open_height_m": 0.069, "pitch_deg": -12.0}
+}
 ```
 
 The example requires the two mounted Dex1 imagers and the depth-capable

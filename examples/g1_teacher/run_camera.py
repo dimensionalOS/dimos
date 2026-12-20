@@ -17,18 +17,20 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import asdict
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from delivery_motion import Pinch, Reach, Segment, View
-from delivery_teacher import Choice, Teacher, options
+from delivery_motion import Segment, View
+from delivery_program import Program
+from delivery_teacher import Teacher, options
 from delivery_vision import Tracker, camera
+from insertion import Insertion
 import numpy as np
-from run_delivery import run
+from run_delivery import score
 from sonic_branch import Loop
 from wrist_render import wrist_camera
 
@@ -38,8 +40,9 @@ from dimos.sim2.projection import wall_stamp
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 
-RUNTIME = "examples.g1_teacher.camera.v1"
+RUNTIME = "examples.g1_teacher.camera.v2"
 CONTRACT = (
+    b"Body requests, relative references and placement profiles are part of the candidate. "
     b"50 Hz measured G1 encoder and pelvis IMU. Two planted feet. "
     b"Registered torso RGB-D with optical depth in meters and calibrated table height. "
     b"Active left/right Dex1 128x96 RGB, gravity in wrist frame, one-hot pick index. "
@@ -56,22 +59,40 @@ def reference_files(root: Path) -> dict[str, str]:
 
 
 def pack(
-    path: Path, reference: Path, source: str, assets: dict[str, Path], profile: list[int]
+    path: Path,
+    reference: Path,
+    source: str,
+    assets: dict[str, Path],
+    profile: list[int],
+    insertions: dict[int, Insertion],
 ) -> None:
-    actions = [asdict(stage[j]) for j, stage in zip(profile, options(), strict=True)]
+    actions = [stage[j] for j, stage in zip(profile, options(), strict=True)]
+    with ExitStack() as context:
+        source_motion = Teacher(Loop(context, reference), reference)
+        motion = Program(source_motion.segments, source_motion.phase, actions, insertions)
     with TemporaryDirectory() as tmp:
         spec = Path(tmp) / "inputs.txt"
         spec.write_bytes(CONTRACT)
         policy = Path(tmp) / "program.json"
         policy.write_text(
             json.dumps(
-                dict(profile=profile, actions=actions, reference=reference_files(reference)),
+                dict(
+                    profile=profile,
+                    steps=motion.write(Path(tmp)),
+                    reference=reference_files(reference),
+                ),
                 sort_keys=True,
             )
         )
         pack_candidate(
             path,
-            {**assets, spec.name: spec, policy.name: policy},
+            {
+                **assets,
+                spec.name: spec,
+                policy.name: policy,
+                "references.npz": Path(tmp) / "references.npz",
+                "targets.json": reference / "targets.json",
+            },
             runtime=RUNTIME,
             entrypoint=policy.name,
             contract=spec.name,
@@ -137,22 +158,39 @@ class Cameras:
 
 
 def execute(
-    teacher: Teacher,
     inputs: Cameras,
-    assets: Path,
-    policy: dict[str, Any],
+    entrypoint: Path,
     name: str,
     start: dict[str, Any],
     out: Path,
+    candidate: str,
+    display: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """One sensor pass and the same independent contact audit as the teacher."""
-    poses = policy["actions"]
-    menu: list[list[Choice]] = [[Reach(**r)] for r in poses[:-1]]
-    menu.append([Pinch(**poses[-1])])
-    inputs.start(assets, teacher.loop.env.settings.site.source.height)
-    result = run(
-        teacher, name, start, out, method="camera", budget=0, actions=menu, observer=inputs.observe
+    """Read the entire policy from a candidate. The scene and reset only belong to the evaluator."""
+    motion = Program.read(entrypoint)
+    loop = inputs.loop
+    loop.reset(start)
+    inputs.start(entrypoint.parent, loop.env.settings.site.source.height)
+    result = score(
+        loop,
+        motion.segments,
+        motion.phase,
+        lambda k: motion.follower(k, loop.targets),
+        inputs.observe,
+        out / f"{name}.npz",
+        display,
     )
+    result.update(
+        case=name,
+        candidate=candidate,
+        method="camera",
+        program=json.loads(entrypoint.read_bytes())["profile"],
+        planning_s=0.0,
+        planning_ticks=0,
+        probes=0,
+        prefix_exact=0,
+    )
+    (out / f"{name}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     np.savez_compressed(
         out / f"{name}.observations.npz",
         opening=inputs.tracker.positions,
@@ -172,6 +210,9 @@ def main() -> None:
     for name in ("start", "rim", "wrist"):
         package.add_argument("--" + name, type=Path, required=True)
     package.add_argument("--profile", nargs=7, type=int, default=[0] * 7)
+    package.add_argument(
+        "--insertions", type=Path, help="JSON map from zero-based pick to insertion parameters"
+    )
     score = commands.add_parser("run")
     score.add_argument("--split", type=Path, required=True)
     score.add_argument("--case", nargs="+")
@@ -179,7 +220,15 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "pack":
         files = {f"{k}.onnx": getattr(args, k) for k in ("start", "rim", "wrist")}
-        pack(args.candidate, args.reference, args.revision, files, args.profile)
+        shapes = json.loads(args.insertions.read_bytes()) if args.insertions else {}
+        pack(
+            args.candidate,
+            args.reference,
+            args.revision,
+            files,
+            args.profile,
+            {int(k): Insertion(**v) for k, v in shapes.items()},
+        )
         print(digest(args.candidate))
         return
     args.output.mkdir(parents=True, exist_ok=True)
@@ -188,19 +237,10 @@ def main() -> None:
         artifact = stack.enter_context(
             open_candidate(args.candidate, runtime=RUNTIME, contract=CONTRACT)
         )
-        program = json.loads(artifact.entrypoint.read_bytes())
-        if program["reference"] != reference_files(args.reference):
-            raise ValueError("This candidate was fitted to a different motion reference")
-        teacher = Teacher(Loop(stack, args.reference), args.reference)
-        cameras = Cameras(stack, teacher.loop)
+        cameras = Cameras(stack, Loop(stack, args.reference, recording=artifact.root))
+        sha = digest(args.candidate)
         for name in args.case or rows:
-            result = execute(
-                teacher, cameras, artifact.root, program, name, rows[name], args.output
-            )
-            result.update(candidate=digest(args.candidate), program=program["profile"])
-            (args.output / f"{name}.json").write_text(
-                json.dumps(result, indent=2, allow_nan=False) + "\n"
-            )
+            result = execute(cameras, artifact.entrypoint, name, rows[name], args.output, sha)
             print(json.dumps(result), flush=True)
 
 
