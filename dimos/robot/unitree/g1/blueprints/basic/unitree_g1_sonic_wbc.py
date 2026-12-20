@@ -98,6 +98,7 @@ from dimos.robot.unitree.g1.packing_sensors import G1PackingSensors, PackingView
 from dimos.robot.unitree.g1.packing_skills import G1PackingSkills
 from dimos.robot.unitree.g1.pickup_policy import PickupRequest, PickupResponse
 from dimos.robot.unitree.g1.pickup_worker import PickupWorker
+from dimos.robot.unitree.g1.skill_module import G1SkillModule
 from dimos.robot.unitree.g1.support import G1SupportState
 from dimos.robot.unitree.g1.whole_body_coordinator import G1Dex1MotorCoordinator, G1MotorCoordinator
 from dimos.robot.unitree.g1.workspace import WorkspaceEstimate
@@ -412,15 +413,17 @@ def _robot(
     policy: str = "sonic",
     scene: type[SimScene] = Office555,
     switching: bool = False,
-    manipulation: Literal["drive", "bottle", "full"] = "drive",
+    manipulation: Literal["drive", "bottle", "full", "skills"] = "drive",
     commissioning: CommissioningMode | None = None,
 ) -> MetaBlueprint:
     if bool(commissioning) != (not simulation and policy.startswith("holosoma_global_")):
         raise ValueError("Global tracker hardware requires explicit commissioning")
     if switching and (not simulation or policy != "sonic"):
         raise ValueError("Only stationary SONIC to HGPT simulation switching is qualified")
-    packing = scene is SurveyedRoom or manipulation != "drive"
-    if packing and (policy != "sonic" or switching):
+    skills_mode = manipulation == "skills"
+    packing = (scene is SurveyedRoom and not skills_mode) or manipulation in ("bottle", "full")
+    manipulating = packing or skills_mode
+    if manipulating and (policy != "sonic" or switching):
         raise ValueError("The surveyed manipulation tasks use SONIC")
     body = G1Dex1BodySim if simulation else G1Body
     hand = Dex1Sim if simulation else Dex1
@@ -431,10 +434,10 @@ def _robot(
     humanoid_gpt = policy == "humanoid_gpt"
     holosoma = policy.startswith("holosoma_")
     kitchen_actions = simulation and scene is KitchenLiving and policy == "holosoma_global_mocap"
-    coordinator = G1Dex1MotorCoordinator if holosoma or packing else G1MotorCoordinator
+    coordinator = G1Dex1MotorCoordinator if holosoma or manipulating else G1MotorCoordinator
     declaration = G1WholeBodyConnectionConfig(imu_frame=imu_frame)
     declaration.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
-    coordinated_hands = holosoma or packing
+    coordinated_hands = holosoma or manipulating
 
     def hand_devices(calibration: bool) -> list[Blueprint]:
         hands = []
@@ -491,7 +494,7 @@ def _robot(
             )
 
     def sensors(source: Localization) -> MetaBlueprint:
-        rgbd = source in ("premap", "packing")
+        rgbd = source in ("premap", "packing") or skills_mode
         if simulation:
             wrist = wrist_camera_config()
         return (
@@ -547,7 +550,7 @@ def _robot(
             )
         )
 
-    onboard_drive = commissioning == "operator" or (packing and not simulation)
+    onboard_drive = commissioning == "operator" or (manipulating and not simulation)
 
     def recording(source: Localization, *, calibration: bool = False) -> MetaBlueprint:
         workspace = source in ("workspace", "premap", "packing")
@@ -556,7 +559,7 @@ def _robot(
         remaps = [(G1SonicRecorder, "lidar_imu", "lidar/imu")]
         inline = (
             ["motor_command", "policy_command_record"]
-            if packing or onboard_drive or calibration
+            if manipulating or onboard_drive or calibration
             else []
         )
         if onboard_drive:
@@ -595,7 +598,7 @@ def _robot(
                 record_motor_writes=calibration or commissioning == "operator",
                 record_hand_writes=calibration,
                 record_workspace_images=calibration and workspace,
-                record_kitchen_actions=kitchen_actions or packing,
+                record_kitchen_actions=kitchen_actions or manipulating,
                 record_workspace=workspace,
                 stream_remapping={"object_contacts": "simulator_object_contacts"},
                 poseless_streams=[
@@ -678,10 +681,12 @@ def _robot(
         elif humanoid_gpt:
             task = humanoid_gpt_task(simulation=simulation)
         else:
-            task = sonic_task(simulation=simulation, coordinated_hands=packing)
+            task = sonic_task(simulation=simulation, coordinated_hands=manipulating)
         return autoconnect(
             *(
-                [
+                [ContextualSkills.blueprint(), G1SkillModule.blueprint()]
+                if skills_mode
+                else [
                     ContextualSkills.blueprint(),
                     G1PackingSkills.blueprint(bottle_only=manipulation == "bottle"),
                     PickupWorker.blueprint(),
@@ -697,8 +702,8 @@ def _robot(
                 tick_rate=50.0,
                 # Both paths advance the 50 Hz policy on complete joint/IMU
                 # pairs. Hardware reports at 100 Hz and Sim2 at 500 Hz.
-                feedback_clock="g1" if onboard_drive or packing else None,
-                feedback_decimation=2 if onboard_drive else 10 if packing else 1,
+                feedback_clock="g1" if onboard_drive or manipulating else None,
+                feedback_decimation=2 if onboard_drive else 10 if manipulating else 1,
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
                 standby_tasks=[humanoid_gpt_standby()] if switching else [],
                 connections=[
@@ -716,7 +721,13 @@ def _robot(
                     "g1_odom",
                     "estimated_odom" if estimated_root else "odom",
                 ),
-                *([(ContextualSkills, "_provider", G1PackingSkills)] if packing else []),
+                *(
+                    [(ContextualSkills, "_provider", G1SkillModule)]
+                    if skills_mode
+                    else [(ContextualSkills, "_provider", G1PackingSkills)]
+                    if packing
+                    else []
+                ),
                 (coordinator, "left_dex1_joint_state", "left_joint_state"),
                 (coordinator, "right_dex1_joint_state", "right_joint_state"),
             ]
@@ -736,7 +747,7 @@ def _robot(
         onboard = source == "premap"
         workspace = source in ("premap", "workspace", "packing")
         controller = control(source=source)
-        if simulation and policy.startswith("holosoma_global_") and not packing:
+        if simulation and policy.startswith("holosoma_global_") and not manipulating:
             controller = autoconnect(
                 ChoiceAtom(
                     name="locomotion",
@@ -772,7 +783,7 @@ def _robot(
                 **(
                     {
                         "network_interface": "eth0",
-                        "measured_odometry": packing,
+                        "measured_odometry": manipulating,
                         # Use the same 100 Hz feedback as the other onboard policies
                         # (2 samples/control tick, 4/scan). Survey capture needs the
                         # full 2 ms grid. Both retain the 500 Hz DDS command pump.
@@ -845,7 +856,7 @@ def _robot(
             assert spawn is not None
             robot = autoconnect(
                 scene.blueprint(
-                    **({"contact_profile": "logistics"} if packing else {}),
+                    **({"contact_profile": "logistics"} if manipulating else {}),
                     object_pose_rate_hz=25 if packing or (kitchen_actions and not workspace) else 0,
                     **(
                         {
@@ -854,7 +865,7 @@ def _robot(
                             "retain_room": onboard,
                             "load_markers": () if onboard else "kit",
                         }
-                        if workspace and not packing
+                        if workspace and not manipulating
                         else {}
                     ),
                 ),
@@ -866,7 +877,7 @@ def _robot(
                 ),
                 *(
                     []
-                    if packing
+                    if manipulating
                     else [_mapping(spawn.name, spawn.frame.partition("/")[0], onboard)]
                 ),
                 *([_station_camera()] if source == "workspace" else []),
@@ -876,7 +887,7 @@ def _robot(
                     shared={
                         "odom",
                         "color_image",
-                        *({"depth_image"} if onboard or packing else set()),
+                        *({"depth_image"} if onboard or manipulating else set()),
                         "camera_info",
                         "lidar",
                         "cmd_vel",
@@ -923,6 +934,11 @@ def _robot(
                 else "camera_color_optical_frame",
             ),
             source="packing",
+        )
+    elif skills_mode:
+        robot = with_control(
+            *([lidar(25)] if simulation else []),
+            source="truth",
         )
     elif simulation:
 
@@ -1083,7 +1099,7 @@ def _robot(
             (f"{prefix}joint_state", JointState): ZenohTransport(
                 "dimos/g1/joints",
                 JointState,
-                queue_capacity=16 if commissioning or packing else 1,
+                queue_capacity=16 if commissioning or manipulating else 1,
                 qos=QOS_LATEST_WINS,
             ),
             (f"{prefix}comparison_odom", Odometry): _latest("g1/comparison_odom", Odometry),
@@ -1170,6 +1186,7 @@ def _sonic(*, simulation: bool, scene: type[SimScene]) -> MetaBlueprint:
                 **({} if simulation else {"drive": _robot(simulation=False)}),
                 "bottle": _robot(simulation=simulation, scene=scene, manipulation="bottle"),
                 "full": _robot(simulation=simulation, scene=scene, manipulation="full"),
+                "skills": _robot(simulation=simulation, scene=scene, manipulation="skills"),
             },
         )
     )
