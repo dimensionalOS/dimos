@@ -354,6 +354,8 @@ async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
 ODOM_FRAME = "odom_frame"
 # The key a world marks each robot's entity with.
 ROBOT = "robot"
+# A CBOR command on a joint's entity that puts the joint at [position, velocity] now (a teleport), not through its actuator.
+SET_JOINT_STATE = "set_joint_state"
 # The key a world announces its gravity under (world axes, m/s²), on its own entity.
 GRAVITY = "gravity"
 

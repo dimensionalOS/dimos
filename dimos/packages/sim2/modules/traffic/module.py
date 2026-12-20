@@ -32,11 +32,11 @@ from dimos.packages.sim2.modules.traffic.agents_usd import (
     agents_usd,
     gains,
     servo_names,
-    xy_max_acceleration,
-    yaw_gains,
 )
 from dimos.packages.sim2.protocols.sim import (
     ROBOT,
+    SET_JOINT_STATE,
+    CborKeyValueCommand,
     JointCommand,
     SimSensor,
     SimSensorConfig,
@@ -159,11 +159,7 @@ class TrafficSim(SimSensor):
         period = 1.0 / config.rate_hz
         mount = np.array(config.mount_xyz)
         starts = {a.name: np.array([*a.xy, a.z]) - mount for a in traffic.agents}
-        start_heading = {a.name: 0.0 for a in traffic.agents}
         last_heading = {a.name: a.heading for a in traffic.agents}
-        last_xy = {a.name: np.array(a.xy) for a in traffic.agents}
-        # agents the runtime put somewhere new (a car re-entering at a street's start): their bodies go there at once
-        jumping: set[str] = set()
         last = None
         async for _ in self._world.ticks(config.rate_hz):
             with self._world.lock:
@@ -173,60 +169,40 @@ class TrafficSim(SimSensor):
             last = now
             traffic.step(dt, self._robots())
             q = {name: float(row[0]) for name, row in zip(names, rows, strict=True)}
-            commands = []
+            commands: list[JointCommand | CborKeyValueCommand] = []
             for agent in traffic.agents:
                 x, y, z, yaw = servo_names(agent.name)
                 start = starts[agent.name]
-                here = np.array([start[0] + q.get(x, 0.0), start[1] + q.get(y, 0.0)])
                 want = agent.xy - mount[:2]
-                # dead-beat over the world time the runtime just advanced (dt), which the next tick will see too at a
-                # steady pace (not the nominal period: a sim slower or faster than real time left the bodies behind or
-                # overshooting), no faster than a little over its own pace
-                velocity = (want - here) / dt
-                cap = 1.5 * float(np.linalg.norm(agent.velocity)) + 1.0
-                # a runtime move farther than the cap allows is a jump (capped, the body slid backward to it for seconds)
-                jumped = float(np.linalg.norm(agent.xy - last_xy[agent.name])) > cap * dt
-                last_xy[agent.name] = np.array(agent.xy)
-                if jumped:
-                    jumping.add(agent.name)
-                speed = float(np.linalg.norm(velocity))
-                if speed <= cap:
-                    jumping.discard(agent.name)
-                elif agent.name not in jumping:
-                    velocity *= cap / speed
-                yaw_now = start_heading[agent.name] + q.get(yaw, 0.0)
-                turn = agent.heading - yaw_now
-                turn = math.atan2(math.sin(turn), math.cos(turn))
+                spin = agent.heading - last_heading[agent.name]
+                yaw_rate = math.atan2(math.sin(spin), math.cos(spin)) / dt
+                last_heading[agent.name] = agent.heading
+                # the body is put where its agent is (a jump lands at once) and carried at its velocity till the next tick
+                vx, vy = (float(v) for v in agent.velocity)
+                if agent.jumped:
+                    yaw_rate = 0.0  # it lands facing its new way, without spinning there
+                heading = q.get(yaw, 0.0) + math.atan2(
+                    math.sin(agent.heading - q.get(yaw, 0.0)),
+                    math.cos(agent.heading - q.get(yaw, 0.0)),
+                )
+                for joint, position, velocity in (
+                    (x, want[0] - start[0], vx),
+                    (y, want[1] - start[1], vy),
+                    (yaw, heading, yaw_rate),
+                ):
+                    commands.append(
+                        CborKeyValueCommand(
+                            f"{robot}/{joint}", SET_JOINT_STATE, [float(position), float(velocity)]
+                        )
+                    )
                 damping, stiffness, yaw_damping = gains(agent.kind)
-                if agent.name in jumping:
-                    # braking to arrive at half the servo's hardest deceleration, the other half covering its lag
-                    stopping = math.sqrt(xy_max_acceleration(agent.kind) * speed * dt)
-                    if speed > stopping:
-                        velocity *= stopping / speed
                 commands.append(
                     JointCommand(
-                        robot,
-                        (x, y),
-                        velocity=(float(velocity[0]), float(velocity[1])),
-                        kp=(0.0, 0.0),
-                        kd=(damping, damping),
+                        robot, (x, y), velocity=(vx, vy), kp=(0.0, 0.0), kd=(damping, damping)
                     )
                 )
-                # yaw holds the agent's heading by position (a velocity chase overshot each tick and swung the body)
-                yaw_kp, yaw_kd = yaw_gains(agent.kind, config.rate_hz)
-                # the agent's own turn rate over the tick, fed forward so the body turns with it instead of behind it
-                spin = agent.heading - last_heading[agent.name]
-                yaw_rate = 0.0 if jumped else math.atan2(math.sin(spin), math.cos(spin)) / dt
-                last_heading[agent.name] = agent.heading
                 commands.append(
-                    JointCommand(
-                        robot,
-                        (yaw,),
-                        position=(float(q.get(yaw, 0.0) + turn),),
-                        velocity=(float(yaw_rate),),
-                        kp=(yaw_kp,),
-                        kd=(yaw_kd,),
-                    )
+                    JointCommand(robot, (yaw,), velocity=(yaw_rate,), kp=(0.0,), kd=(yaw_damping,))
                 )
                 commands.append(
                     JointCommand(

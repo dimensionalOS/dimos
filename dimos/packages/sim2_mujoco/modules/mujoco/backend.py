@@ -31,6 +31,7 @@ from dimos.packages.sim2.protocols.sim import (
     ODOM_FRAME,
     REFUSED,
     ROBOT,
+    SET_JOINT_STATE,
     Action,
     CborKeyValueCommand,
     JointCommand,
@@ -218,6 +219,10 @@ class MujocoBackend:
         match action:
             case JointCommand():
                 self._command_joints(action)
+            case CborKeyValueCommand(entity, key, value) if key == SET_JOINT_STATE:
+                robot, name = entity.rsplit("/", 1)
+                joint = self.model.joint(self._joint_name(robot, name))
+                self.data.qpos[joint.qposadr[0]], self.data.qvel[joint.dofadr[0]] = value
             case CborKeyValueCommand(entity, key, value):
                 self.world.set(entity, key, value)
 

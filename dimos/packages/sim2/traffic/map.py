@@ -142,6 +142,12 @@ class Flow:
     attractor_share: float = 0.3  # of stops, how many go to a nearby attractor
     park_share: float = 0.3  # of cars, how many park in a free spot
     park_for: tuple[float, float] = (20.0, 90.0)
+    # how a car can move: its hardest braking (m/s^2), its steering lock (deg) and its wheelbase as a share of its length
+    car_brake: float = 7.0
+    max_steer: float = 35.0
+    wheelbase_share: float = 0.6
+    # how fast a walker can change its velocity (m/s^2): a person turns round over a step or two, never at once
+    walk_accel: float = 2.0
 
 
 @dataclass

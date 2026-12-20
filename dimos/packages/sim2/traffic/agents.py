@@ -134,6 +134,7 @@ class Agent:
         -1
     )  # the agent a stopped car waits for (-1: none, -2: a red light or its turn at a stop)
     held: float = 0.0  # how long a walker has stood wanting to walk (s)
+    jumped: bool = False  # the runtime put it somewhere new this step (a car coming back on), not moved it there
 
     @property
     def size(self) -> tuple[float, float]:
@@ -164,6 +165,7 @@ class Traffic:
             for lane in tmap.lanes
         }
         self.lane_next = {lane.name: lane.next for lane in tmap.lanes}
+        self.speed_limit = {lane.name: lane.speed for lane in tmap.lanes}
         self.free_spots = [
             i
             for i, spot in enumerate(tmap.spots)
@@ -341,6 +343,8 @@ class Traffic:
         """Advance every agent ``dt`` s; ``others`` (n, 5: x, y, vx, vy, radius) are bodies to keep clear of (robots)."""
         others = np.zeros((0, 5)) if others is None else np.asarray(others, float).reshape(-1, 5)
         self.time += dt
+        for agent in self.agents:
+            agent.jumped = False
         bodies = np.array(
             [
                 [*a.xy, *a.velocity, a.radius if a.kind == "pedestrian" else CAR_WIDTH / 2]
@@ -389,6 +393,7 @@ class Traffic:
         # the soft rail: its offset drifts inside the band, pulled back toward its own preferred offset
         band = max(0.0, min(path.wander, path.half_width(agent.s) - agent.radius))
         self._drift(agent, band, dt, hold=(4.0, 15.0), settle=2.0)
+        catch_up = np.zeros(2)  # how fast a follower is closing on its place beside its leader
         if leader is not None:
             if leader.mode in ("stop", "dwell"):
                 want = np.zeros(2)
@@ -401,7 +406,8 @@ class Traffic:
                     - 0.2 * np.array([math.cos(leader.heading), math.sin(leader.heading)])
                 )
                 gap = target - agent.xy
-                want = leader.velocity + 1.2 * gap
+                catch_up = 1.2 * gap
+                want = leader.velocity + catch_up
                 agent.s, agent.direction = leader.s, leader.direction
         elif agent.mode in ("stop",):
             want = np.zeros(2)
@@ -426,6 +432,14 @@ class Traffic:
             gap = target - agent.xy
             want = gap / max(float(np.linalg.norm(gap)), 1e-6) * agent.speed
         velocity = self._avoid(i, agent, want, everyone, impatience=agent.held)
+        # a walker walks (no faster than the brisk end of walking) and changes pace or way over a step or two
+        change = velocity - agent.velocity
+        most = self.flow.walk_accel * dt
+        if float(np.linalg.norm(change)) > most:
+            velocity = agent.velocity + change * most / float(np.linalg.norm(change))
+        pace_cap = self.flow.walk_speed[1] + float(np.linalg.norm(catch_up))
+        if float(np.linalg.norm(velocity)) > pace_cap:
+            velocity = velocity * pace_cap / float(np.linalg.norm(velocity))
         # held up face to face (a crowd coming the other way, as wide as the path): keep right, as people do, and the
         # longer it gets nowhere the less it will just stand there (a step back or aside to make room), so the two
         # sides sort themselves into files and pass instead of waiting on each other for good
@@ -675,7 +689,16 @@ class Traffic:
         # slow for curves ahead (lateral acceleration under 2 m/s^2)
         ahead = path.curvature[path._i(agent.s) : path._i(agent.s + 25.0) + 1]
         kappa = float(np.max(np.abs(ahead))) if len(ahead) else 0.0
-        v0 = min(v0, math.sqrt(2.0 / max(kappa, 1e-4)))
+        v0 = min(v0, math.sqrt(2.0 / max(kappa, 1e-4)), self.speed_limit[agent.path])
+        # a slower street next: no faster than it could still brake (comfortably) to that street's limit by its start
+        ahead_limits = [
+            self.speed_limit[n]
+            for n in self.lane_next.get(agent.path) or []
+            if n in self.speed_limit
+        ]
+        if ahead_limits:
+            left = max(path.length - agent.s, 0.0)
+            v0 = min(v0, math.sqrt(min(ahead_limits) ** 2 + 2 * b * left))
         gap, lead_v = self._gap_ahead(i, agent, everyone)
         # a junction ahead: stop at the line (the lane's end) until it may take its connector
         turn = self._turn(agent)
@@ -706,7 +729,7 @@ class Traffic:
                 return
         s_star = s0 + max(0.0, v * T + v * (v - lead_v) / (2 * math.sqrt(a_max * b)))
         accel = a_max * (1 - (v / max(v0, 0.1)) ** 4 - (s_star / gap) ** 2)
-        v = float(np.clip(v + accel * dt, 0.0, v0 * 1.05))
+        v = float(np.clip(v + max(accel, -self.flow.car_brake) * dt, 0.0, max(v0, 0.0)))
         # its own line in the lane: an offset that drifts in the band toward its preferred one
         if v > 0.5:
             self._drift(agent, path.wander, dt, hold=(8.0, 25.0), settle=4.0)
@@ -719,6 +742,7 @@ class Traffic:
                 v = 0.0
                 if self._reenter(i, agent):
                     path = self.lanes[agent.path]
+                    agent.jumped = True
                 break
             agent.s -= path.length
             j = self.junction_of.get(agent.path, -1)
@@ -731,9 +755,33 @@ class Traffic:
             if agent.spot >= 0 and self.map.spots[agent.spot].lane != agent.path:  # missed it
                 self.reserved.discard(agent.spot)
                 agent.spot, agent.mode = -1, "drive"
+        # on a slower street now (the last of its braking, under a step's worth): within its limit from here
+        v = agent.v = min(v, self.speed_limit[agent.path])
         xy, z, heading = path.at(agent.s, agent.offset)
-        agent.velocity = (xy - agent.xy) / dt if dt > 0 else np.zeros(2)
-        agent.xy, agent.z, agent.heading = xy, z, heading
+        reach = max(CAR_LENGTH, v * T)
+        # farther from its line than it could steer back to over its reach: it was put there, so it is there at once
+        agent.jumped = agent.jumped or float(np.linalg.norm(xy - agent.xy)) > 2 * reach
+        if agent.jumped or dt <= 0:
+            agent.velocity = np.zeros(2)
+            agent.xy, agent.z, agent.heading = xy, z, heading
+            return
+        # a bicycle: it goes the way it faces, steering within its lock at a point ahead on its line (pure pursuit)
+        wheelbase = self.flow.wheelbase_share * CAR_LENGTH
+        here, _ = path.project(agent.xy, agent.s)
+        target, _, _ = path.at(here + reach, agent.offset)
+        aim = target - agent.xy
+        off = math.atan2(aim[1], aim[0]) - agent.heading
+        off = math.atan2(math.sin(off), math.cos(off))
+        lock = math.tan(math.radians(self.flow.max_steer)) / wheelbase
+        curvature = float(
+            np.clip(2.0 * math.sin(off) / max(float(np.linalg.norm(aim)), 1e-6), -lock, lock)
+        )
+        travel = v * dt
+        mid = agent.heading + curvature * travel / 2
+        agent.xy = agent.xy + travel * np.array([math.cos(mid), math.sin(mid)])
+        agent.heading = agent.heading + curvature * travel
+        agent.velocity = v * np.array([math.cos(agent.heading), math.sin(agent.heading)])
+        agent.z = z
 
     def _reenter(self, i: int, agent: Agent) -> bool:
         """A car at a dead end comes back at the start of a lane no other lane leads into (where a street enters the

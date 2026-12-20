@@ -137,7 +137,8 @@ def test_cars_keep_their_gap_and_vary_their_line() -> None:
             for b in cars[i + 1 :]:
                 if a.path == b.path:  # one behind the other: bumpers apart
                     assert np.linalg.norm(a.xy - b.xy) > 4.6 + 0.5, "two cars met"
-        lateral += [a.xy[1] + 2.0 for a in cars if a.path == "east" and 10 < a.xy[0] < 90]
+        # past 30 m: the street's ends turn round in 3.5 m, tighter than a car can, so it comes out wide and settles
+        lateral += [a.xy[1] + 2.0 for a in cars if a.path == "east" and 30 < a.xy[0] < 90]
     assert 0.05 < np.std(lateral) < 0.5
 
 
@@ -517,3 +518,68 @@ def test_an_all_way_stop_forgets_a_car_that_left_without_going_through() -> None
             np.array([-30.0, -1.75]),
         )  # it stays 20 m back, never at the line
     assert traffic.passes[0] >= 1, "the car at the line waited for one that is not there"
+
+
+def test_cars_move_like_cars() -> None:
+    """A car goes the way it faces (no sliding sideways), never backs up in a lane, keeps to the street's speed,
+    brakes no harder than a car can and turns no tighter than its steering lock allows, through a crossing's queues."""
+    tmap = _crossing(signalled=True)
+    traffic = Traffic(tmap, seed=3, cars=8)
+    flow = tmap.flow
+    limit = {lane.name: lane.speed for lane in tmap.lanes}
+    lock = math.tan(math.radians(flow.max_steer)) / (flow.wheelbase_share * 4.6)
+    before = {a.name: (a.heading, a.v) for a in traffic.agents}
+    for _ in range(1500):
+        traffic.step(0.1)
+        for a in traffic.agents:
+            heading, v = before[a.name]
+            speed = float(np.linalg.norm(a.velocity))
+            facing = np.array([math.cos(a.heading), math.sin(a.heading)])
+            assert abs(float(a.velocity @ np.array([-facing[1], facing[0]]))) < 1e-6, (
+                "slid sideways"
+            )
+            assert float(a.velocity @ facing) >= -1e-9, "backed up in a lane"
+            assert speed <= limit[a.path] + 1e-6, (a.path, speed)
+            assert (a.v - v) / 0.1 >= -flow.car_brake - 1e-6, "braked harder than a car can"
+            turn = math.atan2(math.sin(a.heading - heading), math.cos(a.heading - heading))
+            if not a.jumped and speed > 0.5:
+                assert abs(turn) <= lock * speed * 0.1 + 1e-6, "turned tighter than its lock"
+            before[a.name] = (a.heading, a.v)
+    assert traffic.passes[0] >= 20
+
+
+def test_a_car_coming_back_on_is_put_there_at_once() -> None:
+    """A car at the edge of the mapped streets comes back on where a street enters: the step it does, it is there,
+    standing and facing along its lane, and the runtime says it jumped (so a body goes there at once, not driven)."""
+    east = _line((0, 0), (40, 0))
+    lanes = [Lane("east", east, np.full(41, 3.4), 8.0, 0.0, [])]
+    traffic = Traffic(TrafficMap(lanes, [], flow=Flow(park_share=0.0)), seed=0, people=0, cars=1)
+    car = traffic.agents[0]
+    car.s, car.v = 35.0, 8.0
+    car.xy = np.array([35.0, 0.0])
+    for _ in range(30):
+        traffic.step(0.1)
+        if car.jumped:
+            break
+    assert car.jumped
+    assert np.linalg.norm(car.xy - [0.0, 0.0]) < 1e-6
+    assert np.linalg.norm(car.velocity) == 0.0
+    assert abs(math.atan2(math.sin(car.heading), math.cos(car.heading))) < 1e-6
+
+
+def test_walkers_walk_and_never_turn_round_at_once() -> None:
+    """No one goes faster than a walk (bar a follower closing on its group) or changes its velocity faster than a
+    person can: turning round takes a step or two, never one tick."""
+    flow_map = _street(people=20.0)
+    flow_map.flow.group_share = 0.0
+    traffic = Traffic(flow_map, seed=3, cars=0)
+    flow = flow_map.flow
+    before = {a.name: a.velocity.copy() for a in traffic.agents}
+    for _ in range(600):
+        traffic.step(0.1)
+        for a in traffic.agents:
+            assert float(np.linalg.norm(a.velocity)) <= flow.walk_speed[1] + 1e-6
+            assert (
+                float(np.linalg.norm(a.velocity - before[a.name])) <= flow.walk_accel * 0.1 + 1e-6
+            )
+            before[a.name] = a.velocity.copy()
