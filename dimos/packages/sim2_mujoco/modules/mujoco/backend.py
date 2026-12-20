@@ -222,7 +222,11 @@ class MujocoBackend:
             case CborKeyValueCommand(entity, key, value) if key == SET_JOINT_STATE:
                 robot, name = entity.rsplit("/", 1)
                 joint = self.model.joint(self._joint_name(robot, name))
-                self.data.qpos[joint.qposadr[0]], self.data.qvel[joint.dofadr[0]] = value
+                position, velocity, at = value
+                now = (self.world.start_ns or 0) / 1e9 + float(self.data.time)
+                late = max(now - at, 0.0) if self.world.start_ns is not None else 0.0
+                self.data.qpos[joint.qposadr[0]] = position + velocity * late
+                self.data.qvel[joint.dofadr[0]] = velocity
             case CborKeyValueCommand(entity, key, value):
                 self.world.set(entity, key, value)
 

@@ -463,8 +463,10 @@ class Traffic:
                 )
         agent.z = path.at(agent.s)[1]
         speed = float(np.linalg.norm(velocity))
+        # it faces the way it means to go (a sidestep round someone does not turn the body), else the way it moves
+        aim = want if float(np.linalg.norm(want)) > 0.2 and float(velocity @ want) > 0 else velocity
         if speed > 0.2:
-            turn = math.atan2(velocity[1], velocity[0]) - agent.heading
+            turn = math.atan2(aim[1], aim[0]) - agent.heading
             turn = math.atan2(math.sin(turn), math.cos(turn))
             agent.heading += float(np.clip(turn, -3.0 * dt, 3.0 * dt))
 

@@ -583,3 +583,21 @@ def test_walkers_walk_and_never_turn_round_at_once() -> None:
                 float(np.linalg.norm(a.velocity - before[a.name])) <= flow.walk_accel * 0.1 + 1e-6
             )
             before[a.name] = a.velocity.copy()
+
+
+def test_walkers_face_their_way_steadily() -> None:
+    """A crowd on a sidewalk passing each other: someone walking turns about as a person does (it used to swing
+    to every sidestep at its full turn rate each tick, so bodies twisted); 90% of its turning is under 60 deg/s."""
+    traffic = Traffic(_street(people=20.0), seed=3, cars=0)
+    rates = []
+    before = {a.name: a.heading for a in traffic.agents}
+    for _ in range(600):
+        traffic.step(0.1)
+        for a in traffic.agents:
+            if float(np.linalg.norm(a.velocity)) > 0.5:
+                turn = math.atan2(
+                    math.sin(a.heading - before[a.name]), math.cos(a.heading - before[a.name])
+                )
+                rates.append(abs(math.degrees(turn)) / 0.1)
+            before[a.name] = a.heading
+    assert np.percentile(rates, 90) < 60.0, np.percentile(rates, 90)

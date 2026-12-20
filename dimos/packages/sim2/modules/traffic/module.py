@@ -209,7 +209,9 @@ class TrafficSim(SimSensor):
                 ):
                     commands.append(
                         CborKeyValueCommand(
-                            f"{robot}/{joint}", SET_JOINT_STATE, [float(position), float(velocity)]
+                            f"{robot}/{joint}",
+                            SET_JOINT_STATE,
+                            [float(position), float(velocity), float(now)],
                         )
                     )
                 damping, stiffness, yaw_damping = gains(agent.kind)
@@ -233,14 +235,20 @@ class TrafficSim(SimSensor):
                 )
                 if agent.name in walking:
                     commands += _walk_commands(
-                        robot, agent.name, walking[agent.name], phase, float(np.hypot(vx, vy)), dt
+                        robot,
+                        agent.name,
+                        walking[agent.name],
+                        phase,
+                        float(np.hypot(vx, vy)),
+                        dt,
+                        now,
                     )
             self.world_actions.publish(world_action(self._world, *commands))
             self.tfbuffer.publish(*self.moving_transforms(q, now))
 
 
 def _walk_commands(
-    robot: str, name: str, walk: Walk, phase: dict[str, float], speed: float, dt: float
+    robot: str, name: str, walk: Walk, phase: dict[str, float], speed: float, dt: float, now: float
 ) -> list[CborKeyValueCommand]:
     """A walker's limb hinges set where its walk cycle has them now, carried at the cycle's rate until the next tick.
     Slower than the cycle's own pace, its stride and its cadence both shrink with the square root of the speed (so the
@@ -253,7 +261,7 @@ def _walk_commands(
         CborKeyValueCommand(
             f"{robot}/{walk_joint(name, part)}",
             SET_JOINT_STATE,
-            [float(swing * a), float(swing * (b - a) / dt)],
+            [float(swing * a), float(swing * (b - a) / dt), float(now)],
         )
         for part, a, b in zip(walk.parts, here, ahead, strict=True)
     ]
