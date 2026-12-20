@@ -174,7 +174,7 @@ These parts predate the TypeScript agent and serve dimOS blueprints and Claude C
   containers: navigation, observation, speech, GPS, person following and more.
 - [Python agent runtime](/packages/dimos-agents/docs/usage/agent/runtime.md) is `HarnessRuntime`, the dimOS module the gateway talks to: inventory, stream
   reads, agent modules, events, exports, and SDK preview publication over Zenoh.
-- [agent_spec.py](/packages/dimos-core/python/dimos/agents/agent_spec.py), [vlm_agent.py](/packages/dimos-agents/python/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/packages/dimos-agents/python/dimos/agents/vlm_agent_spec.py) and
+- [agent_spec.py](/packages/dimos-contracts/python/dimos/agents/agent_spec.py), [vlm_agent.py](/packages/dimos-agents/python/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/packages/dimos-agents/python/dimos/agents/vlm_agent_spec.py) and
   [ollama_agent.py](/packages/dimos-agents/python/dimos/agents/ollama_agent.py) are the Spec and modules of the vision agent. [typesafe/](/packages/dimos-agents/python/dimos/agents/typesafe/) is an agent
   whose input streams become a JSON state that one model request answers typed questions about.
 - [voice_input.py](/packages/dimos-agents/python/dimos/agents/voice_input.py) turns speech into agent text. [llm_trace.py](/packages/dimos-agents/python/dimos/agents/llm_trace.py) captures every provider

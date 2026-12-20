@@ -22,6 +22,7 @@ classifiers = [
 # A package that this one requires sets the range of a library that it imports too. Such a
 # library is named here without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     # With xacro: the models of most arms are xacro files, which core expands
     # (robot/assets/xacro.py).
@@ -71,7 +72,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package. No file imports huggingface-hub.
-DEP002 = ["dimos-control", "dimos-core", "dimos-manipulation", "huggingface-hub"]
+DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-manipulation", "huggingface-hub"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - The vendor SDKs from outside PyPI: a1z and a750_control, and gs_usb with usb for the

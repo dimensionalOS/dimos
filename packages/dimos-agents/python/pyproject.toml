@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core and dimos-web set the range of a library that they import too. Such a library
 # is named here without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "dimos-web==0.1.0",
     "av>=16.1", # the audio of a browser (stream/audio/decode.py)
@@ -101,6 +102,7 @@ known_first_party = ["dimos"]
 # deptry takes every dimos.* module for this package. LangChain loads the providers by
 # name, and core's loader imports sounddevice.
 DEP002 = [
+    "dimos-contracts",
     "dimos-core",
     "dimos-web",
     "langchain-huggingface",

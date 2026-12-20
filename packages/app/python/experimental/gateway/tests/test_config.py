@@ -509,7 +509,9 @@ def test_the_gateway_runs_in_the_environment_dimos_yaml_makes_for_it(tmp_path: P
     assert {"dimos-core", "dimos-web"} <= installed
     # no package that the gateway does not import, and neither build of ONNX Runtime
     heavy = {"app", "torch", "onnxruntime", "onnxruntime-gpu", "rerun-sdk"}
-    others = {name for name in installed if name.startswith("dimos-")} - {"dimos-core", "dimos-web"}
+    # dimos-web requires dimos-contracts
+    wanted = {"dimos-core", "dimos-contracts", "dimos-web"}
+    others = {name for name in installed if name.startswith("dimos-")} - wanted
     assert not (installed & heavy) and not others
 
 

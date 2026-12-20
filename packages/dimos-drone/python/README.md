@@ -6,7 +6,7 @@ telemetry and odometry come in, velocity and position commands go out, and the v
 camera is read with GStreamer.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core` and `dimos-web`.
+needs `dimos-core`, `dimos-contracts` and `dimos-web`.
 
 - `dimos run drone-basic` starts the connection, the camera and the web dashboard.
 - `dimos run drone-agentic` adds an agent with flight, map and tracking skills. It needs

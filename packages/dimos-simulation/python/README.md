@@ -7,8 +7,8 @@ seed, a simulated arm that takes the commands of a real one, and the connections
 and DimSim.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`, `dimos-control` and `dimos-mapping`. The simulated Go2, G1 and M20 are in
-the packages of those robots.
+needs `dimos-core`, `dimos-contracts`, `dimos-control` and `dimos-mapping`. The simulated
+Go2, G1 and M20 are in the packages of those robots.
 
 - `dimos-simulation[onnx]` adds ONNX Runtime, which the learned gaits of the Go2 run on.
   Install `onnxruntime-gpu` in its place for an NVIDIA GPU.

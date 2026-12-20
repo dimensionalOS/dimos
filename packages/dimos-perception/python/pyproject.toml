@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "click", # the arguments of dimos cameracalibrate. typer brings it and sets its range
     "numpy",
@@ -74,7 +75,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package. trimesh loads manifold3d.
-DEP002 = ["dimos-core", "manifold3d"]
+DEP002 = ["dimos-contracts", "dimos-core", "manifold3d"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - rerun comes with the viewer, dimos-visualization, and torch and transformers with

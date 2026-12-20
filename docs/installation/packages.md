@@ -87,6 +87,7 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | Package | What it holds | Extras |
 |---|---|---|
 | `dimos-core` | Modules, streams, blueprints, transports, messages, recording and replay, the `dimos` command | `dds`, `webrtc`, `xacro`, `usd` |
+| `dimos-contracts` | The Spec protocols and value types that the packages below share. They require it | |
 | `dimos-visualization` | The 3D viewer (Rerun). Without it a robot runs headless | |
 | `dimos-web` | The cockpit in the browser, the relay and the relay bridge | `webrtc` |
 | `dimos-agents` | LLM agents, the MCP server, general skills, speech | `whisper` |

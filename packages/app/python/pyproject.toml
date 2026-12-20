@@ -24,6 +24,7 @@ dependencies = [
     "dimos-agents[whisper]==0.1.0", # speech to text
     "dimos-arms==0.1.0",
     "dimos-astar==0.1.0",
+    "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core[webrtc]==0.1.0", # the WebRTC DataChannel transport
     "dimos-drone==0.1.0",
@@ -149,6 +150,7 @@ DEP002 = [
     "dimos-agents",
     "dimos-arms",
     "dimos-astar",
+    "dimos-contracts",
     "dimos-control",
     "dimos-core",
     "dimos-drone",

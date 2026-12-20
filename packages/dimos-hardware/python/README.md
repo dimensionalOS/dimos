@@ -6,7 +6,8 @@ RoboSense lidars with Point-LIO odometry, an IMU, and Joy-Cons as a controller. 
 a module that publishes typed streams.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`. The drivers of robots and arms are in other packages.
+needs `dimos-core` and `dimos-contracts`. The drivers of robots and arms are in other
+packages.
 
 Some drivers need more than `pip install dimos-hardware`:
 

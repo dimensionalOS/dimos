@@ -311,6 +311,13 @@ jobs:
           repository-url: ${{ env.REPOSITORY_URL }}
           attestations: true
           skip-existing: true
+      - name: Publish dimos-contracts
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-contracts
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
       - name: Publish dimos-control
         uses: pypa/gh-action-pypi-publish@release/v1
         with:

@@ -23,6 +23,7 @@ classifiers = [
 # library is named here without one.
 dependencies = [
     "dimos-arms==0.1.0",
+    "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
@@ -95,6 +96,7 @@ known_first_party = ["dimos"]
 # deptry takes every dimos.* module for this package.
 DEP002 = [
     "dimos-arms",
+    "dimos-contracts",
     "dimos-control",
     "dimos-core",
     "dimos-hardware",

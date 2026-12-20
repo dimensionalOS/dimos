@@ -7,7 +7,7 @@ them. The package also holds general skills (navigation, speech, observing with 
 speech to text and text to speech, and the tools `humancli` and `agentspy`.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core` and `dimos-web`.
+needs `dimos-core`, `dimos-contracts` and `dimos-web`.
 
 - `dimos run <blueprint> mcp-server` adds the MCP server to a blueprint, at
   `http://localhost:9990/mcp`. `dimos mcp list-tools` and `dimos mcp call` talk to it.

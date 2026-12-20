@@ -7,8 +7,8 @@ object detectors (D-FINE, Grounding DINO, OmDet, OWLv2), and `SemanticSearch`, w
 what a camera saw from a description in words. They run on PyTorch and Transformers.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`. A module of another package that needs a model names this package when
-it is missing.
+needs `dimos-core` and `dimos-contracts`. A module of another package that needs a model
+names this package when it is missing.
 
 - pip installs the default PyTorch wheel of your platform. For another build, such as one
   for a certain CUDA version, install `torch` and `torchvision` from the PyTorch index first.

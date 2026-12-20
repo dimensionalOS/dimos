@@ -5,8 +5,8 @@ operating system for generalist robotics. The Go2 is driven over WebRTC or DDS, 
 DDS. Both also run in MuJoCo, and the Go2 replays a recording without a robot.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`, `dimos-control`, `dimos-hardware`, `dimos-mapping`, `dimos-navigation`
-with its extra `pgo`, `dimos-perception` and `dimos-simulation`.
+needs `dimos-core`, `dimos-contracts`, `dimos-control`, `dimos-hardware`, `dimos-mapping`,
+`dimos-navigation` with its extra `pgo`, `dimos-perception` and `dimos-simulation`.
 
 - `dimos run unitree-go2-basic` connects to a Go2. `dimos run unitree-go2` adds mapping,
   loop closure and navigation. With `--replay` both play a recording, with `--simulation`

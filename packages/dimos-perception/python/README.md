@@ -6,8 +6,8 @@ their pose, tracks objects in images and point clouds, places what a camera sees
 remembers where the robot saw what, and calibrates cameras (`dimos cameracalibrate`).
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`. The detectors and models that run on PyTorch are in `dimos-models`. A
-module that needs one names that package when it is missing.
+needs `dimos-core` and `dimos-contracts`. The detectors and models that run on PyTorch are
+in `dimos-models`. A module that needs one names that package when it is missing.
 
 - `dimos-perception[apriltag]` adds what `dimos apriltag` needs to make printable tags.
 - `dimos-perception[spatial-memory]` adds the vector store and the CLIP model of the spatial

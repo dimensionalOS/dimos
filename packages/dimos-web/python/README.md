@@ -7,7 +7,7 @@ streams of the robot to a relay over WebTransport, and the relay serves the cock
 web SDK to browsers. `dimos run <blueprint> --local-relay` starts a relay on the robot.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`.
+needs `dimos-core` and `dimos-contracts`.
 
 - The wheel holds the relay, a [Deno](https://deno.com/) program, with the built cockpit and
   SDK. The first start downloads Deno.

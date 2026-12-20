@@ -7,8 +7,8 @@ following, learned policies) and sends the result to the hardware. The package a
 interface an arm driver implements, and the calibration of an arm.
 
 The `dimos-*` packages share the `dimos` import namespace and one version number. This one
-needs `dimos-core`. The drivers of real arms and the inverse kinematics are in other
-packages.
+needs `dimos-core` and `dimos-contracts`. The drivers of real arms and the inverse kinematics
+are in other packages.
 
 A learned policy needs ONNX Runtime: install `dimos-control[onnx]`, or `onnxruntime-gpu` in
 its place for an NVIDIA GPU.

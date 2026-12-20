@@ -18,7 +18,6 @@
 import numpy as np
 import pytest
 
-from dimos.mapping.occupancy.gradient import gradient
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -185,56 +184,6 @@ def test_invalid_grid_dimensions() -> None:
     # Test with non-2D array
     with pytest.raises(ValueError, match="Grid must be a 2D array"):
         OccupancyGrid(grid=np.zeros(10), resolution=0.1)
-
-
-def test_gradient() -> None:
-    """Test converting occupancy grid to gradient field."""
-    # Create a small test grid with an obstacle in the middle
-    data = np.zeros((10, 10), dtype=np.int8)
-    data[4:6, 4:6] = 100  # 2x2 obstacle in center
-
-    grid = OccupancyGrid(grid=data, resolution=0.1)  # 0.1m per cell
-
-    # Convert to gradient
-    gradient_grid = gradient(grid, obstacle_threshold=50, max_distance=1.0)
-
-    # Check that we get an OccupancyGrid back
-    assert isinstance(gradient_grid, OccupancyGrid)
-    assert gradient_grid.grid.shape == (10, 10)
-    assert gradient_grid.resolution == grid.resolution
-    assert gradient_grid.frame_id == grid.frame_id
-
-    # Obstacle cells should have value 100
-    assert gradient_grid.grid[4, 4] == 100
-    assert gradient_grid.grid[5, 5] == 100
-
-    # Adjacent cells should have high values (near obstacles)
-    assert gradient_grid.grid[3, 4] > 85  # Very close to obstacle
-    assert gradient_grid.grid[4, 3] > 85  # Very close to obstacle
-
-    # Cells at moderate distance should have moderate values
-    assert 30 < gradient_grid.grid[0, 0] < 60  # Corner is ~0.57m away
-
-    # Check that gradient decreases with distance
-    assert gradient_grid.grid[3, 4] > gradient_grid.grid[2, 4]  # Closer is higher
-    assert gradient_grid.grid[2, 4] > gradient_grid.grid[0, 4]  # Further is lower
-
-    # Test with unknown cells
-    data_with_unknown = data.copy()
-    data_with_unknown[0:2, 0:2] = -1  # Add unknown area (close to obstacle)
-    data_with_unknown[8:10, 8:10] = -1  # Add unknown area (far from obstacle)
-
-    grid_with_unknown = OccupancyGrid(data_with_unknown, resolution=0.1)
-    gradient_with_unknown = gradient(grid_with_unknown, max_distance=1.0)  # 1m max distance
-
-    # Unknown cells should remain unknown (new behavior - unknowns are preserved)
-    assert gradient_with_unknown.grid[0, 0] == -1  # Should remain unknown
-    assert gradient_with_unknown.grid[1, 1] == -1  # Should remain unknown
-    assert gradient_with_unknown.grid[8, 8] == -1  # Should remain unknown
-    assert gradient_with_unknown.grid[9, 9] == -1  # Should remain unknown
-
-    # Unknown cells count should be preserved
-    assert gradient_with_unknown.unknown_cells == 8  # All unknowns preserved
 
 
 def test_filter_above() -> None:

@@ -33,6 +33,7 @@ updates:
       - dependency-name: "dimos-agents"
       - dependency-name: "dimos-arms"
       - dependency-name: "dimos-astar"
+      - dependency-name: "dimos-contracts"
       - dependency-name: "dimos-control"
       - dependency-name: "dimos-core"
       - dependency-name: "dimos-drone"
