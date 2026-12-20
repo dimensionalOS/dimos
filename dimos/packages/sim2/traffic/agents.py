@@ -151,7 +151,11 @@ class Traffic:
         center: tuple[float, float] | None = None,
         near: float | None = None,
         keep_clear: NDArray[np.float64] | None = None,
+        unseen_beyond: float | None = None,
     ) -> None:
+        # A car leaves and comes back only this far (m) from every robot (its sensors' range), at the mapped streets' outer ends; None: at any entry within reach.
+        self.unseen_beyond = unseen_beyond
+        self._robots_xy = np.zeros((0, 2))
         self.map, self.flow = tmap, tmap.flow
         # (x, y, radius) circles no one is placed in: the scene's spawn points, where robots land at start.
         self.keep_clear = (
@@ -348,6 +352,7 @@ class Traffic:
     def step(self, dt: float, others: NDArray[np.float64] | None = None) -> None:
         """Advance every agent ``dt`` s; ``others`` (n, 5: x, y, vx, vy, radius) are bodies to keep clear of (robots)."""
         others = np.zeros((0, 5)) if others is None else np.asarray(others, float).reshape(-1, 5)
+        self._robots_xy = others[:, :2]
         self.time += dt
         for agent in self.agents:
             agent.jumped = False
@@ -735,7 +740,7 @@ class Traffic:
             if not nxt:  # the edge of the mapped streets: it drives off, and comes back on where a street enters
                 agent.s = path.length
                 v = 0.0
-                if self._reenter(i, agent):
+                if self._unseen(path.at(path.length)[0]) and self._reenter(i, agent):
                     path = self.lanes[agent.path]
                     agent.jumped = True
                 break
@@ -789,7 +794,11 @@ class Traffic:
             for n in self.lanes
             if n not in led
             and n not in self.junction_of
-            and self._in_reach(self.lanes[n].at(0.0)[0])
+            and (
+                self._unseen(self.lanes[n].at(0.0)[0])
+                if self.unseen_beyond is not None
+                else self._in_reach(self.lanes[n].at(0.0)[0])
+            )
         ]
         for name in self.rng.permutation(entries) if entries else []:
             xy, z, heading = self.lanes[str(name)].at(0.0)
@@ -802,6 +811,12 @@ class Traffic:
                 agent.velocity = np.zeros(2)
                 return True
         return False
+
+    def _unseen(self, xy: NDArray[np.float64]) -> bool:
+        """Whether ``xy`` is out of every robot's sensors (farther than unseen_beyond), where a car may appear or vanish."""
+        return self.unseen_beyond is None or bool(
+            np.all(np.linalg.norm(self._robots_xy - xy, axis=1) > self.unseen_beyond)
+        )
 
     def _turn(self, agent: Agent) -> str:
         """The lane a car takes on from its lane (picked at random among the next ones, once per lane); "" at a dead end."""

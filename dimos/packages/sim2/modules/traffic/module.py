@@ -63,6 +63,8 @@ class TrafficSimConfig(SimSensorConfig):
     # Only agents placed within `near` m of `center` (x, y in the scene's frame); None: everywhere.
     center: tuple[float, float] | None = None
     near: float | None = None
+    # Cars leave and come back only farther than this (m) from every robot, so no robot sensor sees one vanish or appear (an M20: its lidars' range); None: anywhere within reach.
+    unseen_beyond: float | None = None
     seed: int = 0
     # The mount's position in the scene's frame (the scene's `traffic` spawn point is its origin).
     mount_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -97,7 +99,16 @@ class TrafficSimConfig(SimSensorConfig):
         """The runtime this config asks for: the same agents every time it is made."""
         return _traffic(
             self.model_dump(
-                include={"scene", "seed", "people", "cars", "center", "near", "attached_to"}
+                include={
+                    "scene",
+                    "seed",
+                    "people",
+                    "cars",
+                    "center",
+                    "near",
+                    "attached_to",
+                    "unseen_beyond",
+                }
             )
         )
 
@@ -125,6 +136,7 @@ def _traffic(values: dict[str, Any]) -> Traffic:
         tuple(center) if center is not None else None,
         values.get("near"),
         keep_clear=_spawn_circles(values["scene"], values.get("attached_to")),
+        unseen_beyond=values.get("unseen_beyond"),
     )
     del held
     return traffic

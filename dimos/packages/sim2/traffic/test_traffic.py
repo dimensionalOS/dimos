@@ -606,3 +606,25 @@ def test_walkers_face_their_way_steadily() -> None:
             before[a.name] = a.heading
     assert np.percentile(rates, 90) < 60.0, np.percentile(rates, 90)
     assert np.percentile(rates, 99) < 150.0, np.percentile(rates, 99)
+
+
+@pytest.mark.parametrize("robot_at", [(40.0, 3.0), (0.0, 3.0)])
+def test_a_car_leaves_and_comes_back_only_out_of_a_robots_sensors(
+    robot_at: tuple[float, float],
+) -> None:
+    """With unseen_beyond, a car at a dead end within that of a robot waits there, and one never comes back on where a robot would see it appear."""
+    lanes = [Lane("east", _line((0, 0), (40, 0)), np.full(41, 3.4), 8.0, 0.0, [])]
+    traffic = Traffic(
+        TrafficMap(lanes, [], flow=Flow(park_share=0.0)),
+        seed=0,
+        people=0,
+        cars=1,
+        unseen_beyond=10.0,
+    )
+    car = traffic.agents[0]
+    car.s, car.v, car.xy = 35.0, 8.0, np.array([35.0, 0.0])
+    for _ in range(30):
+        traffic.step(0.1, np.array([[*robot_at, 0.0, 0.0, 0.6]]))
+        assert not car.jumped
+    traffic.step(0.1, np.array([[200.0, 200.0, 0.0, 0.0, 0.6]]))
+    assert car.jumped

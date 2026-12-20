@@ -23,6 +23,7 @@ from dimos.packages.sim2.modules.pedestrian.module import PedestrianSim
 from dimos.packages.sim2.modules.traffic.module import TrafficSim
 from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
 from dimos.packages.sim2.protocols.scene import Environment
+from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
 from dimos.utils.data import LfsPath
 
 # Every level shares the walk's spawn points.
@@ -162,6 +163,8 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
         center=(-2.0, -8.0),
         near=30.0,
         rate_hz=10.0,  # a runtime step of ~67 ms for 52 agents
+        # no car vanishes or appears within the M20's lidars' range
+        unseen_beyond=AIRY_RETURNS.max_range,
     ),
     SimCamera.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic_watch, width=960, height=540, fovy=50.0, rate_hz=15.0
