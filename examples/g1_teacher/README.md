@@ -287,3 +287,75 @@ In the resulting trace `q[i]` precedes request `ref[i]`, and the corresponding
 ten solved force samples start at `forces[10*i]`. Both arrays of poses and
 reference indices include an end entry. Use elapsed indices for duration,
 contact and retention. Use `ref` only to locate gestures, which may repeat.
+
+## Distill decisions from the camera controller's own attempts
+
+The staged teacher can look ahead using exact contacts. The student gets
+one forward attempt. It keeps the demonstrated order, clock and walking
+reference. An affine policy chooses a reach at the start of a pickup and
+an insertion at the top of a lift. The chosen controller keeps tracking
+the object. A new measured wrist offset changes subsequent commands even
+when the discrete choice stays the same.
+
+For each training decision, save the measured observation **before**
+trying any alternatives. Restore the plant, controller and sensor history
+together for each attempt. Refresh the encoders and IMU after restore.
+Evaluate each candidate through the same sensor feedback used online.
+Score the resulting physical state with the teacher. Use the same group
+for every branch, retry and image from a starting approach. The test
+starts must stay outside the trainer.
+
+Write one JSON line per comparison. For example, a choice between two
+reaches for the fifth object might look like this.
+
+```json
+{"group":"training-001","stage":"pick","bottle":4,"observation":[0.53,-0.19,-0.09],"rewards":{"0":1.0,"1":0.0}}
+```
+
+- `group` identifies the independent starting approach. Fit with at least
+  two groups per decision for leave-one-approach-out diagnostics.
+- `bottle` is zero-based in the pick order. A given stage and bottle
+  uses the same action menu on every row. Each value is the teacher's
+  score for that alternative. Larger is better.
+- `pick` uses the observed bottle base relative to the pelvis, in pelvis
+  axes and metres. Action names index the reach options for that pickup.
+- `place` uses the 13 numbers returned by `placement_observation` after
+  acquiring the frame at `move + 65`. The first six are the bottle axis
+  and base position in tote coordinates. The wrist network supplies the
+  remaining seven values in its original units. The example uses `gap`
+  and `lower` for the two central placements, and `gap`, `straight`, and
+  `turned` for the last two. The gap controller uses the head view to
+  estimate the space between neighbouring bottles. The reach and placement
+  menus are task-specific. The paired score fit in `dimos.autoresearch`
+  only sees arrays of observations, outcomes and group identifiers.
+
+```bash
+export PYTHONPATH="$PWD/examples/g1_teacher:$PWD/examples/g1_pickup"
+example=examples/g1_teacher
+python "$example/train_student.py" panels.jsonl learned.json --penalty 1 > learned-cv.json
+python "$example/train_student.py" panels.jsonl fixed.json --penalty 1 --constant > fixed-cv.json
+for variant in learned fixed; do
+  python "$example/run_camera.py" "$REF" "$variant.zip" pack \
+    --revision "$(git rev-parse HEAD)" --profile 0 2 0 0 0 3 0 \
+    --start optics/start.onnx --rim optics/rim.onnx --wrist optics/wrist.onnx \
+    --student "$variant.json" optics/layout.onnx --reaches reaches.json
+  python "$example/run_camera.py" "$REF" "$variant.zip" run --distilled \
+    --split valid.json --output "validation-$variant"
+done
+```
+
+Use `--reaches` for a JSON object mapping pick indices to fitted `Reach`
+parameters. Omit it for nominal pickups. A fitted approach hands its
+filtered residual to the original placement reference. The candidate
+contains the learned scores, action definitions, four optical networks
+and compiled references. Only the trainer needs the action labels.
+The example requires a calibrated table height, camera mounts, a
+registered head depth image and the initial heading convention above.
+
+The fixed comparison fits the same training panels with observations
+zeroed. It retains camera servoing. Compare the full trajectories from
+identical resets to isolate the effect of conditioning the decisions on
+observations. The per-group returns printed by the trainer measure local
+teacher preferences. Count complete deliveries separately using the
+release, destination support and six-object criteria. Runtime receipts
+include the actual observation, scores, action and tick for every choice.
