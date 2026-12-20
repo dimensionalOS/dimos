@@ -140,7 +140,7 @@ m20_sim_dimpi5_loop_models = autoconnect(
     ),
 )
 
-# The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): people and cars within 60 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin), and a camera across the street watching them (the traffic layer's traffic_watch spawn point).
+# The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): 40 people and 12 cars placed within 30 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin), and a camera across the street watching them (the traffic layer's traffic_watch spawn point).
 DIMPI5_LOOP_TRAFFIC = Environment(
     LfsPath("dimpi5_loop_live_local/scene.usda"),
     "dimpi5_loop/spawns/robot",
@@ -152,8 +152,12 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
     TrafficSim.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic,
         scene=str(DIMPI5_LOOP_TRAFFIC.path),
-        center=(0.0, 0.0),
-        near=60.0,
+        # a busy street around the robot: 40 people and 12 cars placed within 30 m of the walk beside its spawn
+        people=40,
+        cars=12,
+        center=(-2.0, -8.0),
+        near=30.0,
+        rate_hz=10.0,  # a runtime step of ~67 ms for 52 agents
     ),
     SimCamera.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic_watch, width=960, height=540, fovy=50.0, rate_hz=15.0
