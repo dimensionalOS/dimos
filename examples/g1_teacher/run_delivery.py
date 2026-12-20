@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict
 from hashlib import sha256
@@ -37,26 +37,37 @@ from staged_delivery import APPROACH, Staged, placements
 
 from dimos.autoresearch.artifact import digest
 from dimos.evals.environments.lib.packing_score import PackingAudit, _Force
+from dimos.robot.unitree.g1.body_reference import BodyTarget
 
 Observer = Callable[[Segment], View]
+Request = tuple[int, BodyTarget | None]
 
 
-def advance(
-    loop: Loop,
+def follow(
+    targets: Sequence[BodyTarget | None],
     segment: Segment,
     policy: Follower | None,
     observe: Observer,
+) -> Iterator[Request]:
+    """Evaluate the next reference only after the previous one has been applied."""
+    for tick in range(segment.start, segment.stop):
+        target = targets[tick]
+        if policy is not None and target is not None and target.wrists is not None:
+            target = policy.command(tick, target, observe(segment))
+        yield tick, target
+
+
+def apply_requests(
+    loop: Loop,
+    requests: Iterable[Request],
     record: Callable[[int], None] | None = None,
     audit: PackingAudit | None = None,
 ) -> str:
     """Issue only normal body requests. Hash every applied control and resulting state."""
     trace = sha256()
-    for tick in range(segment.start, segment.stop):
-        target = loop.targets[tick]
+    for tick, target in requests:
         if record:
             record(tick)
-        if policy is not None and target is not None and target.wrists is not None:
-            target = policy.command(tick, target, observe(segment))
         loop.step(target, on_substep=audit.observe if audit is not None else None)
         for value in (loop.d.qpos, loop.d.qvel, loop.d.ctrl):
             trace.update(value.tobytes())
@@ -90,7 +101,7 @@ def rehearse(
                 if staged
                 else Follower(section, loop.targets, actions[k][route[-1]])
             )
-            hashes[route] = advance(loop, section, control, observe)
+            hashes[route] = apply_requests(loop, follow(loop.targets, section, control, observe))
             ticks += section.stop - section.start
             value, relative = staged.grade(k) if staged else teacher.evaluate(section)
             if staged and ranked:
@@ -124,37 +135,61 @@ def score(
     display: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Score one continuous execution. Neither the observation nor motion code receives the audit."""
+    return score_requests(
+        loop,
+        segments,
+        phase,
+        lambda k: follow(loop.targets, segments[k], control(k), observer),
+        path,
+        display,
+    )
+
+
+def score_requests(
+    loop: Loop,
+    segments: Sequence[Segment],
+    phase: NDArray[np.str_],
+    requests: Callable[[int], Iterable[Request]],
+    path: Path,
+    display: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Keep simulated time monotonic when the program holds or revisits a reference.
+
+    The reference locates a gesture in the demonstration. Poses, controls, contacts
+    and sustained support all use elapsed physical samples, including every retry.
+    """
     start = time.perf_counter_ns()
     audit = PackingAudit(loop.m, loop.env.settings.bodies)
-    q = np.empty((len(loop.targets) + 1, loop.m.nq), dtype=np.float32)
+    q: list[NDArray[np.float32]] = []
+    timeline: list[int] = []
 
     def record(tick: int) -> None:
         audit.phase = phase[tick]
-        q[tick] = loop.d.qpos
+        q.append(loop.d.qpos.astype(np.float32))
+        timeline.append(tick)
         if display:
             display()
 
-    executed = [
-        advance(loop, section, control(k), observer, record, audit)
-        for k, section in enumerate(segments)
-    ]
-    q[-1] = loop.d.qpos
+    executed = [apply_requests(loop, requests(k), record, audit) for k in range(len(segments))]
+    q.append(loop.d.qpos.astype(np.float32))
     stop = time.perf_counter_ns()
     forces = np.asarray(audit._forces)
     loads = np.asarray(audit._loads)
-    assert len(forces) == len(loop.targets) * 10
+    assert len(forces) == len(timeline) * 10
     result = delivery(loop.env.settings.site, loads, forces, audit.dt)
-    lift = segments[-1].ticks["carry"] * 10
+    lift = timeline.index(segments[-1].ticks["carry"]) * 10
     result.update(
         initial=digest(loop.env.artifacts["initial"]),
         execution_sha256=executed,
+        total_ticks=len(timeline),
         wall=(stop - start) * 1e-9,
         carry_height_m=float(loads[lift, 0, 2] - loads[0, 0, 2]),
         handoff_pads_n=forces[lift, _Force.TOTE : _Force.BOTTOM].tolist(),
     )
     np.savez_compressed(
         path,
-        q=q,
+        q=np.asarray(q),
+        ref=np.asarray([*timeline, len(loop.targets)], dtype=np.int32),
         forces=forces[
             :,
             [

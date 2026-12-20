@@ -274,3 +274,16 @@ prediction in columns and order table, tote, unlocalized. Position error
 covers all targets with a surface label, including classification misses.
 Decode `layout.onnx` with `delivery_vision.layout`. A strong frame score
 alone does not establish a successful grasp, insertion or full delivery.
+
+## Score a reach with a pause or another attempt
+
+A controller can supply a lazy sequence of `(reference_tick, BodyTarget)`
+pairs per segment to `run_delivery.score_requests`. A held reference still
+advances SONIC once and the physics ten times. To try the grasp again the
+controller sends new body requests. The plant, solver and controller history
+keep advancing. Only the teacher's offline rehearsal restores checkpoints.
+
+In the resulting trace `q[i]` precedes request `ref[i]`, and the corresponding
+ten solved force samples start at `forces[10*i]`. Both arrays of poses and
+reference indices include an end entry. Use elapsed indices for duration,
+contact and retention. Use `ref` only to locate gestures, which may repeat.
