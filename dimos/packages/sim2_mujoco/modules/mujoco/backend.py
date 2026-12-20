@@ -124,7 +124,8 @@ class MujocoBackend:
             for _ in range(steps):
                 mujoco.mj_step(model, data)
         if rebased:
-            self.world.rebase(float(data.time))
+            # The schedule's time, not the world's: stepping took time, which the next step catches up, so the world's own time would stamp its frames ahead of wall time by that much.
+            self.world.rebase((time.monotonic() - self._started) * self._speed)
         return self.frame()
 
     def apply(self, actions: Sequence[Action]) -> None:
