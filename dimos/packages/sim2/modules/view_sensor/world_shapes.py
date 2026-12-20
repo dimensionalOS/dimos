@@ -26,7 +26,7 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES
+from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, spec_bodies, spec_geoms
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -139,13 +139,15 @@ def _plain(element: Any) -> bool:
     return element.frame is None and element.alt.type == mujoco.mjtOrientation.mjORIENTATION_QUAT
 
 
-def take_visuals(spec: mujoco.MjSpec, opacity: Mapping[str, float]) -> tuple[list[Visual], Chain]:
+def take_visuals(
+    spec: mujoco.MjSpec, opacity: Mapping[str, float], geoms: list[Any] | None = None
+) -> tuple[list[Visual], Chain]:
     """Each purely visual geom's shape and its USD opacity, and each body's pose in its parent; each visual mesh's data is then a stand-in, so physics (which discards them) compiles without processing it."""
     meshes = {mesh.name: mesh for mesh in spec.meshes}
     visuals: list[Visual] = []
     shown_meshes: set[str] = set()
     colliding_meshes: set[str] = set()
-    for geom in spec.geoms:
+    for geom in spec_geoms(spec) if geoms is None else geoms:
         if geom.contype or geom.conaffinity:
             colliding_meshes.add(geom.meshname)
             continue
@@ -191,7 +193,7 @@ def take_visuals(spec: mujoco.MjSpec, opacity: Mapping[str, float]) -> tuple[lis
         stand_in.usernormal, stand_in.userfacenormal = [], []
         stand_in.usertexcoord, stand_in.userfacetexcoord = [], []
     chain: Chain = {}
-    for body in spec.bodies:
+    for body in spec_bodies(spec):
         if body.parent is None or body.name == spec.worldbody.name:
             continue
         chain[body.name] = (

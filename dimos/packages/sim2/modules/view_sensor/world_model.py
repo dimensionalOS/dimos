@@ -20,7 +20,7 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mujoco
 import numpy as np
@@ -30,7 +30,12 @@ from dimos.packages.sim2.modules.view_sensor import (
     world as world_source,
     world_shapes as shapes_source,
 )
-from dimos.packages.sim2.modules.view_sensor.world import USD_SUFFIXES, compile_world
+from dimos.packages.sim2.modules.view_sensor.world import (
+    USD_SUFFIXES,
+    spec_bodies,
+    spec_geoms,
+    world_and_geoms,
+)
 from dimos.packages.sim2.modules.view_sensor.world_shapes import (
     Chain,
     Visual,
@@ -98,10 +103,10 @@ def scene_shapes(usd: "UsdModel", simulated: Sequence[SimulatedRobot]) -> tuple[
     return shapes, temporary
 
 
-def _colliding_meshes_have_volume(spec: mujoco.MjSpec) -> None:
+def _colliding_meshes_have_volume(spec: mujoco.MjSpec, geoms: list[Any]) -> None:
     """A colliding mesh under 4 vertices or with no area is an error naming it (MuJoCo would refuse it less plainly)."""
     meshes = {mesh.name: mesh for mesh in spec.meshes}
-    for geom in spec.geoms:
+    for geom in geoms:
         mesh = meshes.get(geom.meshname)
         if mesh is None or not (geom.contype or geom.conaffinity) or mesh.file:
             continue
@@ -132,30 +137,31 @@ class Built:
 
 
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> Built:
-    spec = compile_world(scene, simulated)
-    _colliding_meshes_have_volume(spec)
+    spec, geoms = world_and_geoms(scene, simulated)
+    _colliding_meshes_have_volume(spec, geoms)
     opacity = usd_opacity(Path(scene))
-    visuals, chain = take_visuals(spec, opacity)
+    visuals, chain = take_visuals(spec, opacity, geoms)
     # Compiling drops every geom touching nothing, every material and texture and the meshes only they used, all at once (one spec.delete each would copy the model each time).
     spec.compiler.discardvisual = True
-    shell_visual_meshes(spec)
+    shell_visual_meshes(spec, geoms)
     if fuse_static:
         fuse_static_bodies(spec, [robot.robot_id for robot in simulated])
     return Built(spec.compile(), visuals, chain, opacity)
 
 
-def shell_visual_meshes(spec: mujoco.MjSpec) -> None:
+def shell_visual_meshes(spec: mujoco.MjSpec, geoms: list[Any] | None = None) -> None:
     """Each mesh only geoms that collide with nothing use (a look: a tree's leaf cards, a sign's face) gets shell
     inertia: MuJoCo works out every mesh's inertia when it compiles it, even one discardvisual then drops, and refused a
     flat or open one ("mesh volume is too small"), and with it the whole world. Its area is all a shell needs."""
+    geoms = spec_geoms(spec) if geoms is None else geoms
     colliding = {
-        geom.meshname for geom in spec.geoms if geom.meshname and (geom.contype or geom.conaffinity)
+        geom.meshname for geom in geoms if geom.meshname and (geom.contype or geom.conaffinity)
     }
     for mesh in spec.meshes:
         if mesh.name not in colliding:
             mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
     # and a look weighs nothing: a body's mass is what collides (or its own authored mass)
-    for geom in spec.geoms:
+    for geom in geoms:
         if geom.meshname and geom.meshname not in colliding:
             geom.density = 0.0
 
@@ -165,12 +171,12 @@ def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
     prefixes = tuple(f"{robot_id}/" for robot_id in robot_ids)
     world = spec.worldbody.name
     kept: set[str] = set()
-    carried = {body.name for body in spec.bodies if (body.name or "").startswith(prefixes)}
-    # spec.bodies lists a parent before its children, so one pass carries each robot's whole subtree.
-    for body in spec.bodies:
+    carried = {body.name for body in spec_bodies(spec) if (body.name or "").startswith(prefixes)}
+    # spec_bodies lists a parent before its children, so one pass carries each robot's whole subtree.
+    for body in spec_bodies(spec):
         if body.name and body.parent is not None and body.parent.name in carried:
             carried.add(body.name)
-    for body in spec.bodies:
+    for body in spec_bodies(spec):
         if body.name not in carried:
             continue
         while body is not None and body.name != world and body.name not in kept:
