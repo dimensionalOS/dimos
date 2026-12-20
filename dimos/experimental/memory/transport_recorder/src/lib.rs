@@ -807,18 +807,20 @@ mod tests {
         assert!(recorder.record("dimos/scan", whole(&[0; 10]), 1).unwrap());
         assert!(!failure_reported(&writer_failed).await);
         drop(release);
-        // The writer can fail before the main task starts waiting.
+        // The writer can fail before the main task starts waiting. Keep `samples` open so it
+        // exits only on the write error, bound the wait, and join to establish happens-before.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !recorder.writer.is_finished() {
             assert!(std::time::Instant::now() < deadline, "writer did not fail");
             thread::yield_now();
         }
-        assert!(recorder.shared.writer_stopped.load(Ordering::Relaxed));
-        assert!(failure_reported(&writer_failed).await);
         assert!(matches!(
-            recorder.finish(),
+            recorder.writer.join().expect("the writer thread panicked"),
             Err(Error::Write(McapError::Io(_)))
         ));
+        assert!(recorder.shared.writer_stopped.load(Ordering::Relaxed));
+        assert!(failure_reported(&writer_failed).await);
+        drop(recorder.samples);
     }
 
     #[cfg(feature = "zenoh")]
@@ -848,7 +850,10 @@ mod tests {
         assert!(recorder.record(scan, whole(&[0; 10]), 1).unwrap());
         drop(release);
         // The budget stays full: the queued message is never written.
-        while !recorder.writer.is_finished() {
+        // Wait on the flag `record` reads so same-thread coherence guarantees it observes true.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !recorder.shared.writer_stopped.load(Ordering::Relaxed) {
+            assert!(std::time::Instant::now() < deadline, "writer did not stop");
             thread::yield_now();
         }
         let stopped = recorder.record(scan, whole(&[0; 10]), 2).unwrap_err();
