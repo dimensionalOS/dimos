@@ -137,9 +137,26 @@ def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) 
     visuals, chain = take_visuals(spec, opacity)
     # Compiling drops every geom touching nothing, every material and texture and the meshes only they used, all at once (one spec.delete each would copy the model each time).
     spec.compiler.discardvisual = True
+    shell_visual_meshes(spec)
     if fuse_static:
         fuse_static_bodies(spec, [robot.robot_id for robot in simulated])
     return Built(spec.compile(), visuals, chain, opacity)
+
+
+def shell_visual_meshes(spec: mujoco.MjSpec) -> None:
+    """Each mesh only geoms that collide with nothing use (a look: a tree's leaf cards, a sign's face) gets shell
+    inertia: MuJoCo works out every mesh's inertia when it compiles it, even one discardvisual then drops, and refused a
+    flat or open one ("mesh volume is too small"), and with it the whole world. Its area is all a shell needs."""
+    colliding = {
+        geom.meshname for geom in spec.geoms if geom.meshname and (geom.contype or geom.conaffinity)
+    }
+    for mesh in spec.meshes:
+        if mesh.name not in colliding:
+            mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
+    # and a look weighs nothing: a body's mass is what collides (or its own authored mass)
+    for geom in spec.geoms:
+        if geom.meshname and geom.meshname not in colliding:
+            geom.density = 0.0
 
 
 def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:

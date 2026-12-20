@@ -164,3 +164,40 @@ def test_a_cached_world_is_the_one_built_and_any_changed_layer_byte_rebuilds_it(
     assert moved.geom_pos[shelf][0] == pytest.approx(3.0)
     cached = list((tmp_path / "cache").glob("*.mjb"))
     assert len(cached) == 1, f"the stale world was kept: {cached}"
+
+
+@pytest.mark.parametrize("moving", [False, True])
+def test_a_flat_look_mesh_on_a_static_or_moving_body_compiles(moving: bool) -> None:
+    """A tree card (a flat quad, a look only) on a static object's body, and a flag on a free body: MuJoCo refused to compile such a
+    mesh ("mesh volume is too small"), and with it the whole world; the free body keeps its own mass."""
+
+    def spec() -> mujoco.MjSpec:
+        world = mujoco.MjSpec()
+        world.compiler.discardvisual = True
+        card = world.add_mesh()
+        card.name = "card"
+        card.uservert = [-1, 0, 0, 1, 0, 0, 1, 0, 3, -1, 0, 3]
+        card.userface = [0, 1, 2, 0, 2, 3]
+        body = (
+            world.worldbody.add_body()
+        )  # a placed object's own body, with no joint unless it moves
+        if moving:
+            body.add_freejoint()
+            box = body.add_geom()
+            box.type, box.size, box.mass = mujoco.mjtGeom.mjGEOM_BOX, [0.2, 0.2, 0.2], 2.0
+        look = body.add_geom()
+        look.type, look.meshname, look.contype, look.conaffinity = (
+            mujoco.mjtGeom.mjGEOM_MESH,
+            "card",
+            0,
+            0,
+        )
+        return world
+
+    with pytest.raises(ValueError, match="mesh volume is too small"):
+        spec().compile()
+    world = spec()
+    world_models.shell_visual_meshes(world)
+    model = world.compile()
+    if moving:
+        assert model.body_mass[1] == pytest.approx(2.0)
