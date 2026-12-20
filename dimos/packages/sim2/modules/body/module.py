@@ -259,6 +259,7 @@ class SimBody(SimHardware):
         self._world.on_frame(lambda _: self._on_frame(imu_in_body))
         self._world.subscribe(self.world_observations, self.world.snapshot)
         yield
+        self._world.close()
 
     async def handle_position_command(self, command: JointState) -> None:
         # Until the world shows this robot, it has no joints to command.

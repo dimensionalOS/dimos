@@ -219,13 +219,22 @@ class WorldMirror:
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
         self._listeners: list[Callable[[WorldMirror], None]] = []
         self._snapshot: Callable[[], dict[str, Any]] | None = None
+        self._receiver: LatestPublisher | None = None
         # Set by its first frame: the world is built and answers its RPCs.
         self.built = Event()
 
     def subscribe(self, stream: Any, snapshot: Callable[[], dict[str, Any]]) -> None:
         """Mirror ``stream``; ``snapshot`` is asked for every entity when a frame names one this has not seen."""
         self._snapshot = snapshot
-        stream.subscribe(self.apply)
+        # Applied on its own thread, frames that came while it was busy merged into one: a slowed reader jumps to the newest frame instead of working through a backlog of old ones (a starved controller read 0.4-1.4 s old joint states).
+        self._receiver = LatestPublisher(self.apply)
+        stream.subscribe(self._receiver.offer)
+
+    def close(self) -> None:
+        """Stop applying frames."""
+        if self._receiver is not None:
+            self._receiver.close()
+            self._receiver = None
 
     def _catch_up(self, message: WorldObservations) -> None:
         mentioned = {item.entity_id for item in message.body_states} | {
@@ -805,7 +814,7 @@ class SimSensor(SimHardware):
         """Publish its USD's moving edges (at zero: a sensor drives no joint) stamped ``ts``, so a sensor USD with a joint keeps it on tf."""
         transforms = self.moving_transforms(ts=ts)
         if transforms:
-            self.tfbuffer.publish(*transforms)
+            self.publish_tf(*transforms)
 
     def on_time(self, stream: str, stamp: float, period: float, tolerance: float | None) -> bool:
         """Whether a ``stream`` reading stamped ``stamp`` is within ``tolerance`` (None: ``period``) of wall time: one that is not, the real sensor would have missed."""
@@ -833,13 +842,14 @@ class SimSensor(SimHardware):
     def mirror_world(self) -> WorldMirror:
         world = WorldMirror()
         world.subscribe(self.world_observations, self.world.snapshot)
+        self.register_disposable(Disposable(world.close))
         # Stopping releases a wait for a world that never sent a frame.
         self.register_disposable(Disposable(world.built.set))
         return world
 
 
 class LatestPublisher:
-    """Publishes on its own thread; frames offered while one is in flight merge into the next."""
+    """Hands frames to ``publish`` on its own thread; frames offered while one is in flight merge into the next."""
 
     def __init__(self, publish: Any) -> None:
         self._publish = publish
