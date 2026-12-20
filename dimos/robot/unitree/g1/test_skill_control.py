@@ -136,12 +136,17 @@ def test_executor_interpolates_action_chunks_smoothly_across_full_opening_range(
     policy = _ScriptedPolicy([chunk])
 
     targets: list[BodyTarget] = []
+    query_flags: list[bool] = []
     for tick in range(10):
-        t = executor.step(_body_state(ts=1.0 + 0.02 * tick), proprio, policy)
+        st = _body_state(ts=1.0 + 0.02 * tick)
+        query_flags.append(executor.needs_policy_query(st))
+        t = executor.step(st, proprio, policy)
         assert t is not None
         targets.append(t)
 
-    # One policy call produced a 2-step chunk spanning 10 ticks at 50 Hz.
+    # One policy call produced a 2-step chunk spanning 10 ticks at 50 Hz; needs_policy_query
+    # was True strictly on tick 0 (when the chunk queue was empty) and False on ticks 1..9.
+    assert query_flags == [True] + [False] * 9
     assert policy.calls == 1
     assert executor.decision_count == 1
     assert executor.tick_count == 10

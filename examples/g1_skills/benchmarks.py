@@ -28,7 +28,25 @@ from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE
 from dimos.robot.unitree.g1.skill_control import SkillGoal
 from examples.g1_skills.harness import EpisodeResult
 
-SplitName = Literal["dev", "eval"]
+SplitName = Literal["train", "dev", "eval"]
+
+
+def _sample_camera_noise(seed: int, *, enabled: bool) -> dict[str, Any]:
+    """Sample realistic onboard camera delay & RealSense depth noise from an independent RNG."""
+    if not enabled:
+        return {
+            "image_delay_ticks": 0,
+            "depth_sigma_m": 0.0,
+            "depth_bias_m": 0.0,
+            "lost_depth": 0.0,
+        }
+    cam_rng = np.random.default_rng([int(seed), 9001])
+    return {
+        "image_delay_ticks": int(cam_rng.integers(1, 4)),
+        "depth_sigma_m": float(cam_rng.uniform(0.001, 0.0035)),
+        "depth_bias_m": float(cam_rng.uniform(-0.005, 0.005)),
+        "lost_depth": float(cam_rng.uniform(0.0, 0.06)),
+    }
 
 
 @dataclass(frozen=True)
@@ -230,19 +248,22 @@ def generate_pick_split(
     split: SplitName,
     count: int = 24,
     *,
+    start_idx: int = 0,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
 ) -> list[SkillCase]:
-    """Generate a deterministic, disjoint dev or eval split of randomized Pick trials.
+    """Generate a deterministic, disjoint train, dev, or eval split of randomized Pick trials.
 
     Balances left-hand (hand=0) and right-hand (hand=1) targets, and alternates
     open-desk (5 bottles in tote + 1 loose) with cluttered-desk (all 6 bottles on desk).
     """
-    seed_base = 10_000 if split == "dev" else 20_000
+    seed_base = {"train": 100_000, "dev": 10_000, "eval": 20_000}[split]
     cases: list[SkillCase] = []
     base_dump = base_config.model_dump(mode="python")
 
-    for idx in range(count):
+    for offset in range(count):
+        idx = start_idx + offset
         seed = seed_base + idx
         rng = np.random.default_rng(seed)
         hand = idx % 2  # 0 = left (+Y pelvis / low world Y), 1 = right (-Y pelvis / high world Y)
@@ -348,7 +369,7 @@ def generate_pick_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                "image_delay_ticks": 0,
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
                 "delay_steps": delay_steps,
             }
             try:
@@ -521,15 +542,17 @@ def generate_place_split(
     split: SplitName,
     count: int = 24,
     *,
+    start_idx: int = 0,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
 ) -> list[PlaceCase]:
-    """Generate a deterministic, disjoint dev or eval split of randomized Pick -> Place trials.
+    """Generate a deterministic, disjoint train, dev, or eval split of randomized Pick -> Place trials.
 
     Covers occupancies 0..5 (weighted toward crowded 3..5), both hands, and all 6 tote slots,
     with full pose, yaw, mass, friction, finger-force, and latency randomization.
     """
-    seed_base = 30_000 if split == "dev" else 40_000
+    seed_base = {"train": 200_000, "dev": 30_000, "eval": 40_000}[split]
     # Weight heavily toward hardest crowded placements (occupancy 3, 4, 5) while testing 0..2 too.
     occ_cycle = (0, 1, 2, 3, 4, 5, 5, 5)
     left_slots = (0, 1, 3, 4)  # back-left, back-center, front-left, front-center
@@ -545,7 +568,8 @@ def generate_place_split(
     base_dump = base_config.model_dump(mode="python")
     cases: list[PlaceCase] = []
 
-    for idx in range(count):
+    for offset in range(count):
+        idx = start_idx + offset
         seed = seed_base + idx
         rng = np.random.default_rng(seed)
         hand = idx % 2
@@ -618,7 +642,7 @@ def generate_place_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                "image_delay_ticks": 0,
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
                 "delay_steps": delay_steps,
             }
             try:
@@ -792,15 +816,18 @@ def generate_carry_split(
     split: SplitName,
     count: int = 16,
     *,
+    start_idx: int = 0,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
 ) -> list[CarryCase]:
-    """Generate a deterministic, disjoint dev or eval split of 6-bottle Carry trials."""
-    seed_base = 50_000 if split == "dev" else 60_000
+    """Generate a deterministic, disjoint train, dev, or eval split of 6-bottle Carry trials."""
+    seed_base = {"train": 300_000, "dev": 50_000, "eval": 60_000}[split]
     base_dump = base_config.model_dump(mode="python")
     cases: list[CarryCase] = []
 
-    for idx in range(count):
+    for offset in range(count):
+        idx = start_idx + offset
         seed = seed_base + idx
         rng = np.random.default_rng(seed)
         # Rotate which slot gets the 6th bottle (loose) while the other 5 are packed_offsets_m.
@@ -856,7 +883,7 @@ def generate_carry_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                "image_delay_ticks": 0,
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
                 "delay_steps": delay_steps,
             }
             try:

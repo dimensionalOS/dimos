@@ -417,6 +417,17 @@ class SkillChunkExecutor:
             dtype=np.float64,
         )
 
+    def needs_policy_query(self, body_state: BodyState) -> bool:
+        """Return True if the next ``step(body_state, ...)`` call will invoke ``policy.act``."""
+        return (
+            self.active
+            and self.execution_id is not None
+            and body_state.generation == self.generation
+            and body_state.blocking_reason is None
+            and self._substep >= self.stride
+            and not self._queue
+        )
+
     def step(
         self,
         body_state: BodyState,

@@ -1,0 +1,426 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Parallel randomized multi-camera demonstration collector driven by privileged teachers.
+
+Generates disjoint training splits (`seed >= 100_000`) with full physics, delay, and
+camera-noise randomization, executes single-pass privileged teachers through the exact
+10 Hz SkillChunkExecutor seam, grades outcomes strictly on physical contact/pose rules,
+and saves only verified passing episodes as per-frame chunked HDF5 files.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import json
+import math
+import multiprocessing
+from pathlib import Path
+import time
+from typing import Any
+
+import mujoco
+import numpy as np
+
+from examples.g1_skills.benchmarks import (
+    SplitName,
+    generate_carry_split,
+    generate_pick_split,
+    generate_place_split,
+    grade_carry,
+    grade_pick,
+    grade_place,
+)
+from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
+from examples.g1_skills.demo_dataset import save_episode_h5
+from examples.g1_skills.harness import G1SkillHarness, PerturbationFn, load_reference_config
+from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
+from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
+from examples.g1_skills.visuomotor_codec import DEFAULT_IMAGE_SIZE
+
+
+def _make_pick_nudge_perturbation(
+    target_id: str,
+    seed: int,
+    *,
+    nudge_tick: int,
+    dx_m: float,
+    dy_m: float,
+) -> PerturbationFn:
+    """Nudge the target bottle horizontally mid-approach to elicit genuine miss recovery."""
+    fired = False
+
+    def _perturb(rel_tick: int, model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        nonlocal fired
+        if fired or rel_tick != nudge_tick:
+            return
+        fired = True
+        bid = model.body(target_id).id
+        j = int(model.body_jntadr[bid])
+        if j < 0 or model.jnt_type[j] != mujoco.mjtJoint.mjJNT_FREE:
+            return
+        adr = int(model.jnt_qposadr[j])
+        # Only nudge if bottle is still resting near table height (not already lifted).
+        if float(data.qpos[adr + 2]) > 0.88:
+            return
+        data.qpos[adr] += dx_m
+        data.qpos[adr + 1] += dy_m
+        mujoco.mj_forward(model, data)
+
+    _ = seed
+    return _perturb
+
+
+def _collect_worker_batch(
+    skill: str,
+    reset_json: str,
+    output_dir: str,
+    split: SplitName,
+    count: int,
+    start_idx: int,
+    indices: list[int],
+    *,
+    image_size: tuple[int, int],
+    randomize_physics: bool,
+    randomize_delays: bool,
+    randomize_camera_noise: bool,
+    recovery_fraction: float,
+    resume: bool,
+    max_seconds: float | None,
+) -> list[dict[str, Any]]:
+    base_cfg = load_reference_config(Path(reset_json))
+    ep_dir = Path(output_dir) / "episodes"
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[dict[str, Any]] = []
+
+    if skill == "pick":
+        all_cases = generate_pick_split(
+            base_cfg,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+        )
+    elif skill == "place":
+        all_cases = generate_place_split(
+            base_cfg,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+        )
+    elif skill == "carry":
+        all_cases = generate_carry_split(
+            base_cfg,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+        )
+    else:
+        raise ValueError(f"Unsupported skill: {skill}")
+
+    selected = [all_cases[i] for i in indices]
+    pending = []
+    for case in selected:
+        ep_path = ep_dir / f"{skill}_{case.case_id}.h5"
+        if resume and ep_path.exists():
+            rows.append(
+                {
+                    "case_id": case.case_id,
+                    "seed": case.config.seed,
+                    "saved": True,
+                    "skipped_existing": True,
+                    "path": str(ep_path),
+                }
+            )
+        else:
+            pending.append((case, ep_path))
+
+    if not pending:
+        return rows
+
+    with G1SkillHarness(base_cfg, render_cameras=True) as harness:
+        for case, ep_path in pending:
+            t0 = time.perf_counter()
+            if skill == "pick":
+                policy = PrivilegedPickTeacher(PickTeacherConfig())
+                rng = np.random.default_rng([int(case.config.seed), 31337])
+                perturb: PerturbationFn | None = None
+                nudged = False
+                if recovery_fraction > 0.0 and float(rng.random()) < recovery_fraction:
+                    angle = float(rng.uniform(0.0, 2.0 * math.pi))
+                    mag = float(rng.uniform(0.014, 0.024))
+                    nudge_tick = int(rng.integers(20, 38))
+                    perturb = _make_pick_nudge_perturbation(
+                        case.goal.target_id,
+                        int(case.config.seed),
+                        nudge_tick=nudge_tick,
+                        dx_m=mag * math.cos(angle),
+                        dy_m=mag * math.sin(angle),
+                    )
+                    nudged = True
+                res = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=12.0 if max_seconds is None else max_seconds,
+                    perturbation_fn=perturb,
+                    record_decisions=True,
+                )
+                grade = grade_pick(res, case_id=case.case_id)
+                passed = grade.passed
+                decisions = res.decisions
+                goal_for_save = case.goal
+                extra = {
+                    "cluttered": case.cluttered,
+                    "hand": case.hand,
+                    "nudged": nudged,
+                    "retries": policy.retry_count,
+                    "grade": grade.to_dict(),
+                }
+            elif skill == "place":
+                pick_pol = PrivilegedPickTeacher(PickTeacherConfig())
+                place_pol = PrivilegedPlaceTeacher(PlaceTeacherConfig())
+                stage_results = harness.run_chained_episode(
+                    case.config,
+                    [
+                        (case.pick_goal, pick_pol, 10.0),
+                        (case.place_goal, place_pol, 10.0 if max_seconds is None else max_seconds),
+                    ],
+                    post_done_hold_ticks=25,
+                    record_decisions=True,
+                    render_stages=(False, True),
+                )
+                pick_grade = grade_pick(stage_results[0], case_id=case.case_id)
+                expected_in_tote = (*case.pre_packed_bottles, case.place_goal.target_id)
+                if len(stage_results) >= 2 and pick_grade.passed:
+                    place_grade = grade_place(
+                        stage_results[1],
+                        case_id=case.case_id,
+                        expected_in_tote=expected_in_tote,
+                        slot_local_xy=case.target_slot_local_xy,
+                    )
+                    passed = place_grade.passed
+                    decisions = stage_results[1].decisions
+                else:
+                    place_grade = grade_place(
+                        stage_results[-1],
+                        case_id=case.case_id,
+                        expected_in_tote=expected_in_tote,
+                        slot_local_xy=case.target_slot_local_xy,
+                    )
+                    passed = False
+                    decisions = ()
+                goal_for_save = case.place_goal
+                extra = {
+                    "hand": case.hand,
+                    "occupancy": case.occupancy,
+                    "slot_idx": case.target_slot_idx,
+                    "pick_passed": pick_grade.passed,
+                    "grade": place_grade.to_dict(),
+                }
+            else:
+                policy = PrivilegedCarryTeacher(CarryTeacherConfig())
+                res = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=56.0 if max_seconds is None else max_seconds,
+                    post_done_hold_ticks=25,
+                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                    record_decisions=True,
+                )
+                grade = grade_carry(res, case_id=case.case_id)
+                passed = grade.passed
+                decisions = res.decisions
+                goal_for_save = case.goal
+                extra = {
+                    "final_phase": policy.phase,
+                    "grade": grade.to_dict(),
+                }
+
+            saved = False
+            if passed and decisions:
+                save_episode_h5(
+                    ep_path,
+                    episode_id=f"{skill}_{case.case_id}",
+                    skill=skill,
+                    goal=goal_for_save,
+                    decisions=decisions,
+                    seed=int(case.config.seed),
+                    source="teacher",
+                    image_size=image_size,
+                    extra_attrs=extra,
+                )
+                saved = True
+
+            rows.append(
+                {
+                    "case_id": case.case_id,
+                    "seed": int(case.config.seed),
+                    "passed": passed,
+                    "saved": saved,
+                    "num_steps": len(decisions),
+                    "wall_s": round(time.perf_counter() - t0, 2),
+                    "path": str(ep_path) if saved else None,
+                }
+            )
+    return rows
+
+
+def collect_demos(
+    skill: str,
+    reset_json: Path,
+    output_dir: Path,
+    *,
+    split: SplitName = "train",
+    count: int = 100,
+    start_idx: int = 0,
+    workers: int = 4,
+    image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+    randomize_physics: bool = True,
+    randomize_delays: bool = True,
+    randomize_camera_noise: bool = True,
+    recovery_fraction: float = 0.25,
+    resume: bool = True,
+    max_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Collect multi-camera teacher demonstrations across parallel worker processes."""
+    t0 = time.perf_counter()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    workers = max(1, min(workers, count))
+    buckets: list[list[int]] = [[] for _ in range(workers)]
+    for i in range(count):
+        buckets[i % workers].append(i)
+
+    rows: list[dict[str, Any]] = []
+    if workers == 1:
+        rows = _collect_worker_batch(
+            skill,
+            str(reset_json),
+            str(output_dir),
+            split,
+            count,
+            start_idx,
+            buckets[0],
+            image_size=image_size,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+            recovery_fraction=recovery_fraction,
+            resume=resume,
+            max_seconds=max_seconds,
+        )
+    else:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
+            futs = [
+                pool.submit(
+                    _collect_worker_batch,
+                    skill,
+                    str(reset_json),
+                    str(output_dir),
+                    split,
+                    count,
+                    start_idx,
+                    bucket,
+                    image_size=image_size,
+                    randomize_physics=randomize_physics,
+                    randomize_delays=randomize_delays,
+                    randomize_camera_noise=randomize_camera_noise,
+                    recovery_fraction=recovery_fraction,
+                    resume=resume,
+                    max_seconds=max_seconds,
+                )
+                for bucket in buckets
+                if bucket
+            ]
+            for fut in futs:
+                rows.extend(fut.result())
+
+    rows.sort(key=lambda r: str(r["case_id"]))
+    saved_count = sum(1 for r in rows if r["saved"])
+    total_steps = sum(int(r.get("num_steps", 0)) for r in rows if r["saved"])
+    summary = {
+        "skill": skill,
+        "split": split,
+        "start_idx": start_idx,
+        "attempted": len(rows),
+        "saved": saved_count,
+        "yield_rate": round(saved_count / max(1, len(rows)), 4),
+        "new_steps": total_steps,
+        "image_size": list(image_size),
+        "randomize_physics": randomize_physics,
+        "randomize_delays": randomize_delays,
+        "randomize_camera_noise": randomize_camera_noise,
+        "recovery_fraction": recovery_fraction if skill == "pick" else 0.0,
+        "wall_s": round(time.perf_counter() - t0, 2),
+        "episodes": rows,
+    }
+    manifest_path = output_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(summary, indent=2) + "\n")
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Collect randomized multi-camera teacher demos for modular G1 skills"
+    )
+    parser.add_argument("--skill", choices=("pick", "place", "carry"), required=True)
+    parser.add_argument("--reset-json", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--split", choices=("train", "dev", "eval"), default="train")
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--start-idx", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--image-width", type=int, default=DEFAULT_IMAGE_SIZE[0])
+    parser.add_argument("--image-height", type=int, default=DEFAULT_IMAGE_SIZE[1])
+    parser.add_argument("--recovery-fraction", type=float, default=0.25)
+    parser.add_argument("--max-seconds", type=float, default=None)
+    parser.add_argument("--no-physics-rand", action="store_true")
+    parser.add_argument("--no-delay-rand", action="store_true")
+    parser.add_argument("--no-camera-noise", action="store_true")
+    parser.add_argument("--no-resume", action="store_true")
+    args = parser.parse_args()
+
+    summary = collect_demos(
+        args.skill,
+        args.reset_json,
+        args.output_dir,
+        split=args.split,
+        count=args.count,
+        start_idx=args.start_idx,
+        workers=args.workers,
+        image_size=(args.image_width, args.image_height),
+        randomize_physics=not args.no_physics_rand,
+        randomize_delays=not args.no_delay_rand,
+        randomize_camera_noise=not args.no_camera_noise,
+        recovery_fraction=args.recovery_fraction,
+        resume=not args.no_resume,
+        max_seconds=args.max_seconds,
+    )
+    print(json.dumps({k: v for k, v in summary.items() if k != "episodes"}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

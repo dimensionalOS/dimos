@@ -22,10 +22,11 @@ resets, exact solved contact auditing, and genuine FIFO sensor/actuator latency 
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -43,6 +44,7 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
@@ -51,6 +53,7 @@ from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, JOINT_NAMES, FloatArray
 from dimos.robot.unitree.g1.skill_control import (
     ExecutorLimits,
+    SkillAction,
     SkillChunkExecutor,
     SkillGoal,
     SkillPolicy,
@@ -168,6 +171,19 @@ class TickRecord:
 
 
 @dataclass(frozen=True)
+class DecisionRecord:
+    """One 10 Hz policy decision tuple with exact aligned delayed observations."""
+
+    decision_idx: int
+    tick: int
+    sim_time: float
+    proprio: SkillProprioception
+    sensors: SkillSensorPacket
+    action: SkillAction
+    privileged: PrivilegedSnapshot | None = None
+
+
+@dataclass(frozen=True)
 class EpisodeResult:
     """Complete single-pass episode outcome and recorded trajectory."""
 
@@ -179,6 +195,52 @@ class EpisodeResult:
     decision_count: int
     elapsed_sim_s: float
     metadata: dict[str, Any] = field(default_factory=dict)
+    decisions: tuple[DecisionRecord, ...] = ()
+
+
+class _DecisionRecorder:
+    """Transparent SkillPolicy wrapper that records exact 10 Hz decision tuples."""
+
+    def __init__(self, inner: SkillPolicy, *, keep_privileged: bool = False) -> None:
+        self._inner = inner
+        self._keep_privileged = keep_privileged
+        self.records: list[DecisionRecord] = []
+        self._rel_tick: int = 0
+        self._rel_sim_time: float = 0.0
+        self._live_priv: PrivilegedSnapshot | None = None
+
+    def set_context(
+        self, rel_tick: int, rel_sim_time: float, priv: PrivilegedSnapshot | None
+    ) -> None:
+        self._rel_tick = rel_tick
+        self._rel_sim_time = rel_sim_time
+        self._live_priv = priv
+
+    def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+        self.records.clear()
+        self._inner.reset(goal, proprio)
+
+    def act(
+        self,
+        proprio: SkillProprioception,
+        *,
+        sensors: SkillSensorPacket | None = None,
+        privileged: Any = None,
+    ) -> SkillAction | Sequence[SkillAction]:
+        out = self._inner.act(proprio, sensors=sensors, privileged=privileged)
+        action = out if isinstance(out, SkillAction) else out[0]
+        self.records.append(
+            DecisionRecord(
+                decision_idx=len(self.records),
+                tick=self._rel_tick,
+                sim_time=self._rel_sim_time,
+                proprio=proprio,
+                sensors=sensors if sensors is not None else SkillSensorPacket(),
+                action=action,
+                privileged=self._live_priv if self._keep_privileged else None,
+            )
+        )
+        return out
 
 
 def _tilt_deg_from_wxyz(quat_wxyz: FloatArray) -> float:
@@ -343,10 +405,33 @@ class _ContactAccumulator:
         )
 
 
+def _resolve_portable_asset(raw_path: Any, reset_json: Path, env_var: str) -> str:
+    """Resolve scene/survey paths cleanly across hosts (macOS laptop -> Linux GPU)."""
+    override = os.environ.get(env_var)
+    if override:
+        return str(Path(override).expanduser())
+    candidate = Path(str(raw_path))
+    if candidate.exists():
+        return str(candidate)
+    # Fall back to sibling file (or sibling scene/ directory) next to reset_json.
+    for fallback in (
+        reset_json.parent / candidate.name,
+        reset_json.parent / "scene" / candidate.name,
+        reset_json.parent.parent / "scene" / candidate.name,
+    ):
+        if fallback.exists():
+            return str(fallback)
+    return str(candidate)
+
+
 def load_reference_config(reset_json: Path) -> PackingConfig:
     """Load a ``PackingConfig`` from either a manifest JSON (with ``config``) or raw config JSON."""
     raw = json.loads(reset_json.read_text())
-    payload = raw["config"] if isinstance(raw, dict) and "config" in raw else raw
+    payload = dict(raw["config"] if isinstance(raw, dict) and "config" in raw else raw)
+    if "scene" in payload:
+        payload["scene"] = _resolve_portable_asset(payload["scene"], reset_json, "G1_SCENE_USD")
+    if "survey" in payload:
+        payload["survey"] = _resolve_portable_asset(payload["survey"], reset_json, "G1_SURVEY_NPY")
     return PackingConfig.model_validate(payload)
 
 
@@ -376,9 +461,9 @@ class G1SkillHarness:
         self._body_feedback = BodyFeedback(self._stack, body, self.plant.backend)
 
         self._renderer: MujocoRenderer | None = None
-        self._head_camera_name: str | None = None
+        self._head_camera_id: str | None = None
         self._head_intrinsics: tuple[float, float, float, float] | None = None
-        self._wrist_camera_names: dict[str, str] = {}
+        self._wrist_camera_ids: dict[str, str] = {}
         if render_cameras:
             self._setup_cameras()
 
@@ -389,7 +474,7 @@ class G1SkillHarness:
             if isinstance(part, SimCameraModule) and part.config.sensor.depth
         )
         head_cfg = head.camera_config(head.config.renderer_name)
-        self._head_camera_name = head_cfg.name
+        self._head_camera_id = head_cfg.frame_id
         self._head_intrinsics = (
             float(head_cfg.fx),
             float(head_cfg.fy),
@@ -397,14 +482,20 @@ class G1SkillHarness:
             float(head_cfg.cy),
         )
         wrist_cfgs = []
-        for part in self.plant.parts:
-            if isinstance(part, SimCamera) and "wrist" in part.name:
-                cfg = part.camera_config(part.config.renderer_name)
+        for side in ("left", "right"):
+            device = next(
+                (
+                    part
+                    for part in self.plant.parts
+                    if isinstance(part, SimCamera)
+                    and part.config.attached_to == f"{side}_wrist_camera"
+                ),
+                None,
+            )
+            if device is not None:
+                cfg = device.camera_config("g1_skills")
                 wrist_cfgs.append(cfg)
-                if "left" in part.name:
-                    self._wrist_camera_names["left"] = cfg.name
-                elif "right" in part.name:
-                    self._wrist_camera_names["right"] = cfg.name
+                self._wrist_camera_ids[side] = cfg.frame_id
         self._renderer = MujocoRenderer()
         self._stack.callback(self._renderer.close)
         self._renderer.load(self.plant.world, (head_cfg, *wrist_cfgs))
@@ -466,24 +557,50 @@ class G1SkillHarness:
             contacts=contacts,
         )
 
-    def _render_sensors(self, stamp: float) -> SkillSensorPacket:
-        if self._renderer is None or self._head_camera_name is None:
+    def _render_sensors(
+        self,
+        frame: WorldState,
+        stamp: float,
+        config: PackingConfig | None = None,
+        tick: int = 0,
+    ) -> SkillSensorPacket:
+        if self._renderer is None or self._head_camera_id is None:
             return SkillSensorPacket()
-        self._renderer.sync(self.plant.backend.data)
-        head_rgb, head_depth = self._renderer.render(self._head_camera_name)
-        left_rgb = (
-            self._renderer.render(self._wrist_camera_names["left"])[0]
-            if "left" in self._wrist_camera_names
-            else None
+        camera_ids = tuple(
+            cid
+            for cid in (
+                self._head_camera_id,
+                self._wrist_camera_ids.get("left"),
+                self._wrist_camera_ids.get("right"),
+            )
+            if cid is not None
         )
-        right_rgb = (
-            self._renderer.render(self._wrist_camera_names["right"])[0]
-            if "right" in self._wrist_camera_names
-            else None
-        )
+        rendered = self._renderer.render(frame, camera_ids)
+        head_rgb, head_depth = rendered[self._head_camera_id]
+        head_depth_arr = np.asarray(head_depth, dtype=np.float32)
+        if config is not None and (
+            config.depth_sigma_m or config.lost_depth or config.depth_bias_m
+        ):
+            rng = np.random.default_rng([int(config.seed), int(tick), 7919])
+            if config.depth_sigma_m or config.depth_bias_m:
+                valid = head_depth_arr > 0.0
+                noise = rng.normal(
+                    config.depth_bias_m, config.depth_sigma_m, head_depth_arr.shape
+                )
+                head_depth_arr = np.where(
+                    valid, np.maximum(0.0, head_depth_arr + noise), 0.0
+                ).astype(np.float32)
+            if config.lost_depth:
+                head_depth_arr = np.where(
+                    rng.random(head_depth_arr.shape) < config.lost_depth, 0.0, head_depth_arr
+                ).astype(np.float32)
+        left_id = self._wrist_camera_ids.get("left")
+        right_id = self._wrist_camera_ids.get("right")
+        left_rgb = rendered[left_id][0] if left_id is not None else None
+        right_rgb = rendered[right_id][0] if right_id is not None else None
         return SkillSensorPacket(
-            head_rgb=None if head_rgb is None else np.asarray(head_rgb, dtype=np.uint8),
-            head_depth=None if head_depth is None else np.asarray(head_depth, dtype=np.float32),
+            head_rgb=np.asarray(head_rgb, dtype=np.uint8),
+            head_depth=head_depth_arr,
             head_ts=stamp,
             head_intrinsics=self._head_intrinsics,
             left_wrist_rgb=None if left_rgb is None else np.asarray(left_rgb, dtype=np.uint8),
@@ -504,6 +621,9 @@ class G1SkillHarness:
         executor_limits: ExecutorLimits | None = None,
         perturbation_fn: PerturbationFn | None = None,
         load_loose_into_tote_slot: tuple[float, float] | None = None,
+        record_decisions: bool = False,
+        record_privileged: bool = False,
+        hide_privileged: bool = False,
     ) -> EpisodeResult:
         """Run one clean single-pass episode under ``config`` without test-time rewinding."""
         backend = self.plant.backend
@@ -565,12 +685,21 @@ class G1SkillHarness:
             total_ticks = settle_ticks + max_policy_ticks
 
             # Honest FIFO latency queues (delay measured in 50 Hz ticks).
+            # ``image_queue`` stores lightweight ``WorldState`` snapshots so cameras are
+            # rendered lazily only on 10 Hz policy query ticks with 100% bit-identical delay.
             pose_delay = int(config.pose_delay_ticks)
             jaw_delay = int(config.jaw_delay_ticks)
             image_delay = max(int(config.image_delay_ticks), pose_delay)
             pose_queue: deque[tuple[BodyState, PrivilegedSnapshot]] = deque()
             jaw_queue: deque[tuple[JointState | None, JointState | None]] = deque()
-            image_queue: deque[SkillSensorPacket] = deque()
+            image_queue: deque[tuple[WorldState, float, int]] = deque()
+
+            recorder = (
+                _DecisionRecorder(policy, keep_privileged=record_privileged)
+                if record_decisions
+                else None
+            )
+            active_policy: SkillPolicy = recorder if recorder is not None else policy
 
             records: list[TickRecord] = []
             started = False
@@ -623,7 +752,6 @@ class G1SkillHarness:
 
                 live_priv = self._capture_privileged(tick, config, contacts.snapshot())
                 live_hands = (motors.get("left"), motors.get("right"))
-                live_sensors = self._render_sensors(stamp) if self._render_cameras else SkillSensorPacket()
 
                 # Query policy on settled body_state and queue BodyTarget before io.tick().
                 issued_target: BodyTarget | None = None
@@ -631,7 +759,7 @@ class G1SkillHarness:
                 if body_state_now is not None:
                     pose_queue.append((body_state_now, live_priv))
                     jaw_queue.append(live_hands)
-                    image_queue.append(live_sensors)
+                    image_queue.append((frame, stamp, tick))
 
                     delayed_state, delayed_priv = (
                         pose_queue.popleft() if len(pose_queue) > pose_delay else pose_queue[0]
@@ -639,7 +767,7 @@ class G1SkillHarness:
                     delayed_hands = (
                         jaw_queue.popleft() if len(jaw_queue) > jaw_delay else jaw_queue[0]
                     )
-                    delayed_sensors = (
+                    delayed_frame, delayed_img_stamp, delayed_img_tick = (
                         image_queue.popleft() if len(image_queue) > image_delay else image_queue[0]
                     )
                     delayed_proprio = observe_proprioception(
@@ -647,18 +775,32 @@ class G1SkillHarness:
                     )
 
                     if not started and tick >= settle_ticks and body_state_now.blocking_reason is None:
-                        policy.reset(goal, delayed_proprio)
+                        active_policy.reset(goal, delayed_proprio)
                         executor.start(f"skill-{goal.verb}-{config.seed}", body_state_now, delayed_proprio)
                         started = True
                         sim_start_t = float(data.time)
 
                     if started and executor.active:
+                        will_query = executor.needs_policy_query(body_state_now)
+                        delayed_sensors = (
+                            self._render_sensors(
+                                delayed_frame, delayed_img_stamp, config, delayed_img_tick
+                            )
+                            if (self._render_cameras and will_query)
+                            else SkillSensorPacket()
+                        )
+                        if recorder is not None and will_query:
+                            recorder.set_context(
+                                tick - settle_ticks,
+                                float(data.time) - sim_start_t,
+                                delayed_priv,
+                            )
                         issued_target = executor.step(
                             body_state_now,
                             delayed_proprio,
-                            policy,
+                            active_policy,
                             sensors=delayed_sensors,
-                            privileged=delayed_priv,
+                            privileged=None if hide_privileged else delayed_priv,
                         )
                         if issued_target is not None:
                             controller.body_target.transport.publish(issued_target)
@@ -719,6 +861,7 @@ class G1SkillHarness:
                     "image_delay_ticks": image_delay,
                     "delay_steps": int(config.delay_steps),
                 },
+                decisions=tuple(recorder.records) if recorder is not None else (),
             )
 
     def run_chained_episode(
@@ -729,6 +872,10 @@ class G1SkillHarness:
         settle_ticks: int = 75,
         post_done_hold_ticks: int = 25,
         executor_limits: ExecutorLimits | None = None,
+        record_decisions: bool = False,
+        record_privileged: bool = False,
+        hide_privileged: bool | Sequence[bool] = False,
+        render_stages: Sequence[bool] | None = None,
     ) -> list[EpisodeResult]:
         """Run consecutive skill stages seamlessly on one continuous Sim2 + SONIC rollout.
 
@@ -772,13 +919,29 @@ class G1SkillHarness:
             image_delay = max(int(config.image_delay_ticks), pose_delay)
             pose_queue: deque[tuple[BodyState, PrivilegedSnapshot]] = deque()
             jaw_queue: deque[tuple[JointState | None, JointState | None]] = deque()
-            image_queue: deque[SkillSensorPacket] = deque()
+            image_queue: deque[tuple[WorldState, float, int]] = deque()
+
+            hide_flags = (
+                [bool(hide_privileged)] * len(stages)
+                if isinstance(hide_privileged, bool)
+                else [bool(flag) for flag in hide_privileged]
+            )
+            if len(hide_flags) != len(stages):
+                raise ValueError("hide_privileged length must match stages")
+            render_flags = (
+                [self._render_cameras] * len(stages)
+                if render_stages is None
+                else [self._render_cameras and bool(flag) for flag in render_stages]
+            )
+            if len(render_flags) != len(stages):
+                raise ValueError("render_stages length must match stages")
 
             stage_idx = 0
             stage_started = False
             stage_start_tick = 0
             stage_start_time = 0.0
             stage_records: list[TickRecord] = []
+            stage_recorder: _DecisionRecorder | None = None
             results: list[EpisodeResult] = []
             post_done_remaining: int | None = None
             fault: str | None = None
@@ -827,16 +990,13 @@ class G1SkillHarness:
 
                 live_priv = self._capture_privileged(tick, config, contacts.snapshot())
                 live_hands = (motors.get("left"), motors.get("right"))
-                live_sensors = (
-                    self._render_sensors(stamp) if self._render_cameras else SkillSensorPacket()
-                )
 
                 issued_target: BodyTarget | None = None
                 body_state_now = latest_body_state[-1] if latest_body_state else None
                 if body_state_now is not None:
                     pose_queue.append((body_state_now, live_priv))
                     jaw_queue.append(live_hands)
-                    image_queue.append(live_sensors)
+                    image_queue.append((frame, stamp, tick))
 
                     delayed_state, delayed_priv = (
                         pose_queue.popleft() if len(pose_queue) > pose_delay else pose_queue[0]
@@ -844,7 +1004,7 @@ class G1SkillHarness:
                     delayed_hands = (
                         jaw_queue.popleft() if len(jaw_queue) > jaw_delay else jaw_queue[0]
                     )
-                    delayed_sensors = (
+                    delayed_frame, delayed_img_stamp, delayed_img_tick = (
                         image_queue.popleft() if len(image_queue) > image_delay else image_queue[0]
                     )
                     delayed_proprio = observe_proprioception(
@@ -859,7 +1019,15 @@ class G1SkillHarness:
                         and tick >= settle_ticks
                         and body_state_now.blocking_reason is None
                     ):
-                        policy.reset(goal, delayed_proprio)
+                        stage_recorder = (
+                            _DecisionRecorder(policy, keep_privileged=record_privileged)
+                            if record_decisions
+                            else None
+                        )
+                        stage_policy: SkillPolicy = (
+                            stage_recorder if stage_recorder is not None else policy
+                        )
+                        stage_policy.reset(goal, delayed_proprio)
                         executor = SkillChunkExecutor(limits=limits)
                         executor.start(
                             f"skill-{goal.verb}-{stage_idx}-{config.seed}",
@@ -872,12 +1040,29 @@ class G1SkillHarness:
                         stage_records = []
 
                     if stage_started and executor.active:
+                        will_query = executor.needs_policy_query(body_state_now)
+                        delayed_sensors = (
+                            self._render_sensors(
+                                delayed_frame, delayed_img_stamp, config, delayed_img_tick
+                            )
+                            if (render_flags[stage_idx] and will_query)
+                            else SkillSensorPacket()
+                        )
+                        active_stage_policy: SkillPolicy = (
+                            stage_recorder if stage_recorder is not None else policy
+                        )
+                        if stage_recorder is not None and will_query:
+                            stage_recorder.set_context(
+                                tick - stage_start_tick,
+                                float(data.time) - stage_start_time,
+                                delayed_priv,
+                            )
                         issued_target = executor.step(
                             body_state_now,
                             delayed_proprio,
-                            policy,
+                            active_stage_policy,
                             sensors=delayed_sensors,
-                            privileged=delayed_priv,
+                            privileged=None if hide_flags[stage_idx] else delayed_priv,
                         )
                         if issued_target is not None:
                             controller.body_target.transport.publish(issued_target)
@@ -913,13 +1098,20 @@ class G1SkillHarness:
                                         "stage_idx": stage_idx,
                                         "pose_delay_ticks": pose_delay,
                                         "jaw_delay_ticks": jaw_delay,
+                                        "image_delay_ticks": image_delay,
                                         "delay_steps": int(config.delay_steps),
                                     },
+                                    decisions=(
+                                        tuple(stage_recorder.records)
+                                        if stage_recorder is not None
+                                        else ()
+                                    ),
                                 )
                             )
                             stage_idx += 1
                             stage_started = False
                             stage_records = []
+                            stage_recorder = None
                         elif executor.done and is_last_stage and post_done_remaining is None:
                             post_done_remaining = post_done_hold_ticks
                         elif stage_timed_out and post_done_remaining is None:
@@ -937,8 +1129,14 @@ class G1SkillHarness:
                                         "timed_out": True,
                                         "pose_delay_ticks": pose_delay,
                                         "jaw_delay_ticks": jaw_delay,
+                                        "image_delay_ticks": image_delay,
                                         "delay_steps": int(config.delay_steps),
                                     },
+                                    decisions=(
+                                        tuple(stage_recorder.records)
+                                        if stage_recorder is not None
+                                        else ()
+                                    ),
                                 )
                             )
                             break
@@ -977,8 +1175,14 @@ class G1SkillHarness:
                                     "stage_idx": stage_idx,
                                     "pose_delay_ticks": pose_delay,
                                     "jaw_delay_ticks": jaw_delay,
+                                    "image_delay_ticks": image_delay,
                                     "delay_steps": int(config.delay_steps),
                                 },
+                                decisions=(
+                                    tuple(stage_recorder.records)
+                                    if stage_recorder is not None
+                                    else ()
+                                ),
                             )
                         )
                         break
@@ -996,6 +1200,9 @@ class G1SkillHarness:
                         decision_count=executor.decision_count,
                         elapsed_sim_s=float(data.time) - stage_start_time if stage_started else 0.0,
                         metadata={"stage_idx": stage_idx},
+                        decisions=(
+                            tuple(stage_recorder.records) if stage_recorder is not None else ()
+                        ),
                     )
                 )
             return results

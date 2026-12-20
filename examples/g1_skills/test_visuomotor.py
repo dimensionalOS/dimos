@@ -1,0 +1,361 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Unit tests for the G1 visuomotor codec, HDF5 chunk dataset, ACT policy, and DAgger."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+import torch
+
+from dimos.robot.unitree.g1.skill_control import (
+    SkillAction,
+    SkillGoal,
+    SkillProprioception,
+    SkillSensorPacket,
+    wrist_to_grip,
+)
+from examples.g1_skills.act_policy import ACTConfig, MultiCameraACT, VisuomotorSkillPolicy
+from examples.g1_skills.dagger import InterventionDAggerPolicy
+from examples.g1_skills.demo_dataset import (
+    SkillChunkDataset,
+    compute_normalizer,
+    discover_episodes,
+    save_episode_h5,
+)
+from examples.g1_skills.harness import DecisionRecord, _resolve_portable_asset
+from examples.g1_skills.train_act import _resolve_device, train_act
+from examples.g1_skills.visuomotor_codec import (
+    ACTION_DIM,
+    CONTINUOUS_ACTION_DIM,
+    GOAL_DIM,
+    PROPRIO_DIM,
+    NormalizerStats,
+    action_to_vec,
+    depth_mm_to_channels,
+    encode_goal,
+    encode_proprio,
+    quat_wxyz_to_rot6d,
+    resize_depth_mm,
+    rot6d_to_quat_wxyz,
+    vec_to_action,
+)
+
+
+def _dummy_proprio(seed: int = 0) -> SkillProprioception:
+    rng = np.random.default_rng(seed)
+    wrists = np.array([[0.32, 0.22, 0.14], [0.33, -0.21, 0.15]], dtype=np.float64)
+    quats = Rotation.random(2, random_state=seed + 1).as_quat(scalar_first=True)
+    grips = wrist_to_grip(wrists, quats)
+    return SkillProprioception(
+        ts=1.25 + 0.1 * seed,
+        encoder_q=rng.normal(0.0, 0.2, size=(29,)),
+        wrists=wrists,
+        wrist_quat=quats,
+        grips=grips,
+        openings=(0.8, 0.2),
+        finger_shaft_rad=(0.5, float("nan")),
+        finger_effort=(1.2, 0.0),
+        torso_pitch=0.12,
+        pelvis_quat_wxyz=Rotation.from_euler("xyz", [0.02, -0.03, 0.5]).as_quat(scalar_first=True),
+        pelvis_pos=np.array([0.0, 0.0, 0.77], dtype=np.float64),
+    )
+
+
+def _dummy_sensors(seed: int = 0) -> SkillSensorPacket:
+    rng = np.random.default_rng(seed + 100)
+    head_rgb = rng.integers(0, 255, size=(120, 160, 3), dtype=np.uint8)
+    head_depth = rng.uniform(0.3, 1.8, size=(120, 160)).astype(np.float32)
+    head_depth[0:10, 0:10] = 0.0
+    left_rgb = rng.integers(0, 255, size=(120, 160, 3), dtype=np.uint8)
+    right_rgb = rng.integers(0, 255, size=(120, 160, 3), dtype=np.uint8)
+    return SkillSensorPacket(
+        head_rgb=head_rgb,
+        head_depth=head_depth,
+        head_ts=1.2,
+        left_wrist_rgb=left_rgb,
+        left_wrist_ts=1.2,
+        right_wrist_rgb=right_rgb,
+        right_wrist_ts=1.2,
+    )
+
+
+def test_rot6d_and_action_roundtrip() -> None:
+    rng = np.random.default_rng(7)
+    quats = Rotation.random(16, random_state=7).as_quat(scalar_first=True)
+    r6 = quat_wxyz_to_rot6d(quats)
+    assert r6.shape == (16, 6)
+    recovered = rot6d_to_quat_wxyz(r6)
+    # Quaternions represent the same rotation iff |dot(q1, q2)| == 1.
+    dots = np.abs(np.sum(quats * recovered, axis=-1))
+    assert np.allclose(dots, 1.0, atol=1e-6)
+
+    # Full SkillAction roundtrip including grips, wrist_quat, openings, pitch, yaw, drive, done.
+    grips = rng.uniform(-0.3, 0.5, size=(2, 3))
+    wq = Rotation.random(2, random_state=9).as_quat(scalar_first=True)
+    orig = SkillAction.from_grips(
+        grips=grips,
+        wrist_quat=wq,
+        openings=(0.15, 0.92),
+        pitch=0.22,
+        yaw=-0.18,
+        drive=np.array([0.25, -0.05, 0.12]),
+        done=True,
+    )
+    vec = action_to_vec(orig)
+    assert vec.shape == (ACTION_DIM,)
+    decoded = vec_to_action(vec, emit_yaw=True)
+    assert np.allclose(decoded.wrists, orig.wrists, atol=1e-5)
+    assert np.allclose(
+        np.abs(np.sum(decoded.wrist_quat * orig.wrist_quat, axis=-1)), 1.0, atol=1e-5
+    )
+    assert np.allclose(decoded.openings, orig.openings, atol=1e-5)
+    assert decoded.pitch == pytest.approx(orig.pitch, abs=1e-5)
+    assert decoded.yaw == pytest.approx(orig.yaw, abs=1e-5)
+    assert np.allclose(decoded.drive, orig.drive, atol=1e-5)
+    assert decoded.done is True
+
+
+def test_proprio_goal_and_depth_encoding() -> None:
+    p = _dummy_proprio(3)
+    p_vec = encode_proprio(p)
+    assert p_vec.shape == (PROPRIO_DIM,)
+    assert np.isfinite(p_vec).all()
+    # Gravity vector in pelvis frame must be unit-norm.
+    assert float(np.linalg.norm(p_vec[-3:])) == pytest.approx(1.0, abs=1e-5)
+
+    g_pick = SkillGoal(verb="pick", target_id="Desk10/Amber02", hand=0)
+    g_place = SkillGoal(verb="place", target_id="Desk10/Wine01", hand=1, metadata={"slot_idx": 4})
+    g_carry = SkillGoal(verb="carry", target_id="Desk10/Tote", hand=None)
+    for g in (g_pick, g_place, g_carry):
+        gv = encode_goal(g)
+        assert gv.shape == (GOAL_DIM,)
+        assert np.isfinite(gv).all()
+    assert encode_goal(g_pick)[0] == 1.0 and encode_goal(g_pick)[3] == 1.0 and encode_goal(g_pick)[5] == 1.0
+    assert encode_goal(g_place)[1] == 1.0 and encode_goal(g_place)[4] == 1.0 and encode_goal(g_place)[8 + 4] == 1.0
+    assert encode_goal(g_carry)[2] == 1.0 and encode_goal(g_carry)[3] == 1.0 and encode_goal(g_carry)[4] == 1.0
+
+    # Nearest-neighbor depth resize keeps zero invalid pixels strictly zero (no edge bleed).
+    depth = np.zeros((240, 320), dtype=np.float32)
+    depth[60:180, 80:240] = 0.85
+    mm = resize_depth_mm(depth, (160, 120))
+    assert mm.shape == (120, 160)
+    assert set(np.unique(mm).tolist()) <= {0, 850}
+    ch = depth_mm_to_channels(mm)
+    assert ch.shape == (2, 120, 160)
+    assert float(ch[1, 0, 0]) == 0.0
+    assert float(ch[1, 60, 80]) == 1.0
+
+
+def test_h5_dataset_train_act_and_camera_only_inference(tmp_path: Path) -> None:
+    data_dir = tmp_path / "demos"
+    goal = SkillGoal(verb="pick", target_id="Amber02", hand=0)
+
+    for ep in range(3):
+        decisions = []
+        for t in range(12):
+            p = _dummy_proprio(ep * 20 + t)
+            s = _dummy_sensors(ep * 20 + t)
+            act = SkillAction.from_grips(
+                grips=p.grips + np.array([[0.01 * t, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+                wrist_quat=p.wrist_quat,
+                openings=(max(0.0, 1.0 - 0.08 * t), 1.0),
+                pitch=0.1,
+                done=(t == 11),
+            )
+            decisions.append(
+                DecisionRecord(
+                    decision_idx=t,
+                    tick=t * 5,
+                    sim_time=0.1 * t,
+                    proprio=p,
+                    sensors=s,
+                    action=act,
+                )
+            )
+        save_episode_h5(
+            data_dir / "episodes" / f"pick_train_{ep:03d}.h5",
+            episode_id=f"pick_train_{ep:03d}",
+            skill="pick",
+            goal=goal,
+            decisions=decisions,
+            seed=100_000 + ep,
+        )
+
+    metas = discover_episodes([data_dir], skill="pick")
+    assert len(metas) == 3
+    norm = compute_normalizer(metas)
+    ds = SkillChunkDataset(metas, norm, chunk_size=8, augment=True, preload_ram=True)
+    sample = ds[10]
+    assert sample["head_rgbd"].shape == (5, 120, 160)
+    assert sample["left_wrist_rgb"].shape == (3, 120, 160)
+    assert sample["actions_cont"].shape == (8, CONTINUOUS_ACTION_DIM)
+    assert sample["actions_done"].shape == (8,)
+    assert sample["is_pad"].dtype == torch.bool
+    # Step 10 of a 12-step episode has 2 valid steps (10, 11) and 6 padded tail steps.
+    assert int((~sample["is_pad"]).sum().item()) == 2
+    assert float(sample["actions_done"][1].item()) == 1.0
+    assert float(sample["actions_done"][7].item()) == 1.0
+
+    # Train tiny ACT offline on CPU for 4 steps and verify checkpoint load + inference.
+    out_dir = tmp_path / "run"
+    summary = train_act(
+        [data_dir],
+        out_dir,
+        skill="pick",
+        backbone="conv_tiny",
+        pretrained=False,
+        chunk_size=8,
+        d_model=64,
+        nhead=4,
+        num_encoder_layers=2,
+        num_decoder_layers=2,
+        dim_feedforward=128,
+        batch_size=8,
+        steps=4,
+        eval_every=2,
+        warmup_steps=1,
+        num_workers=0,
+        preload_ram=True,
+        device_str="cpu",
+        use_bf16=False,
+    )
+    best_ckpt = Path(summary["best_checkpoint"])
+    assert best_ckpt.exists()
+
+    # Verify both temporal ensembling and receding-horizon inference with privileged=None.
+    for te_k, horiz in ((0.01, 1), (0.0, 4)):
+        pol = VisuomotorSkillPolicy.from_checkpoint(
+            best_ckpt, device="cpu", temporal_ensemble_k=te_k, exec_horizon=horiz
+        )
+        p0 = _dummy_proprio(0)
+        pol.reset(goal, p0)
+        for step_i in range(6):
+            act = pol.act(_dummy_proprio(step_i), sensors=_dummy_sensors(step_i), privileged=None)
+            assert isinstance(act, SkillAction)
+            assert np.isfinite(act.wrists).all()
+            assert np.isfinite(act.wrist_quat).all()
+            assert act.yaw is None  # pick skill keeps yaw=None
+
+
+def test_resnet18_forward_and_mps_guard() -> None:
+    cfg = ACTConfig(
+        skill="place",
+        backbone="resnet18",
+        pretrained=False,
+        chunk_size=6,
+        d_model=64,
+        nhead=4,
+        num_encoder_layers=1,
+        num_decoder_layers=1,
+        num_cvae_layers=1,
+        dim_feedforward=128,
+    )
+    model = MultiCameraACT(cfg)
+    batch = {
+        "head_rgbd": torch.rand(2, 5, 120, 160),
+        "left_wrist_rgb": torch.rand(2, 3, 120, 160),
+        "right_wrist_rgb": torch.rand(2, 3, 120, 160),
+        "proprio": torch.randn(2, PROPRIO_DIM),
+        "goal": torch.zeros(2, GOAL_DIM),
+        "actions_cont": torch.randn(2, 6, CONTINUOUS_ACTION_DIM),
+        "actions_done": torch.zeros(2, 6),
+        "is_pad": torch.zeros(2, 6, dtype=torch.bool),
+    }
+    losses = model.compute_loss(batch)
+    assert torch.isfinite(losses["loss"])
+    # Small-initialized CVAE latent head prevents step-0 KL gradient explosion.
+    assert float(losses["kl_loss"].item()) < 0.5
+    losses["loss"].backward()
+
+    with pytest.raises(ValueError, match="MPS"):
+        _resolve_device("mps")
+
+
+def test_intervention_dagger_takeover_and_labeling() -> None:
+    cfg = ACTConfig(
+        skill="pick",
+        backbone="conv_tiny",
+        pretrained=False,
+        chunk_size=4,
+        d_model=32,
+        nhead=4,
+        num_encoder_layers=1,
+        num_decoder_layers=1,
+        num_cvae_layers=1,
+        dim_feedforward=64,
+        emit_yaw=False,
+    )
+    model = MultiCameraACT(cfg)
+    norm = NormalizerStats(
+        proprio_mean=np.zeros(PROPRIO_DIM, dtype=np.float32),
+        proprio_std=np.ones(PROPRIO_DIM, dtype=np.float32),
+        action_mean=np.zeros(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+        action_std=np.ones(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+    )
+    student = VisuomotorSkillPolicy(model, norm, device="cpu", temporal_ensemble_k=0.01)
+
+    class _FarTeacher:
+        def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+            self.seen_priv = 0
+
+        def act(
+            self,
+            proprio: SkillProprioception,
+            *,
+            sensors: SkillSensorPacket | None = None,
+            privileged: object = None,
+        ) -> SkillAction:
+            if privileged is not None:
+                self.seen_priv += 1
+            return SkillAction.from_grips(
+                grips=np.array([[0.45, 0.25, 0.20], [0.45, -0.25, 0.20]], dtype=np.float64),
+                wrist_quat=proprio.wrist_quat,
+                openings=(0.0, 1.0),
+                pitch=0.1,
+                done=False,
+            )
+
+    teacher = _FarTeacher()
+    dagger = InterventionDAggerPolicy(student, teacher, intervene_pos_m=0.02)
+    goal = SkillGoal(verb="pick", target_id="Amber02", hand=0)
+    p0 = _dummy_proprio(0)
+    dagger.reset(goal, p0)
+
+    out = dagger.act(p0, sensors=_dummy_sensors(0), privileged={"truth": True})
+    assert dagger.taken_over is True
+    assert dagger.intervene_step == 0
+    assert teacher.seen_priv == 1
+    assert len(dagger.labeled_records) == 1
+    assert np.allclose(out.wrists, dagger.labeled_records[0].action.wrists)
+
+
+def test_portable_asset_resolution_for_remote_gpu_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_json = tmp_path / "reset.json"
+    reset_json.write_text("{}")
+    sibling_usd = tmp_path / "Office.usdz"
+    sibling_usd.write_bytes(b"usd")
+    monkeypatch.delenv("G1_SCENE_USD", raising=False)
+    resolved = _resolve_portable_asset("/nonexistent/mac/path/Office.usdz", reset_json, "G1_SCENE_USD")
+    assert Path(resolved) == sibling_usd
+
+    override = tmp_path / "override.usdz"
+    monkeypatch.setenv("G1_SCENE_USD", str(override))
+    assert Path(_resolve_portable_asset("/nonexistent/Office.usdz", reset_json, "G1_SCENE_USD")) == override

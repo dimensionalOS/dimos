@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Parallel single-pass evaluation runner for modular G1 skills.
+"""Parallel single-pass evaluation runner for modular G1 skills (privileged or camera-only ACT).
 
-Designed to work standalone or as a ``dimos.autoresearch.CommandEvaluator`` target:
-compiles one MuJoCo plant per worker process and evaluates disjoint randomized splits
-with zero test-time rewinding.
+Compiles one MuJoCo plant (and Filament camera renderer when evaluating visuomotor ACT
+policies) per worker process and grades disjoint randomized splits strictly on physical
+contact and pose outcomes with zero test-time rewinding.
 """
 
 from __future__ import annotations
@@ -24,10 +24,13 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import json
+import multiprocessing
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Literal
 
+from dimos.robot.unitree.g1.skill_control import SkillPolicy
+from examples.g1_skills.act_policy import VisuomotorSkillPolicy
 from examples.g1_skills.benchmarks import (
     CarryCase,
     CarryGrade,
@@ -48,6 +51,28 @@ from examples.g1_skills.harness import G1SkillHarness, load_reference_config
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
 
+PolicyKind = Literal["privileged", "act"]
+
+
+def _load_act_if_needed(
+    policy_kind: PolicyKind,
+    checkpoint: str | None,
+    *,
+    device: str,
+    temporal_ensemble_k: float,
+    exec_horizon: int,
+) -> VisuomotorSkillPolicy | None:
+    if policy_kind != "act":
+        return None
+    if checkpoint is None:
+        raise ValueError("--checkpoint is required when --policy=act")
+    return VisuomotorSkillPolicy.from_checkpoint(
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
+    )
+
 
 def _run_worker_batch(
     reset_json: str,
@@ -56,8 +81,15 @@ def _run_worker_batch(
     indices: list[int],
     randomize_physics: bool,
     randomize_delays: bool,
+    randomize_camera_noise: bool,
     max_seconds: float,
     teacher_kwargs: dict[str, Any],
+    *,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: str | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_pick_split(
@@ -66,22 +98,49 @@ def _run_worker_batch(
         count=count,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
+        randomize_camera_noise=randomize_camera_noise,
     )
     selected: list[SkillCase] = [all_cases[i] for i in indices]
     teacher_cfg = PickTeacherConfig(**teacher_kwargs)
+    act_policy = _load_act_if_needed(
+        policy_kind,
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
+    )
+    render_cameras = policy_kind == "act"
     rows: list[dict[str, Any]] = []
 
-    with G1SkillHarness(base_config, render_cameras=False) as harness:
+    with G1SkillHarness(base_config, render_cameras=render_cameras) as harness:
         for case in selected:
             t0 = time.perf_counter()
-            policy = PrivilegedPickTeacher(teacher_cfg)
-            result = harness.run_episode(case.config, case.goal, policy, max_seconds=max_seconds)
+            if act_policy is not None:
+                policy: SkillPolicy = act_policy
+                retries = 0
+                final_phase = "act"
+            else:
+                teacher = PrivilegedPickTeacher(teacher_cfg)
+                policy = teacher
+                retries = 0
+                final_phase = ""
+            result = harness.run_episode(
+                case.config,
+                case.goal,
+                policy,
+                max_seconds=max_seconds,
+                hide_privileged=render_cameras,
+            )
+            if isinstance(policy, PrivilegedPickTeacher):
+                retries = policy.retry_count
+                final_phase = policy.phase
             grade: PickGrade = grade_pick(result, case_id=case.case_id)
             row = grade.to_dict()
             row.update(
+                policy=policy_kind,
                 cluttered=case.cluttered,
-                retries=policy.retry_count,
-                final_phase=policy.phase,
+                retries=retries,
+                final_phase=final_phase,
                 completed_by_policy=result.completed_by_policy,
                 decisions=result.decision_count,
                 wall_s=round(time.perf_counter() - t0, 2),
@@ -89,6 +148,7 @@ def _run_worker_batch(
                 handling_friction_scale=round(case.config.handling_friction_scale, 3),
                 pose_delay_ticks=case.config.pose_delay_ticks,
                 jaw_delay_ticks=case.config.jaw_delay_ticks,
+                image_delay_ticks=case.config.image_delay_ticks,
                 delay_steps=case.config.delay_steps,
             )
             rows.append(row)
@@ -103,18 +163,26 @@ def evaluate_pick(
     workers: int = 1,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool | None = None,
     max_seconds: float = 12.0,
     teacher_kwargs: dict[str, Any] | None = None,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: Path | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized Pick episodes across ``workers`` processes."""
     t_start = time.perf_counter()
     kwargs = dict(teacher_kwargs or {})
+    cam_noise = (policy_kind == "act") if randomize_camera_noise is None else randomize_camera_noise
     workers = max(1, min(workers, count))
 
     buckets: list[list[int]] = [[] for _ in range(workers)]
     for idx in range(count):
         buckets[idx % workers].append(idx)
 
+    ckpt_str = None if checkpoint is None else str(checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _run_worker_batch(
@@ -124,11 +192,19 @@ def evaluate_pick(
             buckets[0],
             randomize_physics,
             randomize_delays,
+            cam_noise,
             max_seconds,
             kwargs,
+            policy_kind=policy_kind,
+            checkpoint=ckpt_str,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
         )
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
             futures = [
                 pool.submit(
                     _run_worker_batch,
@@ -138,8 +214,14 @@ def evaluate_pick(
                     bucket,
                     randomize_physics,
                     randomize_delays,
+                    cam_noise,
                     max_seconds,
                     kwargs,
+                    policy_kind=policy_kind,
+                    checkpoint=ckpt_str,
+                    device=device,
+                    temporal_ensemble_k=temporal_ensemble_k,
+                    exec_horizon=exec_horizon,
                 )
                 for bucket in buckets
                 if bucket
@@ -158,6 +240,8 @@ def evaluate_pick(
 
     return {
         "skill": "pick",
+        "policy": policy_kind,
+        "checkpoint": ckpt_str,
         "split": split,
         "count": len(rows),
         "passed": passed,
@@ -175,6 +259,7 @@ def evaluate_pick(
         "wall_s": round(time.perf_counter() - t_start, 2),
         "randomize_physics": randomize_physics,
         "randomize_delays": randomize_delays,
+        "randomize_camera_noise": cam_noise,
         "trials": rows,
     }
 
@@ -186,9 +271,17 @@ def _run_place_worker_batch(
     indices: list[int],
     randomize_physics: bool,
     randomize_delays: bool,
+    randomize_camera_noise: bool,
     pick_seconds: float,
     place_seconds: float,
     place_kwargs: dict[str, Any],
+    *,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: str | None = None,
+    pick_checkpoint: str | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_place_split(
@@ -197,16 +290,39 @@ def _run_place_worker_batch(
         count=count,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
+        randomize_camera_noise=randomize_camera_noise,
     )
     selected: list[PlaceCase] = [all_cases[i] for i in indices]
     place_cfg = PlaceTeacherConfig(**place_kwargs)
+    place_act = _load_act_if_needed(
+        policy_kind,
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
+    )
+    pick_act = (
+        VisuomotorSkillPolicy.from_checkpoint(
+            pick_checkpoint,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
+        )
+        if pick_checkpoint is not None
+        else None
+    )
+    render_cameras = (place_act is not None) or (pick_act is not None)
     rows: list[dict[str, Any]] = []
 
-    with G1SkillHarness(base_config, render_cameras=False) as harness:
+    with G1SkillHarness(base_config, render_cameras=render_cameras) as harness:
         for case in selected:
             t0 = time.perf_counter()
-            pick_pol = PrivilegedPickTeacher()
-            place_pol = PrivilegedPlaceTeacher(place_cfg)
+            pick_pol: SkillPolicy = (
+                pick_act if pick_act is not None else PrivilegedPickTeacher()
+            )
+            place_pol: SkillPolicy = (
+                place_act if place_act is not None else PrivilegedPlaceTeacher(place_cfg)
+            )
             stage_results = harness.run_chained_episode(
                 case.config,
                 [
@@ -214,6 +330,8 @@ def _run_place_worker_batch(
                     (case.place_goal, place_pol, place_seconds),
                 ],
                 post_done_hold_ticks=25,
+                hide_privileged=(pick_act is not None, place_act is not None),
+                render_stages=(pick_act is not None, place_act is not None),
             )
             pick_grade = grade_pick(stage_results[0], case_id=case.case_id)
             expected_in_tote = (*case.pre_packed_bottles, case.place_goal.target_id)
@@ -233,15 +351,20 @@ def _run_place_worker_batch(
                 )
             row = place_grade.to_dict()
             row.update(
+                policy=policy_kind,
+                pick_policy="act" if pick_act is not None else "privileged",
                 pick_passed=pick_grade.passed,
                 pick_completed=stage_results[0].completed_by_policy,
                 place_reached=len(stage_results) >= 2,
-                final_place_phase=place_pol.phase,
+                final_place_phase=(
+                    place_pol.phase if isinstance(place_pol, PrivilegedPlaceTeacher) else "act"
+                ),
                 wall_s=round(time.perf_counter() - t0, 2),
                 bottle_mass_scale=round(case.config.bottle_mass_scale, 3),
                 handling_friction_scale=round(case.config.handling_friction_scale, 3),
                 pose_delay_ticks=case.config.pose_delay_ticks,
                 jaw_delay_ticks=case.config.jaw_delay_ticks,
+                image_delay_ticks=case.config.image_delay_ticks,
                 delay_steps=case.config.delay_steps,
             )
             rows.append(row)
@@ -256,19 +379,33 @@ def evaluate_place(
     workers: int = 1,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool | None = None,
     pick_seconds: float = 10.0,
     place_seconds: float = 10.0,
     place_kwargs: dict[str, Any] | None = None,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: Path | None = None,
+    pick_checkpoint: Path | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized Pick -> Place episodes across ``workers`` processes."""
     t_start = time.perf_counter()
     kwargs = dict(place_kwargs or {})
+    cam_noise = (
+        (policy_kind == "act" or pick_checkpoint is not None)
+        if randomize_camera_noise is None
+        else randomize_camera_noise
+    )
     workers = max(1, min(workers, count))
 
     buckets: list[list[int]] = [[] for _ in range(workers)]
     for idx in range(count):
         buckets[idx % workers].append(idx)
 
+    ckpt_str = None if checkpoint is None else str(checkpoint)
+    pick_ckpt_str = None if pick_checkpoint is None else str(pick_checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _run_place_worker_batch(
@@ -278,12 +415,21 @@ def evaluate_place(
             buckets[0],
             randomize_physics,
             randomize_delays,
+            cam_noise,
             pick_seconds,
             place_seconds,
             kwargs,
+            policy_kind=policy_kind,
+            checkpoint=ckpt_str,
+            pick_checkpoint=pick_ckpt_str,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
         )
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
             futures = [
                 pool.submit(
                     _run_place_worker_batch,
@@ -293,9 +439,16 @@ def evaluate_place(
                     bucket,
                     randomize_physics,
                     randomize_delays,
+                    cam_noise,
                     pick_seconds,
                     place_seconds,
                     kwargs,
+                    policy_kind=policy_kind,
+                    checkpoint=ckpt_str,
+                    pick_checkpoint=pick_ckpt_str,
+                    device=device,
+                    temporal_ensemble_k=temporal_ensemble_k,
+                    exec_horizon=exec_horizon,
                 )
                 for bucket in buckets
                 if bucket
@@ -316,6 +469,9 @@ def evaluate_place(
 
     return {
         "skill": "place",
+        "policy": policy_kind,
+        "checkpoint": ckpt_str,
+        "pick_checkpoint": pick_ckpt_str,
         "split": split,
         "count": len(rows),
         "end_to_end_passed": passed,
@@ -331,6 +487,7 @@ def evaluate_place(
         "wall_s": round(time.perf_counter() - t_start, 2),
         "randomize_physics": randomize_physics,
         "randomize_delays": randomize_delays,
+        "randomize_camera_noise": cam_noise,
         "trials": rows,
     }
 
@@ -342,8 +499,15 @@ def _run_carry_worker_batch(
     indices: list[int],
     randomize_physics: bool,
     randomize_delays: bool,
+    randomize_camera_noise: bool,
     max_seconds: float,
     carry_kwargs: dict[str, Any],
+    *,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: str | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_carry_split(
@@ -352,15 +516,26 @@ def _run_carry_worker_batch(
         count=count,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
+        randomize_camera_noise=randomize_camera_noise,
     )
     selected: list[CarryCase] = [all_cases[i] for i in indices]
     carry_cfg = CarryTeacherConfig(**carry_kwargs)
+    act_policy = _load_act_if_needed(
+        policy_kind,
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
+    )
+    render_cameras = policy_kind == "act"
     rows: list[dict[str, Any]] = []
 
-    with G1SkillHarness(base_config, render_cameras=False) as harness:
+    with G1SkillHarness(base_config, render_cameras=render_cameras) as harness:
         for case in selected:
             t0 = time.perf_counter()
-            policy = PrivilegedCarryTeacher(carry_cfg)
+            policy: SkillPolicy = (
+                act_policy if act_policy is not None else PrivilegedCarryTeacher(carry_cfg)
+            )
             result = harness.run_episode(
                 case.config,
                 case.goal,
@@ -368,11 +543,15 @@ def _run_carry_worker_batch(
                 max_seconds=max_seconds,
                 post_done_hold_ticks=25,
                 load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                hide_privileged=render_cameras,
             )
             grade: CarryGrade = grade_carry(result, case_id=case.case_id)
             row = grade.to_dict()
             row.update(
-                final_phase=policy.phase,
+                policy=policy_kind,
+                final_phase=(
+                    policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
+                ),
                 completed_by_policy=result.completed_by_policy,
                 decisions=result.decision_count,
                 wall_s=round(time.perf_counter() - t0, 2),
@@ -381,6 +560,7 @@ def _run_carry_worker_batch(
                 handling_friction_scale=round(case.config.handling_friction_scale, 3),
                 pose_delay_ticks=case.config.pose_delay_ticks,
                 jaw_delay_ticks=case.config.jaw_delay_ticks,
+                image_delay_ticks=case.config.image_delay_ticks,
                 delay_steps=case.config.delay_steps,
             )
             rows.append(row)
@@ -395,18 +575,26 @@ def evaluate_carry(
     workers: int = 1,
     randomize_physics: bool = True,
     randomize_delays: bool = True,
+    randomize_camera_noise: bool | None = None,
     max_seconds: float = 56.0,
     carry_kwargs: dict[str, Any] | None = None,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: Path | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized 6-bottle Carry episodes across ``workers`` processes."""
     t_start = time.perf_counter()
     kwargs = dict(carry_kwargs or {})
+    cam_noise = (policy_kind == "act") if randomize_camera_noise is None else randomize_camera_noise
     workers = max(1, min(workers, count))
 
     buckets: list[list[int]] = [[] for _ in range(workers)]
     for idx in range(count):
         buckets[idx % workers].append(idx)
 
+    ckpt_str = None if checkpoint is None else str(checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _run_carry_worker_batch(
@@ -416,11 +604,19 @@ def evaluate_carry(
             buckets[0],
             randomize_physics,
             randomize_delays,
+            cam_noise,
             max_seconds,
             kwargs,
+            policy_kind=policy_kind,
+            checkpoint=ckpt_str,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
         )
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
             futures = [
                 pool.submit(
                     _run_carry_worker_batch,
@@ -430,8 +626,14 @@ def evaluate_carry(
                     bucket,
                     randomize_physics,
                     randomize_delays,
+                    cam_noise,
                     max_seconds,
                     kwargs,
+                    policy_kind=policy_kind,
+                    checkpoint=ckpt_str,
+                    device=device,
+                    temporal_ensemble_k=temporal_ensemble_k,
+                    exec_horizon=exec_horizon,
                 )
                 for bucket in buckets
                 if bucket
@@ -446,6 +648,8 @@ def evaluate_carry(
 
     return {
         "skill": "carry",
+        "policy": policy_kind,
+        "checkpoint": ckpt_str,
         "split": split,
         "count": len(rows),
         "passed": passed,
@@ -456,6 +660,7 @@ def evaluate_carry(
         "wall_s": round(time.perf_counter() - t_start, 2),
         "randomize_physics": randomize_physics,
         "randomize_delays": randomize_delays,
+        "randomize_camera_noise": cam_noise,
         "trials": rows,
     }
 
@@ -463,15 +668,29 @@ def evaluate_carry(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate modular single-pass G1 skills in Sim2")
     parser.add_argument("--skill", choices=("pick", "place", "carry"), default="pick")
+    parser.add_argument("--policy", choices=("privileged", "act"), default="privileged")
+    parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument("--pick-checkpoint", type=Path, default=None)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--temporal-ensemble-k", type=float, default=0.01)
+    parser.add_argument("--exec-horizon", type=int, default=1)
     parser.add_argument("--reset-json", type=Path, required=True)
-    parser.add_argument("--split", choices=("dev", "eval"), default="dev")
+    parser.add_argument("--split", choices=("train", "dev", "eval"), default="dev")
     parser.add_argument("--count", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-seconds", type=float, default=None)
     parser.add_argument("--no-physics-rand", action="store_true")
     parser.add_argument("--no-delay-rand", action="store_true")
+    parser.add_argument("--camera-noise", action="store_true")
+    parser.add_argument("--no-camera-noise", action="store_true")
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()
+
+    cam_noise: bool | None = None
+    if args.camera_noise:
+        cam_noise = True
+    elif args.no_camera_noise:
+        cam_noise = False
 
     if args.skill == "pick":
         summary = evaluate_pick(
@@ -481,7 +700,13 @@ def main() -> None:
             workers=args.workers,
             randomize_physics=not args.no_physics_rand,
             randomize_delays=not args.no_delay_rand,
+            randomize_camera_noise=cam_noise,
             max_seconds=12.0 if args.max_seconds is None else args.max_seconds,
+            policy_kind=args.policy,
+            checkpoint=args.checkpoint,
+            device=args.device,
+            temporal_ensemble_k=args.temporal_ensemble_k,
+            exec_horizon=args.exec_horizon,
         )
     elif args.skill == "place":
         summary = evaluate_place(
@@ -491,6 +716,13 @@ def main() -> None:
             workers=args.workers,
             randomize_physics=not args.no_physics_rand,
             randomize_delays=not args.no_delay_rand,
+            randomize_camera_noise=cam_noise,
+            policy_kind=args.policy,
+            checkpoint=args.checkpoint,
+            pick_checkpoint=args.pick_checkpoint,
+            device=args.device,
+            temporal_ensemble_k=args.temporal_ensemble_k,
+            exec_horizon=args.exec_horizon,
         )
     else:
         summary = evaluate_carry(
@@ -500,7 +732,13 @@ def main() -> None:
             workers=args.workers,
             randomize_physics=not args.no_physics_rand,
             randomize_delays=not args.no_delay_rand,
+            randomize_camera_noise=cam_noise,
             max_seconds=56.0 if args.max_seconds is None else args.max_seconds,
+            policy_kind=args.policy,
+            checkpoint=args.checkpoint,
+            device=args.device,
+            temporal_ensemble_k=args.temporal_ensemble_k,
+            exec_horizon=args.exec_horizon,
         )
     rendered = json.dumps(summary, indent=2)
     if args.output is not None:
