@@ -29,3 +29,14 @@ all_modules: dict[str, str] = {
 
 
 all_commands: dict[str, str] = {}
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.agents.agent": "dimos-agents",
+    "dimos.agents.mcp.mcp_server": "dimos-agents",
+    "dimos.agents.skills.google_maps_skill_container": "dimos-agents",
+    "dimos.agents.skills.observe_skill": "dimos-agents",
+    "dimos.agents.skills.osm": "dimos-agents",
+    "dimos.models.qwen.video_query": "dimos-models",
+}

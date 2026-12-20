@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""List runtime imports that cross a planned distribution boundary."""
+"""List runtime imports that cross the boundary of a package.
+
+`files` is what `python_files` returns. A file belongs to the package whose folder holds
+it, `packages/<package>/python/`, and a package requires what its `pyproject.toml` names.
+"""
 
 import argparse
 import ast
@@ -20,22 +24,45 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
 from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
-from dimos.codebase_checks.sources import python_files
+from dimos.codebase_checks.sources import python_files, read_toml
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core.packages import REQUIRES, owner
 
 WHITELIST = Path(__file__).with_name("package_boundaries_whitelist.txt")
+CORE = "dimos-core"
 
 
-def required_packages(package: str) -> set[str]:
-    allowed = {package}
-    pending = [package]
-    while pending:
-        for sibling in REQUIRES[pending.pop()]:
-            if sibling not in allowed:
-                allowed.add(sibling)
-                pending.append(sibling)
+def source_folder(path: Path, name: Path) -> Path:
+    """`packages/<package>/python` of a file, given its path as imported."""
+    return path.parents[len(name.parts) - 1]
+
+
+def owners(files: list[tuple[Path, Path]]) -> dict[str, str]:
+    """The package of every module."""
+    return {module_name(name): source_folder(path, name).parent.name for path, name in files}
+
+
+def requirements(files: list[tuple[Path, Path]]) -> dict[str, set[str]]:
+    """What each package may import: itself and what it requires, also through another."""
+    direct = {}
+    for folder in {source_folder(path, name) for path, name in files}:
+        project = read_toml(folder / "pyproject.toml")["project"]
+        direct[folder.parent.name] = {
+            canonicalize_name(Requirement(line).name) for line in project.get("dependencies", [])
+        }
+    allowed = {}
+    for package in direct:
+        allowed[package] = {package}
+        pending = [package]
+        while pending:
+            # A library, or a package without a Python file, names no further package here.
+            for sibling in direct.get(pending.pop(), ()):
+                if sibling not in allowed[package]:
+                    allowed[package].add(sibling)
+                    pending.append(sibling)
     return allowed
 
 
@@ -53,17 +80,16 @@ def runtime_imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
 
 
 def package_imports(files: list[tuple[Path, Path]]) -> Iterator[tuple[Path, str, str, str]]:
-    """Each import of a module that a package owns: the file, its owner, the module, its owner.
+    """Each import of a module of a package: the file, its package, the module, its package.
 
-    `files` is what `python_files` returns. The file comes as its path as imported.
+    The file comes as its path as imported.
     """
-    modules = {module_name(name) for _, name in files}
+    owner = owners(files)
+    modules = set(owner)
     modules.update(".".join(parent.parts) for _, name in files for parent in name.parents)
     for path, name in files:
         module = module_name(name)
-        source = owner(module)
-        if source is None:
-            continue
+        source = owner[module]
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in runtime_imports(tree):
             if isinstance(node, ast.ImportFrom):
@@ -75,13 +101,13 @@ def package_imports(files: list[tuple[Path, Path]]) -> Iterator[tuple[Path, str,
             else:
                 targets = [alias.name for alias in node.names]
             for target in targets:
-                if dest := owner(target):
+                if dest := owner.get(target):
                     yield name, source, target, dest
 
 
 def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set[str]:
     """Each crossing as `<file> -> <module>`."""
-    allowed = {name: required_packages(name) for name in REQUIRES}
+    allowed = requirements(files)
     return {
         f"{name.as_posix()} -> {target}"
         for name, source, target, dest in package_imports(files)
@@ -95,6 +121,7 @@ def shared(files: list[tuple[Path, Path]], package: str) -> list[str]:
     A module that imports only core, and that another package uses as an option, may have to
     belong to core (rule 3).
     """
+    allowed = requirements(files)
     users: defaultdict[str, Counter[str]] = defaultdict(Counter)
     needs: defaultdict[str, set[str]] = defaultdict(set)
     for name, source, target, dest in set(package_imports(files)):
@@ -104,24 +131,13 @@ def shared(files: list[tuple[Path, Path]], package: str) -> list[str]:
             users[target][source] += 1
     lines = []
     for module, counts in sorted(users.items(), key=lambda item: (-item[1].total(), item[0])):
-        only_core = " (imports only core)" if needs[module] <= {owner("dimos.core")} else ""
+        only_core = " (imports only core)" if needs[module] <= {CORE} else ""
         importers = [
-            f"{source} {count}" + ("" if package in required_packages(source) else " as an option")
+            f"{source} {count}" + ("" if package in allowed[source] else " as an option")
             for source, count in sorted(counts.items())
         ]
         lines.append(f"{module}{only_core}: {', '.join(importers)}")
     return lines
-
-
-def misplaced(files: list[tuple[Path, Path]], root: Path = DIMOS_PROJECT_ROOT) -> list[str]:
-    """Files in the folder of another package: `packages/<package>/python/` holds only its own."""
-    errors = []
-    for path, name in files:
-        relative = path.relative_to(root)
-        package = owner(module_name(name))
-        if relative.parts[1] != package:
-            errors.append(f"{relative}: the map gives it to {package}")
-    return errors
 
 
 def left_behind(files: list[Path]) -> list[str]:
@@ -130,16 +146,12 @@ def left_behind(files: list[Path]) -> list[str]:
     `files` are relative to the root. A pull request from before the move adds its files
     there without a conflict, and nothing reads them.
     """
-    errors = []
-    for file in files:
-        package = owner(module_name(file))
-        place = f"packages/{package}/python/{file.as_posix()}" if package else "a package"
-        errors.append(f"{file}: move it to {place}")
-    return errors
+    return [f"{file}: move it to packages/<package>/python/{file}" for file in files]
 
 
 def main() -> None:
-    names = {name.removeprefix("dimos-"): name for name in REQUIRES}
+    files = python_files()
+    names = {name.removeprefix("dimos-"): name for name in requirements(files)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", choices=sorted(names))
     listing = parser.add_mutually_exclusive_group()
@@ -149,10 +161,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     package = names[args.package]
-    files = python_files()
     if args.files:
         for path, name in files:
-            if owner(module_name(name)) == package:
+            if source_folder(path, name).parent.name == package:
                 print(path.relative_to(DIMOS_PROJECT_ROOT).as_posix())
     elif args.shared:
         for line in shared(files, package):

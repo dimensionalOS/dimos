@@ -37,3 +37,14 @@ all_modules: dict[str, str] = {
 all_commands: dict[str, str] = {
     "nav-bench": "dimos.navigation.subcommands.nav_bench",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.simulation.scenes.mjcf": "dimos-simulation",
+    "dimos.simulation.scenes.procedural": "dimos-simulation",
+    "dimos.simulation.sensors.mujoco_raycaster": "dimos-simulation",
+    "dimos.simulation.sim_world.body": "dimos-simulation",
+    "dimos.simulation.sim_world.world": "dimos-simulation",
+    "dimos.simulation.sim_world.world_spec": "dimos-simulation",
+}

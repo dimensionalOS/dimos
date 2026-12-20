@@ -174,3 +174,31 @@ all_commands: dict[str, str] = {
     "hardware a1z": "dimos.robot.manipulators.subcommands.hardware.a1z",
     "hardware can": "dimos.robot.manipulators.subcommands.hardware.can",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.agents.agent": "dimos-agents",
+    "dimos.agents.mcp.mcp_server": "dimos-agents",
+    "dimos.agents.skills.teleop_skills": "dimos-agents",
+    "dimos.hardware.controllers.joycon.joycon_module": "dimos-hardware",
+    "dimos.hardware.sensors.camera.module": "dimos-hardware",
+    "dimos.hardware.sensors.camera.realsense.camera": "dimos-hardware",
+    "dimos.hardware.sensors.camera.webcam": "dimos-hardware",
+    "dimos.imitation.collection.episode_monitor": "dimos-imitation",
+    "dimos.imitation.collection.preset_buttons": "dimos-imitation",
+    "dimos.imitation.collection.profile": "dimos-imitation",
+    "dimos.imitation.collection.recorder": "dimos-imitation",
+    "dimos.imitation.dataprep.schema": "dimos-imitation",
+    "dimos.imitation.policy.lerobot.module": "dimos-imitation",
+    "dimos.simulation.engines.mujoco_arm_connection": "dimos-simulation",
+    "dimos.simulation.engines.mujoco_sim_module": "dimos-simulation",
+    "dimos.teleop.hosted.arm_command": "dimos-teleop",
+    "dimos.teleop.hosted.camera_mux": "dimos-teleop",
+    "dimos.teleop.hosted.hosted_stats": "dimos-teleop",
+    "dimos.teleop.hosted.robot_type": "dimos-teleop",
+    "dimos.teleop.keyboard.keyboard_teleop_module": "dimos-teleop",
+    "dimos.teleop.webxr.extensions": "dimos-teleop",
+    "dimos.teleop.webxr.headset_feed": "dimos-teleop",
+    "dimos.visualization.rerun.bridge": "dimos-visualization",
+}

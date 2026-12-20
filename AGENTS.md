@@ -124,7 +124,7 @@ packages/dimos-core/         # The dimos-core package
     │   │   ├── python_worker.py        # Forkserver workers + Actor IPC
     │   │   └── worker_manager*.py      # Worker pool protocol + Python implementation
     │   ├── global_config.py     # GlobalConfig (env vars, CLI flags, .env)
-    │   ├── packages.py          # Which package owns which module
+    │   ├── packages.py          # Names the package to install when an import fails
     │   └── run_registry.py      # Per-run tracking + log paths
     ├── cli/                     # `dimos` CLI entry point (typer), core's commands + TUI tools (spy, dtop)
     ├── protocol/                # Pub/sub, RPC and TF over the transports

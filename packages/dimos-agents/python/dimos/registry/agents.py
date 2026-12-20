@@ -57,3 +57,15 @@ all_commands: dict[str, str] = {
     "humancli": "dimos.agents.subcommands.humancli",
     "mcp": "dimos.agents.subcommands.mcp",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.control.tasks.operator_hold_task.operator_hold_spec": "dimos-control",
+    "dimos.control.tasks.operator_hold_task.operator_hold_task": "dimos-control",
+    "dimos.mapping.google_maps.google_maps": "dimos-mapping",
+    "dimos.mapping.osm.current_location_map": "dimos-mapping",
+    "dimos.models.segmentation.edge_tam": "dimos-models",
+    "dimos.models.vl.create": "dimos-models",
+    "dimos.models.vl.qwen": "dimos-models",
+}

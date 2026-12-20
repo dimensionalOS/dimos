@@ -41,3 +41,19 @@ all_commands: dict[str, str] = {
     "apriltag": "dimos.perception.subcommands.apriltag",
     "cameracalibrate": "dimos.perception.subcommands.cameracalibrate",
 }
+
+
+# A module of a package that this one does not require, and that package.
+optional_imports: dict[str, str] = {
+    "dimos.models.embedding.clip": "dimos-models",
+    "dimos.models.embedding.siglip": "dimos-models",
+    "dimos.models.segmentation.edge_tam": "dimos-models",
+    "dimos.models.segmentation.yoloe": "dimos-models",
+    "dimos.models.vl.create": "dimos-models",
+    "dimos.models.vl.openai": "dimos-models",
+    "dimos.models.vl.qwen": "dimos-models",
+    "dimos.perception.detection.detectors.dfine": "dimos-models",
+    "dimos.perception.detection.detectors.grounding_dino": "dimos-models",
+    "dimos.perception.detection.detectors.omdet": "dimos-models",
+    "dimos.perception.detection.detectors.owlv2": "dimos-models",
+}

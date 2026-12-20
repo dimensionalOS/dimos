@@ -1,5 +1,5 @@
-# The optional imports (rule 9 of docs/development/packages.md). Any other import that the package
-# map does not allow has no place here.
+# The optional imports (rule 9 of docs/development/packages.md). Any other import of a package
+# that the importing one does not require has no place here.
 dimos/agents/skills/google_maps_skill_container.py -> dimos.mapping.google_maps.google_maps
 dimos/agents/skills/navigation.py -> dimos.models.vl.qwen
 dimos/agents/skills/osm.py -> dimos.mapping.osm.current_location_map

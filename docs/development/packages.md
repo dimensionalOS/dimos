@@ -5,8 +5,8 @@ are public: core, agents, arms, astar, control, drone, hardware, imitation, mani
 mapping, models, navigation, orchestration, perception, robots, simulation, teleop, unitree,
 visualization and web. The twenty-first is the application, `packages/app/`, which is
 private. The root holds no Python code.
-The following rules and table describe the planned distributions. The boundary test applies
-the map to the current checkout.
+A file belongs to the package whose folder holds it, and a package requires what its
+`pyproject.toml` names. The boundary test reads both and applies the rules below.
 
 ## The rules
 
@@ -18,8 +18,8 @@ the map to the current checkout.
    constants, base classes without heavy imports and pure helpers for core messages.
 4. Code for one robot lives in that robot's package.
 5. Packages plug into core through one generated file each, in a folder all packages share:
-   `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands.
-   Core lists the folder. Core never imports a package by name. A command is a file in the
+   `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands,
+   and the modules of other packages that it imports as an option. Core lists the folder. Core never imports a package by name. A command is a file in the
    package's `subcommands/` folder. Packages from outside the repository keep the
    `dimos.blueprints` entry points.
 6. `@skill` is part of core, so any package can offer skills without the agent. The general
@@ -135,7 +135,7 @@ that move.
 
 | Package | Owns, of today's `dimos/` | Requires, besides core | Main weight |
 |---|---|---|---|
-| `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers listed in the map | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
+| `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, shared contracts and helpers in the folders of other packages | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping, astar | gtsam (backend `pgo`) |
@@ -157,10 +157,10 @@ that move.
 | `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | arms, control, hardware, mapping, navigation, orchestration, simulation | |
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway, the blueprints and demos that join packages, such as the five `habitat-*` blueprints in `simulation` and `coordinator-flowbase-keyboard-teleop` in `robot/flowbase` | everything | |
 
-The [package map](/packages/dimos-core/python/dimos/core/packages.py) lists the exact module prefixes,
-including individual files owned by another distribution. The longest matching
-dotted prefix wins. For example, mapping owns `dimos.mapping` and core owns
-`dimos.mapping.models`. The top-level `dimos/__init__.py` belongs to core.
+The table names folders. For a single file, the package folder that holds it decides.
+Mapping owns `dimos/mapping`, and `packages/dimos-core/python/dimos/mapping/models.py` is a
+file of core. `--files` of the [check](#checking-changes) lists the files of a package. The
+top-level `dimos/__init__.py` belongs to core.
 
 The application is never published. Its blueprints come with a checkout or the AppImage, and
 `dimos run` does not know them where only published packages are installed. A page that tells
@@ -220,7 +220,8 @@ The check reads the Python files under `packages/*/python/dimos/` and
 `packages/app/python/experimental/gateway/` that git does not ignore.
 It counts runtime imports, including imports inside functions, and skips imports
 guarded by `TYPE_CHECKING`. A package can
-import any sibling it requires directly or transitively. Only an optional import (rule 9)
+import any sibling it requires directly or transitively. The check takes that from the
+`dependencies` of each `pyproject.toml`. Only an optional import (rule 9)
 may cross a boundary beyond that, and each needs a line with the file and the imported module
 in the [whitelist](/packages/app/python/dimos/codebase_checks/package_boundaries_whitelist.txt).
 Remove the line when its last matching import disappears. An import that is not optional gets
@@ -249,15 +250,14 @@ A capability does not import a robot, not even as an option. The robot passes or
 what the capability needs. The Go2 publishes the calibration of its camera, and the skill that
 follows a person reads it from that stream.
 
-The check also knows where a package lives. A member, `packages/<package>/python/`, holds
-only files of its package. The root holds none: before the packages, the code sat in
-`dimos/` and `experimental/gateway/` of the root. A pull request from then adds its files
-there without a conflict, and nothing reads them. Such a file fails with the path to move it
-to.
+The root holds no code. Before the packages, the code sat in `dimos/` and
+`experimental/gateway/` of the root. A pull request from then adds its files there without a
+conflict, and nothing reads them. Such a file fails the check. Move it below
+`packages/<package>/python/`.
 
 To import an optional sibling, put the import inside the function that needs it and wrap it
-in `name_missing_package()` from the package map. When the sibling is not installed, the
-error names it:
+in `name_missing_package()` from `dimos.core.packages`. When the sibling is not installed,
+the error names it:
 
 ```python skip
 with name_missing_package("an SVG of a PointCloud2"):
@@ -272,6 +272,10 @@ In a checkout the command in the message is `uv sync --package dimos-mapping --i
 Outside the folder of the checkout it also has `--project` with the path of the checkout.
 A plain `uv sync` installs every package, so a package is missing there only after a sync
 of one package.
+
+Core holds no list of the packages. It takes the name from `optional_imports` in
+[the registry](#the-registry) file of the package that imports. Run the generator after
+adding an optional import, or the error stays a plain `ModuleNotFoundError`.
 
 Import the sibling before a library that comes with it, such as torch with `dimos-models`.
 Otherwise the missing library fails first, and the error does not name the package. At the
@@ -451,9 +455,9 @@ fixture from the `conftest.py` of another package. The
   module of core that runs without settings, and `replay` is a blueprint of core.
 - A test of core may read the recording of a robot by name with `get_data`. It turns the raw
   frames into core messages itself and does not import the types of the robot.
-- A test that checks a file of core together with another package stays next to that file.
-  The [package map](/packages/dimos-core/python/dimos/core/packages.py) names the test file with the package that owns
-  it, such as `dimos.memory.cli.test_render_store`.
+- A test that checks a file of core together with another package keeps the path of that
+  file as imported. It sits in the folder of the package that owns it, such as
+  `packages/app/python/dimos/memory/cli/test_render_store.py`.
 - A test of code that needs an optional sibling (rule 9) stays with that code and skips where
   the sibling is not installed. Skip above the first import that needs it, and name the
   registry file of the sibling. That file is there exactly when the package is:
@@ -465,8 +469,8 @@ fixture from the `conftest.py` of another package. The
 - A test that goes over every registered blueprint belongs to the application, such as
   `dimos.robot.test_all_blueprints`. A test that starts a blueprint by name belongs to the
   package of that blueprint or to one above it.
-- A demo or a test that joins packages can keep its path too. The map then names the package
-  that owns it, such as the application for `dimos.mapping.osm.demo_osm`.
+- A demo or a test that joins packages can keep its path as imported too, such as
+  `packages/app/python/dimos/mapping/osm/demo_osm.py` of the application.
 - A test that only needs some robot or some arm does not import a real one. Manipulation
   plans for the arm of `plain_arm_config()` in `dimos/manipulation/_manipulation_test_helpers.py`,
   and control calibrates the robots of `dimos/control/calibration/_toy_arm.py`. A test of what
@@ -475,9 +479,8 @@ fixture from the `conftest.py` of another package. The
   `dimos/agents/_agent_test_helpers.py`, as the Unitree skills do. The recording sits in a
   `fixtures/` folder next to the test. Check the result of the tool and not only the last
   answer, which is recorded and stays the same when the tool fails.
-- The map also names the test of a file that core owns inside the folder of another
-  package, such as `dimos.agents.test_annotation`. Without that line the test belongs to the
-  package of the folder.
+- The test of a file that core owns inside the folder of another package sits next to it in
+  core, such as `packages/dimos-core/python/dimos/agents/test_annotation.py`.
 - A `conftest.py` serves the tests below its folder in the same package. A fixture for
   tests of several packages lives in the root `conftest.py`, or in a support module that
   the root `conftest.py` loads, such as [`dimos/cli/run_test_support.py`](/packages/dimos-core/python/dimos/cli/run_test_support.py).
@@ -489,8 +492,9 @@ fixture from the `conftest.py` of another package. The
 
 Each package lists its blueprints, modules and CLI commands in a generated file,
 `dimos/registry/<name>.py`, named after the package without `dimos-`, such as `mapping.py`
-or `app.py`. The generator gives every name to the package that owns its file by the map.
-Run it after adding or renaming a blueprint, a module or a command file:
+or `app.py`. The generator gives every name to the package whose folder holds its file.
+Run it after adding or renaming a blueprint, a module or a command file, and after adding
+an optional import:
 
 ```bash
 uv run pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
@@ -502,8 +506,12 @@ uv run pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
 - A blueprint can import a package that is not installed (rule 9). Loading it then fails
   with the package to install, such as
   `blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents`.
+- `optional_imports` of the file holds each module that the package imports from a package
+  it does not require, with the name of that package. The error above takes the name from
+  there. The imports of tests are left out.
 - All packages of an install have one version. The merge stops when an installed package
-  has another version than `dimos-core`.
+  has another version than `dimos-core`. It asks every package with a registry file and
+  what such a package pins to its own version, which is how it finds `dimos-astar`.
 
 ## CLI commands
 

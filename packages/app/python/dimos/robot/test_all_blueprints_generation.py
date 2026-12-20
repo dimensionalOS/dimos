@@ -13,17 +13,21 @@
 # limitations under the License.
 
 import ast
+from collections import defaultdict
 from collections.abc import Generator, Iterator
 import difflib
 import keyword
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
 
 from dimos.codebase_checks import sources
-from dimos.core.packages import REGISTRY, owner
+from dimos.codebase_checks.import_paths import module_name as imported_name
+from dimos.codebase_checks.package_boundaries import owners, package_imports, requirements
+from dimos.core.packages import REGISTRY
 from dimos.robot import all_blueprints as merged
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
@@ -32,6 +36,8 @@ Registry = tuple[dict[str, str], dict[str, str], dict[str, str]]
 REGISTRY_FOLDER = REGISTRY.rpartition(".")[2]
 # A package keeps its CLI commands in a folder of this name, one file per command.
 COMMANDS_FOLDER = "subcommands"
+# A string that names a module, or something in it: "dimos.models.embedding.clip:CLIPModel".
+NAMED_MODULE = re.compile(r"dimos(\.\w+)+")
 
 IGNORED_FILES: set[str] = {
     "dimos/robot/all_blueprints.py",
@@ -70,8 +76,16 @@ def test_all_blueprints_is_current() -> None:
     roots = sources.dimos_dirs()
     folders = [root / REGISTRY_FOLDER for root in roots]
     registries = _scan_for_blueprints(roots)
+    files = {_package(root): _registry_file(root) for root in roots}
+    optional = {
+        files[package]: imports
+        for package, imports in _optional_imports(sources.python_files()).items()
+    }
+    for path in optional:
+        registries.setdefault(path, ({}, {}, {}))
     generated = {
-        path: _generate_registry_content(*registry) for path, registry in registries.items()
+        path: _generate_registry_content(*registry, optional.get(path, {}))
+        for path, registry in registries.items()
     }
     current = {path: path.read_text() for folder in folders for path in folder.glob("*.py")}
 
@@ -110,6 +124,9 @@ def test_all_blueprints_is_current() -> None:
         assert view == {
             name: path for registry in registries.values() for name, path in registry[index].items()
         }
+    assert merged.optional_imports == {
+        module: package for imports in optional.values() for module, package in imports.items()
+    }
 
 
 def _get_base_class_names(node: ast.ClassDef) -> list[str]:
@@ -224,8 +241,55 @@ def find_definitions(roots: list[Path]) -> Iterator[tuple[str, Path, Path, list[
         yield module_name, file_path, root, blueprint_vars, module_vars
 
 
+def _package(root: Path) -> str:
+    """The package of a source folder, `packages/<package>/python/dimos`."""
+    return root.parent.parent.name
+
+
+def _registry_file(root: Path) -> Path:
+    """The file that lists what the package of a source folder defines. It is named after it."""
+    return root / REGISTRY_FOLDER / f"{_package(root).removeprefix('dimos-')}.py"
+
+
+def _optional_imports(files: list[tuple[Path, Path]]) -> dict[str, dict[str, str]]:
+    """The modules that each package imports from a package it does not require.
+
+    Each module comes with the package that has it. Core names that package when the
+    import fails. `files` is what `python_files` returns. No wheel holds a test or a
+    support file of the tests, so their imports do not count. A module that a string names
+    counts: a table of models is imported by name.
+    """
+    allowed = requirements(files)
+    owner = owners(files)
+    optional: defaultdict[str, dict[str, str]] = defaultdict(dict)
+    for name, source, target, dest in package_imports(files):
+        if dest not in allowed[source] and not _is_test_only(name):
+            optional[source][target] = dest
+    for path, name in files:
+        # A registry file names the modules that this function gave it.
+        if _is_test_only(name) or name.parts[:2] == ("dimos", REGISTRY_FOLDER):
+            continue
+        source = owner[imported_name(name)]
+        for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            module = node.value.partition(":")[0]
+            if not NAMED_MODULE.fullmatch(module):
+                continue
+            # "dimos.web.server.Server" names a class of the module.
+            while module and module not in owner:
+                module = module.rpartition(".")[0]
+            if module and owner[module] not in allowed[source]:
+                optional[source][module] = owner[module]
+    return optional
+
+
+def _is_test_only(name: Path) -> bool:
+    return is_test_file(name) or "_test_" in name.stem
+
+
 def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
-    """Scan the folders that together hold the dimos package.
+    """Scan the folders that together hold the dimos package, one for each package.
 
     Returns what each package defines, by the file that lists it. The file sits in the
     source folder of the package's own files, so it moves with them.
@@ -238,12 +302,8 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
         if not blueprint_vars and not module_vars and command is None:
             continue
 
-        package = owner(module_name)
-        if package is None:
-            raise ValueError(f"No package owns {module_name}. See docs/development/packages.md.")
-        registry_file = root / REGISTRY_FOLDER / f"{package.removeprefix('dimos-')}.py"
         all_blueprints, all_modules, all_commands = registries.setdefault(
-            registry_file, ({}, {}, {})
+            _registry_file(root), ({}, {}, {})
         )
 
         for var_name in blueprint_vars:
@@ -307,6 +367,7 @@ def _generate_registry_content(
     all_blueprints: dict[str, str],
     all_modules: dict[str, str],
     all_commands: dict[str, str],
+    optional_imports: dict[str, str],
 ) -> str:
     lines = [
         "# Copyright 2025-2026 Dimensional Inc.",
@@ -333,6 +394,10 @@ def _generate_registry_content(
         "",
         "",
         *_dict_lines("all_commands", all_commands),
+        "",
+        "",
+        "# A module of a package that this one does not require, and that package.",
+        *_dict_lines("optional_imports", optional_imports),
         "",
     ]
 
@@ -443,8 +508,12 @@ def _ends_with_blueprint_method(node: ast.expr) -> bool:
     return False
 
 
+def _source_folder(tmp_path: Path, package: str) -> Path:
+    return tmp_path / "packages" / package / "python/dimos"
+
+
 def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
-    root = tmp_path / "dimos"
+    root = _source_folder(tmp_path, "dimos-mapping")
     runtime = root / "mapping/python"
     runtime.mkdir(parents=True)
     (runtime / "pyproject.toml").write_text('[project]\nname = "runtime"\n')
@@ -470,7 +539,7 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
 
 
 def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
-    root = tmp_path / "dimos"
+    root = _source_folder(tmp_path, "app")
     fixture_dir = root / "e2e_tests" / "domain_isolation"
     fixture_dir.mkdir(parents=True)
     (fixture_dir / "domain_fixture.py").write_text(
@@ -484,8 +553,8 @@ def test_each_package_lists_its_own_names_next_to_its_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
-    drone = tmp_path / "packages/dimos-drone/python/dimos"
-    mapping = tmp_path / "packages/dimos-mapping/python/dimos"
+    drone = _source_folder(tmp_path, "dimos-drone")
+    mapping = _source_folder(tmp_path, "dimos-mapping")
     for folder in (drone / "robot/drone", mapping / "mapping"):
         folder.mkdir(parents=True)
     (drone / "robot/drone/camera.py").write_text(
@@ -508,19 +577,58 @@ def test_each_package_lists_its_own_names_next_to_its_files(
     }
 
 
+def test_optional_imports_are_the_modules_of_packages_that_are_not_required(
+    tmp_path: Path,
+) -> None:
+    sources_of = {
+        "dimos-core": {"dimos/core/module.py": ""},
+        "dimos-models": {
+            "dimos/models/clip.py": "import dimos.core.module\n",
+            "dimos/models/siglip.py": "",
+            "dimos/models/yolo.py": "",
+        },
+        "dimos-perception": {
+            "dimos/perception/detect.py": (
+                "import dimos.core.module\ndef load():\n    import dimos.models.clip\n"
+            ),
+            "dimos/perception/table.py": 'MODELS = {"siglip": "dimos.models.siglip:SigLIP"}\n',
+            "dimos/perception/test_detect.py": "import dimos.models.yolo\n",
+            "dimos/registry/perception.py": 'optional_imports = {"dimos.models.yolo": "x"}\n',
+        },
+    }
+    files = []
+    for package, texts in sources_of.items():
+        folder = tmp_path / "packages" / package / "python"
+        folder.mkdir(parents=True)
+        requires = [] if package == "dimos-core" else ["dimos-core==0.1.0"]
+        (folder / "pyproject.toml").write_text(f"[project]\ndependencies = {requires}\n")
+        for name, text in texts.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+            files.append((folder / name, Path(name)))
+
+    assert _optional_imports(files) == {
+        "dimos-perception": {
+            "dimos.models.clip": "dimos-models",
+            "dimos.models.siglip": "dimos-models",
+        }
+    }
+
+
 @pytest.mark.parametrize("control_entry", ["shared = autoconnect()", "class Shared(Module): pass"])
 def test_a_name_that_two_packages_define_fails(tmp_path: Path, control_entry: str) -> None:
-    root = tmp_path / "dimos"
+    roots = []
     for folder, entry in (("mapping", "shared = autoconnect()"), ("control", control_entry)):
-        (root / folder).mkdir(parents=True)
-        (root / folder / "blueprints.py").write_text(entry)
+        roots.append(_source_folder(tmp_path, f"dimos-{folder}"))
+        (roots[-1] / folder).mkdir(parents=True)
+        (roots[-1] / folder / "blueprints.py").write_text(entry)
 
     with pytest.raises(ValueError, match="'shared': control and mapping"):
-        _scan_for_blueprints([root])
+        _scan_for_blueprints(roots)
 
 
 def test_an_empty_dictionary_is_generated_on_one_line() -> None:
-    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"}, {})
+    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"}, {}, {})
 
     assert "all_blueprints: dict[str, str] = {}\n" in content
     assert (
@@ -535,27 +643,34 @@ def _write_empty_files(root: Path, names: list[str]) -> None:
 
 
 def test_a_file_in_a_commands_folder_is_a_command_of_its_package(tmp_path: Path) -> None:
-    root = tmp_path / "dimos"
+    agents = _source_folder(tmp_path, "dimos-agents")
+    mapping = _source_folder(tmp_path, "dimos-mapping")
+    unitree = _source_folder(tmp_path, "dimos-unitree")
     _write_empty_files(
-        root,
+        mapping,
         [
             "mapping/subcommands/map.py",
             "mapping/subcommands/test_map.py",
             "mapping/subcommands/conftest.py",
-            "agents/subcommands/agent_send.py",
+        ],
+    )
+    _write_empty_files(agents, ["agents/subcommands/agent_send.py"])
+    _write_empty_files(
+        unitree,
+        [
             "robot/unitree/subcommands/hardware/g1.py",
             "robot/unitree/subcommands/map/global_.py",
         ],
     )
 
-    assert _scan_for_blueprints([root]) == {
-        root / "registry/agents.py": (
+    assert _scan_for_blueprints([agents, mapping, unitree]) == {
+        agents / "registry/agents.py": (
             {},
             {},
             {"agent-send": "dimos.agents.subcommands.agent_send"},
         ),
-        root / "registry/mapping.py": ({}, {}, {"map": "dimos.mapping.subcommands.map"}),
-        root / "registry/unitree.py": (
+        mapping / "registry/mapping.py": ({}, {}, {"map": "dimos.mapping.subcommands.map"}),
+        unitree / "registry/unitree.py": (
             {},
             {},
             {
@@ -567,18 +682,20 @@ def test_a_file_in_a_commands_folder_is_a_command_of_its_package(tmp_path: Path)
 
 
 def test_a_command_that_two_files_define_fails(tmp_path: Path) -> None:
-    root = tmp_path / "dimos"
-    _write_empty_files(root, ["mapping/subcommands/map.py", "robot/unitree/subcommands/map.py"])
+    mapping = _source_folder(tmp_path, "dimos-mapping")
+    unitree = _source_folder(tmp_path, "dimos-unitree")
+    _write_empty_files(mapping, ["mapping/subcommands/map.py"])
+    _write_empty_files(unitree, ["robot/unitree/subcommands/map.py"])
 
     with pytest.raises(
         ValueError,
         match=r"'map': dimos\.mapping\.subcommands\.map and dimos\.robot\.unitree\.subcommands\.map",
     ):
-        _scan_for_blueprints([root])
+        _scan_for_blueprints([mapping, unitree])
 
 
 def test_a_command_file_next_to_a_folder_of_its_name_fails(tmp_path: Path) -> None:
-    root = tmp_path / "dimos"
+    root = _source_folder(tmp_path, "app")
     _write_empty_files(root, ["evals/subcommands/evals.py", "evals/subcommands/evals/vqa.py"])
 
     with pytest.raises(ValueError, match=r"dimos\.evals\.subcommands\.evals is a file"):

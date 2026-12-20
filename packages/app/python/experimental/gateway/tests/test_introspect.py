@@ -78,7 +78,7 @@ def test_a_failed_import_names_the_dimos_package_or_the_library(
     assert introspect.missing_module(failed_load) == "xarm"
     assert introspect.missing_module(ValueError("no import failed")) is None
 
-    # A checkout from before the packages has no map of them.
+    # A checkout from before the packages cannot name one.
     monkeypatch.setitem(sys.modules, "dimos.core.packages", None)
     assert introspect.missing_module(models) == "dimos"
 
