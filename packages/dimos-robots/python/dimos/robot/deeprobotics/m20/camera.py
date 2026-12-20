@@ -96,7 +96,7 @@ class M20CameraRelay(Module):
         except ImportError as exc:
             raise ImportError(
                 f"PyAV unavailable, so the M20 cameras can't be relayed: {exc}. "
-                "Install it with the web extra: `uv sync --extra web`."
+                "Install it with: pip install dimos-robots, or uv sync in a checkout."
             ) from exc
 
     def __init__(self, **kwargs: Any) -> None:
