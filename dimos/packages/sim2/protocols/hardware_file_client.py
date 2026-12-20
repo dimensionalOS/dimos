@@ -34,6 +34,9 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 logger = setup_logger()
 
 HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
+# How long a fetch waits for a HardwareModule to provide everything before it fails naming what is missing (a world's
+# files are a few hundred MB at most; the skeleton check that gates a module's answers takes seconds).
+HARDWARE_FILES_TIMEOUT = 300.0
 
 
 def hardware_file_topics(namespace: str) -> tuple[str, str]:
@@ -78,8 +81,12 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
     return dict(zip(ordered, hashes, strict=True))
 
 
-def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
-    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it."""
+def fetch_hardware_files(
+    namespace: str, cache: Path = HARDWARE_FILES_CACHE, timeout: float = HARDWARE_FILES_TIMEOUT
+) -> Path:
+    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it;
+    an error naming what is still missing when the module has not provided it all within ``timeout`` s (a module whose
+    USD failed its check answers nothing, and a lost request is not asked again), never a wait for good."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
@@ -91,7 +98,8 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
         unsubscribe = responses.subscribe(fetching.on_reply)
         try:
             fetching.advance()
-            fetching.done.wait()
+            if not fetching.done.wait(timeout):
+                fetching.give_up(timeout)
         finally:
             unsubscribe()
     finally:
@@ -174,6 +182,24 @@ class _Fetching:
             self._asked |= set(fresh)
         for uri in fresh:
             self._publish(String(uri))
+
+    def give_up(self, timeout: float) -> None:
+        """Fail with what is still missing after ``timeout`` s."""
+        with self._lock:
+            if self.done.is_set():
+                return
+            if self.usd is None:
+                why = (
+                    f"the HardwareModule in {self.namespace!r} never answered in {timeout:.0f} s (is it running? its "
+                    f"USD may have failed its skeleton check: see its log)"
+                )
+            else:
+                missing = sorted(uri for uri in self._walk() if uri != HARDWARE_USD)
+                why = (
+                    f"the HardwareModule in {self.namespace!r} did not provide {len(missing)} files in {timeout:.0f} s: "
+                    f"{missing[:10]}"
+                )
+            self._fail(TimeoutError(why))
 
     def _fail(self, error: Exception) -> None:
         self.failure = error

@@ -329,3 +329,44 @@ def test_a_kept_file_sits_in_the_tree_itself_so_a_reader_resolving_links_finds_i
     # The Rust USD reader resolves a symlinked layer to the store, where the texture named beside it is not.
     assert laid_out and not [path for path in laid_out if path.is_symlink()]
     assert all(path.resolve().parent == path.parent.resolve() for path in laid_out)
+
+
+def test_a_module_that_never_answers_fails_the_fetch_naming_it(tmp_path: Path) -> None:
+    """A HardwareModule whose USD failed its skeleton check answers no request, and a lost request is not asked again:
+    the world waited on it for good, with nothing in any log. The fetch fails instead, naming the module."""
+    namespace = f"silent_{uuid.uuid4().hex[:8]}"
+    with pytest.raises(TimeoutError, match=namespace):
+        fetch_hardware_files(namespace, tmp_path / "cache", timeout=0.5)
+
+
+def test_a_module_that_leaves_a_file_unanswered_fails_the_fetch_naming_it(tmp_path: Path) -> None:
+    """The module announces its root.usda but never answers for one of its files: the fetch fails naming that file."""
+    namespace = f"partial_{uuid.uuid4().hex[:8]}"
+    with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce, asked):
+        answer = files.reply
+        withheld: list[str] = []
+
+        def withholding(uri: str) -> File:
+            if uri != HARDWARE_USD and not withheld:
+                withheld.append(uri)
+            if uri in withheld:
+                raise RuntimeError("dropped")  # never published, as a lost request would be
+            return answer(uri)
+
+        files.reply = withholding  # type: ignore[method-assign]
+        failures: list[BaseException] = []
+
+        def fetch() -> None:
+            try:
+                fetch_hardware_files(namespace, tmp_path / "cache", timeout=2.0)
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=fetch)
+        thread.start()
+        assert asked.wait(5)
+        announce()
+        thread.join(15)
+        assert not thread.is_alive(), "the fetch waited for good"
+        assert len(failures) == 1 and isinstance(failures[0], TimeoutError)
+        assert withheld[0] in str(failures[0])
