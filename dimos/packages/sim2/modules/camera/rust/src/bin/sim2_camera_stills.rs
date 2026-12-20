@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The live camera's drawing offline: stdin `{"camera", "usd", "bodies", "probe"}` then one `{"eye", "optical"}` per still; stdout per still RGB u8, then with probe depth f32 and body u32 (index in bodies + 1).
+//! The live camera's drawing offline: stdin `{"camera", "usd", "bodies", "probe", "moving"}` then one `{"eye", "optical", "poses"}` per still (with `moving`, `poses` places each of `bodies` by index); stdout per still RGB u8, then with probe depth f32 and body u32 (index in bodies + 1).
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 
 use serde::Deserialize;
 use sim2_camera::camera::{renderer, Camera};
-use usdcam::glam::{Mat3, Vec3};
+use usdcam::glam::{Mat3, Mat4, Vec3};
 use usdcam::probe::Probe;
 use usdcam::Pinhole;
 
@@ -31,12 +31,18 @@ struct Setup {
     bodies: Vec<String>,
     #[serde(default)]
     probe: bool,
+    /// `bodies` move: each still may pose them (`Still::poses`), as the live camera poses the world's moving bodies.
+    #[serde(default)]
+    moving: bool,
 }
 
 #[derive(Deserialize)]
 struct Still {
     eye: [f32; 3],
     optical: [[f32; 3]; 3],
+    /// World-from-body of each of `bodies` (column-major 4x4), by index; a body not given stays where the USD has it.
+    #[serde(default)]
+    poses: HashMap<usize, [f32; 16]>,
 }
 
 fn run() -> Result<(), String> {
@@ -55,7 +61,7 @@ fn run() -> Result<(), String> {
         .enumerate()
         .map(|(i, p)| (p.as_str(), i))
         .collect();
-    let body_of = |path: &str| index.get(path).map(|&body| (body, false));
+    let body_of = |path: &str| index.get(path).map(|&body| (body, setup.moving));
     let loaded = usdcam::cache::load(
         &setup.usd,
         &body_of,
@@ -86,7 +92,11 @@ fn run() -> Result<(), String> {
     let mut drawer = renderer(
         &setup.camera,
         &loaded,
-        &BTreeSet::new(),
+        &if setup.moving {
+            (0..setup.bodies.len()).collect()
+        } else {
+            BTreeSet::new()
+        },
         &BTreeSet::new(),
         usdcam::Format::Rgb,
     )?;
@@ -109,7 +119,16 @@ fn run() -> Result<(), String> {
         let still: Still = serde_json::from_str(&line).map_err(|e| e.to_string())?;
         let [x, y, z] = still.optical;
         let axes = Mat3::from_cols(Vec3::from(x), Vec3::from(y), Vec3::from(z));
-        let rgb = drawer.render(Vec3::from(still.eye), axes, &none)?;
+        let poses: HashMap<usize, Mat4> = still
+            .poses
+            .iter()
+            .map(|(&body, m)| (body, Mat4::from_cols_array(m)))
+            .collect();
+        let rgb = drawer.render(
+            Vec3::from(still.eye),
+            axes,
+            if poses.is_empty() { &none } else { &poses },
+        )?;
         out.write_all(&rgb).map_err(|e| e.to_string())?;
         if let Some(probe) = &mut probe {
             let (depth, body) = probe.render(Vec3::from(still.eye), axes)?;

@@ -396,7 +396,7 @@ impl View {
         )
     }
 
-    /// The bodies a sensor at `mounted_at` sees past: the body it is mounted in and what that body carries, and every body of `blind_to_robots`.
+    /// The bodies a sensor at `mounted_at` sees past: the body it is mounted in and what that body carries, and every body of `blind_to_robots`. A sensor fixed to the world (fused into its body) has no body of its own to see past: the world and what is fixed to it (the roots other things move under) stay in sight.
     pub fn blind(
         &mut self,
         mounted_at: Option<&str>,
@@ -405,8 +405,10 @@ impl View {
         let mut blind = BTreeSet::new();
         if let Some(frame) = mounted_at {
             let frame = self.frame(frame)?;
-            blind.insert(self.mount(frame));
-            blind.extend(self.carried_by(frame));
+            if self.body_of(frame) != 0 {
+                blind.insert(self.mount(frame));
+                blind.extend(self.carried_by(frame));
+            }
         }
         for robot in blind_to_robots {
             if let Some(root) = self.root(robot) {
@@ -454,5 +456,85 @@ impl View {
             body = parent;
         }
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A world with a camera site fixed to it, a fixed `traffic/anchor` with a sliding `traffic/agent` under it, and
+    /// a free `robot/base` carrying a fixed `robot/camera` with its own site.
+    fn world() -> View {
+        let n = 5;
+        let shapes = Shapes {
+            body_names: [
+                "world",
+                "traffic/anchor",
+                "traffic/agent",
+                "robot/base",
+                "robot/camera",
+            ]
+            .map(String::from)
+            .to_vec(),
+            joint_names: vec!["traffic/agent_x".into(), "robot/free".into()],
+            site_names: vec!["watch/camera_optical".into(), "robot/camera_optical".into()],
+            gravity: [0.0, 0.0, -9.81],
+            qpos0: vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            body_parent: vec![0, 0, 1, 0, 3],
+            body_pos: vec![[0.0; 3]; n],
+            body_quat: vec![[1.0, 0.0, 0.0, 0.0]; n],
+            body_mocap: vec![-1; n],
+            body_jntadr: vec![-1, -1, 0, 1, -1],
+            body_jntnum: vec![0, 0, 1, 1, 0],
+            body_weld: vec![0, 0, 2, 3, 3],
+            body_geomnum: vec![1, 0, 1, 1, 1],
+            jnt_kind: vec![JointKind::Slide, JointKind::Free],
+            jnt_qposadr: vec![0, 1],
+            jnt_pos: vec![[0.0; 3]; 2],
+            jnt_axis: vec![[1.0, 0.0, 0.0]; 2],
+            site_body: vec![0, 4],
+            site_pos: vec![[0.0; 3]; 2],
+            site_quat: vec![[1.0, 0.0, 0.0, 0.0]; 2],
+            geom_body: vec![],
+            geom_type: vec![],
+            geom_group: vec![],
+            geom_alpha: vec![],
+            geom_size: vec![],
+            geom_rbound: vec![],
+            geom_pos: vec![],
+            geom_quat: vec![],
+            geom_mesh: vec![],
+            mesh_vertadr: vec![],
+            mesh_vertnum: vec![],
+            mesh_faceadr: vec![],
+            mesh_facenum: vec![],
+            mesh_vert: vec![],
+            mesh_face: vec![],
+        };
+        View::new(Arc::new(shapes))
+    }
+
+    #[test]
+    fn a_sensor_fixed_to_the_world_sees_everything_moving_under_its_fixed_roots() {
+        // the traffic watch camera, welded to a static spawn point, is fused into the world: it used to be blind to
+        // the world and to traffic/anchor, so to every traffic agent
+        let mut view = world();
+        let blind = view.blind(Some("watch/camera_optical"), &[]).unwrap();
+        assert!(blind.is_empty(), "{blind:?}");
+    }
+
+    #[test]
+    fn a_sensor_on_a_robot_sees_past_its_own_housing_and_its_robot() {
+        let mut view = world();
+        assert_eq!(
+            view.blind(Some("robot/camera_optical"), &[]).unwrap(),
+            BTreeSet::from([4])
+        );
+        let robot = vec!["robot".to_string()];
+        assert_eq!(
+            view.blind(Some("robot/camera_optical"), &robot).unwrap(),
+            BTreeSet::from([3, 4])
+        );
     }
 }
