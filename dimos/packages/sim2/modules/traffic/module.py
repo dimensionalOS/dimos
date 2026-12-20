@@ -182,9 +182,14 @@ class TrafficSim(SimSensor):
             with self._world.lock:
                 names, rows = self._world.joints(robot)
                 now = self._world.time
-            dt = period if last is None else min(max(now - last, 1e-3), 0.25)
+            # all the world time since the last tick, in steps of at most a period (clamped, bodies snapped back each tick)
+            dt = period if last is None else max(now - last, 1e-3)
             last = now
-            traffic.step(dt, self._robots())
+            robots, steps = self._robots(), max(1, math.ceil(dt / period - 1e-9))
+            jumped = set()
+            for _ in range(steps):
+                traffic.step(dt / steps, robots)
+                jumped |= {a.name for a in traffic.agents if a.jumped}
             q = {name: float(row[0]) for name, row in zip(names, rows, strict=True)}
             commands: list[JointCommand | CborKeyValueCommand] = []
             for agent in traffic.agents:
@@ -196,7 +201,7 @@ class TrafficSim(SimSensor):
                 last_heading[agent.name] = agent.heading
                 # the body is put where its agent is (a jump lands at once) and carried at its velocity till the next tick
                 vx, vy = (float(v) for v in agent.velocity)
-                if agent.jumped:
+                if agent.name in jumped:
                     yaw_rate = 0.0  # it lands facing its new way, without spinning there
                 # carried at its velocity turned half a tick on, so its way and its facing stay within half a tick's turn
                 half = yaw_rate * dt / 2

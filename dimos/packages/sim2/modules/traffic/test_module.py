@@ -427,3 +427,26 @@ def test_a_turning_car_body_never_slides_sideways(
     _run(tmp_path, monkeypatch, 20.0, (1.0,), probe)
     assert len(shares) > 20
     assert np.percentile(shares, 90) < 0.75, np.percentile(shares, 90)
+
+
+def test_a_slow_tick_steps_the_runtime_through_all_the_world_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ticks twelve periods apart (a busy module): the runtime covers all the world time between them, so where a
+    walker's body has been carried to by a tick is where the tick puts its agent (with the step clamped to a quarter
+    second, walkers fell behind the world and snapped back 0.4 m twice a second live)."""
+    gaps: list[float] = []
+    carried: dict[str, np.ndarray] = {}
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        data = world.backend.data
+        for agent in sim._traffic.agents:
+            if agent.kind != "pedestrian":
+                continue
+            if agent.name in carried and float(np.linalg.norm(agent.velocity)) > 0.5:
+                gaps.append(math.dist(carried[agent.name], agent.xy))
+            carried[agent.name] = data.body(f"{_SPOT}/{agent.name}").xpos[:2].copy()
+
+    _run(tmp_path, monkeypatch, 12.0, (12.0,), probe)
+    assert len(gaps) > 5
+    assert np.median(gaps) < 0.1, np.round(gaps, 2)
