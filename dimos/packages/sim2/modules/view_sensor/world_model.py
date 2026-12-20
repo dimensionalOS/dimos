@@ -156,9 +156,7 @@ def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) 
 
 
 def shell_visual_meshes(spec: mujoco.MjSpec, geoms: list[Any] | None = None) -> None:
-    """Each mesh only geoms that collide with nothing use (a look: a tree's leaf cards, a sign's face) gets shell
-    inertia: MuJoCo works out every mesh's inertia when it compiles it, even one discardvisual then drops, and refused a
-    flat or open one ("mesh volume is too small"), and with it the whole world. Its area is all a shell needs."""
+    """Give shell inertia to each mesh used only by non-colliding geoms, so MuJoCo compiles a flat or open one."""
     geoms = spec_geoms(spec) if geoms is None else geoms
     colliding = {
         geom.meshname for geom in geoms if geom.meshname and (geom.contype or geom.conaffinity)

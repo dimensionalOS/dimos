@@ -80,12 +80,13 @@ class TrafficSimConfig(SimSensorConfig):
             raise ValueError("TrafficSim needs a scene (or traffic layer) with a traffic map")
         traffic = _traffic(values)
         mount = np.array(values.get("mount_xyz", (0.0, 0.0, 0.0)), dtype=float)
-        bodies = [
-            AgentBody(a.name, a.kind, tuple(float(v) for v in np.array([*a.xy, a.z]) - mount))
-            for a in traffic.agents
-        ]  # type: ignore[arg-type]
+        bodies = []
+        for a in traffic.agents:
+            x, y, z = (float(v) for v in np.array([*a.xy, a.z]) - mount)
+            bodies.append(AgentBody(a.name, a.kind, (x, y, z)))
         looks, walks = _looks(traffic)
-        text = agents_usd(bodies, int(values.get("seed", 0)), looks, walks)
+        rate_hz = values.get("rate_hz", cls.model_fields["rate_hz"].default)
+        text = agents_usd(bodies, float(rate_hz), int(values.get("seed", 0)), looks, walks)
         path = _CACHE / f"agents_{hashlib.sha256(text.encode()).hexdigest()[:16]}.usda"
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
@@ -134,7 +135,7 @@ class TrafficSim(SimSensor):
     @rpc
     def agent_states(self) -> list[list[float]]:
         """Every agent's x, y, z, heading, vx, vy in the scene's frame, as the runtime has it."""
-        return self._traffic.states().tolist()
+        return [[float(v) for v in row] for row in self._traffic.states()]
 
     async def main(self) -> AsyncIterator[None]:
         self._world = self.mirror_world()
@@ -173,7 +174,7 @@ class TrafficSim(SimSensor):
             a.name: walks[look]
             for a, (look, _) in zip(
                 traffic.agents, dress(traffic.agents, config.seed, looks), strict=True
-            )  # type: ignore[arg-type]
+            )
             if a.kind == "pedestrian" and look in walks
         }
         phase = {name: 0.0 for name in walking}
@@ -224,7 +225,7 @@ class TrafficSim(SimSensor):
                             f"{robot}/{joint}", SET_JOINT_STATE, [float(v) for v in state]
                         )
                     )
-                damping, stiffness, yaw_damping = gains(agent.kind)
+                damping, stiffness, yaw_damping = gains(agent.kind, config.rate_hz)
                 commands.append(
                     JointCommand(
                         robot, (x, y), velocity=(vx, vy), kp=(0.0, 0.0), kd=(damping, damping)
@@ -260,9 +261,7 @@ class TrafficSim(SimSensor):
 def _walk_commands(
     robot: str, name: str, walk: Walk, phase: dict[str, float], speed: float, dt: float, now: float
 ) -> list[CborKeyValueCommand]:
-    """A walker's limb hinges set where its walk cycle has them now, carried at the cycle's rate until the next tick.
-    Slower than the cycle's own pace, its stride and its cadence both shrink with the square root of the speed (so the
-    feet keep pace with the ground and a walker stopping comes to stand); faster, it takes the cycle's strides quicker."""
+    """A walker's limb hinges where its walk cycle has them now; below the cycle's pace, stride and cadence scale with sqrt(speed)."""
     swing = min(1.0, math.sqrt(speed * walk.seconds / walk.stride))
     rate = speed / (walk.stride * swing) if swing > 0 else 0.0
     here, ahead = walk.at(phase[name]), walk.at(phase[name] + rate * dt)

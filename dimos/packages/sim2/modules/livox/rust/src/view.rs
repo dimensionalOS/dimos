@@ -463,8 +463,7 @@ impl View {
 mod tests {
     use super::*;
 
-    /// A world with a camera site fixed to it, a fixed `traffic/anchor` with a sliding `traffic/agent` under it, and
-    /// a free `robot/base` carrying a fixed `robot/camera` with its own site.
+    /// A world-fixed camera site, a fixed `traffic/anchor` over a sliding `traffic/agent`, and a free `robot/base` with a camera.
     fn world() -> View {
         let n = 5;
         let shapes = Shapes {
@@ -517,8 +516,7 @@ mod tests {
 
     #[test]
     fn a_sensor_fixed_to_the_world_sees_everything_moving_under_its_fixed_roots() {
-        // the traffic watch camera, welded to a static spawn point, is fused into the world: it used to be blind to
-        // the world and to traffic/anchor, so to every traffic agent
+        // a camera welded to a static spawn point is fused into the world, so it sees the world and every traffic agent
         let mut view = world();
         let blind = view.blind(Some("watch/camera_optical"), &[]).unwrap();
         assert!(blind.is_empty(), "{blind:?}");

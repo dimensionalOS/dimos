@@ -75,32 +75,26 @@ class Crosswalk:
 
 @dataclass
 class Junction:
-    """An intersection's box (``outline``, out to its stop lines) and the connector ``lanes`` crossing it: a car enters
-    one only when no car holds a connector crossing its way, and, with ``phases`` (signals), only while its phase is
-    green: each phase the connectors moving together, green ``green`` s then ``clearance`` s all red. Without phases
-    it is an all-way stop."""
+    """An intersection: signalled by ``phases`` (green ``green`` s, then ``clearance`` s all red), else an all-way stop."""
 
     name: str
-    outline: NDArray[np.float64]  # (n, 3)
-    lanes: list[str] = field(default_factory=list)
-    phases: list[list[str]] = field(default_factory=list)
+    outline: NDArray[np.float64]  # (n, 3), out to its stop lines
+    lanes: list[str] = field(default_factory=list)  # the connectors crossing it
+    phases: list[list[str]] = field(default_factory=list)  # each the connectors moving together
     green: float = 20.0
     clearance: float = 4.0
 
 
 @dataclass
 class Walk:
-    """A look's walk cycle, from its model's root prim (``dimos:walk:*``): rigid ``parts`` (child prims of the model, each
-    hinged about the body's left axis +Y at its ``pivot`` in the model frame, on its ``parent`` part, "torso" the body
-    itself), their ``angles`` (frames x parts, radians, one looping cycle; standing is 0), the ``stride`` (m) the body
-    covers in one cycle and the cycle's ``seconds`` at its own pace."""
+    """A look's walk cycle, from its model's root prim (``dimos:walk:*``)."""
 
-    parts: list[str]
-    parents: list[str]
-    pivots: NDArray[np.float64]
-    angles: NDArray[np.float64]
-    stride: float
-    seconds: float
+    parts: list[str]  # rigid child prims of the model, each hinged about +Y
+    parents: list[str]  # each part's parent part, "torso" the body itself
+    pivots: NDArray[np.float64]  # each hinge in the model frame
+    angles: NDArray[np.float64]  # (frames, parts) radians over one looping cycle; standing is 0
+    stride: float  # m covered in one cycle
+    seconds: float  # one cycle at its own pace
 
     def at(self, phase: float) -> NDArray[np.float64]:
         """The parts' angles at ``phase`` (cycles; looping), between frames linearly."""
@@ -130,13 +124,11 @@ def _walk(model: Any) -> Walk | None:
 
 @dataclass
 class Look:
-    """How agents of a ``kind`` (vehicle, pedestrian) may look: a model (``asset``, a path relative to the traffic layer, as
-    the scene's own objects name the library) at ``scale``. Written as a class prim (abstract: never drawn where it is
-    written), which an engine's agent body inherits, so the scene, not the engine, carries the files."""
+    """How agents of a ``kind`` may look: a model written as a class prim an engine's agent body inherits."""
 
     name: str
-    kind: str
-    asset: str
+    kind: str  # vehicle or pedestrian
+    asset: str  # relative to the traffic layer
     scale: float = 1.0
     path: str = ""  # where a scene composes it (filled when read)
     walk: Walk | None = None  # its model's walk cycle (filled when read)

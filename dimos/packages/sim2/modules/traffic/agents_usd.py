@@ -16,20 +16,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import math
+from typing import Protocol
 
 import numpy as np
 
 from dimos.packages.sim2.traffic.map import Walk
 
 ROOT = "traffic_agents"
-# Velocity servo damping per kg (N s/m per kg): a body reaches a commanded speed in ~36 ms, as PedestrianSim's.
-DAMPING_PER_KG = 28.0
-# The z servo holds the ground height: stiff enough that gravity sags it under 1 cm.
-Z_STIFFNESS_PER_KG = 1500.0
 MASS = {"pedestrian": 70.0, "car": 300.0}
-# Inertia about the up axis (kg m^2); the yaw servo's damping is 30 per unit, so it too settles in ~33 ms.
+# Inertia about the up axis (kg m^2).
 YAW_INERTIA = {"pedestrian": 1.4, "car": 100.0}
 INERTIA = {"pedestrian": (18.0, 18.0, 1.4), "car": (60.0, 80.0, 100.0)}
 
@@ -64,16 +62,20 @@ def servo_names(name: str) -> tuple[str, str, str, str]:
 
 
 def _shape(
-    kind: str, name: str, translate: Sequence[float], color: Sequence[float], **size: float
+    kind: str,
+    name: str,
+    translate: Sequence[float],
+    color: Sequence[float],
+    scale: Sequence[float] | None = None,
+    **size: float,
 ) -> str:
-    attrs = "".join(f"\n                double {k} = {v}" for k, v in size.items() if k != "scale")
-    scale = size.get("scale")
+    attrs = "".join(f"\n                double {k} = {v}" for k, v in size.items())
     ops = ['"xformOp:translate"'] + (['"xformOp:scale"'] if scale is not None else [])
     scale_line = (
         f"\n                float3 xformOp:scale = ({scale[0]}, {scale[1]}, {scale[2]})"
         if scale is not None
         else ""
-    )  # type: ignore[index]
+    )
     return f'''
             def {kind} "{name}" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -96,21 +98,19 @@ def _person(color: Sequence[float]) -> str:
     return (
         _shape("Capsule", "left_leg", (0, 0.1, 0.46), legs, radius=0.08, height=0.72)
         + _shape("Capsule", "right_leg", (0, -0.1, 0.46), legs, radius=0.08, height=0.72)
-        + _shape("Cube", "torso", (0, 0, 1.18), color, size=1, scale=(0.26, 0.45, 0.58))  # type: ignore[arg-type]
+        + _shape("Cube", "torso", (0, 0, 1.18), color, size=1, scale=(0.26, 0.45, 0.58))
         + _shape("Sphere", "head", (0, 0, 1.64), (0.87, 0.67, 0.53), radius=0.11)
     )
 
 
 def _car(color: Sequence[float]) -> str:
-    return (
-        _shape("Cube", "body", (0, 0, 0.62), color, size=1, scale=(4.5, 1.8, 0.75))  # type: ignore[arg-type]
-        + _shape("Cube", "cabin", (-0.3, 0, 1.22), (0.15, 0.17, 0.2), size=1, scale=(2.4, 1.6, 0.5))  # type: ignore[arg-type]
+    return _shape("Cube", "body", (0, 0, 0.62), color, size=1, scale=(4.5, 1.8, 0.75)) + _shape(
+        "Cube", "cabin", (-0.3, 0, 1.22), (0.15, 0.17, 0.2), size=1, scale=(2.4, 1.6, 0.5)
     )
 
 
 def _look(path: str, color: Sequence[float] | None) -> str:
-    """The scene's look at ``path`` (a traffic look class prim: a model the scene carries), inherited, so this USD names
-    no file; a car painted ``color`` through its body_color."""
+    """The scene's look class prim at ``path``, inherited so this USD names no file; a car painted ``color`` through its body_color."""
     paint = (
         f"\n                color3f primvars:body_color = ({color[0]}, {color[1]}, {color[2]})"
         if color is not None
@@ -126,8 +126,7 @@ def _look(path: str, color: Sequence[float] | None) -> str:
 
 
 def _part(path: str, pivot: Sequence[float]) -> str:
-    """One rigid part of a walking look (``path``: the look class's part prim, drawn in the model frame), in a body
-    whose origin is the part's ``pivot``."""
+    """One rigid part of a walking look (``path``, in the model frame) in a body whose origin is its ``pivot``."""
     return f"""
             def Xform "look" (
                 prepend inherits = <{path}>
@@ -144,15 +143,20 @@ def walk_joint(name: str, part: str) -> str:
     return f"{name}_{part}"
 
 
+class _Kinded(Protocol):
+    @property
+    def kind(self) -> str: ...
+
+
 def dress(
-    agents: Sequence[AgentBody], seed: int = 0, looks: dict[str, Sequence[str]] | None = None
+    agents: Sequence[_Kinded], seed: int = 0, looks: Mapping[str, Sequence[str]] | None = None
 ) -> list[tuple[str | None, tuple[float, float, float]]]:
     """Each agent's look (a look prim path from ``looks``: kind -> paths, None for simple shapes) and colour, drawn from ``seed``."""
     rng = np.random.default_rng(seed)
     out: list[tuple[str | None, tuple[float, float, float]]] = []
     for agent in agents:
         choices = (looks or {}).get(agent.kind) or []
-        look = choices[rng.integers(len(choices))] if choices else None
+        look = choices[int(rng.integers(len(choices)))] if choices else None
         palette = PAINT if agent.kind == "car" else SHIRTS
         color = (
             palette[rng.integers(len(palette))]
@@ -219,30 +223,30 @@ def _actuator(name: str, joint_path: str, limit: float) -> str:
 '''
 
 
-def gains(kind: str) -> tuple[float, float, float]:
-    """(velocity damping, z stiffness, yaw damping) of an agent's servos."""
+def gains(kind: str, rate_hz: float) -> tuple[float, float, float]:
+    """(velocity damping, z stiffness, yaw damping) of an agent's servos: critically damped, with the control rate as bandwidth."""
+    bandwidth = 2 * math.pi * rate_hz
     mass = MASS[kind] + 3.0
-    return DAMPING_PER_KG * mass, Z_STIFFNESS_PER_KG * mass, 30.0 * YAW_INERTIA[kind]
+    return 2 * bandwidth * mass, bandwidth**2 * mass, 2 * bandwidth * YAW_INERTIA[kind]
 
 
-def xy_force_limit(kind: str) -> float:
+def xy_force_limit(kind: str, rate_hz: float) -> float:
     """The force (N) an agent's x and y servos give at most: six times what its damping gives at 1 m/s."""
-    return 6.0 * gains(kind)[0]
+    return 6.0 * gains(kind, rate_hz)[0]
 
 
 def agents_usd(
     agents: Sequence[AgentBody],
+    rate_hz: float,
     seed: int = 0,
-    looks: dict[str, Sequence[str]] | None = None,
-    walks: dict[str, Walk] | None = None,
+    looks: Mapping[str, Sequence[str]] | None = None,
+    walks: Mapping[str, Walk] | None = None,
 ) -> str:
-    """The USD text of ``agents``' bodies, colours (and looks, from ``looks``: kind -> the scene's look prim paths) drawn
-    from ``seed``; a person whose look walks (``walks``: look path -> its cycle) gets a body per limb part, each on a
-    hinge the runtime swings."""
+    """The USD of ``agents``' bodies, looks and colours drawn from ``seed``, a walking look's limbs each on a hinge."""
     links, actuators = [], []
     for agent, (look, color) in zip(agents, dress(agents, seed, looks), strict=True):
         x, y, z, yaw = servo_names(agent.name)
-        damping, stiffness, yaw_damping = gains(agent.kind)
+        damping, stiffness, yaw_damping = gains(agent.kind, rate_hz)
         mass = MASS[agent.kind]
         at = agent.start
         walk = (walks or {}).get(look) if look is not None and agent.kind == "pedestrian" else None
@@ -342,7 +346,7 @@ def agents_usd(
         )
         links += limbs
         geometry = f"/{ROOT}/Geometry"
-        limit = xy_force_limit(agent.kind)
+        limit = xy_force_limit(agent.kind, rate_hz)
         actuators += [
             _actuator(x, f"{geometry}/{agent.name}_xl/{x}", limit),
             _actuator(y, f"{geometry}/{agent.name}_yl/{y}", limit),

@@ -12,19 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The traffic a map's flow asks for, moved step by step with no simulator: people on walkways, cars in lanes.
-
-Soft rails: each agent follows its walkway or lane at its own sideways offset, which drifts slowly (a random walk pulled
-back to a preferred offset) inside the path's wander band, so no two trace the same line. People walk, jog, stop now
-and then (some at a bench or a door), and walk in groups of 2-3 side by side; they steer round each other, the
-obstacles and the robots by choosing, among sampled velocities, the one nearest what they want that collides with
-nothing for the next couple of seconds. Cars keep their gap with IDM (to cars, robots and people ahead, and to anyone on
-a crosswalk they reach), slow for curves, wait at a junction's stop line until they may cross it (a green phase or their
-turn at an all-way stop, no car holding a way across theirs, room past it), and some park: past a free spot, then back into it along an S-curve, stay a
-while, and pull out again. Every run with the same seed and steps is the same; nothing reads the clock.
-
-An engine moves its bodies to ``Traffic.agents`` after each ``step`` (sim2's TrafficSim does it with velocity servos).
-"""
+"""The traffic a map's flow asks for (people on walkways, cars in lanes), stepped deterministically with no simulator."""
 
 from __future__ import annotations
 
@@ -202,8 +190,7 @@ class Traffic:
                 self.holders[j][i] = agent.path
 
     def _init_junctions(self, tmap: TrafficMap) -> None:
-        """Each junction's connectors, signal phases and a random start in its cycle; which connectors cross (their
-        lines come within a car's width), so two cars never hold crossing ways at once."""
+        """Each junction's connectors, phases, random start in its cycle, and which connectors cross (within a car's width)."""
         self.junctions = tmap.junctions
         self.junction_of = {
             c: j for j, jn in enumerate(tmap.junctions) for c in jn.lanes if c in self.lanes
@@ -450,9 +437,7 @@ class Traffic:
         pace_cap = self.flow.walk_speed[1] + float(np.linalg.norm(catch_up))
         if float(np.linalg.norm(velocity)) > pace_cap:
             velocity = velocity * pace_cap / float(np.linalg.norm(velocity))
-        # held up face to face (a crowd coming the other way, as wide as the path): keep right, as people do, and the
-        # longer it gets nowhere the less it will just stand there (a step back or aside to make room), so the two
-        # sides sort themselves into files and pass instead of waiting on each other for good
+        # held up face to face: keep right, and the longer it is stuck the readier to step aside, so both sides pass
         pace = float(np.linalg.norm(want))
         if agent.mode == "walk" and pace > 0.3 and float(velocity @ want) / pace < 0.1:
             agent.held += dt
@@ -483,9 +468,7 @@ class Traffic:
             agent.heading += float(np.clip(turn, -3.0 * dt, 3.0 * dt))
 
     def _clear_offset(self, agent: Agent, path: Path, look: float = 4.0) -> float:
-        """The offset across its walkway nearest its own whose way ahead (to ``look`` m on) misses every obstacle: it
-        picks its side round a planter or a bench before it reaches it, as people do, instead of walking into a pocket
-        between two of them that local avoidance alone never leaves; its own offset when every side is blocked."""
+        """The offset nearest its own whose way ahead (``look`` m) misses every obstacle; its own when every side is blocked."""
         if not len(self.obstacles):
             return agent.offset
         near = self.obstacles[
@@ -534,11 +517,9 @@ class Traffic:
         horizon: float = 2.5,
         impatience: float = 0.0,
     ) -> NDArray[np.float64]:
-        """The sampled velocity nearest ``want`` that hits nothing (agents, robots, obstacles) within ``horizon`` s;
-        standing still costs more the longer (``impatience`` s) it has got nowhere."""
+        """The sampled velocity nearest ``want`` that hits nothing within ``horizon`` s; standing costs more the longer it is stuck."""
         pace = float(np.linalg.norm(want))
-        # a step aside in any direction, always on offer: someone standing (stopped, sitting, waiting for their group)
-        # still gets out of the way of a robot or a crowd coming at them
+        # a step aside in any direction, always on offer, so someone standing still gets out of the way
         around = np.radians(np.arange(0, 360, 30))
         escapes = 1.0 * np.stack([np.cos(around), np.sin(around)], 1)
         if pace < 1e-3:
@@ -599,8 +580,7 @@ class Traffic:
     def _gap_ahead(
         self, i: int, agent: Agent, everyone: NDArray[np.float64]
     ) -> tuple[float, float]:
-        """Distance to and speed of the nearest body in its way along its own path ahead (its lane, then the lane it
-        goes on to: round a corner or a U-turn too), bumper to edge."""
+        """Distance (bumper to edge) to and speed of the nearest body in its way along its path ahead, into the next lane too."""
         forward = np.array([math.cos(agent.heading), math.sin(agent.heading)])
         ahead = self._path_ahead(agent, 50.0)
         gap, speed = math.inf, 0.0
@@ -608,8 +588,7 @@ class Traffic:
         near = np.nonzero(np.sum((everyone[:, :2] - agent.xy) ** 2, 1) < 55.0**2)[0]
         near = near[near != i]
         if len(near):
-            # how far each body reaches back toward it: a car its half length (everyone holds its half width), and a
-            # car pulled up to back into a spot the room it needs behind it, so a car behind never waits in its way
+            # how far each body reaches back toward it: half its width, a car half its length plus room to back into a spot
             reach = everyone[near, 4].copy()
             for n, k in enumerate(near):
                 if k < len(self.agents) and self.agents[k].kind == "car":
@@ -642,8 +621,7 @@ class Traffic:
         return max(gap, 0.01), speed
 
     def _path_ahead(self, agent: Agent, distance: float) -> NDArray[np.float64]:
-        """(n, 3): x, y and distance along, every metre of the way it will drive from just ahead of it out to
-        ``distance`` m: on along its lane at its offset, then on into the lane it turns onto (and the first after)."""
+        """(n, 3) x, y and distance along, every metre of the way it will drive out to ``distance`` m, across lanes."""
         points, lane_name, s, travelled = [], agent.path, agent.s, 0.0
         for _ in range(4):
             lane = self.lanes[lane_name]
@@ -656,8 +634,7 @@ class Traffic:
             if not nxt:
                 break
             following = self._turn(agent) if lane_name == agent.path else nxt[0]
-            # not let into the junction yet: its way ends at the stop line, and who is inside is the gate's business
-            # (counting them, it would stop short of the line for a car that waits on it)
+            # not let into the junction yet: its way ends at the stop line (who is inside is the gate's business)
             if following in self.junction_of and not (lane_name == agent.path and agent.granted):
                 break
             travelled += max(lane.length - s - 1.0, 0.0) % 1.0
@@ -796,8 +773,7 @@ class Traffic:
         agent.z = z
 
     def _reenter(self, i: int, agent: Agent) -> bool:
-        """A car at a dead end comes back at the start of a lane no other lane leads into (where a street enters the
-        mapped ones), within reach, with room for it and its gap clear; it waits at the end when none is."""
+        """A car at a dead end reenters at a clear entry lane within reach, else waits at the end."""
         led = {n for nxt in self.lane_next.values() for n in nxt}
         entries = [
             n
@@ -837,9 +813,7 @@ class Traffic:
         return k if t - k * (jn.green + jn.clearance) < jn.green else -1
 
     def _may_enter(self, i: int, agent: Agent, j: int, connector: str, to_line: float) -> bool:
-        """Whether car ``i`` may take ``connector`` into junction ``j`` now: its phase green (an all-way stop: it has
-        stopped at the line and no car stopped there before it wants a way across its own), no car holds a way across
-        it, and the lane after it has room for it (it never stops inside the box)."""
+        """Whether car ``i`` may take ``connector`` into junction ``j`` now: its turn, no crossing way held, room past it."""
         if self.junctions[j].phases:
             if self.phase_of[j].get(connector, -2) != self._phase(j):
                 return False
@@ -849,8 +823,7 @@ class Traffic:
             since = self.arrived.setdefault(i, self.time)
             for k, t in list(self.arrived.items()):
                 other = self.agents[k]
-                # only a car still stopped at this junction's line counts: one that drove on, turned off or came
-                # back in elsewhere would hold everyone after it for good
+                # only a car still stopped at this junction's line counts, else one gone elsewhere holds everyone for good
                 waiting = (
                     not other.granted
                     and self.junction_of.get(other.turn, -1) == j
@@ -878,8 +851,7 @@ class Traffic:
         return True
 
     def _waits_for(self, i: int, j: int, connector: str) -> int:
-        """Who car ``i`` waits for at junction ``j``: a car holding a way across its own, else -2 (a red light, its
-        turn at a stop, or a full lane past it)."""
+        """Who car ``i`` waits for at junction ``j``: a car holding a way across its own, else -2 (light, stop or full lane)."""
         for k, held in self.holders[j].items():
             if k != i and held in self.crossing[connector]:
                 return k
@@ -911,8 +883,7 @@ class Traffic:
         # creep at 1.2 m/s
         moving = 1.2
         reverse = agent.mode == "reverse_in"
-        # blocked only by a body in the way of its leading end over the next 2.5 m of the manoeuvre (not by anyone
-        # merely near it, such as someone on the sidewalk, or the car waiting behind it in the lane)
+        # blocked only by a body in the way of its leading end over the next 2.5 m of the manoeuvre, not one merely near
         others = np.delete(everyone, i, axis=0)
         blocked = False
         for ahead in (0.5, 1.5, 2.5):

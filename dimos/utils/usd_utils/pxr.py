@@ -109,9 +109,7 @@ def layer_from(pxr: Pxr, usd: str, what: str, root: Path | str | None) -> Layer:
     return layer
 
 
-# Stage opens in flight in this process: (thread, what, start). A Pcp composition error under parallel module deploys
-# ("PrimIndex ... already exists in cache") was seen once and not reproduced since; on any error, what else was opening
-# is logged with it, so the next one says which opens overlapped.
+# Stage opens in flight in this process (thread, what, start), logged with any open's error to show which opens overlapped.
 _opening: dict[int, tuple[str, str, float]] = {}
 _opening_lock = Lock()
 

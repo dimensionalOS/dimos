@@ -284,8 +284,7 @@ def _box(low: Iterable[float], high: Iterable[float]) -> str:
 
 
 def _layer_stack(layer: Layer) -> list[Layer]:
-    """``layer`` and every layer it sublayers, depth first (a scene that is only sublayers, one per concern, has its
-    spawn points in one of them); references are not followed."""
+    """``layer`` and every layer it sublayers, depth first; references are not followed."""
     pxr = load_pxr()
     found, stack, seen = [], [layer], set()
     while stack:
