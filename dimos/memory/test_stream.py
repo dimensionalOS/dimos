@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 import warnings
 
+from mcap.reader import SeekingReader
+from mcap.writer import Writer
 import pytest
 from reactivex.scheduler import ThreadPoolScheduler
 
@@ -37,7 +39,8 @@ from dimos.memory.transform import FnTransformer, QualityWindow, Transformer
 from dimos.memory.type.observation import Observation
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
 pytestmark = pytest.mark.self_hosted
 
@@ -1197,9 +1200,37 @@ def test_closest_decodes_only_the_winning_eager_blob(
         decode.assert_called_once()
 
 
-def test_mcap_closest_respects_page_and_stops_on_exact_match(tmp_path) -> None:
-    from mcap.writer import Writer
+@pytest.mark.parametrize(
+    ("target", "tolerance", "expected"),
+    [(10.0, 0.0, b"earlier"), (11.0, 1.0, b"earlier"), (11.25, 1.0, b"later")],
+)
+def test_sqlite_closest_only_considers_visible_eager_blobs(
+    sqlite_store: SqliteStore, target: float, tolerance: float, expected: bytes
+) -> None:
+    rows = sqlite_store.stream("mixed", object, eager_blobs=True)
+    rows.append(42, ts=10.0)
+    rows.append(b"later", ts=12.0)
+    rows.append(float("nan"), ts=11.0)  # SQLite stores NaN as NULL, still without a blob.
+    rows.append(b"earlier", ts=10.0)
 
+    assert [obs.data for obs in rows] == [b"later", b"earlier"]
+    assert rows.closest(target, tolerance).data == expected
+
+
+def test_closest_rejects_infinite_distances_after_paging(
+    session: MemoryStore | SqliteStore,
+) -> None:
+    rows = session.stream("samples", int)
+    rows.append(1, ts=float("inf"))
+    rows.append(2, ts=10.0)
+    filtered = rows.filter(lambda obs: obs.data > 0)
+    for view in (filtered.limit(1), rows.limit(1), rows.after(10.0)):
+        with pytest.raises(LookupError):
+            view.closest(10.0, float("inf"))
+    assert filtered.offset(1).closest(9.0, float("inf")).data == 2
+
+
+def test_mcap_closest_respects_page_and_stops_on_exact_match(tmp_path: Path) -> None:
     from dimos.memory.store.mcap import McapStore
     from dimos.msgs.sensor_msgs.Imu import Imu
 
@@ -1227,22 +1258,22 @@ def test_mcap_closest_respects_page_and_stops_on_exact_match(tmp_path) -> None:
 
     with McapStore(path=str(path)) as store:
         stream = store.stream("imu")
-        meta = stream._source.metadata_store
         visited = 0
-        real_iter = meta._iter
+        iter_messages = SeekingReader.iter_messages
 
-        def count_rows(*args, **kwargs):
+        def count_rows(*args: Any, **kwargs: Any) -> Iterator[Any]:
             nonlocal visited
-            for obs in real_iter(*args, **kwargs):
+            for item in iter_messages(*args, **kwargs):
                 visited += 1
-                yield obs
+                yield item
 
-        with patch.object(meta, "_iter", side_effect=count_rows):
+        with patch.object(SeekingReader, "iter_messages", count_rows):
             assert stream.closest(10.0, 0.0).data.frame_id == "f0"
         assert visited == 1
         with pytest.raises(LookupError):
             stream.order_by("ts").limit(1).closest(11.0, 0.0)
         assert stream.order_by("ts").offset(1).closest(11.0, 0.0).ts == 11.0
+        assert stream.order_by("ts").offset(1).limit(1).closest(11.0, 0.0).ts == 11.0
 
 
 @pytest.mark.parametrize("eager_blobs", [False, True])

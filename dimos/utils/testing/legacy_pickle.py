@@ -183,7 +183,8 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         best_key: tuple[float, float] | None = None
         for ts, data in self._iter_items():
             diff = abs(ts - timestamp)
-            if tolerance is not None and diff > tolerance:
+            # A NaN distance or tolerance cannot satisfy an inclusive window.
+            if not (diff < float("inf") and (tolerance is None or diff <= tolerance)):
                 continue
             if ts == timestamp:
                 return (ts, data)

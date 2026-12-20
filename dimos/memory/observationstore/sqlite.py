@@ -197,17 +197,17 @@ def _compile_query(
         and not limit_clause
         and query.search_vec is None
     ):
-        # Direct unpaged equality/seek for exact hits and metadata-only ranking before joining the winning blob.
+        # Seek an exact hit first. Both lookups use the view's join for eligibility,
+        # but only the outer SELECT reads the winning payload.
         target_ts, tolerance = query.nearest
-        meta_source = f'"{table}" AS meta' if join_blob else f'"{table}"'
         tie_order = order_by if query.order_field in (None, "id") else f"{order_by}, {prefix}id ASC"
         exact_tie = f"{prefix}id ASC" if query.order_field == "ts" else tie_order
         exact_where = f"{where} AND {prefix}ts = ?" if where else f" WHERE {prefix}ts = ?"
-        exact = f"SELECT {prefix}id FROM {meta_source}{exact_where} ORDER BY {exact_tie} LIMIT 1"
+        exact = f"SELECT {prefix}id FROM {source}{exact_where} ORDER BY {exact_tie} LIMIT 1"
         if tolerance == 0:
             return f"{select} WHERE {prefix}id = ({exact})", [*params, target_ts], []
         ranked = (
-            f"SELECT {prefix}id FROM {meta_source}{where} "
+            f"SELECT {prefix}id FROM {source}{where} "
             f"ORDER BY ABS({prefix}ts - ?), {prefix}ts, {tie_order} LIMIT 1"
         )
         return (

@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import namedtuple
 from dataclasses import replace
 from functools import cache
+from math import isfinite
 import sys
 import time
 from typing import TYPE_CHECKING, Any, Generic, cast, overload
@@ -520,23 +521,21 @@ class Stream(CompositeResource, Generic[T, O]):
             or bool(q.offset_val)
             or (q.search_vec is not None and q.search_k is not None)
         )
-        window = AtFilter(timestamp, tolerance)
-        candidates = (
-            self._replace_query(nearest=(timestamp, tolerance))
-            if paginated
-            else self._replace_query(filters=(*q.filters, window), nearest=(timestamp, tolerance))
-        )
+        # Pushing the time window into a paged query would change which rows occupy the page.
+        filters = q.filters if paginated else (*q.filters, AtFilter(timestamp, tolerance))
+        candidates = self._replace_query(filters=filters, nearest=(timestamp, tolerance))
         best: O | None = None
         best_key: tuple[float, float] | None = None
         it = iter(candidates)
         try:
             for obs in it:
-                if paginated and not window.matches(obs):
+                distance = abs(obs.ts - timestamp)
+                if not (isfinite(distance) and distance <= tolerance):
                     continue
-                if obs.ts == timestamp:
+                if distance == 0:
                     best = obs
                     break
-                key = (abs(obs.ts - timestamp), obs.ts)
+                key = (distance, obs.ts)
                 if best_key is None or key < best_key:
                     best_key = key
                     best = obs

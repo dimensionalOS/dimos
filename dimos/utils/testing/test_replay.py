@@ -279,3 +279,15 @@ def test_pickle_closest_accepts_out_of_order_timestamps(tmp_path: Path) -> None:
         assert reads.call_count == 3
         assert reopened.find_closest(11.0, tolerance=0.0) == SimpleNamespace(ts=11.0)
         assert reads.call_count == 4
+
+    store.save(SimpleNamespace(ts=float("nan")))
+    store.save(SimpleNamespace(ts=9.0))
+    assert reopened.find_closest(9.25, tolerance=0.25) == SimpleNamespace(ts=9.0)
+    assert reopened.find_closest(12.0, tolerance=0.0) is None
+    assert reopened.find_closest(9.0, tolerance=float("nan")) is None
+
+
+def test_pickle_closest_requires_a_finite_distance(tmp_path: Path) -> None:
+    store = LegacyPickleStore[SimpleNamespace](tmp_path)
+    store.save(SimpleNamespace(ts=1e308))
+    assert store.find_closest(-1e308) is None
