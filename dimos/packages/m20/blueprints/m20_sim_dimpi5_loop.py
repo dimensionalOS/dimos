@@ -14,10 +14,8 @@
 
 """A simulated M20 on the loop dimpi5 walked around a block (1.4 km, its Point-LIO map loop-closed by GSC and the Map Editor, fit as primitives at four fidelities), among four pedestrians walking stretches of that same walk: send it a goal from Controller."""
 
-from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.m20.blueprints.m20 import m20_sim
-from dimos.packages.m20.utils.constants import constants
-from dimos.packages.sim2.modules.camera.chase import ChaseCamera
 from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.pedestrian.module import PedestrianSim
 from dimos.packages.sim2.modules.traffic.module import TrafficSim
@@ -149,8 +147,6 @@ DIMPI5_LOOP_TRAFFIC = Environment(
     "dimpi5_loop/spawns/robot",
     "dimpi5_loop/spawns/traffic",
     "dimpi5_loop/spawns/traffic_watch",
-    # a still spot on the walk for the chase camera to sit on (no robot's, so it hides nothing it draws)
-    "dimpi5_loop/spawns/walker_0",
 )
 m20_sim_dimpi5_loop_traffic = autoconnect(
     m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.robot),
@@ -168,17 +164,5 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
     ),
     SimCamera.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic_watch, width=960, height=540, fovy=50.0, rate_hz=15.0
-    ),
-    # --choice ChaseCamera=on: a third-person camera following the robot, swinging round trees to keep it in sight (on a still spawn point it never draws from)
-    ChoiceAtom(
-        name="ChaseCamera",
-        default="off",
-        choices={
-            "on": ChaseCamera.attach(
-                DIMPI5_LOOP_TRAFFIC.mounts.walker_0,
-                target=f"{DIMPI5_LOOP_TRAFFIC.mounts.robot.name}/{constants.base_frame}",
-            ),
-            "off": autoconnect(),
-        },
     ),
 )

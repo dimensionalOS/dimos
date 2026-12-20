@@ -85,6 +85,7 @@ from dimos.packages.m20.utils.usd import (
     M20_MOUNTS,
     airy_frame,
 )
+from dimos.packages.sim2.modules.camera.chase import ChaseCamera
 from dimos.packages.sim2.modules.sim_slam.module import SimSlam
 from dimos.packages.sim2.protocols.environments import OFFICE_555
 from dimos.packages.sim2.protocols.scene import Environment
@@ -557,6 +558,15 @@ def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
             odom_frame=f"{spawn.name}/{constants.map_frame}",
             # the controller twin's body link
             base_frame=f"{spawn.name}/{constants.base_frame}",
+        ),
+        # --choice ChaseCamera=on: a third-person camera following the robot, swinging round trees to keep it in sight (on its spawn point, which it never draws from)
+        ChoiceAtom(
+            name="ChaseCamera",
+            default="off",
+            choices={
+                "on": ChaseCamera.attach(spawn, target=f"{spawn.name}/{constants.base_frame}"),
+                "off": autoconnect(),
+            },
         ),
     )
 

@@ -88,6 +88,6 @@ class ChaseCameraConfig(SimCameraConfig):
 
 
 class ChaseCamera(SimCamera):
-    """A SimCamera on any still mount (it never draws from there) that draws a robot from behind as it moves, in its own process; its line of sight is kept through the world's still geometry (traffic and the robot pass in front without a swing). Its images' frame_id names its mount's optical frame, not where it drew from."""
+    """A SimCamera on any still mount, its robot's spawn point say (it never draws from there, and hides nothing of that robot) that draws a robot from behind as it moves, in its own process; its line of sight is kept through the world's still geometry (traffic and the robot pass in front without a swing). Its images' frame_id names its mount's optical frame, not where it drew from."""
 
     config: ChaseCameraConfig

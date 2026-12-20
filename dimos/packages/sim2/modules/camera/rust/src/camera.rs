@@ -192,7 +192,11 @@ pub fn open(
     let moving: BTreeSet<usize> = (0..shapes.nbody())
         .filter(|&b| shapes.body_weld.get(b).is_some_and(|&w| w != 0))
         .collect();
-    let owner: Vec<String> = view.owner(optical)?.into_iter().collect();
+    // A chase camera draws its own robot: it only sits on that robot's spawn point.
+    let owner: Vec<String> = match camera.chase {
+        Some(_) => Vec::new(),
+        None => view.owner(optical)?.into_iter().collect(),
+    };
     let hidden = view.blind(Some(optical), &owner)?;
     renderer(camera, &scene, &moving, &hidden, format)
 }
