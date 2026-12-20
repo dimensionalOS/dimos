@@ -213,16 +213,15 @@ class TrafficSim(SimSensor):
                     math.sin(agent.heading - q.get(yaw, 0.0)),
                     math.cos(agent.heading - q.get(yaw, 0.0)),
                 )
-                for joint, position, velocity in (
-                    (x, want[0] - start[0], vx),
-                    (y, want[1] - start[1], vy),
-                    (yaw, heading, yaw_rate),
+                # its place is moved on for the command's latency, not its facing (that slid turning cars sideways)
+                for joint, state in (
+                    (x, [want[0] - start[0], vx, now]),
+                    (y, [want[1] - start[1], vy, now]),
+                    (yaw, [heading, yaw_rate]),
                 ):
                     commands.append(
                         CborKeyValueCommand(
-                            f"{robot}/{joint}",
-                            SET_JOINT_STATE,
-                            [float(position), float(velocity), float(now)],
+                            f"{robot}/{joint}", SET_JOINT_STATE, [float(v) for v in state]
                         )
                     )
                 damping, stiffness, yaw_damping = gains(agent.kind)

@@ -173,6 +173,7 @@ def _run(
     pace: Sequence[float] = (1.0,),
     probe: Any = None,
     traffic: Path | None = None,
+    late: bool = False,
 ) -> tuple[TrafficSim, _SteppedWorld]:
     config = dict(
         scene=str(traffic or _map(tmp_path / "traffic.usda")),
@@ -191,7 +192,19 @@ def _run(
         sim, "_tf", SimpleNamespace(publish=lambda *edges: None, dispose=lambda: None)
     )
     monkeypatch.setattr(traffic_module, "world_action", lambda world, *commands: list(commands))
-    monkeypatch.setattr(sim.world_actions, "publish", lambda commands: backend.apply(commands))
+    if late:
+        # each tick's commands land a tick later, on a world clock (as a live world's do)
+        backend.world.start_ns = 0
+        held: list[Any] = []
+
+        def publish(commands: Any) -> None:
+            if held:
+                backend.apply(held.pop())
+            held.append(commands)
+
+        monkeypatch.setattr(sim.world_actions, "publish", publish)
+    else:
+        monkeypatch.setattr(sim.world_actions, "publish", lambda commands: backend.apply(commands))
     world = _SteppedWorld(backend, _SPOT, seconds, pace)
     if probe is not None:
         world.probe = lambda: probe(sim, world)
@@ -400,12 +413,14 @@ def test_a_walker_s_limbs_swing_through_its_look_s_walk_cycle(
     assert max(knees) > 0.2 and min(knees) < -0.2
 
 
+@pytest.mark.parametrize("late", [False, True])
 def test_a_turning_car_body_never_slides_sideways(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
 ) -> None:
     """Round its loop's corners, the car's body moves the way it faces: by the end of a tick its way and its facing are
     apart by at most half that tick's turn (carried at the velocity from the tick's start, they came apart by the whole
-    turn, so a turning car slid out sideways at its speed times its turn: 0.5 m/s live)."""
+    turn, so a turning car slid out sideways at its speed times its turn: 0.5 m/s live), also with its commands landing a
+    tick late (its facing turned on for the latency, its velocity not: 0.9 m/s live)."""
     shares: list[float] = []
 
     def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
@@ -424,7 +439,7 @@ def test_a_turning_car_body_never_slides_sideways(
             )
             shares.append(apart / turn)
 
-    _run(tmp_path, monkeypatch, 20.0, (1.0,), probe)
+    _run(tmp_path, monkeypatch, 20.0, (1.0,), probe, late=late)
     assert len(shares) > 20
     assert np.percentile(shares, 90) < 0.75, np.percentile(shares, 90)
 
