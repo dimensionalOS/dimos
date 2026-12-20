@@ -427,3 +427,26 @@ def test_a_turning_car_body_never_slides_sideways(
     _run(tmp_path, monkeypatch, 20.0, (1.0,), probe)
     assert len(shares) > 20
     assert np.percentile(shares, 90) < 0.75, np.percentile(shares, 90)
+
+
+def test_a_body_arrives_where_its_agent_is_by_the_next_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A body runs a tick behind its agent: by each tick it has been carried to where the agent was put at the one
+    before, so the next tick puts it where it already is and nothing snaps (put where its agent was and carried on at
+    the old pace, a walker starting a turn snapped 20-40 deg in a frame)."""
+    off: list[tuple[float, float]] = []
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        data = world.backend.data
+        for agent in sim._traffic.agents:
+            x, y, _, yaw = servo_names(agent.name)
+            body = data.body(f"{_SPOT}/{agent.name}")
+            heading = data.joint(f"{_SPOT}/{yaw}").qpos[0]
+            turn = math.atan2(math.sin(heading - agent.heading), math.cos(heading - agent.heading))
+            off.append((math.dist(body.xpos[:2], agent.xy), abs(math.degrees(turn))))
+
+    _run(tmp_path, monkeypatch, 12.0, (1.0,), probe)
+    gaps = np.array(off[30:])
+    assert np.percentile(gaps[:, 0], 99) < 0.02, np.percentile(gaps[:, 0], 99)
+    assert np.percentile(gaps[:, 1], 99) < 1.0, np.percentile(gaps[:, 1], 99)
