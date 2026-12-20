@@ -41,3 +41,45 @@ def fit_affine(
     dims = x.shape[1]
     slope = np.linalg.solve(x.T @ x + penalty * np.eye(dims), x.T @ y)
     return np.vstack((slope, mean - center @ slope))
+
+
+def fit_response(
+    perturbations: Array, effects: Array, *, penalty: float, reweight: int = 0
+) -> Array:
+    """Fit the local change in outputs per change in input.
+
+    Both matrices have one row per matched pair. Use half the difference
+    between opposite perturbations, and half the corresponding difference in
+    measured outputs. This removes motion already present in both trials.
+    Express each input in units of its probe amplitude for isotropic ridge
+    regularization. The caller owns units and differences on manifolds.
+
+    Each optional robust iteration weights a whole trial by its vector
+    residual, with the median error as the soft L1 scale.
+    """
+    x = np.vstack((perturbations, -perturbations))
+    y = np.vstack((effects, -effects))
+    response = fit_affine(x, y, penalty=penalty)[:-1]
+    for _ in range(reweight):
+        error = np.linalg.norm(y - x @ response, axis=1)
+        scale = np.median(error)
+        if scale == 0:
+            break
+        weights = 1.0 / np.sqrt(1.0 + (error / scale) ** 2)
+        response = fit_affine(x, y, penalty=penalty, weights=weights)[:-1]
+    return response
+
+
+def damped_inverse(
+    response: Array, *, input_scale: Array, output_weight: Array, damping: float
+) -> Array:
+    """Return a linear controller for a measured input-by-output response.
+
+    For a desired change d, the row vector u = d @ controller minimizes
+    ||(u @ response - d) * output_weight||² + damping² ||u / input_scale||².
+    Input scales let changes in different physical units share a penalty.
+    """
+    scaled = input_scale[:, None] * response * output_weight
+    gram = scaled @ scaled.T + damping**2 * np.eye(len(input_scale))
+    inverse = np.linalg.solve(gram, scaled).T
+    return np.asarray(inverse * input_scale * output_weight[:, None], dtype=np.float64)
