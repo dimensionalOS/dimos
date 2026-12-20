@@ -40,7 +40,7 @@ class SimSlam(TfModule):
 
     async def handle_odom(self, odom: Odometry) -> None:
         if ("odom", "body") in {tuple(edge) for edge in self.config.tf_edges}:
-            self.tfbuffer.publish(Transform.from_pose(self.frame.body, odom.to_pose_stamped()))
+            self.publish_tf(Transform.from_pose(self.frame.body, odom.to_pose_stamped()))
         self.odometry.publish(odom)
 
     async def handle_lidar(self, cloud: PointCloud2) -> None:

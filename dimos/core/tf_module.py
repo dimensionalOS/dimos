@@ -29,6 +29,7 @@ from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import BlueprintAtom
+    from dimos.msgs.geometry_msgs.Transform import Transform
 
 logger = setup_logger()
 
@@ -100,6 +101,13 @@ class TfModule(Module):
         super().__init__(**kwargs)
         if not self.config.skip_tf_checks:
             self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
+
+    def publish_tf(self, *transforms: "Transform") -> None:
+        """Send ``transforms`` on tf, and into its tfbuffer if it has one: a module that only publishes keeps no tfbuffer, which would decode and hold every module's tf (a full garbage collection over the dimpi5 loop's traffic tf stalled the world 60-200 ms every 2 s)."""
+        if self._tf is not None:
+            self._tf.publish(*transforms)
+        elif transforms:
+            self.tf.publish(TFMessage(*transforms))
 
     def native_launch_section(self) -> dict[str, Any]:
         """A native process's tf section (Rust ``TF_MODULE`` in ``#[module(traits(...))]``): its frames, edges and whether to check them."""

@@ -453,7 +453,7 @@ class HardwareModule(TfModule):
             }
             moved = [e for e in usd.moving_transforms(positions) if (e.parent, e.child) in named]
             if moved:
-                self.tfbuffer.publish(*self._usd_edges_as_namespaced_transforms(moved, reading.ts))
+                self.publish_tf(*self._usd_edges_as_namespaced_transforms(moved, reading.ts))
 
         self.register_disposable(Disposable(joint_state.subscribe(publish)))
 
@@ -495,7 +495,7 @@ class HardwareModule(TfModule):
 
     async def _republish_static_tf(self) -> None:
         while True:
-            self.tfbuffer.publish(*self.static_transforms(ts=time.time()))
+            self.publish_tf(*self.static_transforms(ts=time.time()))
             await asyncio.sleep(1 / self.config.static_tf_rate_hz)
 
     def provide_hardware_files(self) -> None:

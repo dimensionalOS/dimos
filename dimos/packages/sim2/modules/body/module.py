@@ -357,7 +357,7 @@ class SimBody(SimHardware):
         if self.config.slam_frame is None:
             transforms.append(Transform.from_pose(self.body_frame, odometry.to_pose_stamped()))
         if transforms:
-            self.tfbuffer.publish(*transforms)
+            self.publish_tf(*transforms)
 
     def odometry(
         self,

@@ -255,7 +255,7 @@ class TrafficSim(SimSensor):
                         now,
                     )
             self.world_actions.publish(world_action(self._world, *commands))
-            self.tfbuffer.publish(*self.moving_transforms(q, now))
+            self.publish_tf(*self.moving_transforms(q, now))
 
 
 def _walk_commands(

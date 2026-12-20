@@ -182,4 +182,4 @@ class PedestrianSim(SimSensor):
             )
             self.world_actions.publish(world_action(self._world, command))
             # Its body on tf where the world has it, below its mount.
-            self.tfbuffer.publish(*self.moving_transforms(positions, now))
+            self.publish_tf(*self.moving_transforms(positions, now))
