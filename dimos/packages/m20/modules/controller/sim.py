@@ -36,6 +36,7 @@ from dimos.packages.m20.utils.constants import constants
 from dimos.packages.m20.utils.policy import LEG_JOINTS, M20_POLICY_JOINTS, M20Policy
 from dimos.packages.m20.utils.usd import M20_BODY, M20_MOUNTS, m20_sim_usd
 from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
+from dimos.packages.sim2.protocols.realtime import request_realtime
 from dimos.packages.sim2.protocols.sim import wall_ticks
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
@@ -94,6 +95,10 @@ class M20ControllerSimConfig(SimBodyConfig):
     policy_path: Path | None = None
     # The policy was trained stepping at 50 Hz.
     rate_hz: float = 50.0
+    # Its policy steps and its readings are taken on real-time threads, as the real controller's policy runs at SCHED_FIFO (policy_fifo_priority): on a busy machine a normal thread waited 100-200 ms and the policy held its legs; off leaves the OS's normal scheduling.
+    realtime_thread: bool = True
+    # The share of each policy period the macOS kernel lets each of those threads compute before it drops it to normal priority for the rest of that period (MujocoSimConfig.realtime_cpu_share's role).
+    realtime_cpu_share: float = 0.6
     # Seconds a cmd_vel is followed for, as on the real M20.
     command_timeout_s: float = constants.cmd_vel_timeout_s
     # The prim its imu samples come from, turned into its root link's axes for the policy.
@@ -127,6 +132,7 @@ class M20ControllerSim(SimBody):
         self._limits = real_target_limits(self.config.joint_names)
         self._last_targets: np.ndarray | None = None
         self._holding = False
+        self._reading_realtime = False
 
     async def main(self) -> AsyncIterator[None]:
         policy = self.config.policy_path
@@ -156,7 +162,20 @@ class M20ControllerSim(SimBody):
         self._command = np.array([twist.linear.x, twist.linear.y, twist.angular.z])
         self._command_until = time.time() + self.config.command_timeout_s
 
+    def _on_frame(self, imu_in_body: Any) -> None:
+        if not self._reading_realtime:
+            self._reading_realtime = True
+            self._request_realtime()
+        super()._on_frame(imu_in_body)
+
+    def _request_realtime(self) -> None:
+        """Real-time scheduling for the calling thread, if configured."""
+        if self.config.realtime_thread:
+            request_realtime(1 / self.config.rate_hz, self.config.realtime_cpu_share)
+
     async def _walk(self) -> None:
+        # The loop runs on this module's event loop thread, so every task on that loop shares the priority.
+        self._request_realtime()
         async for _ in wall_ticks(self.config.rate_hz):
             command = self.act()
             if command is not None:
