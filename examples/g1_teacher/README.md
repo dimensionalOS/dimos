@@ -98,6 +98,30 @@ This is privileged trajectory optimization. It does not provide in-flight
 retries on the real robot. A sensor policy must obtain its own observations,
 choose actions without rehearsal and be evaluated on separate starts.
 
+## Search pickup and placement separately
+
+```bash
+python examples/g1_teacher/run_delivery.py "$REF" --split dev.json \
+    --method staged --budget 75 --output "$RUNS/staged"
+```
+
+[Staged rehearsal](staged_delivery.py) splits each of the six reaches after
+pickup, 65 ticks into the move. The last stage is the two-hand lift, walk
+and set-down. At the split the planner may continue the original motion,
+smooth it, or use [the measured grasp](placement.py) to raise the bottle axis
+and lower the base relative to the rim. It can reuse a lift for several
+different placements. The physics state, grasp servo and command histories
+must all agree at the split. These are experimental search choices.
+
+The planner gets exact poses and pad contacts. It prefers both fingers on
+the target at pickup and a base seated against the tote floor after insertion.
+Neither preference is an additional success condition. The independent
+continuous execution still starts empty and has to leave all six in the
+released tote. The search journal stores one hash per attempted stage.
+The result stores the action route, selected insertion parameters, actual
+number of probes and number of stage digests matched on re-execution.
+A complete matched route has 13 stages.
+
 ## Score a camera candidate
 
 [The optical observer](delivery_vision.py) uses the calibrated torso camera,

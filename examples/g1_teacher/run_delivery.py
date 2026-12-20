@@ -33,6 +33,7 @@ from delivery_teacher import Choice, Teacher, options
 import numpy as np
 from numpy.typing import NDArray
 from sonic_branch import Loop
+from staged_delivery import APPROACH, Staged, placements
 
 from dimos.autoresearch.artifact import digest
 from dimos.evals.environments.lib.packing_score import PackingAudit, _Force
@@ -67,34 +68,42 @@ def rehearse(
     actions: Sequence[Sequence[Choice]],
     budget: int,
     journal: Path,
+    staged: Staged | None = None,
 ) -> tuple[tuple[int, ...], dict[tuple[int, ...], str], int]:
     loop = teacher.loop
     start = time.perf_counter_ns()
     hashes: dict[tuple[int, ...], str] = {}
     ticks = 0
+    steps = staged.steps if staged else teacher.segments
+    observe = staged.observe if staged else teacher.observe
+    choices = staged.choices if staged else [range(len(a)) for a in actions]
     with journal.open("w") as out:
 
         def probe(route: tuple[int, ...]) -> Progress:
             nonlocal ticks
             k = len(route) - 1
-            section = teacher.segments[k]
+            section = steps[k]
             assert loop.tick == section.start
-            control = Follower(section, loop.targets, actions[k][route[-1]])
-            hashes[route] = advance(loop, section, control, teacher.observe)
+            control = (
+                staged.control(route)
+                if staged
+                else Follower(section, loop.targets, actions[k][route[-1]])
+            )
+            hashes[route] = advance(loop, section, control, observe)
             ticks += section.stop - section.start
-            value, relative = teacher.evaluate(section)
+            value, relative = staged.grade(k) if staged else teacher.evaluate(section)
             row = {
                 "route": route,
                 "state_sha256": hashes[route],
                 "progress": value._asdict(),
-                "local_m": relative.tolist(),
+                "local_m": relative.tolist() if relative is not None else None,
                 "wall_s": (time.perf_counter_ns() - start) * 1e-9,
                 "ticks": ticks,
             }
             print(json.dumps(row), file=out, flush=True)
             return value
 
-        chosen = plan([range(len(a)) for a in actions], loop.mark, probe, budget=budget)
+        chosen = plan(choices, loop.mark, probe, budget=budget)
     return chosen, hashes, ticks
 
 
@@ -174,24 +183,33 @@ def run(
     chosen: tuple[int, ...] = ()
     hashes: dict[tuple[int, ...], str] = {}
     planning_ticks = 0
-    if method == "search":
-        chosen, hashes, planning_ticks = rehearse(teacher, menu, budget, out / f"{case}.jsonl")
+    staged = Staged(teacher, menu) if method == "staged" else None
+    if method in ("search", "staged"):
+        chosen, hashes, planning_ticks = rehearse(
+            teacher, menu, budget, out / f"{case}.jsonl", staged
+        )
         loop.reset(initial)
         assert initial_sha == digest(loop.env.artifacts["initial"])
     search_stop = time.perf_counter_ns()
     prefix = len(chosen)
-    indices = tuple(selected) if selected is not None else chosen + (0,) * (len(menu) - prefix)
+    steps = staged.steps if staged else teacher.segments
+    route = tuple(selected) if selected is not None else chosen + (0,) * (len(steps) - prefix)
+    indices = tuple(a[i] for a, i in zip(APPROACH, route[::2], strict=True)) if staged else route
+    if staged:
+        # Rebuild every picker and its handoff from the independent execution.
+        staged.handoffs.clear()
+        observer = staged.observe
 
     def controller(k: int) -> Follower | None:
         if method == "replay":
             return None
+        if staged:
+            return staged.control(route[: k + 1])
         return Follower(teacher.segments[k], loop.targets, menu[k][indices[k]])
 
-    result = score(
-        loop, teacher.segments, teacher.phase, controller, observer, out / f"{case}.npz", display
-    )
+    result = score(loop, steps, teacher.phase, controller, observer, out / f"{case}.npz", display)
     for k in range(prefix):
-        assert result["execution_sha256"][k] == hashes[indices[: k + 1]], (case, k)
+        assert result["execution_sha256"][k] == hashes[route[: k + 1]], (case, k)
     result.update(
         method=method,
         case=case,
@@ -204,6 +222,10 @@ def run(
         prefix_exact=prefix,
         planning_s=(search_stop - t) * 1e-9,
     )
+    if staged:
+        result["route"] = route
+        moves = [placements(k)[j] for k, j in enumerate(route[1::2])]
+        result["insertions"] = [asdict(m) if m is not None else None for m in moves]
     (out / f"{case}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     return result
 
@@ -214,7 +236,9 @@ def main() -> None:
     parser.add_argument("--split", type=Path, required=True)
     parser.add_argument("--case", nargs="+")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--method", choices=("replay", "feedback", "search"), required=True)
+    parser.add_argument(
+        "--method", choices=("replay", "feedback", "search", "staged"), required=True
+    )
     parser.add_argument("--budget", type=int, default=39, help="Segment probes per planning run")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
