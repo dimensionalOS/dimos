@@ -14,28 +14,7 @@
 
 import numpy as np
 
-from dimos.autoresearch.sampling import SuccessGuidedSampler, elite_moments, mirrored_population
-
-
-def test_pairs_explore_independent_axes_and_preserve_the_incumbent() -> None:
-    center = np.array([3.2, -0.5, 0.1])
-    scale = np.array([0.1, 0.2, 0.4])
-    trials = mirrored_population(np.random.default_rng(42), center, scale, pairs=5)
-
-    assert trials.shape == (11, 3)
-    np.testing.assert_array_equal(trials[0], center)
-    np.testing.assert_allclose(trials[1:6] - center, center - trials[6:])
-    first = (trials[1:4] - center) / scale
-    np.testing.assert_allclose(first @ first.T, 3 * np.eye(3), atol=1e-14)
-    np.testing.assert_allclose(np.square(trials[1:4] - center).mean(axis=0), scale**2)
-
-
-def test_elites_average_matched_trials_and_include_ties_at_the_boundary() -> None:
-    actions = np.array([[1.0, 0.0], [1.0, 2.0], [4.0, 1.0], [9.0, 9.0]])
-    rewards = np.array([[3.0, 3.0], [4.0, 0.0], [1.0, 3.0], [-4.0, 6.0]])
-    center, variance = elite_moments(actions, rewards, count=2)
-    np.testing.assert_allclose(center, [2.0, 1.0])
-    np.testing.assert_allclose(variance, [2.0, 2.0 / 3.0])
+from dimos.autoresearch.sampling import SuccessGuidedSampler
 
 
 def test_practice_follows_recent_success_and_revisits_extremes() -> None:

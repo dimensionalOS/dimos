@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Sample practice configurations and propose continuous parameters for matched trials."""
+"""Sample practice configurations based on rolling per-configuration success."""
 
 from __future__ import annotations
 
@@ -20,39 +20,6 @@ from collections import deque
 
 import numpy as np
 from numpy.typing import NDArray
-
-Array = NDArray[np.float64]
-
-
-def mirrored_population(
-    rng: np.random.Generator, center: Array, scale: Array, *, pairs: int
-) -> Array:
-    """Include the incumbent then try equal positive and negative perturbations.
-
-    Draw orthogonal directions in standardized parameter space, in blocks
-    of at most the dimension. Each coordinate has the requested RMS scale
-    over a full block. Score all rows on the same initial conditions.
-    """
-    size = len(center)
-    offsets = []
-    for start in range(0, pairs, size):
-        samples = rng.standard_normal((size, min(size, pairs - start)))
-        basis, triangular = np.linalg.qr(samples)
-        directions = (basis * np.sign(np.diag(triangular))).T
-        offsets.append(directions * scale * np.sqrt(size))
-    delta = np.vstack(offsets)
-    return np.vstack([center, center + delta, center - delta])
-
-
-def elite_moments(population: Array, returns: Array, *, count: int) -> tuple[Array, Array]:
-    """Mean and diagonal variance of the best parameters, including ties.
-
-    Each row of returns is one candidate and each column is a matched
-    trial. The caller defines the objective and any smoothing across rounds.
-    """
-    averages = returns.mean(axis=1)
-    winners = population[averages >= np.sort(averages)[-count]]
-    return winners.mean(axis=0), winners.var(axis=0)
 
 
 class SuccessGuidedSampler:

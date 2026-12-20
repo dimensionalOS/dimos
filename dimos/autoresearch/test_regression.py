@@ -14,7 +14,7 @@
 
 import numpy as np
 
-from dimos.autoresearch.regression import damped_inverse, fit_advantage, fit_affine, fit_response
+from dimos.autoresearch.regression import fit_advantage, fit_affine, fit_response
 
 
 def test_independent_outputs_and_unpenalized_bias() -> None:
@@ -50,16 +50,11 @@ def test_robust_fit_reduces_the_effect_of_a_single_discontinuous_trial() -> None
     np.testing.assert_allclose(robust, [[2.0]], atol=0.01)
 
 
-def test_inverse_minimizes_weighted_residual_with_redundant_controls() -> None:
-    response = np.array([[2.0, 1.0], [0.0, 1.0], [0.0, 1.0]])
-    scale = np.array([1.0, 0.5, 2.0])
-    weight = np.array([3.0, 1.0])
-    gain = damped_inverse(response, input_scale=scale, output_weight=weight, damping=0.2)
-    goals = np.array([[0.0, 1.0], [1.0, 0.0], [-2.0, 0.5]])
-    a = np.vstack((weight[:, None] * response.T, np.diag(0.2 / scale)))
-    b = np.vstack((weight[:, None] * goals.T, np.zeros((3, 3))))
-    expected = np.linalg.lstsq(a, b, rcond=None)[0].T
-    np.testing.assert_allclose(goals @ gain, expected, atol=1e-13)
+def test_fit_response_applies_exact_ridge_penalty() -> None:
+    change = np.array([[1.0], [2.0]])
+    measured = np.array([[2.0], [4.0]])
+    # Exact zero-intercept ridge: (1^2 + 2^2 + penalty)^-1 * (1*2 + 2*4) = 10 / (5 + penalty)
+    np.testing.assert_allclose(fit_response(change, measured, penalty=5.0), [[1.0]], atol=1e-14)
 
 
 def test_distilled_choice_tracks_the_observation_despite_different_state_values() -> None:

@@ -46,7 +46,7 @@ def fit_affine(
 def fit_response(
     perturbations: Array, effects: Array, *, penalty: float, reweight: int = 0
 ) -> Array:
-    """Fit the local change in outputs per change in input.
+    """Fit the local change in outputs per change in input (zero intercept).
 
     Both matrices have one row per matched pair. Use half the difference
     between opposite perturbations, and half the corresponding difference in
@@ -57,32 +57,26 @@ def fit_response(
     Each optional robust iteration weights a whole trial by its vector
     residual, with the median error as the soft L1 scale.
     """
-    x = np.vstack((perturbations, -perturbations))
-    y = np.vstack((effects, -effects))
-    response = fit_affine(x, y, penalty=penalty)[:-1]
+    dims = perturbations.shape[1]
+    eye = penalty * np.eye(dims)
+
+    def solve(weights: Array | None = None) -> Array:
+        x = perturbations
+        y = effects
+        if weights is not None:
+            root = np.sqrt(weights[:, None])
+            x, y = x * root, y * root
+        return np.asarray(np.linalg.solve(x.T @ x + eye, x.T @ y), dtype=np.float64)
+
+    response = solve()
     for _ in range(reweight):
-        error = np.linalg.norm(y - x @ response, axis=1)
-        scale = np.median(error)
-        if scale == 0:
+        error = np.linalg.norm(effects - perturbations @ response, axis=1)
+        scale = float(np.median(error))
+        if scale == 0.0:
             break
         weights = 1.0 / np.sqrt(1.0 + (error / scale) ** 2)
-        response = fit_affine(x, y, penalty=penalty, weights=weights)[:-1]
+        response = solve(weights)
     return response
-
-
-def damped_inverse(
-    response: Array, *, input_scale: Array, output_weight: Array, damping: float
-) -> Array:
-    """Return a linear controller for a measured input-by-output response.
-
-    For a desired change d, the row vector u = d @ controller minimizes
-    ||(u @ response - d) * output_weight||² + damping² ||u / input_scale||².
-    Input scales let changes in different physical units share a penalty.
-    """
-    scaled = input_scale[:, None] * response * output_weight
-    gram = scaled @ scaled.T + damping**2 * np.eye(len(input_scale))
-    inverse = np.linalg.solve(gram, scaled).T
-    return np.asarray(inverse * input_scale * output_weight[:, None], dtype=np.float64)
 
 
 def fit_advantage(
