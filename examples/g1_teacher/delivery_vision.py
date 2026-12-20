@@ -28,9 +28,11 @@ from typing import Literal
 
 import cv2
 from delivery_motion import Segment, View
-from metric_landmarks import Array, Depth, Pixels, Plane, image_input, locate, network
+from metric_landmarks import Array, Depth, Pixels, Plane, coordinates, image_input, locate, network
 import numpy as np
+from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
+from scipy.special import logsumexp, softmax
 
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -45,6 +47,23 @@ CENTER = np.array([-0.382, 0.0])
 # Radius of the G1 sole contact spheres in the manipulation URDF.
 SOLE_RADIUS_M = 0.005
 Camera = Literal["head", "left", "right"]
+
+
+def layout(logits: NDArray[np.float32], center: Array) -> tuple[Array, Array, Array]:
+    """Return base XY, loose/in-tote/unlocalized probabilities and rim corners.
+
+    The position is conditional on a surface observation. Each pair of
+    maps votes for the same object on a different surface.
+    """
+    count, rows, cols = logits.shape
+    votes = logits[:-4].reshape((count - 4) // 2, 2, -1)
+    evidence = logsumexp(votes, axis=-1)
+    probability = softmax(np.column_stack((evidence, np.zeros(len(votes)))), axis=-1)
+    mass = softmax(votes.reshape(len(votes), -1), axis=1).reshape(votes.shape).sum(1)
+    v, u = np.mgrid[:rows, :cols]
+    bases = GRID.points(mass @ (4 * np.column_stack((u.ravel(), v.ravel()))), center)
+    corners = GRID.points(coordinates(logits[-4:], stride=4), center)
+    return bases, probability, corners
 
 
 def rim(corners: Array) -> tuple[Array, Array]:

@@ -15,9 +15,21 @@
 """Check the self-contained geometric assumptions of the source tracker."""
 
 from delivery_motion import Segment
-from delivery_vision import camera, rim, stance
+from delivery_vision import GRID, camera, layout, rim, stance
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+
+def test_head_separates_location_from_membership_and_missing_observations() -> None:
+    logits = np.full((10, 4, 5), -60, dtype=np.float32)
+    logits[0, 1, 3] = 60
+    logits[3, 2, 2] = 60
+    logits[6:, 0, 1] = 60
+    center = np.array([-0.31, 0.05])
+    xy, p, corners = layout(logits, center)
+    np.testing.assert_array_equal(p.argmax(axis=1), [0, 1, 2])
+    np.testing.assert_allclose(GRID.pixels(xy[:2], center), [[12, 4], [8, 8]])
+    np.testing.assert_allclose(GRID.pixels(corners, center), [[4, 0]] * 4, atol=1e-10)
 
 
 def test_rim_uses_both_axes_and_recovers_metric_pose() -> None:

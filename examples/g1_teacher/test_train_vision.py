@@ -22,7 +22,29 @@ import numpy as np
 import pytest
 import torch
 from train_vision import POSE_SCALE, errors, samples, split_paths
-from visual_models import PayloadPose, bottle_loss, grasp_loss, grid, spatial_loss
+from visual_models import PayloadPose, bottle_loss, grasp_loss, grid, layout_loss, spatial_loss
+
+
+def test_layout_trains_missing_evidence_without_assigning_a_spurious_location(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "training.npz"
+    np.savez(
+        path,
+        imgs=np.zeros((1, 16, 20, 4), dtype=np.uint8),
+        labels=np.ones((1, 10, 2)),
+        membership=[[0, 1, 2, 2, 2, 2]],
+    )
+    batch = samples("layout", [path])
+    assert batch.state.shape == (1, 0)
+    logits = torch.zeros((1, 16, 4, 5), requires_grad=True)
+    torch.autograd.backward(layout_loss(logits, batch.target, grid(16, 20)))
+    g = logits.grad
+    assert g is not None
+    assert g[0, 0, 0, 0] < g[0, 1, 0, 0]
+    assert g[0, 3, 0, 0] < g[0, 2, 0, 0]
+    assert (g[0, 4:6] > 0).all()
+    assert torch.all(g[0, 4:6] == g[0, 4, 0, 0])
 
 
 def test_shared_shape_decodes_both_wrists_and_preserves_distinct_origins() -> None:

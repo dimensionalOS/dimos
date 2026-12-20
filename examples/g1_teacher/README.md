@@ -246,3 +246,31 @@ python "$fit" wrist axes --paired-axes --train frames/train/wrist/*.npz \
 Keep all branches from a restored state in one split. Use the same
 approach name for a group of alternatives, for example
 `train004-s2a0.npz` and `train004-s2a1.npz`.
+
+## Find the next loose bottle and the contents of the tote
+
+The optional layout head predicts two spatial maps per bottle, one on
+the table and one in the tote. A third outcome represents missing
+evidence in the crop, including an airborne base. The last four maps
+locate the corners of the rim. Only the projected RGB-D image goes into
+the model. The six surface labels come from the same tote transform and
+interior test as the delivery grade. They supervise training offline.
+
+Recorded traces can include a reference index per pose in `ref`. This
+aligns the images after a repeated action or a pause to reposition the
+feet. Keep the two attempts in the same split. For example, with heading
+errors of up to 0.05 radians in the reconstructed view, train from a rim
+model and render the held-out approaches independently.
+
+```bash
+python "$render" "$REF" frames/layout recorded --jitter --yaw-range 0.05 train-runs/*.npz
+python "$render" "$REF" frames/check-layout --seed 202612204 recorded --yaw-range 0.05 valid-runs/*.npz
+python "$fit" layout optics --train frames/layout/*.npz --valid frames/check-layout/*.npz \
+    --rim-weights optics/rim.pt --device mps --steps 4300 --seed 782603
+```
+
+The layout receipt includes a confusion matrix with true class in rows,
+prediction in columns and order table, tote, unlocalized. Position error
+covers all targets with a surface label, including classification misses.
+Decode `layout.onnx` with `delivery_vision.layout`. A strong frame score
+alone does not establish a successful grasp, insertion or full delivery.

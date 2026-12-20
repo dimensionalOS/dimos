@@ -46,6 +46,17 @@ from dimos.robot.unitree.g1.pickup_policy import PickupRequest
 from dimos.spec.actions import ActionContext
 
 
+def inside_tote(local: NDArray[np.float64], size: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Same base-in-tote labels for the physical grade and offline camera supervision."""
+    half = size[:2] / 2 - 0.005
+    return np.asarray(
+        (np.abs(local[..., :2]) < half).all(axis=-1)
+        & (local[..., 2] > -0.003)
+        & (local[..., 2] < size[2]),
+        dtype=np.bool_,
+    )
+
+
 def delivery(
     site: PackingSite,
     loads: NDArray[np.float64],
@@ -63,12 +74,7 @@ def delivery(
     local = (loads[:, 1:, :3] - tote[:, None, :3]) @ Rotation.from_quat(
         tote[:, 3:], scalar_first=True
     ).as_matrix()
-    half = np.array(site.tote_m[:2]) / 2 - 0.005
-    inside = (
-        (np.abs(local[:, :, :2]) < half).all(axis=2)
-        & (local[:, :, 2] > -0.003)
-        & (local[:, :, 2] < site.tote_m[2])
-    )
+    inside = inside_tote(local, np.array(site.tote_m))
     # Report what the physical run achieved independently of the camera
     # receipts. A bottle hovering over the tote earns no loading credit.
     counts = inside.sum(axis=1)

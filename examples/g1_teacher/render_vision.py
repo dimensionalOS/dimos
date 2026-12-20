@@ -28,12 +28,14 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+from delivery import inside_tote
 from delivery_motion import Array, Segment
 from delivery_teacher import Teacher, pivots
 from delivery_vision import CENTER, GRID, Camera
 from metric_landmarks import Pixels
 import mujoco as mj
 import numpy as np
+from numpy.typing import NDArray
 from run_camera import Cameras
 from scipy.spatial.transform import Rotation
 from sonic_branch import Loop
@@ -66,6 +68,15 @@ def schedule(s: Segment) -> Iterator[tuple[int, Camera]]:
             yield tick, "left" if s.hand == 0 else "right"
 
 
+def exposures(s: Segment, reference: NDArray[np.int64]) -> Iterator[tuple[int, int, Camera]]:
+    """Map each exposure to a recorded pose, including reattempts after a missed grasp."""
+    for tick, camera in schedule(s):
+        hits = np.flatnonzero(reference == tick)
+        # If the arm paused at this request, use the last settled pose.
+        for index in hits[np.diff(hits, append=len(reference) + 1) > 1]:
+            yield int(index), tick, camera
+
+
 def wider(cfg: PackingConfig, fields: dict[str, Any], rng: np.random.Generator) -> dict[str, Any]:
     """Additional spatial variation for rendered training frames only."""
     return dict(
@@ -95,6 +106,17 @@ def lip(xy: Array, rotation: Array, size: Array) -> Array:
     )
 
 
+def locations(local: Array, heights: Array, pixels: Array, size: Array) -> NDArray[np.int64]:
+    """Loosely on the table (0), in the tote (1) or without a surface label (2).
+
+    Only supervise tabletop locations within the head crop. A held base
+    above the tote is tracked with the wrist model instead.
+    """
+    on_grid = ((pixels > 0) & (pixels < GRID.shape[::-1])).all(axis=-1)
+    inside = inside_tote(local, size)
+    return np.where(on_grid & (inside | (heights <= size[2])), inside.astype(np.int64), 2)
+
+
 class Render:
     def __init__(self, resources: ExitStack, root: Path, seed: int) -> None:
         self.loop = Loop(resources, root)
@@ -120,22 +142,28 @@ class Render:
         device = self.cameras.ids[camera]
         return self.cameras.renderer.render(self.loop.backend.frame(), (device,))[device]
 
-    def head(self, pose: Array, tick: int, center: Array, height: float) -> tuple[Pixels, Array]:
+    def head(
+        self, pose: Array, tick: int, center: Array, height: float, yaw: float = 0.0
+    ) -> tuple[Pixels, Array]:
         rgb, depth = self.expose(pose, tick, "head")
         d = self.loop.d
         t = self.teacher.tote
+        # Jitter the observed heading and rotate the labels in the same frame.
+        # The recorded physics and camera extrinsics at exposure stay unchanged.
+        rotation = Rotation.from_euler("z", yaw).as_matrix()
+        origin = pose[:3]
         frame = GRID.project(
             rgb,
             depth,
-            d.site_xpos[self.site],
-            d.site_xmat[self.site].reshape(3, 3),
+            origin + rotation @ (d.site_xpos[self.site] - origin),
+            rotation @ d.site_xmat[self.site].reshape(3, 3),
             self.cameras.intrinsics,
             center,
             height,
         )
         corners = lip(d.xpos[t, :2], d.xmat[t].reshape(3, 3), self.size)
         xy = np.vstack([d.xpos[self.teacher.bottles, :2], corners])
-        return frame, GRID.pixels(xy, center)
+        return frame, GRID.pixels(origin[:2] + (xy - origin[:2]) @ rotation[:2, :2].T, center)
 
     def opening(
         self, reference: Path, split: Path, output: Path, count: int, views: int, spread: bool
@@ -181,33 +209,39 @@ class Render:
                 ticks.append(tick)
             np.savez_compressed(output / f"{name}.npz", imgs=images, labels=labels, frames=ticks)
 
-    def recorded(self, path: Path, output: Path, jitter: bool) -> None:
+    def recorded(self, path: Path, output: Path, jitter: bool, yaw_range: float = 0.0) -> None:
         """Wrist supervision is relative to the grip pivot, expressed in wrist axes."""
         with np.load(path) as trace:
             q = trace["q"]
             start = int(trace["start"]) if "start" in trace else 0
+            ref = trace["ref"] if "ref" in trace else np.arange(start, start + len(q))
         d = self.loop.d
-        heads, labels, times = [], [], []
+        heads, labels, times, membership = [], [], [], []
         wrists, pose, when, gravity, contacts = [], [], [], [], []
         for s in self.teacher.segments:
-            for tick, camera in schedule(s):
-                if not start <= tick < start + len(q):
-                    continue
-                a = q[tick - start]
+            for index, tick, camera in exposures(s, ref):
+                a = q[index]
                 if camera == "head":
                     center = a[:2] + CENTER
                     height = self.table
                     if jitter:
                         center += self.rng.normal(0, 0.01, 2)
                         height += self.rng.normal(0, 0.001)
-                    image, label = self.head(a, tick, center, height)
+                    yaw = self.rng.uniform(-yaw_range, yaw_range) if yaw_range else 0.0
+                    image, label = self.head(a, start + index, center, height, yaw)
                     heads.append(image)
                     labels.append(label)
                     times.append((s.index, tick))
+                    tote = self.teacher.tote
+                    xyz = d.xpos[self.teacher.bottles]
+                    local = (xyz - d.xpos[tote]) @ d.xmat[tote].reshape(3, 3)
+                    membership.append(
+                        locations(local, xyz[:, 2] - self.table, label[:-4], self.size)
+                    )
                     continue
                 h = s.hand
                 assert h is not None
-                rgb, _ = self.expose(a, tick, camera)
+                rgb, _ = self.expose(a, start + index, camera)
                 W = d.xmat[self.teacher.wrists[h]].reshape(3, 3)
                 pivot = pivots(d, self.teacher.wrists)[h]
                 bottle = self.teacher.bottles[s.index]
@@ -221,7 +255,9 @@ class Render:
                 bodies = np.r_[pairs[pairs[:, 0] == bottle, 1], pairs[pairs[:, 1] == bottle, 0]]
                 contacts.append(np.isin(self.fingers[h], bodies))
         if heads:
-            np.savez_compressed(output / path.name, imgs=heads, labels=labels, ticks=times)
+            np.savez_compressed(
+                output / path.name, imgs=heads, labels=labels, ticks=times, membership=membership
+            )
         if wrists:
             np.savez_compressed(
                 output / "wrist" / path.name, imgs=wrists, labels=pose, ticks=when, gravity=gravity
@@ -243,6 +279,12 @@ def main() -> None:
     recorded = commands.add_parser("recorded")
     recorded.add_argument("traces", type=Path, nargs="+")
     recorded.add_argument("--jitter", action="store_true")
+    recorded.add_argument(
+        "--yaw-range",
+        type=float,
+        default=0.0,
+        help="Random heading error in the projected training grid, ± radians.",
+    )
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     with ExitStack() as stack:
@@ -255,7 +297,7 @@ def main() -> None:
             for child in ("wrist", "contact"):
                 (args.output / child).mkdir(exist_ok=True)
             for path in args.traces:
-                task.recorded(path, args.output, args.jitter)
+                task.recorded(path, args.output, args.jitter, args.yaw_range)
                 print(path, flush=True)
 
 

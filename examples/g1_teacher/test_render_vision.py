@@ -21,8 +21,28 @@ from dataclasses import replace
 from delivery_motion import Segment
 from delivery_vision import rim
 import numpy as np
-from render_vision import lip, schedule
+from render_vision import exposures, lip, locations, schedule
 from scipy.spatial.transform import Rotation
+
+
+def test_training_uses_the_physical_frame_of_each_reach_after_pauses_and_retries() -> None:
+    e = dict(over=300, lower=550, move=1220, set=1430, release=1630, done=2010)
+    s = Segment(0, 0, 2020, 0, e, np.empty((0, 2, 3)), np.empty((0, 3)))
+    ref = np.array([314, 315, 315, 315, 450, 1208, 449, 450, 1208])
+    assert list(exposures(s, ref)) == [
+        (3, 315, "head"),
+        (4, 450, "head"),
+        (7, 450, "head"),
+        (5, 1208, "left"),
+        (8, 1208, "left"),
+    ]
+
+
+def test_layout_uses_interior_and_leaves_airborne_or_unseen_bases_unlabelled() -> None:
+    size = np.array([0.3, 0.2, 0.12])
+    local = np.array([[0, 0, 0.009], [0.16, 0, 0], [0, 0, 0.20], [0, -0.08, 0.009]])
+    pixels = np.array([[100, 100], [110, 90], [20, 20], [219, 255]], dtype=float)
+    np.testing.assert_array_equal(locations(local, local[:, 2], pixels, size), [1, 0, 2, 2])
 
 
 def test_training_lip_matches_inference_frame_at_a_new_heading() -> None:

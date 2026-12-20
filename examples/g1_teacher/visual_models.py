@@ -85,6 +85,29 @@ def spatial_loss(logits: Tensor, uv: Tensor, pixels: Tensor, sigma: float = 3.35
     return -(target * functional.log_softmax(logits.flatten(2), dim=-1)).sum(-1).mean()
 
 
+def layout_loss(logits: Tensor, target: Tensor, pixels: Tensor) -> Tensor:
+    """Supervise loose and in-tote location maps plus four rim corners.
+
+    Each base has two spatial distributions and a third, positionless
+    possibility for a base above the work surface or outside the image.
+    The third logit is fixed at zero so the model learns the evidence for
+    each of the two observable states relative to it.
+    """
+    count = target.shape[1] - 4
+    kind = target[:, :count, 2].long()
+    maps = logits[:, :-4].reshape(len(logits), count, 2, -1)
+    evidence = maps.logsumexp(dim=-1)
+    modes = torch.cat((evidence, torch.zeros_like(evidence[:, :, :1])), dim=-1)
+    score = functional.cross_entropy(modes.flatten(0, 1), kind.flatten())
+    active = (kind != 2).float()
+    selected = torch.where((kind == 1)[:, :, None], maps[:, :, 1], maps[:, :, 0])
+    diff = (pixels[None, None] - target[:, :count, None, :2]).square().sum(-1)
+    heat = functional.softmax(-diff / (2 * 3.35**2), dim=-1)
+    spatial = -(heat * functional.log_softmax(selected, dim=-1)).sum(-1)
+    rim = spatial_loss(logits[:, -4:], target[:, -4:, :2], pixels)
+    return (spatial * active).sum() / active.sum().clamp_min(1) + 0.44 * score + 0.35 * rim
+
+
 class PayloadPose(nn.Module):
     """Predict wrist-relative base, up vector and logit of a bilateral grasp.
 
