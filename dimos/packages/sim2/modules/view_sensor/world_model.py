@@ -20,6 +20,7 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import time
 from typing import TYPE_CHECKING, Any
 
 import mujoco
@@ -60,7 +61,9 @@ def world_model(
     scene: Path, simulated: Sequence[SimulatedRobot], *, fuse_static: bool, cache: bool
 ) -> tuple[mujoco.MjModel, Path, bool]:
     """The compiled world (only what collides), from the cache when nothing it is built from changed, else built and cached in place of the last one of this scene and robots; with the shapes file rays cast against (write_world_shapes), and whether that file is a world's not cached, for this run alone, which its user removes."""
+    started = time.monotonic()
     keyed = _cache_key(scene, simulated, fuse_static) if cache else None
+    logger.info(f"sim2: keyed the world's files in {time.monotonic() - started:.1f} s")
     if keyed is None:
         built = _build(scene, simulated, fuse_static)
         return built.model, _temporary_shapes(built), True
@@ -71,6 +74,7 @@ def world_model(
     shapes = CACHE / f"{slot}-{key}-{writer}.shapes"
     if path.exists() and shapes.exists():
         model = mujoco.MjModel.from_binary_path(str(path))
+        logger.info(f"sim2: read the compiled world from the cache, {path}")
     else:
         built = _build(scene, simulated, fuse_static)
         model = built.model

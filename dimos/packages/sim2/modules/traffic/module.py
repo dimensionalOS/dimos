@@ -96,7 +96,9 @@ class TrafficSimConfig(SimSensorConfig):
     def traffic(self) -> Traffic:
         """The runtime this config asks for: the same agents every time it is made."""
         return _traffic(
-            self.model_dump(include={"scene", "seed", "people", "cars", "center", "near"})
+            self.model_dump(
+                include={"scene", "seed", "people", "cars", "center", "near", "attached_to"}
+            )
         )
 
 
@@ -110,15 +112,55 @@ def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
 
 
 def _traffic(values: dict[str, Any]) -> Traffic:
+    from dimos.utils.usd_utils.pxr import load_pxr
+
     center = values.get("center")
-    return Traffic(
+    # The scene's layer held open while both reads open it: released between them, a reopen found it half torn down (USD's fatal "member lookup on NULL TfRefPtr<SdfAbstractData>", once at startup).
+    held = load_pxr().Sdf.Layer.FindOrOpen(values["scene"])
+    traffic = Traffic(
         TrafficMap.from_usd(values["scene"]),
         int(values.get("seed", 0)),
         values.get("people"),
         values.get("cars"),
         tuple(center) if center is not None else None,
         values.get("near"),
+        keep_clear=_spawn_circles(values["scene"], values.get("attached_to")),
     )
+    del held
+    return traffic
+
+
+def _spawn_circles(scene: str, own: str | None) -> np.ndarray:
+    """Each of the scene's spawn points but the traffic's own (``own``, its mount's name) as (x, y, radius) in its world frame: the circle around its volume, where a robot lands at start."""
+    from dimos.packages.sim2.protocols.scene import spawn_frames_in_file, spawn_points
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    # Only the spawn points composed (no ground, walls or meshes), as the traffic map opens only its own prims.
+    mask = pxr.Usd.StagePopulationMask(
+        [pxr.Sdf.Path(f"/{frame}") for frame in spawn_frames_in_file(Path(scene))]
+    )
+    stage = pxr.Usd.Stage.OpenMasked(pxr.Sdf.Layer.FindOrOpen(scene), mask)
+    cache = pxr.UsdGeom.XformCache()
+    rows = []
+    for point in spawn_points(stage):
+        if point.name == own:
+            continue
+        world = np.array(cache.GetLocalToWorldTransform(stage.GetPrimAtPath(f"/{point.frame}"))).T
+        corners = (
+            np.array(
+                [
+                    [x, y, z, 1.0]
+                    for x in (point.low[0], point.high[0])
+                    for y in (point.low[1], point.high[1])
+                    for z in (point.low[2], point.high[2])
+                ]
+            )
+            @ world.T
+        )
+        middle = corners[:, :2].mean(0)
+        rows.append([*middle, float(np.linalg.norm(corners[:, :2] - middle, axis=1).max())])
+    return np.array(rows).reshape(-1, 3)
 
 
 class TrafficSim(SimSensor):

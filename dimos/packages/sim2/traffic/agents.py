@@ -150,8 +150,13 @@ class Traffic:
         cars: int | None = None,
         center: tuple[float, float] | None = None,
         near: float | None = None,
+        keep_clear: NDArray[np.float64] | None = None,
     ) -> None:
         self.map, self.flow = tmap, tmap.flow
+        # (x, y, radius) circles no one is placed in: the scene's spawn points, where robots land at start.
+        self.keep_clear = (
+            np.zeros((0, 3)) if keep_clear is None else np.asarray(keep_clear, float).reshape(-1, 3)
+        )
         self.rng = np.random.default_rng(seed)
         self.time = 0.0
         self.walkways = {
@@ -231,6 +236,13 @@ class Traffic:
                     out.append((name, float(s)))
         return out
 
+    @staticmethod
+    def _placed_in(circles: NDArray[np.float64], xy: NDArray[np.float64], margin: float) -> bool:
+        """Whether ``xy`` is within ``margin`` of any (x, y, radius) circle."""
+        return bool(len(circles)) and bool(
+            np.any(np.linalg.norm(circles[:, :2] - xy, axis=1) < circles[:, 2] + margin)
+        )
+
     def _place_people(self, count: int | None) -> None:
         spots = self._stretches(self.walkways)
         if not spots:
@@ -261,12 +273,9 @@ class Traffic:
                 crowded = any(
                     np.linalg.norm(a.xy - xy) < 2 * PERSON_RADIUS + 0.2 for a in self.agents
                 )
-                blocked = len(self.obstacles) and bool(
-                    np.any(
-                        np.linalg.norm(self.obstacles[:, :2] - xy, axis=1)
-                        < self.obstacles[:, 2] + PERSON_RADIUS + 0.1
-                    )
-                )
+                blocked = self._placed_in(
+                    self.obstacles, xy, PERSON_RADIUS + 0.1
+                ) or self._placed_in(self.keep_clear, xy, PERSON_RADIUS)
                 if crowded or blocked:
                     break
                 members.append((xy, z, heading, slot))
