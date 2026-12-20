@@ -81,6 +81,16 @@ class Path:
             float(math.atan2(self.t[i, 1], self.t[i, 0])),
         )
 
+    def points(self, s: NDArray[np.float64], offsets: NDArray[np.float64]) -> NDArray[np.float64]:
+        """xy at each ``s`` (m along) and each of ``offsets`` (m left of the centre): (len(offsets), len(s), 2)."""
+        s = np.asarray(s, dtype=float)
+        s = s % self.length if self.closed else np.clip(s, 0.0, self.length)
+        centre = np.stack(
+            [np.interp(s, self.s, self.xyz[:, 0]), np.interp(s, self.s, self.xyz[:, 1])], 1
+        )
+        normal = self.n[np.clip(np.round(s / 0.5).astype(int), 0, len(self.s) - 1)]
+        return centre[None] + np.asarray(offsets, dtype=float)[:, None, None] * normal[None]
+
     def half_width(self, s: float) -> float:
         return float(self.width[self._i(s % self.length if self.closed else s)]) / 2
 
@@ -485,29 +495,23 @@ class Traffic:
             return agent.offset
         band = max(0.0, min(path.wander + 1.0, path.half_width(agent.s) - agent.radius))
         offsets = np.r_[agent.offset, np.linspace(-band, band, 15)]
-        best, best_cost = agent.offset, math.inf
-        for offset in offsets:
-            way = np.array(
-                [agent.xy]
-                + [path.at(agent.s + agent.direction * d, offset)[0] for d in (1.0, 2.0, 3.0, look)]
-            )
-            # the closest each stretch of the way comes to each obstacle's centre
-            a, b = way[:-1], way[1:]
-            ab = b - a
-            t = np.clip(
-                np.einsum("ij,kij->ki", ab, near[:, None, :2] - a[None])
-                / np.maximum(np.sum(ab**2, 1), 1e-9),
-                0,
-                1,
-            )
-            closest = np.linalg.norm(
-                a[None] + t[..., None] * ab[None] - near[:, None, :2], axis=2
-            ).min(1)
-            clearance = float(np.min(closest - near[:, 2] - agent.radius))
-            # clear ways by how far they move it; when none is clear, the one that passes furthest from everything
-            cost = abs(offset - agent.offset) if clearance > 0.1 else 100.0 - clearance
-            if cost < best_cost:
-                best, best_cost = float(offset), cost
+        ahead = path.points(agent.s + agent.direction * np.array([1.0, 2.0, 3.0, look]), offsets)
+        ways = np.concatenate([np.broadcast_to(agent.xy, (len(offsets), 1, 2)), ahead], 1)
+        # the closest each stretch of each way comes to each obstacle's centre: (offsets, stretches, obstacles)
+        a, ab = ways[:, :-1], np.diff(ways, axis=1)
+        rel = near[None, None, :, :2] - a[:, :, None]
+        t = np.clip(
+            np.einsum("osj,osnj->osn", ab, rel) / np.maximum(np.sum(ab**2, 2), 1e-9)[..., None],
+            0,
+            1,
+        )
+        closest = np.linalg.norm(
+            a[:, :, None] + t[..., None] * ab[:, :, None] - near[None, None, :, :2], axis=3
+        )
+        clearance = (closest.min(1) - near[None, :, 2] - agent.radius).min(1)
+        # clear ways by how far they move it; when none is clear, the one that passes furthest from everything
+        cost = np.where(clearance > 0.1, np.abs(offsets - agent.offset), 100.0 - clearance)
+        best = float(offsets[int(np.argmin(cost))])
         return best
 
     def _drift(
@@ -793,7 +797,7 @@ class Traffic:
 
     def _reenter(self, i: int, agent: Agent) -> bool:
         """A car at a dead end comes back at the start of a lane no other lane leads into (where a street enters the
-        mapped ones), within reach, with 15 m clear; it waits at the end when none is."""
+        mapped ones), within reach, with room for it and its gap clear; it waits at the end when none is."""
         led = {n for nxt in self.lane_next.values() for n in nxt}
         entries = [
             n
@@ -805,7 +809,7 @@ class Traffic:
         for name in self.rng.permutation(entries) if entries else []:
             xy, z, heading = self.lanes[str(name)].at(0.0)
             if all(
-                k == i or b.kind != "car" or np.linalg.norm(b.xy - xy) > 15.0
+                k == i or b.kind != "car" or np.linalg.norm(b.xy - xy) > CAR_LENGTH + agent.idm[2]
                 for k, b in enumerate(self.agents)
             ):
                 agent.path, agent.s, agent.turn, agent.v = str(name), 0.0, "", 0.0
