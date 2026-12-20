@@ -109,9 +109,51 @@ def layer_from(pxr: Pxr, usd: str, what: str, root: Path | str | None) -> Layer:
     return layer
 
 
+# Stage opens in flight in this process: (thread, what, start). A Pcp composition error under parallel module deploys
+# ("PrimIndex ... already exists in cache") was seen once and not reproduced since; on any error, what else was opening
+# is logged with it, so the next one says which opens overlapped.
+_opening: dict[int, tuple[str, str, float]] = {}
+_opening_lock = Lock()
+
+
 def open_stage(usd: str, what: str = "a layer", root: Path | str | None = None) -> Stage:
+    import os
+    import threading
+    import time
+
     pxr = load_pxr()
-    return pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
+    me = threading.get_ident()
+    started = time.time()
+    with _opening_lock:
+        _opening[me] = (threading.current_thread().name, what, started)
+        overlapping = [entry for key, entry in _opening.items() if key != me]
+    try:
+        stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
+    except Exception as error:
+        with _opening_lock:
+            overlapping += [
+                entry for key, entry in _opening.items() if key != me and entry not in overlapping
+            ]
+        from dimos.utils.logging_config import setup_logger
+
+        setup_logger().error(
+            "a USD stage failed to open",
+            what=what,
+            root=str(root),
+            pid=os.getpid(),
+            thread=threading.current_thread().name,
+            seconds=round(time.time() - started, 3),
+            concurrent_opens=[
+                {"thread": name, "what": other, "since_s": round(started - since, 3)}
+                for name, other, since in overlapping
+            ],
+            error=str(error),
+        )
+        raise
+    finally:
+        with _opening_lock:
+            _opening.pop(me, None)
+    return stage
 
 
 def unused_name(name: str, taken: Callable[[str], bool] | set[str]) -> str:
