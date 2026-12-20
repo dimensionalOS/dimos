@@ -182,19 +182,14 @@ def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
         while body is not None and body.name != world and body.name not in kept:
             kept.add(body.name)
             body = body.parent
-    # MuJoCo leaves a body some element names unfused, so each kept body is named by a sensor for this compile only.
-    marks = [
-        spec.add_sensor(
-            type=mujoco.mjtSensor.mjSENS_FRAMEPOS, objtype=mujoco.mjtObj.mjOBJ_BODY, objname=name
-        )
-        for name in kept
-    ]
+    # A body MuJoCo is told not to fuse (one spec.delete of a marking element each would copy the whole model each time).
+    for body in spec_bodies(spec):
+        if body.name in kept:
+            body.fuse = False
     spec.compiler.fusestatic = True
-    # Compiling fuses the spec itself, so the marks can go and it compiles again unmarked.
+    # Compiling fuses the spec itself, so it then compiles again with nothing left to fuse.
     spec.compile()
     spec.compiler.fusestatic = False
-    for mark in marks:
-        spec.delete(mark)
 
 
 def _cache_key(
