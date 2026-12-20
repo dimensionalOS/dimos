@@ -3483,6 +3483,7 @@ name = "dimos-robots"
 version = "0.1.0"
 source = { editable = "packages/dimos-robots/python" }
 dependencies = [
+    { name = "av" },
     { name = "dimos-arms" },
     { name = "dimos-contracts" },
     { name = "dimos-control" },
@@ -3523,6 +3524,7 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "av" },
     { name = "dimos-arms", editable = "packages/dimos-arms/python" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },

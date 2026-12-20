@@ -7,7 +7,7 @@
 - `rust`: our Rust stack alone (no DrDDS, rl_deploy or yesense_node), with modules on all three boards.
 
 `--choice M20Mode=sim` runs the same navigation on the simulated M20 (no robot needed). Each mode's modules are in
-`dimos/robot/deeprobotics/m20/blueprints/m20.py`.
+`packages/dimos-robots/python/dimos/robot/deeprobotics/m20/blueprints/m20.py`.
 
 The boards are GOS (`10.21.31.104`, where `dimos run m20` starts and the navigation runs), AOS (`10.21.31.103`: the
 body IMU, the cameras and the motor bus) and NOS (`10.21.31.106`: the lidars' network). A laptop on the robot hotspot
@@ -23,7 +23,7 @@ Boot the robot in vendor mode (`m20tool boot_mode vendor --now`), then set it up
 with its venv active:
 
 ```bash
-bash dimos/robot/deeprobotics/m20/deploy/setup.sh
+bash packages/dimos-robots/python/dimos/robot/deeprobotics/m20/deploy/setup.sh
 ```
 
 The script:

@@ -31,6 +31,7 @@ dependencies = [
     "dimos-navigation==0.1.0",
     "dimos-orchestration==0.1.0",
     "dimos-simulation==0.1.0",
+    "av", # the cameras of the M20 on the vendor stack (deeprobotics/m20/camera.py)
     "eclipse-zenoh", # the hosts check of the M20 (deeprobotics/m20/hosts_smoke.py)
     "filelock",
     "GitPython",
