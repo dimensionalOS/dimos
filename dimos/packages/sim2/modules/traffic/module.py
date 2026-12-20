@@ -177,8 +177,10 @@ class TrafficSim(SimSensor):
                 start = starts[agent.name]
                 here = np.array([start[0] + q.get(x, 0.0), start[1] + q.get(y, 0.0)])
                 want = agent.xy - mount[:2]
-                # dead-beat: the velocity that brings it to the runtime's position by the next tick, no faster than a little over its own pace
-                velocity = (want - here) / period
+                # dead-beat over the world time the runtime just advanced (dt), which the next tick will see too at a
+                # steady pace (not the nominal period: a sim slower or faster than real time left the bodies behind or
+                # overshooting), no faster than a little over its own pace
+                velocity = (want - here) / dt
                 cap = 1.5 * float(np.linalg.norm(agent.velocity)) + 1.0
                 speed = float(np.linalg.norm(velocity))
                 if speed > cap:

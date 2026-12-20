@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 import math
 from pathlib import Path
 import threading
@@ -125,17 +125,25 @@ def _map(path: Path) -> Path:
 class _SteppedWorld:
     """A world mirror over a MuJoCo backend, stepped one control period per tick for ``seconds``."""
 
-    def __init__(self, backend: MujocoBackend, robot: str, seconds: float) -> None:
-        self.backend, self.robot, self.seconds = backend, robot, seconds
+    def __init__(
+        self, backend: MujocoBackend, robot: str, seconds: float, pace: Sequence[float] = (1.0,)
+    ) -> None:
+        # pace: world time per tick as a multiple of the control period, cycled (a sim slower or faster than real time,
+        # or jittery: the world does not step exactly one period between the ticks its sensors see)
+        self.backend, self.robot, self.seconds, self.pace = backend, robot, seconds, pace
         self.lock = threading.Lock()
         self.time = 0.0
         self.entities: dict[int, Any] = {}
         mujoco.mj_forward(backend.model, backend.data)
 
     async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
-        steps = round(1 / rate_hz / self.backend.model.opt.timestep)
+        k = 0
         while self.time < self.seconds:
             yield self.time
+            steps = max(
+                1, round(self.pace[k % len(self.pace)] / rate_hz / self.backend.model.opt.timestep)
+            )
+            k += 1
             for _ in range(steps):
                 self.backend._apply_pending()
                 mujoco.mj_step(self.backend.model, self.backend.data)
@@ -156,7 +164,7 @@ class _SteppedWorld:
 
 
 def _run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float, pace: Sequence[float] = (1.0,)
 ) -> tuple[TrafficSim, _SteppedWorld]:
     config = dict(
         scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT, seed=4
@@ -172,7 +180,7 @@ def _run(
     )
     monkeypatch.setattr(traffic_module, "world_action", lambda world, *commands: list(commands))
     monkeypatch.setattr(sim.world_actions, "publish", lambda commands: backend.apply(commands))
-    world = _SteppedWorld(backend, _SPOT, seconds)
+    world = _SteppedWorld(backend, _SPOT, seconds, pace)
     sim._world = world  # type: ignore[assignment]
     try:
         asyncio.run(sim._run())
@@ -199,6 +207,24 @@ def test_the_bodies_follow_the_runtime(tmp_path: Path, monkeypatch: pytest.Monke
         for a in sim._traffic.agents
     ]
     assert len(moved) == 3
+
+
+@pytest.mark.parametrize("pace", [(0.5,), (1.6,), (0.4, 1.0, 1.8)])
+def test_the_bodies_keep_with_the_runtime_whatever_world_time_passes_between_ticks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pace: tuple[float, ...]
+) -> None:
+    """A world stepping half a period, 1.6 periods or a jittery amount between ticks: each body ends within 0.3 m of
+    its agent, and a walker walks (under 1.6 m/s). It used to divide by the nominal period, so a sim not at real time
+    left the bodies off their agents and sent them at up to the servo cap (about 3 m/s for a walker)."""
+    sim, world = _run(tmp_path, monkeypatch, 12.0, pace)
+    data = world.backend.data
+    for agent in sim._traffic.agents:
+        body = data.body(f"{_SPOT}/{agent.name}")
+        assert math.dist(body.xpos[:2], agent.xy) < 0.3, (agent.name, pace)
+        x, y, _, _ = servo_names(agent.name)
+        speed = math.hypot(data.joint(f"{_SPOT}/{x}").qvel[0], data.joint(f"{_SPOT}/{y}").qvel[0])
+        if agent.kind == "pedestrian" and agent.mode == "walk":
+            assert speed < 1.6, (agent.name, speed, pace)
 
 
 def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> None:
