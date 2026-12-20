@@ -22,9 +22,11 @@ from types import SimpleNamespace
 import mujoco
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from dimos.robot.unitree.g1.skill_control import SkillGoal, SkillProprioception
 from examples.g1_skills.benchmarks import grade_carry, grade_pick, grade_place
+from examples.g1_skills.carry_teacher import PrivilegedCarryTeacher
 from examples.g1_skills.harness import (
     BodyPoseSnapshot,
     ContactSummary,
@@ -34,6 +36,7 @@ from examples.g1_skills.harness import (
     TickRecord,
 )
 from examples.g1_skills.pick_teacher import PrivilegedPickTeacher
+from examples.g1_skills.place_teacher import PrivilegedPlaceTeacher
 
 _TARGET = "/world/Handling/Amber02"
 _OTHER = "/world/Handling/Amber01"
@@ -338,3 +341,204 @@ def test_pick_teacher_enters_recover_when_close_gets_zero_pinch() -> None:
     assert teacher.phase == "recover"
     assert teacher.retry_count == 1
     assert Path(__file__).is_file()
+
+
+def test_place_teacher_progresses_cleanly_on_front_and_back_slots() -> None:
+    for slot_xy in ((-0.084, -0.0387), (0.0, 0.0387)):
+        teacher = PrivilegedPlaceTeacher()
+        goal = SkillGoal(
+            verb="place",
+            target_id=_TARGET,
+            hand=0,
+            metadata={"slot_local_xy": slot_xy},
+        )
+        start_g = (0.35, 0.22, 0.16)
+        teacher.reset(goal, _proprio(0.0, start_g, openings=(0.0, 1.0)))
+
+        seen: list[str] = []
+        grip = np.array(start_g, dtype=np.float64)
+        bottle_p = grip - np.array([0.0, 0.0, 0.088], dtype=np.float64)
+        tote_p = np.array([0.44, 0.0, -0.068], dtype=np.float64)
+        tote_q = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)], dtype=np.float64)
+        done = False
+        for step in range(120):
+            t = step * 0.1
+            releasing = teacher.phase in ("release", "withdraw_up")
+            if releasing:
+                bottle_p = np.array([tote_p[0] + slot_xy[1], tote_p[1] - slot_xy[0], tote_p[2] + 0.009])
+            else:
+                bottle_p = grip - np.array([0.0, 0.0, 0.088], dtype=np.float64)
+            pads = ((0.0, 0.0), (0.0, 0.0)) if releasing else ((15.0, 15.0), (0.0, 0.0))
+            tf = 0.9 if releasing else 0.0
+            contacts = ContactSummary(
+                bottle_pad_forces={_TARGET: pads, _OTHER: ((0.0, 0.0), (0.0, 0.0))},
+                bottle_source_force={_TARGET: 0.0, _OTHER: 0.0},
+                bottle_tote_floor_force={_TARGET: tf, _OTHER: 0.8},
+                bottle_other_robot_force={_TARGET: 0.0, _OTHER: 0.0},
+                tote_pad_forces=((0.0, 0.0), (0.0, 0.0)),
+                tote_source_force=2.8,
+                tote_dest_force=0.0,
+                tote_other_robot_force=0.0,
+                robot_fixture_force=0.0,
+                left_foot_force=180.0,
+                right_foot_force=180.0,
+            )
+            tote_snap = BodyPoseSnapshot(
+                pos_world=np.array([-0.60, 0.52, 0.725], dtype=np.float64),
+                quat_wxyz_world=tote_q,
+                pos_pelvis=tote_p,
+                quat_wxyz_pelvis=np.array([np.cos(-np.pi / 4), 0.0, 0.0, np.sin(-np.pi / 4)], dtype=np.float64),
+                lin_vel_world=np.zeros(3, dtype=np.float64),
+                tilt_deg=0.0,
+            )
+            bottle_w = np.array([-0.60, 0.52, 0.725 + float(bottle_p[2] - tote_p[2])], dtype=np.float64)
+            bottle_snap = BodyPoseSnapshot(
+                pos_world=bottle_w,
+                quat_wxyz_world=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
+                pos_pelvis=bottle_p,
+                quat_wxyz_pelvis=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
+                lin_vel_world=np.zeros(3, dtype=np.float64),
+                tilt_deg=0.0,
+            )
+            priv = PrivilegedSnapshot(
+                tick=step * 5,
+                sim_time=t,
+                pelvis_pos_world=np.array([-0.15, 0.52, 0.793], dtype=np.float64),
+                pelvis_quat_wxyz=np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float64),
+                source_height_m=0.725,
+                dest_height_m=0.777,
+                tote=tote_snap,
+                bottles={_TARGET: bottle_snap},
+                contacts=contacts,
+            )
+            prop = SkillProprioception(
+                ts=t,
+                encoder_q=np.zeros(29, dtype=np.float64),
+                wrists=np.array([grip - [0.154, 0.0, 0.0], [0.02, -0.25, -0.10]]),
+                wrist_quat=np.array([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]),
+                grips=np.array([grip, [0.18, -0.25, -0.10]]),
+                openings=(1.0 if releasing else 0.45, 1.0),
+                finger_shaft_rad=(5.2 if releasing else 3.85, 5.4),
+                finger_effort=(0.0, 0.0),
+                torso_pitch=0.0,
+            )
+            action = teacher.act(prop, privileged=priv)
+            seen.append(teacher.phase)
+            grip = 0.4 * grip + 0.6 * (action.wrists[0] + np.array([0.154, 0.0, 0.0]))
+            if action.done:
+                done = True
+                break
+        assert done
+        for expected_phase in ("carry_over", "align_above", "lower", "release", "withdraw_up"):
+            assert expected_phase in seen
+
+
+def test_carry_teacher_progresses_through_locomotion_and_release() -> None:
+    teacher = PrivilegedCarryTeacher()
+    goal = SkillGoal(verb="carry", target_id=_TOTE, hand=None, metadata={"goal_xy_m": (1.253, 0.52)})
+    left_g = np.array([0.20, 0.25, -0.10], dtype=np.float64)
+    right_g = np.array([0.20, -0.25, -0.10], dtype=np.float64)
+    teacher.reset(goal, _proprio(0.0, tuple(left_g), tuple(right_g), openings=(0.58, 0.58)))
+
+    pelvis_xy = np.array([-0.152, 0.520], dtype=np.float64)
+    pelvis_yaw = float(np.pi)
+    tote_world = np.array([-0.60, 0.52, 0.725], dtype=np.float64)
+    seen: list[str] = []
+    saw_nonzero_drive = False
+    done = False
+
+    for step in range(260):
+        t = step * 0.1
+        pelvis_pos = np.array([pelvis_xy[0], pelvis_xy[1], 0.793], dtype=np.float64)
+        pelvis_q = np.array([np.cos(pelvis_yaw / 2), 0.0, 0.0, np.sin(pelvis_yaw / 2)], dtype=np.float64)
+        p_rot = Rotation.from_euler("z", pelvis_yaw)
+
+        held = teacher.phase in ("lift_tuck", "back_up", "turn_around", "walk_dest", "align_dest", "lower_dest")
+        closing = teacher.phase == "rim_close"
+        releasing = teacher.phase in ("release", "withdraw_up")
+        if held:
+            mid_g = 0.5 * (left_g + right_g)
+            tote_p = mid_g - np.array([0.0, 0.0, 0.090], dtype=np.float64)
+            tote_world = pelvis_pos + p_rot.apply(tote_p)
+            if teacher.phase == "lower_dest":
+                tote_world[2] = min(tote_world[2], 0.777)
+        elif releasing:
+            tote_world = np.array([1.253, 0.520, 0.777], dtype=np.float64)
+
+        tote_p = p_rot.inv().apply(tote_world - pelvis_pos)
+        tote_q_w = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)], dtype=np.float64)
+        tote_q_p = (p_rot.inv() * Rotation.from_quat(tote_q_w, scalar_first=True)).as_quat(scalar_first=True)
+        pad_f = ((10.0, 10.0), (10.0, 10.0)) if (held or closing) else ((0.0, 0.0), (0.0, 0.0))
+        dest_f = 5.0 if (releasing or (teacher.phase == "lower_dest" and tote_world[2] <= 0.785)) else 0.0
+        src_f = 0.0 if (held or releasing) else 4.0
+
+        contacts = ContactSummary(
+            bottle_pad_forces={_TARGET: ((0.0, 0.0), (0.0, 0.0))},
+            bottle_source_force={_TARGET: 0.0},
+            bottle_tote_floor_force={_TARGET: 0.8},
+            bottle_other_robot_force={_TARGET: 0.0},
+            tote_pad_forces=pad_f,
+            tote_source_force=src_f,
+            tote_dest_force=dest_f,
+            tote_other_robot_force=0.0,
+            robot_fixture_force=0.0,
+            left_foot_force=180.0,
+            right_foot_force=180.0,
+        )
+        tote_snap = BodyPoseSnapshot(
+            pos_world=tote_world,
+            quat_wxyz_world=tote_q_w,
+            pos_pelvis=tote_p,
+            quat_wxyz_pelvis=tote_q_p,
+            lin_vel_world=np.zeros(3, dtype=np.float64),
+            tilt_deg=0.0,
+        )
+        priv = PrivilegedSnapshot(
+            tick=step * 5,
+            sim_time=t,
+            pelvis_pos_world=pelvis_pos,
+            pelvis_quat_wxyz=pelvis_q,
+            source_height_m=0.725,
+            dest_height_m=0.777,
+            tote=tote_snap,
+            bottles={
+                _TARGET: _pose(
+                    tuple(tote_world + np.array([0.0, 0.0, 0.009])), tuple(tote_p)
+                )
+            },
+            contacts=contacts,
+        )
+        prop = _proprio(t, tuple(left_g), tuple(right_g), openings=(0.0 if held else 0.58, 0.0 if held else 0.58))
+        action = teacher.act(prop, privileged=priv)
+        seen.append(teacher.phase)
+        if np.linalg.norm(action.drive) > 0.05:
+            saw_nonzero_drive = True
+        # Advance synthetic wrists & base smoothly
+        from dimos.robot.unitree.g1.skill_control import wrist_to_grip
+        cmd_g = wrist_to_grip(action.wrists, action.wrist_quat)
+        left_g = 0.35 * left_g + 0.65 * cmd_g[0]
+        right_g = 0.35 * right_g + 0.65 * cmd_g[1]
+        v_world = p_rot.apply(np.array([action.drive[0], action.drive[1], 0.0]))
+        pelvis_xy = pelvis_xy + v_world[:2] * 0.1
+        pelvis_yaw = float((pelvis_yaw + action.drive[2] * 0.1 + np.pi) % (2 * np.pi) - np.pi)
+        if action.done:
+            done = True
+            break
+
+    assert done
+    assert saw_nonzero_drive
+    for expected_phase in (
+        "clear_raise",
+        "rim_over",
+        "rim_lower",
+        "rim_close",
+        "lift_tuck",
+        "back_up",
+        "turn_around",
+        "walk_dest",
+        "align_dest",
+        "lower_dest",
+        "release",
+        "withdraw_up",
+    ):
+        assert expected_phase in seen

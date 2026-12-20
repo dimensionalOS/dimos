@@ -46,8 +46,10 @@ PickPhase = Literal[
 class PickTeacherConfig:
     """Physical geometry & closed-loop servo parameters for the privileged Pick teacher."""
 
-    # Bottle barrel center sits at z ≈ 0.063 m above base (radius ≈ 35.4 mm, shoulder at 0.125 m).
-    grasp_height_m: float = 0.066
+    # Grasp on the upper vertical barrel (z ≈ 0.088 m, below the 0.122 m shoulder):
+    # balances low tipping moment during Pick insertion with +22 mm extra palm clearance
+    # above tote rims and neighboring bottle caps for downstream crowded Place.
+    grasp_height_m: float = 0.088
     # With GRIP_PIVOT_M=0.154 m, palm front at +0.114 m, and fingertips at +0.188 m:
     # seat_forward_m = -0.008 m places fingertips at bottle_x + 26 mm (never protruding behind
     # the 35.4 mm barrel) and palm front at bottle_x - 48 mm (~13 mm clear of the barrel).
@@ -58,7 +60,7 @@ class PickTeacherConfig:
     # Standing back 110 mm keeps ~40 mm air gap while converging lateral/vertical alignment.
     standoff_m: float = 0.110
     insert_ramp_s: float = 0.85
-    lift_clearance_m: float = 0.195
+    lift_clearance_m: float = 0.215
     hold_duration_s: float = 0.65
     wrist_pitch_rad: float = 0.05
     max_wrist_yaw_rad: float = 0.45
