@@ -23,6 +23,7 @@ gravity-aligned frame. Hands are in left, right order.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -101,8 +102,16 @@ class Pinch:
     gain: float = 0.45
 
 
-def ease(value: Array) -> Array:
-    x = np.clip(value, 0.0, 1.0)
+@overload
+def ease(value: Array) -> Array: ...
+
+
+@overload
+def ease(value: float) -> float: ...
+
+
+def ease(value: Array | float) -> Array | float:
+    x: Array | float = np.clip(value, 0.0, 1.0)
     return x * x * (3 - 2 * x)
 
 
