@@ -156,7 +156,7 @@ def _spawn_circles(scene: str, own: str | None) -> np.ndarray:
     cache = pxr.UsdGeom.XformCache()
     rows = []
     for point in spawn_points(stage):
-        if point.name == own:
+        if own in (point.name, point.frame):
             continue
         world = np.array(cache.GetLocalToWorldTransform(stage.GetPrimAtPath(f"/{point.frame}"))).T
         corners = (
