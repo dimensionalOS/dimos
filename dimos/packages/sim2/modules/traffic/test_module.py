@@ -398,3 +398,32 @@ def test_a_walker_s_limbs_swing_through_its_look_s_walk_cycle(
     assert not world.backend._refusals
     # a walker at ~1.4 m/s goes through two cycles in 3 s: its knee reaches both ends of the swing
     assert max(knees) > 0.2 and min(knees) < -0.2
+
+
+def test_a_turning_car_body_never_slides_sideways(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round its loop's corners, the car's body moves the way it faces: by the end of a tick its way and its facing are
+    apart by at most half that tick's turn (carried at the velocity from the tick's start, they came apart by the whole
+    turn, so a turning car slid out sideways at its speed times its turn: 0.5 m/s live)."""
+    shares: list[float] = []
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        data = world.backend.data
+        car = next(a for a in sim._traffic.agents if a.kind == "car")
+        x, y, _, yaw = servo_names(car.name)
+        heading, spin = data.joint(f"{_SPOT}/{yaw}").qpos[0], data.joint(f"{_SPOT}/{yaw}").qvel[0]
+        vx, vy = data.joint(f"{_SPOT}/{x}").qvel[0], data.joint(f"{_SPOT}/{y}").qvel[0]
+        turn = abs(spin) / sim.config.rate_hz
+        if math.hypot(vx, vy) > 0.5 and turn > 0.01:
+            apart = abs(
+                math.atan2(
+                    -vx * math.sin(heading) + vy * math.cos(heading),
+                    vx * math.cos(heading) + vy * math.sin(heading),
+                )
+            )
+            shares.append(apart / turn)
+
+    _run(tmp_path, monkeypatch, 20.0, (1.0,), probe)
+    assert len(shares) > 20
+    assert np.percentile(shares, 90) < 0.75, np.percentile(shares, 90)

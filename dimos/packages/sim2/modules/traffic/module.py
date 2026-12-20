@@ -198,6 +198,12 @@ class TrafficSim(SimSensor):
                 vx, vy = (float(v) for v in agent.velocity)
                 if agent.jumped:
                     yaw_rate = 0.0  # it lands facing its new way, without spinning there
+                # carried at its velocity turned half a tick on, so its way and its facing stay within half a tick's turn
+                half = yaw_rate * dt / 2
+                vx, vy = (
+                    vx * math.cos(half) - vy * math.sin(half),
+                    vx * math.sin(half) + vy * math.cos(half),
+                )
                 heading = q.get(yaw, 0.0) + math.atan2(
                     math.sin(agent.heading - q.get(yaw, 0.0)),
                     math.cos(agent.heading - q.get(yaw, 0.0)),
