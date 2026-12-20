@@ -34,6 +34,8 @@ pub struct Chase {
     pub swing_settle: f64,
     pub patience: f64,
     pub clearance: f64,
+    /// The geom groups that block its line of sight.
+    pub geom_groups: Vec<i32>,
 }
 
 /// u where a critically damped spring's step response is within 2% of its goal, (1 + u) e^-u = 0.02: the standard 2% settling time is u / omega.
@@ -162,12 +164,31 @@ impl ChaseCamera {
         (self.distance, self.distance_rate) =
             damped(self.distance, self.distance_rate, goal.distance, swing, dt);
         let pivot = self.pivot;
+        let look = [pivot[0], pivot[1], pivot[2] + chase.look_height];
         let eye = [
             pivot[0] + self.distance * self.azimuth.cos(),
             pivot[1] + self.distance * self.azimuth.sin(),
             pivot[2] + chase.height,
         ];
-        (eye, [pivot[0], pivot[1], pivot[2] + chase.look_height])
+        // Never behind a wall: what its swing passes through pulls it in to a clearance short of the hit, and it eases back out.
+        let to = [eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]];
+        let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+        let direction = to.map(|x| x / length);
+        let room = reach(look, &[direction])[0] - chase.clearance;
+        if room < length {
+            let scale = room.max(0.0) / length;
+            self.distance *= scale;
+            self.distance_rate = self.distance_rate.min(0.0);
+            return (
+                [
+                    look[0] + to[0] * scale,
+                    look[1] + to[1] * scale,
+                    look[2] + to[2] * scale,
+                ],
+                look,
+            );
+        }
+        (eye, look)
     }
 }
 
@@ -278,6 +299,7 @@ mod tests {
             swing_settle: 2.0,
             patience: 0.5,
             clearance: 0.3,
+            geom_groups: vec![0, 3],
         }
     }
 
@@ -326,8 +348,9 @@ mod tests {
         // A 0.4 m trunk 2 m straight behind a robot facing +x.
         let reach = trunk([-2.0, 0.0], 0.2);
         let dt = 1.0 / 30.0;
+        // Straight behind is blocked from the start: it pulls in short of the trunk at once.
         let (mut last_eye, look) = camera.step(&chase, [0.0; 3], 0.0, dt, &reach);
-        assert!(!sees(last_eye, look, &reach));
+        assert!(sees(last_eye, look, &reach));
         let mut biggest_jump: f64 = 0.0;
         let mut blocked_s = 0.0;
         for _ in 0..(6.0 / dt) as usize {
@@ -393,6 +416,30 @@ mod tests {
             "{goal:?}"
         );
         assert!(goal.swing.abs() < 1e-9);
+    }
+
+    #[test]
+    fn never_sees_from_behind_a_wall() {
+        let (chase, mut camera) = (chase(), ChaseCamera::default());
+        // A wall 2 m behind the robot (the plane x = -2): the robot turns in place, so the camera sweeps toward it.
+        let wall = |origin: Vec3, directions: &[Vec3]| {
+            directions
+                .iter()
+                .map(|d| {
+                    let t = (-2.0 - origin[0]) / d[0];
+                    if d[0] < 0.0 && t > 0.0 {
+                        t
+                    } else {
+                        f64::INFINITY
+                    }
+                })
+                .collect()
+        };
+        for k in 0..300 {
+            let heading = k as f64 / 300.0 * PI;
+            let (eye, _) = camera.step(&chase, [0.0; 3], heading, 1.0 / 30.0, wall);
+            assert!(eye[0] > -2.0, "{eye:?} at {k}");
+        }
     }
 
     #[test]

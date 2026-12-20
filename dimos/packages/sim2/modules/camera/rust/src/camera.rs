@@ -252,7 +252,7 @@ pub fn film(
     };
     let frame = view.frame(optical)?;
     let mut chasing = match &camera.chase {
-        Some(chase) => Some(Chasing::new(chase, &camera.mujoco.drawn_groups, &mut view)?),
+        Some(chase) => Some(Chasing::new(chase, &mut view)?),
         None => None,
     };
     let body = view.body_of(frame);
@@ -310,19 +310,21 @@ struct Chasing {
 }
 
 impl Chasing {
-    fn new(chase: &Chase, drawn_groups: &[bool], view: &mut View) -> Result<Chasing, String> {
+    fn new(chase: &Chase, view: &mut View) -> Result<Chasing, String> {
         let target = view.frame(&chase.target)?;
         let shapes = Arc::clone(&view.shapes);
         let moving: BTreeSet<usize> = (0..shapes.nbody())
             .filter(|&b| shapes.body_weld.get(b).is_some_and(|&w| w != 0))
             .collect();
-        // The geom groups a camera draws: a line of sight is blocked by what the picture would show.
-        let groups: Vec<i32> = (0..drawn_groups.len() as i32)
-            .filter(|&g| drawn_groups[g as usize])
-            .collect();
-        let rays = RayWorld::new(view, &groups, &moving)?;
+        let rays = RayWorld::new(view, &chase.geom_groups, &moving)?;
         let poses = rays.poses(view);
-        tracing::info!(target = chase.target, "chasing");
+        let blocking = (0..shapes.geom_type.len())
+            .filter(|&g| {
+                chase.geom_groups.contains(&shapes.geom_group[g])
+                    && !moving.contains(&shapes.geom_body[g])
+            })
+            .count();
+        tracing::info!(target = chase.target, blocking, "chasing");
         Ok(Chasing {
             chase: chase.clone(),
             camera: ChaseCamera::default(),
@@ -349,7 +351,14 @@ impl Chasing {
                 .map(|(hit, _)| if hit < 0.0 { f64::INFINITY } else { hit })
                 .collect()
         };
-        let (eye, look) = self.camera.step(chase, position, heading(wxyz), dt, reach);
+        let before = self.camera.goal();
+        let (eye, look) = self.camera.step(chase, position, heading(wxyz), dt, &reach);
+        if self.camera.goal() != before {
+            let to = [eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]];
+            let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+            let ahead = reach(look, &[to.map(|x| x / length)]);
+            tracing::info!(goal = ?self.camera.goal(), ?eye, ?look, length, reach = ?ahead, "chase camera swings");
+        }
         let at = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
         let (eye, look) = (at(eye), at(look));
         let forward = (look - eye).normalize_or(Vec3::X);

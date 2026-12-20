@@ -523,6 +523,14 @@ _SIM_SLAM = ChoiceAtom(
 
 def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
     """The M20's sim twins on ``spawn`` in ``env``, with the robot's navigation stack to a clicked goal."""
+    # the scene's root offered as a mount of its own, for the chase camera (a mount holds one module, and the root is in every scene)
+    scene = env.cbor_encode()
+    env = Environment(
+        scene["path"],
+        *scene["spawns"],
+        **scene["named"],
+        chase_camera=spawn.frame.partition("/")[0],
+    )
     return autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         MujocoSim.blueprint(env=env),
@@ -559,12 +567,14 @@ def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
             # the controller twin's body link
             base_frame=f"{spawn.name}/{constants.base_frame}",
         ),
-        # --choice ChaseCamera=on: a third-person camera following the robot, swinging round trees to keep it in sight (on its spawn point, which it never draws from)
+        # --choice ChaseCamera=on: a third-person camera following the robot, swinging round trees to keep it in sight (on the scene's root, which it never draws from)
         ChoiceAtom(
             name="ChaseCamera",
             default="off",
             choices={
-                "on": ChaseCamera.attach(spawn, target=f"{spawn.name}/{constants.base_frame}"),
+                "on": ChaseCamera.attach(
+                    env.mounts.chase_camera, target=f"{spawn.name}/{constants.base_frame}"
+                ),
                 "off": autoconnect(),
             },
         ),

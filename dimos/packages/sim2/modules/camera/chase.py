@@ -40,6 +40,8 @@ class ChaseCameraConfig(SimCameraConfig):
     patience_s: float = 0.5
     # Meters a line of sight must reach past the eye, and the spacing of the spots it searches (so a chosen spot has this much room either side of a blocker).
     clearance_m: float = 0.3
+    # The geom groups that block its line of sight: the lidar's, the scene's collision shapes (walls, trunks; what the camera draws is USD, not these groups, and foliage has no shape).
+    geom_groups: tuple[int, ...] = (0, 3)
     # A wide view of the street around the robot.
     width: int = 960
     height: int = 540
@@ -83,11 +85,12 @@ class ChaseCameraConfig(SimCameraConfig):
             "swing_settle": self.swing_settle_s,
             "patience": self.patience_s,
             "clearance": self.clearance_m,
+            "geom_groups": list(self.geom_groups),
         }
         return config
 
 
 class ChaseCamera(SimCamera):
-    """A SimCamera on any still mount, its robot's spawn point say (it never draws from there, and hides nothing of that robot) that draws a robot from behind as it moves, in its own process; its line of sight is kept through the world's still geometry (traffic and the robot pass in front without a swing). Its images' frame_id names its mount's optical frame, not where it drew from."""
+    """A SimCamera on any still mount, the scene's root say (it never draws from there, and hides nothing of the robot it follows) that draws a robot from behind as it moves, in its own process; its line of sight is kept through the world's still geometry (traffic and the robot pass in front without a swing). Its images' frame_id names its mount's optical frame, not where it drew from."""
 
     config: ChaseCameraConfig
