@@ -467,7 +467,9 @@ class Traffic:
         aim = want if float(np.linalg.norm(want)) > 0.2 and float(velocity @ want) > 0 else velocity
         if speed > 0.2:
             turn = math.atan2(aim[1], aim[0]) - agent.heading
-            turn = math.atan2(math.sin(turn), math.cos(turn))
+            turn = math.atan2(math.sin(turn), math.cos(turn)) * min(
+                1.0, dt / self.flow.walk_turn_time
+            )
             agent.heading += float(np.clip(turn, -3.0 * dt, 3.0 * dt))
 
     def _clear_offset(self, agent: Agent, path: Path, look: float = 4.0) -> float:
@@ -692,15 +694,16 @@ class Traffic:
         ahead = path.curvature[path._i(agent.s) : path._i(agent.s + 25.0) + 1]
         kappa = float(np.max(np.abs(ahead))) if len(ahead) else 0.0
         v0 = min(v0, math.sqrt(2.0 / max(kappa, 1e-4)), self.speed_limit[agent.path])
-        # a slower street next: no faster than it could still brake (comfortably) to that street's limit by its start
-        ahead_limits = [
-            self.speed_limit[n]
-            for n in self.lane_next.get(agent.path) or []
-            if n in self.speed_limit
-        ]
-        if ahead_limits:
-            left = max(path.length - agent.s, 0.0)
-            v0 = min(v0, math.sqrt(min(ahead_limits) ** 2 + 2 * b * left))
+        # a slower street or a tighter curve next: no faster than it could still brake (comfortably) to that by its start
+        left = max(path.length - agent.s, 0.0)
+        for n in self.lane_next.get(agent.path) or []:
+            if n not in self.lanes:
+                continue
+            nxt = self.lanes[n]
+            bend = nxt.curvature[: nxt._i(max(25.0 - left, 0.0)) + 1]
+            sharpest = float(np.max(np.abs(bend))) if len(bend) else 0.0
+            slower = min(self.speed_limit[n], math.sqrt(2.0 / max(sharpest, 1e-4)))
+            v0 = min(v0, math.sqrt(slower**2 + 2 * b * left))
         gap, lead_v = self._gap_ahead(i, agent, everyone)
         # a junction ahead: stop at the line (the lane's end) until it may take its connector
         turn = self._turn(agent)
@@ -774,7 +777,10 @@ class Traffic:
         aim = target - agent.xy
         off = math.atan2(aim[1], aim[0]) - agent.heading
         off = math.atan2(math.sin(off), math.cos(off))
-        lock = math.tan(math.radians(self.flow.max_steer)) / wheelbase
+        lock = min(
+            math.tan(math.radians(self.flow.max_steer)) / wheelbase,
+            self.flow.car_lateral_accel / max(v * v, 1e-6),
+        )
         curvature = float(
             np.clip(2.0 * math.sin(off) / max(float(np.linalg.norm(aim)), 1e-6), -lock, lock)
         )

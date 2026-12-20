@@ -187,8 +187,12 @@ class Flow:
     car_brake: float = 7.0
     max_steer: float = 35.0
     wheelbase_share: float = 0.6
+    # the sideways acceleration a car's turning keeps under (m/s^2): a city driver's, well short of the tyres' grip
+    car_lateral_accel: float = 3.0
     # how fast a walker can change its velocity (m/s^2): a person turns round over a step or two, never at once
     walk_accel: float = 2.0
+    # how long a walker takes to face a new way (s): about a step, so a jostle or sidestep never swings its body
+    walk_turn_time: float = 0.5
 
 
 @dataclass

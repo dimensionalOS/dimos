@@ -137,8 +137,8 @@ def test_cars_keep_their_gap_and_vary_their_line() -> None:
             for b in cars[i + 1 :]:
                 if a.path == b.path:  # one behind the other: bumpers apart
                     assert np.linalg.norm(a.xy - b.xy) > 4.6 + 0.5, "two cars met"
-        # past 30 m: the street's ends turn round in 3.5 m, tighter than a car can, so it comes out wide and settles
-        lateral += [a.xy[1] + 2.0 for a in cars if a.path == "east" and 30 < a.xy[0] < 90]
+        # past 50 m: the street's ends turn round in 3.5 m, far tighter than a car can, so it comes out wide and settles
+        lateral += [a.xy[1] + 2.0 for a in cars if a.path == "east" and 50 < a.xy[0] < 90]
     assert 0.05 < np.std(lateral) < 0.5
 
 
@@ -527,7 +527,7 @@ def test_cars_move_like_cars() -> None:
     traffic = Traffic(tmap, seed=3, cars=8)
     flow = tmap.flow
     limit = {lane.name: lane.speed for lane in tmap.lanes}
-    lock = math.tan(math.radians(flow.max_steer)) / (flow.wheelbase_share * 4.6)
+    steer = math.tan(math.radians(flow.max_steer)) / (flow.wheelbase_share * 4.6)
     before = {a.name: (a.heading, a.v) for a in traffic.agents}
     for _ in range(1500):
         traffic.step(0.1)
@@ -543,7 +543,10 @@ def test_cars_move_like_cars() -> None:
             assert (a.v - v) / 0.1 >= -flow.car_brake - 1e-6, "braked harder than a car can"
             turn = math.atan2(math.sin(a.heading - heading), math.cos(a.heading - heading))
             if not a.jumped and speed > 0.5:
-                assert abs(turn) <= lock * speed * 0.1 + 1e-6, "turned tighter than its lock"
+                lock = min(steer, flow.car_lateral_accel / speed**2)
+                assert abs(turn) <= lock * speed * 0.1 + 1e-6, (
+                    "turned tighter than its lock or its grip"
+                )
             before[a.name] = (a.heading, a.v)
     assert traffic.passes[0] >= 20
 
@@ -587,7 +590,8 @@ def test_walkers_walk_and_never_turn_round_at_once() -> None:
 
 def test_walkers_face_their_way_steadily() -> None:
     """A crowd on a sidewalk passing each other: someone walking turns about as a person does (it used to swing
-    to every sidestep at its full turn rate each tick, so bodies twisted); 90% of its turning is under 60 deg/s."""
+    to every sidestep at its full turn rate each tick, so bodies twisted at ~550 deg/s live); 90% of its turning is
+    under 60 deg/s and 99% under 150 deg/s (a turn round at a walkway's end), short of its 172 deg/s cap."""
     traffic = Traffic(_street(people=20.0), seed=3, cars=0)
     rates = []
     before = {a.name: a.heading for a in traffic.agents}
@@ -601,3 +605,4 @@ def test_walkers_face_their_way_steadily() -> None:
                 rates.append(abs(math.degrees(turn)) / 0.1)
             before[a.name] = a.heading
     assert np.percentile(rates, 90) < 60.0, np.percentile(rates, 90)
+    assert np.percentile(rates, 99) < 150.0, np.percentile(rates, 99)
