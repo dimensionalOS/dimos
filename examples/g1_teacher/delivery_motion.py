@@ -92,6 +92,8 @@ class Reach:
     close_lead: int = 22
     step_mps: float = 0.0
     step_ticks: int = 0
+    lateral_shift_m: float = 0.0
+    height_shift_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,11 @@ class Follower:
             grip[:, :2] = [style.forward_m, 0.0]
         if style.depth_m is not None:
             grip[:, 2] += ease((t - e["close"] + 100) / 70) * (style.depth_m - grip[:, 2])
+        # Fitted transverse and vertical offsets follow the pick ramp.
+        grip[:, 1:] += ease((t - (e["lower"] - 155)) / 140)[:, None] * (
+            style.lateral_shift_m,
+            style.height_shift_m,
+        )
         # Blend toward the pocket over the traverse, before entering the tote.
         offset = POCKETS[segment.index] - placement[e["release"] - self.first]
         if not style.smooth_ticks:

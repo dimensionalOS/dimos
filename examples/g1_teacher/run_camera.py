@@ -19,13 +19,15 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from contextlib import ExitStack
+from dataclasses import asdict
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from delivery_motion import Segment, View
+from delivery_motion import Follower, Reach, Segment, View
 from delivery_program import Program
+from delivery_student import Student, StudentFollower
 from delivery_teacher import Teacher, options
 from delivery_vision import Tracker, camera
 from insertion import Insertion
@@ -53,6 +55,15 @@ CONTRACT = (
 )
 
 
+STUDENT_RUNTIME = "examples.g1_teacher.camera.distilled.v1"
+STUDENT_CONTRACT = CONTRACT + (
+    b" Layout ONNX, two surface maps per object and four rim maps. "
+    b"At pickup use target in pelvis frame in metres. At move+65 use axis and base "
+    b"in tote coordinates then wrist offset mm, axis and contact logit. "
+    b"Action order and affine coefficients including final bias in student."
+)
+
+
 def reference_files(root: Path) -> dict[str, str]:
     """Bind the candidate to its public motion inputs and retired reference labels."""
     return {f: digest(root / f) for f in ("targets.json", "trace.npz", "stages.jsonl")}
@@ -65,19 +76,33 @@ def pack(
     assets: dict[str, Path],
     profile: list[int],
     insertions: dict[int, Insertion],
+    student: dict[str, Any] | None = None,
+    reaches: dict[int, Reach] | None = None,
 ) -> None:
     actions = [stage[j] for j, stage in zip(profile, options(), strict=True)]
+    for index, reach in (reaches or {}).items():
+        actions[index] = reach
+    if student is not None:
+        menu = options()
+        student = dict(
+            student,
+            reaches={
+                k: {name: asdict(menu[int(k)][int(name)]) for name in selector["actions"]}
+                for k, selector in student["pick"].items()
+            },
+        )
     with ExitStack() as context:
         source_motion = Teacher(Loop(context, reference), reference)
         motion = Program(source_motion.segments, source_motion.phase, actions, insertions)
     with TemporaryDirectory() as tmp:
         spec = Path(tmp) / "inputs.txt"
-        spec.write_bytes(CONTRACT)
+        spec.write_bytes(STUDENT_CONTRACT if student else CONTRACT)
         policy = Path(tmp) / "program.json"
         policy.write_text(
             json.dumps(
                 dict(
                     profile=profile,
+                    **({"student": student} if student else {}),
                     steps=motion.write(Path(tmp)),
                     reference=reference_files(reference),
                 ),
@@ -93,7 +118,7 @@ def pack(
                 "references.npz": Path(tmp) / "references.npz",
                 "targets.json": reference / "targets.json",
             },
-            runtime=RUNTIME,
+            runtime=STUDENT_RUNTIME if student else RUNTIME,
             entrypoint=policy.name,
             contract=spec.name,
             source_revision=source,
@@ -125,7 +150,8 @@ class Cameras:
         self.intrinsics = np.array([head.fx, head.fy, head.cx, head.cy])
         self.mount = simulated_head_mount(head.frame_id)
 
-    def start(self, assets: Path, support: float) -> None:
+    def start(self, assets: Path, support: float, student: Student | None = None) -> None:
+        self.student = student
         self.tracker = Tracker(assets, self.intrinsics, self.mount, support)
         self.wrist_samples: list[list[float]] = []
         self.rim_samples: list[list[float]] = []
@@ -142,6 +168,8 @@ class Cameras:
             rgb, z = self.renderer.render(frame, (frame_id,))[frame_id]
             if shot == "head":
                 self.tracker.head(rgb, z, opening=tick <= 310)
+                if self.student is not None:
+                    self.student.scene.observe(self.tracker, s, tick)
                 self.rim_samples.append([tick, *self.tracker.tote, *self.tracker.rotation[:, 0]])
             else:
                 self.tracker.wrist(rgb, s)
@@ -170,12 +198,22 @@ def execute(
     motion = Program.read(entrypoint)
     loop = inputs.loop
     loop.reset(start)
-    inputs.start(entrypoint.parent, loop.env.settings.site.source.height)
+    recipe = json.loads(entrypoint.read_bytes())
+    student = Student(entrypoint.parent, recipe["student"]) if "student" in recipe else None
+    inputs.start(entrypoint.parent, loop.env.settings.site.source.height, student)
+
+    def follow(k: int) -> Follower:
+        if student is not None and k in student.place:
+            style = motion.actions[k]
+            assert isinstance(style, Reach)
+            return StudentFollower(motion.segments[k], loop.targets, style, student, inputs.tracker)
+        return motion.follower(k, loop.targets)
+
     result = score(
         loop,
         motion.segments,
         motion.phase,
-        lambda k: motion.follower(k, loop.targets),
+        follow,
         inputs.observe,
         out / f"{name}.npz",
         display,
@@ -184,12 +222,14 @@ def execute(
         case=name,
         candidate=candidate,
         method="camera",
-        program=json.loads(entrypoint.read_bytes())["profile"],
+        program=recipe["profile"],
         planning_s=0.0,
         planning_ticks=0,
         probes=0,
         prefix_exact=0,
     )
+    if student is not None:
+        result["decisions"] = [asdict(d) for d in student.decisions]
     (out / f"{name}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     np.savez_compressed(
         out / f"{name}.observations.npz",
@@ -207,19 +247,27 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     package = commands.add_parser("pack")
     package.add_argument("--revision", required=True)
+    package.add_argument("--reaches", type=Path, help="JSON of fitted reaches by pick index")
     for name in ("start", "rim", "wrist"):
         package.add_argument("--" + name, type=Path, required=True)
     package.add_argument("--profile", nargs=7, type=int, default=[0] * 7)
     package.add_argument(
         "--insertions", type=Path, help="JSON map from zero-based pick to insertion parameters"
     )
+    package.add_argument("--student", type=Path, nargs=2, metavar=("POLICY", "LAYOUT"))
     score = commands.add_parser("run")
+    score.add_argument("--distilled", action="store_true")
     score.add_argument("--split", type=Path, required=True)
     score.add_argument("--case", nargs="+")
     score.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "pack":
         files = {f"{k}.onnx": getattr(args, k) for k in ("start", "rim", "wrist")}
+        student = None
+        if args.student:
+            policy, files["layout.onnx"] = args.student
+            student = json.loads(policy.read_bytes())
+        reaches = json.loads(args.reaches.read_bytes()) if args.reaches else {}
         shapes = json.loads(args.insertions.read_bytes()) if args.insertions else {}
         pack(
             args.candidate,
@@ -228,6 +276,8 @@ def main() -> None:
             files,
             args.profile,
             {int(k): Insertion(**v) for k, v in shapes.items()},
+            student,
+            {int(k): Reach(**v) for k, v in reaches.items()},
         )
         print(digest(args.candidate))
         return
@@ -235,7 +285,11 @@ def main() -> None:
     rows = json.loads(args.split.read_bytes())
     with ExitStack() as stack:
         artifact = stack.enter_context(
-            open_candidate(args.candidate, runtime=RUNTIME, contract=CONTRACT)
+            open_candidate(
+                args.candidate,
+                runtime=STUDENT_RUNTIME if args.distilled else RUNTIME,
+                contract=STUDENT_CONTRACT if args.distilled else CONTRACT,
+            )
         )
         cameras = Cameras(stack, Loop(stack, args.reference, recording=artifact.root))
         sha = digest(args.candidate)

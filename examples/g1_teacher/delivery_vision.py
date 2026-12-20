@@ -161,6 +161,7 @@ class Tracker:
         body = self.body
         center = body.root[:2] + CENTER
         img = GRID.project(rgb, depth, body.origin, body.axes, self.lens, center, self.table)
+        self.overhead, self.center = img, center
         xy = locate(self.start if opening else self.tray, img, GRID, center)
         if opening:
             self.positions.append(xy[:6])

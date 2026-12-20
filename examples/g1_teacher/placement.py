@@ -51,6 +51,10 @@ class Seat:
     travel_ticks: int = 116
     sink_ticks: int = 148
     opening: float = 1.0
+    sink_start: int = 144
+    open_lead: int = 0
+    lift_start: int = 33
+    lift_m: float = 0.052
 
 
 def seats(k: int) -> tuple[Seat, Seat]:
@@ -107,7 +111,7 @@ class Place(Follower):
         p[2] = (
             self.start[2]
             + (0.223 - self.start[2]) * ease(t / 80)
-            + (m.pocket[2] - 0.223) * ease((t - 144) / m.sink_ticks)
+            + (m.pocket[2] - 0.223) * ease((t - m.sink_start) / m.sink_ticks)
         )
         return p
 
@@ -165,11 +169,15 @@ class Place(Follower):
         desired = interpolate(old, self.rotation, blend)
         origin = p[hand] + old.apply(PIVOT)
         aim = self.grip.copy()
-        aim[2] += 0.052 * ease((dt - 33) / 56)
+        aim[2] += self.motion.lift_m * ease((dt - self.motion.lift_start) / 56)
         p[hand] = origin + blend * (aim - origin) - desired.apply(PIVOT)
         q[hand] = desired.as_quat(scalar_first=True)
         openings = list(target.openings)
-        if dt >= 0 and i < e["clear"]:
+        if self.motion.open_lead and -self.motion.open_lead <= dt < 147:
+            # Release the chamber, then spread the fingers above the neighbouring pumps.
+            gap = self.motion.opening
+            openings[hand] = gap + (1 - gap) * ease((dt - 121) / 26)
+        elif dt >= 0 and i < e["clear"]:
             openings[hand] = self.motion.opening
         pitch = target.pitch + self.motion.pitch_rad * blend * ease((i - self.begin) / 63)
         return replace(
