@@ -171,18 +171,17 @@ class Tracker:
         mid, self.rotation = rim(np.median(np.asarray(self.edges), axis=0))
         self.tote = np.r_[mid, self.table]
 
-    def wrist(self, rgb: Pixels, segment: Segment) -> None:
+    def wrist(self, rgb: Pixels, segment: Segment) -> tuple[Pixels, NDArray[np.float32]]:
         """RGB plus target identity and measured gravity in the active wrist frame."""
         h = segment.hand
         assert h is not None
         image = np.asarray(cv2.resize(rgb, (128, 96), interpolation=cv2.INTER_AREA), dtype=np.uint8)
-        state = np.r_[np.eye(6)[segment.index], self.body.wrists[h, 2]]
-        result = self.held.run(
-            ["offset"], {"rgb": image_input(image), "state": state[None].astype("f")}
-        )[0][0]
+        state = np.r_[np.eye(6)[segment.index], self.body.wrists[h, 2]].astype("f")
+        result = self.held.run(["offset"], {"rgb": image_input(image), "state": state[None]})[0][0]
         self.offset_mm = np.asarray(result[:3], dtype=float)
         self.axis = np.asarray(result[3:6], dtype=float)
         self.contact_logit = float(result[6])
+        return image, state
 
     def view(self, tick: int, segment: Segment) -> View:
         h = segment.hand

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -156,6 +157,7 @@ class Cameras:
         self.tracker = Tracker(assets, self.intrinsics, self.mount, support)
         self.wrist_samples: list[list[float]] = []
         self.rim_samples: list[list[float]] = []
+        self.frames: dict[str, list[Any]] = defaultdict(list)
 
     def observe(self, s: Segment) -> View:
         tick = self.loop.tick
@@ -164,6 +166,17 @@ class Cameras:
         stamp = wall_stamp(frame)
         assert stamp is not None
         self.tracker.body.read(*self.loop.low.read(frame, stamp))
+        if (
+            self.student is not None
+            and s.hand is not None
+            and tick in (s.start, s.ticks["move"] + 65)
+        ):
+            body = self.tracker.body
+            self.frames["fk_ticks"].append(tick)
+            self.frames["root"].append(body.root)
+            self.frames["pelvis"].append(body.pelvis)
+            self.frames["grip"].append(body.grips[s.hand])
+            self.frames["orientation"].append(body.wrists[s.hand])
         if shot:
             frame_id = self.ids[shot]
             rgb, z = self.renderer.render(frame, (frame_id,))[frame_id]
@@ -171,9 +184,17 @@ class Cameras:
                 self.tracker.head(rgb, z, opening=tick <= 310)
                 if self.student is not None:
                     self.student.scene.observe(self.tracker, s, tick)
+                    self.frames["head"].append(self.tracker.overhead)
+                    self.frames["head_ticks"].append(tick)
+                    self.frames["head_center"].append(self.tracker.center)
                 self.rim_samples.append([tick, *self.tracker.tote, *self.tracker.rotation[:, 0]])
             else:
-                self.tracker.wrist(rgb, s)
+                image, state = self.tracker.wrist(rgb, s)
+                if self.student is not None:
+                    self.frames["wrist"].append(image)
+                    self.frames["wrist_state"].append(state)
+                    self.frames["wrist_ticks"].append(tick)
+                    self.frames["wrist_bottles"].append(s.index)
                 self.wrist_samples.append(
                     [
                         tick,
@@ -230,6 +251,9 @@ def execute(
         prefix_exact=0,
     )
     if student is not None:
+        # Save exactly what was used, before normalization. No second render.
+        arrays: dict[str, Any] = {k: np.asarray(v) for k, v in inputs.frames.items()}
+        np.savez_compressed(out / f"{name}.inputs.npz", **arrays)
         result["decisions"] = [asdict(d) for d in student.decisions]
     (out / f"{name}.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     np.savez_compressed(
