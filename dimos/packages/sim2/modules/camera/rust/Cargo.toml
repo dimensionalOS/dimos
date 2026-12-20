@@ -56,7 +56,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tracing = { workspace = true }
-usdcam = { version = "0.1.6", default-features = false }
+usdcam = { version = "0.1.7", default-features = false }
 validator = { workspace = true, features = ["derive"] }
 
 # macOS's hardware H.264 encoder.
