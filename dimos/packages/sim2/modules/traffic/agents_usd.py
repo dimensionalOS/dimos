@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -183,6 +184,13 @@ def gains(kind: str) -> tuple[float, float, float]:
     """(velocity damping, z stiffness, yaw damping) of an agent's servos."""
     mass = MASS[kind] + 3.0
     return DAMPING_PER_KG * mass, Z_STIFFNESS_PER_KG * mass, 30.0 * YAW_INERTIA[kind]
+
+
+def yaw_gains(kind: str, rate_hz: float) -> tuple[float, float]:
+    """(stiffness, damping) of an agent's yaw servo: critically damped at half the control rate (its Nyquist limit)."""
+    omega = 2.0 * math.pi * rate_hz / 2.0
+    inertia = YAW_INERTIA[kind]
+    return inertia * omega * omega, 2.0 * inertia * omega
 
 
 def agents_usd(

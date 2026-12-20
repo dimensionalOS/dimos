@@ -27,7 +27,13 @@ from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
-from dimos.packages.sim2.modules.traffic.agents_usd import AgentBody, agents_usd, gains, servo_names
+from dimos.packages.sim2.modules.traffic.agents_usd import (
+    AgentBody,
+    agents_usd,
+    gains,
+    servo_names,
+    yaw_gains,
+)
 from dimos.packages.sim2.protocols.sim import (
     ROBOT,
     JointCommand,
@@ -153,6 +159,7 @@ class TrafficSim(SimSensor):
         mount = np.array(config.mount_xyz)
         starts = {a.name: np.array([*a.xy, a.z]) - mount for a in traffic.agents}
         start_heading = {a.name: 0.0 for a in traffic.agents}
+        last_heading = {a.name: a.heading for a in traffic.agents}
         last = None
         async for _ in self._world.ticks(config.rate_hz):
             with self._world.lock:
@@ -176,17 +183,33 @@ class TrafficSim(SimSensor):
                 speed = float(np.linalg.norm(velocity))
                 if speed > cap:
                     velocity *= cap / speed
-                turn = agent.heading - (start_heading[agent.name] + q.get(yaw, 0.0))
+                yaw_now = start_heading[agent.name] + q.get(yaw, 0.0)
+                turn = agent.heading - yaw_now
                 turn = math.atan2(math.sin(turn), math.cos(turn))
                 damping, stiffness, yaw_damping = gains(agent.kind)
-                yaw_rate = float(np.clip(turn / period, -6.0, 6.0))
                 commands.append(
                     JointCommand(
                         robot,
-                        (x, y, yaw),
-                        velocity=(float(velocity[0]), float(velocity[1]), yaw_rate),
-                        kp=(0.0, 0.0, 0.0),
-                        kd=(damping, damping, yaw_damping),
+                        (x, y),
+                        velocity=(float(velocity[0]), float(velocity[1])),
+                        kp=(0.0, 0.0),
+                        kd=(damping, damping),
+                    )
+                )
+                # yaw holds the agent's heading by position (a velocity chase overshot each tick and swung the body)
+                yaw_kp, yaw_kd = yaw_gains(agent.kind, config.rate_hz)
+                # the agent's own turn rate over the tick, fed forward so the body turns with it instead of behind it
+                spin = agent.heading - last_heading[agent.name]
+                yaw_rate = math.atan2(math.sin(spin), math.cos(spin)) / dt
+                last_heading[agent.name] = agent.heading
+                commands.append(
+                    JointCommand(
+                        robot,
+                        (yaw,),
+                        position=(float(q.get(yaw, 0.0) + turn),),
+                        velocity=(float(yaw_rate),),
+                        kp=(yaw_kp,),
+                        kd=(yaw_kd,),
                     )
                 )
                 commands.append(

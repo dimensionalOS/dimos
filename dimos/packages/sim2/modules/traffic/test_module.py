@@ -134,6 +134,7 @@ class _SteppedWorld:
         self.lock = threading.Lock()
         self.time = 0.0
         self.entities: dict[int, Any] = {}
+        self.probe: Any = None  # called after every tick's steps (a test's per-tick measurement)
         mujoco.mj_forward(backend.model, backend.data)
 
     async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
@@ -148,6 +149,8 @@ class _SteppedWorld:
                 self.backend._apply_pending()
                 mujoco.mj_step(self.backend.model, self.backend.data)
             self.time = float(self.backend.data.time)
+            if self.probe is not None:
+                self.probe()
 
     def joints(self, robot: str) -> tuple[list[str], NDArray[np.float64]]:
         data = self.backend.data
@@ -164,7 +167,11 @@ class _SteppedWorld:
 
 
 def _run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float, pace: Sequence[float] = (1.0,)
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+    pace: Sequence[float] = (1.0,),
+    probe: Any = None,
 ) -> tuple[TrafficSim, _SteppedWorld]:
     config = dict(
         scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT, seed=4
@@ -181,6 +188,8 @@ def _run(
     monkeypatch.setattr(traffic_module, "world_action", lambda world, *commands: list(commands))
     monkeypatch.setattr(sim.world_actions, "publish", lambda commands: backend.apply(commands))
     world = _SteppedWorld(backend, _SPOT, seconds, pace)
+    if probe is not None:
+        world.probe = lambda: probe(sim, world)
     sim._world = world  # type: ignore[assignment]
     try:
         asyncio.run(sim._run())
@@ -225,6 +234,40 @@ def test_the_bodies_keep_with_the_runtime_whatever_world_time_passes_between_tic
         speed = math.hypot(data.joint(f"{_SPOT}/{x}").qvel[0], data.joint(f"{_SPOT}/{y}").qvel[0])
         if agent.kind == "pedestrian" and agent.mode == "walk":
             assert speed < 1.6, (agent.name, speed, pace)
+        # and it faces the way its agent does: the yaw servo divided by the nominal period too, so at any pace but
+        # real time it swung back and forth about the heading (the bodies looked to twist at random)
+        w, _, _, zq = body.xquat
+        yaw = 2 * math.atan2(zq, w)
+        off = abs(math.atan2(math.sin(yaw - agent.heading), math.cos(yaw - agent.heading)))
+        assert off < math.radians(15), (agent.name, math.degrees(off), pace)
+
+
+@pytest.mark.parametrize("pace", [(1.0,), (0.4, 1.0, 1.8)])
+def test_a_moving_body_faces_its_agent_throughout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pace: tuple[float, ...]
+) -> None:
+    """Every tick, a moving body's yaw is within 15 deg of its agent's heading (90% of ticks) and never swings back and
+    forth: a live run had bodies off their agents' headings by 40-176 deg one tick in ten, turning ~1 rad/s while the
+    agents walked straight (the bodies looked to twist at random)."""
+    errors: list[float] = []
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        data = world.backend.data
+        for agent in sim._traffic.agents:
+            if float(np.linalg.norm(agent.velocity)) < 0.5:
+                continue
+            w, _, _, zq = data.body(f"{_SPOT}/{agent.name}").xquat
+            yaw = 2 * math.atan2(zq, w)
+            errors.append(
+                abs(math.atan2(math.sin(yaw - agent.heading), math.cos(yaw - agent.heading)))
+            )
+
+    _run(tmp_path, monkeypatch, 12.0, pace, probe)
+    assert len(errors) > 50
+    assert np.percentile(errors, 90) < math.radians(15), (
+        math.degrees(np.percentile(errors, 90)),
+        pace,
+    )
 
 
 def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> None:
