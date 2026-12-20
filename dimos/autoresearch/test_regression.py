@@ -14,7 +14,7 @@
 
 import numpy as np
 
-from dimos.autoresearch.regression import damped_inverse, fit_affine, fit_response
+from dimos.autoresearch.regression import damped_inverse, fit_advantage, fit_affine, fit_response
 
 
 def test_independent_outputs_and_unpenalized_bias() -> None:
@@ -60,3 +60,23 @@ def test_inverse_minimizes_weighted_residual_with_redundant_controls() -> None:
     b = np.vstack((weight[:, None] * goals.T, np.zeros((3, 3))))
     expected = np.linalg.lstsq(a, b, rcond=None)[0].T
     np.testing.assert_allclose(goals @ gain, expected, atol=1e-13)
+
+
+def test_distilled_choice_tracks_the_observation_despite_different_state_values() -> None:
+    observations = np.array([[-0.4, 1.0], [0.4, 1.0]])
+    rewards = np.array([[101.0, 100.0], [-4.0, -2.0]])
+    model = fit_advantage(observations, rewards, groups=np.array(["a", "b"]), penalty=0.1)
+    scores = np.array([[-0.25, 1.0, 1.0], [0.25, 1.0, 1.0]]) @ model
+    np.testing.assert_array_equal(scores.argmax(axis=1), [0, 1])
+    np.testing.assert_allclose(scores.sum(axis=1), 0.0, atol=1e-14)
+    np.testing.assert_allclose(model[1], 0.0)
+
+
+def test_branching_does_not_give_a_start_extra_weight() -> None:
+    x = np.array([[0.7], [-0.31], [-0.15]])
+    r = np.array([[0, 2], [1, 0], [3, 0]], dtype=float)
+    groups = np.array(["a", "b", "c"])
+    model = fit_advantage(x, r, groups=groups, penalty=1.0)
+    ids = [0, 0, 1, 2, 0, 0]
+    converted = fit_advantage(x[ids] * 1000, r[ids], groups=groups[ids], penalty=1.0)
+    np.testing.assert_allclose(converted * [[1000], [1]], model)

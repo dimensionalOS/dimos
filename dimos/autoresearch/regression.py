@@ -83,3 +83,32 @@ def damped_inverse(
     gram = scaled @ scaled.T + damping**2 * np.eye(len(input_scale))
     inverse = np.linalg.solve(gram, scaled).T
     return np.asarray(inverse * input_scale * output_weight[:, None], dtype=np.float64)
+
+
+def fit_advantage(
+    observations: Array, returns: Array, *, penalty: float, groups: NDArray[np.str_]
+) -> Array:
+    """Distill matched trials into action scores from the pre-decision observation.
+
+    Each row contains returns for the same menu of actions executed from
+    one common state. The teacher may use information unavailable at
+    inference. Subtract the row mean so the policy fits preferences, not
+    the difficulty of the state. Give every independent start unit weight
+    even when several decisions originate from its alternative histories.
+
+    Normalize the observation coordinates before fitting to keep the penalty
+    comparable across units. Fold the normalization into the affine map.
+    Choose argmax(observation @ weights[:-1] + weights[-1]) at inference.
+    """
+    _, index, counts = np.unique(groups, return_inverse=True, return_counts=True)
+    weight = 1.0 / counts[index]
+    center = np.average(observations, axis=0, weights=weight)
+    residual = observations - center
+    variance = np.average(residual**2, axis=0, weights=weight)
+    scale = np.sqrt(observations.shape[1] * variance)
+    scale[np.ptp(observations, axis=0) == 0] = 1.0
+    advantage = returns - returns.mean(axis=1, keepdims=True)
+    model = fit_affine(residual / scale, advantage, penalty=penalty, weights=weight)
+    model[:-1] /= scale[:, None]
+    model[-1] -= center @ model[:-1]
+    return model
