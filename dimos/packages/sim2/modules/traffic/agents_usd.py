@@ -193,6 +193,16 @@ def yaw_gains(kind: str, rate_hz: float) -> tuple[float, float]:
     return inertia * omega * omega, 2.0 * inertia * omega
 
 
+def xy_force_limit(kind: str) -> float:
+    """The force (N) an agent's x and y servos give at most: six times what its damping gives at 1 m/s."""
+    return 6.0 * gains(kind)[0]
+
+
+def xy_max_acceleration(kind: str) -> float:
+    """How hard (m/s^2) an agent's x and y servos can speed up or brake its body (and the three links it rides on)."""
+    return xy_force_limit(kind) / (MASS[kind] + 3.0)
+
+
 def agents_usd(
     agents: Sequence[AgentBody], seed: int = 0, looks: dict[str, Sequence[str]] | None = None
 ) -> str:
@@ -274,7 +284,7 @@ def agents_usd(
             )
         )
         geometry = f"/{ROOT}/Geometry"
-        limit = 6.0 * damping
+        limit = xy_force_limit(agent.kind)
         actuators += [
             _actuator(x, f"{geometry}/{agent.name}_xl/{x}", limit),
             _actuator(y, f"{geometry}/{agent.name}_yl/{y}", limit),

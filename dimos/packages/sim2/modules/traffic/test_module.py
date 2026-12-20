@@ -270,6 +270,34 @@ def test_a_moving_body_faces_its_agent_throughout(
     )
 
 
+def test_a_body_jumps_with_its_agent_instead_of_sliding_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A car the runtime puts at another lane's start (as it re-enters one that reached a dead end) has its body there
+    within a second and kept there: capped at the agent's pace, a live run's re-entered cars slid ~50 m back down the
+    street at 4 m/s, a quarter of their time."""
+    trace: list[tuple[float, float]] = []
+    jumped_at: list[float] = []
+
+    def probe(sim: TrafficSim, world: _SteppedWorld) -> None:
+        traffic = sim._traffic
+        car = next(a for a in traffic.agents if a.kind == "car")
+        if not jumped_at and world.time > 6.0:
+            # what Traffic._reenter does: the opposite side's start, standing
+            lane = f"side{(int(car.path.removeprefix('side')) + 2) % 4}"
+            car.path, car.s, car.turn, car.v = lane, 0.0, "", 0.0
+            car.xy, car.z, car.heading = traffic.lanes[lane].at(0.0)
+            car.velocity = np.zeros(2)
+            jumped_at.append(world.time)
+        body = world.backend.data.body(f"{_SPOT}/{car.name}")
+        trace.append((world.time, math.dist(body.xpos[:2], car.xy)))
+
+    _run(tmp_path, monkeypatch, 9.0, (1.0,), probe)
+    assert jumped_at
+    after = [(t, off) for t, off in trace if t > jumped_at[0] + 1.0]
+    assert after and max(off for _, off in after) < 0.3, after[:5]
+
+
 def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> None:
     config = TrafficSimConfig(
         scene=str(_map(tmp_path / "traffic.usda")), people=2, cars=1, mount_xyz=MOUNT

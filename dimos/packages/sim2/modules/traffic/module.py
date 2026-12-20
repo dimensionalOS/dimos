@@ -32,6 +32,7 @@ from dimos.packages.sim2.modules.traffic.agents_usd import (
     agents_usd,
     gains,
     servo_names,
+    xy_max_acceleration,
     yaw_gains,
 )
 from dimos.packages.sim2.protocols.sim import (
@@ -160,6 +161,9 @@ class TrafficSim(SimSensor):
         starts = {a.name: np.array([*a.xy, a.z]) - mount for a in traffic.agents}
         start_heading = {a.name: 0.0 for a in traffic.agents}
         last_heading = {a.name: a.heading for a in traffic.agents}
+        last_xy = {a.name: np.array(a.xy) for a in traffic.agents}
+        # agents the runtime put somewhere new (a car re-entering at a street's start): their bodies go there at once
+        jumping: set[str] = set()
         last = None
         async for _ in self._world.ticks(config.rate_hz):
             with self._world.lock:
@@ -180,13 +184,25 @@ class TrafficSim(SimSensor):
                 # overshooting), no faster than a little over its own pace
                 velocity = (want - here) / dt
                 cap = 1.5 * float(np.linalg.norm(agent.velocity)) + 1.0
+                # a runtime move farther than the cap allows is a jump (capped, the body slid backward to it for seconds)
+                jumped = float(np.linalg.norm(agent.xy - last_xy[agent.name])) > cap * dt
+                last_xy[agent.name] = np.array(agent.xy)
+                if jumped:
+                    jumping.add(agent.name)
                 speed = float(np.linalg.norm(velocity))
-                if speed > cap:
+                if speed <= cap:
+                    jumping.discard(agent.name)
+                elif agent.name not in jumping:
                     velocity *= cap / speed
                 yaw_now = start_heading[agent.name] + q.get(yaw, 0.0)
                 turn = agent.heading - yaw_now
                 turn = math.atan2(math.sin(turn), math.cos(turn))
                 damping, stiffness, yaw_damping = gains(agent.kind)
+                if agent.name in jumping:
+                    # braking to arrive at half the servo's hardest deceleration, the other half covering its lag
+                    stopping = math.sqrt(xy_max_acceleration(agent.kind) * speed * dt)
+                    if speed > stopping:
+                        velocity *= stopping / speed
                 commands.append(
                     JointCommand(
                         robot,
@@ -200,7 +216,7 @@ class TrafficSim(SimSensor):
                 yaw_kp, yaw_kd = yaw_gains(agent.kind, config.rate_hz)
                 # the agent's own turn rate over the tick, fed forward so the body turns with it instead of behind it
                 spin = agent.heading - last_heading[agent.name]
-                yaw_rate = math.atan2(math.sin(spin), math.cos(spin)) / dt
+                yaw_rate = 0.0 if jumped else math.atan2(math.sin(spin), math.cos(spin)) / dt
                 last_heading[agent.name] = agent.heading
                 commands.append(
                     JointCommand(
