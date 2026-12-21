@@ -345,9 +345,6 @@ class NablaRLTeacherPolicy(SkillPolicy):
             max_step[0:2] = 0.0
             max_step[2] = self.max_pitch_step
             self._cmd_upper = self._cmd_upper + np.clip(desired - self._cmd_upper, -max_step, max_step)
-            # Soft anti-windup guard so _cmd_upper never diverges far ahead of measured SONIC joints.
-            self._cmd_upper[2] = float(np.clip(self._cmd_upper[2], q_upper[2] - 0.22, q_upper[2] + 0.22))
-            self._cmd_upper[3:17] = np.clip(self._cmd_upper[3:17], q_upper[3:17] - 0.35, q_upper[3:17] + 0.35)
             self._cmd_upper[0:2] = 0.0
         else:
             self._cmd_upper[0] = 0.0
