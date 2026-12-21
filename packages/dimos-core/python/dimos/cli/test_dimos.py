@@ -217,6 +217,19 @@ def test_relay_flags_name_the_web_package_when_it_is_missing(
         _with_relay_bridge(RunModuleA.blueprint())
 
 
+def test_relay_flags_pass_a_missing_library_of_the_web_package_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dimos.core.packages.installed_version", lambda package: "0.1.0")
+    monkeypatch.setitem(sys.modules, "dimos.web.relay_bridge.topic_descriptors", None)
+    global_config.update(topic_metadata=True)
+
+    with pytest.raises(ModuleNotFoundError) as raised:
+        _with_relay_bridge(RunModuleA.blueprint())
+    assert raised.value.name == "dimos.web.relay_bridge.topic_descriptors"
+    assert "dimos-web" not in str(raised.value)
+
+
 def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         external,
