@@ -1,0 +1,222 @@
+"""Zero-shot Sim2 SONIC wrapper for Stage C NablaEngine RL teacher checkpoints.
+
+Loads a lightweight MLP actor trained in ``NablaStandingToteEnv``, computes the exact
+99D pelvis-frame privileged observation from ``G1SkillHarness``'s ``PrivilegedSnapshot``
+and ``SkillProprioception``, updates the rate-limited upper-body joint targets, and
+maps them via exact ``KeypointKinematics`` Forward Kinematics into a standard 10 Hz
+``SkillAction`` for ``SkillChunkExecutor`` over frozen SONIC v1.1 + Dex1.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+import torch
+import torch.nn as nn
+
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
+from dimos.robot.unitree.g1.skill_control import (
+    SkillAction,
+    SkillGoal,
+    SkillPolicy,
+    SkillProprioception,
+    SkillSensorPacket,
+)
+from examples.g1_skills.harness import PrivilegedSnapshot
+
+WEST_GRIP_LOCAL = np.array([-0.142, 0.0, 0.104], dtype=np.float64)
+EAST_GRIP_LOCAL = np.array([0.142, 0.0, 0.104], dtype=np.float64)
+
+
+class _InferenceObsNorm(nn.Module):
+    def __init__(self, dim: int, eps: float = 1e-5, clip: float = 10.0) -> None:
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(dim, dtype=torch.float32))
+        self.register_buffer("var", torch.ones(dim, dtype=torch.float32))
+        self.register_buffer("count", torch.tensor(1.0, dtype=torch.float32))
+        self.eps = eps
+        self.clip = clip
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.clamp((x - self.mean) / torch.sqrt(self.var + self.eps), -self.clip, self.clip)
+
+
+class _InferenceActor(nn.Module):
+    def __init__(self, obs_dim: int, act_dim: int, hidden: tuple[int, ...] = (256, 256, 128)) -> None:
+        super().__init__()
+        layers: list[nn.Module] = []
+        in_d = obs_dim
+        for h in hidden:
+            layers.append(nn.Linear(in_d, h))
+            layers.append(nn.LayerNorm(h))
+            layers.append(nn.ELU())
+            in_d = h
+        self.trunk = nn.Sequential(*layers)
+        self.head = nn.Linear(in_d, act_dim)
+
+    def forward(self, obs_norm: torch.Tensor) -> torch.Tensor:
+        return torch.tanh(self.head(self.trunk(obs_norm)))
+
+
+class NablaRLTeacherPolicy(SkillPolicy):
+    """Deploy a Stage C NablaEngine RL teacher inside ``G1SkillHarness`` (frozen SONIC + Dex1)."""
+
+    def __init__(self, checkpoint_path: Path, *, device: str = "cpu") -> None:
+        payload = torch.load(checkpoint_path, map_location=device, weights_only=False)
+        self.device = torch.device(device)
+        self.env_cfg: dict[str, Any] = dict(payload["env_config"])
+        self.task: str = str(self.env_cfg.get("task", "grasp_tote"))
+        self.max_steps: int = int(self.env_cfg.get("max_steps", 45))
+        self.max_joint_step = float(self.env_cfg.get("max_joint_step_rad", 0.22))
+        self.max_pitch_step = float(self.env_cfg.get("max_pitch_step_rad", 0.09))
+        self.max_opening_step = float(self.env_cfg.get("max_opening_step", 0.40))
+
+        obs_dim = int(payload["obs_dim"])
+        act_dim = int(payload["act_dim"])
+        self.obs_norm = _InferenceObsNorm(obs_dim).to(self.device)
+        self.obs_norm.load_state_dict(payload["obs_norm_state_dict"])
+        self.obs_norm.eval()
+        self.actor = _InferenceActor(obs_dim, act_dim).to(self.device)
+        self.actor.load_state_dict(payload["actor_state_dict"])
+        self.actor.eval()
+
+        self._kin = KeypointKinematics()
+        self._cmd_upper = np.zeros(17, dtype=np.float64)
+        self._cmd_openings = np.array([1.0, 1.0], dtype=np.float64)
+        self._prev_q_upper = np.zeros(17, dtype=np.float64)
+        self._prev_tote_pelvis = np.zeros(3, dtype=np.float64)
+        self._step_idx = 0
+        self._goal_xy_world: np.ndarray | None = None
+        self._dest_height_m: float = 0.777
+        self._has_prev_tote = False
+
+    @property
+    def phase(self) -> str:
+        return f"nabla_rl_{self.task}"
+
+    def will_infer(self) -> bool:
+        return False  # Privileged teacher never needs camera renders!
+
+    def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+        self._cmd_upper = np.asarray(proprio.encoder_q[12:29], dtype=np.float64).copy()
+        self._cmd_upper[0] = 0.0
+        self._cmd_upper[1] = 0.0
+        self._cmd_openings = np.array(
+            [float(np.clip(proprio.openings[0], 0.0, 1.0)), float(np.clip(proprio.openings[1], 0.0, 1.0))],
+            dtype=np.float64,
+        )
+        self._prev_q_upper = np.asarray(proprio.encoder_q[12:29], dtype=np.float64).copy()
+        self._prev_tote_pelvis = np.zeros(3, dtype=np.float64)
+        self._has_prev_tote = False
+        self._step_idx = 0
+        gxy = goal.metadata.get("goal_xy_m")
+        self._goal_xy_world = None if gxy is None else np.asarray(gxy, dtype=np.float64)
+        self._dest_height_m = float(goal.metadata.get("dest_height_m", 0.777))
+
+    @torch.no_grad()
+    def act(
+        self,
+        proprio: SkillProprioception,
+        *,
+        sensors: SkillSensorPacket | None = None,
+        privileged: Any = None,
+    ) -> SkillAction:
+        assert isinstance(privileged, PrivilegedSnapshot), "NablaRLTeacherPolicy requires PrivilegedSnapshot"
+
+        q_upper = np.asarray(proprio.encoder_q[12:29], dtype=np.float64)
+        dq_upper = (q_upper - self._prev_q_upper) / 0.1
+        prev_cmd_17 = np.concatenate([self._cmd_upper[2:3], self._cmd_upper[3:17], self._cmd_openings])
+        openings = np.array([proprio.openings[0], proprio.openings[1]], dtype=np.float64)
+
+        lg_pel = np.asarray(proprio.grips[0], dtype=np.float64)
+        rg_pel = np.asarray(proprio.grips[1], dtype=np.float64)
+        rot_l = Rotation.from_quat(proprio.wrist_quat[0], scalar_first=True).as_matrix()
+        rot_r = Rotation.from_quat(proprio.wrist_quat[1], scalar_first=True).as_matrix()
+        lx_pel, lz_pel = rot_l[:, 0], rot_l[:, 2]
+        rx_pel, rz_pel = rot_r[:, 0], rot_r[:, 2]
+
+        tote_pel = np.asarray(privileged.tote.pos_pelvis, dtype=np.float64)
+        rot_tote_pel = Rotation.from_quat(privileged.tote.quat_wxyz_pelvis, scalar_first=True).as_matrix()
+        tx_pel, tz_pel = rot_tote_pel[:, 0], rot_tote_pel[:, 2]
+        west_pel = tote_pel + rot_tote_pel @ WEST_GRIP_LOCAL
+        east_pel = tote_pel + rot_tote_pel @ EAST_GRIP_LOCAL
+        rel_l = west_pel - lg_pel
+        rel_r = east_pel - rg_pel
+
+        if self.task == "grasp_tote":
+            goal_pel = np.array([0.34, 0.0, 0.235], dtype=np.float64)
+        else:
+            gxy = self._goal_xy_world if self._goal_xy_world is not None else np.array([1.253, 0.520])
+            goal_world = np.array([gxy[0], gxy[1], self._dest_height_m], dtype=np.float64)
+            rot_pel = Rotation.from_quat(privileged.pelvis_quat_wxyz, scalar_first=True)
+            goal_pel = rot_pel.inv().apply(goal_world - privileged.pelvis_pos_world)
+
+        if not self._has_prev_tote:
+            tote_vel_pel = np.zeros(3, dtype=np.float64)
+            self._has_prev_tote = True
+        else:
+            tote_vel_pel = (tote_pel - self._prev_tote_pelvis) / 0.1
+
+        progress = np.array([min(1.0, float(self._step_idx) / float(max(1, self.max_steps)))], dtype=np.float64)
+
+        obs_np = np.concatenate(
+            [
+                q_upper,
+                dq_upper,
+                prev_cmd_17,
+                openings,
+                lg_pel,
+                rg_pel,
+                lx_pel,
+                lz_pel,
+                rx_pel,
+                rz_pel,
+                tote_pel,
+                tx_pel,
+                tz_pel,
+                west_pel,
+                east_pel,
+                rel_l,
+                rel_r,
+                goal_pel,
+                tote_vel_pel,
+                progress,
+            ]
+        ).astype(np.float32)
+
+        obs_t = torch.from_numpy(obs_np).to(self.device).unsqueeze(0)
+        act = self.actor(self.obs_norm(obs_t)).squeeze(0).cpu().numpy()
+
+        # Apply identical rate-limited joint increment.
+        self._cmd_upper[0] = 0.0
+        self._cmd_upper[1] = 0.0
+        self._cmd_upper[2] = float(np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, -0.15, 0.38))
+        self._cmd_upper[3:17] = self._cmd_upper[3:17] + act[1:15] * self.max_joint_step
+        raw_open = 0.5 * (act[15:17] + 1.0)
+        dopen = np.clip(raw_open - self._cmd_openings, -self.max_opening_step, self.max_opening_step)
+        self._cmd_openings = np.clip(self._cmd_openings + dopen, 0.0, 1.0)
+
+        # Map 17D upper-body joint target -> exact pelvis-frame wrist poses via KeypointKinematics FK!
+        q29 = np.asarray(proprio.encoder_q, dtype=np.float64).copy()
+        q29[12:29] = self._cmd_upper
+        local_fk = self._kin.local(q29)
+        wrists = np.asarray(local_fk.wrists, dtype=np.float64)
+        wrist_quat = np.asarray(local_fk.wrist_quat, dtype=np.float64)
+
+        self._prev_q_upper = q_upper.copy()
+        self._prev_tote_pelvis = tote_pel.copy()
+        self._step_idx += 1
+
+        done = self._step_idx >= self.max_steps
+        return SkillAction(
+            wrists=wrists,
+            wrist_quat=wrist_quat,
+            openings=(float(self._cmd_openings[0]), float(self._cmd_openings[1])),
+            pitch=float(self._cmd_upper[2]),
+            yaw=0.0,
+            drive=np.zeros(3, dtype=np.float64),
+            done=done,
+        )
