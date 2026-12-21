@@ -104,10 +104,9 @@ class PhoneTeleopModule(Module):
             index_path = STATIC_DIR / "index.html"
             return HTMLResponse(content=index_path.read_text())
 
-        if STATIC_DIR.is_dir():
-            self._web_server.app.mount(
-                "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
-            )
+        self._web_server.app.mount(
+            "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
+        )
 
         @self._web_server.app.websocket("/ws")
         async def websocket_endpoint(ws: WebSocket) -> None:

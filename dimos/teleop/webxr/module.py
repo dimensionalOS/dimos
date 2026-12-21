@@ -187,10 +187,9 @@ class WebXRTeleopModule(Module):
         async def teleop_config() -> dict[str, Any]:
             return self._webxr_client_config()
 
-        if STATIC_DIR.is_dir():
-            self._web_server.app.mount(
-                "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
-            )
+        self._web_server.app.mount(
+            "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
+        )
 
         @self._web_server.app.websocket("/ws")
         async def websocket_endpoint(ws: WebSocket) -> None:
