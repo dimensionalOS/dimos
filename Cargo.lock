@@ -9949,9 +9949,9 @@ dependencies = [
 
 [[package]]
 name = "usdcam"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e3c2bac3246be016096ce3e4b5acfc530806c5165fb490860ba7e6a5618be8c"
+checksum = "ea6a0a25d1bdbe7b09ae59206986932c12a70f52ac7bb40059468fb4c059de31"
 dependencies = [
  "bevy",
  "bevy_gaussian_splatting",
