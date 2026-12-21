@@ -31,17 +31,17 @@ WEST_GRIP_LOCAL = np.array([-0.142, 0.0, 0.104], dtype=np.float64)
 EAST_GRIP_LOCAL = np.array([0.142, 0.0, 0.104], dtype=np.float64)
 READY_UPPER_DDS = np.array(
     [
-        0.0, 0.0, 0.12,
-        -0.55, 0.25, 0.12, 0.55, 0.0, 0.0, 0.0,
-        -0.55, -0.25, -0.12, 0.55, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.05,
+        -0.55, 0.25, 0.12, 0.65, 0.0, 0.0, 0.0,
+        -0.55, -0.25, -0.12, 0.65, 0.0, 0.0, 0.0,
     ],
     dtype=np.float64,
 )
 ACTION_HALF_RANGE_DDS = np.array(
     [
-        0.0, 0.0, 0.25,
-        1.10, 0.60, 0.95, 0.95, 1.10, 0.95, 0.95,
-        1.10, 0.60, 0.95, 0.95, 1.10, 0.95, 0.95,
+        0.0, 0.0, 0.40,
+        1.35, 0.75, 1.10, 1.20, 1.85, 1.55, 1.55,
+        1.35, 0.75, 1.10, 1.20, 1.85, 1.55, 1.55,
     ],
     dtype=np.float64,
 )
@@ -89,6 +89,14 @@ class NablaRLTeacherPolicy(SkillPolicy):
         self.max_joint_step = float(self.env_cfg.get("max_joint_step_rad", 0.22))
         self.max_pitch_step = float(self.env_cfg.get("max_pitch_step_rad", 0.09))
         self.max_opening_step = float(self.env_cfg.get("max_opening_step", 0.40))
+        self.ready_upper_dds = np.asarray(
+            self.env_cfg.get("ready_upper_dds", READY_UPPER_DDS), dtype=np.float64
+        )
+        self.action_half_range_dds = np.asarray(
+            self.env_cfg.get("action_half_range_dds", ACTION_HALF_RANGE_DDS), dtype=np.float64
+        )
+        self.waist_pitch_min = float(self.env_cfg.get("waist_pitch_min", -0.35))
+        self.waist_pitch_max = float(self.env_cfg.get("waist_pitch_max", 0.38))
 
         obs_dim = int(payload["obs_dim"])
         act_dim = int(payload["act_dim"])
@@ -210,8 +218,8 @@ class NablaRLTeacherPolicy(SkillPolicy):
         act_mode = str(self.env_cfg.get("action_mode", "absolute_ready"))
         if act_mode == "absolute_ready":
             act_full = np.concatenate([[0.0, 0.0], act[0:1], act[1:15]]).astype(np.float64)
-            desired = READY_UPPER_DDS + ACTION_HALF_RANGE_DDS * act_full
-            desired[2] = float(np.clip(desired[2], -0.15, 0.38))
+            desired = self.ready_upper_dds + self.action_half_range_dds * act_full
+            desired[2] = float(np.clip(desired[2], self.waist_pitch_min, self.waist_pitch_max))
             max_step = np.full(17, self.max_joint_step, dtype=np.float64)
             max_step[0:2] = 0.0
             max_step[2] = self.max_pitch_step
@@ -220,7 +228,9 @@ class NablaRLTeacherPolicy(SkillPolicy):
         else:
             self._cmd_upper[0] = 0.0
             self._cmd_upper[1] = 0.0
-            self._cmd_upper[2] = float(np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, -0.15, 0.38))
+            self._cmd_upper[2] = float(
+                np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, self.waist_pitch_min, self.waist_pitch_max)
+            )
             self._cmd_upper[3:17] = self._cmd_upper[3:17] + act[1:15] * self.max_joint_step
         raw_open = 0.5 * (act[15:17] + 1.0)
         dopen = np.clip(raw_open - self._cmd_openings, -self.max_opening_step, self.max_opening_step)
@@ -230,8 +240,8 @@ class NablaRLTeacherPolicy(SkillPolicy):
         q29 = np.asarray(proprio.encoder_q, dtype=np.float64).copy()
         q29[12:29] = self._cmd_upper
         local_fk = self._kin.local(q29)
-        wrists = np.asarray(local_fk.wrists, dtype=np.float64)
-        wrist_quat = np.asarray(local_fk.wrist_quat, dtype=np.float64)
+        wrists = np.asarray(local_fk.positions[4:6], dtype=np.float64).copy()
+        wrist_quat = np.asarray(local_fk.orientations[4:6], dtype=np.float64).copy()
 
         self._prev_q_upper = q_upper.copy()
         self._prev_tote_pelvis = tote_pel.copy()

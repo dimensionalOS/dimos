@@ -22,6 +22,8 @@ import torch
 import torch.nn as nn
 
 from examples.g1_skills.rl_teachers.standing_tote_env import (
+    ACTION_HALF_RANGE_DDS,
+    READY_UPPER_DDS,
     NablaStandingToteEnv,
     StandingToteEnvConfig,
 )
@@ -70,6 +72,10 @@ def _save_ppo_checkpoint(
     cfg_dict = asdict(cfg)
     cfg_dict["xml_path"] = str(cfg.xml_path)
     cfg_dict["action_mode"] = "absolute_ready"
+    cfg_dict["ready_upper_dds"] = READY_UPPER_DDS.tolist()
+    cfg_dict["action_half_range_dds"] = ACTION_HALF_RANGE_DDS.tolist()
+    cfg_dict["waist_pitch_min"] = -0.35
+    cfg_dict["waist_pitch_max"] = 0.38
     payload = {
         "actor_state_dict": ac.actor.state_dict(),
         "obs_norm_state_dict": obs_norm.state_dict(),
@@ -106,10 +112,13 @@ def evaluate_deterministic(
         "mean_std": float(torch.exp(torch.clamp(ac.log_std, -2.5, 0.3)).mean().item()),
     }
     if "clearance_m" in last_info:
+        metrics["clamped"] = float(last_info["clamped"].mean().item())
         metrics["clearance_m"] = float(last_info["clearance_m"].mean().item())
         metrics["d_rim_m"] = float(last_info["d_rim_m"].mean().item())
         metrics["tucked"] = float(last_info["tucked"].mean().item())
     if "err_xy_m" in last_info:
+        metrics["tote_on_dest"] = float(last_info["tote_on_dest"].mean().item())
+        metrics["zero_contact"] = float(last_info["zero_contact"].mean().item())
         metrics["err_xy_m"] = float(last_info["err_xy_m"].mean().item())
         metrics["hand_clear_m"] = float(last_info["hand_clear_m"].mean().item())
     return metrics
