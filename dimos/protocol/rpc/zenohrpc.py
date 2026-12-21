@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import count
+from threading import Lock
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +70,8 @@ class ZenohRPC(RPCSpec, ZenohService):
         self._queryables: list[zenoh.Queryable[None]] = []
         self._pending: dict[int, Callable[..., Any]] = {}
         self._call_counter = count(1)
+        self._queriers: dict[str, zenoh.Querier] = {}
+        self._queriers_lock = Lock()
 
     @property
     def domain(self) -> str:
@@ -128,7 +131,21 @@ class ZenohRPC(RPCSpec, ZenohService):
 
         return unsubscribe_callback
 
+    def _is_served(self, key: str) -> bool:
+        """Whether some process serves ``key`` right now. Reads local state, sends nothing."""
+        with self._queriers_lock:
+            querier = self._queriers.get(key)
+            if querier is None:
+                querier = self._queriers[key] = self.session.declare_querier(
+                    key, target=zenoh.QueryTarget.ALL
+                )
+        # zenoh's stub types matching_status as a bool; it is a MatchingStatus.
+        return querier.matching_status.matching  # type: ignore[attr-defined, no-any-return]
+
     def _issue_query(self, call_id: int, key: str, payload: bytes, deadline: float) -> None:
+        """Send the call, again every 50 ms until a server exists, but never again once one may have run it."""
+        served = self._is_served(key)
+
         def on_reply(reply: zenoh.Reply) -> None:
             err = reply.err
             if err is None:
@@ -149,6 +166,16 @@ class ZenohRPC(RPCSpec, ZenohService):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self._pending.pop(call_id, None)
+                return
+            if served:
+                cb = self._pending.pop(call_id, None)
+                if cb is not None:
+                    cb(
+                        TimeoutError(
+                            f"RPC '{key}' was sent but its reply was lost. It may have run, "
+                            "so it was not sent again."
+                        )
+                    )
                 return
             time.sleep(min(0.05, remaining))
             if call_id in self._pending:
@@ -226,5 +253,10 @@ class ZenohRPC(RPCSpec, ZenohService):
                 self._queryables = []
             for queryable in queryables:
                 queryable.undeclare()
+            with self._queriers_lock:
+                queriers = self._queriers
+                self._queriers = {}
+            for querier in queriers.values():
+                querier.undeclare()
             self._pending.clear()
             super().stop()
