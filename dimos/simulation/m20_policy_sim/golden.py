@@ -56,19 +56,19 @@ def main() -> None:
             t = runner.step(s, axes)
             frame = runner.last_frame
             steps.append(
-                dict(
-                    quat=quat.tolist(),
-                    gyro=s.gyro.tolist(),
-                    accel=s.accel.tolist(),
-                    q=s.q.tolist(),
-                    dq=s.dq.tolist(),
-                    height_map=None if s.height_map is None else s.height_map.tolist(),
-                    axes=axes.tolist(),
-                    frame=frame.tolist(),
-                    target_q=t.q.tolist(),
-                    wheel_velocity=t.wheel_velocity.tolist(),
-                    action=t.action.tolist(),
-                )
+                {
+                    "quat": quat.tolist(),
+                    "gyro": s.gyro.tolist(),
+                    "accel": s.accel.tolist(),
+                    "q": s.q.tolist(),
+                    "dq": s.dq.tolist(),
+                    "height_map": None if s.height_map is None else s.height_map.tolist(),
+                    "axes": axes.tolist(),
+                    "frame": frame.tolist(),
+                    "target_q": t.q.tolist(),
+                    "wheel_velocity": t.wheel_velocity.tolist(),
+                    "action": t.action.tolist(),
+                }
             )
         out[name] = steps
     path = policy_dir() / "golden.json"
