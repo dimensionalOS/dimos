@@ -32,7 +32,7 @@ SplitName = Literal["train", "dev", "eval"]
 PackLayout = Literal["office", "front_arc", "two_loose", "one_loose"]
 
 
-def _sample_camera_noise(seed: int, *, enabled: bool) -> dict[str, Any]:
+def _sample_camera_noise(seed: int, *, enabled: bool, wide: bool = False) -> dict[str, Any]:
     """Sample realistic onboard camera delay & RealSense depth noise from an independent RNG."""
     if not enabled:
         return {
@@ -42,6 +42,13 @@ def _sample_camera_noise(seed: int, *, enabled: bool) -> dict[str, Any]:
             "lost_depth": 0.0,
         }
     cam_rng = np.random.default_rng([int(seed), 9001])
+    if wide:
+        return {
+            "image_delay_ticks": int(cam_rng.integers(1, 6)),
+            "depth_sigma_m": float(cam_rng.uniform(0.001, 0.0055)),
+            "depth_bias_m": float(cam_rng.uniform(-0.009, 0.009)),
+            "lost_depth": float(cam_rng.uniform(0.0, 0.14)),
+        }
     return {
         "image_delay_ticks": int(cam_rng.integers(1, 4)),
         "depth_sigma_m": float(cam_rng.uniform(0.001, 0.0035)),
@@ -322,15 +329,19 @@ def generate_pick_split(
     randomize_physics: bool = True,
     randomize_delays: bool = True,
     randomize_camera_noise: bool = False,
+    wide: bool = False,
 ) -> list[SkillCase]:
     """Generate a deterministic, disjoint train, dev, or eval split of randomized Pick trials.
 
     Balances left-hand (hand=0) and right-hand (hand=1) targets, and alternates
     open-desk (5 bottles in tote + 1 loose) with cluttered-desk (all 6 bottles on desk).
+    When ``wide=True``, broadens pose, physics, delay, workspace, and cycles all three
+    bottle families (Amber, Chestnut, Wine) for true multi-bottle generalization.
     """
     seed_base = {"train": 100_000, "dev": 10_000, "eval": 20_000}[split]
     cases: list[SkillCase] = []
     base_dump = base_config.model_dump(mode="python")
+    park_spots = [(-0.88, 0.14), (-0.88, 0.28), (-0.88, 0.88), (-0.88, 0.98)]
 
     for offset in range(count):
         idx = start_idx + offset
@@ -343,61 +354,77 @@ def generate_pick_split(
         cfg: PackingConfig | None = None
         target_id = base_config.bodies.loose if hand == 0 else base_config.bodies.packed[0]
         for _attempt in range(64):
-            # Robot start error inside 40 mm circle, start yaw ±0.045 rad.
-            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * 0.040
+            r_max = 0.049 if wide else 0.040
+            yaw_max = 0.050 if wide else 0.045
+            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * r_max
             theta = float(rng.uniform(0.0, 2.0 * math.pi))
             robot_err = (r * math.cos(theta), r * math.sin(theta))
-            start_yaw_err = float(rng.uniform(-0.045, 0.045))
+            start_yaw_err = float(rng.uniform(-yaw_max, yaw_max))
 
-            # Tote slight jitter near center of Desk 10.
             tote_xy = (
-                -0.600 + float(rng.uniform(-0.025, 0.025)),
-                0.520 + float(rng.uniform(-0.020, 0.020)),
+                -0.600 + float(rng.uniform(-0.032, 0.032) if wide else rng.uniform(-0.025, 0.025)),
+                0.520 + float(rng.uniform(-0.028, 0.028) if wide else rng.uniform(-0.020, 0.020)),
             )
-            tote_yaw_err = float(rng.uniform(-0.07, 0.07))
+            tote_yaw_err = float(
+                rng.uniform(-0.08, 0.08) if wide else rng.uniform(-0.07, 0.07)
+            )
+            packed_offsets_world = base_config.packed_offsets_m
 
-            # Target bottle position across wide reachable front/mid desk zone.
-            # Robot faces -X from mark (-0.152, 0.520):
-            #   pelvis_x ≈ -0.152 - world_x (so world_x in [-0.60, -0.50] => pelvis_x in [0.35, 0.45])
-            #   pelvis_y ≈ 0.520 - world_y  (left: world_y in [0.22, 0.34] => pelvis_y in [+0.18, +0.30])
-            #                               (right: world_y in [0.70, 0.82] => pelvis_y in [-0.18, -0.30])
             if not cluttered:
-                # Single loose bottle (Amber02) placed on either left or right side!
-                target_id = base_config.bodies.loose
-                tx = float(rng.uniform(-0.605, -0.505))
+                # Single loose bottle on either left or right side. In wide mode, cycle all
+                # three bottle families (Amber02, Chestnut01/02, Wine01/02) on both hands!
+                tx = float(rng.uniform(-0.620, -0.495) if wide else rng.uniform(-0.605, -0.505))
                 ty = (
-                    float(rng.uniform(0.225, 0.340))
+                    float(rng.uniform(0.200, 0.345) if wide else rng.uniform(0.225, 0.340))
                     if hand == 0
-                    else float(rng.uniform(0.700, 0.815))
+                    else float(rng.uniform(0.695, 0.840) if wide else rng.uniform(0.700, 0.815))
                 )
-                loose_xy = (tx, ty)
-                additional_loose: dict[str, tuple[float, float]] = {}
+                family_idx = (idx // 4) % 3 if wide else 0
+                if family_idx == 0:
+                    target_id = base_config.bodies.loose
+                    loose_xy = (tx, ty)
+                    additional_loose: dict[str, tuple[float, float]] = {}
+                else:
+                    # Target Chestnut (1/3) or Wine (2/4); park Amber02 well out of reach.
+                    packed_idx = (1 if hand == 0 else 3) if family_idx == 1 else (2 if hand == 0 else 4)
+                    target_id = base_config.bodies.packed[packed_idx]
+                    loose_xy = park_spots[(idx + hand) % len(park_spots)]
+                    additional_loose = {target_id: (tx, ty)}
             else:
                 # All 6 bottles loose on Desk 10 with jittered positions & yaws.
-                left_front = (
-                    -0.550 + float(rng.uniform(-0.030, 0.030)),
-                    0.300 + float(rng.uniform(-0.035, 0.025)),
-                )
-                right_front = (
-                    -0.550 + float(rng.uniform(-0.030, 0.030)),
-                    0.740 + float(rng.uniform(-0.025, 0.035)),
-                )
-                left_mid = (
-                    -0.635 + float(rng.uniform(-0.020, 0.020)),
-                    0.205 + float(rng.uniform(-0.025, 0.020)),
-                )
-                right_mid = (
-                    -0.635 + float(rng.uniform(-0.020, 0.020)),
-                    0.835 + float(rng.uniform(-0.020, 0.025)),
-                )
-                left_back = (
-                    -0.715 + float(rng.uniform(-0.020, 0.020)),
-                    0.300 + float(rng.uniform(-0.020, 0.020)),
-                )
-                right_back = (
-                    -0.715 + float(rng.uniform(-0.020, 0.020)),
-                    0.740 + float(rng.uniform(-0.020, 0.020)),
-                )
+                if wide and (idx // 4) % 2 == 1:
+                    # Front-arc clutter matching full 6-bottle Pack & Deliver standing reach!
+                    left_front = (-0.515 + float(rng.uniform(-0.025, 0.025)), 0.305 + float(rng.uniform(-0.025, 0.025)))
+                    right_front = (-0.515 + float(rng.uniform(-0.025, 0.025)), 0.735 + float(rng.uniform(-0.025, 0.025)))
+                    left_mid = (-0.562 + float(rng.uniform(-0.022, 0.022)), 0.208 + float(rng.uniform(-0.020, 0.020)))
+                    right_mid = (-0.562 + float(rng.uniform(-0.022, 0.022)), 0.832 + float(rng.uniform(-0.020, 0.020)))
+                    left_back = (-0.618 + float(rng.uniform(-0.020, 0.020)), 0.268 + float(rng.uniform(-0.020, 0.020)))
+                    right_back = (-0.618 + float(rng.uniform(-0.020, 0.020)), 0.772 + float(rng.uniform(-0.020, 0.020)))
+                else:
+                    left_front = (
+                        -0.550 + float(rng.uniform(-0.030, 0.030)),
+                        0.300 + float(rng.uniform(-0.035, 0.025)),
+                    )
+                    right_front = (
+                        -0.550 + float(rng.uniform(-0.030, 0.030)),
+                        0.740 + float(rng.uniform(-0.025, 0.035)),
+                    )
+                    left_mid = (
+                        -0.635 + float(rng.uniform(-0.020, 0.020)),
+                        0.205 + float(rng.uniform(-0.025, 0.020)),
+                    )
+                    right_mid = (
+                        -0.635 + float(rng.uniform(-0.020, 0.020)),
+                        0.835 + float(rng.uniform(-0.020, 0.025)),
+                    )
+                    left_back = (
+                        -0.715 + float(rng.uniform(-0.020, 0.020)),
+                        0.300 + float(rng.uniform(-0.020, 0.020)),
+                    )
+                    right_back = (
+                        -0.715 + float(rng.uniform(-0.020, 0.020)),
+                        0.740 + float(rng.uniform(-0.020, 0.020)),
+                    )
                 loose_xy = left_front
                 additional_loose = {
                     base_config.bodies.packed[0]: right_front,  # Amber01
@@ -406,20 +433,42 @@ def generate_pick_split(
                     base_config.bodies.packed[3]: right_mid,  # Chestnut02
                     base_config.bodies.packed[4]: right_back,  # Wine02
                 }
-                # Pick front-left (Amber02) on left hand, front-right (Amber01) on right hand.
-                target_id = base_config.bodies.loose if hand == 0 else base_config.bodies.packed[0]
+                if wide:
+                    # Cycle picking Amber (front), Chestnut (mid), and Wine (back, when front_arc) on each side!
+                    left_choices = (
+                        base_config.bodies.loose,
+                        base_config.bodies.packed[1],
+                        base_config.bodies.packed[2] if (idx // 4) % 2 == 1 else base_config.bodies.packed[1],
+                    )
+                    right_choices = (
+                        base_config.bodies.packed[0],
+                        base_config.bodies.packed[3],
+                        base_config.bodies.packed[4] if (idx // 4) % 2 == 1 else base_config.bodies.packed[3],
+                    )
+                    fam = (idx // 4) % 3
+                    target_id = left_choices[fam] if hand == 0 else right_choices[fam]
+                else:
+                    # Pick front-left (Amber02) on left hand, front-right (Amber01) on right hand.
+                    target_id = base_config.bodies.loose if hand == 0 else base_config.bodies.packed[0]
 
             bottle_yaw = float(rng.uniform(-0.12, 0.12))
             packed_yaws = tuple(float(rng.uniform(-math.pi, math.pi)) for _ in range(5))
 
-            bottle_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
-            handling_friction = float(rng.uniform(0.80, 1.20)) if randomize_physics else 1.0
-            left_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
-            right_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
+            if randomize_physics:
+                bottle_mass_scale = float(rng.uniform(0.70, 1.40) if wide else rng.uniform(0.80, 1.25))
+                handling_friction = float(rng.uniform(0.70, 1.35) if wide else rng.uniform(0.80, 1.20))
+                left_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+                right_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+            else:
+                bottle_mass_scale = 1.0
+                handling_friction = 1.0
+                left_force = 1.0
+                right_force = 1.0
 
-            pose_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            jaw_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            delay_steps = int(rng.integers(0, 3)) if randomize_delays else 0
+            delay_hi = 5 if wide else 3
+            pose_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            jaw_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            delay_steps = int(rng.integers(0, 4 if wide else 3)) if randomize_delays else 0
 
             candidate = {
                 **base_dump,
@@ -440,7 +489,7 @@ def generate_pick_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise, wide=wide),
                 "delay_steps": delay_steps,
             }
             try:
@@ -617,11 +666,14 @@ def generate_place_split(
     randomize_physics: bool = True,
     randomize_delays: bool = True,
     randomize_camera_noise: bool = False,
+    wide: bool = False,
 ) -> list[PlaceCase]:
     """Generate a deterministic, disjoint train, dev, or eval split of randomized Pick -> Place trials.
 
     Covers occupancies 0..5 (weighted toward crowded 3..5), both hands, and all 6 tote slots,
     with full pose, yaw, mass, friction, finger-force, and latency randomization.
+    When ``wide=True``, also cycles held bottles across Amber/Chestnut/Wine (for occ 0..4),
+    keeps visible loose desk distractors on 50% of occ < 5 episodes, and widens pose/physics/delays.
     """
     seed_base = {"train": 200_000, "dev": 30_000, "eval": 40_000}[split]
     # Weight heavily toward hardest crowded placements (occupancy 3, 4, 5) while testing 0..2 too.
@@ -636,6 +688,9 @@ def generate_place_split(
         (-0.88, 0.88),
         (-0.88, 0.98),
     ]
+    # Realistic foreground Desk 10 loose distractor spots (matching two_loose / front_arc).
+    fg_distractors_left = [(-0.545, 0.745), (-0.575, 0.835), (-0.635, 0.775), (-0.585, 0.205), (-0.640, 0.275)]
+    fg_distractors_right = [(-0.545, 0.295), (-0.575, 0.205), (-0.635, 0.265), (-0.585, 0.835), (-0.640, 0.765)]
     base_dump = base_config.model_dump(mode="python")
     cases: list[PlaceCase] = []
 
@@ -657,44 +712,90 @@ def generate_place_split(
         packed_offsets_world = tuple(
             (-TOTE_SLOTS_LOCAL[s][1], TOTE_SLOTS_LOCAL[s][0]) for s in ordered_5_slots
         )
-        # First `occupancy` packed bodies stay inside tote; remainder are parked far back on Desk 10.
         packed_names = base_config.bodies.packed
-        in_tote_names = tuple(packed_names[:occupancy])
-        parked_names = packed_names[occupancy:]
+        # In wide mode with occ < 5, cycle picking & placing Amber02, Chestnut01, or Wine01!
+        target_id = base_config.bodies.loose
+        non_target_packed = list(packed_names)
+        if wide and occupancy < 5:
+            fam_sel = (idx // 3) % 3
+            if fam_sel == 1:
+                target_id = packed_names[1]  # Chestnut01
+                non_target_packed = [n for n in packed_names if n != target_id]
+            elif fam_sel == 2:
+                target_id = packed_names[2]  # Wine01
+                non_target_packed = [n for n in packed_names if n != target_id]
+        in_tote_names = tuple(non_target_packed[:occupancy])
+        parked_names = non_target_packed[occupancy:]
+        use_fg_distractors = wide and occupancy < 5 and ((idx // 2) % 2 == 1)
+        fg_pool = fg_distractors_left if hand == 0 else fg_distractors_right
 
         cfg: PackingConfig | None = None
         for _attempt in range(64):
-            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * 0.038
+            r_max = 0.049 if wide else 0.038
+            yaw_max = 0.050 if wide else 0.045
+            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * r_max
             theta = float(rng.uniform(0.0, 2.0 * math.pi))
             robot_err = (r * math.cos(theta), r * math.sin(theta))
-            start_yaw_err = float(rng.uniform(-0.045, 0.045))
+            start_yaw_err = float(rng.uniform(-yaw_max, yaw_max))
 
             tote_xy = (
-                -0.595 + float(rng.uniform(-0.022, 0.022)),
-                0.520 + float(rng.uniform(-0.018, 0.018)),
+                -0.595 + float(rng.uniform(-0.030, 0.030) if wide else rng.uniform(-0.022, 0.022)),
+                0.520 + float(rng.uniform(-0.025, 0.025) if wide else rng.uniform(-0.018, 0.018)),
             )
-            tote_yaw_err = float(rng.uniform(-0.06, 0.06))
+            tote_yaw_err = float(
+                rng.uniform(-0.08, 0.08) if wide else rng.uniform(-0.06, 0.06)
+            )
 
-            tx = float(rng.uniform(-0.585, -0.515))
+            tx = float(rng.uniform(-0.600, -0.505) if wide else rng.uniform(-0.585, -0.515))
             ty = (
-                float(rng.uniform(0.235, 0.325))
+                float(rng.uniform(0.215, 0.335) if wide else rng.uniform(0.235, 0.325))
                 if hand == 0
-                else float(rng.uniform(0.715, 0.805))
+                else float(rng.uniform(0.705, 0.825) if wide else rng.uniform(0.715, 0.805))
             )
-            loose_xy = (tx, ty)
-            additional_loose = {
-                name: park_spots_left[k] for k, name in enumerate(parked_names)
-            }
+            pick_xy = (tx, ty)
+            spot_list = fg_pool if use_fg_distractors else park_spots_left
+            if target_id == base_config.bodies.loose:
+                loose_xy = pick_xy
+                additional_loose = {
+                    name: (
+                        spot_list[k][0] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                        spot_list[k][1] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                    )
+                    for k, name in enumerate(parked_names)
+                }
+            else:
+                # Place Amber02 at a distractor/parked spot and target packed bottle at pick_xy.
+                loose_xy = (
+                    spot_list[0][0] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                    spot_list[0][1] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                )
+                additional_loose = {target_id: pick_xy}
+                for k, name in enumerate(parked_names):
+                    sp = spot_list[(k + 1) % len(spot_list)]
+                    additional_loose[name] = (
+                        sp[0] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                        sp[1] + (float(rng.uniform(-0.015, 0.015)) if use_fg_distractors else 0.0),
+                    )
 
             bottle_yaw = float(rng.uniform(-0.12, 0.12))
-            packed_yaws = tuple(float(rng.uniform(-0.12, 0.12)) for _ in range(5))
-            bottle_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
-            handling_friction = float(rng.uniform(0.80, 1.20)) if randomize_physics else 1.0
-            left_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
-            right_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
-            pose_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            jaw_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            delay_steps = int(rng.integers(0, 3)) if randomize_delays else 0
+            packed_yaws = tuple(
+                float(rng.uniform(-0.30, 0.30) if wide else rng.uniform(-0.12, 0.12))
+                for _ in range(5)
+            )
+            if randomize_physics:
+                bottle_mass_scale = float(rng.uniform(0.70, 1.40) if wide else rng.uniform(0.80, 1.25))
+                handling_friction = float(rng.uniform(0.70, 1.35) if wide else rng.uniform(0.80, 1.20))
+                left_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+                right_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+            else:
+                bottle_mass_scale = 1.0
+                handling_friction = 1.0
+                left_force = 1.0
+                right_force = 1.0
+            delay_hi = 5 if wide else 3
+            pose_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            jaw_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            delay_steps = int(rng.integers(0, 4 if wide else 3)) if randomize_delays else 0
 
             candidate = {
                 **base_dump,
@@ -715,7 +816,7 @@ def generate_place_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise, wide=wide),
                 "delay_steps": delay_steps,
             }
             try:
@@ -728,7 +829,6 @@ def generate_place_split(
 
         slot_xy = TOTE_SLOTS_LOCAL[target_slot_idx]
         case_id = f"{split}_{idx:03d}_{'L' if hand == 0 else 'R'}_occ{occupancy}_s{target_slot_idx}"
-        target_id = base_config.bodies.loose
         pick_goal = SkillGoal(
             verb="pick",
             target_id=target_id,
@@ -893,6 +993,7 @@ def generate_carry_split(
     randomize_physics: bool = True,
     randomize_delays: bool = True,
     randomize_camera_noise: bool = False,
+    wide: bool = False,
 ) -> list[CarryCase]:
     """Generate a deterministic, disjoint train, dev, or eval split of 6-bottle Carry trials."""
     seed_base = {"train": 300_000, "dev": 50_000, "eval": 60_000}[split]
@@ -912,29 +1013,44 @@ def generate_carry_split(
 
         cfg: PackingConfig | None = None
         for _attempt in range(64):
-            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * 0.038
+            r_max = 0.049 if wide else 0.038
+            yaw_max = 0.050 if wide else 0.045
+            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * r_max
             theta = float(rng.uniform(0.0, 2.0 * math.pi))
             robot_err = (r * math.cos(theta), r * math.sin(theta))
-            start_yaw_err = float(rng.uniform(-0.045, 0.045))
+            start_yaw_err = float(rng.uniform(-yaw_max, yaw_max))
 
             tote_xy = (
-                -0.595 + float(rng.uniform(-0.022, 0.022)),
-                0.520 + float(rng.uniform(-0.020, 0.020)),
+                -0.595 + float(rng.uniform(-0.032, 0.032) if wide else rng.uniform(-0.022, 0.022)),
+                0.520 + float(rng.uniform(-0.028, 0.028) if wide else rng.uniform(-0.020, 0.020)),
             )
-            tote_yaw_err = float(rng.uniform(-0.06, 0.06))
+            tote_yaw_err = float(
+                rng.uniform(-0.08, 0.08) if wide else rng.uniform(-0.06, 0.06)
+            )
             # Nominal valid loose_xy for PackingConfig validator; harness stages it into 6th slot.
             loose_xy = (-0.550, 0.270)
 
-            bottle_yaw = float(rng.uniform(-0.10, 0.10))
-            packed_yaws = tuple(float(rng.uniform(-0.10, 0.10)) for _ in range(5))
-            bottle_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
-            tote_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
-            handling_friction = float(rng.uniform(0.80, 1.20)) if randomize_physics else 1.0
-            left_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
-            right_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
-            pose_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            jaw_delay = int(rng.integers(0, 3)) if randomize_delays else 0
-            delay_steps = int(rng.integers(0, 3)) if randomize_delays else 0
+            bottle_yaw = float(rng.uniform(-0.12, 0.12) if wide else rng.uniform(-0.10, 0.10))
+            packed_yaws = tuple(
+                float(rng.uniform(-0.25, 0.25) if wide else rng.uniform(-0.10, 0.10))
+                for _ in range(5)
+            )
+            if randomize_physics:
+                bottle_mass_scale = float(rng.uniform(0.70, 1.40) if wide else rng.uniform(0.80, 1.25))
+                tote_mass_scale = float(rng.uniform(0.70, 1.40) if wide else rng.uniform(0.80, 1.25))
+                handling_friction = float(rng.uniform(0.70, 1.35) if wide else rng.uniform(0.80, 1.20))
+                left_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+                right_force = float(rng.uniform(0.78, 1.00) if wide else rng.uniform(0.85, 1.00))
+            else:
+                bottle_mass_scale = 1.0
+                tote_mass_scale = 1.0
+                handling_friction = 1.0
+                left_force = 1.0
+                right_force = 1.0
+            delay_hi = 5 if wide else 3
+            pose_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            jaw_delay = int(rng.integers(0, delay_hi)) if randomize_delays else 0
+            delay_steps = int(rng.integers(0, 4 if wide else 3)) if randomize_delays else 0
 
             candidate = {
                 **base_dump,
@@ -956,7 +1072,7 @@ def generate_carry_split(
                 "right_finger_force_scale": right_force,
                 "pose_delay_ticks": pose_delay,
                 "jaw_delay_ticks": jaw_delay,
-                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise, wide=wide),
                 "delay_steps": delay_steps,
             }
             try:

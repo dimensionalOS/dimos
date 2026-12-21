@@ -201,6 +201,7 @@ def _dagger_worker_batch(
     intervene_vel: float,
     collect_on_pass: bool,
     image_size: tuple[int, int],
+    wide: bool = False,
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -215,6 +216,7 @@ def _dagger_worker_batch(
             randomize_physics=True,
             randomize_delays=True,
             randomize_camera_noise=True,
+            wide=wide,
         )
     elif skill == "place":
         pool_cases = generate_place_split(
@@ -225,6 +227,7 @@ def _dagger_worker_batch(
             randomize_physics=True,
             randomize_delays=True,
             randomize_camera_noise=True,
+            wide=wide,
         )
     elif skill == "carry":
         pool_cases = generate_carry_split(
@@ -235,6 +238,7 @@ def _dagger_worker_batch(
             randomize_physics=True,
             randomize_delays=True,
             randomize_camera_noise=True,
+            wide=wide,
         )
     else:
         raise ValueError(f"Unsupported skill: {skill}")
@@ -441,6 +445,7 @@ def run_dagger_round(
     intervene_vel: float = 0.16,
     collect_on_pass: bool = False,
     seed: int = 0,
+    wide: bool = False,
 ) -> dict[str, Any]:
     """Run one SGS-guided DAgger round, updating sampler state and saving rescue shards."""
     t0 = time.perf_counter()
@@ -477,6 +482,7 @@ def run_dagger_round(
             intervene_vel=intervene_vel,
             collect_on_pass=collect_on_pass,
             image_size=DEFAULT_IMAGE_SIZE,
+            wide=wide,
         )
     else:
         with ProcessPoolExecutor(
@@ -503,6 +509,7 @@ def run_dagger_round(
                     intervene_vel=intervene_vel,
                     collect_on_pass=collect_on_pass,
                     image_size=DEFAULT_IMAGE_SIZE,
+                    wide=wide,
                 )
                 for bucket in buckets
                 if bucket
@@ -557,6 +564,7 @@ def main() -> None:
     parser.add_argument("--intervene-vel", type=float, default=0.16)
     parser.add_argument("--collect-on-pass", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--wide", action="store_true")
     args = parser.parse_args()
 
     summary = run_dagger_round(
@@ -579,6 +587,7 @@ def main() -> None:
         intervene_vel=args.intervene_vel,
         collect_on_pass=args.collect_on_pass,
         seed=args.seed,
+        wide=args.wide,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "trials"}, indent=2))
 

@@ -90,15 +90,19 @@ def _run_worker_batch(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_pick_split(
         base_config,
         split,
         count=count,
+        start_idx=start_idx,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
         randomize_camera_noise=randomize_camera_noise,
+        wide=wide,
     )
     selected: list[SkillCase] = [all_cases[i] for i in indices]
     teacher_cfg = PickTeacherConfig(**teacher_kwargs)
@@ -171,6 +175,8 @@ def evaluate_pick(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized Pick episodes across ``workers`` processes."""
     t_start = time.perf_counter()
@@ -200,6 +206,8 @@ def evaluate_pick(
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
             exec_horizon=exec_horizon,
+            wide=wide,
+            start_idx=start_idx,
         )
     else:
         with ProcessPoolExecutor(
@@ -222,6 +230,8 @@ def evaluate_pick(
                     device=device,
                     temporal_ensemble_k=temporal_ensemble_k,
                     exec_horizon=exec_horizon,
+                    wide=wide,
+                    start_idx=start_idx,
                 )
                 for bucket in buckets
                 if bucket
@@ -283,15 +293,19 @@ def _run_place_worker_batch(
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
     pick_exec_horizon: int | None = None,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_place_split(
         base_config,
         split,
         count=count,
+        start_idx=start_idx,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
         randomize_camera_noise=randomize_camera_noise,
+        wide=wide,
     )
     selected: list[PlaceCase] = [all_cases[i] for i in indices]
     place_cfg = PlaceTeacherConfig(**place_kwargs)
@@ -391,6 +405,8 @@ def evaluate_place(
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
     pick_exec_horizon: int | None = None,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized Pick -> Place episodes across ``workers`` processes."""
     t_start = time.perf_counter()
@@ -428,6 +444,8 @@ def evaluate_place(
             temporal_ensemble_k=temporal_ensemble_k,
             exec_horizon=exec_horizon,
             pick_exec_horizon=pick_exec_horizon,
+            wide=wide,
+            start_idx=start_idx,
         )
     else:
         with ProcessPoolExecutor(
@@ -453,6 +471,8 @@ def evaluate_place(
                     temporal_ensemble_k=temporal_ensemble_k,
                     exec_horizon=exec_horizon,
                     pick_exec_horizon=pick_exec_horizon,
+                    wide=wide,
+                    start_idx=start_idx,
                 )
                 for bucket in buckets
                 if bucket
@@ -512,15 +532,19 @@ def _run_carry_worker_batch(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_carry_split(
         base_config,
         split,
         count=count,
+        start_idx=start_idx,
         randomize_physics=randomize_physics,
         randomize_delays=randomize_delays,
         randomize_camera_noise=randomize_camera_noise,
+        wide=wide,
     )
     selected: list[CarryCase] = [all_cases[i] for i in indices]
     carry_cfg = CarryTeacherConfig(**carry_kwargs)
@@ -587,6 +611,8 @@ def evaluate_carry(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized 6-bottle Carry episodes across ``workers`` processes."""
     t_start = time.perf_counter()
@@ -616,6 +642,8 @@ def evaluate_carry(
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
             exec_horizon=exec_horizon,
+            wide=wide,
+            start_idx=start_idx,
         )
     else:
         with ProcessPoolExecutor(
@@ -638,6 +666,8 @@ def evaluate_carry(
                     device=device,
                     temporal_ensemble_k=temporal_ensemble_k,
                     exec_horizon=exec_horizon,
+                    wide=wide,
+                    start_idx=start_idx,
                 )
                 for bucket in buckets
                 if bucket
@@ -682,6 +712,8 @@ def main() -> None:
     parser.add_argument("--reset-json", type=Path, required=True)
     parser.add_argument("--split", choices=("train", "dev", "eval"), default="dev")
     parser.add_argument("--count", type=int, default=8)
+    parser.add_argument("--start-idx", type=int, default=0)
+    parser.add_argument("--wide", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-seconds", type=float, default=None)
     parser.add_argument("--no-physics-rand", action="store_true")
@@ -712,6 +744,8 @@ def main() -> None:
             device=args.device,
             temporal_ensemble_k=args.temporal_ensemble_k,
             exec_horizon=args.exec_horizon,
+            wide=args.wide,
+            start_idx=args.start_idx,
         )
     elif args.skill == "place":
         summary = evaluate_place(
@@ -729,6 +763,8 @@ def main() -> None:
             temporal_ensemble_k=args.temporal_ensemble_k,
             exec_horizon=args.exec_horizon,
             pick_exec_horizon=args.pick_exec_horizon,
+            wide=args.wide,
+            start_idx=args.start_idx,
         )
     else:
         summary = evaluate_carry(
@@ -745,6 +781,8 @@ def main() -> None:
             device=args.device,
             temporal_ensemble_k=args.temporal_ensemble_k,
             exec_horizon=args.exec_horizon,
+            wide=args.wide,
+            start_idx=args.start_idx,
         )
     rendered = json.dumps(summary, indent=2)
     if args.output is not None:

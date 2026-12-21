@@ -272,6 +272,7 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         augment: bool = False,
         preload_ram: bool = False,
         proprio_noise_std: float = 0.002,
+        phase_boost: float = 1.0,
     ) -> None:
         if not episodes:
             raise ValueError("SkillChunkDataset requires at least one episode")
@@ -283,18 +284,39 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         self.augment = bool(augment)
         self.preload_ram = bool(preload_ram)
         self.proprio_noise_std = float(proprio_noise_std)
-
-        # Build flat index table (ep_idx, step_t) plus per-sample sampling weights.
-        self._index: list[tuple[int, int]] = []
-        self._weights: list[float] = []
-        for ep_idx, meta in enumerate(self.episodes):
-            for t in range(meta.num_steps):
-                self._index.append((ep_idx, t))
-                self._weights.append(meta.weight)
+        self.phase_boost = max(1.0, float(phase_boost))
 
         self._ram_cache: list[_LoadedEpisode] | None = (
             [_LoadedEpisode(meta.path) for meta in self.episodes] if preload_ram else None
         )
+        # Build flat index table (ep_idx, step_t) plus per-sample sampling weights.
+        # When phase_boost > 1.0, upsample high-precision contact/grasp/set-down transitions
+        # (e.g. non-walking Desk-10 rim grasp & Desk-11 placement in Carry) purely from actions.
+        self._index: list[tuple[int, int]] = []
+        self._weights: list[float] = []
+        for ep_idx, meta in enumerate(self.episodes):
+            ep_actions: NDArray[np.float32] | None = None
+            if self.phase_boost > 1.0:
+                if self._ram_cache is not None:
+                    ep_actions = self._ram_cache[ep_idx].actions
+                else:
+                    with h5py.File(meta.path, "r") as f:
+                        ep_actions = np.asarray(f["actions"][:], dtype=np.float32)
+            for t in range(meta.num_steps):
+                w = meta.weight
+                if self.phase_boost > 1.0 and ep_actions is not None:
+                    if meta.skill == "carry":
+                        drive_norm = float(np.linalg.norm(ep_actions[t, 22:25]))
+                        if drive_norm < 0.03:
+                            w *= self.phase_boost
+                    elif meta.skill == "place":
+                        if t >= int(0.25 * meta.num_steps):
+                            w *= self.phase_boost
+                    elif meta.skill == "pick":
+                        if min(float(ep_actions[t, 18]), float(ep_actions[t, 19])) < 0.95 or t >= int(0.30 * meta.num_steps):
+                            w *= self.phase_boost
+                self._index.append((ep_idx, t))
+                self._weights.append(w)
         # Per-worker lazy HDF5 file handle cache (safe across DataLoader worker forks).
         self._handles: dict[int, h5py.File] = {}
 
@@ -313,31 +335,60 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         return h
 
     def _augment_rgb(self, img: torch.Tensor) -> torch.Tensor:
-        """Geometry-preserving photometric augmentation on a (3, H, W) tensor in [0, 1]."""
-        # Brightness + contrast + per-channel color balance jitter.
-        brightness = float(torch.empty(1).uniform_(-0.12, 0.12).item())
-        contrast = float(torch.empty(1).uniform_(0.85, 1.15).item())
-        channel_gain = torch.empty(3, 1, 1).uniform_(0.90, 1.10)
-        mean = img.mean(dim=(1, 2), keepdim=True)
-        out = (img - mean) * contrast + mean + brightness
+        """Geometry-preserving Sim2Real photometric augmentation on a (3, H, W) tensor in [0, 1]."""
+        # Brightness + contrast + saturation + gamma + per-channel white balance jitter.
+        brightness = float(torch.empty(1).uniform_(-0.18, 0.18).item())
+        contrast = float(torch.empty(1).uniform_(0.78, 1.22).item())
+        saturation = float(torch.empty(1).uniform_(0.75, 1.25).item())
+        gamma = float(torch.empty(1).uniform_(0.82, 1.22).item())
+        channel_gain = torch.empty(3, 1, 1).uniform_(0.86, 1.14)
+
+        out = img.clamp(1e-4, 1.0).pow(gamma)
+        luma = (0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2]).unsqueeze(0)
+        out = luma + (out - luma) * saturation
+        mean = out.mean(dim=(1, 2), keepdim=True)
+        out = (out - mean) * contrast + mean + brightness
         out = out * channel_gain
+
+        # Smooth 2D illumination gradient simulating overhead office light & shadow shifts.
         if float(torch.rand(1).item()) < 0.5:
-            out = out + torch.randn_like(out) * 0.015
+            _, h, w = out.shape
+            gx = float(torch.empty(1).uniform_(-0.10, 0.10).item())
+            gy = float(torch.empty(1).uniform_(-0.10, 0.10).item())
+            ramp_x = torch.linspace(-0.5, 0.5, w, dtype=out.dtype).view(1, 1, w)
+            ramp_y = torch.linspace(-0.5, 0.5, h, dtype=out.dtype).view(1, h, 1)
+            out = out + gx * ramp_x + gy * ramp_y
+
+        if float(torch.rand(1).item()) < 0.6:
+            sigma = float(torch.empty(1).uniform_(0.005, 0.020).item())
+            out = out + torch.randn_like(out) * sigma
         return out.clamp_(0.0, 1.0)
 
     def _augment_depth_mm(self, depth_mm: NDArray[np.uint16]) -> NDArray[np.uint16]:
-        """Inject realistic RealSense depth bias, jitter, and pixel dropout."""
+        """Inject realistic RealSense depth bias, noise, specular holes, and transient dropouts."""
+        # Rare full depth-frame dropout teaches RGB + wrist fallback if RealSense hiccups.
+        if float(np.random.random()) < 0.03:
+            return np.zeros_like(depth_mm)
         d = depth_mm.astype(np.float32)
         valid = d > 0.0
-        bias_mm = float(np.random.uniform(-6.0, 6.0))
-        sigma_mm = float(np.random.uniform(0.0, 4.0))
+        bias_mm = float(np.random.uniform(-10.0, 10.0))
+        sigma_mm = float(np.random.uniform(0.0, 5.5))
         if sigma_mm > 0.0:
             d = np.where(valid, np.maximum(0.0, d + bias_mm + np.random.normal(0.0, sigma_mm, d.shape)), 0.0)
         else:
             d = np.where(valid, np.maximum(0.0, d + bias_mm), 0.0)
-        drop_p = float(np.random.uniform(0.0, 0.05))
+        drop_p = float(np.random.uniform(0.0, 0.08))
         if drop_p > 0.0:
             d = np.where(np.random.random(d.shape) < drop_p, 0.0, d)
+        # Small rectangular specular/glossy depth cutouts.
+        if float(np.random.random()) < 0.30:
+            h, w = d.shape
+            for _ in range(int(np.random.randint(1, 3))):
+                rh = int(np.random.randint(6, max(7, h // 6)))
+                rw = int(np.random.randint(6, max(7, w // 6)))
+                y0 = int(np.random.randint(0, max(1, h - rh)))
+                x0 = int(np.random.randint(0, max(1, w - rw)))
+                d[y0 : y0 + rh, x0 : x0 + rw] = 0.0
         return np.clip(np.rint(d), 0.0, 65535.0).astype(np.uint16)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
@@ -403,6 +454,16 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
                 proprio_np = proprio_np + np.random.normal(
                     0.0, self.proprio_noise_std, size=proprio_np.shape
                 ).astype(np.float32)
+                # Small constant kinematic/calibration bias across the history window
+                # forces closed-loop visual reliance instead of proprio memorization.
+                grip_bias = np.random.normal(0.0, 0.002, size=(6,)).astype(np.float32)
+                shaft_bias = np.random.normal(0.0, 0.04, size=(2,)).astype(np.float32)
+                if proprio_np.ndim == 2:
+                    proprio_np[:, 0:6] += grip_bias[None, :]
+                    proprio_np[:, 20:22] += shaft_bias[None, :]
+                else:
+                    proprio_np[0:6] += grip_bias
+                    proprio_np[20:22] += shaft_bias
 
         # Normalize proprioception and continuous actions using saved dataset stats.
         if proprio_np.ndim == 2:

@@ -160,6 +160,8 @@ def train_act(
     val_fraction: float = 0.08,
     eval_every: int = 500,
     dagger_weight: float = 2.0,
+    phase_boost: float = 1.0,
+    proprio_noise_std: float = 0.002,
     num_workers: int = 4,
     preload_ram: bool = False,
     device_str: str = "auto",
@@ -222,6 +224,8 @@ def train_act(
         proprio_history_stride=cfg.proprio_history_stride,
         augment=True,
         preload_ram=preload_ram,
+        proprio_noise_std=proprio_noise_std,
+        phase_boost=phase_boost,
     )
     val_ds = SkillChunkDataset(
         val_eps,
@@ -415,6 +419,8 @@ def main() -> None:
     parser.add_argument("--val-fraction", type=float, default=0.08)
     parser.add_argument("--eval-every", type=int, default=500)
     parser.add_argument("--dagger-weight", type=float, default=2.0)
+    parser.add_argument("--phase-boost", type=float, default=1.0)
+    parser.add_argument("--proprio-noise-std", type=float, default=0.003)
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--preload-ram", action="store_true")
     parser.add_argument("--device", default="auto")
@@ -450,6 +456,8 @@ def main() -> None:
         val_fraction=args.val_fraction,
         eval_every=args.eval_every,
         dagger_weight=args.dagger_weight,
+        phase_boost=args.phase_boost,
+        proprio_noise_std=args.proprio_noise_std,
         num_workers=args.num_workers,
         preload_ram=args.preload_ram,
         device_str=args.device,

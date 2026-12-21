@@ -102,6 +102,8 @@ def _collect_worker_batch(
     pick_checkpoint: str | None = None,
     pick_exec_horizon: int = 4,
     device: str = "cpu",
+    wide: bool = False,
+    max_carry_retries: int | None = None,
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -117,6 +119,7 @@ def _collect_worker_batch(
             randomize_physics=randomize_physics,
             randomize_delays=randomize_delays,
             randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
         )
     elif skill == "place":
         all_cases = generate_place_split(
@@ -127,6 +130,7 @@ def _collect_worker_batch(
             randomize_physics=randomize_physics,
             randomize_delays=randomize_delays,
             randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
         )
     elif skill == "carry":
         all_cases = generate_carry_split(
@@ -137,6 +141,7 @@ def _collect_worker_batch(
             randomize_physics=randomize_physics,
             randomize_delays=randomize_delays,
             randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
         )
     else:
         raise ValueError(f"Unsupported skill: {skill}")
@@ -254,7 +259,12 @@ def _collect_worker_batch(
                     "grade": place_grade.to_dict(),
                 }
             else:
-                policy = PrivilegedCarryTeacher(CarryTeacherConfig())
+                carry_cfg = (
+                    CarryTeacherConfig(max_rim_retries=max_carry_retries)
+                    if max_carry_retries is not None
+                    else CarryTeacherConfig()
+                )
+                policy = PrivilegedCarryTeacher(carry_cfg)
                 res = harness.run_episode(
                     case.config,
                     case.goal,
@@ -265,11 +275,14 @@ def _collect_worker_batch(
                     record_decisions=True,
                 )
                 grade = grade_carry(res, case_id=case.case_id)
-                passed = grade.passed
+                passed = grade.passed and (
+                    max_carry_retries is None or policy._rim_retries <= max_carry_retries
+                )
                 decisions = res.decisions
                 goal_for_save = case.goal
                 extra = {
                     "final_phase": policy.phase,
+                    "rim_retries": int(policy._rim_retries),
                     "grade": grade.to_dict(),
                 }
 
@@ -321,6 +334,8 @@ def collect_demos(
     pick_checkpoint: Path | None = None,
     pick_exec_horizon: int = 4,
     device: str = "cpu",
+    wide: bool = False,
+    max_carry_retries: int | None = None,
 ) -> dict[str, Any]:
     """Collect multi-camera teacher demonstrations across parallel worker processes."""
     t0 = time.perf_counter()
@@ -351,6 +366,8 @@ def collect_demos(
             pick_checkpoint=pick_ckpt_str,
             pick_exec_horizon=pick_exec_horizon,
             device=device,
+            wide=wide,
+            max_carry_retries=max_carry_retries,
         )
     else:
         with ProcessPoolExecutor(
@@ -376,6 +393,8 @@ def collect_demos(
                     pick_checkpoint=pick_ckpt_str,
                     pick_exec_horizon=pick_exec_horizon,
                     device=device,
+                    wide=wide,
+                    max_carry_retries=max_carry_retries,
                 )
                 for bucket in buckets
                 if bucket
@@ -429,6 +448,8 @@ def main() -> None:
     parser.add_argument("--pick-checkpoint", type=Path, default=None)
     parser.add_argument("--pick-exec-horizon", type=int, default=4)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--wide", action="store_true")
+    parser.add_argument("--max-carry-retries", type=int, default=None)
     args = parser.parse_args()
 
     summary = collect_demos(
@@ -449,6 +470,8 @@ def main() -> None:
         pick_checkpoint=args.pick_checkpoint,
         pick_exec_horizon=args.pick_exec_horizon,
         device=args.device,
+        wide=args.wide,
+        max_carry_retries=args.max_carry_retries,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "episodes"}, indent=2))
 

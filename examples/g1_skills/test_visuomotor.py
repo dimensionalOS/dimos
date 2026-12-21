@@ -669,3 +669,77 @@ def test_place_split_covers_all_hand_occupancy_slot_combinations() -> None:
     assert (0, 5, 4) in combos
     assert (1, 5, 2) in combos
     assert (1, 5, 5) in combos
+
+
+def test_wide_splits_cover_all_bottle_families_and_clutter() -> None:
+    """Verify wide=True covers Amber, Chestnut, Wine, foreground distractors, and wider poses."""
+    from examples.g1_skills.benchmarks import (
+        generate_carry_split,
+        generate_pick_split,
+        generate_place_split,
+    )
+    from examples.g1_skills.harness import load_reference_config
+
+    reset_json = Path(
+        "/Users/pimvandenbosch/.codex/visualizations/2026/12/17/"
+        "01a283aa-16a1-7741-904e-c717ed110c09/office20/capture/reset.json"
+    )
+    if not reset_json.exists():
+        pytest.skip("Office reset.json fixture not present on this host")
+    base_cfg = load_reference_config(reset_json)
+
+    pick_wide = generate_pick_split(base_cfg, "train", count=48, wide=True, randomize_camera_noise=True)
+    pick_fams = {c.goal.target_id.rsplit("/", 1)[-1].rstrip("0123456789") for c in pick_wide}
+    assert pick_fams == {"Amber", "Chestnut", "Wine"}
+
+    place_wide = generate_place_split(base_cfg, "train", count=64, wide=True, randomize_camera_noise=True)
+    place_fams = {c.place_goal.target_id.rsplit("/", 1)[-1].rstrip("0123456789") for c in place_wide}
+    assert place_fams == {"Amber", "Chestnut", "Wine"}
+    assert (0, 5, 3) in {(c.hand, c.occupancy, c.target_slot_idx) for c in place_wide}
+    # Foreground loose distractors present on Desk 10 (x > -0.75) in wide mode.
+    assert any(
+        any(xy[0] > -0.75 for xy in c.config.additional_loose_xy_m.values())
+        for c in place_wide
+        if c.occupancy < 5
+    )
+
+    carry_wide = generate_carry_split(base_cfg, "train", count=24, wide=True, randomize_camera_noise=True)
+    assert len(carry_wide) == 24
+    assert max(c.config.pose_delay_ticks for c in carry_wide) >= 3
+
+
+def test_phase_boost_upsamples_carry_contact_steps(tmp_path: Path) -> None:
+    """Verify phase_boost upweights non-walking contact/grasp steps in Carry datasets."""
+    data_dir = tmp_path / "carry_demos"
+    goal = SkillGoal(verb="carry", target_id="Tote", hand=None)
+    decisions = []
+    for t in range(10):
+        p = _dummy_proprio(t)
+        s = _dummy_sensors(t)
+        # First 4 steps stationary (Desk-10 rim grasp), last 6 walking.
+        drive = np.array([0.0, 0.0, 0.0]) if t < 4 else np.array([0.20, 0.0, 0.0])
+        act = SkillAction.from_grips(
+            grips=p.grips,
+            wrist_quat=p.wrist_quat,
+            openings=(0.5, 0.5),
+            pitch=0.1,
+            yaw=0.0,
+            drive=drive,
+            done=(t == 9),
+        )
+        decisions.append(
+            DecisionRecord(decision_idx=t, tick=t * 5, sim_time=0.1 * t, proprio=p, sensors=s, action=act)
+        )
+    save_episode_h5(
+        data_dir / "episodes" / "carry_000.h5",
+        episode_id="carry_000",
+        skill="carry",
+        goal=goal,
+        decisions=decisions,
+        seed=1,
+    )
+    metas = discover_episodes([data_dir], skill="carry")
+    norm = compute_normalizer(metas)
+    ds = SkillChunkDataset(metas, norm, chunk_size=4, augment=False, preload_ram=True, phase_boost=3.0)
+    assert ds.sample_weights[:4] == [3.0, 3.0, 3.0, 3.0]
+    assert ds.sample_weights[4:] == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
