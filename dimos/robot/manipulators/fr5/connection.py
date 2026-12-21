@@ -282,6 +282,9 @@ class FR5Connection(ConnectionModule):
             raise RuntimeError("FR5 is stopped")
         if self._gripper_estopped:
             raise RuntimeError("emergency stop")
+        # Take a sample the reader has not got to yet, so that a late reader
+        # is not mistaken for stale feedback.
+        self._poll_state()
         if self._fault is not None:
             raise RuntimeError(self._fault)
         if time.monotonic() - self._measured_at > LINK_TIMEOUT_S:
@@ -725,25 +728,34 @@ class FR5Connection(ConnectionModule):
                 if not self._connected:
                     continue
                 try:
-                    # Joints are read and published even while a fault holds.
-                    fresh = self._read_state()
-                    if self._fault is None:
-                        self._check_link()
-                        if fresh:
-                            self._check_state()
-                except Exception as error:
-                    if self._fault is not None:
-                        continue
-                    self._latch(error)
-                    # Stop the arm before saying why.
-                    try:
-                        self.halt()
-                    except Exception as halt_error:
-                        self._report(f"halt failed: {halt_error}")
-                    self._report(self._fault or "")
+                    self._poll_state()
                 finally:
                     if self.config.gripper:
                         self._gripper_feedback.notify_all()
+
+    def _poll_state(self) -> None:
+        """Take the newest sample and act on it, as the reader does every period.
+
+        Stale feedback, a fault or a refused UDP command is latched, halts the
+        arm and is reported. Call it with the hardware lock held.
+        """
+        try:
+            # Joints are read and published even while a fault holds.
+            fresh = self._read_state()
+            if self._fault is None:
+                self._check_link()
+                if fresh:
+                    self._check_state()
+        except Exception as error:
+            if self._fault is not None:
+                return
+            self._latch(error)
+            # Stop the arm before saying why.
+            try:
+                self.halt()
+            except Exception as halt_error:
+                self._report(f"halt failed: {halt_error}")
+            self._report(self._fault or "")
 
     def _reply(self, _source: int, count: int, command: int, size: int, content: str) -> int:
         if command in (_SERVO_START, _SERVO_END, _SERVO_J) and size == len(content):
