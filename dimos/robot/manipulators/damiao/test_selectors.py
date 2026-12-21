@@ -50,14 +50,17 @@ def test_missing_or_none_selectors_are_rejected(config_type, selectors):
     ]
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_serial_bridge_selector_keeps_main_transport_support(platform, mocker):
+@pytest.mark.parametrize(
+    "platform,serial_kwargs",
+    [("linux", {}), ("darwin", {"frame_gap": 0.0005})],
+)
+def test_serial_bridge_selector_keeps_main_transport_support(platform, serial_kwargs, mocker):
     mocker.patch.object(damiao_arm, "sys", mocker.Mock(platform=platform))
     serial = mocker.patch.object(damiao_arm.can_motor_control, "DmSerialBus")
     socket = mocker.patch.object(damiao_arm.can_motor_control, "SocketCanBus", create=True)
     usb = mocker.patch.object(damiao_arm.can_motor_control, "GsUsbBus", create=True)
     arm = DamiaoArm(TEST_ROBOT, ["/dev/ttyACM0", "can0"])
     assert arm._make_can_bus("/dev/ttyACM0") is serial.return_value
-    serial.assert_called_once_with("/dev/ttyACM0")
+    serial.assert_called_once_with("/dev/ttyACM0", **serial_kwargs)
     socket.assert_not_called()
     usb.assert_not_called()

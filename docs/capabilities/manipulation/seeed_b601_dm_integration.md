@@ -26,6 +26,9 @@ The bridge enumerates as a serial port (`/dev/ttyACM*` on Linux, owned by the
 `uucp` or `dialout` group; `/dev/cu.usbmodem*` on macOS). On Linux, add your
 user to that group and log in again.
 
+On macOS the bridge drops CAN frames sent back to back, so dimOS spaces them
+0.5 ms apart. Joint feedback then arrives at about 87 Hz at the default 100 Hz.
+
 ## Safety
 
 The arm has no brakes. Stopping dimOS disables the motors, and a raised arm
