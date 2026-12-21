@@ -24,7 +24,7 @@ starts with its own, between two `---` lines. Either line can be left out:
 
 ```markdown
 ---
-model: gpt-6.2-sol
+model: sol
 effort: high
 ---
 # Correctness
@@ -32,12 +32,20 @@ effort: high
 Look for bugs in the changed code ...
 ```
 
-`model` is a model's exact name, as `codex exec -m` takes it:
-[OpenAI's list](https://learn.chatgpt.com/docs/models) has the current ones.
-Codex has no name for the newest model of a family, so a model named here is
-used until OpenAI retires it and has to be changed here then. With no model set
-here or in `config.toml`, Codex uses the model OpenAI recommends at the time,
-which follows new releases (a new model can need a newer Codex on the runners).
+`model` is one of:
+
+- a family, by its name alone: `astra`, `sol`, `terra` or `luna` today. The
+  review uses the model of that family with the highest version
+  (`gpt-<version>-<family>`) among those Codex lists for the runners' account
+  when it starts: `gpt-6.2-sol` for `sol` at the time of writing. The job log
+  names it. If Codex lists none, that reviewer fails and the others review.
+- a model's exact name, as `codex exec -m` takes it. It is used until OpenAI
+  retires it and has to be changed here then.
+- nothing, here and in `config.toml`: Codex uses the model OpenAI recommends at
+  the time.
+
+[OpenAI's list](https://learn.chatgpt.com/docs/models) has the current models. A
+new one can need a newer Codex on the runners.
 
 `effort` is `low`, `medium`, `high`, `xhigh` or `max`, as far as the model and
 the runners' account offer it. With none set, the model's own default applies.

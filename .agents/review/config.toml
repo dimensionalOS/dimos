@@ -2,8 +2,8 @@
 # of this directory, so a pull request cannot change what reviews it.
 
 # Model and reasoning effort for the reviewers that do not name their own (see
-# README.md). Empty means Codex's defaults for the account the runners are signed
-# in with.
+# README.md). A model is an exact name or a family ("sol": its newest model).
+# Empty means Codex's defaults for the account the runners are signed in with.
 model = ""
 effort = ""
 

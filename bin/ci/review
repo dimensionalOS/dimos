@@ -223,8 +223,10 @@ class Reviewer:
     name: str
     title: str
     brief: str
-    model: str  # "" for Codex's default
+    model: str  # "" for Codex's default. A family, where main names one, until choose_models
     effort: str
+    family: str = ""  # the family its model is the newest of, where main names one
+    no_model: str = ""  # why it has no model to review with, if it has none
 
 
 @dataclass
@@ -247,6 +249,21 @@ def setting(where: str, key: str, value: object) -> str:
     if name and not SETTING.fullmatch(name):
         sys.exit(f"{where}: {key} is not a name: {name!r}")
     return name
+
+
+def is_family(model: str) -> bool:
+    """Whether main names a model by its family, as in `sol`: letters only. A model's own name has more."""
+    return model.isalpha()
+
+
+def newest(family: str, listed: list[str]) -> str:
+    """The listed model of a family with the highest version: gpt-6.2-sol for sol. "" if there is none."""
+    versions = {}
+    for name in listed:
+        named = re.fullmatch(rf"gpt-(\d+(?:\.\d+)*)-{re.escape(family.lower())}", name)
+        if named:
+            versions[tuple(int(part) for part in named[1].split("."))] = name
+    return versions[max(versions)] if versions else ""
 
 
 def front_matter(where: str, text: str) -> tuple[dict[str, str], str]:
@@ -635,7 +652,8 @@ async def check_login(job: Job, config: Config) -> str:
         config,
         "login",
         "Reply with the single word OK.",
-        model=config.model,
+        # A family has no model yet: choose_models comes after the first of these.
+        model="" if is_family(config.model) else config.model,
         effort=config.effort,
         renew=True,
         timeout=180,
@@ -687,6 +705,81 @@ async def keep_login_fresh(job: Job, config: Config, done: asyncio.Event) -> Non
             problem = await check_login(job, config)
             outcome = f"could not be renewed: {problem}" if problem else "renewed if it was due"
             log(f"[login] {outcome}")
+
+
+async def listed_models(job: Job) -> tuple[list[str], str]:
+    """The models Codex lists for the login, or what went wrong.
+
+    It is the list Codex takes its default model from: the one OpenAI serves the
+    login's account, which the login's check has just fetched, or the one built into
+    Codex where that cannot be had.
+    """
+    assert job.login is not None
+    stderr_file = job.own / "logs" / "models.stderr"
+    with open(stderr_file, "w") as stderr:
+        process = await start(
+            [codex_binary(), "debug", "models"],
+            cwd=job.own / "home",  # not the checkout: nothing of the pull request's is read
+            env=own_env(job)
+            | {"CODEX_HOME": str(job.login), "CODEX_REFRESH_TOKEN_URL_OVERRIDE": NO_RENEWAL},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+        )
+    try:
+        async with asyncio.timeout(120):
+            output = (await process.communicate())[0]
+    except TimeoutError:
+        output = b""
+    status = await finished(process, 0)
+    listed = []
+    try:
+        for model in json.loads(output)["models"]:
+            name = model["slug"]
+            if model.get("visibility", "list") == "list" and SETTING.fullmatch(name):
+                listed.append(name)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        listed = []
+    if listed:
+        return listed, ""
+    ended = "did not answer in two minutes" if status is None else f"ended with {status}"
+    said = stderr_file.read_text(errors="replace").strip().splitlines()[-3:]
+    return [], redact(
+        f"Codex did not list its models (codex debug models {ended}): {' / '.join(said)}"
+    )
+
+
+async def choose_models(job: Job, config: Config) -> None:
+    """Where main names a family of models, use the newest model of it that Codex lists.
+
+    A reviewer whose family has no listed model has no model: it fails, the others review.
+    """
+    named = [reviewer for reviewer in config.reviewers if is_family(reviewer.model)]
+    if not named and not is_family(config.model):
+        return
+    listed, problem = await listed_models(job)
+    if problem:
+        log(f"[models] {problem}")
+    chosen: dict[str, str] = {}
+
+    def choose(family: str) -> str:
+        if family not in chosen:
+            chosen[family] = family if family in listed else newest(family, listed)
+            if chosen[family]:
+                log(f"[models] the newest {family}: {chosen[family]}")
+        return chosen[family]
+
+    for reviewer in named:
+        family = reviewer.model
+        reviewer.model = choose(family)
+        if reviewer.model:
+            reviewer.family = family
+        else:
+            reviewer.no_model = problem or (
+                f"Codex lists no model of the family {family}. It lists: {', '.join(listed)}."
+            )
+    if is_family(config.model):
+        config.model = choose(config.model)  # for the renewals. Codex's default if there is none
 
 
 # --- the agents' reviews -----------------------------------------------------------------
@@ -752,8 +845,12 @@ async def review(
     job: Job, config: Config, change: Change, reviewer: Reviewer, schema: Path
 ) -> Review:
     result = Review(reviewer)
+    if reviewer.no_model:
+        result.status, result.problem = "failed", reviewer.no_model
+        return result
+    chosen = f" (the newest {reviewer.family})" if reviewer.family else ""
     log(
-        f"[{reviewer.name}] model: {reviewer.model or 'the default'}, "
+        f"[{reviewer.name}] model: {reviewer.model or 'the default'}{chosen}, "
         f"effort: {reviewer.effort or 'the default'}"
     )
     run = await codex_exec(
@@ -1109,6 +1206,7 @@ async def set_up_and_review(job: Job, config: Config, change: Change, comment: C
         )
         await say(f"Not reviewed: the review agents are unavailable ({prose(problem, 300)}).")
     else:
+        await choose_models(job, config)
         await run_reviews(job, config, change, comment)
     publish(comment)
     return 0
