@@ -113,7 +113,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         def hear(reply: File) -> None:
             if reply.data:
                 fetched.append(reply.uri)
-            if len(fetched) >= 2:
+            if HARDWARE_USD in fetched:
                 heard_both.set()
 
         unsubscribe = listening.subscribe(hear)
@@ -124,8 +124,8 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         finally:
             unsubscribe()
             listening.stop()
-    # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
-    assert sorted(fetched) == ["files/parts/arm.usda", HARDWARE_USD]
+    # Every file is kept by its sha256 (a mesh's from its assetInfo, the part layer's from root.usda's file versions), so only root.usda comes again.
+    assert sorted(fetched) == [HARDWARE_USD]
 
 
 def test_a_client_fetches_a_binary_layer_the_robot_references(tmp_path: Path) -> None:

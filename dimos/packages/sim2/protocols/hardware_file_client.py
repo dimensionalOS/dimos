@@ -24,12 +24,12 @@ import uuid
 
 from dimos.constants import CACHE_DIR
 from dimos.core.transport_factory import make_transport
-from dimos.hardware.hardware_files import HARDWARE_USD
+from dimos.hardware.hardware_files import FILE_VERSIONS, HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, is_asset_hash, rename_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
@@ -128,6 +128,7 @@ class _Fetching:
         self._lock = threading.Lock()
         self._asked: set[str] = set()
         self._declared: dict[str, str | None] = {}
+        self._versions: dict[str, str] = {}
         # Files with no declared sha256, written into the tree by this fetch.
         self._received: set[Path] = set()
         self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
@@ -161,6 +162,11 @@ class _Fetching:
             self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
             self.tree = self.usd.parent
             self._asked.clear()
+            # Every provided file's sha256 as the module announces it: a file kept under its hash is never asked for again.
+            pxr = load_pxr()
+            self._versions = dict(
+                pxr.Sdf.Layer.OpenAsAnonymous(str(self.usd)).customLayerData.get(FILE_VERSIONS, {})
+            )
         elif declared is None:
             self._received.add(_write(self.tree / uri, data))
         elif asset_hash(data) != declared:
@@ -222,6 +228,7 @@ class _Fetching:
                 if reached in visited:
                     continue
                 visited.add(reached)
+                declared = declared or self._versions.get(reached)
                 self._declared[reached] = declared
                 kept = self._kept(reached, declared)
                 if kept is None:
@@ -247,7 +254,7 @@ class _Fetching:
         # By directory too: one kept file provided in two directories names files relative to each.
         key = (posixpath.dirname(uri), stored)
         if key not in self._named:
-            self._named[key] = _named_by(uri, stored)
+            self._named[key] = _named_by(uri, stored, bool(self._versions))
         return self._named[key]
 
 
@@ -280,19 +287,31 @@ def _link(tree: Path, uri: str, stored: Path) -> Path:
     return linked
 
 
-def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
+def _named_by(uri: str, stored: Path, versioned: bool = False) -> dict[str, str | None]:
     pxr = load_pxr()
     if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None:
         return {}
     directory = posixpath.dirname(uri)
     named: dict[str, str | None] = {}
-    # Through pxr, since a layer may be a binary crate (.usd, .usdc) rather than text.
-    layer = str(pxr.Sdf.Layer.OpenAsAnonymous(str(stored)).ExportToString())
 
     def reached_by(name: str) -> str:
         return posixpath.normpath(posixpath.join(directory, name))
 
-    for name, sha256 in declared_hashes(layer, reached_by).items():
+    if versioned:
+        # The module announced every file's version, so only the names are read, through USD's own asset path walk (each prim's version read in Python took ~20 s over the dimpi5 scene's layers).
+        names: list[str] = []
+        pxr.UsdUtils.ModifyAssetPaths(
+            pxr.Sdf.Layer.OpenAsAnonymous(str(stored)), lambda name: names.append(name) or name
+        )
+        hashes: dict[str, str | None] = {
+            name: None for name in names if name and not URL_PATTERN.match(name)
+        }
+    else:
+        # Through pxr, since a layer may be a binary crate (.usd, .usdc) rather than text.
+        hashes = declared_hashes(
+            str(pxr.Sdf.Layer.OpenAsAnonymous(str(stored)).ExportToString()), reached_by
+        )
+    for name, sha256 in hashes.items():
         reached = reached_by(name)
         # Only a uri inside the module: not absolute, and never stepping up with ``..``.
         if not reached or reached.startswith("/") or ".." in reached.split("/"):
