@@ -141,6 +141,7 @@ def train_ppo(
     output_dir: Path,
     iterations: int = 120,
     lr: float = 3e-4,
+    reward_scale: float = 0.05,
     gamma: float = 0.99,
     gae_lambda: float = 0.95,
     clip_eps: float = 0.2,
@@ -168,7 +169,15 @@ def train_ppo(
         ac.actor.load_state_dict(ckpt["actor_state_dict"])
         obs_norm.load_state_dict(ckpt["obs_norm_state_dict"])
         print(f"Resumed actor & obs_norm from {resume_from} (iter={ckpt.get('iteration')})", flush=True)
-    opt = torch.optim.AdamW(ac.parameters(), lr=lr, weight_decay=1e-4)
+    actor_params = [*ac.actor.parameters(), ac.log_std]
+    critic_params = list(ac.critic.parameters())
+    opt = torch.optim.AdamW(
+        [
+            {"params": actor_params, "lr": lr},
+            {"params": critic_params, "lr": lr},
+        ],
+        weight_decay=1e-4,
+    )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = output_dir / "metrics.jsonl"
@@ -203,7 +212,12 @@ def train_ppo(
 
                 next_obs, rew, done, _info = env.step(act)
                 finite = torch.isfinite(rew) & torch.isfinite(next_obs).all(dim=-1)
-                safe_rew = torch.where(finite, torch.clamp(rew, -10.0, 30.0), torch.zeros_like(rew))
+                # Preserve full reward headroom through r_success (up to 100/step) and scale
+                # so critic returns stay O(1-10) and never saturate or swamp actor gradients.
+                safe_rew = (
+                    torch.where(finite, torch.clamp(rew, -10.0, 100.0), torch.zeros_like(rew))
+                    * float(reward_scale)
+                )
 
                 obs_buf[t] = obs
                 act_buf[t] = raw_act
@@ -256,7 +270,9 @@ def train_ppo(
 
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(ac.parameters(), max_norm=1.0)
+                # Clip actor and critic gradients separately so critic v_loss never crushes actor updates.
+                torch.nn.utils.clip_grad_norm_(actor_params, max_norm=1.0)
+                torch.nn.utils.clip_grad_norm_(critic_params, max_norm=1.0)
                 opt.step()
 
                 with torch.no_grad():
@@ -323,6 +339,7 @@ def main() -> None:
     parser.add_argument("--max-steps", type=int, default=45)
     parser.add_argument("--iterations", type=int, default=120)
     parser.add_argument("--lr", type=float, default=5e-4)
+    parser.add_argument("--reward-scale", type=float, default=0.05)
     parser.add_argument("--eval-every", type=int, default=5)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", type=str, default="cuda:0")
@@ -356,6 +373,7 @@ def main() -> None:
         output_dir=args.output_dir,
         iterations=args.iterations,
         lr=args.lr,
+        reward_scale=args.reward_scale,
         eval_every=args.eval_every,
         seed=args.seed,
         resume_from=args.resume_from,

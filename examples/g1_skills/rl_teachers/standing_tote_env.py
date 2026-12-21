@@ -552,9 +552,11 @@ class NablaStandingToteEnv:
             gy_lim = 0.140 if wide else 0.060
             gx = GOAL_NOMINAL_DEST_XY[0] + gx_lo + (gx_hi - gx_lo) * torch.rand(k, device=self.device)
             gy = GOAL_NOMINAL_DEST_XY[1] + (torch.rand(k, device=self.device) * 2.0 - 1.0) * gy_lim
-            err_x = -0.035 + 0.080 * torch.rand(k, device=self.device)
-            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.045
-            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.080
+            # Cover full arrival standoff variance (including G1SkillHarness carry_x ~ 0.34 m vs 0.425 m standoff)
+            # so the policy MUST actively extend & center the tote over goal_xy_m instead of dropping straight down.
+            err_x = -0.075 + 0.125 * torch.rand(k, device=self.device)
+            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.085
+            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.095
             px = torch.clamp(gx - 0.425 + err_x, max=DEST_EDGE_X - 0.225)
             py = gy + err_y
             pz = torch.full((k,), self.pelvis_z_nom, device=self.device)
@@ -994,40 +996,66 @@ class NablaStandingToteEnv:
                 "tucked": tucked.float(),
             }
         else:
-            # set_down_tote: move tote over goal_world, lower to DESK_DEST_Z, release & withdraw cleanly!
+            # set_down_tote: carry & center tote over goal_world, lower gently onto DESK_DEST_Z,
+            # open jaws ONLY once seated & centered, and withdraw cleanly with zero contact!
             err_xy = torch.norm(tote_pos[:, :2] - self.goal_world[:, :2], dim=-1)
             err_z = torch.abs(tote_pos[:, 2] - DESK_DEST_Z)
-            tote_on_dest = (f_tote_dst >= 1.0) & (tote_upright >= math.cos(math.radians(15.0)))
-            seated = torch.clamp(f_tote_dst / 5.0, 0.0, 1.0) * torch.sigmoid((0.09 - err_xy) * 40.0)
-
-            r_place = (
-                4.5 * torch.exp(-8.0 * err_xy)
-                + 4.5 * torch.exp(-15.0 * err_z)
-                + 3.0 * torch.clamp(f_tote_dst / 8.0, 0.0, 1.0) * torch.exp(-6.0 * err_xy)
-            ) * stability
             o_l, o_r = self.cmd_openings[:, 0], self.cmd_openings[:, 1]
+            l_clamp = torch.minimum(f_lf1, f_lf2)
+            r_clamp = torch.minimum(f_rf1, f_rf2)
+            holding = torch.clamp(l_clamp / 2.0, 0.0, 1.0) * torch.clamp(r_clamp / 2.0, 0.0, 1.0)
+
+            tote_on_dest = (f_tote_dst >= 1.0) & (tote_upright >= math.cos(math.radians(15.0)))
+            airborne = (err_z > 0.025) & (f_tote_dst < 1.0)
+
+            # Prevent tick-0 drop shortcut: reward holding rims closed while airborne AND penalize
+            # opening jaws before the tote is physically resting on Desk 11!
+            r_hold_air = airborne.float() * (
+                1.5 * ((1.0 - o_l) + (1.0 - o_r)) + 2.0 * holding
+                - 3.0 * (torch.relu(o_l - 0.15) + torch.relu(o_r - 0.15))
+            )
+
+            # Center over goal_xy BEFORE lowering: strong multi-scale XY centering + height tracking.
+            xy_align = 0.4 * torch.exp(-7.0 * err_xy) + 0.6 * torch.exp(-28.0 * err_xy)
+            centered_gate = torch.sigmoid((0.055 - err_xy) * 60.0)
+            des_z = DESK_DEST_Z + 0.075 * (1.0 - centered_gate)
+            r_place = (
+                7.0 * xy_align
+                + 4.0 * torch.exp(-18.0 * torch.abs(tote_pos[:, 2] - des_z))
+                + 4.0 * torch.clamp(f_tote_dst / 8.0, 0.0, 1.0) * xy_align
+            ) * stability
+
+            # Gate release & withdrawal STRICTLY on physical desk support + tight XY centering!
+            seated_centered = (
+                torch.clamp(f_tote_dst / 4.0, 0.0, 1.0)
+                * torch.exp(-28.0 * err_xy)
+                * torch.sigmoid((0.065 - err_xy) * 70.0)
+            )
             zero_contact = f_robot_obj <= 0.05
             hand_clear = torch.clamp(
                 0.5 * (lg_world[:, 2] + rg_world[:, 2]) - (DESK_DEST_Z + 0.14), 0.0, 0.18
             )
             r_release = (
-                seated
+                seated_centered
                 * (
                     2.5 * (o_l + o_r)
-                    + 5.0 * zero_contact.float()
-                    + 12.0 * (hand_clear / 0.10)
+                    + 6.0 * zero_contact.float()
+                    + 10.0 * (hand_clear / 0.10)
                 )
                 * stability
             )
 
+            # Require <= 55 mm precision in training (less than half of the 120 mm benchmark tolerance!).
             passed = (
                 tote_on_dest
                 & zero_contact
-                & (err_xy <= 0.10)
+                & (err_xy <= 0.055)
+                & (o_l >= 0.65)
+                & (o_r >= 0.65)
                 & (hand_clear >= 0.05)
                 & bottles_ok
             )
-            reward = r_place + r_release + 8.0 * passed.float() - posture_pen - smooth_pen
+            reward = r_hold_air + r_place + r_release + 10.0 * passed.float() - posture_pen - smooth_pen
             info = {
                 "passed": passed.float(),
                 "tote_on_dest": tote_on_dest.float(),

@@ -753,7 +753,10 @@ class NablaStandingPlaceEnv:
 
         # Keep jaw closed until seated so bottle is never dropped from mid-air!
         seated_now = (f_held_floor > 0.1) & (d_z_floor <= 0.024) & (d_xy <= 0.036)
-        r_hold = 1.2 * (~seated_now).float() * (1.0 - o_active) * held_upright.pow(4) * stability
+        r_hold = (~seated_now).float() * (
+            1.5 * (1.0 - o_active) * held_upright.pow(4) * stability
+            - 2.5 * torch.relu(o_active - 0.15)
+        )
 
         # 2. Exact physical seating on tote floor!
         seat_score = (
