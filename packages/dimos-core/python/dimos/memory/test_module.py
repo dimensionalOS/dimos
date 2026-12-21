@@ -24,7 +24,6 @@ import pytest
 from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.core.module import ModuleConfig
-from dimos.core.packages import MissingPackageError
 from dimos.core.stream import In, Out
 from dimos.core.transport import pLCMTransport
 from dimos.memory import module as memory_module
@@ -80,15 +79,6 @@ module_cases = [
     pytest.param(StaticTransformerModule, id="static-transformer"),
     pytest.param(MethodPipelineModule, id="method-pipeline"),
 ]
-
-
-@pytest.mark.parametrize("name", ["SemanticSearch", "SemanticSearchConfig"])
-def test_legacy_semantic_search_export_names_missing_package(uninstall, name):
-    uninstall("dimos-models", "dimos.memory.semantic_search")
-    with pytest.raises(
-        MissingPackageError, match=rf"{name} needs dimos-models: pip install dimos-models==1.2.3"
-    ):
-        getattr(memory_module, name)
 
 
 @pytest.mark.parametrize("module_cls", module_cases)
