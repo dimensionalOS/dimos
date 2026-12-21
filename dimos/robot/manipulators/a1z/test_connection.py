@@ -39,6 +39,7 @@ from dimos.utils.testing.waiting import wait_until
 PORT = "can9"
 # Long enough that the deadman never halts mid-test.
 DEADMAN_S = 5.0
+READING_MAX_AGE_S = 5.0
 KP = [80.0, 80.0, 80.0, 50.0, 20.0, 20.0]
 KD = [3.0, 3.0, 3.0, 0.7, 0.4, 0.4]
 
@@ -214,6 +215,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..
     # One gravity ramp step, and quick samples.
     monkeypatch.setattr(connection, "_STARTUP_SAMPLE_PERIOD_S", 0.001)
     monkeypatch.setattr(connection, "_STARTUP_RAMP_DURATION_S", 0.0)
+    monkeypatch.setattr(connection, "_READING_MAX_AGE_S", READING_MAX_AGE_S)
     made: list[Rig] = []
 
     def build(arm: FakeArm | None = None, **config: Any) -> Rig:

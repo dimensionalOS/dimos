@@ -176,7 +176,7 @@ class A1ZConnection(ConnectionModule):
         self._gripper = f"{prefix}gripper" if self.config.gripper else None
         self._robot: Any = None
         # Set when the SDK stops the arm or a motor reports a fault; only
-        # clear_errors() clears it.
+        # clear_errors() clears it. Changed only under the hardware lock.
         self._fault: str | None = None
         self._gripper_sent: float | None = None
         # The joints' latest measured positions (rad), replaced whole by the
@@ -521,10 +521,13 @@ class A1ZConnection(ConnectionModule):
         while not self._stop_reading.wait(max(0.0, due - time.monotonic())):
             due = max(due + period, time.monotonic())
             try:
-                positions, speeds, efforts, state = self._read_joints()
-                problem = _sdk_problem(self._robot) or _motor_fault(state)
-                if problem is not None:
-                    self._latch(problem)
+                # Under the hardware lock, so a reading taken before
+                # clear_errors() cannot latch its fault after it.
+                with self._hardware_lock:
+                    positions, speeds, efforts, state = self._read_joints()
+                    problem = _sdk_problem(self._robot) or _motor_fault(state)
+                    if problem is not None:
+                        self._latch(problem)
                 self._measured = positions.tolist()
                 self._measured_at = time.monotonic()
                 self.joint_state.publish(
