@@ -123,6 +123,8 @@ class Config(TfModuleConfig):
     silent_frame_after_s: float = Field(default=3.0, gt=0)
     # ... lidar: a scan's tf must be stamped within this of the scan (s)
     scan_tf_tolerance_s: float = 0.1
+    # First fix: "search" the whole premap, or "world" refine from the premap lying on world (a premap built in a sim's own frame)
+    first_fix: Literal["search", "world"] = "search"
     # Refused ICP refinements in a row before searching the whole premap again; 0 never does
     global_after_refusals: int = 3
     # Least time (s) from one match's start to the next, 0 matches back to back
@@ -374,6 +376,8 @@ class PremapModule(TfModule):
         initial_fix = None
         if not self.config.relocalize_once and self.fix is not None and not lost:
             initial_fix = world_to_cloud.inverse() + self.fix
+        elif self.fix is None and self.config.first_fix == "world":
+            initial_fix = world_to_cloud.inverse() + self._identity()
         try:
             attempt = self._relocalizer.attempt(
                 msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
