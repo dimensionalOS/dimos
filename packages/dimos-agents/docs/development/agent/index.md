@@ -164,7 +164,7 @@ These parts predate the TypeScript agent and serve dimOS blueprints and Claude C
 [Agents](/packages/dimos-agents/docs/capabilities/agents/index.md) documents them.
 
 - [annotation.py](/packages/dimos-core/python/dimos/agents/annotation.py) defines `@skill`, which marks a module method as an RPC and as a tool for a model.
-  [skill_result.py](/packages/dimos-core/python/dimos/agents/skill_result.py) is its return type. [capabilities.py](/packages/dimos-core/python/dimos/agents/capabilities.py) keeps two skills that need
+  [skill_result.py](/packages/dimos-core/python/dimos/agents/skill_result.py) is its return type. [capabilities.py](/packages/dimos-contracts/python/dimos/agents/capabilities.py) keeps two skills that need
   the same capability, such as movement, from running at once.
 - [mcp/](/packages/dimos-agents/python/dimos/agents/mcp/README.md) holds `McpServer`, which serves every `@skill` of a running system as an MCP tool on port 9990,
   and `McpAdapter`, a JSON-RPC client for it.

@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "cel-expr-python==0.1.4", # the expressions of a workflow (orchestration/expressions.py)
     "pydantic",

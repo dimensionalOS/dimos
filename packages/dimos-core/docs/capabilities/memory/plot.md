@@ -204,7 +204,7 @@ from dimos.mapping.space.space import Space
 from dimos.memory.transform import peaks
 from dimos.memory.vis.color import ColorRange
 from dimos.memory.vis.plot.elements import VLine
-from dimos.memory.vis.utils import mosaic
+from dimos.memory.vis.mosaic import mosaic
 from dimos.memory.stream import Stream
 from itertools import chain
 

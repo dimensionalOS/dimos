@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-14T20:33:40.645729Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3394,6 +3394,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-orchestration/python" }
 dependencies = [
     { name = "cel-expr-python" },
+    { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "pydantic" },
     { name = "pydantic-core" },
@@ -3404,6 +3405,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "cel-expr-python", specifier = "==0.1.4" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "pydantic" },
     { name = "pydantic-core" },
