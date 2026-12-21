@@ -24,7 +24,7 @@ starts with its own, between two `---` lines. Either line can be left out:
 
 ```markdown
 ---
-model: gpt-5-codex
+model: gpt-6.2-sol
 effort: high
 ---
 # Correctness
@@ -32,8 +32,17 @@ effort: high
 Look for bugs in the changed code ...
 ```
 
-The names are the ones `codex exec -m` and Codex's `model_reasoning_effort` take,
-of what the account the runners are signed in with offers.
+`model` is a model's exact name, as `codex exec -m` takes it:
+[OpenAI's list](https://learn.chatgpt.com/docs/models) has the current ones.
+Codex has no name for the newest model of a family, so a model named here is
+used until OpenAI retires it and has to be changed here then. With no model set
+here or in `config.toml`, Codex uses the model OpenAI recommends at the time,
+which follows new releases (a new model can need a newer Codex on the runners).
+
+`effort` is `low`, `medium`, `high`, `xhigh` or `max`, as far as the model and
+the runners' account offer it. With none set, the model's own default applies.
+`ultra` gains nothing here: it hands work to further agents, which the runners
+turn off.
 
 ## What a reviewer can do
 
