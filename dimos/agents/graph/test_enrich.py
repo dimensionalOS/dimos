@@ -17,7 +17,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.agents.graph.enrich import enrich_captions, enrich_index, enrich_relations, enrich_rooms
+from dimos.agents.graph.enrich import (
+    enrich_captions,
+    enrich_index,
+    enrich_relations,
+    enrich_rooms,
+    enrich_rooms_from_scannet,
+)
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import load_memory, save_memory
 from dimos.agents.graph.observation import (
@@ -87,7 +93,7 @@ def test_apply_rooms_captions_relations_persist(tmp_path: Path) -> None:
     assert restored.needs_enrichment() is False
 
 
-def test_enrich_captions_uses_caption_one_hook() -> None:
+def test_enrich_captions_uses_caption_keyframe_hook() -> None:
     index = _index_with_objects()
 
     def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
@@ -96,6 +102,7 @@ def test_enrich_captions_uses_caption_one_hook() -> None:
 
     summary = enrich_captions(index, caption_fn=fake_caption, require_api_key=False)
     assert summary["ran"] is True
+    assert summary["hook"] == "caption_keyframe"
     assert summary["n_captions"] == 1
     assert index.frame_summary(0)["caption"] == "caption at 1.0"
 
@@ -111,11 +118,11 @@ def test_enrich_captions_reports_missing_key_without_calling(
         raise AssertionError("should not run")
 
     monkeypatch.setattr(
-        "dimos.mapping.metric.moshi555.paths.openai_api_key",
+        "dimos.agents.graph.captions.openai_api_key",
         lambda: None,
     )
     summary = enrich_captions(index, caption_fn=boom, require_api_key=True)
-    assert summary["hook"] == "caption_one"
+    assert summary["hook"] == "caption_keyframe"
     assert summary["ran"] is False
     assert summary["reason"] == "missing_openai_api_key"
     assert called["n"] == 0
@@ -153,25 +160,53 @@ def test_enrich_relations_runs_writer_with_boxes(tmp_path: Path) -> None:
     assert rel_path.is_file()
 
 
-def test_enrich_rooms_missing_episode_scene(tmp_path: Path) -> None:
+def test_enrich_rooms_stream_agnostic_no_tar() -> None:
     index = _index_with_objects()
-    summary = enrich_rooms(index, episode="missing-episode-xyz", work_dir=tmp_path)
+    summary = enrich_rooms(index)
+    assert summary["ran"] is True
+    assert summary["backend"] == "stream"
+    assert index.describe(0)["room"]["name"] == "room_0"
+
+
+def test_enrich_rooms_from_scannet_missing_episode_scene(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    summary = enrich_rooms_from_scannet(
+        index, episode="missing-episode-xyz", work_dir=tmp_path
+    )
     assert summary["ran"] is False
     assert "missing_scene" in str(summary.get("reason") or "")
 
 
-def test_enrich_index_without_episode_skips_rooms_only(tmp_path: Path) -> None:
+def test_enrich_index_stream_rooms_without_episode(tmp_path: Path) -> None:
     index = _index_with_objects()
     summary = enrich_index(
         index,
         episode=None,
         captions=True,
         rooms=True,
+        rooms_backend="stream",
         relations=True,
         work_dir=tmp_path,
         caption_fn=lambda i, t, b64: (f"f{i}", "hello"),
     )
-    assert summary["rooms"]["ran"] is False
+    assert summary["rooms"]["ran"] is True
+    assert summary["rooms"]["backend"] == "stream"
     assert summary["relations"]["ran"] is True
     assert summary["captions"]["ran"] is True
     assert index.frame_summary(0)["caption"] == "hello"
+    assert index.describe(0)["room"]["name"] == "room_0"
+
+
+def test_enrich_index_scannet_backend_without_episode_skips(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    summary = enrich_index(
+        index,
+        episode=None,
+        captions=False,
+        rooms=True,
+        rooms_backend="scannet",
+        relations=False,
+        work_dir=tmp_path,
+    )
+    assert summary["rooms"]["ran"] is False
+    assert summary["rooms"]["reason"] == "missing_episode"

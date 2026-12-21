@@ -20,7 +20,10 @@ import numpy as np
 
 from dimos.agents.graph.observation import GraphDetection
 from dimos.agents.graph.replay import build_index_from_replay
-from dimos.agents.graph.replay_feed import iter_replay_observations
+from dimos.agents.graph.replay_feed import (
+    iter_replay_observations,
+    iter_synthetic_observations,
+)
 from dimos.msgs.sensor_msgs.Image import Image
 
 _INTRINSIC = "1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\n"
@@ -68,6 +71,26 @@ def _write_artifacts(root: Path) -> None:
         ]
     }
     (objects / "objects.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_synthetic_observations_match_live_stream_contract() -> None:
+    observations = list(
+        iter_synthetic_observations(
+            n_frames=2,
+            detections=[
+                [GraphDetection(label="oven", uv=(1, 1), bbox=(0, 0, 2, 2), center=[1.0, 0.0, 1.0])],
+                [],
+            ],
+        )
+    )
+    assert len(observations) == 2
+    first = observations[0]
+    assert first.color is not None
+    assert first.pose is not None
+    assert first.sparse_depth is not None
+    assert first.color_intrinsic is not None
+    assert first.detections[0].label == "oven"
+    assert observations[1].detections == []
 
 
 def test_replay_feed_omits_artifact_centers_by_default(tmp_path: Path) -> None:

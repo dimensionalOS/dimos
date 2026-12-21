@@ -36,7 +36,12 @@ from dimos.agents.graph.observation import (
     pose_from_odom,
     sparsify_depth,
 )
-from dimos.agents.graph.segment import GraphSegmenter, complete_detections, load_default_segmenter
+from dimos.agents.graph.segment import (
+    DEFAULT_SEGMENTER_BACKEND,
+    GraphSegmenter,
+    complete_detections,
+    load_segmenter,
+)
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
@@ -62,6 +67,8 @@ class LiveGraphBuilderConfig(ModuleConfig):
     max_frames: int = 400
     max_replay_frames: int = 0
     segment: bool = True
+    # Pluggable backend name: "oneformer" (default), "none", or a registered id.
+    segmenter_backend: str = DEFAULT_SEGMENTER_BACKEND
     use_artifact_centers: bool = False
     persist: bool = True
     memory_dir: str | None = None
@@ -69,6 +76,9 @@ class LiveGraphBuilderConfig(ModuleConfig):
     memory_scope: str | None = None
     enrich: bool = True
     enrich_captions: bool = True
+    # Live rooms use the stream-agnostic writer. Set "scannet" only for optional
+    # ScanNet replay room enrich (requires enrich_episode + tar).
+    enrich_rooms_backend: str = "stream"
     enrich_episode: str | None = None
 
 
@@ -76,10 +86,11 @@ class LiveGraphBuilder(Module):
     """Subscribe to color, pose, and compact depth, then keep a retrieval index.
 
     Raw lidar is not an input. Compact geometry is a sparse depth ``Image``.
-    RGB plus that depth cannot name objects, so an offboard OneFormer pass
-    labels each keyframe. Prebuilt artifact centers are used only when
-    ``use_artifact_centers`` is set. ScanNet replay runs only when
-    ``fallback_episode`` is set explicitly.
+    RGB plus that depth cannot name objects, so a configurable offboard
+    segmenter (default OneFormer) labels each keyframe. Prebuilt artifact
+    centers are used only when ``use_artifact_centers`` is set. Optional
+    ScanNet replay runs only when ``fallback_episode`` is set explicitly.
+    Live room enrich never opens a ScanNet tar / SceneSync.
     """
 
     config: LiveGraphBuilderConfig
@@ -222,15 +233,20 @@ class LiveGraphBuilder(Module):
 
     @rpc
     def enrich_memory(self) -> str:
-        """Fill rooms, captions, and relations with the existing offline writers."""
+        """Fill rooms, captions, and relations. Live rooms stay stream-agnostic."""
         if not self.config.enrich:
             return json_dumps({"ran": False, "reason": "enrich_disabled"})
         with self._enrich_lock:
             episode = self.config.enrich_episode or self.config.fallback_episode
+            rooms_backend = (self.config.enrich_rooms_backend or "stream").strip().lower()
+            # Live path must never SceneSync unless explicitly opting into scannet.
+            if rooms_backend not in {"stream", "scannet", "skip"}:
+                rooms_backend = "stream"
             summary = enrich_index(
                 self._index,
                 episode=episode,
                 captions=self.config.enrich_captions,
+                rooms_backend=rooms_backend,  # type: ignore[arg-type]
             )
             self._last_enrich = summary
             self._enriched = True
@@ -476,12 +492,13 @@ class LiveGraphBuilder(Module):
         if not self.config.segment:
             return None
         if not self._segmenter_ready:
-            self._segmenter = load_default_segmenter()
+            self._segmenter = load_segmenter(self.config.segmenter_backend)
             self._segmenter_ready = True
             if self._segmenter is None:
                 logger.warning(
                     "live graph index will store keyframes without object names: "
-                    "RGB, pose, and sparse depth do not label objects"
+                    "segmenter_backend=%r unavailable; RGB/pose/sparse_depth do not label objects",
+                    self.config.segmenter_backend,
                 )
         return self._segmenter
 

@@ -32,7 +32,12 @@ from typing import Any
 from dimos.agents.graph.artifacts import default_episode_dir, load_index
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.replay_feed import iter_replay_observations
-from dimos.agents.graph.segment import GraphSegmenter, complete_detections, load_default_segmenter
+from dimos.agents.graph.segment import (
+    DEFAULT_SEGMENTER_BACKEND,
+    GraphSegmenter,
+    complete_detections,
+    load_segmenter,
+)
 from dimos.mapping.metric.moshi555.paths import dimos_data
 
 
@@ -46,6 +51,7 @@ def build_index_from_replay(
     max_frames: int = 0,
     use_artifact_centers: bool = False,
     segmenter: GraphSegmenter | None = None,
+    segmenter_backend: str = DEFAULT_SEGMENTER_BACKEND,
 ) -> GraphIndex:
     """Ingest replay observations into a fresh index. Same call live modules use."""
     mode = "artifact-fallback" if use_artifact_centers else "replay"
@@ -58,10 +64,10 @@ def build_index_from_replay(
     )
     labeler = segmenter
     if not use_artifact_centers and labeler is None:
-        labeler = load_default_segmenter()
+        labeler = load_segmenter(segmenter_backend)
         if labeler is None:
             raise RuntimeError(
-                "live graph replay needs the offboard OneFormer segmenter; "
+                f"graph replay needs segmenter_backend={segmenter_backend!r}; "
                 "RGB, pose, and sparse depth do not name objects"
             )
     for observation in iter_replay_observations(

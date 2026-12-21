@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Offboard object naming for the graph. RGB alone cannot name objects."""
+"""Pluggable object naming for the graph. RGB alone cannot name objects."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ logger = setup_logger()
 _MAX_AREA_RATIO = 0.45
 _ONEFORMER = "shi-labs/oneformer_coco_swin_large"
 _THING_SCORE = 0.45
+DEFAULT_SEGMENTER_BACKEND = "oneformer"
 
 
 class GraphSegmenter(Protocol):
@@ -52,9 +53,10 @@ def complete_detections(
 
 
 class OneFormerSegmenter:
-    """Minimal offboard panoptic pass. Loads the cached ScanNet-era COCO model."""
+    """OneFormer panoptic backend. Configurable; not ScanNet-coupled."""
 
-    def __init__(self) -> None:
+    def __init__(self, model_id: str = _ONEFORMER) -> None:
+        self._model_id = model_id
         self._bundle: tuple[object, object, dict[int, str], set[str]] | None = None
 
     def detect(self, image: Image) -> list[GraphDetection]:
@@ -107,9 +109,9 @@ class OneFormerSegmenter:
         import torch
         from transformers import OneFormerForUniversalSegmentation, OneFormerProcessor
 
-        processor = OneFormerProcessor.from_pretrained(_ONEFORMER)
+        processor = OneFormerProcessor.from_pretrained(self._model_id)
         model = OneFormerForUniversalSegmentation.from_pretrained(
-            _ONEFORMER,
+            self._model_id,
             torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
         ).eval()
         if torch.cuda.is_available():
@@ -117,23 +119,35 @@ class OneFormerSegmenter:
         meta = processor.image_processor.metadata
         id2label = {int(key): str(value) for key, value in meta.items() if str(key).isdigit()}
         things = {id2label[int(item)] for item in meta["thing_ids"]}
-        logger.info("graph offboard segmenter loaded %s", _ONEFORMER)
+        logger.info("graph segmenter backend oneformer loaded %s", self._model_id)
         self._bundle = (processor, model, id2label, things)
         return self._bundle
 
 
-def load_default_segmenter() -> GraphSegmenter | None:
-    """Return the offboard OneFormer segmenter, or None when it cannot start."""
-    try:
-        import torch  # noqa: F401
-        from transformers import OneFormerForUniversalSegmentation  # noqa: F401
-    except ImportError:
-        logger.warning(
-            "graph live path has no object namer: install torch and transformers "
-            "for offboard OneFormer, or supply object detections"
-        )
+def load_segmenter(backend: str = DEFAULT_SEGMENTER_BACKEND) -> GraphSegmenter | None:
+    """Construct a segmenter by backend name. ``none`` / empty → no labeling."""
+    name = (backend or "none").strip().lower()
+    if name in {"", "none", "off", "disabled"}:
         return None
-    return OneFormerSegmenter()
+    if name in {"oneformer", "default"}:
+        try:
+            import torch  # noqa: F401
+            from transformers import OneFormerForUniversalSegmentation  # noqa: F401
+        except ImportError:
+            logger.warning(
+                "graph segmenter backend %s unavailable: install torch and transformers "
+                "or supply object detections / another backend",
+                name,
+            )
+            return None
+        return OneFormerSegmenter()
+    logger.warning("graph unknown segmenter backend %r; leaving unlabeled", backend)
+    return None
+
+
+def load_default_segmenter() -> GraphSegmenter | None:
+    """Return the default configurable segmenter (OneFormer), or None."""
+    return load_segmenter(DEFAULT_SEGMENTER_BACKEND)
 
 
 def _as_rgb(image: Image) -> np.ndarray:
