@@ -10,16 +10,16 @@
         "zenoh": "zenoh"
       },
       "locked": {
-        "dir": "native/cpp",
-        "lastModified": 1797365305,
-        "narHash": "sha256-xp3gpW0mc+y32ThR8qbHnupgypr0hoPLPfmgUObAvFU=",
+        "dir": "packages/dimos-core/native_cpp",
+        "lastModified": 1797894765,
+        "narHash": "sha256-7E4fl0PSFirnu3JO2S7DEU6cbMoCN7MPY7EW7eeEATM=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "7dd7744428873393f5fd1037542bb75f3bbf70f2",
+        "rev": "f2df83ddc1ac2b39a2937cd543848426b49a7b9b",
         "type": "github"
       },
       "original": {
-        "dir": "native/cpp",
+        "dir": "packages/dimos-core/native_cpp",
         "owner": "dimensionalOS",
         "repo": "dimos",
         "type": "github"
