@@ -6,7 +6,7 @@ When you are ready for more, the same install works with physics simulation, a r
 
 ## Before you begin
 
-You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
+You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer on Apple Silicon**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
 
 The full hardware matrix, including tested configurations and Jetson boards, is on the [system requirements](/docs/requirements.md) page.
 
@@ -59,6 +59,8 @@ finally:
 This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
 
 ## Next steps
+
+[Search a Go2 recording by text](/docs/capabilities/memory/index.md) in Python and plot where the camera was for each match.
 
 ### Simulation (MuJoCo)
 
@@ -129,11 +131,10 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) 
 | Command | What it does |
 | --- | --- |
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
-| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped spatial memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
 | `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
-| `dimos --replay run drone-basic` | Drone video and telemetry replay |
-| `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
+| `dimos --replay run drone-basic` | Drone video and telemetry replay (requires `dimos[drone]`) |
+| `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed (requires `dimos[drone]`) |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
 | `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun (needs the `oak` extra) |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 (needs the `manipulation` extra) |
