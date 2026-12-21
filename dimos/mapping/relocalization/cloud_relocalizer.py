@@ -56,10 +56,10 @@ class _Prepared(NamedTuple):
 
 
 class RelocAttempt(NamedTuple):
-    """One decided attempt: the ``world -> map`` fix if accepted, and what it was scored on."""
+    """One decided attempt: the ``world -> map`` fix if accepted, and the fitness it was scored on."""
 
     fix: Transform | None
-    result: RegistrationResult
+    fitness: float
 
 
 class RelocalizeConfig(BaseConfig):
@@ -249,11 +249,11 @@ class CloudRelocalizer:
         result = self.align(local_map, initial)
         logger.info(f"align: fitness={result.fitness:.3f} rmse={result.inlier_rmse:.3f}")
         if result.fitness < self.config.fitness_threshold:
-            return RelocAttempt(None, result)
+            return RelocAttempt(None, result.fitness)
         placement = Transform.from_matrix(
             np.asarray(result.transformation), frame_id=map_frame, child_frame_id=world_frame
         )
-        return RelocAttempt(placement.inverse(), result)
+        return RelocAttempt(placement.inverse(), result.fitness)
 
 
 @functools.cache

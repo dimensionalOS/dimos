@@ -115,8 +115,8 @@ def replay(
 ) -> Replay:
     """Drive the recording through the relocalizer and log the run to rerun.
 
-    As live, an attempt starts on the first local map once the previous one has finished: it is
-    busy for as many recorded seconds as the attempt took to run.
+    As live, an attempt that took t s holds the next until t / search_duty_cycle recorded seconds
+    after its start, then the next starts on the first local map.
     """
     import rerun as rr
 
@@ -151,9 +151,9 @@ def replay(
             continue
         started = time.monotonic()
         fix_attempt = relocalizer.attempt(obs.data.pointcloud, world_frame, MAP_FRAME)
-        busy_until = obs.ts + time.monotonic() - started
-        attempts.append(ReplayAttempt(obs.ts - t0, fix_attempt.result.fitness, fix_attempt.fix))
-        rr.log(FITNESS_SERIES, rr.Scalars(fix_attempt.result.fitness))
+        busy_until = obs.ts + (time.monotonic() - started) / _FIELDS["search_duty_cycle"].default
+        attempts.append(ReplayAttempt(obs.ts - t0, fix_attempt.fitness, fix_attempt.fix))
+        rr.log(FITNESS_SERIES, rr.Scalars(fix_attempt.fitness))
         _print_attempt(attempts[-1], recorded)
         if fix_attempt.fix is None:
             continue

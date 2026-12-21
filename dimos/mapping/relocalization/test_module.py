@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 import time
 from types import SimpleNamespace
 from typing import get_type_hints
@@ -24,6 +25,7 @@ from dimos.core.stream import In
 from dimos.mapping.relocalization import module as relocalization
 from dimos.mapping.relocalization.cloud_relocalizer import MID360, CloudRelocalizer
 from dimos.mapping.relocalization.module import PremapModule
+from dimos.mapping.relocalization.relocalizer_process import RelocalizerProcess
 from dimos.mapping.relocalization.utils import LiveMap
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -75,14 +77,19 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch):
     attempts, strengths = [], []
 
     class FakeRelocalizer:
+        ready = True
+
         def __init__(self, *_):
+            pass
+
+        def close(self):
             pass
 
         def attempt(self, cloud, world_frame, map_frame, initial_fix=None):
             attempts.append(initial_fix)
-            return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.5))
+            return SimpleNamespace(fix=None, fitness=0.5)
 
-    monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
+    monkeypatch.setattr(relocalization, "RelocalizerProcess", FakeRelocalizer)
     tf = Transform.from_matrix(np.eye(4), frame_id="world", child_frame_id="map")
     cloud = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32))
     for once in (True, False):
@@ -167,7 +174,7 @@ def test_relocalizer_refuses_below_its_own_threshold(monkeypatch):
 
     assert relocalizer(0.5).relocalize(None, "world", "map") is None
     refused = relocalizer(0.5).attempt(None, "world", "map")
-    assert refused.fix is None and refused.result.fitness == 0.4
+    assert refused.fix is None and refused.fitness == 0.4
 
     # Accepted: open3d places the live cloud in the map, the TF tree wants the
     # other direction, and relocalize() is what turns one into the other.
@@ -250,18 +257,27 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     seen, busy, release = [], threading.Event(), threading.Event()
 
     class FakeRelocalizer:
+        ready = True
+
         def __init__(self, *_):
+            pass
+
+        def close(self):
             pass
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(len(cloud.points))
             busy.set()
             release.wait()
-            return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
+            return SimpleNamespace(fix=None, fitness=0.1)
 
-    monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
+    monkeypatch.setattr(relocalization, "RelocalizerProcess", FakeRelocalizer)
     m = module(
-        live_cloud="local_map", relocalize_once=False, min_local_points=0, match_interval_s=0.0
+        live_cloud="local_map",
+        relocalize_once=False,
+        min_local_points=0,
+        match_interval_s=0.0,
+        search_duty_cycle=1.0,
     )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     local_maps = Subject()
@@ -297,21 +313,27 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     seen, busy, release = [], threading.Event(), threading.Event()
 
     class FakeRelocalizer:
+        ready = True
+
         def __init__(self, *_):
+            pass
+
+        def close(self):
             pass
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
             busy.set()
             release.wait()
-            return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
+            return SimpleNamespace(fix=None, fitness=0.1)
 
-    monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
+    monkeypatch.setattr(relocalization, "RelocalizerProcess", FakeRelocalizer)
     m = module(
         map_frame="premap",
         relocalize_once=False,
         live_cloud="lidar",
         match_interval_s=0.0,
+        search_duty_cycle=1.0,
         relocalize=MID360.model_copy(update={"min_frames": 2, "max_frames": 2}),
     )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
@@ -507,6 +529,49 @@ def test_a_near_fix_is_refined_by_icp_alone():
     assert (fix.translation - truth.translation).length() < 0.05
 
 
+def test_the_relocalizer_process_matches_in_a_child_at_its_nice_value():
+    rng = np.random.default_rng(0)
+    room = _room(rng)
+    process = RelocalizerProcess(room, MID360, nice=19)
+    truth = Transform(translation=Vector3(0.3, -0.2, 0.0), frame_id="world", child_frame_id="map")
+    world_room = (truth.to_matrix() @ np.c_[room, np.ones(len(room))].T).T[:, :3]
+    live = PointCloud2.from_numpy(world_room.astype(np.float32)).pointcloud
+    try:
+        attempt = process.attempt(
+            live, "world", "map", Transform(frame_id="world", child_frame_id="map")
+        )
+        threads = os.listdir(f"/proc/{process.pid}/task")
+        assert {os.getpriority(os.PRIO_PROCESS, int(tid)) for tid in threads} == {19}
+    finally:
+        process.close()
+    assert attempt.fix is not None
+    assert (attempt.fix.translation - truth.translation).length() < 0.05
+
+
+def test_a_search_holds_the_next_one_back_by_its_duty_cycle(module, monkeypatch):
+    """A search of t s keeps the next from starting until t / search_duty_cycle after it started."""
+    clock = [0.0]
+    monkeypatch.setattr(relocalization.time, "monotonic", lambda: clock[0])
+    searches = []
+
+    class FakeRelocalizer:
+        ready = True
+
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
+            searches.append(clock[0])
+            clock[0] += 3.0
+            return SimpleNamespace(fix=None, fitness=0.4)
+
+    m = module(search_duty_cycle=0.25)
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    m._relocalizer = FakeRelocalizer()
+    cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="world")
+    for now in (0.0, 5.0, 11.9, 12.0):
+        clock[0] = now
+        m._relocalize(cloud)
+    assert searches == [0.0, 12.0]
+
+
 def test_world_to_map_waits_for_the_first_fix(module):
     m = module()
     sent = []
@@ -596,12 +661,14 @@ def test_a_cloud_in_the_map_frame_is_refined_into_a_world_fix(module, monkeypatc
     seen = []
 
     class FakeRelocalizer:
+        ready = True
+
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append((cloud_frame, initial_fix))
             found = Transform(
                 translation=Vector3(2.4, 0.0, 0.0), frame_id=cloud_frame, child_frame_id=map_frame
             )
-            return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.9))
+            return SimpleNamespace(fix=found, fitness=0.9)
 
     m._relocalizer = FakeRelocalizer()
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map"))
@@ -624,10 +691,12 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
     right = _fix(5.0, frame_id="map")
 
     class FakeRelocalizer:
+        ready = True
+
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(initial_fix is None)
             found = right if initial_fix is None else None
-            return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.1))
+            return SimpleNamespace(fix=found, fitness=0.1)
 
     m._relocalizer = FakeRelocalizer()
     cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
@@ -645,12 +714,14 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
     searches = iter([2.0, 5.0])
 
     class FakeRelocalizer:
+        ready = True
+
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             if initial_fix is None:
                 found = _fix(next(searches), frame_id="map")
             else:
                 found = _fix(3.0, 10.0, frame_id="map")
-            return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.9))
+            return SimpleNamespace(fix=found, fitness=0.9)
 
     m._relocalizer = FakeRelocalizer()
 
@@ -697,7 +768,7 @@ def test_clouds_without_a_transform_are_skipped(module):
     scan = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32), frame_id="base_link")
     assert m._place_scan(scan) is None
     attempts = []
-    m._relocalizer = SimpleNamespace(attempt=lambda *args: attempts.append(args))
+    m._relocalizer = SimpleNamespace(ready=True, attempt=lambda *args: attempts.append(args))
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="nowhere"))
     assert attempts == []
     assert m._refusals == 0

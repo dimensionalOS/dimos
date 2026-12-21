@@ -34,15 +34,13 @@ import numpy as np
 from pydantic import Field
 import reactivex as rx
 from reactivex import Observable, Subject, operators as ops
+from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO, In, Out
-from dimos.mapping.relocalization.cloud_relocalizer import (
-    MID360,
-    CloudRelocalizer,
-    RelocalizeConfig,
-)
+from dimos.mapping.relocalization.cloud_relocalizer import MID360, RelocalizeConfig
+from dimos.mapping.relocalization.relocalizer_process import RelocalizerProcess
 from dimos.mapping.relocalization.utils import (
     DEFAULT_MAP_FRAME,
     LiveMap,
@@ -126,6 +124,10 @@ class Config(ModuleConfig):
     global_after_refusals: int = 3
     # Least time (s) from one match's start to the next, 0 matches back to back
     match_interval_s: float = 1.0
+    # Most of the time whole-premap searches may take: one that took t s holds the next until t / duty after its start
+    search_duty_cycle: float = Field(default=0.25, gt=0, le=1)
+    # Nice value of the process that matches, so it only gets the CPU the rest of the robot leaves
+    match_nice: int = Field(default=19, ge=0, le=19)
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
 
@@ -170,7 +172,9 @@ class PremapModule(Module):
         self._cloud_stream: str | None = None
         self._map_frame: str | None = None
         self._locations_stream: str | None = None
-        self._relocalizer: CloudRelocalizer | None = None
+        self._relocalizer: RelocalizerProcess | None = None
+        # Monotonic time before which no whole-premap search starts
+        self._next_search_s = 0.0
         # When live clouds went under min_local_points, None while they have enough
         self._sparse_since: float | None = None
         self._sparse_warned = False
@@ -212,8 +216,10 @@ class PremapModule(Module):
 
     def _start_matching(self) -> None:
         assert self.premap is not None
-        # Premap preprocessing is the dominant cost, paid once here.
-        self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
+        self._relocalizer = RelocalizerProcess(
+            self.premap.points_f32().reshape(-1, 3), self.config.relocalize, self.config.match_nice
+        )
+        self.register_disposable(Disposable(self._relocalizer.close))
         interval = self.config.match_interval_s
         throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
@@ -364,6 +370,8 @@ class PremapModule(Module):
 
     def _relocalize(self, msg: PointCloud2) -> None:
         assert self._relocalizer is not None
+        if not self._relocalizer.ready:
+            return
         t0 = time.monotonic()
         # The cloud is in the frame its mapper works in: world, or the map frame the fixes move
         world_to_cloud = self.frame_to(self.config.world_frame, msg.frame_id)
@@ -377,6 +385,8 @@ class PremapModule(Module):
         initial_fix = None
         if not self.config.relocalize_once and self.fix is not None and not lost:
             initial_fix = world_to_cloud.inverse() + self.fix
+        if initial_fix is None and t0 < self._next_search_s:
+            return
         try:
             attempt = self._relocalizer.attempt(
                 msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
@@ -384,14 +394,19 @@ class PremapModule(Module):
         except Exception:
             logger.exception("relocalize() failed")
             return
-        self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
+        self.relocalization_strength.publish(Float32(float(attempt.fitness)))
         tf = None if attempt.fix is None else world_to_cloud + attempt.fix
         dt = time.monotonic() - t0
+        if initial_fix is None:
+            self._next_search_s = t0 + dt / self.config.search_duty_cycle
         if tf is None:
             self._refusals += 1
+            next_search = ""
+            if initial_fix is None:
+                next_search = f", next search in {self._next_search_s - t0 - dt:.0f}s"
             logger.info(
                 f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
-                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
+                f"(below fitness_threshold={self.config.relocalize.fitness_threshold}){next_search}"
             )
             if n_global > 0 and self._refusals == n_global and self.fix is not None:
                 logger.warning(
