@@ -1,0 +1,85 @@
+# Minimal Docker Compose setup demonstrating cross-Host RPC with hosted modules.
+#
+# Topology:
+#   blueprint-root --(zenoh client)--> host-consumer --(zenoh router link)--> host-provider
+#
+#   - host-provider (role=provider): runs HostedRpcProvider
+#   - host-consumer (role=consumer): runs HostedRpcCaller, calling GreeterSpec over Zenoh RPC
+#   - blueprint-root: places the fragments via `dimos run demo-hosted-rpc` and streams logs
+#
+# Usage (from repo root):
+#   docker compose -f docker/hosted-rpc-demo/compose.yaml up --build
+#   docker compose -f docker/hosted-rpc-demo/compose.yaml down
+
+x-dimos-service: &dimos-service
+  image: dimos-hosted-rpc-demo:latest
+  build:
+    context: ../..
+    dockerfile: docker/hosted-rpc-demo/Dockerfile
+  init: true
+  stop_signal: SIGINT
+  stop_grace_period: 20s
+
+services:
+  host-provider:
+    <<: *dimos-service
+    hostname: provider-host
+    command: ["dimos", "host", "start", "--foreground"]
+    environment:
+      HOST__NAME: provider-host
+      HOST__TAGS: role=provider
+      HOST__LISTEN: tcp/0.0.0.0:7447
+      HOST__AUTODISCOVERY: "false"
+      HOST__GOSSIP: "true"
+      PYTHONUNBUFFERED: "1"
+    ulimits:
+      memlock: -1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 7447), 1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  host-consumer:
+    <<: *dimos-service
+    hostname: consumer-host
+    depends_on:
+      host-provider:
+        condition: service_healthy
+    command: ["dimos", "host", "start", "--foreground"]
+    environment:
+      HOST__NAME: consumer-host
+      HOST__TAGS: role=consumer
+      HOST__LISTEN: tcp/0.0.0.0:7447
+      HOST__CONNECT: tcp/host-provider:7447
+      HOST__AUTODISCOVERY: "false"
+      HOST__GOSSIP: "true"
+      PYTHONUNBUFFERED: "1"
+    ulimits:
+      memlock: -1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 7447), 1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  blueprint-root:
+    <<: *dimos-service
+    hostname: blueprint-root
+    depends_on:
+      host-provider:
+        condition: service_healthy
+      host-consumer:
+        condition: service_healthy
+    command:
+      [
+        "dimos",
+        "--zenoh-connect",
+        "tcp/host-consumer:7447",
+        "--viewer",
+        "none",
+        "run",
+        "demo-hosted-rpc",
+      ]
+    environment:
+      PYTHONUNBUFFERED: "1"

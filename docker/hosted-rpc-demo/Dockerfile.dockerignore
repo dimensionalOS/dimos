@@ -1,0 +1,17 @@
+# BuildKit prefers <Dockerfile>.dockerignore over the repo-root .dockerignore.
+# Allowlist only what the hosted RPC demo image needs.
+# Omitting .git keeps IS_CHECKOUT=False so every container shares package_version("dimos").
+*
+!dimos
+!pyproject.toml
+!uv.lock
+!setup.py
+!README.md
+!default.env
+**/__pycache__
+**/.venv
+**/*.pyc
+dimos/**/*.so
+dimos/agents/node_modules
+dimos/agents/dist
+dimos/web/websocket_vis/node_modules
