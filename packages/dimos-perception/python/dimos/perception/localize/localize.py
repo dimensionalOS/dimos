@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dimos.memory.embed import EmbedImages
+from dimos.core.packages import name_missing_package
 from dimos.memory.transform import QualityWindow, peaks
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
@@ -224,6 +224,9 @@ def embed_index(
     pose, the embedding and the sharpness are kept; the pixels are re-read from
     the color stream for the frames that reach the detector.
     """
+    with name_missing_package("frame embedding"):
+        from dimos.memory.embed import EmbedImages
+
     hz = rig.cap_embed_hz(embed_hz if embed_hz is not None else rig.embed_hz)
     rig.embed_hz = hz
     first, *rest = [

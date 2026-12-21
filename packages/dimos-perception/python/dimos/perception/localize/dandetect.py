@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from dimos.core.packages import name_missing_package
 from dimos.core.resource import Resource
-from dimos.memory.embed import EmbedImages
 from dimos.perception.localize.localize import index_frames, localize
 from dimos.perception.localize.types import Localization, LocalizeParams
 
@@ -196,6 +195,9 @@ class DanDetector(Resource):
         embed_hz: float | None = None,
     ) -> None:
         """Tail ``source`` into ``index`` on a background thread while the resource is open."""
+        with name_missing_package("live frame embedding"):
+            from dimos.memory.embed import EmbedImages
+
         pipeline = (
             index_frames(rig, source.live(), embed_hz=embed_hz)
             .transform(EmbedImages(self.embedder, batch_size=1))
