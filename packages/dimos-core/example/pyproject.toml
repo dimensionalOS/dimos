@@ -1,6 +1,7 @@
 [project]
 name = "example-isolated-python-runtime"
 version = "0.1.0"
+dependencies = ["dimos-core"]  # the contract's package: the runtime imports its contract
 requires-python = ">=3.14,<3.15"
 
 [tool.uv]
@@ -9,3 +10,7 @@ required-environments = [
     "sys_platform == 'linux' and platform_machine == 'aarch64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+
+[tool.uv.sources]
+# dimos from git at one revision: the runtime runs it, not the host's checkout. Move rev (and `uv lock`) to update.
+dimos-core = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-core/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }

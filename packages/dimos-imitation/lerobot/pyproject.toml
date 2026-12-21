@@ -7,6 +7,7 @@ name = "dimos-lerobot-runtime"
 version = "0.1.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "dimos-imitation",  # the contract's package: the runtime imports its contract
     "lerobot[dataset,viz]==0.6.0",
     "mcap>=1.2",
     "opencv-contrib-python>=4.8,<5",
@@ -72,3 +73,13 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["mcap", "mcap.*"]
 follow_imports = "skip"
+
+[tool.uv.sources]
+# dimos from git at one revision: the runtime runs it, not the host's checkout. Move rev (and `uv lock`) to update.
+dimos-contracts = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-contracts/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-control = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-control/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-core = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-core/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-imitation = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-imitation/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-manipulation = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-manipulation/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-mapping = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-mapping/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-perception = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-perception/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }

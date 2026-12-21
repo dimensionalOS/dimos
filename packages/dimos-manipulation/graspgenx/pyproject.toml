@@ -2,7 +2,7 @@
 name = "dimos-graspgenx-runtime"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["graspgenx", "matplotlib>=3.7.1"]
+dependencies = ["dimos-manipulation", "graspgenx", "matplotlib>=3.7.1"]
 
 [dependency-groups]
 lint = ["mypy==1.19.0"]
@@ -45,6 +45,13 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
+# dimos from git at one revision: the runtime runs it, not the host's checkout. Move rev (and `uv lock`) to update.
+dimos-contracts = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-contracts/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-control = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-control/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-core = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-core/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-manipulation = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-manipulation/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-mapping = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-mapping/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
+dimos-perception = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-perception/python", rev = "89c27d29f482bad75e260231611a690fa54c8a91" }
 graspgenx = { git = "https://github.com/NVlabs/GraspGenX.git", rev = "b9429097728cb1c430dd78b92edf17ba318aad03" }
 torch = { index = "pytorch-cu128" }
 torchvision = { index = "pytorch-cu128" }
