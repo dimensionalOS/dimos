@@ -21,6 +21,10 @@ import time
 import torch
 import torch.nn as nn
 
+from examples.g1_skills.rl_teachers.standing_place_env import (
+    NablaStandingPlaceEnv,
+    StandingPlaceEnvConfig,
+)
 from examples.g1_skills.rl_teachers.standing_tote_env import (
     ACTION_HALF_RANGE_DDS,
     READY_UPPER_DDS,
@@ -64,7 +68,9 @@ def _save_ppo_checkpoint(
     *,
     ac: GaussianActorCritic,
     obs_norm: RunningObsNorm,
-    cfg: StandingToteEnvConfig,
+    cfg: StandingToteEnvConfig | StandingPlaceEnvConfig,
+    obs_dim: int,
+    act_dim: int,
     iteration: int,
     metrics: dict[str, float],
 ) -> None:
@@ -79,8 +85,8 @@ def _save_ppo_checkpoint(
     payload = {
         "actor_state_dict": ac.actor.state_dict(),
         "obs_norm_state_dict": obs_norm.state_dict(),
-        "obs_dim": NablaStandingToteEnv.OBS_DIM,
-        "act_dim": NablaStandingToteEnv.ACT_DIM,
+        "obs_dim": int(obs_dim),
+        "act_dim": int(act_dim),
         "env_config": cfg_dict,
         "iteration": int(iteration),
         "metrics": metrics,
@@ -90,7 +96,7 @@ def _save_ppo_checkpoint(
 
 @torch.no_grad()
 def evaluate_deterministic(
-    env: NablaStandingToteEnv,
+    env: NablaStandingToteEnv | NablaStandingPlaceEnv,
     ac: GaussianActorCritic,
     obs_norm: RunningObsNorm,
 ) -> dict[str, float]:
@@ -121,12 +127,17 @@ def evaluate_deterministic(
         metrics["zero_contact"] = float(last_info["zero_contact"].mean().item())
         metrics["err_xy_m"] = float(last_info["err_xy_m"].mean().item())
         metrics["hand_clear_m"] = float(last_info["hand_clear_m"].mean().item())
+    if "slot_err_m" in last_info:
+        metrics["supported"] = float(last_info["supported"].mean().item())
+        metrics["zero_contact"] = float(last_info["zero_contact"].mean().item())
+        metrics["slot_err_m"] = float(last_info["slot_err_m"].mean().item())
+        metrics["hand_clear_m"] = float(last_info["hand_clear_m"].mean().item())
     return metrics
 
 
 def train_ppo(
     *,
-    env_cfg: StandingToteEnvConfig,
+    env_cfg: StandingToteEnvConfig | StandingPlaceEnvConfig,
     output_dir: Path,
     iterations: int = 120,
     lr: float = 3e-4,
@@ -145,7 +156,11 @@ def train_ppo(
 ) -> dict[str, float]:
     torch.manual_seed(seed)
     device = torch.device(env_cfg.device)
-    env = NablaStandingToteEnv(env_cfg)
+    env: NablaStandingToteEnv | NablaStandingPlaceEnv = (
+        NablaStandingPlaceEnv(env_cfg)
+        if isinstance(env_cfg, StandingPlaceEnvConfig)
+        else NablaStandingToteEnv(env_cfg)
+    )
     obs_norm = RunningObsNorm(env.OBS_DIM).to(device)
     ac = GaussianActorCritic(env.OBS_DIM, env.ACT_DIM, init_log_std=init_log_std).to(device)
     if resume_from is not None:
@@ -272,7 +287,14 @@ def train_ppo(
             print(json.dumps(row), flush=True)
 
             _save_ppo_checkpoint(
-                output_dir / "last.pt", ac=ac, obs_norm=obs_norm, cfg=env_cfg, iteration=it, metrics=ev
+                output_dir / "last.pt",
+                ac=ac,
+                obs_norm=obs_norm,
+                cfg=env_cfg,
+                obs_dim=env.OBS_DIM,
+                act_dim=env.ACT_DIM,
+                iteration=it,
+                metrics=ev,
             )
             if ev["pass_rate"] > best_pass or (
                 abs(ev["pass_rate"] - best_pass) < 1e-4 and ev["mean_return"] > best_ret
@@ -280,7 +302,14 @@ def train_ppo(
                 best_pass = ev["pass_rate"]
                 best_ret = ev["mean_return"]
                 _save_ppo_checkpoint(
-                    output_dir / "best.pt", ac=ac, obs_norm=obs_norm, cfg=env_cfg, iteration=it, metrics=ev
+                    output_dir / "best.pt",
+                    ac=ac,
+                    obs_norm=obs_norm,
+                    cfg=env_cfg,
+                    obs_dim=env.OBS_DIM,
+                    act_dim=env.ACT_DIM,
+                    iteration=it,
+                    metrics=ev,
                 )
 
     return {"best_pass_rate": best_pass, "best_return": best_ret}
@@ -289,7 +318,7 @@ def train_ppo(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train Stage C standing RL teachers with 2048-world PPO on NablaEngine.")
     parser.add_argument("--xml", type=Path, required=True)
-    parser.add_argument("--task", choices=("grasp_tote", "set_down_tote"), default="grasp_tote")
+    parser.add_argument("--task", choices=("grasp_tote", "set_down_tote", "place"), default="grasp_tote")
     parser.add_argument("--num-envs", type=int, default=2048)
     parser.add_argument("--max-steps", type=int, default=45)
     parser.add_argument("--iterations", type=int, default=120)
@@ -303,14 +332,25 @@ def main() -> None:
     parser.add_argument("--init-log-std", type=float, default=-0.7)
     args = parser.parse_args()
 
-    cfg = StandingToteEnvConfig(
-        xml_path=args.xml,
-        task=args.task,
-        num_envs=args.num_envs,
-        max_steps=args.max_steps,
-        device=args.device,
-        strict_bottles=args.strict_bottles,
-    )
+    cfg: StandingToteEnvConfig | StandingPlaceEnvConfig
+    if args.task == "place":
+        cfg = StandingPlaceEnvConfig(
+            xml_path=args.xml,
+            task="place",
+            num_envs=args.num_envs,
+            max_steps=args.max_steps,
+            device=args.device,
+            strict_bottles=True,
+        )
+    else:
+        cfg = StandingToteEnvConfig(
+            xml_path=args.xml,
+            task=args.task,
+            num_envs=args.num_envs,
+            max_steps=args.max_steps,
+            device=args.device,
+            strict_bottles=args.strict_bottles,
+        )
     summary = train_ppo(
         env_cfg=cfg,
         output_dir=args.output_dir,

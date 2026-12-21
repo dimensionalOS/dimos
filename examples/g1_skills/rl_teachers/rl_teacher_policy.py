@@ -29,6 +29,17 @@ from examples.g1_skills.harness import PrivilegedSnapshot
 
 WEST_GRIP_LOCAL = np.array([-0.142, 0.0, 0.104], dtype=np.float64)
 EAST_GRIP_LOCAL = np.array([0.142, 0.0, 0.104], dtype=np.float64)
+TOTE_SLOTS_LOCAL = np.array(
+    [
+        [-0.084, 0.0387],
+        [0.0, 0.0387],
+        [0.084, 0.0387],
+        [-0.084, -0.0387],
+        [0.0, -0.0387],
+        [0.084, -0.0387],
+    ],
+    dtype=np.float64,
+)
 READY_UPPER_DDS = np.array(
     [
         0.0, 0.0, 0.05,
@@ -112,10 +123,13 @@ class NablaRLTeacherPolicy(SkillPolicy):
         self._cmd_openings = np.array([1.0, 1.0], dtype=np.float64)
         self._prev_q_upper = np.zeros(17, dtype=np.float64)
         self._prev_tote_pelvis = np.zeros(3, dtype=np.float64)
+        self._prev_held_pelvis = np.zeros(3, dtype=np.float64)
         self._step_idx = 0
+        self._goal: SkillGoal | None = None
         self._goal_xy_world: np.ndarray | None = None
         self._dest_height_m: float = 0.777
         self._has_prev_tote = False
+        self._has_prev_held = False
 
     @property
     def phase(self) -> str:
@@ -134,8 +148,11 @@ class NablaRLTeacherPolicy(SkillPolicy):
         )
         self._prev_q_upper = np.asarray(proprio.encoder_q[12:29], dtype=np.float64).copy()
         self._prev_tote_pelvis = np.zeros(3, dtype=np.float64)
+        self._prev_held_pelvis = np.zeros(3, dtype=np.float64)
         self._has_prev_tote = False
+        self._has_prev_held = False
         self._step_idx = 0
+        self._goal = goal
         gxy = goal.metadata.get("goal_xy_m")
         self._goal_xy_world = None if gxy is None else np.asarray(gxy, dtype=np.float64)
         self._dest_height_m = float(goal.metadata.get("dest_height_m", 0.777))
@@ -165,51 +182,128 @@ class NablaRLTeacherPolicy(SkillPolicy):
         tote_pel = np.asarray(privileged.tote.pos_pelvis, dtype=np.float64)
         rot_tote_pel = Rotation.from_quat(privileged.tote.quat_wxyz_pelvis, scalar_first=True).as_matrix()
         tx_pel, tz_pel = rot_tote_pel[:, 0], rot_tote_pel[:, 2]
-        west_pel = tote_pel + rot_tote_pel @ WEST_GRIP_LOCAL
-        east_pel = tote_pel + rot_tote_pel @ EAST_GRIP_LOCAL
-        rel_l = west_pel - lg_pel
-        rel_r = east_pel - rg_pel
-
-        if self.task == "grasp_tote":
-            goal_pel = np.array([0.34, 0.0, 0.235], dtype=np.float64)
-        else:
-            gxy = self._goal_xy_world if self._goal_xy_world is not None else np.array([1.253, 0.520])
-            goal_world = np.array([gxy[0], gxy[1], self._dest_height_m], dtype=np.float64)
-            rot_pel = Rotation.from_quat(privileged.pelvis_quat_wxyz, scalar_first=True)
-            goal_pel = rot_pel.inv().apply(goal_world - privileged.pelvis_pos_world)
-
-        if not self._has_prev_tote:
-            tote_vel_pel = np.zeros(3, dtype=np.float64)
-            self._has_prev_tote = True
-        else:
-            tote_vel_pel = (tote_pel - self._prev_tote_pelvis) / 0.1
-
         progress = np.array([min(1.0, float(self._step_idx) / float(max(1, self.max_steps)))], dtype=np.float64)
 
-        obs_np = np.concatenate(
-            [
-                q_upper,
-                dq_upper,
-                prev_cmd_17,
-                openings,
-                lg_pel,
-                rg_pel,
-                lx_pel,
-                lz_pel,
-                rx_pel,
-                rz_pel,
-                tote_pel,
-                tx_pel,
-                tz_pel,
-                west_pel,
-                east_pel,
-                rel_l,
-                rel_r,
-                goal_pel,
-                tote_vel_pel,
-                progress,
-            ]
-        ).astype(np.float32)
+        if self.task == "place":
+            assert self._goal is not None
+            hand = int(self._goal.hand) if self._goal.hand is not None else 0
+            hand_oh = np.array([1.0, 0.0] if hand == 0 else [0.0, 1.0], dtype=np.float64)
+            tid = str(self._goal.target_id or "")
+            tlow = tid.lower()
+            fam_oh = np.zeros(3, dtype=np.float64)
+            if "amber" in tlow:
+                fam_oh[0] = 1.0
+            elif "chestnut" in tlow:
+                fam_oh[1] = 1.0
+            elif "wine" in tlow:
+                fam_oh[2] = 1.0
+
+            held_snap = privileged.bottles[tid]
+            held_pos_pel = np.asarray(held_snap.pos_pelvis, dtype=np.float64)
+            held_rot_pel = Rotation.from_quat(held_snap.quat_wxyz_pelvis, scalar_first=True).as_matrix()
+            held_z_pel = held_rot_pel[:, 2]
+            if not self._has_prev_held:
+                held_vel_pel = np.zeros(3, dtype=np.float64)
+                self._has_prev_held = True
+            else:
+                held_vel_pel = (held_pos_pel - self._prev_held_pelvis) / 0.1
+            self._prev_held_pelvis = held_pos_pel.copy()
+
+            meta = self._goal.metadata or {}
+            slot_xy = meta.get("slot_local_xy")
+            if slot_xy is None:
+                sidx = int(meta.get("slot_idx", 0))
+                slot_xy = TOTE_SLOTS_LOCAL[max(0, min(5, sidx))]
+            slot_local_3 = np.array([float(slot_xy[0]), float(slot_xy[1]), 0.009], dtype=np.float64)
+            slot_pos_pel = tote_pel + rot_tote_pel @ slot_local_3
+            active_grip_pel = rg_pel if hand == 1 else lg_pel
+            rel_bottle_to_slot = slot_pos_pel - held_pos_pel
+            rel_grip_to_slot = slot_pos_pel - active_grip_pel
+
+            # Compute 6D slot occupancy mask strictly from other bottles resting in the tote.
+            slot_occ = np.zeros(6, dtype=np.float64)
+            tote_rot_w = Rotation.from_quat(privileged.tote.quat_wxyz_world, scalar_first=True)
+            for bname, bsnap in privileged.bottles.items():
+                if bname == tid:
+                    continue
+                brel = tote_rot_w.inv().apply(bsnap.pos_world - privileged.tote.pos_world)
+                if abs(float(brel[0])) <= 0.14 and abs(float(brel[1])) <= 0.09 and abs(float(brel[2]) - 0.009) <= 0.05:
+                    dists = np.linalg.norm(TOTE_SLOTS_LOCAL - brel[:2][None, :], axis=-1)
+                    nearest = int(np.argmin(dists))
+                    if dists[nearest] <= 0.055:
+                        slot_occ[nearest] = 1.0
+
+            obs_np = np.concatenate(
+                [
+                    q_upper,
+                    dq_upper,
+                    prev_cmd_17,
+                    openings,
+                    lg_pel,
+                    rg_pel,
+                    lx_pel,
+                    lz_pel,
+                    rx_pel,
+                    rz_pel,
+                    hand_oh,
+                    fam_oh,
+                    held_pos_pel,
+                    held_z_pel,
+                    held_vel_pel,
+                    slot_pos_pel,
+                    rel_bottle_to_slot,
+                    rel_grip_to_slot,
+                    tote_pel,
+                    tx_pel,
+                    tz_pel,
+                    slot_occ,
+                    progress,
+                ]
+            ).astype(np.float32)
+        else:
+            west_pel = tote_pel + rot_tote_pel @ WEST_GRIP_LOCAL
+            east_pel = tote_pel + rot_tote_pel @ EAST_GRIP_LOCAL
+            rel_l = west_pel - lg_pel
+            rel_r = east_pel - rg_pel
+
+            if self.task == "grasp_tote":
+                goal_pel = np.array([0.34, 0.0, 0.235], dtype=np.float64)
+            else:
+                gxy = self._goal_xy_world if self._goal_xy_world is not None else np.array([1.253, 0.520])
+                goal_world = np.array([gxy[0], gxy[1], self._dest_height_m], dtype=np.float64)
+                rot_pel = Rotation.from_quat(privileged.pelvis_quat_wxyz, scalar_first=True)
+                goal_pel = rot_pel.inv().apply(goal_world - privileged.pelvis_pos_world)
+
+            if not self._has_prev_tote:
+                tote_vel_pel = np.zeros(3, dtype=np.float64)
+                self._has_prev_tote = True
+            else:
+                tote_vel_pel = (tote_pel - self._prev_tote_pelvis) / 0.1
+
+            obs_np = np.concatenate(
+                [
+                    q_upper,
+                    dq_upper,
+                    prev_cmd_17,
+                    openings,
+                    lg_pel,
+                    rg_pel,
+                    lx_pel,
+                    lz_pel,
+                    rx_pel,
+                    rz_pel,
+                    tote_pel,
+                    tx_pel,
+                    tz_pel,
+                    west_pel,
+                    east_pel,
+                    rel_l,
+                    rel_r,
+                    goal_pel,
+                    tote_vel_pel,
+                    progress,
+                ]
+            ).astype(np.float32)
 
         obs_t = torch.from_numpy(obs_np).to(self.device).unsqueeze(0)
         act = self.actor(self.obs_norm(obs_t)).squeeze(0).cpu().numpy()
