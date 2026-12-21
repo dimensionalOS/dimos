@@ -47,6 +47,9 @@ MOTOR_TYPES: dict[str, Any] = {
     "DM8009": damiao.MotorType.DM8009,
 }
 
+#: Minimum seconds between frames on the macOS serial bridge; back-to-back frames failed startup there.
+MACOS_SERIAL_FRAME_GAP_S = 0.0005
+
 
 class DamiaoArm(MitArm):
     """One Damiao robot on its buses: enable, command, read and disable it.
@@ -177,6 +180,8 @@ class DamiaoArm(MitArm):
 
     def _make_can_bus(self, port: str) -> Any:
         if port.startswith("/dev/"):
+            if sys.platform == "darwin":
+                return can_motor_control.DmSerialBus(port, frame_gap=MACOS_SERIAL_FRAME_GAP_S)
             return can_motor_control.DmSerialBus(port)
         if sys.platform == "linux":
             return can_motor_control.SocketCanBus(port)
