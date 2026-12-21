@@ -212,10 +212,10 @@ def train_ppo(
 
                 next_obs, rew, done, _info = env.step(act)
                 finite = torch.isfinite(rew) & torch.isfinite(next_obs).all(dim=-1)
-                # Preserve full reward headroom through r_success (up to 100/step) and scale
+                # Preserve full reward headroom through r_success (up to 150/step) and scale
                 # so critic returns stay O(1-10) and never saturate or swamp actor gradients.
                 safe_rew = (
-                    torch.where(finite, torch.clamp(rew, -10.0, 100.0), torch.zeros_like(rew))
+                    torch.where(finite, torch.clamp(rew, -20.0, 150.0), torch.zeros_like(rew))
                     * float(reward_scale)
                 )
 

@@ -552,11 +552,11 @@ class NablaStandingToteEnv:
             gy_lim = 0.140 if wide else 0.060
             gx = GOAL_NOMINAL_DEST_XY[0] + gx_lo + (gx_hi - gx_lo) * torch.rand(k, device=self.device)
             gy = GOAL_NOMINAL_DEST_XY[1] + (torch.rand(k, device=self.device) * 2.0 - 1.0) * gy_lim
-            # Cover full arrival standoff variance (including G1SkillHarness carry_x ~ 0.34 m vs 0.425 m standoff)
-            # so the policy MUST actively extend & center the tote over goal_xy_m instead of dropping straight down.
-            err_x = -0.075 + 0.125 * torch.rand(k, device=self.device)
-            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.085
-            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.095
+            # Cover full G1SkillHarness SONIC standoff variance (including SONIC backward CoM shift
+            # during forward reach: goal_x - pelvis_x up to 0.56 m, height 0.16..0.28 m).
+            err_x = -0.145 + 0.185 * torch.rand(k, device=self.device)
+            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.095
+            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.100
             px = torch.clamp(gx - 0.425 + err_x, max=DEST_EDGE_X - 0.225)
             py = gy + err_y
             pz = torch.full((k,), self.pelvis_z_nom, device=self.device)
@@ -949,16 +949,22 @@ class NablaStandingToteEnv:
             r_clamp = pad_step + 4.0 * (l_c + r_c) + 6.0 * (l_c * r_c)
 
             # 5. Lift clearance & carry tuck STRICTLY gated on true 4-pad rim clamping + bottle stability!
-            # Outer-wall squeezing (l_clamp=0 or r_clamp=0) gets only 5% of lift reward.
+            # Include smooth Desk-10 unloading bridge (f_tote_src: 28N -> 0N) so PPO gets immediate
+            # dense gradient as upward pull overcomes mg BEFORE clearance leaves 0.000 m!
             clamp_gate = 0.05 + 0.95 * (l_c * r_c)
+            unloaded = torch.clamp((26.0 - f_tote_src) / 26.0, 0.0, 1.0)
             clearance = torch.clamp(tote_pos[:, 2] - DESK_SOURCE_Z, 0.0, 0.22)
-            r_lift = 20.0 * (clearance / 0.14) * stability * clamp_gate
+            r_lift = (
+                10.0 * unloaded
+                + 12.0 * torch.clamp(clearance / 0.03, 0.0, 1.0)
+                + 24.0 * (clearance / 0.14)
+            ) * stability * clamp_gate
 
             grip_mid = 0.5 * (lg_pel + rg_pel)
             carry_mid_target = torch.tensor([0.34, 0.0, 0.235], device=self.device)
             tuck_err = torch.norm(grip_mid - carry_mid_target, dim=-1)
-            lifted_gate = torch.sigmoid((clearance - 0.05) * 45.0)
-            r_tuck = 10.0 * lifted_gate * torch.exp(-7.0 * tuck_err) * stability * clamp_gate
+            lifted_gate = torch.sigmoid((clearance - 0.04) * 45.0)
+            r_tuck = 12.0 * lifted_gate * torch.exp(-7.0 * tuck_err) * stability * clamp_gate
 
             # EXACT physical success check matching benchmarks.py:grade_grasp_tote bit-for-bit!
             tote_lifted = (
@@ -974,7 +980,7 @@ class NablaStandingToteEnv:
                 & (grip_mid[:, 2] <= 0.34)
             )
             passed = tote_lifted & both_clamped & tucked & bottles_ok
-            r_success = 8.0 * passed.float()
+            r_success = 12.0 * passed.float()
 
             reach_stab = (0.55 + 0.45 * stability) if not self.cfg.strict_bottles else (0.25 + 0.75 * stability)
             reward = (
@@ -1006,13 +1012,13 @@ class NablaStandingToteEnv:
             holding = torch.clamp(l_clamp / 2.0, 0.0, 1.0) * torch.clamp(r_clamp / 2.0, 0.0, 1.0)
 
             tote_on_dest = (f_tote_dst >= 1.0) & (tote_upright >= math.cos(math.radians(15.0)))
-            airborne = (err_z > 0.025) & (f_tote_dst < 1.0)
+            airborne = (err_z > 0.015) | (f_tote_dst < 3.0)
 
-            # Prevent tick-0 drop shortcut: reward holding rims closed while airborne AND penalize
-            # opening jaws before the tote is physically resting on Desk 11!
+            # Strict Sim2SONIC anti-fling guard: NEVER open jaws or drop rim clamp until tote is
+            # physically supported on Desk 11 (f_tote_dst >= 3 N, err_z <= 1.5 cm)!
             r_hold_air = airborne.float() * (
-                1.5 * ((1.0 - o_l) + (1.0 - o_r)) + 2.0 * holding
-                - 3.0 * (torch.relu(o_l - 0.15) + torch.relu(o_r - 0.15))
+                2.0 * ((1.0 - o_l) + (1.0 - o_r)) + 4.0 * holding
+                - 8.0 * (torch.relu(o_l - 0.10) + torch.relu(o_r - 0.10))
             )
 
             # Center over goal_xy BEFORE lowering: strong multi-scale XY centering + height tracking.
