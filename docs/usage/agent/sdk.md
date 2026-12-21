@@ -4,7 +4,7 @@ The SDK is how a program talks to the gateway. Connecting with Chord alone gets 
 socket, as [Agent gateway](/docs/usage/agent/gateway.md) shows. The SDK adds what a long-lived client needs on top:
 redialing with backoff under one terminal identity, a connection state to show, an `ended` signal for the end of the
 client, one mapping from every failure to a `Refusal`, a safe retry for deduplicated actions, waits on cells, and live
-stream frames. The `dimos agent` commands and the terminal are built on it. The entry is `connect` in
+stream frames. The `dimcode` commands and the terminal are built on it. The entry is `connect` in
 [main.ts](/dimos/agents/sdk/main.ts). Everything except [node.ts](/dimos/agents/sdk/node.ts), [relay.ts](/dimos/agents/sdk/relay.ts), and [streams/](/dimos/agents/sdk/streams/) runs in a browser too.
 
 Source: [dimos/agents/sdk/](/dimos/agents/sdk/). TypeScript examples use `#dimos/agents/...` package subpaths.
@@ -45,7 +45,7 @@ console.log(describeLink(gateway.link.value));
 
 **Send a message and wait for the answer.** Hold the conversation as owner, call `send`, and wait for its outcome in the
 `outcomes` cell with `until`. `send` is deduplicated by its request id, so `retryByRequestId` may send the same
-arguments again after a dropped link and gets the first outcome. `dimos agent run` in
+arguments again after a dropped link and gets the first outcome. `dimcode run` in
 [cli/commands/run.ts](/dimos/agents/cli/commands/run.ts) does this and streams the answer.
 
 ```ts
@@ -139,12 +139,12 @@ await client.close();
 | `refusalOfFailure(error, since)`          | [failures.ts](/dimos/agents/sdk/failures.ts)         | Any failure as a `Refusal`: `not_in_variant` or `forbidden` becomes `viewing`, Chord's `invalid` (arguments or input the gateway rejected) becomes `invalid`, a contract mismatch becomes `other_build`, anything else `unknown_outcome`. Print it with `refusalText`.                   |
 | `until(live, pick, signal?)`              | [until.ts](/dimos/agents/sdk/until.ts)               | Resolves with the first non-undefined `pick` of a cell's values, now or later. Race it against `client.ended` or pass a signal.                                                                                                                                                          |
 | `listen(members, changed)`                | [state.ts](/dimos/agents/sdk/state.ts)               | Subscribes `changed` to every cell given and returns one unsubscribe. The terminal requests a render this way.                                                                                                                                                                           |
-| `attachRefusal(conversation, asked, got)` | [conversation.ts](/dimos/agents/sdk/conversation.ts) | The `viewing` refusal when you asked for `owner` and got `viewer`, or null. `dimos agent --view` asks for `viewer`.                                                                                                                                                                      |
+| `attachRefusal(conversation, asked, got)` | [conversation.ts](/dimos/agents/sdk/conversation.ts) | The `viewing` refusal when you asked for `owner` and got `viewer`, or null. `dimcode --view` asks for `viewer`.                                                                                                                                                                          |
 | `RemoteFrames(report?)` | [streams/remote.ts](/dimos/agents/sdk/streams/remote.ts) | `configure(endpoint)` selects the relay. `want(channels)` selects manifest channel IDs, and `onRecord` delivers frames and SDK rates. |
 | `openRelay(endpoint)`, `channelFor(session, channel)` | [relay.ts](/dimos/agents/sdk/relay.ts) | Opens a Node SDK session and selects readable manifest channels by ID. |
 | `toFrame(channel, spec, slot, at)` | [streams/remote.ts](/dimos/agents/sdk/streams/remote.ts) | Converts an SDK slot for the existing frame renderers. |
 
-A client's life, as `dimos agent run` in [cli/commands/run.ts](/dimos/agents/cli/commands/run.ts) lives it:
+A client's life, as `dimcode run` in [cli/commands/run.ts](/dimos/agents/cli/commands/run.ts) lives it:
 
 - `connect` resolves at the first open socket and redials after every drop. `client.connection` moves through
   `connecting`, `live`, `reconnecting` and `refused`.

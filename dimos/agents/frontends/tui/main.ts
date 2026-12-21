@@ -394,7 +394,7 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
     return parts.join(muted(" · "));
   };
   const chat = new VStack([
-    new StatusLine(() => [accent("⠿ dimos agent"), muted(conversationText())]),
+    new StatusLine(() => [accent("⠿ dimcode"), muted(conversationText())]),
     new StatusLine(() => [muted(clean(cwd())), linkText()]),
     new Spacer(1),
     { component: chatScroll, basis: 0, grow: 1, minSize: 1 },
@@ -495,7 +495,7 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
     };
     tui.setLayoutRoot(
       new VStack([
-        new StatusLine(() => [accent(`⠿ dimos agent / ${title}`), muted("Esc back")]),
+        new StatusLine(() => [accent(`⠿ dimcode / ${title}`), muted("Esc back")]),
         { component: new ScrollView(focused, { primary: true, follow }), basis: 0, grow: 1 },
       ]),
     );

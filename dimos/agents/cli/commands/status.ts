@@ -41,7 +41,7 @@ export const runStatus: Command = async ({ paths, json }) => {
     process.stdout.write(
       json
         ? `${JSON.stringify({ kind: "other_build", process: state.process }, null, 2)}\n`
-        : `${"gateway".padEnd(11)}✖ another build (${state.process.build.build}); restart it with \`dimos agent stop\`, or with \`systemctl --user restart dimos-agent.service\` when it runs as the service\n`,
+        : `${"gateway".padEnd(11)}✖ another build (${state.process.build.build}); restart it with \`dimcode stop\`, or with \`systemctl --user restart dimos-agent.service\` when it runs as the service\n`,
     );
     return 1;
   }

@@ -10,11 +10,11 @@ Inspect a running dimOS system, deploy Python modules, and send notices to the c
 With a dimOS system already running, load the runtime and list the available modules, RPCs, and streams:
 
 ```sh skip
-dimos agent load
+dimcode load
 dimos mcp call inventory --arg compact=true
 ```
 
-`dimos agent load` starts any missing relay bridge, `HarnessRuntime`, and `McpServer`. Its output lists the
+`dimcode load` starts any missing relay bridge, `HarnessRuntime`, and `McpServer`. Its output lists the
 modules in `loaded` and `already` and gives the current server address in `mcp_url`. Repeating the command
 preserves running modules.
 

@@ -189,7 +189,7 @@ export async function ensureGateway(
     await waitUntilServing(
       paths,
       gateway,
-      `The gateway did not start; run \`dimos agent gateway\` to see why, or read ${paths.logFile}.`,
+      `The gateway did not start; run \`dimcode gateway\` to see why, or read ${paths.logFile}.`,
     );
   } finally {
     await rmdir(lock).catch(() => {});
@@ -203,7 +203,7 @@ export async function stopGateway(paths: AgentPaths): Promise<"stopped" | "not_r
     case "stopped":
       return "not_running";
     case "starting":
-      throw new Error(`A gateway is starting (${startLock(paths)}); run \`dimos agent stop\` again once it answers.`);
+      throw new Error(`A gateway is starting (${startLock(paths)}); run \`dimcode stop\` again once it answers.`);
     case "stale_socket":
       await unlink(paths.socket).catch(() => {});
       return "not_running";

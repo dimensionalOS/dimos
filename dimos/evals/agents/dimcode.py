@@ -12,147 +12,239 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Evaluate the production dimcode gateway through its local session protocol."""
+"""dimcode, the on-robot agent, as an eval agent."""
 
 from __future__ import annotations
 
 from collections.abc import Generator
+from dataclasses import replace
+import json
+import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
-import sys
-import time
-from typing import ClassVar
-from uuid import uuid4
+from typing import Annotated, ClassVar, Literal
+from urllib.parse import urlsplit
 
-from pydantic import JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic.alias_generators import to_camel
 
-from dimos.evals.agents.lib.pi_config import (
-    DimcodeConfig,
-    GatewayCommand,
-    GatewayEvent,
-    GatewayRequest,
-    GatewayResponse,
-    McpEndpoint,
-    NewSession,
-    Prompt,
-    RunPaths,
-    SelectModel,
-    SessionSettings,
-    Shutdown,
-    gateway_packet,
-    gateway_request,
-)
+from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
+from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.agents.pi import PiAdapter, PiAdapterConfig, read_pi_events
+from dimos.evals.environments.base import Environment
 from dimos.evals.types import RunningEnvironment
 
 
+class AssistantItem(BaseModel):
+    kind: Literal["assistant"]
+    message: dict[str, JsonValue]
+
+
+class ToolResult(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    tool_call_id: str
+    content: list[JsonValue]
+
+
+class ToolResultItem(BaseModel):
+    kind: Literal["tool_result"]
+    result: ToolResult
+
+
+class OtherItem(BaseModel):
+    kind: Literal["input", "user", "compaction", "summary", "reset"]
+
+
+class ItemLine(BaseModel):
+    item: Annotated[AssistantItem | ToolResultItem | OtherItem, Field(discriminator="kind")]
+
+
+class Done(BaseModel):
+    status: Literal["done"]
+
+
+class Unanswered(BaseModel):
+    status: Literal["unanswered"]
+    reason: str
+
+
+class OutcomeLine(BaseModel):
+    outcome: Annotated[Done | Unanswered, Field(discriminator="status")]
+
+
+_run_line: TypeAdapter[ItemLine | OutcomeLine] = TypeAdapter(ItemLine | OutcomeLine)
+
+
+def _unserved_port() -> int:
+    """A local TCP port that nothing listens on."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 class DimcodeAdapterConfig(PiAdapterConfig):
-    cli: str = "dimcode"
+    cli: str = "dimos"
+    """The `dimos` executable whose `dimos agent run` answers each case."""
+    profile: str | None = None
+    """Select a saved profile by its directory name under ``CONFIG_DIR/agent/profiles/``.
+
+    For example, ``"snack-sorter"`` loads ``~/.config/dimos/agent/profiles/snack-sorter/``
+    with the default config location. ``None`` selects the General agent.
+    """
 
 
 class DimcodeAdapter(PiAdapter):
-    """One fresh gateway and session per case, using dimcode's own agent loop.
+    """One fresh dimcode gateway per case, driven through `dimos agent run --json`.
 
-    The gateway uses a case-specific config and a new session.
-    Shared case context accompanies the user instruction; dimcode retains its
-    production system prompt, skills, rendering and MCP extensions.
+    The gateway keeps its config, state, cache and socket in per-case directories, sends
+    model requests to the trace proxy through models.json, and links only to the case's
+    McpServer, which the environment adds to a suite that leaves it out for Pi. The agent
+    keeps its own system prompt, tools and skills; the shared case guidance accompanies the
+    user instruction.
     """
 
     config: DimcodeAdapterConfig
+    requires_mcp = True
 
-    default_tools: ClassVar[tuple[str, ...]] = (*PiAdapter.default_tools, "dimcode_render")
-    # MCP extensions register tool names when the gateway creates its session.
+    # The harness's tools without DimOS; inventory and agent_module join once the gateway links.
+    default_tools: ClassVar[tuple[str, ...]] = (
+        "read", "bash", "edit", "write", "stream_get", "job", "background", "profile",
+    )  # fmt: skip
     tool_names: ClassVar[tuple[str, ...] | None] = None
     robot_via_bash: ClassVar[bool] = False
 
-    def validate_tools(self) -> None:
-        if self.config.no_dimos or self.config.skills:
-            raise ValueError("dimcode is dimOS: it runs its production environment and skills")
-
     def available_tools(self, environment_tools: tuple[str, ...]) -> tuple[str, ...]:
+        """The harness's tools. The gateway, not the case's McpServer, decides the rest, and the
+        runner records them from the raw requests."""
+        return self.default_tools
+
+    def validate_tools(self) -> None:
+        name = type(self).__name__
         if self.config.allowed_tools is not None:
-            return self.selected_tools
-        return super().available_tools(environment_tools)
+            raise ValueError(f"{name} does not support allowed_tools: its tool set is fixed")
+        if self.config.no_dimos:
+            raise ValueError(f"{name} does not support no_dimos: dimcode is dimOS")
+        if self.config.skills:
+            raise ValueError(f"{name} does not support skills: it reads its own skills directory")
+        if self.config.excluded_keywords:
+            raise ValueError(
+                f"{name} does not support excluded_keywords: it has no live tool guard"
+            )
+        if "max_tool_seconds" in self.config.model_fields_set:
+            raise ValueError(
+                f"{name} does not support max_tool_seconds: its bash has no per-call time limit"
+            )
+
+    def preflight(self, environment: Environment) -> None:
+        super().preflight(environment)
+        if self.config.profile is not None:
+            self._profile_inputs(self.config.profile)
+            return
+        # Checks Node and builds the agent when its inputs changed, before any case starts.
+        version = subprocess.run(
+            [shutil.which(self.config.cli) or self.config.cli, "agent", "version"],
+            capture_output=True,
+            text=True,
+        )
+        if version.returncode:
+            tail = "\n".join(version.stderr.strip().splitlines()[-20:])
+            raise RuntimeError(f"`{self.config.cli} agent version` failed:\n{tail}")
+
+    def _profile_inputs(self, profile: str) -> tuple[str, Path, list[Path]]:
+        result = subprocess.run(
+            [self.config.cli, "agent", "profile-inputs", "--", profile],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        spec = json.loads(result.stdout)
+        return spec["id"], Path(spec["directory"]), [Path(path) for path in spec["userSkills"]]
+
+    def _prepare_case(self, env: RunningEnvironment, run_dir: Path) -> str:
+        # The agent reaches the robot through its own tools and prompt, not an MCP tool listing.
+        return super()._prepare_case(replace(env, mcp_url=""), run_dir)
 
     def _configure(self, env: RunningEnvironment, paths: RunPaths, proxy_url: str) -> None:
-        super()._configure(env, paths, proxy_url)
-        dimos = shutil.which("dimos")
-        config = DimcodeConfig(
-            workspace=paths.workspace,
-            python=Path(sys.executable),
-            dimos=Path(dimos) if dimos else None,
-            mcp=(McpEndpoint(name="eval", url=env.mcp_url),) if env.mcp_url else (),
+        # Without a robot, a port nothing serves keeps the gateway off any other DimOS on this host.
+        mcp = urlsplit(env.mcp_url or f"http://127.0.0.1:{_unserved_port()}/mcp")
+        self._mcp_env = {"MCPSERVER__HOST": str(mcp.hostname), "MCPSERVER__PORT": str(mcp.port)}
+        provider: dict[str, JsonValue] = {"baseUrl": proxy_url, "apiKey": "$DIMOS_EVAL_API_KEY"}
+        if self.config.max_output_tokens is not None:
+            provider["modelOverrides"] = {
+                self.config.model: {"maxTokens": self.config.max_output_tokens}
+            }
+        agent_config = paths.config / "dimos" / "agent"
+        agent_config.mkdir(parents=True, exist_ok=True)
+        self._profile_id = "general"
+        if self.config.profile is not None:
+            self._profile_id, directory, skills = self._profile_inputs(self.config.profile)
+            for source in [directory, *skills]:
+                relative = Path("profiles" if source == directory else "skills") / source.name
+                destination = (
+                    agent_config
+                    if source == directory
+                    else paths.workspace / "agent-data/dimos/agent"
+                )
+                # The agent can edit its working profile. Keep the starting files with the trial.
+                snapshot = paths.workspace / "profile-input" / relative
+                shutil.copytree(source, snapshot)
+                shutil.copytree(snapshot, destination / relative)
+        (agent_config / "config.json").write_text(
+            json.dumps(
+                {
+                    "model": {"provider": self.config.provider, "modelId": self.config.model},
+                    "thinkingLevel": self.config.thinking,
+                }
+            )
         )
-        settings = SessionSettings(
-            default_provider=self.config.provider,
-            default_model=self.config.model,
-            default_thinking_level=self.config.thinking,
+        (agent_config / "models.json").write_text(
+            json.dumps({"providers": {self.config.provider: provider}})
         )
-        (paths.config / "config.json").write_text(config.model_dump_json(exclude_none=True))
-        (paths.config / "settings.json").write_text(settings.model_dump_json(by_alias=True))
 
     def _build_pi_command(self, inputs: str, system_prompt: str, paths: RunPaths) -> list[str]:
-        (paths.workspace / "dimcode-prompt.txt").write_text(system_prompt + "\n\n" + inputs)
-        return [self.config.cli, "gateway"]
+        return [
+            shutil.which(self.config.cli) or self.config.cli,
+            "agent", "run", "--json", "--profile", self._profile_id, "--cwd", str(paths.workspace),
+            system_prompt + "\n\n" + inputs,
+        ]  # fmt: skip
 
     def _build_process_env(self, paths: RunPaths) -> dict[str, str]:
-        return {**super()._build_process_env(paths), "DIMCODE_HOME": str(paths.config)}
+        inherited = super()._build_process_env(paths)
+        overrides = {
+            **self._mcp_env,
+            "XDG_CONFIG_HOME": str(paths.config),
+            "XDG_DATA_HOME": str(paths.workspace / "agent-data"),
+            "XDG_STATE_HOME": str(paths.workspace / "agent-state"),
+            "XDG_CACHE_HOME": str(paths.cache),
+            # `dimos agent` drops variables whose value it loaded from .env, the provider key included.
+            "DIMOS_EVAL_API_KEY": os.environ[self._key_env],
+        }
+        # This adapter builds a fresh environment. Preserve the origin of inherited
+        # settings so the child CLI can filter them before starting the gateway.
+        loaded = dotenv_keys().intersection(inherited).difference(overrides)
+        if loaded:
+            inherited[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
+        return inherited | overrides
 
     def _process_events(
         self, proc: subprocess.Popen[bytes], paths: RunPaths, deadline: float
     ) -> Generator[dict[str, JsonValue], None, None]:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            while True:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError
-                if proc.poll() is not None:
-                    raise RuntimeError("dimcode gateway exited during startup; see pi-stderr.txt")
-                try:
-                    sock.connect(str(self._runtime_dir / "dimcode.sock"))
-                    break
-                except (FileNotFoundError, ConnectionRefusedError):
-                    time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
-            commands = iter(
-                (
-                    NewSession(str(paths.workspace)),
-                    SelectModel(self.config.provider, self.config.model),
-                    Prompt((paths.workspace / "dimcode-prompt.txt").read_text()),
-                )
-            )
-
-            def send(command: GatewayCommand) -> str:
-                request_id = str(uuid4())
-                sock.sendall(
-                    gateway_request.dump_json(GatewayRequest(request_id, command), by_alias=True)
-                    + b"\n"
-                )
-                return request_id
-
-            request_id = send(next(commands))
-            closing = False
-            with sock.makefile("rb", buffering=0) as incoming:
-                for record in read_pi_events(incoming, deadline):
-                    packet = gateway_packet.validate_python(record)
-                    if closing:
-                        continue  # the gateway acks and closes; keep the pipe open until then
-                    if isinstance(packet, GatewayResponse) and packet.id == request_id:
-                        if packet.error:
-                            raise RuntimeError(packet.error)
-                        command = next(commands, None)
-                        if command is not None:
-                            if isinstance(command, Prompt):
-                                self._check_tools_ready(paths)
-                            request_id = send(command)
-                    elif isinstance(packet, GatewayEvent):
-                        event = packet.event
-                        if event["type"] == "turn_error":
-                            raise RuntimeError(str(event.get("message", "dimcode turn failed")))
-                        if event["type"] == "idle":
-                            send(Shutdown())
-                            closing = True
-                            continue
-                        yield event
-            if not closing:
-                raise RuntimeError("dimcode disconnected before completion")
+        assert proc.stdout is not None
+        for record in read_pi_events(proc.stdout, deadline):
+            line = _run_line.validate_python(record)
+            if isinstance(line, OutcomeLine):
+                if isinstance(line.outcome, Unanswered):
+                    raise RuntimeError(f"dimcode run ended unanswered: {line.outcome.reason}")
+            elif isinstance(line.item, AssistantItem):
+                yield {"type": "message_end", "message": line.item.message}
+            elif isinstance(line.item, ToolResultItem):
+                result = line.item.result
+                yield {
+                    "type": "tool_execution_end",
+                    "toolCallId": result.tool_call_id,
+                    "result": {"content": result.content},
+                }

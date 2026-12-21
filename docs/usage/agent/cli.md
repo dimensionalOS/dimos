@@ -1,6 +1,6 @@
 # Command line
 
-`dimos agent` is the command line for the agent. Python's `dimos agent` in [agent.py](/dimos/cli/commands/agent.py)
+`dimcode`, also `dimos agent`, is the command line for the agent. Its Python side in [agent.py](/dimos/cli/commands/agent.py)
 builds this package when it changed and runs `node dist/cli.js`, which [build.mjs](/dimos/agents/build.mjs) bundles from
 [main.ts](/dimos/agents/cli/main.ts). `main.ts` parses the arguments and runs one command from [commands/](/dimos/agents/cli/commands/). You come here to
 add a command.
@@ -28,7 +28,7 @@ until a gateway answers, so a command first checks for one with `gatewayState` o
 | `stop`                                                | Stops the gateway                                                                                                           |
 | `version`                                             | Prints this build                                                                                                           |
 
-`dimos agent` with no command starts the gateway in the background when none runs, then opens the terminal through
+`dimcode` with no command starts the gateway in the background when none runs, then opens the terminal through
 [tui.ts](/dimos/agents/cli/commands/tui.ts), which only draws it. `run` and `conversations` also start the gateway when none runs. Python
 runs `load` and `service` itself and hands every other command line to Node unparsed.
 
@@ -75,7 +75,7 @@ export const runLink: Command = async ({ paths, startGateway }) => {
 
 - `gatewayState(paths, timeoutMs)` returns `running`, `other_build`, `stopped`, `starting`, `stale_socket` or
   `not_answering`. `starting` means `ensureGateway` has spawned a gateway that has not bound the socket yet, so
-  `dimos agent` refuses to reinstall packages while it loads them.
+  `dimcode` refuses to reinstall packages while it loads them.
 - `ensureGateway(paths, command, env)` spawns the gateway detached when nothing answers and waits until it serves its
   Lifecycle object. It throws when the gateway exits first, does not serve within 60 s, or is another build.
   `CommandContext.startGateway` calls it.
@@ -89,7 +89,7 @@ export const runLink: Command = async ({ paths, startGateway }) => {
 
 ### What Python does first
 
-Python's `dimos agent` checks that `node` is version 24 or 26. Except for `gateway`, `stop` and `status`, it runs
+The Python side checks that `node` is version 24 or 26. Except for `gateway`, `stop` and `status`, it runs
 `npm ci` when `package.json` or `package-lock.json` changed and `npm run build` when a file the last build read changed.
 It drops the variables `dimos` loaded from `.env` that are not `GlobalConfig` or `McpServer` settings, so API keys
 there stay out of the gateway, and adds six that say where dimOS is. Then it replaces itself with `node dist/cli.js`.
@@ -99,7 +99,7 @@ there stay out of the gateway, and adds six that say where dimOS is. Then it rep
 | `DIMOS_ROOT`      | The dimOS checkout                                                              |
 | `DIMOS_PYTHON`    | The venv's Python                                                               |
 | `DIMOS_CLI`       | The venv's `dimos` script, which the gateway runs as `dimos agent load`         |
-| `DIMOS_MCP_URL`   | Initial server address. Each successful `dimos agent load` reports the current address. |
+| `DIMOS_MCP_URL`   | Initial server address. Each successful `dimcode load` reports the current address. |
 | `DIMOS_RUNS_DIR`  | The run registry, `~/.local/state/dimos/runs/`                                  |
 | `DIMOS_STATE_DIR` | dimOS's state directory, `~/.local/state/dimos/`                                |
 

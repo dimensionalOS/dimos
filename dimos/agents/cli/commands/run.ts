@@ -180,7 +180,7 @@ async function shownConversation(
  */
 export const printRun: Command = async (options) => {
   const prompt = options.args.join(" ").trim();
-  if (prompt === "") throw new Error("dimos agent run needs a PROMPT");
+  if (prompt === "") throw new Error("dimcode run needs a PROMPT");
   await options.startGateway();
   try {
     const client = await connect(unixSocket({ path: options.paths.socket, label: "print" }));

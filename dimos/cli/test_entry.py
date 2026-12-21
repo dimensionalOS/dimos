@@ -79,6 +79,22 @@ def test_rerun_bridge_forwards_bridge_and_global_options(
     assert global_config.transport == "lcm"
 
 
+def test_dimcode_is_dimos_agent(monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> None:
+    forward = mocker.patch("dimos.cli.commands.agent._exec_node")
+    monkeypatch.setattr(sys, "argv", ["dimcode", "run", "--json", "hello"])
+    entry = next(
+        entry_point
+        for entry_point in distribution("dimos").entry_points
+        if entry_point.name == "dimcode"
+    )
+
+    with pytest.raises(SystemExit) as exited:
+        entry.load()()
+
+    assert exited.value.code == 0
+    forward.assert_called_once_with(["run", "--json", "hello"])
+
+
 def test_entry_module_runs_the_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

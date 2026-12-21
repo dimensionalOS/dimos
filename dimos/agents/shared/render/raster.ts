@@ -44,7 +44,7 @@ export async function rowSlices(png: Buffer, { width, rowHeight, rows }: SliceSi
 }
 
 /**
- * The overview of a rendering's view previews: one preview as it is; more as dimcode's 1000-pixel-wide mosaic, where
+ * The overview of a rendering's view previews: one preview as it is; more as a 1000-pixel-wide mosaic, where
  * with three or more the first spans the top and the rest sit two to a row.
  */
 export async function overviewOf(previews: readonly Buffer[]): Promise<Buffer> {

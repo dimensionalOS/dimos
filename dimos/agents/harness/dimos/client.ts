@@ -93,7 +93,7 @@ export class RuntimeClient {
     if (this.closed) throw new Error("Runtime client is closed");
     if (endpoint === null) {
       this.disconnectRelay();
-      throw new Error("The DimOS relay is not running; run dimos agent load");
+      throw new Error("The DimOS relay is not running; run dimcode load");
     }
     const key = JSON.stringify(endpoint);
     if (this.currentRelay?.key !== key) {

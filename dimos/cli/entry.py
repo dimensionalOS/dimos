@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Console-script entry points for ``dimos`` and ``rerun-bridge``.
+"""Console-script entry points for ``dimos``, ``dimcode`` and ``rerun-bridge``.
 
 Deliberately tiny: module workers use the multiprocessing ``forkserver`` start
 method, and every worker re-runs the console script as ``__mp_main__`` before
@@ -28,6 +28,11 @@ def main() -> None:
     from dimos.cli.dimos import cli_main
 
     cli_main()
+
+
+def dimcode() -> None:
+    sys.argv = ["dimos", "agent", *sys.argv[1:]]
+    main()
 
 
 def rerun_bridge() -> None:

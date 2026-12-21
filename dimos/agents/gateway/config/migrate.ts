@@ -41,7 +41,7 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** dimcode's `config.json` gave the workspace; Pi's `settings.json` the default model, thinking level and theme. Fields of the wrong type are left out. */
+/** The old dimcode's `config.json` gave the workspace; Pi's `settings.json` the default model, thinking level and theme. Fields of the wrong type are left out. */
 function legacySettings(config: unknown, settings: unknown): LegacySettings {
   const provider = text(field(settings, "defaultProvider"));
   const modelId = text(field(settings, "defaultModel"));

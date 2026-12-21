@@ -104,7 +104,7 @@ def mcp_server_url() -> str:
                 raise BlueprintConfigError(
                     f"Default MCP endpoint {default_url} is held by another DimOS run "
                     f"({other.blueprint}, domain {other.domain_id!r}). "
-                    "Run `dimos agent load` first or set MCPSERVER__PORT."
+                    "Run `dimcode load` first or set MCPSERVER__PORT."
                 )
     return default_url
 
@@ -158,7 +158,7 @@ def load() -> LoadResult:
             if not _reaches(dialed, served):
                 raise RuntimeError(
                     f"The running McpServer serves {served}, but the agent dials {dialed}. "
-                    "Give `dimos agent` the system's MCPSERVER__HOST and MCPSERVER__PORT."
+                    "Give `dimcode` the system's MCPSERVER__HOST and MCPSERVER__PORT."
                 )
         loaded: list[str] = []
         already: list[str] = []

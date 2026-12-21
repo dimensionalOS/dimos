@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The same provider and tool contract across native Pi and dimcode runtimes."""
+"""The provider and tool contract of the native Pi runtime."""
 
 from dataclasses import replace
 import json
@@ -27,7 +27,7 @@ import pytest
 from dimos.evals.agents.conftest import NativeHarness, ScriptedProvider
 from dimos.evals.agents.lib.pi_config import RunPaths
 
-# The Pi and dimcode CLIs are installed on the self-hosted runners only (bin/install-test-clis).
+# The Pi CLI is installed on the self-hosted runners only (bin/install-test-clis).
 pytestmark = pytest.mark.self_hosted
 
 
@@ -68,7 +68,6 @@ def test_allowed_tools_execute_and_excluded_tools_do_not(
     assert result.final_metrics.total_cost_usd is not None
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["openai"], indirect=True)
 def test_missing_ripgrep_reports_an_offline_error(
     harness: NativeHarness,
@@ -98,7 +97,6 @@ def test_missing_ripgrep_reports_an_offline_error(
     )
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["google"], indirect=True)
 def test_gemini_runs_with_its_output_cap(
     harness: NativeHarness, provider: ScriptedProvider
@@ -123,16 +121,6 @@ def test_no_tools_blocks_even_a_provider_requested_call(
     assert result.extra.ended_by == "answer", result.extra
     assert all(request.get("tools", []) == [] for request in provider.requests)
     assert not (harness.workspace / "forbidden.txt").exists()
-
-
-@pytest.mark.parametrize("harness", ["dimcode"], indirect=True)
-def test_unknown_tool_fails_before_inference(
-    harness: NativeHarness, provider: ScriptedProvider
-) -> None:
-    result = harness.run(harness.agent(provider, ("unknown_tool",)))
-    assert result.extra.ended_by == "error"
-    assert "unknown_tool" in result.extra.error
-    assert provider.requests == []
 
 
 def test_missing_runtime_extension_fails_before_inference(
@@ -198,7 +186,6 @@ def test_excluded_keyword_in_workspace_path_is_not_a_hit(
     assert result.extra.blocked_calls == 0
 
 
-@pytest.mark.parametrize("harness", ["pi"], indirect=True)
 @pytest.mark.parametrize("provider", ["openai"], indirect=True)
 def test_no_dimos_strips_dimos_from_the_environment(
     harness: NativeHarness,

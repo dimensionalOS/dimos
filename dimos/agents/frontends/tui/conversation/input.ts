@@ -114,7 +114,7 @@ class MentionAutocomplete extends CombinedAutocompleteProvider {
 
 /**
  * pi-tui's Editor with slash-command and mention autocomplete, an Esc hook and a masked secret mode in which keys go
- * to a disposable ChatInput. Moved from dimcode input.ts.
+ * to a disposable ChatInput.
  */
 export class PromptEditor extends Editor {
   private readonly streams: () => readonly StreamRef[];

@@ -41,6 +41,8 @@ def agent_class(module: str) -> type[EvalSubject]:
     """The one agent class defined in *module* — an agent is a module."""
     from dimos.evals.agents.base import EvalSubject
 
+    if module == "dimos.evals.agents.dimos_agent":
+        module = "dimos.evals.agents.dimcode"
     mod = importlib.import_module(module)
     found = [
         v

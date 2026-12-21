@@ -27,7 +27,6 @@ from typing import Any
 from pydantic import JsonValue, TypeAdapter
 import pytest
 
-from dimos.evals.agents.dimcode import DimcodeAdapter
 from dimos.evals.agents.lib import pi_config
 from dimos.evals.agents.lib.pi_config import Provider
 from dimos.evals.agents.pi import PiAdapter
@@ -198,7 +197,6 @@ def provider(
 
 @dataclass(frozen=True)
 class NativeHarness:
-    adapter: type[PiAdapter]
     cli: str
     root: Path
     environment: RunningEnvironment
@@ -213,7 +211,7 @@ class NativeHarness:
     def agent(
         self, provider: ScriptedProvider, allowed: tuple[str, ...] | None, **overrides: Any
     ) -> PiAdapter:
-        return self.adapter(
+        return PiAdapter(
             cli=self.cli,
             allowed_tools=allowed,
             provider=provider.name,
@@ -224,7 +222,7 @@ class NativeHarness:
         )
 
     def run(self, agent: PiAdapter) -> Trajectory:
-        # Includes cold CLI/gateway startup: macOS can spend over 10s before
+        # Includes cold CLI startup: macOS can spend over 10s before
         # the first request reaches the local provider.
         result = agent.run(
             "Inspect selected observations.", self.environment, self.root, timeout_s=30
@@ -243,12 +241,11 @@ class NativeHarness:
         return result
 
 
-@pytest.fixture(params=["pi", "dimcode"])
-def harness(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[NativeHarness]:
-    name = str(request.param)
-    executable = shutil.which(os.environ.get(f"EVAL_{name.upper()}_CLI", name))
+@pytest.fixture
+def harness(tmp_path: Path) -> Iterator[NativeHarness]:
+    executable = shutil.which(os.environ.get("EVAL_PI_CLI", "pi"))
     if executable is None:
-        pytest.skip(f"requires installed {name}")
+        pytest.skip("requires installed pi")
     if shutil.which("rg") is None:
         pytest.skip(
             "requires ripgrep (rg) on PATH; run bin/install-test-clis and add "
@@ -260,7 +257,6 @@ def harness(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[NativeHa
         stream = store.stream("facts", str)
         stream.append("selected-observation", ts=1)
         yield NativeHarness(
-            DimcodeAdapter if name == "dimcode" else PiAdapter,
             executable,
             run_dir,
             RunningEnvironment(mcp_url="", streams=(stream,), artifacts={}),

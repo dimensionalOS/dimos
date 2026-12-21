@@ -9,7 +9,7 @@ import { done, refused } from "#dimos/agents/shared/protocol/outcome.ts";
 
 /**
  * Every built-in pi-ai provider, then `extra` (the faux provider in tests), with credentials in `authFile` through
- * pi-coding-agent's AuthStorage, the store that wrote dimcode's auth.json. `modelsFile`, when it exists, overrides
+ * pi-coding-agent's AuthStorage, the store that wrote the old dimcode's auth.json. `modelsFile`, when it exists, overrides
  * providers in pi's models.json format. A malformed one leaves the providers as built in and goes to `report`. The
  * catalog stays in memory; `refreshCatalog` downloads its newest models.
  */

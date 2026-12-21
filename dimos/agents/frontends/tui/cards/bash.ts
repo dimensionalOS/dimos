@@ -18,7 +18,7 @@ function commandOf(call: ToolCall): string {
 
 /**
  * `$ command`, a loader with uv stage detection, the last 12 lines while running and 3 when done; `/expand` shows
- * Pi's full bash card. Moved from dimcode bash-log.ts.
+ * Pi's full bash card.
  */
 export class BashCard implements ToolCard {
   readonly call: ToolCall;
