@@ -14,6 +14,7 @@
 
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -27,7 +28,7 @@ _TIMEOUT = 30
 @pytest.fixture
 def repl():
     proc = subprocess.Popen(
-        ["python3", "-i"],
+        [sys.executable, "-i"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

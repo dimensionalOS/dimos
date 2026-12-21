@@ -22,8 +22,10 @@ import contextlib
 import importlib
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import pickle
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +41,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out
 from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
@@ -54,6 +57,7 @@ from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
+from dimos.utils.testing.waiting import wait_until
 
 _ECHO = str(Path(__file__).parent / "demos" / "native_echo.py")
 
@@ -80,6 +84,15 @@ def parse_cli_args(raw: list[str]) -> dict[str, str]:
 def read_json_file(path: str) -> dict[str, str]:
     """Read and parse --key value pairs from the echo output file."""
     return parse_cli_args(json.loads(Path(path).read_text()))
+
+
+def args_written(path: str) -> bool:
+    """True once the echo binary has finished writing its args to ``path``."""
+    try:
+        read_json_file(path)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    return True
 
 
 class StubNativeConfig(NativeModuleConfig):
@@ -312,6 +325,40 @@ def run_build(tmp_path: Path, mocker, *, build_native: bool) -> Path:
     finally:
         module.stop()
     return sentinel
+
+
+def test_restart_relaunches_the_binary_with_new_config_on_the_same_address(
+    args_file: str,
+) -> None:
+    """A fragment's restart relaunches the binary under its Host's rpc namespace, on the same topics."""
+    namespace = "runs/run-1/hosts/aos/modules"
+    blueprint = StubNativeModule.blueprint(output_file=args_file).global_config(viewer="none")
+    coordinator = ModuleCoordinator.build(blueprint, module_rpc_namespace=namespace)
+    try:
+        wait_until(lambda: args_written(args_file), timeout=math.inf)
+        before = read_json_file(args_file)
+        Path(args_file).unlink()
+
+        new_param = float(before["some_param"]) + 1
+        coordinator.restart_module(
+            "stubnativemodule", reload_source=False, config={"some_param": new_param}
+        )
+
+        wait_until(lambda: args_written(args_file), timeout=math.inf)
+        assert read_json_file(args_file) == {**before, "some_param": str(new_param)}
+        # Its own RPC waits for the reply with no limit, so the query is retried until the module answers.
+        unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
+        unlimited.start()
+        same_address = RPCClient.remote(
+            StubNativeModule, f"{namespace}/StubNativeModule", rpc=unlimited
+        )
+        try:
+            assert same_address.get_config()["some_param"] == new_param
+        finally:
+            same_address.stop_rpc_client()
+            unlimited.stop()
+    finally:
+        coordinator.stop()
 
 
 def test_existing_executable_skips_build(tmp_path: Path, mocker) -> None:
