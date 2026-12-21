@@ -1,0 +1,118 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dimos.agents.graph.live_graph import LiveGraphBuilder
+from dimos.agents.graph.observation import (
+    GraphDetection,
+    camera_info_from_intrinsic,
+    pose_stamped_from_matrix,
+)
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+
+_K = np.array(
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+    dtype=np.float64,
+)
+
+
+class _BoxSegmenter:
+    def detect(self, image: Image) -> list[GraphDetection]:
+        del image
+        return [GraphDetection(label="oven", kind="object", uv=(0, 0), bbox=(0, 0, 1, 1))]
+
+
+def _color(ts: float) -> Image:
+    rgb = np.zeros((4, 4, 3), dtype=np.uint8)
+    rgb[:, :] = (10, 20, 30)
+    return Image.from_numpy(rgb, format=ImageFormat.RGB, ts=ts)
+
+
+def _depth(ts: float) -> Image:
+    depth = np.full((4, 4), 1200, dtype=np.uint16)
+    return Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=ts)
+
+
+def _pose(x: float, ts: float):
+    matrix = np.eye(4, dtype=np.float64)
+    matrix[0, 3] = x
+    return pose_stamped_from_matrix(matrix, ts)
+
+
+@pytest.fixture
+def builder(tmp_path: Path) -> Iterator[LiveGraphBuilder]:
+    module = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=True,
+        sparse_stride=1,
+    )
+    module.set_segmenter(_BoxSegmenter())
+    yield module
+    module.stop()
+
+
+def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_odom(_pose(0.0, 0.0))
+    builder._on_depth(_depth(0.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1_700_000_000.0))
+    builder._on_odom(_pose(5.0, 1.0))
+    builder._on_depth(_depth(1.0))
+
+    assert builder.process_pending() == 1
+    first = builder._index.describe(0)
+    assert first["label"] == "oven"
+    assert first["center"][0] == pytest.approx(0.0, abs=0.2)
+    assert builder._index.labels() == {"oven": 1}
+
+
+def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: Path) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_odom(_pose(0.0, 0.0))
+    builder._on_depth(_depth(0.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1_700_000_000.0))
+    assert builder.process_pending() == 1
+
+    restarted = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=True,
+        sparse_stride=1,
+    )
+    restarted.set_segmenter(_BoxSegmenter())
+    assert restarted.restore_memory() is True
+    restarted._on_odom(_pose(0.0, 0.0))
+    restarted._on_depth(_depth(0.0))
+    restarted._on_color_camera_info(info)
+    restarted._on_depth_camera_info(info)
+    restarted._on_color(_color(1_700_000_100.0))
+    restarted.process_pending()
+    snapshot = restarted._index.snapshot()
+    restarted.stop()
+
+    assert snapshot["stats"]["n_frames"] == 1
+    assert snapshot["stats"]["n_objects"] == 1
+    assert snapshot["objects"][0]["label"] == "oven"

@@ -133,6 +133,14 @@ class GraphIndex:
         with self._lock:
             return bool(self._frames)
 
+    def has_time(self, t: float, tol: float = 1e-3) -> bool:
+        """Whether a keyframe with this timestamp is already stored."""
+        with self._lock:
+            return any(
+                abs(float(frame.get("t") or 0.0) - float(t)) <= tol
+                for frame in self._frames.values()
+            )
+
     def labels(self) -> dict[str, int]:
         counts: dict[str, int] = defaultdict(int)
         with self._lock:

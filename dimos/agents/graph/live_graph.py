@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
 import threading
 import time
@@ -45,6 +46,9 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_PAIR_TOL_S = 0.05
+_BUFFER_LIMIT = 400
 
 
 class LiveGraphBuilderConfig(ModuleConfig):
@@ -87,16 +91,20 @@ class LiveGraphBuilder(Module):
             source={"kind": "m20-graph-agent", "mode": "live"},
         )
         self._lock = threading.Lock()
-        self._latest_color: Image | None = None
-        self._latest_pose: PoseStamped | None = None
-        self._latest_depth: Image | None = None
+        self._colors: deque[Image] = deque(maxlen=_BUFFER_LIMIT)
+        self._poses: deque[PoseStamped] = deque(maxlen=_BUFFER_LIMIT)
+        self._depths: deque[Image] = deque(maxlen=_BUFFER_LIMIT)
+        self._color_infos: deque[CameraInfo] = deque(maxlen=_BUFFER_LIMIT)
+        self._depth_infos: deque[CameraInfo] = deque(maxlen=_BUFFER_LIMIT)
         self._latest_color_k: NDArray[np.float64] | None = None
         self._latest_depth_k: NDArray[np.float64] | None = None
         self._frame_id = 0
         self._last_keyframe_t = 0.0
         self._saw_live = threading.Event()
         self._stop = threading.Event()
+        self._work = threading.Event()
         self._fallback_thread: threading.Thread | None = None
+        self._ingest_thread: threading.Thread | None = None
         self._segmenter: GraphSegmenter | None = None
         self._segmenter_ready = False
         self._memory_dir = resolve_memory_dir(self.config.memory_dir)
@@ -115,6 +123,12 @@ class LiveGraphBuilder(Module):
         self.register_disposable(
             Disposable(self.depth_camera_info.subscribe(self._on_depth_camera_info))
         )
+        self._ingest_thread = threading.Thread(
+            target=self._ingest_loop,
+            name="graph-ingest",
+            daemon=True,
+        )
+        self._ingest_thread.start()
         if self.config.fallback_episode:
             self._fallback_thread = threading.Thread(
                 target=self._fallback_if_idle,
@@ -126,9 +140,13 @@ class LiveGraphBuilder(Module):
     @rpc
     def stop(self) -> None:
         self._stop.set()
+        self._work.set()
         thread = self._fallback_thread
         if thread is not None:
             thread.join(timeout=2.0)
+        ingest = self._ingest_thread
+        if ingest is not None:
+            ingest.join(timeout=2.0)
         self._persist()
         super().stop()
 
@@ -158,6 +176,8 @@ class LiveGraphBuilder(Module):
 
     def ingest_observation(self, observation: GraphObservation) -> None:
         """Shared live/replay entry. Replay and stream callbacks both land here."""
+        if self._index.has_time(observation.t):
+            return
         if observation.sparse_depth is not None and self.config.sparse_stride > 1:
             observation.sparse_depth = sparsify_depth(
                 observation.sparse_depth, self.config.sparse_stride
@@ -196,57 +216,96 @@ class LiveGraphBuilder(Module):
             count += 1
         return count
 
+    def process_pending(self) -> int:
+        """Pair buffered stream samples and ingest ready keyframes."""
+        processed = 0
+        while True:
+            observation = self._pop_ready_observation()
+            if observation is None:
+                return processed
+            min_dt = self.config.keyframe_min_dt
+            if (
+                min_dt > 0
+                and self._last_keyframe_t
+                and (observation.t - self._last_keyframe_t) < min_dt
+            ):
+                continue
+            self._last_keyframe_t = observation.t
+            self.ingest_observation(observation)
+            processed += 1
+
     def _on_color(self, image: Image) -> None:
         with self._lock:
-            self._latest_color = image
+            self._colors.append(image)
         self._saw_live.set()
-        self._maybe_keyframe(image.ts)
+        self._work.set()
 
     def _on_odom(self, pose: PoseStamped) -> None:
         with self._lock:
-            self._latest_pose = pose
+            self._poses.append(pose)
+        self._work.set()
 
     def _on_slam_odom(self, odom: Odometry) -> None:
         with self._lock:
-            self._latest_pose = pose_from_odom(odom)
+            self._poses.append(pose_from_odom(odom))
+        self._work.set()
 
     def _on_depth(self, depth: Image) -> None:
         with self._lock:
-            self._latest_depth = depth
+            self._depths.append(depth)
+        self._work.set()
 
     def _on_color_camera_info(self, info: CameraInfo) -> None:
         with self._lock:
+            self._color_infos.append(info)
             self._latest_color_k = intrinsic_from_camera_info(info)
+        self._work.set()
 
     def _on_depth_camera_info(self, info: CameraInfo) -> None:
         with self._lock:
+            self._depth_infos.append(info)
             self._latest_depth_k = intrinsic_from_camera_info(info)
+        self._work.set()
 
-    def _maybe_keyframe(self, ts: float) -> None:
-        min_dt = self.config.keyframe_min_dt
-        if min_dt > 0 and self._last_keyframe_t and (ts - self._last_keyframe_t) < min_dt:
-            return
+    def _ingest_loop(self) -> None:
+        while not self._stop.is_set():
+            self._work.wait(timeout=0.1)
+            self._work.clear()
+            self.process_pending()
+
+    def _pop_ready_observation(self) -> GraphObservation | None:
         with self._lock:
-            color = self._latest_color
-            pose = self._latest_pose
-            depth = self._latest_depth
-            color_k = self._latest_color_k
-            depth_k = self._latest_depth_k
+            if not self._colors or not self._poses or not self._depths:
+                return None
+            color = self._colors.popleft()
+            pose = _pop_match(self._poses, float(color.ts)) or self._poses.popleft()
+            depth = _pop_match(self._depths, float(pose.ts)) or self._depths.popleft()
+            color_info = _pop_match(self._color_infos, float(pose.ts))
+            if color_info is None and self._color_infos:
+                color_info = self._color_infos.popleft()
+            depth_info = _pop_match(self._depth_infos, float(pose.ts))
+            if depth_info is None and self._depth_infos:
+                depth_info = self._depth_infos.popleft()
             frame_id = self._frame_id
             self._frame_id += 1
-        if color is None:
-            return
-        self._last_keyframe_t = ts
-        self.ingest_observation(
-            GraphObservation(
-                frame_id=frame_id,
-                t=float(ts),
-                color=color,
-                pose=pose,
-                sparse_depth=depth,
-                color_intrinsic=color_k,
-                depth_intrinsic=depth_k,
-            )
+        color_k = (
+            intrinsic_from_camera_info(color_info)
+            if color_info is not None
+            else self._latest_color_k
+        )
+        depth_k = (
+            intrinsic_from_camera_info(depth_info)
+            if depth_info is not None
+            else self._latest_depth_k
+        )
+        return GraphObservation(
+            frame_id=frame_id,
+            t=float(pose.ts),
+            color=color,
+            pose=pose,
+            sparse_depth=depth,
+            color_intrinsic=color_k,
+            depth_intrinsic=depth_k,
         )
 
     def _fallback_if_idle(self) -> None:
@@ -285,3 +344,18 @@ class LiveGraphBuilder(Module):
         if not self.config.persist:
             return None
         return save_memory(self._index, self._memory_dir)
+
+
+def _pop_match(buf: deque[Any], ts: float) -> Any | None:
+    best_i: int | None = None
+    best_dt = _PAIR_TOL_S
+    for index, item in enumerate(buf):
+        dt = abs(float(getattr(item, "ts", 0.0)) - ts)
+        if dt <= best_dt:
+            best_dt = dt
+            best_i = index
+    if best_i is None:
+        return None
+    item = buf[best_i]
+    del buf[best_i]
+    return item
