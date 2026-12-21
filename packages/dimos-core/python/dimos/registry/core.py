@@ -38,8 +38,6 @@ optional_imports: dict[str, str] = {
     "dimos.mapping.experimental.mesh": "dimos-mapping",
     "dimos.memory.semantic_search": "dimos-models",
     "dimos.models.embedding.base": "dimos-models",
-    "dimos.robot.unitree.go2.dds.codec": "dimos-unitree",
-    "dimos.robot.unitree.go2.dds.store": "dimos-unitree",
     "dimos.visualization.rerun.bridge": "dimos-visualization",
     "dimos.visualization.rerun.websocket_server": "dimos-visualization",
     "dimos.web.relay_bridge.relay_bridge_module": "dimos-web",

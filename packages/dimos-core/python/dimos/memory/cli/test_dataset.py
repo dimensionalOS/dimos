@@ -24,7 +24,6 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos import constants
-from dimos.core.packages import MissingPackageError
 from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.dataset import (
     AmbiguousDatasetError,
@@ -75,23 +74,6 @@ def test_native_mcap_cli_and_replay_resolve_typed_stream(tmp_path):
     assert result.exit_code == 0, result.output
     assert "raw bytes" not in result.output
     assert "imu" in result.output
-
-
-def test_legacy_go2_recording_names_the_package_it_needs(tmp_path, uninstall):
-    path = tmp_path / "legacy.mcap"
-    with path.open("wb") as output:
-        writer = Writer(output)
-        writer.start(profile="ros2")
-        writer.register_channel(topic="rt/utlidar/imu", message_encoding="cdr", schema_id=0)
-        writer.finish()
-    uninstall("dimos-unitree", "dimos.robot.unitree.go2.dds.codec")
-
-    with pytest.raises(MissingPackageError) as error:
-        open_dataset(path)
-
-    assert str(error.value) == (
-        "a legacy Go2 DDS recording needs dimos-unitree: pip install dimos-unitree==1.2.3"
-    )
 
 
 @pytest.mark.parametrize("topic", ["telemetry", "control_log"])
