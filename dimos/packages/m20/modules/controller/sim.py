@@ -84,6 +84,19 @@ def _real_action_clip() -> float:
     return float(clip)
 
 
+# zero_command's hold groups (config.rs WheelHold): the wheels (fl, fr, hl, hr) whose mean position is held.
+_WHEEL_HOLD_GROUPS = {
+    "wheels": ((0,), (1,), (2,), (3,)),
+    "sides": ((0, 2), (1, 3)),
+    "common": ((0, 1, 2, 3),),
+}
+
+
+def _zero_command() -> dict[str, Any]:
+    """The real controller's [states.rl_control.zero_command]: what it does with the wheels at a zero command."""
+    return dict(_real_controller()["states"]["rl_control"]["zero_command"])
+
+
 class M20ControllerSimConfig(SimBodyConfig):
     usd: UsdModel = Field(default_factory=m20_sim_usd)
     joint_names: tuple[str, ...] = tuple(f"m20/{joint}" for joint in M20_POLICY_JOINTS)
@@ -107,6 +120,8 @@ class M20ControllerSimConfig(SimBodyConfig):
     reading_timeout_s: float = Field(
         default_factory=lambda: _real_controller()["safety"]["imu_timeout_s"]
     )
+    # The real controller's zero_command (state_machine.rs zero_command_wheels): at a zero command the wheels' common-mode velocity target is cancelled and their positions held where they stopped, else the policy's wheel bias and any slope roll the robot away.
+    zero_command: dict[str, Any] = Field(default_factory=_zero_command)
 
 
 class M20ControllerSim(SimBody):
@@ -131,6 +146,10 @@ class M20ControllerSim(SimBody):
         self._body_from_imu = Rotation.identity()
         self._limits = real_target_limits(self.config.joint_names)
         self._last_targets: np.ndarray | None = None
+        # Each joint's kp for the command act() last gave (a held wheel's is zero_command's hold_kp).
+        self._last_kp = np.array([kp for kp, _ in self._gains.values()])
+        # zero_command's wheel positions, held since the command went to zero.
+        self._wheel_hold: np.ndarray | None = None
         self._holding = False
         self._reading_realtime = False
 
@@ -179,7 +198,7 @@ class M20ControllerSim(SimBody):
         async for _ in wall_ticks(self.config.rate_hz):
             command = self.act()
             if command is not None:
-                await self.handle_position_command(command)
+                await self.handle_position_command(command, kp=tuple(self._last_kp))
                 self.joint_command.publish(command)
 
     def _readings(self, now: float) -> tuple[np.ndarray, Imu] | str:
@@ -208,7 +227,7 @@ class M20ControllerSim(SimBody):
         return readings, imu
 
     def act(self) -> JointState | None:
-        """One policy step on the latest joint states and IMU sample, as the joints' command; None until it has stepped once, the last leg targets with the wheels stopped while it cannot step."""
+        """One policy step on the latest joint states and IMU sample, as the joints' command; None until it has stepped once, its last targets with the wheels' velocities at zero while it cannot step."""
         names = list(self.config.joint_names)
         now = time.time()
         stepped_on = self._readings(now)
@@ -238,10 +257,36 @@ class M20ControllerSim(SimBody):
         legs = np.arange(len(targets)) < LEG_JOINTS
         # The legs go to their targets; the wheels' targets are velocities, with their positions left free.
         position = np.where(legs, targets, readings[:, 0])
-        # With no command the wheels hold still, or the policy's wheel targets creep it about a centimeter a second.
-        wheels = targets if command.any() else np.zeros_like(targets)
-        velocity = np.where(legs, 0.0, wheels)
+        velocity = np.where(legs, 0.0, targets)
+        kp = np.array([kp for kp, _ in self._gains.values()])
+        self._zero_command_wheels(command, readings[:, 0], position, velocity, kp)
         self._last_targets = position
+        self._last_kp = kp
         return JointState(
             ts=now, name=names, position=position.tolist(), velocity=velocity.tolist()
         )
+
+    def _zero_command_wheels(
+        self,
+        command: np.ndarray,
+        q: np.ndarray,
+        position: np.ndarray,
+        velocity: np.ndarray,
+        kp: np.ndarray,
+    ) -> None:
+        """The real controller's zero_command (state_machine.rs zero_command_wheels), on this step's wheel targets in place: at a zero command the 4 wheel velocity targets lose their mean and the wheels are sprung back (hold_kp) to their positions at the stop."""
+        zero_command = self.config.zero_command
+        if command.any():
+            self._wheel_hold = None
+            return
+        wheels = np.arange(LEG_JOINTS, len(velocity))
+        if zero_command["cancel_wheel_drift"]:
+            velocity[wheels] -= velocity[wheels].mean()
+        hold_kp = zero_command["hold_kp"]
+        if hold_kp > 0.0:
+            if self._wheel_hold is None:
+                self._wheel_hold = q[wheels].copy()
+            for group in map(list, _WHEEL_HOLD_GROUPS[zero_command.get("hold", "wheels")]):
+                error = (self._wheel_hold[group] - q[wheels[group]]).mean()
+                kp[wheels[group]] = hold_kp
+                position[wheels[group]] = q[wheels[group]] + error

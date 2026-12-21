@@ -261,7 +261,10 @@ class SimBody(SimHardware):
         yield
         self._world.close()
 
-    async def handle_position_command(self, command: JointState) -> None:
+    async def handle_position_command(
+        self, command: JointState, kp: Sequence[float] | None = None
+    ) -> None:
+        """Drives ``command``'s joints with their gains; ``kp``, when given, is each joint's kp for this command instead (a controller holding a velocity joint in place)."""
         # Until the world shows this robot, it has no joints to command.
         if self._world.entity(self.namespace) is None:
             return
@@ -283,7 +286,7 @@ class SimBody(SimHardware):
                     # A joint given a velocity (a wheel) is driven toward it through its kd.
                     velocity=tuple(command.velocity) if command.velocity else zeros,
                     effort=zeros,
-                    kp=tuple(kp for kp, _ in gains),
+                    kp=tuple(kp) if kp is not None else tuple(kp for kp, _ in gains),
                     kd=tuple(kd for _, kd in gains),
                 ),
             )

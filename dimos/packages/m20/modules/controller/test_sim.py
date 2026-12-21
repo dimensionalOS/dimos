@@ -123,6 +123,7 @@ async def test_a_step_on_spoiled_readings_holds_the_last_leg_targets_with_the_wh
     assert len(policy.commands) == steps, "the policy stepped on spoiled readings"
     assert held.position == walking.position
     assert held.velocity == [0.0] * len(held.velocity)
+    assert controller._last_kp.tolist() == [kp for kp, _ in controller._gains.values()]
     # fresh readings again: it steps again
     _joints(controller)
     await _imu(controller)
@@ -158,7 +159,7 @@ def test_the_policy_keeps_its_clipped_action_as_the_next_last_action() -> None:
     assert policy._last_action.tolist() == [100.0] * len(M20_POLICY_JOINTS)
 
 
-async def test_legs_go_to_their_targets_and_wheels_turn_only_on_a_command(
+async def test_legs_go_to_their_targets_and_wheels_lose_their_common_mode_at_a_zero_command(
     controller: M20ControllerSim,
 ) -> None:
     _joints(controller)
@@ -166,15 +167,41 @@ async def test_legs_go_to_their_targets_and_wheels_turn_only_on_a_command(
     standing = controller.act()
     assert standing is not None
     assert standing.position[:LEG_JOINTS] == _TARGETS[:LEG_JOINTS].tolist()
-    # the wheels' positions are left where they are, their velocities held at zero with no command
+    # the real controller's zero_command: the wheel velocity targets' mean is cancelled, the differential stays
+    wheels = _TARGETS[LEG_JOINTS:]
+    assert np.allclose(standing.velocity[LEG_JOINTS:], wheels - wheels.mean())
+    assert standing.velocity[:LEG_JOINTS] == [0.0] * LEG_JOINTS
+    # and the wheels are held where they stopped, with its hold_kp
     assert standing.position[LEG_JOINTS:] == [0.5] * (len(_TARGETS) - LEG_JOINTS)
-    assert standing.velocity == [0.0] * len(_TARGETS)
+    hold_kp = controller.config.zero_command["hold_kp"]
+    assert controller._last_kp[LEG_JOINTS:].tolist() == [hold_kp] * (len(_TARGETS) - LEG_JOINTS)
 
     await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
     walking = controller.act()
     assert walking is not None
-    assert walking.velocity[LEG_JOINTS:] == _TARGETS[LEG_JOINTS:].tolist()
+    assert walking.velocity[LEG_JOINTS:] == wheels.tolist()
+    assert controller._last_kp[LEG_JOINTS:].tolist() == [0.0] * (len(_TARGETS) - LEG_JOINTS)
     assert controller._policy.commands[-1].tolist() == [0.4, 0.0, 0.0]  # type: ignore[union-attr]
+
+
+async def test_held_wheels_spring_back_to_where_they_stopped(controller: M20ControllerSim) -> None:
+    _joints(controller, position=0.5)
+    await _imu(controller)
+    controller.act()
+    # rolled 0.1 rad on: the common hold puts each wheel's target 0.1 rad back
+    _joints(controller, position=0.6)
+    rolled = controller.act()
+    assert rolled is not None
+    assert np.allclose(rolled.position[LEG_JOINTS:], 0.5)
+    # a command lets them go; the next zero command holds them where they are then
+    await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
+    controller.act()
+    controller.config.command_timeout_s = 0.0
+    await controller.handle_cmd_vel(Twist(linear=Vector3(0.4, 0.0, 0.0)))
+    _joints(controller, position=0.9)
+    stopped = controller.act()
+    assert stopped is not None
+    assert np.allclose(stopped.position[LEG_JOINTS:], 0.9)
 
 
 async def test_a_cmd_vel_past_its_timeout_is_no_command(controller: M20ControllerSim) -> None:
