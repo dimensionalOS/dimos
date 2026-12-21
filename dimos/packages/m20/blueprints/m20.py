@@ -170,7 +170,6 @@ def m20_relocalization(
     map_file: str | None = None,
     world_frame: str = constants.world_frame,
     odom_frame: str | None = constants.map_frame,
-    first_fix: Literal["search", "world"] = "search",
 ) -> Blueprint:
     """Continuous relocalization against the premap from the scans on `lidar`, moving `odom_frame` under world (None: placing only the premap, as when a fixed edge holds odometry's frame)."""
     attempt_after_frames = attempt_after_frames or []
@@ -196,7 +195,6 @@ def m20_relocalization(
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
         relocalize_once=False,
-        first_fix=first_fix,
         new_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
         match_interval_s=0.0,
@@ -611,8 +609,6 @@ def m20_sim(
                     world_frame=spawn.frame.partition("/")[0],
                     # the spawn point holds the map frame by a fixed edge: the fix places the premap, not the map
                     odom_frame=None,
-                    # the premap is built in the scene's frame: refine from there, as a whole-street search finds look-alike spots
-                    first_fix="world",
                 )
             ]
             if premap
