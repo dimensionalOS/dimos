@@ -161,6 +161,7 @@ def train_ppo(
     seed: int = 42,
     resume_from: Path | None = None,
     init_log_std: float = -0.7,
+    bc_anchor_coef: float = 0.0,
 ) -> dict[str, float]:
     torch.manual_seed(seed)
     device = torch.device(env_cfg.device)
@@ -171,11 +172,23 @@ def train_ppo(
     )
     obs_norm = RunningObsNorm(env.OBS_DIM).to(device)
     ac = GaussianActorCritic(env.OBS_DIM, env.ACT_DIM, init_log_std=init_log_std).to(device)
+    bc_ref_actor: ActorMLP | None = None
+    bc_ref_obs_norm: RunningObsNorm | None = None
     if resume_from is not None:
         ckpt = torch.load(resume_from, map_location=device, weights_only=False)
         ac.actor.load_state_dict(ckpt["actor_state_dict"])
         obs_norm.load_state_dict(ckpt["obs_norm_state_dict"])
         print(f"Resumed actor & obs_norm from {resume_from} (iter={ckpt.get('iteration')})", flush=True)
+        if bc_anchor_coef > 0.0:
+            bc_ref_actor = ActorMLP(env.OBS_DIM, env.ACT_DIM).to(device)
+            bc_ref_actor.load_state_dict(ckpt["actor_state_dict"])
+            bc_ref_actor.eval()
+            for p in bc_ref_actor.parameters():
+                p.requires_grad_(False)
+            bc_ref_obs_norm = RunningObsNorm(env.OBS_DIM).to(device)
+            bc_ref_obs_norm.load_state_dict(ckpt["obs_norm_state_dict"])
+            bc_ref_obs_norm.eval()
+            print(f"Enabled frozen BC manifold anchor (coef={bc_anchor_coef})", flush=True)
     actor_params = [*ac.actor.parameters(), ac.log_std]
     critic_params = list(ac.critic.parameters())
     opt = torch.optim.AdamW(
@@ -249,7 +262,13 @@ def train_ppo(
             ret = adv + val_buf
 
         # 2. PPO minibatch updates with adaptive KL LR scheduling (IsaacLab / RSL-RL recipe!).
-        b_obs = obs_norm(obs_buf.reshape(-1, env.OBS_DIM)).detach()
+        b_raw_obs = obs_buf.reshape(-1, env.OBS_DIM).detach()
+        b_obs = obs_norm(b_raw_obs).detach()
+        b_bc_act = (
+            bc_ref_actor(bc_ref_obs_norm(b_raw_obs)).detach()
+            if (bc_ref_actor is not None and bc_ref_obs_norm is not None)
+            else None
+        )
         b_act = act_buf.reshape(-1, env.ACT_DIM).detach()
         b_logp = logp_buf.reshape(-1).detach()
         b_adv = adv.reshape(-1).detach()
@@ -273,7 +292,12 @@ def train_ppo(
                 pi_loss = -torch.minimum(surr1, surr2).mean()
                 v_pred = ac.value(b_obs[idx])
                 v_loss = 0.5 * (v_pred - b_ret[idx]).pow(2).mean()
-                loss = pi_loss + value_coef * v_loss - entropy_coef * ent
+                bc_loss = (
+                    (dist.mean - b_bc_act[idx]).pow(2).mean()
+                    if b_bc_act is not None
+                    else torch.zeros((), device=device)
+                )
+                loss = pi_loss + value_coef * v_loss - entropy_coef * ent + bc_anchor_coef * bc_loss
 
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
@@ -355,6 +379,7 @@ def main() -> None:
     parser.add_argument("--strict-bottles", action="store_true")
     parser.add_argument("--max-joint-step", type=float, default=0.22)
     parser.add_argument("--init-log-std", type=float, default=-0.7)
+    parser.add_argument("--bc-anchor-coef", type=float, default=0.0)
     args = parser.parse_args()
 
     cfg: StandingToteEnvConfig | StandingPlaceEnvConfig
@@ -387,6 +412,7 @@ def main() -> None:
         seed=args.seed,
         resume_from=args.resume_from,
         init_log_std=args.init_log_std,
+        bc_anchor_coef=args.bc_anchor_coef,
     )
     print(f"DONE PPO {args.task}: {summary}", flush=True)
 
