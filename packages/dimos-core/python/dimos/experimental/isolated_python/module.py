@@ -86,8 +86,9 @@ def contract_rpc_names(module_class: type[IsolatedPythonModule]) -> frozenset[st
 class IsolatedPythonModule(NativeModule):
     """A host RPC contract implemented by an isolated Python subclass.
 
-    Contract classes set :attr:`implementation` to an import reference in a
-    repository project selected by :attr:`project_dir`. Contract RPCs are
+    Contract classes set :attr:`implementation` to an import reference in the
+    project :attr:`project_dir` names, a folder of the package's ``native_python/``
+    (``packages/<package>/native_python/<project_dir>``). Contract RPCs are
     forwarded to the concrete runtime subclass. Framework and lifecycle RPCs
     remain on the host facade.
 
@@ -127,9 +128,15 @@ class IsolatedPythonModule(NativeModule):
                 return getattr(client, name)
         return super().__getattribute__(name)
 
+    @classmethod
+    def runtime_project_path(cls) -> Path:
+        """Where the runtime project sits: ``native_python/<project_dir>`` of the contract's package."""
+        package = get_project_root() / Path(cls.dimos_project_dir).parent
+        return package / "native_python" / cls.project_dir
+
     @property
     def runtime_project(self) -> Path:
-        project = get_project_root() / self.project_dir
+        project = self.runtime_project_path()
         if not project.is_dir():
             raise FileNotFoundError(
                 f"Isolated Python runtime project is missing: {project}; "

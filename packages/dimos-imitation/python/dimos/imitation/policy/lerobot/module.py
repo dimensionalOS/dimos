@@ -116,7 +116,7 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
 class LeRobotPolicyModule(IsolatedPythonModule):
     """Convert live image and joint-state observations into joint targets."""
 
-    project_dir = "native/python/lerobot"
+    project_dir = "lerobot"
     dimos_project_dir = "packages/dimos-imitation/python"
     implementation = "dimos_lerobot.runtime:LeRobotPolicyRuntime"
     config: LeRobotPolicyModuleConfig

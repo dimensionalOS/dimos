@@ -98,7 +98,11 @@ def test_collection_skips_nested_projects_but_not_workspace_members(
     (tmp_path / "pyproject.toml").symlink_to(DIMOS_PROJECT_ROOT / "pyproject.toml")
     member = "packages/member/python"
     # Projects with their own pyproject.toml that are not workspace members.
-    nested = ["packages/member/python/isolated", "packages/member/crates/y/py", "native/python/x"]
+    nested = [
+        "packages/member/python/isolated",
+        "packages/member/crates/y/py",
+        "packages/member/native_python/x",
+    ]
     # A checkout from before the code moved into packages/ still has the two old places.
     for folder in ["dimos", "experimental/gateway/tests", member, *nested]:
         (tmp_path / folder).mkdir(parents=True)

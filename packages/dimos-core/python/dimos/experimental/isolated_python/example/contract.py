@@ -38,7 +38,7 @@ class Config(IsolatedPythonModuleConfig):
 class ExampleExternal(IsolatedPythonModule):
     """Multiply incoming integers in an isolated Python environment."""
 
-    project_dir = "native/python/example"
+    project_dir = "example"
     dimos_project_dir = "packages/dimos-core/python"
     implementation = "example_external.runtime:ExampleExternalRuntime"
     config: Config

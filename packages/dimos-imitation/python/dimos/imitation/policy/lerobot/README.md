@@ -2,7 +2,7 @@
 
 `LeRobotPolicyModule` runs trained LeRobot policies in a managed Python-native
 subprocess. Its LeRobot, Transformers, Torch, and NumPy versions live in the
-`native/python/lerobot` project and do not change the main DimOS environment.
+`packages/dimos-imitation/native_python/lerobot` project and do not change the main DimOS environment.
 
 The host contract subscribes to:
 
@@ -56,7 +56,7 @@ grippers.
 Run isolated runtime checks with:
 
 ```bash
-cd native/python/lerobot
+cd packages/dimos-imitation/native_python/lerobot
 uv run --isolated --locked --group tests --with-editable ../../../packages/dimos-imitation/python python -m pytest
 uv run --isolated --locked --group tests --with-editable ../../../packages/dimos-imitation/python python -m mypy
 ```

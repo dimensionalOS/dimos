@@ -237,6 +237,6 @@ The isolated project uses standard `test_*.py` names. CI discovers the whole
 project directory, including new tests without a workflow change:
 
 ```bash
-cd native/python/lerobot
+cd packages/dimos-imitation/native_python/lerobot
 uv run --frozen --group tests --with-editable ../../../packages/dimos-imitation/python pytest dimos_lerobot
 ```

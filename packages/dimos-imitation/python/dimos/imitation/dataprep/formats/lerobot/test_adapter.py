@@ -59,7 +59,7 @@ def test_conversion_runs_module_in_checkout_policy_project(
     assert run_lerobot_dataprep(config) == tmp_path / "dataset"
 
     command = run.call_args.args[0]
-    project = get_project_root() / "native/python/lerobot"
+    project = get_project_root() / "packages/dimos-imitation/native_python/lerobot"
     assert command[:3] == ["uv", "run", "--frozen"]
     assert command[-3:] == ["python", "-m", "dimos_lerobot.dataprep"]
     assert run.call_args.kwargs["cwd"] == project

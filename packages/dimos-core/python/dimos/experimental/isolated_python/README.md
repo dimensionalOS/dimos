@@ -6,11 +6,11 @@ management. Its API is experimental and may change without compatibility aliases
 
 ## Project layout
 
-Keep the host contract in `dimos/` and its isolated project outside the package:
+Keep the host contract in `dimos/` and its isolated project in the package's `native_python/` folder:
 
 ```text
 dimos/my_module/contract.py
-native/python/my_module/
+packages/dimos-my-module/native_python/my_module/
 ├── pyproject.toml
 └── my_runtime/
     └── runtime.py
@@ -31,7 +31,7 @@ class MultiplierConfig(IsolatedPythonModuleConfig):
 
 
 class Multiplier(IsolatedPythonModule):
-    project_dir = "native/python/my_module"
+    project_dir = "my_module"  # packages/dimos-my-module/native_python/my_module
     dimos_project_dir = "packages/dimos-my-module/python"
     implementation = "my_runtime.runtime:MultiplierRuntime"
     config: MultiplierConfig
@@ -127,7 +127,7 @@ Root pytest and mypy check `dimos/`; isolated projects live outside that tree. R
 checks inside their own environment. For GraspGenX, from the repository root:
 
 ```bash
-cd native/python/graspgenx
+cd packages/dimos-manipulation/native_python/graspgenx
 export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/dimos/graspgenx-tests"
 uv run --frozen --group tests --with-editable ../../../packages/dimos-manipulation/python python -m pytest
 uv run --frozen --group lint --with-editable ../../../packages/dimos-manipulation/python python -m mypy

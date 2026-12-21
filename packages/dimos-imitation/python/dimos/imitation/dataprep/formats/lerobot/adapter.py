@@ -45,7 +45,7 @@ from dimos.utils.data import get_project_root
 
 def lerobot_project() -> Path:
     """Locate the LeRobot project in the shared checkout."""
-    return get_project_root() / LeRobotPolicyModule.project_dir
+    return LeRobotPolicyModule.runtime_project_path()
 
 
 def lerobot_dimos_project() -> Path:

@@ -27,7 +27,7 @@ from dimos.utils import data
 
 
 class Contract(IsolatedPythonModule):
-    project_dir = "native/python/test"
+    project_dir = "test"
     dimos_project_dir = "packages/dimos-core/python"
     implementation = "runtime:Runtime"
     config: IsolatedPythonModuleConfig
@@ -37,9 +37,13 @@ class Contract(IsolatedPythonModule):
         raise NotImplementedError
 
 
+def runtime_dir(root: Path, project_dir: str = Contract.project_dir) -> Path:
+    return root / Path(Contract.dimos_project_dir).parent / "native_python" / project_dir
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    runtime = tmp_path / Contract.project_dir
+    runtime = runtime_dir(tmp_path)
     runtime.mkdir(parents=True)
     (runtime / "pyproject.toml").touch()
     (runtime / "uv.lock").touch()
@@ -61,7 +65,7 @@ def test_checkout_resolution_is_lazy(mocker):
 
 @pytest.mark.parametrize("manifest", [False, True])
 def test_missing_runtime_reports_expected_path(tmp_path, monkeypatch, manifest):
-    project = tmp_path / Contract.project_dir
+    project = runtime_dir(tmp_path)
     if manifest:
         project.mkdir(parents=True)
     monkeypatch.setattr(
@@ -80,7 +84,7 @@ def test_runtime_uses_shared_checkout(tmp_path, monkeypatch, installed):
     checkout = tmp_path / "repo-main"
     (checkout / ".git").mkdir(parents=True)
     (checkout / ".git" / "index").touch()  # a finished clone has an index
-    project = checkout / Contract.project_dir
+    project = runtime_dir(checkout)
     project.mkdir(parents=True)
     (project / "pyproject.toml").touch()
     monkeypatch.setattr(
@@ -113,7 +117,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
+            str(project.parents[3] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -123,7 +127,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
+            str(project.parents[3] / Contract.dimos_project_dir),
         ]
     finally:
         module.stop()
@@ -151,7 +155,7 @@ def test_pixi_supplies_uv_when_manifest_exists(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
+            str(project.parents[3] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -174,10 +178,10 @@ def test_runtime_environment_uses_project_specific_cache(project, tmp_path, monk
         assert "UV_PYTHON" not in env
         assert Path(env["UV_PROJECT_ENVIRONMENT"]).is_relative_to(tmp_path / "cache")
         assert module._runtime_env()["UV_PROJECT_ENVIRONMENT"] == env["UV_PROJECT_ENVIRONMENT"]
-        other = tmp_path / "native/python/other"
+        other = runtime_dir(tmp_path, "other")
         other.mkdir()
         (other / "pyproject.toml").touch()
-        monkeypatch.setattr(Contract, "project_dir", "native/python/other")
+        monkeypatch.setattr(Contract, "project_dir", "other")
         assert module._runtime_env()["UV_PROJECT_ENVIRONMENT"] != env["UV_PROJECT_ENVIRONMENT"]
         assert env["EXAMPLE_SETTING"] == "configured"
     finally:

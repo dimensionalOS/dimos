@@ -640,7 +640,7 @@ jobs:
       matrix:
         include:
           - check_name: isolated-lerobot-tests
-            project: native/python/lerobot
+            project: packages/dimos-imitation/native_python/lerobot
             # The package that the contract of this project names in dimos_project_dir.
             dimos_project: packages/dimos-imitation/python
             tests: [dimos_lerobot]

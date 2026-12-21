@@ -172,7 +172,7 @@ See [offline alignment](/packages/dimos-imitation/python/dimos/imitation/datapre
 ## Run the profile-to-dataset E2E
 
 ```bash
-cd native/python/lerobot
+cd packages/dimos-imitation/native_python/lerobot
 uv run --frozen --group tests --with-editable ../../../packages/dimos-imitation/python pytest dimos_lerobot/test_profile_collection_e2e.py
 ```
 

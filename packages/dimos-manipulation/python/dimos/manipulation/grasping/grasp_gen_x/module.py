@@ -95,7 +95,7 @@ class GraspGenXError(RuntimeError):
 class GraspGenXModule(IsolatedPythonModule, GraspGeneratorModule):
     """Grasp proposals implemented in a separately locked Python environment."""
 
-    project_dir = "native/python/graspgenx"
+    project_dir = "graspgenx"
     dimos_project_dir = "packages/dimos-manipulation/python"
     implementation = "graspgenx_runtime.runtime:GraspGenXRuntimeModule"
     config: GraspGenXConfig
