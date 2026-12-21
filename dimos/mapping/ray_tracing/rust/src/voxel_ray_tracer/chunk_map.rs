@@ -107,6 +107,60 @@ impl Mask {
         self.0.iter().map(|w| w.count_ones() as usize).sum()
     }
 
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(|&w| w == 0)
+    }
+
+    fn or(&mut self, other: &Mask) {
+        for (w, o) in self.0.iter_mut().zip(other.0) {
+            *w |= o;
+        }
+    }
+
+    fn and(&self, other: &Mask) -> Mask {
+        let mut out = *self;
+        for (w, o) in out.0.iter_mut().zip(other.0) {
+            *w &= o;
+        }
+        out
+    }
+
+    /// Grown by one slot both ways along `axis` (0 x, 1 y, 2 z): the slots inside the
+    /// chunk, then those spilling into the next chunk up and down that axis.
+    fn dilated(&self, axis: usize) -> (Mask, Mask, Mask) {
+        // a slot is x * 64 + y * 8 + z: z steps bits within a byte, y bytes within a word, x words
+        const Z_LOW: u64 = 0x0101_0101_0101_0101;
+        const Z_HIGH: u64 = Z_LOW << 7;
+        let (mut inside, mut up, mut down) = (*self, Mask::default(), Mask::default());
+        for (x, &w) in self.0.iter().enumerate() {
+            match axis {
+                0 => {
+                    if x > 0 {
+                        inside.0[x - 1] |= w;
+                    }
+                    if x + 1 < WORDS {
+                        inside.0[x + 1] |= w;
+                    }
+                }
+                1 => {
+                    inside.0[x] |= (w << 8) | (w >> 8);
+                    up.0[x] = w >> 56;
+                    down.0[x] = w << 56;
+                }
+                _ => {
+                    inside.0[x] |= ((w << 1) & !Z_LOW) | ((w >> 1) & !Z_HIGH);
+                    up.0[x] = (w & Z_HIGH) >> 7;
+                    down.0[x] = (w & Z_LOW) << 7;
+                }
+            }
+        }
+        if axis == 0 {
+            up.0[0] = self.0[WORDS - 1];
+            down.0[WORDS - 1] = self.0[0];
+        }
+        (inside, up, down)
+    }
+
     /// Set slots, ascending.
     fn ones(&self) -> impl Iterator<Item = usize> + '_ {
         self.0
@@ -362,6 +416,49 @@ impl ChunkMap {
         }
     }
 
+    /// Apply `f` once to every voxel within one voxel of any of `centers`, the centers
+    /// included. Marks the neighborhoods chunk by chunk as bitmasks, so overlapping ones
+    /// cost nothing extra.
+    pub fn for_each_adjacent_mut(
+        &mut self,
+        centers: impl IntoIterator<Item = VoxelKey>,
+        mut f: impl FnMut(VoxelKey, &mut Voxel),
+    ) {
+        let mut masks: AHashMap<ChunkKey, Mask> = AHashMap::new();
+        for key in centers {
+            masks
+                .entry(chunk_of(key))
+                .or_default()
+                .set(slot_of(key), true);
+        }
+        for axis in 0..3 {
+            let mut grown: AHashMap<ChunkKey, Mask> = AHashMap::with_capacity(masks.len() * 2);
+            for (ck, mask) in masks {
+                let (inside, up, down) = mask.dilated(axis);
+                let step = |d: i32| match axis {
+                    0 => (ck.0 + d, ck.1, ck.2),
+                    1 => (ck.0, ck.1 + d, ck.2),
+                    _ => (ck.0, ck.1, ck.2 + d),
+                };
+                for (key, part) in [(ck, inside), (step(1), up), (step(-1), down)] {
+                    if !part.is_empty() {
+                        grown.entry(key).or_default().or(&part);
+                    }
+                }
+            }
+            masks = grown;
+        }
+        for (ck, mask) in masks {
+            let Some(chunk) = self.chunks.get_mut(&ck) else {
+                continue;
+            };
+            let near = mask.and(&chunk.occupied);
+            for (slot, i) in near.ones_ranked_in(&chunk.occupied) {
+                f(key_of(ck, slot), &mut chunk.voxels[i]);
+            }
+        }
+    }
+
     pub fn chunk(&self, key: &ChunkKey) -> Option<ChunkRef<'_>> {
         self.chunks
             .get(key)
@@ -611,6 +708,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn adjacent_marking_matches_each_center_s_own_neighborhood() {
+        let mut map = random_map();
+        let centers = [
+            (0, 0, 0),
+            (7, 7, 7),
+            (8, 0, -1),
+            (-9, 3, 7),
+            (-1, -8, 8),
+            (1, 0, 0),
+        ];
+        let mut want: Vec<VoxelKey> = Vec::new();
+        for c in centers {
+            map.for_each_near_mut(c, 1, |k, _, _| want.push(k));
+        }
+        want.sort();
+        want.dedup();
+        let mut got: Vec<VoxelKey> = Vec::new();
+        map.for_each_adjacent_mut(centers, |k, _| got.push(k));
+        let visits = got.len();
+        got.sort();
+        got.dedup();
+        assert_eq!(visits, got.len(), "a voxel was visited twice");
+        assert_eq!(got, want);
     }
 
     #[test]
