@@ -183,6 +183,7 @@ _PYTHON_ONLY = frozenset(
         "report_max_age_s",
         "busy_goal_cancel_period_s",
         "joint_zero_timeout_s",
+        "lights_timeout_s",
     }
 )
 
@@ -252,6 +253,8 @@ class M20ControllerConfig(NativeModuleConfig):
     busy_goal_cancel_period_s: float = Field(default=1.0, gt=0.0)
     # reset_joint_zero(): AutoSetHome's ~12 s of frames and rl_deploy's ~5 s startup after them
     joint_zero_timeout_s: float = Field(default=30.0, gt=0.0)
+    # set_lights(): how long the controller may take to send the new lights on to the MCU (raise on a slow link)
+    lights_timeout_s: float = Field(default=2.0, ge=0.0)
 
     def to_config_dict(self) -> dict[str, Any]:
         # the Python RPCs' fields; the native struct rejects unknown fields
@@ -277,6 +280,8 @@ class M20ControllerApi(CompositeResource):
     gait_cmd: In[UInt32]
     # basic_server's usage mode: 0 regular, 1 navigation (cmd_vel is obeyed in 1 and 2), 2 assist
     usage_mode: In[UInt32]
+    # basic_server's /LED/FILL request: the fill lights (headlights), back | front << 16 (1 on, 0 off)
+    fill_light_cmd: In[Int32]
     dock_pose: In[PoseStamped]
     dock_cmd: In[String]
     dock_obstacle: In[Float32]
@@ -307,6 +312,8 @@ class M20ControllerApi(CompositeResource):
     tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
+    # basic_server's /LED/FILL for the m20_ctrlmcu module: fill_light_cmd's and the app's LED command
+    fill_light: Out[Int32]
     # nav goal cancels around docking
     goal: Out[PoseStamped]
 
@@ -328,6 +335,9 @@ class M20ControllerApi(CompositeResource):
             Disposable(self._watch("controller_state", self._on_controller_state))
         )
         self.register_disposable(Disposable(self._watch("dock_state", self._on_dock_state)))
+        # the controller's latest fill_light message (a new object per message)
+        self._lights: Int32 | None = None
+        self.register_disposable(Disposable(self._watch("fill_light", self._on_fill_light)))
         self.register_disposable(Disposable(self._watch("cmd_vel", self._on_planner_cmd_vel)))
         self.register_disposable(
             Disposable(self._watch("controller_report", self._on_controller_report))
@@ -373,6 +383,11 @@ class M20ControllerApi(CompositeResource):
         }
         with self._state_lock:
             self._battery[name] = reading
+
+    def _on_fill_light(self, msg: Int32) -> None:
+        with self._status_changed:
+            self._lights = msg
+            self._status_changed.notify_all()
 
     def _on_controller_state(self, msg: String) -> None:
         with self._state_lock:
@@ -472,6 +487,25 @@ class M20ControllerApi(CompositeResource):
         return True
 
     @rpc
+    def set_lights(self, front: bool, back: bool) -> bool:
+        """Switch the front and back headlights (basic_server's fill lights). True once the controller sends them on."""
+        packed = (int(front) << 16) | int(back)
+        with self._state_lock:
+            before = self._lights
+        self._send("fill_light_cmd", Int32(packed))
+        with self._status_changed:
+            sent_on = self._status_changed.wait_for(
+                lambda: (latest := self._lights) is not None
+                and latest is not before
+                and latest.data == packed,
+                timeout=self.config.lights_timeout_s,
+            )
+        if not sent_on:
+            logger.error("M20 did not report the headlights switched")
+            return False
+        return True
+
+    @rpc
     def liedown(self) -> bool:
         """Zero the velocity and lie down."""
         if self._refuse_while_charging("liedown"):
@@ -552,11 +586,18 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def status(self) -> dict[str, Any]:
-        """controller_report (state, fault, gait, runner, heights) plus dock_state and the batteries; {} fields before the first."""
+        """controller_report (state, fault, gait, runner, heights) plus dock_state, the batteries and the headlights as last set."""
         with self._state_lock:
             out = dict(self._status)
             out["dock"] = dict(self._dock_state)
             out["batteries"] = {k: dict(v) for k, v in self._battery.items()}
+            lights = self._lights
+        # basic_server's Led report: the fill lights as last sent on (back | front << 16), None before any
+        out["lights"] = (
+            None
+            if lights is None
+            else {"front": bool(lights.data >> 16), "back": bool(lights.data & 0xFFFF)}
+        )
         return out
 
     def _can_sequence(self, what: str) -> bool:

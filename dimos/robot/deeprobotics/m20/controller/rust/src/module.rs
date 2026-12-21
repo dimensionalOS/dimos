@@ -120,6 +120,9 @@ pub struct M20Controller {
     /// basic_server's control usage mode request: 0 regular, 1 navigation, 2 assist
     #[input(decode = UInt32::decode, handler = on_usage_mode)]
     usage_mode: Input<UInt32>,
+    /// basic_server's /LED/FILL request: the fill lights (headlights), back | front << 16 (1 on, 0 off)
+    #[input(decode = Int32::decode, handler = on_fill_light_cmd)]
+    fill_light_cmd: Input<Int32>,
     /// the dock in base_link, from m20_dock_detector_module (one per sweep that sees it)
     #[input(decode = PoseStamped::decode, handler = on_dock_pose)]
     dock_pose: Input<PoseStamped>,
@@ -182,6 +185,9 @@ pub struct M20Controller {
     /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
     #[output(encode = UInt8MultiArray::encode)]
     led_status: Output<UInt8MultiArray>,
+    /// basic_server's /LED/FILL for the m20_ctrlmcu module (back | front << 16): fill_light_cmd's and the app's LED command
+    #[output(encode = Int32::encode)]
+    fill_light: Output<Int32>,
 
     #[config]
     config: Config,
@@ -215,6 +221,8 @@ pub struct Shared {
     hard_stop: Arc<crate::commands::HardStop>,
     /// joint zeroing requests (the app's ResetJointsZero, motion_cmd reset_joint_zero) to the 1 kHz loop
     joint_zero: Arc<crate::joint_zero::Requests>,
+    /// the fill lights as last set (fill_light_cmd, the app's LED command), each set sent on fill_light
+    fill_light: Arc<crate::fill_light::FillLight>,
 }
 
 /// The body IMU as the loop reads it: the newest sample, never aged out (as rl_deploy), or the last one read while a receiver holds the lock.
@@ -442,6 +450,11 @@ impl M20Controller {
         );
         let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
         forward(led_status_rx, self.led_status.clone(), "led_status");
+        let (fill_light, fill_light_rx) = watch::channel(None::<Int32>);
+        forward(fill_light_rx, self.fill_light.clone(), "fill_light");
+        self.shared.fill_light.connect(move |data| {
+            fill_light.send_replace(Some(Int32 { data }));
+        });
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {
                 Ok((t, _)) => {
@@ -586,6 +599,10 @@ impl M20Controller {
             .request
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(msg.data);
+    }
+
+    async fn on_fill_light_cmd(&mut self, msg: Int32) {
+        self.shared.fill_light.set(msg.data);
     }
 
     async fn on_dock_pose(&mut self, msg: PoseStamped) {
@@ -1228,6 +1245,7 @@ fn start_app_server(
         snapshots: shared.app.clone(),
         velocity_limits: config.cmd_vel_limits,
         joint_zero: shared.joint_zero.clone(),
+        fill_light: shared.fill_light.clone(),
     };
     match crate::app_server::AppServer::start(&cfg.app_server, links) {
         Ok(server) => Some(server),
