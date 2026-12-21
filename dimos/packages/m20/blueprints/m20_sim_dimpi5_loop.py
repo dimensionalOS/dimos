@@ -16,7 +16,6 @@
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.packages.m20.blueprints.m20 import m20_sim
-from dimos.packages.sim2.modules.camera.module import SimCamera
 from dimos.packages.sim2.modules.pedestrian.module import PedestrianSim
 from dimos.packages.sim2.modules.traffic.module import TrafficSim
 from dimos.packages.sim2.protocols.environments import DIMPI5_LOOP, DIMPI5_LOOP_MODELS
@@ -141,12 +140,11 @@ m20_sim_dimpi5_loop_models = autoconnect(
     ),
 )
 
-# The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): 40 people and 12 cars placed within 30 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin), and a camera across the street watching them (the traffic layer's traffic_watch spawn point).
+# The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): 40 people and 12 cars placed within 30 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin) (watched by the chase camera: --choice ChaseCamera=on).
 DIMPI5_LOOP_TRAFFIC = Environment(
     LfsPath("dimpi5_loop_live_local/scene.usda"),
     "dimpi5_loop/spawns/robot",
     "dimpi5_loop/spawns/traffic",
-    "dimpi5_loop/spawns/traffic_watch",
 )
 m20_sim_dimpi5_loop_traffic = autoconnect(
     # no robot cameras unless asked (--choice RobotCameras=on): nothing in the traffic runs reads them
@@ -162,8 +160,5 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
         rate_hz=10.0,  # a runtime step of ~67 ms for 52 agents
         # no car vanishes or appears within the M20's lidars' range
         unseen_beyond=AIRY_RETURNS.max_range,
-    ),
-    SimCamera.attach(
-        DIMPI5_LOOP_TRAFFIC.mounts.traffic_watch, width=960, height=540, fovy=50.0, rate_hz=15.0
     ),
 )
