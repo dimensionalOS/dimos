@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+from concurrent.futures import wait
 import importlib
 import sys
 import threading
@@ -1558,3 +1559,137 @@ def test_spec_provider_without_rpc_fails_to_resolve() -> None:
 
     with pytest.raises(Exception, match="PlainPingProvider has ping without @rpc"):
         resolve_module_refs(blueprint)
+
+
+def test_list_streams_keeps_healthy_modules_when_one_is_silent_or_closed() -> None:
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    class Query:
+        def __init__(self, answer: Any) -> None:
+            self.answer = answer
+
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    class Proxy:
+        def __init__(self, name: str, answer: Any) -> None:
+            self.instance_name = name
+            self.get_stream_descriptors = Query(answer)
+
+    healthy = StreamDescriptor("Healthy", "odom", "out", "Odometry", "odom", None, None)
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that never answers, so the fakes go straight in
+    coordinator._deployed_modules = {
+        "silent": Proxy("silent", TimeoutError("never answered")),
+        # a client closed by an unload or restart answers None
+        "closed": Proxy("closed", None),
+        "healthy": Proxy("healthy", [healthy]),
+    }
+
+    assert coordinator.list_streams() == [healthy._replace(module="healthy")]
+
+
+def test_list_streams_waits_only_once_for_a_module_that_missed_its_answer(
+    mocker: MockerFixture,
+) -> None:
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    late = StreamDescriptor("Late", "map", "out", "Map", "map", None, None)
+    # a listing that waited on the retry would block here for good, so returning at all shows it didn't wait
+    mocker.patch("dimos.core.coordination.module_coordinator.STREAM_QUERY_TIMEOUT_S", 3600.0)
+
+    class Query:
+        def __init__(self) -> None:
+            self.asked = 0
+            self.answering = False
+            self.retry_held = threading.Event()
+
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            self.asked += 1
+            if self.asked == 2:
+                self.retry_held.wait()
+            if not self.answering:
+                raise TimeoutError("never answered")
+            return [late]
+
+    class Proxy:
+        def __init__(self) -> None:
+            self.instance_name = "late"
+            self.get_stream_descriptors = Query()
+
+    proxy = Proxy()
+    query = proxy.get_stream_descriptors
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that never answers, so the fake goes straight in
+    coordinator._deployed_modules = {"late": proxy}
+
+    # the first listing waits for it and it misses
+    assert coordinator.list_streams() == []
+    # the next asks again and returns while that retry is still held
+    assert coordinator.list_streams() == []
+    # once it answers, a later listing includes the retry's answer without waiting again
+    query.answering = True
+    query.retry_held.set()
+    wait([coordinator._stream_queries[proxy]])
+    assert coordinator.list_streams() == [late._replace(module="late")]
+    assert query.asked == 2
+
+
+def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
+    mocker: MockerFixture,
+) -> None:
+    from dimos.core.coordination import module_coordinator
+    from dimos.core.introspection.module.info import StreamDescriptor
+
+    slow = StreamDescriptor("Slow", "map", "out", "Map", "map", None, None)
+    asked = threading.Event()
+    release = threading.Event()
+    second_waiting = threading.Event()
+    # a deadline no listing reaches, so both can only return once the query answers
+    mocker.patch.object(module_coordinator, "STREAM_QUERY_TIMEOUT_S", 3600.0)
+    real_wait = module_coordinator.wait
+    waits: list[object] = []
+
+    def noted_wait(futures: Any, timeout: float | None = None) -> Any:
+        waits.append(set(futures))
+        if len(waits) == 2:
+            second_waiting.set()
+        return real_wait(futures, timeout=timeout)
+
+    mocker.patch.object(module_coordinator, "wait", noted_wait)
+
+    class Query:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def call_with_timeout(self, rpc_timeout: float | None) -> Any:
+            self.calls += 1
+            asked.set()
+            release.wait()
+            return [slow]
+
+    class Proxy:
+        def __init__(self) -> None:
+            self.instance_name = "slow"
+            self.get_stream_descriptors = Query()
+
+    proxy = Proxy()
+    coordinator = ModuleCoordinator()
+    # no public way to deploy a module that answers on cue, so the fake goes straight in
+    coordinator._deployed_modules = {"slow": proxy}
+    listings: list[list[StreamDescriptor]] = []
+    first = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
+    first.start()
+    asked.wait()
+    second = threading.Thread(target=lambda: listings.append(coordinator.list_streams()))
+    second.start()
+    # the second listing is waiting, on the very query the first one started
+    second_waiting.wait()
+    release.set()
+    first.join()
+    second.join()
+    assert waits[0] == waits[1]
+    assert proxy.get_stream_descriptors.calls == 1
+    assert listings == [[slow._replace(module="slow")]] * 2

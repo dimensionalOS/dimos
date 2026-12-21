@@ -5,6 +5,7 @@
 resolver = "2"
 members = [
     "dimos/experimental/memory/rust",
+    "dimos/experimental/memory/transport_recorder",
     "dimos/hardware/sensors/camera/realsense/rust",
     "dimos/hardware/sensors/camera/rockchip_h264/rust",
     "dimos/hardware/sensors/camera/v4l2/rust",
@@ -54,6 +55,7 @@ dimos-module-macros = { version = "=0.1.0", path = "native/rust/dimos-module-mac
 ahash = "0.8"
 anyhow = "1"
 libc = "0.2"
+mcap = { version = "0.25.0", default-features = false }
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
 nalgebra = "0.35.0"
 numpy = "0.25"

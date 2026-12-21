@@ -196,7 +196,6 @@ def serve_system() -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DIMOS_RUN_ID", "harness-test")
         patch.setattr(global_config, "record", "sqlite")
-        patch.setattr(global_config, "record_engine", "python")
         patch.setattr(global_config, "record_topics", "*")
         patch.setattr(tap, "RECORDINGS_DIR", STATE_DIR / "recordings")
         coordinator = ModuleCoordinator.build(

@@ -46,6 +46,7 @@ from dimos.hardware.hardware_module import HardwareModule, Mount
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
 from dimos.hosted.protocol import HostDescriptor
 from dimos.mapping.dim_slam.dim_slam import DimSlam
+from dimos.mapping.relocalization.module import PremapModule
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -73,6 +74,7 @@ from dimos.packages.m20.modules.rockchip_h264.module import (
     RockchipH264CameraConfig,
 )
 from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CameraSim
+from dimos.packages.m20.modules.vendor.connection import M20Connection
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu, M20YesenseImuConfig
 from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
@@ -390,8 +392,8 @@ def _remappings(
 
 
 def test_sim_composes_the_navigation_the_robot_runs() -> None:
-    # the sim's SimSlam feeds deskewed_cloud, as dimSLAM does on the robot; with no premap its planner takes the whole map
-    stack = m20_nav_stack(lidar="deskewed_cloud", planner_map="global").solidify()
+    # The sim's SLAM feeds deskewed_cloud; its planner consumes the current local map.
+    stack = m20_nav_stack(lidar="deskewed_cloud", planner_map="local").solidify()
     nav = _atoms(stack)
     sim = _atoms(_SIM)
     assert nav.keys() <= sim.keys()
@@ -670,9 +672,9 @@ def test_one_movement_manager() -> None:
     assert [a.module for a in _SIM.active_blueprints].count(MovementManager) == 1
 
 
-def test_real_is_the_default_mode() -> None:
+def test_vendor_is_the_default_mode() -> None:
     assert [a.name for a in m20.solidify().active_blueprints] == [
-        a.name for a in _REAL.active_blueprints
+        a.name for a in m20.solidify(choices={"M20Mode": "vendor"}).active_blueprints
     ]
 
 
@@ -691,12 +693,18 @@ def _patrol_file_checked_against(blueprint: Blueprint) -> tuple[str, ...]:
             f"{atom.name}.{stream.name}": stream.type for atom in atoms for stream in atom.streams
         },
     )
-    definition = resolve(load_and_check(orchestrator.kwargs["file"]), "", deployed.modules)
+    definition = resolve(
+        load_and_check(orchestrator.kwargs["file"]),
+        "",
+        deployed.modules,
+        orchestrator.kwargs["aliases"],
+    )
     return bind(definition, deployed).problems
 
 
-def test_the_patrol_file_binds_to_the_real_robots_modules() -> None:
-    assert _patrol_file_checked_against(_solid()) == ()
+@pytest.mark.parametrize("mode", ["real", "rust", "vendor"])
+def test_the_patrol_file_binds_to_the_real_robots_modules(mode: str) -> None:
+    assert _patrol_file_checked_against(m20.solidify(choices={"M20Mode": mode})) == ()
 
 
 def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
@@ -772,3 +780,16 @@ def test_m20_simulation_uses_the_checkout_domain_and_allows_override() -> None:
     assert parser.parse(environ={}).global_config["domain_id"] == default_domain_id()
     override = parser.parse(["--domain-id", "m20-cell"], environ={})
     assert override.global_config["domain_id"] == "m20-cell"
+
+
+def test_vendor_velocity_is_gated_and_relocalizes_seven_sweeps() -> None:
+    blueprint = m20.solidify(choices={"M20Mode": "vendor"})
+    atoms = {atom.module: atom for atom in blueprint.active_blueprints}
+    assert M20Controller not in atoms
+    manager = atoms[MovementManager]
+    connection = atoms[M20Connection]
+    assert blueprint.remapping_map.get((manager.name, "cmd_vel")) == "requested_cmd_vel"
+    assert blueprint.remapping_map.get((connection.name, "odometry")) == "slam_odom"
+    matcher = atoms[PremapModule].kwargs["relocalize"]
+    assert matcher.min_frames == matcher.max_frames == 7
+    assert matcher.fitness_threshold == 0.65

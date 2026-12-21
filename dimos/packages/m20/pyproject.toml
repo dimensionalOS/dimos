@@ -22,6 +22,7 @@ dependencies = [
     "dimos-m20-yesense",
     "dimos-m20-rockchip-h264",
     "onnxruntime>=1.21",
+    "mjcf-to-urdf>=0.1.1",
     # The real modules read their joints and frames from m20.usda.
     "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
     # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
@@ -39,7 +40,7 @@ include = ["dimos.packages.m20*"]
 exclude = ["dimos.packages.m20.modules.airy*", "dimos.packages.m20.modules.yesense*", "dimos.packages.m20.modules.rockchip_h264*"]
 
 [tool.setuptools.package-data]
-"dimos.packages.m20" = ["assets/*.usda", "blueprints/*.toml", "modules/controller/**/*.toml", "modules/controller/**/*.json", "modules/ctrlmcu/**/*.toml", "modules/ctrlmcu/**/*.json"]
+"dimos.packages.m20" = ["assets/*.usda", "blueprints/*.toml", "modules/controller/**/*.toml", "modules/controller/**/*.json", "modules/ctrlmcu/**/*.toml", "modules/ctrlmcu/**/*.json", "modules/vendor/deploy/**/*", "modules/vendor/onboard/**/*"]
 
 # A package outside the in-repo registry: dimos finds these as dimos-m20.<name> (dimos run dimos-m20.m20).
 [project.entry-points."dimos.blueprints"]

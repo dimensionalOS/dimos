@@ -15,7 +15,8 @@
 
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
-``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
+``vendor`` (default) uses the vendor LIO and motion control through the bridge.
+``rust`` (also accepted as ``real``) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
 voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
 (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
 locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off`` leaves it out). ``sim`` puts the sim twin of
@@ -49,6 +50,7 @@ from typing import Any, Literal
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
+from dimos.core.transport import ZenohTransport
 from dimos.hardware.hardware_module import HardwareModule, Mount
 from dimos.mapping.dim_slam.dim_slam import (
     BodyMaskConfig,
@@ -62,6 +64,7 @@ from dimos.mapping.dim_slam.dim_slam import (
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
 from dimos.mapping.relocalization.module import PremapModule
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.local_planner.native import LocalPlannerNative
@@ -77,6 +80,9 @@ from dimos.packages.m20.modules.ctrlmcu.module import M20CtrlMcu
 from dimos.packages.m20.modules.ctrlmcu.sim import M20CtrlMcuSim
 from dimos.packages.m20.modules.rockchip_h264.module import RockchipH264Camera
 from dimos.packages.m20.modules.rockchip_h264.sim import RockchipH264CameraSim
+from dimos.packages.m20.modules.vendor.camera import M20CameraRelay
+from dimos.packages.m20.modules.vendor.connection import M20Connection
+from dimos.packages.m20.modules.vendor.model import M20_MODEL, M20StandingJointState
 from dimos.packages.m20.modules.yesense.module import M20YesenseImu
 from dimos.packages.m20.modules.yesense.sim import M20YesenseImuSim
 from dimos.packages.m20.utils.constants import constants
@@ -92,6 +98,8 @@ from dimos.packages.sim2.protocols.environments import OFFICE_555
 from dimos.packages.sim2.protocols.scene import Environment
 from dimos.packages.sim2.protocols.sim import on_mount
 from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
+from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
+from dimos.robot.urdf_manager import UrdfManager
 from dimos.visualization.vis_module import vis_module
 
 
@@ -165,6 +173,7 @@ def m20_nav_stack(
 
 def m20_relocalization(
     lidar: str = "slam_body_points",
+    scan_window: int | None = None,
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
     map_file: str | None = None,
@@ -174,6 +183,22 @@ def m20_relocalization(
     """Continuous relocalization against the premap from the scans on `lidar`, moving `odom_frame` under world (None: placing only the premap, as when a fixed edge holds odometry's frame)."""
     attempt_after_frames = attempt_after_frames or []
     split = odom_frame is not None
+    if scan_window is not None:
+        return PremapModule.blueprint(
+            tf_frames_global={"world": world_frame, "premap": "premap"},
+            tf_frames_local={"map": odom_frame},
+            tf_edges=[("world", "map"), ("world", "premap")],
+            live_cloud="lidar",
+            relocalize_once=False,
+            new_map=True,
+            relocalize=MID360_NAV.model_copy(
+                update={
+                    "fitness_threshold": 0.65,
+                    "min_frames": scan_window,
+                    "max_frames": scan_window,
+                }
+            ),
+        ).remappings([(PremapModule, "lidar", lidar)])
     return PremapModule.blueprint(
         map_file=map_file,
         # world -> map and world -> premap, the scans arriving in the frames attempts wait on
@@ -453,7 +478,9 @@ _m20_real = autoconnect(
         name="M20Orchestrator",
         default="on",
         choices={
-            "on": Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
+            "on": Orchestrator.blueprint(
+                file=Path(__file__).parent / "m20_patrol.toml", aliases={"M20": M20Controller.name}
+            ),
             "off": autoconnect(),
         },
     ),
@@ -628,10 +655,48 @@ def m20_sim(
     )
 
 
+_m20_vendor = (
+    autoconnect(
+        M20CameraRelay.blueprint(instance_name="M20CameraRelay"),
+        # velocity, posture and dock commands through basic_server and the bridge
+        M20Connection.blueprint().remappings([(M20Connection, "odometry", "slam_odom")]),
+        UrdfManager.blueprint(model=M20_MODEL),
+        # the vendor stack reports no joint angles, so the model stands
+        M20StandingJointState.blueprint(),
+        # the connection gates the navigation's velocity before it reaches the robot
+        m20_nav_stack().remappings([(MovementManager, "cmd_vel", "requested_cmd_vel")]),
+        # 7 raw scans: a right office match scores ~0.8, the best wrong one ~0.6 (fewer find wrong places, more miss right ones)
+        m20_relocalization(scan_window=7),
+        ChoiceAtom(
+            name="M20Orchestrator",
+            default="on",
+            choices={
+                "on": Orchestrator.blueprint(
+                    file=Path(__file__).parent / "m20_patrol.toml",
+                    aliases={"M20": M20Connection.name},
+                ),
+                "off": autoconnect(),
+            },
+        ),
+    )
+    # 5 workers share the 11 Python modules on GOS's 8 cores; the bridge on NOS uses fixed dimos/ keys, so no namespace
+    .global_config(n_workers=5, transport="zenoh", domain_id="")
+    .transports(
+        {
+            ("front_camera", CompressedVideo): ZenohTransport.spec(
+                ZenohTopic("dimos/front_camera", CompressedVideo, qos=QOS_LATEST_WINS)
+            ),
+            ("rear_camera", CompressedVideo): ZenohTransport.spec(
+                ZenohTopic("dimos/rear_camera", CompressedVideo, qos=QOS_LATEST_WINS)
+            ),
+        }
+    )
+)
+
 m20 = autoconnect(
     ChoiceAtom(
         name="M20Mode",
-        default="real",
-        choices={"real": _m20_real, "sim": m20_sim()},
+        default="vendor",
+        choices={"vendor": _m20_vendor, "rust": _m20_real, "real": _m20_real, "sim": m20_sim()},
     )
 )

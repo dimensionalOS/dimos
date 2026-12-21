@@ -595,7 +595,7 @@ robots:
       blueprints:
         m20:
           title: 'M20: navigation'
-          description: 'Runs on the M20 on its own Rust drivers with dimSLAM: ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=sim runs it on the simulated M20 in office 555 instead (no robot needed).'
+          description: 'Runs on the M20 on the vendor''s stack (its LIO and motion control): ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=rust runs it on our own Rust drivers with dimSLAM instead. M20Mode=sim runs it on the simulated M20 (no robot needed).'
           recommended_config:
           - module: premapmodule
             field: map_file
@@ -605,9 +605,10 @@ robots:
           choices: &choices_M20Mode_M20Orchestrator_sim_M20Slam
             M20Mode:
               label: Robot
-              description: The real M20, or the simulated one (no robot needed).
+              description: The real M20 on the vendor's stack or on our Rust stack, or the simulated one (no robot needed).
               options:
-                real: {label: Real M20}
+                vendor: {label: Real M20 (vendor stack)}
+                rust: {label: Real M20 (Rust stack)}
                 sim: {label: Simulation}
             M20Orchestrator:
               label: Patrol
