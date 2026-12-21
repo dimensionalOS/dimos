@@ -26,8 +26,9 @@ The bridge enumerates as a serial port (`/dev/ttyACM*` on Linux, owned by the
 `uucp` or `dialout` group; `/dev/cu.usbmodem*` on macOS). On Linux, add your
 user to that group and log in again.
 
-On macOS the bridge drops CAN frames sent back to back, so dimOS spaces them
-0.5 ms apart. Joint feedback then arrives at about 87 Hz at the default 100 Hz.
+On macOS, dimOS sends frames on the bridge at least 0.5 ms apart, because
+back-to-back frames caused startup failures there. On one B601 this gave joint
+feedback at about 87 Hz with the default 100 Hz state rate; other setups may differ.
 
 ## Safety
 
