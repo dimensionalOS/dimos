@@ -481,7 +481,11 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
         _remove_write_permission(staging)
+        # macOS refuses to rename a directory it cannot write, so the top one locks once in place.
+        locked = staging.stat().st_mode
+        staging.chmod(locked | 0o200)
         staging.rename(store / reference_hash)
+        (store / reference_hash).chmod(locked)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
