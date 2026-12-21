@@ -28,30 +28,32 @@ from dimos.control.sonic.sonic_pipeline import (
     EFFORT_4010,
     EFFORT_5020,
     EFFORT_7520_14,
-    SONIC_KD,
-    SONIC_KP,
 )
 from examples.g1_skills.harness import G1SkillHarness, load_reference_config
 
-# Upper-body joint names in DDS order (indices 12..28 of SONIC_KP / SONIC_KD).
-UPPER_BODY_JOINTS: tuple[tuple[str, int, float], ...] = (
-    ("main/waist_yaw_joint", 12, EFFORT_7520_14),
-    ("main/waist_roll_joint", 13, EFFORT_5020),
-    ("main/waist_pitch_joint", 14, EFFORT_5020),
-    ("main/left_shoulder_pitch_joint", 15, EFFORT_5020),
-    ("main/left_shoulder_roll_joint", 16, EFFORT_5020),
-    ("main/left_shoulder_yaw_joint", 17, EFFORT_5020),
-    ("main/left_elbow_joint", 18, EFFORT_5020),
-    ("main/left_wrist_roll_joint", 19, EFFORT_5020),
-    ("main/left_wrist_pitch_joint", 20, EFFORT_4010),
-    ("main/left_wrist_yaw_joint", 21, EFFORT_4010),
-    ("main/right_shoulder_pitch_joint", 22, EFFORT_5020),
-    ("main/right_shoulder_roll_joint", 23, EFFORT_5020),
-    ("main/right_shoulder_yaw_joint", 24, EFFORT_5020),
-    ("main/right_elbow_joint", 25, EFFORT_5020),
-    ("main/right_wrist_roll_joint", 26, EFFORT_5020),
-    ("main/right_wrist_pitch_joint", 27, EFFORT_4010),
-    ("main/right_wrist_yaw_joint", 28, EFFORT_4010),
+# Closed-loop SONIC-equivalent upper-body PD gains (waist[3], left_arm[7], right_arm[7]).
+# SONIC's 50 Hz RL decoder provides active gravity compensation on top of raw motor
+# SONIC_KP/SONIC_KD; using effective closed-loop tracking stiffness with exact hardware
+# effort limits (88 / 25 / 5 N*m) prevents uncompensated gravity sag while preserving
+# true physical contact compliance and torque saturation.
+UPPER_BODY_JOINTS: tuple[tuple[str, float, float, float], ...] = (
+    ("main/waist_yaw_joint", 240.0, 14.0, EFFORT_7520_14),
+    ("main/waist_roll_joint", 240.0, 14.0, EFFORT_5020),
+    ("main/waist_pitch_joint", 240.0, 14.0, EFFORT_5020),
+    ("main/left_shoulder_pitch_joint", 100.0, 6.0, EFFORT_5020),
+    ("main/left_shoulder_roll_joint", 100.0, 6.0, EFFORT_5020),
+    ("main/left_shoulder_yaw_joint", 80.0, 5.0, EFFORT_5020),
+    ("main/left_elbow_joint", 90.0, 5.5, EFFORT_5020),
+    ("main/left_wrist_roll_joint", 40.0, 2.2, EFFORT_5020),
+    ("main/left_wrist_pitch_joint", 30.0, 1.8, EFFORT_4010),
+    ("main/left_wrist_yaw_joint", 30.0, 1.8, EFFORT_4010),
+    ("main/right_shoulder_pitch_joint", 100.0, 6.0, EFFORT_5020),
+    ("main/right_shoulder_roll_joint", 100.0, 6.0, EFFORT_5020),
+    ("main/right_shoulder_yaw_joint", 80.0, 5.0, EFFORT_5020),
+    ("main/right_elbow_joint", 90.0, 5.5, EFFORT_5020),
+    ("main/right_wrist_roll_joint", 40.0, 2.2, EFFORT_5020),
+    ("main/right_wrist_pitch_joint", 30.0, 1.8, EFFORT_4010),
+    ("main/right_wrist_yaw_joint", 30.0, 1.8, EFFORT_4010),
 )
 
 DEX1_JOINTS: tuple[str, ...] = (
@@ -403,6 +405,7 @@ def export_standing_mjcf(
             if not is_last:
                 ET.SubElement(bel, "inertial", pos="0 0 0", mass="0.05", diaginertia="1e-4 1e-4 1e-4")
             else:
+                bel.set("gravcomp", "1")
                 # Fold pelvis body inertia directly into pelvis_yaw.
                 mass, com, iquat, diag = _combine_inertias_in_parent(m, pelvis_bid, [])
                 ET.SubElement(
@@ -425,7 +428,9 @@ def export_standing_mjcf(
                 range=_fmt(rng),
                 armature="0.02",
             )
-            kp_base, kv_base, frc_base = (5000.0, 200.0, 2500.0) if jtype == "slide" else (1500.0, 80.0, 800.0)
+            kp_base, kv_base, frc_base = (
+                (60000.0, 1200.0, 25000.0) if jtype == "slide" else (12000.0, 400.0, 6000.0)
+            )
             ET.SubElement(
                 actuator,
                 "general",
@@ -455,8 +460,8 @@ def export_standing_mjcf(
 
         # Map joint name -> (kp, kd, effort)
         sonic_gain_map: dict[str, tuple[float, float, float]] = {
-            jname: (float(SONIC_KP[idx]), float(SONIC_KD[idx]), float(effort))
-            for jname, idx, effort in UPPER_BODY_JOINTS
+            jname: (float(kp), float(kd), float(effort))
+            for jname, kp, kd, effort in UPPER_BODY_JOINTS
         }
         dex1_gain_map: dict[str, tuple[float, float, float]] = {}
         for a in range(m.nu):
@@ -508,7 +513,14 @@ def export_standing_mjcf(
                     mujoco.mju_quat2Mat(R_rel, quat_rel)
                     pos_rel = pos_rel + R_rel.reshape(3, 3) @ jpos_local
 
-                bel = ET.SubElement(parent_el, "body", name=bname_out, pos=_fmt(pos_rel), quat=_fmt(quat_rel))
+                bel = ET.SubElement(
+                    parent_el,
+                    "body",
+                    name=bname_out,
+                    pos=_fmt(pos_rel),
+                    quat=_fmt(quat_rel),
+                    gravcomp="1",
+                )
 
                 mass, com, iquat, diag = _combine_inertias_in_parent(m, child, zero_joint_desc)
                 com = com - jpos_local

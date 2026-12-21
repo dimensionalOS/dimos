@@ -30,26 +30,26 @@ import torch
 TaskMode = Literal["grasp_tote", "set_down_tote"]
 
 # Comfortable forward-ready upper-body center posture (waist[3], left_arm[7], right_arm[7]).
-# Keeps both arms cleanly in SONIC's natural elbow-down manifold near the front workspace.
+# Keeps both hands high ABOVE Desk 10 (z ~ 0.88 m) in SONIC's natural elbow-down manifold.
 READY_UPPER_DDS = np.array(
     [
         0.0,
         0.0,
-        0.08,  # waist_yaw, waist_roll, waist_pitch (slight forward lean)
-        -0.35,
-        0.22,
-        0.10,
-        0.85,
+        0.12,  # waist_yaw, waist_roll, waist_pitch (slight forward lean over desk)
+        -0.55,
+        0.25,
+        0.12,
+        0.55,
         0.0,
         0.0,
-        0.0,  # left arm forward-ready
-        -0.35,
-        -0.22,
-        -0.10,
-        0.85,
+        0.0,  # left arm raised above desk
+        -0.55,
+        -0.25,
+        -0.12,
+        0.55,
         0.0,
         0.0,
-        0.0,  # right arm forward-ready
+        0.0,  # right arm raised above desk
     ],
     dtype=np.float32,
 )
@@ -60,21 +60,21 @@ ACTION_HALF_RANGE_DDS = np.array(
     [
         0.0,
         0.0,
-        0.22,  # waist_pitch in [-0.14, 0.30]
+        0.25,  # waist_pitch in [-0.13, 0.37]
         1.10,
-        0.55,
+        0.60,
         0.95,
         0.95,
         1.10,
-        0.90,
-        0.90,  # left arm
+        0.95,
+        0.95,  # left arm
         1.10,
-        0.55,
+        0.60,
         0.95,
         0.95,
         1.10,
-        0.90,
-        0.90,  # right arm
+        0.95,
+        0.95,  # right arm
     ],
     dtype=np.float32,
 )
