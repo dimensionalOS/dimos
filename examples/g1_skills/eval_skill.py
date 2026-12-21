@@ -65,7 +65,7 @@ from examples.g1_skills.tote_skills import (
     WalkWithTotePolicy,
 )
 
-PolicyKind = Literal["privileged", "act", "composed"]
+PolicyKind = Literal["privileged", "act", "composed", "nabla_rl"]
 
 
 def _load_act_if_needed(
@@ -820,6 +820,13 @@ def _run_tote_subskill_worker_batch(
         temporal_ensemble_k=temporal_ensemble_k,
         exec_horizon=exec_horizon,
     )
+    rl_teacher: SkillPolicy | None = None
+    if policy_kind == "nabla_rl":
+        if checkpoint is None:
+            raise ValueError("--checkpoint is required for --policy nabla_rl")
+        from examples.g1_skills.rl_teachers.rl_teacher_policy import NablaRLTeacherPolicy
+
+        rl_teacher = NablaRLTeacherPolicy(Path(checkpoint), device=device)
     render_cameras = policy_kind == "act"
     rows: list[dict[str, Any]] = []
 
@@ -831,7 +838,11 @@ def _run_tote_subskill_worker_batch(
                 policy: SkillPolicy = (
                     act_policy
                     if act_policy is not None
-                    else PrivilegedGraspToteTeacher(carry_cfg)
+                    else (
+                        rl_teacher
+                        if rl_teacher is not None
+                        else PrivilegedGraspToteTeacher(carry_cfg)
+                    )
                 )
                 result = harness.run_episode(
                     case.config,
@@ -849,7 +860,11 @@ def _run_tote_subskill_worker_batch(
                 policy = (
                     act_policy
                     if act_policy is not None
-                    else PrivilegedSetDownToteTeacher(carry_cfg)
+                    else (
+                        rl_teacher
+                        if rl_teacher is not None
+                        else PrivilegedSetDownToteTeacher(carry_cfg)
+                    )
                 )
                 result = harness.run_episode(
                     case.config,
@@ -867,7 +882,9 @@ def _run_tote_subskill_worker_batch(
             row.update(
                 policy=policy_kind,
                 final_phase=(
-                    policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
+                    policy.phase
+                    if hasattr(policy, "phase")
+                    else "act"
                 ),
                 completed_by_policy=result.completed_by_policy,
                 decisions=result.decision_count,
@@ -996,7 +1013,7 @@ def main() -> None:
         default="pick",
     )
     parser.add_argument(
-        "--policy", choices=("privileged", "act", "composed"), default="privileged"
+        "--policy", choices=("privileged", "act", "composed", "nabla_rl"), default="privileged"
     )
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--pick-checkpoint", type=Path, default=None)

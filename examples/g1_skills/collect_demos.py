@@ -112,6 +112,7 @@ def _collect_worker_batch(
     device: str = "cpu",
     wide: bool = False,
     max_carry_retries: int | None = None,
+    teacher_checkpoint: str | None = None,
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -297,12 +298,19 @@ def _collect_worker_batch(
                     "grade": place_grade.to_dict(),
                 }
             elif skill == "grasp_tote":
-                carry_cfg = (
-                    CarryTeacherConfig(max_rim_retries=max_carry_retries)
-                    if max_carry_retries is not None
-                    else CarryTeacherConfig()
-                )
-                policy = PrivilegedGraspToteTeacher(carry_cfg)
+                if teacher_checkpoint is not None:
+                    from examples.g1_skills.rl_teachers.rl_teacher_policy import (
+                        NablaRLTeacherPolicy,
+                    )
+
+                    policy = NablaRLTeacherPolicy(Path(teacher_checkpoint), device=device)
+                else:
+                    carry_cfg = (
+                        CarryTeacherConfig(max_rim_retries=max_carry_retries)
+                        if max_carry_retries is not None
+                        else CarryTeacherConfig()
+                    )
+                    policy = PrivilegedGraspToteTeacher(carry_cfg)
                 res = harness.run_episode(
                     case.config,
                     case.goal,
@@ -315,18 +323,26 @@ def _collect_worker_batch(
                     deferred_render=True,
                 )
                 grade = grade_grasp_tote(res, case_id=case.case_id)
+                rim_retries = int(getattr(policy, "_rim_retries", 0))
                 passed = grade.passed and (
-                    max_carry_retries is None or policy._rim_retries <= max_carry_retries
+                    max_carry_retries is None or rim_retries <= max_carry_retries
                 )
                 decisions = harness.render_decisions(res.decisions, case.config) if passed else ()
                 goal_for_save = case.goal
                 extra = {
-                    "final_phase": policy.phase,
-                    "rim_retries": int(policy._rim_retries),
+                    "final_phase": getattr(policy, "phase", "teacher"),
+                    "rim_retries": rim_retries,
                     "grade": grade.to_dict(),
                 }
             elif skill == "set_down_tote":
-                policy = PrivilegedSetDownToteTeacher(CarryTeacherConfig())
+                if teacher_checkpoint is not None:
+                    from examples.g1_skills.rl_teachers.rl_teacher_policy import (
+                        NablaRLTeacherPolicy,
+                    )
+
+                    policy = NablaRLTeacherPolicy(Path(teacher_checkpoint), device=device)
+                else:
+                    policy = PrivilegedSetDownToteTeacher(CarryTeacherConfig())
                 res = harness.run_episode(
                     case.config,
                     case.goal,
@@ -429,6 +445,7 @@ def collect_demos(
     device: str = "cpu",
     wide: bool = False,
     max_carry_retries: int | None = None,
+    teacher_checkpoint: Path | None = None,
 ) -> dict[str, Any]:
     """Collect multi-camera teacher demonstrations across parallel worker processes."""
     t0 = time.perf_counter()
@@ -439,6 +456,7 @@ def collect_demos(
         buckets[i % workers].append(i)
 
     pick_ckpt_str = None if pick_checkpoint is None else str(pick_checkpoint)
+    teacher_ckpt_str = None if teacher_checkpoint is None else str(teacher_checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _collect_worker_batch(
@@ -461,6 +479,7 @@ def collect_demos(
             device=device,
             wide=wide,
             max_carry_retries=max_carry_retries,
+            teacher_checkpoint=teacher_ckpt_str,
         )
     else:
         with ProcessPoolExecutor(
@@ -488,6 +507,7 @@ def collect_demos(
                     device=device,
                     wide=wide,
                     max_carry_retries=max_carry_retries,
+                    teacher_checkpoint=teacher_ckpt_str,
                 )
                 for bucket in buckets
                 if bucket
@@ -547,6 +567,7 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--wide", action="store_true")
     parser.add_argument("--max-carry-retries", type=int, default=None)
+    parser.add_argument("--teacher-checkpoint", type=Path, default=None)
     args = parser.parse_args()
 
     summary = collect_demos(
@@ -569,6 +590,7 @@ def main() -> None:
         device=args.device,
         wide=args.wide,
         max_carry_retries=args.max_carry_retries,
+        teacher_checkpoint=args.teacher_checkpoint,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "episodes"}, indent=2))
 
