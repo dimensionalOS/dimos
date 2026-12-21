@@ -47,7 +47,7 @@ MOTOR_TYPES: dict[str, Any] = {
     "DM8009": damiao.MotorType.DM8009,
 }
 
-#: Minimum seconds between frames on the macOS serial bridge, which drops back-to-back frames.
+#: Minimum seconds between frames on the macOS serial bridge; back-to-back frames failed startup there.
 MACOS_SERIAL_FRAME_GAP_S = 0.0005
 
 

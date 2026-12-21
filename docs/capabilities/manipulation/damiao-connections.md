@@ -165,11 +165,11 @@ uv run dimos run seeed-b601-dm-planner-coordinator --can-port can0
 ```
 
 Run only the command for your robot. OpenArm and dual YAM require both selectors,
-and they must differ. On macOS, a selector that is not a `/dev/...` path is a
-gs_usb serial number, and those buses get no frame gap. A `/dev/...` selector on
-Linux or macOS uses the native Damiao `DmSerialBus` USB-CAN bridge. On macOS,
-dimOS sends frames on that bridge at least 0.5 ms apart, because back-to-back
-frames caused startup failures there.
+and they must differ. On macOS, selectors are gs_usb serial numbers. A `/dev/...`
+selector on Linux or macOS uses the native Damiao `DmSerialBus` USB-CAN bridge.
+On macOS, dimOS sends frames on that bridge at least 0.5 ms apart because
+back-to-back frames caused startup failures there, which lowers the feedback
+rate, more with two buses.
 The modules
 do not configure interfaces or request sudo. They add no startup home motion.
 Native startup requires explicit CAN selectors. `--simulation` composes a separate
