@@ -330,6 +330,13 @@ def _run_place_worker_batch(
         temporal_ensemble_k=temporal_ensemble_k,
         exec_horizon=exec_horizon,
     )
+    place_rl: SkillPolicy | None = None
+    if policy_kind == "nabla_rl":
+        if checkpoint is None:
+            raise ValueError("--checkpoint is required for --policy nabla_rl")
+        from examples.g1_skills.rl_teachers.rl_teacher_policy import NablaRLTeacherPolicy
+
+        place_rl = NablaRLTeacherPolicy(Path(checkpoint), device=device)
     pick_act = (
         VisuomotorSkillPolicy.from_checkpoint(
             pick_checkpoint,
@@ -350,7 +357,9 @@ def _run_place_worker_batch(
                 pick_act if pick_act is not None else PrivilegedPickTeacher()
             )
             place_pol: SkillPolicy = (
-                place_act if place_act is not None else PrivilegedPlaceTeacher(place_cfg)
+                place_act
+                if place_act is not None
+                else (place_rl if place_rl is not None else PrivilegedPlaceTeacher(place_cfg))
             )
             stage_results = harness.run_chained_episode(
                 case.config,

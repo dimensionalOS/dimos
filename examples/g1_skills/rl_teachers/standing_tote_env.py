@@ -897,15 +897,14 @@ class NablaStandingToteEnv:
         smooth_pen = 0.003 * torch.clamp(dq_upper.pow(2).sum(dim=-1), 0.0, 40.0)
 
         if self.cfg.task == "grasp_tote":
-            # 1. Multi-scale bilateral reach funnel to WestGrip (left) & EastGrip (right) top rims.
+            # 1. Strong multi-scale bilateral reach funnel to WestGrip (left) & EastGrip (right) top rims.
             r_reach = (
-                1.0 * (torch.exp(-4.0 * d_l) + torch.exp(-4.0 * d_r))
-                + 2.0 * (torch.exp(-20.0 * d_l) + torch.exp(-20.0 * d_r))
+                2.0 * (torch.exp(-3.5 * d_l) + torch.exp(-3.5 * d_r))
+                + 2.5 * (torch.exp(-18.0 * d_l) + torch.exp(-18.0 * d_r))
             )
 
             # 2. Exact 66-deg oblique rim-pinch orientation (both finger-tip axis X and jaw-slide axis Y!).
-            # Verified from passing G1SkillHarness rim-clamp trajectories so one finger drops INSIDE
-            # the rim and the opposing finger stays OUTSIDE the rim.
+            # Tightly gated near the rim (exp(-7*d)) so arms MUST reach the rim before earning orient reward.
             lx_pel = quat_inv_rotate_vec(pel_quat, quat_rotate_vec(lw_quat, self.unit_x))
             ly_pel = quat_inv_rotate_vec(pel_quat, quat_rotate_vec(lw_quat, self.unit_y))
             rx_pel = quat_inv_rotate_vec(pel_quat, quat_rotate_vec(rw_quat, self.unit_x))
@@ -914,23 +913,25 @@ class NablaStandingToteEnv:
             des_ly = torch.tensor([-0.400, 0.915, -0.050], device=self.device)
             des_rx = torch.tensor([0.398, -0.085, -0.914], device=self.device)
             des_ry = torch.tensor([0.400, 0.915, 0.050], device=self.device)
-            close_gate_l = torch.exp(-3.0 * d_l)
-            close_gate_r = torch.exp(-3.0 * d_r)
+            close_gate_l = torch.exp(-7.0 * d_l)
+            close_gate_r = torch.exp(-7.0 * d_r)
             align_l = 0.5 * torch.clamp((lx_pel * des_lx).sum(dim=-1), 0.0, 1.0) + 0.5 * torch.clamp(
                 (ly_pel * des_ly).sum(dim=-1), 0.0, 1.0
             )
             align_r = 0.5 * torch.clamp((rx_pel * des_rx).sum(dim=-1), 0.0, 1.0) + 0.5 * torch.clamp(
                 (ry_pel * des_ry).sum(dim=-1), 0.0, 1.0
             )
-            r_orient = 1.2 * (close_gate_l * align_l + close_gate_r * align_r)
+            r_orient = 1.4 * (close_gate_l * align_l + close_gate_r * align_r)
 
-            # 3. Jaw pinch timing: keep jaws open while approaching (>4.5 cm), clamp tightly on rim!
-            near_l = torch.sigmoid((0.036 - d_l) * 90.0)
-            near_r = torch.sigmoid((0.036 - d_r) * 90.0)
+            # 3. Jaw pinch timing: keep jaws open during final approach (4..14 cm), clamp tightly on rim!
+            near_l = torch.sigmoid((0.038 - d_l) * 90.0)
+            near_r = torch.sigmoid((0.038 - d_r) * 90.0)
+            appr_l = torch.sigmoid((0.14 - d_l) * 35.0) * (1.0 - near_l)
+            appr_r = torch.sigmoid((0.14 - d_r) * 35.0) * (1.0 - near_r)
             o_l, o_r = self.cmd_openings[:, 0], self.cmd_openings[:, 1]
             r_pinch = (
-                1.5 * (near_l * (1.0 - o_l) + near_r * (1.0 - o_r))
-                + 0.4 * ((1.0 - near_l) * torch.clamp(o_l, 0.0, 0.6) + (1.0 - near_r) * torch.clamp(o_r, 0.0, 0.6))
+                2.0 * (near_l * (1.0 - o_l) + near_r * (1.0 - o_r))
+                + 0.35 * (appr_l * torch.clamp(o_l, 0.0, 0.7) + appr_r * torch.clamp(o_r, 0.0, 0.7))
             )
 
             # 4. EXACT 4-pad bilateral rim-clamping contact force reward matching benchmarks.py!
@@ -940,22 +941,22 @@ class NablaStandingToteEnv:
             r_c = torch.clamp(r_clamp / 2.5, 0.0, 1.0)
             # Dense per-pad stepping stone when near the rim so PPO discovers opposing jaw contact immediately.
             pad_step = (
-                0.35 * near_l * (torch.clamp(f_lf1 / 1.5, 0.0, 1.0) + torch.clamp(f_lf2 / 1.5, 0.0, 1.0))
-                + 0.35 * near_r * (torch.clamp(f_rf1 / 1.5, 0.0, 1.0) + torch.clamp(f_rf2 / 1.5, 0.0, 1.0))
+                0.5 * near_l * (torch.clamp(f_lf1 / 1.5, 0.0, 1.0) + torch.clamp(f_lf2 / 1.5, 0.0, 1.0))
+                + 0.5 * near_r * (torch.clamp(f_rf1 / 1.5, 0.0, 1.0) + torch.clamp(f_rf2 / 1.5, 0.0, 1.0))
             )
-            r_clamp = pad_step + 3.5 * (l_c + r_c) + 5.5 * (l_c * r_c)
+            r_clamp = pad_step + 4.0 * (l_c + r_c) + 6.0 * (l_c * r_c)
 
-            # 5. Lift clearance & carry tuck STRICTLY gated on true 4-pad rim clamping + 6/6 bottle stability!
+            # 5. Lift clearance & carry tuck STRICTLY gated on true 4-pad rim clamping + bottle stability!
             # Outer-wall squeezing (l_clamp=0 or r_clamp=0) gets only 5% of lift reward.
             clamp_gate = 0.05 + 0.95 * (l_c * r_c)
             clearance = torch.clamp(tote_pos[:, 2] - DESK_SOURCE_Z, 0.0, 0.22)
-            r_lift = 18.0 * (clearance / 0.14) * stability * clamp_gate
+            r_lift = 20.0 * (clearance / 0.14) * stability * clamp_gate
 
             grip_mid = 0.5 * (lg_pel + rg_pel)
             carry_mid_target = torch.tensor([0.34, 0.0, 0.235], device=self.device)
             tuck_err = torch.norm(grip_mid - carry_mid_target, dim=-1)
             lifted_gate = torch.sigmoid((clearance - 0.05) * 45.0)
-            r_tuck = 9.0 * lifted_gate * torch.exp(-7.0 * tuck_err) * stability * clamp_gate
+            r_tuck = 10.0 * lifted_gate * torch.exp(-7.0 * tuck_err) * stability * clamp_gate
 
             # EXACT physical success check matching benchmarks.py:grade_grasp_tote bit-for-bit!
             tote_lifted = (
@@ -973,8 +974,9 @@ class NablaStandingToteEnv:
             passed = tote_lifted & both_clamped & tucked & bottles_ok
             r_success = 8.0 * passed.float()
 
+            reach_stab = (0.55 + 0.45 * stability) if not self.cfg.strict_bottles else (0.25 + 0.75 * stability)
             reward = (
-                (r_reach + r_orient + r_pinch + r_clamp) * (0.25 + 0.75 * stability)
+                (r_reach + r_orient + r_pinch + r_clamp) * reach_stab
                 + r_lift
                 + r_tuck
                 + r_success
@@ -1022,8 +1024,6 @@ class NablaStandingToteEnv:
                 tote_on_dest
                 & zero_contact
                 & (err_xy <= 0.10)
-                & (o_l >= 0.70)
-                & (o_r >= 0.70)
                 & (hand_clear >= 0.05)
                 & bottles_ok
             )

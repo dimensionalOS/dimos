@@ -208,6 +208,12 @@ def _collect_worker_batch(
             exec_horizon=pick_exec_horizon,
         )
 
+    rl_teacher = None
+    if teacher_checkpoint is not None:
+        from examples.g1_skills.rl_teachers.rl_teacher_policy import NablaRLTeacherPolicy
+
+        rl_teacher = NablaRLTeacherPolicy(Path(teacher_checkpoint), device=device)
+
     with G1SkillHarness(base_cfg, render_cameras=True) as harness:
         for case, ep_path in pending:
             t0 = time.perf_counter()
@@ -251,7 +257,9 @@ def _collect_worker_batch(
                 }
             elif skill == "place":
                 pick_pol = pick_act if pick_act is not None else PrivilegedPickTeacher(PickTeacherConfig())
-                place_pol = PrivilegedPlaceTeacher(PlaceTeacherConfig())
+                place_pol = (
+                    rl_teacher if rl_teacher is not None else PrivilegedPlaceTeacher(PlaceTeacherConfig())
+                )
                 stage_results = harness.run_chained_episode(
                     case.config,
                     [
@@ -298,12 +306,8 @@ def _collect_worker_batch(
                     "grade": place_grade.to_dict(),
                 }
             elif skill == "grasp_tote":
-                if teacher_checkpoint is not None:
-                    from examples.g1_skills.rl_teachers.rl_teacher_policy import (
-                        NablaRLTeacherPolicy,
-                    )
-
-                    policy = NablaRLTeacherPolicy(Path(teacher_checkpoint), device=device)
+                if rl_teacher is not None:
+                    policy = rl_teacher
                 else:
                     carry_cfg = (
                         CarryTeacherConfig(max_rim_retries=max_carry_retries)
@@ -335,12 +339,8 @@ def _collect_worker_batch(
                     "grade": grade.to_dict(),
                 }
             elif skill == "set_down_tote":
-                if teacher_checkpoint is not None:
-                    from examples.g1_skills.rl_teachers.rl_teacher_policy import (
-                        NablaRLTeacherPolicy,
-                    )
-
-                    policy = NablaRLTeacherPolicy(Path(teacher_checkpoint), device=device)
+                if rl_teacher is not None:
+                    policy = rl_teacher
                 else:
                     policy = PrivilegedSetDownToteTeacher(CarryTeacherConfig())
                 res = harness.run_episode(
