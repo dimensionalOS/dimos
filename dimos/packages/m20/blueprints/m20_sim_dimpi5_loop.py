@@ -149,7 +149,8 @@ DIMPI5_LOOP_TRAFFIC = Environment(
     "dimpi5_loop/spawns/traffic_watch",
 )
 m20_sim_dimpi5_loop_traffic = autoconnect(
-    m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.robot),
+    # no robot cameras unless asked (--choice RobotCameras=on): nothing in the traffic runs reads them
+    m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.robot, robot_cameras=False),
     TrafficSim.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic,
         scene=str(DIMPI5_LOOP_TRAFFIC.path),

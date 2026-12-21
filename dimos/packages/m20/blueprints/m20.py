@@ -521,8 +521,10 @@ _SIM_SLAM = ChoiceAtom(
 )
 
 
-def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
-    """The M20's sim twins on ``spawn`` in ``env``, with the robot's navigation stack to a clicked goal."""
+def m20_sim(
+    env: Environment = OFFICE_555, spawn: Mount = _SPAWN, robot_cameras: bool = True
+) -> Blueprint:
+    """The M20's sim twins on ``spawn`` in ``env``, with the robot's navigation stack to a clicked goal; ``robot_cameras`` is the RobotCameras choice's default."""
     # the scene's root offered as a mount, under its own name, for the chase camera (no spawn point needed; renaming it would rename the world's tf root)
     root = spawn.frame.partition("/")[0]
     scene = env.cbor_encode()
@@ -544,8 +546,18 @@ def m20_sim(env: Environment = OFFICE_555, spawn: Mount = _SPAWN) -> Blueprint:
                     M20_MOUNTS.imu,
                     shared={"imu", "imu_rpy"},
                 ),
-                _camera_sim(M20_MOUNTS.front_camera),
-                _camera_sim(M20_MOUNTS.rear_camera),
+                # --choice RobotCameras=off: no front and rear camera twins at all (nothing on the robot reads them; each renders the world)
+                ChoiceAtom(
+                    name="RobotCameras",
+                    default="on" if robot_cameras else "off",
+                    choices={
+                        "on": autoconnect(
+                            _camera_sim(M20_MOUNTS.front_camera),
+                            _camera_sim(M20_MOUNTS.rear_camera),
+                        ),
+                        "off": autoconnect(),
+                    },
+                ),
                 M20CtrlMcuSim.blueprint(),
             ),
             spawn,
