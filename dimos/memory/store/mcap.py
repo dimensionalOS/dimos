@@ -34,7 +34,7 @@ Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
@@ -601,12 +601,28 @@ class McapObservationStore(ObservationStore[Any]):
         rows.sort(key=lambda row: row.log_time)
         return rows
 
-    def _scan(
-        self, source: IO[bytes], query: StreamQuery, chunks: list[ChunkIndex] | None
-    ) -> Iterator[Observation[Any]]:
+    def _tick(self, record: _Location | Message) -> int:
+        return record.publish_time if self._observation_uses_publish_time else record.log_time
+
+    def _scan_records(
+        self,
+        source: IO[bytes],
+        query: StreamQuery,
+        chunks: list[ChunkIndex] | None,
+        *,
+        tick_range: tuple[int | None, int | None] | None = None,
+    ) -> Iterator[tuple[int, Observation[Any]]]:
         rows = self._locations(source, chunks)
         publish = self._observation_uses_publish_time
         ids: Iterable[int] = range(len(rows))
+        if tick_range is not None:
+            start_ns, end_ns = tick_range
+            ids = [
+                index
+                for index in ids
+                if (start_ns is None or self._tick(rows[index]) >= start_ns)
+                and (end_ns is None or self._tick(rows[index]) <= end_ns)
+            ]
         sort_publish = query.order_field == "ts" and publish
         descending = query.order_desc
         filter_first = (
@@ -677,7 +693,7 @@ class McapObservationStore(ObservationStore[Any]):
                     row = rows[index]
                     yield Observation(
                         id=index,
-                        ts=_seconds(row.publish_time if publish else row.log_time),
+                        ts=_seconds(self._tick(row)),
                         data_type=self._codec.payload_type,
                         _loader=partial(load, row),
                     )
@@ -700,7 +716,7 @@ class McapObservationStore(ObservationStore[Any]):
                 # bytes so the observation remains usable after the iterator closes.
                 if obs._loader is not None:
                     obs._loader = partial(self._codec.decode, payload(rows[obs.id]))
-                yield obs
+                yield self._tick(rows[obs.id]), obs
 
     def warn_if_unposed(self, q: StreamQuery) -> None:
         if any(isinstance(f, NearFilter) for f in q.filters):
@@ -730,17 +746,20 @@ class McapObservationStore(ObservationStore[Any]):
         end = latest * 1e9
         return int(end) + _END_SLACK_NS if isfinite(end) else None
 
-    def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
+    def _iter_records(
+        self,
+        q: StreamQuery,
+        *,
+        end_time: int | None,
+        tick_range: tuple[int | None, int | None] | None = None,
+    ) -> Generator[tuple[int, Observation[Any]], None, None]:
         from mcap.reader import make_reader
         from mcap.stream_reader import CRCValidationError
 
-        if q.limit_val == 0:
-            return
         native = q.order_field == "id" or (
             q.order_field == "ts" and not self._observation_uses_publish_time
         )
         reverse = native and q.order_desc
-        end_time = self._end_time(q)
         chunks = self._chunks
         if chunks is not None:
             if end_time is not None:
@@ -767,7 +786,7 @@ class McapObservationStore(ObservationStore[Any]):
                         for earlier, later in pairwise(chunks)
                     )
                 ):
-                    yield from self._scan(source, q, chunks)
+                    yield from self._scan_records(source, q, chunks, tick_range=tick_range)
                     return
 
                 # The reader excludes the upper boundary. Recover the original reverse
@@ -785,24 +804,62 @@ class McapObservationStore(ObservationStore[Any]):
                     topics=[self._topic], end_time=end_time, reverse=reverse
                 )
 
+                def build_observation(obs_id: int, tick: int, data: bytes) -> Observation[Any]:
+                    return Observation(
+                        id=obs_id,
+                        ts=_seconds(tick),
+                        data_type=self._codec.payload_type,
+                        _loader=partial(self._codec.decode, data),
+                    )
+
+                if tick_range is not None:
+                    start_ns, end_ns = tick_range
+                    for index, (_, _, message) in enumerate(messages):
+                        tick = self._tick(message)
+                        if (start_ns is not None and tick < start_ns) or (
+                            end_ns is not None and tick > end_ns
+                        ):
+                            continue
+                        yield tick, build_observation(index, tick, message.data)
+                    return
+
                 def observations() -> Iterator[Observation[Any]]:
                     for index, (_, _, message) in enumerate(messages):
-                        timestamp = (
-                            message.publish_time
-                            if self._observation_uses_publish_time
-                            else message.log_time
-                        )
-                        yield Observation(
-                            id=count - 1 - index if reverse else index,
-                            ts=_seconds(timestamp),
-                            data_type=self._codec.payload_type,
-                            _loader=partial(self._codec.decode, message.data),
+                        yield build_observation(
+                            count - 1 - index if reverse else index,
+                            self._tick(message),
+                            message.data,
                         )
 
                 selection = replace(q, order_field=None, order_desc=False) if native else q
-                yield from selection.apply(observations())
+                for obs in selection.apply(observations()):
+                    yield 0, obs
         except CRCValidationError as exc:
             raise InvalidMcapError(f"{self._path}: {exc}") from exc
+
+    def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
+        if q.limit_val == 0:
+            return
+        records = self._iter_records(q, end_time=self._end_time(q))
+        try:
+            for _, obs in records:
+                yield obs
+        finally:
+            records.close()
+
+    def _read_tick_range(
+        self, start_ns: int | None, end_ns: int | None
+    ) -> Iterator[tuple[int, Observation[Any]]]:
+        """Yield ``(wire_tick_ns, obs)`` in log order for ``start_ns <= tick <= end_ns``."""
+        if (end_ns is not None and end_ns < 0) or (
+            start_ns is not None and end_ns is not None and start_ns > end_ns
+        ):
+            return
+        # SeekingReader.iter_messages excludes end_time; +1 keeps exact end_ns.
+        end_time = None if end_ns is None or self._observation_uses_publish_time else end_ns + 1
+        yield from self._iter_records(
+            StreamQuery(), end_time=end_time, tick_range=(start_ns, end_ns)
+        )
 
     def count(self, q: StreamQuery) -> int:
         if not q.filters and q.search_text is None and q.search_vec is None:
@@ -993,6 +1050,20 @@ class McapStore(Store):
 
     def raw_schemas(self) -> dict[str, str | None]:
         return dict(self._raw)
+
+    def _stream_with_ticks(
+        self,
+        name: str,
+        start_ns: int | None = None,
+        end_ns: int | None = None,
+    ) -> Iterator[tuple[int, Observation[Any]]]:
+        """Read one stream bounded by exact integer wire ticks (ns), in log order."""
+        backend: Any = self.stream(name)._source
+        if not isinstance(backend, Backend) or not isinstance(
+            backend.metadata_store, McapObservationStore
+        ):
+            raise TypeError(f"MCAP stream {name!r} is not backed by McapObservationStore")
+        return backend.metadata_store._read_tick_range(start_ns, end_ns)
 
     @cached_property
     def _topic_bytes(self) -> dict[str, int]:
