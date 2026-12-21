@@ -27,6 +27,9 @@ from dimos.packages.sim2.protocols.sim import PEOPLE_BIT
 from dimos.packages.sim2.traffic.map import Walk
 
 ROOT = "traffic_agents"
+# a driving car's lamps (linear emission, above the look's bloom threshold): warm-white head, red tail
+HEAD_LIGHT = (6.0, 5.6, 4.8)
+TAIL_LIGHT = (4.0, 0.15, 0.1)
 MASS = {"pedestrian": 70.0, "car": 300.0}
 # Inertia about the up axis (kg m^2).
 YAW_INERTIA = {"pedestrian": 1.4, "car": 100.0}
@@ -129,9 +132,11 @@ def _car(color: Sequence[float]) -> str:
 
 
 def _look(path: str, color: Sequence[float] | None) -> str:
-    """The scene's look class prim at ``path``, inherited so this USD names no file; a car painted ``color`` through its body_color."""
+    """The scene's look class prim at ``path``, inherited so this USD names no file; a car painted ``color`` through its body_color, its head and tail lamps lit (head_light, tail_light: a parked car's placement leaves them dark)."""
     paint = (
         f"\n                color3f primvars:body_color = ({color[0]}, {color[1]}, {color[2]})"
+        f"\n                color3f primvars:head_light = {HEAD_LIGHT}"
+        f"\n                color3f primvars:tail_light = {TAIL_LIGHT}"
         if color is not None
         else ""
     )
