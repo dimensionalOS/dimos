@@ -111,8 +111,8 @@ def m20_nav_stack(
 ) -> MetaBlueprint:
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
-    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp. The Rust stack passes `MAP_FRAME`
-    (dimSLAM publishes map -> base_link); empty, as in the sim whose tf is only world -> base_link, matches the whole chain."""
+    ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp, and a world -> odom_frame change
+    moves the live voxels. Empty matches the whole chain."""
     return autoconnect(
         RayTracingVoxelMap.blueprint(
             voxel_size=VOXEL_SIZE_M,
@@ -372,7 +372,9 @@ _m20_vendor = (
         # the vendor stack reports no joint angles, so the model stands
         M20StandingJointState.blueprint(),
         # the connection gates the navigation's velocity before it reaches the robot
-        m20_nav_stack().remappings([(MovementManager, "cmd_vel", "requested_cmd_vel")]),
+        m20_nav_stack(odom_frame=MAP_FRAME).remappings(
+            [(MovementManager, "cmd_vel", "requested_cmd_vel")]
+        ),
         # 7 raw scans: a right office match scores ~0.8, the best wrong one ~0.6 (fewer find wrong places, more miss right ones)
         m20_relocalization(scan_window=7),
         _patrol(M20Connection),

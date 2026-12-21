@@ -233,10 +233,11 @@ def test_navigation_and_relocalization_match_m20() -> None:
         assert (rust[name].module, rust_kwargs) == (default[name].module, default_kwargs)
 
 
-def test_the_rust_ray_tracer_matches_scans_against_the_map_frame_only() -> None:
-    """The sim publishes just world -> base_link, so only the rust mode (SLAM's map frame) pins the frame."""
-    atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
+def test_the_robot_ray_tracers_match_scans_against_the_map_frame_only() -> None:
+    """The sim publishes just world -> base_link, so only the robot modes (SLAM's map frame) pin the frame."""
+    for solid in (_RUST, _VENDOR):
+        atoms = {atom.name: atom for atom in solid.active_blueprints}
+        assert atoms["raytracingvoxelmap"].kwargs["odom_frame"] == MAP_FRAME
     sim = {atom.name: atom for atom in _DEFAULT_NAV.solidify().active_blueprints}
     assert sim["raytracingvoxelmap"].kwargs["odom_frame"] == ""
 

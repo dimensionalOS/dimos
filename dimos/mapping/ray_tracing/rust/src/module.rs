@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use crate::mapper::{register, Mapper, Pose};
 use crate::region_viz::{pack_cell, RegionSweep};
 use crate::voxel_ray_tracer::{
-    non_premap_voxels, partition_seed, region_at, region_of, Cell, ChunkKey, Config, Cylinder,
-    SeedPartition, SeedRegion, VoxelFlags, VoxelKey,
+    chunks_cylinder, non_premap_voxels, partition_seed, region_at, region_of, Cell, ChunkKey,
+    Config, Cylinder, SeedPartition, SeedRegion, VoxelFlags, VoxelKey,
 };
 use ahash::AHashSet;
 use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
@@ -27,7 +27,8 @@ use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::pointcloud::{extract_xyz, ExtractError};
 use dimos_module::{
-    debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
+    debug_throttled, error_throttled, info_throttled, warn_throttled, Input, Module, Output, Tf,
+    Transform,
 };
 use nalgebra::{Isometry3, Translation3};
 use tokio::sync::mpsc;
@@ -85,8 +86,9 @@ pub struct RayTracingVoxelMap {
     #[output(encode = PointCloud2::encode)]
     map_regions: Output<PointCloud2>,
 
-    // One region of a seeded map as it lands, gated like local_map. seed_bounds
-    // carries its cylinder like region_bounds.
+    // One region of the map as it now holds it, gated like local_map: each region of a
+    // seeded map as it lands, and each region a correction moved live voxels across.
+    // seed_bounds carries its cylinder like region_bounds.
     #[output(encode = PointCloud2::encode)]
     seed_map: Output<PointCloud2>,
 
@@ -115,19 +117,8 @@ fn stamped_parent(config: &Config) -> &str {
     }
 }
 
-/// The cloud's world pose: `stamped` (odometry at the cloud stamp) under the latest `correction`, if any.
-fn place(correction: Option<&Transform>, stamped: &Transform) -> Transform {
-    let Some(correction) = correction else {
-        return stamped.clone();
-    };
-    let iso =
-        |t: &Transform| Isometry3::from_parts(Translation3::from(t.translation()), t.rotation());
-    Transform::new(
-        correction.parent.clone(),
-        stamped.child.clone(),
-        stamped.ts,
-        iso(correction) * iso(stamped),
-    )
+fn isometry(t: &Transform) -> Isometry3<f64> {
+    Isometry3::from_parts(Translation3::from(t.translation()), t.rotation())
 }
 
 /// Whether a cloud is more than `max_age_s` older than the newest transform for its frame (0 keeps all).
@@ -289,6 +280,10 @@ struct State {
     // snapshot is current as of.
     last_frame_stamp: Time,
     seed: SeedState,
+    republish: Republish,
+    // The header seq of the last seed or republished region, which consumers pair cloud
+    // and bounds on.
+    region_seq: i32,
     viz: RegionSweep,
 }
 
@@ -310,20 +305,59 @@ fn warn_if_seed_starved(seed: &SeedState) {
 /// What the worker does on one pass of its loop.
 enum Turn {
     Job(Job),
-    SeedTile,
+    /// One seed tile, or one region to hand on again.
+    Region,
     Closed,
 }
 
-/// Queued jobs always go first. A load in progress gets one tile when none is
-/// waiting, and without a load the worker waits for a job.
-async fn next_turn(jobs: &mut mpsc::Receiver<Job>, loading: bool) -> Turn {
-    if !loading {
+/// Queued jobs always go first. With region work pending the worker takes one
+/// step of it when no job is waiting, and without any it waits for a job.
+async fn next_turn(jobs: &mut mpsc::Receiver<Job>, regions_pending: bool) -> Turn {
+    if !regions_pending {
         return jobs.recv().await.map_or(Turn::Closed, Turn::Job);
     }
     match jobs.try_recv() {
         Ok(job) => Turn::Job(job),
-        Err(TryRecvError::Empty) => Turn::SeedTile,
+        Err(TryRecvError::Empty) => Turn::Region,
         Err(TryRecvError::Disconnected) => Turn::Closed,
+    }
+}
+
+/// The regions a correction moved live voxels across, each with the chunks it moved them
+/// from or to, handed on again whole as seed regions are.
+#[derive(Default)]
+struct Republish {
+    pending: BTreeMap<Cell, AHashSet<ChunkKey>>,
+}
+
+impl Republish {
+    fn add(&mut self, chunks: impl IntoIterator<Item = ChunkKey>, voxel_size: f32, region_m: f32) {
+        for chunk in chunks {
+            self.pending
+                .entry(region_of(chunk, voxel_size, region_m))
+                .or_default()
+                .insert(chunk);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// The pending region nearest `origin`, as the cylinder over its chunks, off the queue.
+    fn next(
+        &mut self,
+        origin: (f32, f32, f32),
+        voxel_size: f32,
+        region_m: f32,
+    ) -> Option<Cylinder> {
+        let (nx, ny) = region_at(origin, voxel_size, region_m);
+        let cell = *self.pending.keys().min_by_key(|(x, y)| {
+            let (dx, dy) = (i64::from(*x - nx), i64::from(*y - ny));
+            dx * dx + dy * dy
+        })?;
+        let chunks = self.pending.remove(&cell)?;
+        chunks_cylinder(chunks, voxel_size)
     }
 }
 
@@ -351,14 +385,21 @@ impl Worker {
             mapper: Mapper::new(self.config.clone()),
             last_frame_stamp: Time::default(),
             seed: SeedState::Idle,
+            republish: Republish::default(),
+            region_seq: 0,
             viz: RegionSweep::default(),
         };
         loop {
             let loading = matches!(state.seed, SeedState::Loading(_));
-            match next_turn(&mut self.jobs, loading).await {
+            let pending = loading || !state.republish.is_empty();
+            match next_turn(&mut self.jobs, pending).await {
                 Turn::Job(job) => self.handle(&mut state, job).await,
-                Turn::SeedTile => {
+                Turn::Region if loading => {
                     self.seed_step(&mut state).await;
+                    tokio::task::yield_now().await;
+                }
+                Turn::Region => {
+                    self.republish_step(&mut state).await;
                     tokio::task::yield_now().await;
                 }
                 Turn::Closed => return,
@@ -431,7 +472,6 @@ impl Worker {
             };
             Some(correction)
         };
-        let tf_pose = place(correction.as_ref(), &stamped);
         let points = match extract_xyz(&msg) {
             Ok(p) => p.into_iter().map(|[x, y, z]| (x, y, z)).collect::<Vec<_>>(),
             Err(e) => {
@@ -450,9 +490,13 @@ impl Worker {
         let mapper = &mut state.mapper;
         let emit_fine = self.config.emit_fine;
         let process_start = Instant::now();
-        let (region, global_points, local_points, fine_points) =
+        let correction = correction.as_ref().map(isometry);
+        let (moved, region, global_points, local_points, fine_points) =
             tokio::task::block_in_place(|| {
-                mapper.add_frame(points, tf_to_pose(&tf_pose));
+                let moved = correction
+                    .map(|c| mapper.set_correction(c))
+                    .unwrap_or_default();
+                mapper.add_frame(points, tf_to_pose(&stamped));
                 let region = mapper.local_due().then(|| mapper.take_local_bounds());
                 let cylinder = region.map(|c| c.bounds());
                 let global_points = mapper.global_due().then(|| mapper.global_points_flags());
@@ -460,9 +504,20 @@ impl Worker {
                 let fine_points = emit_fine
                     .then(|| cylinder.as_ref().and_then(|cyl| mapper.fine_points(cyl)))
                     .flatten();
-                (region, global_points, local_points, fine_points)
+                (moved, region, global_points, local_points, fine_points)
             });
         let process_ms = process_start.elapsed().as_secs_f64() * 1e3;
+        if moved.voxels > 0 {
+            info_throttled!(
+                Duration::from_secs(10),
+                moved = moved.voxels,
+                process_ms,
+                "Moved live voxels with a world_frame -> odom_frame change."
+            );
+        }
+        state
+            .republish
+            .add(moved.chunks, self.config.voxel_size, self.config.region_m);
         let wait_ms = process_start.duration_since(received).as_secs_f64() * 1e3;
         if let SeedState::Loading(load) = &mut state.seed {
             load.max_live_wait_ms = load.max_live_wait_ms.max(wait_ms);
@@ -580,9 +635,14 @@ impl Worker {
             "Premap load in progress."
         );
         if let Some(cylinder) = completed {
-            let seq = load.next_region as i32;
-            self.publish_seed_region(&state.mapper, &cylinder, seq, &state.last_frame_stamp)
-                .await;
+            state.region_seq += 1;
+            self.publish_seed_region(
+                &state.mapper,
+                &cylinder,
+                state.region_seq,
+                &state.last_frame_stamp,
+            )
+            .await;
         }
         if !load.finished() {
             return;
@@ -600,8 +660,28 @@ impl Worker {
         state.seed = SeedState::Done;
     }
 
-    /// Publish one seeded region as the map now holds it. Cloud and bounds
-    /// carry the region number in their header seq, which consumers pair on.
+    /// Hand on the pending region nearest the sensor that a correction moved live voxels across.
+    async fn republish_step(&self, state: &mut State) {
+        let next = state.republish.next(
+            state.mapper.last_origin(),
+            self.config.voxel_size,
+            self.config.region_m,
+        );
+        let Some(cylinder) = next else {
+            return;
+        };
+        state.region_seq += 1;
+        self.publish_seed_region(
+            &state.mapper,
+            &cylinder,
+            state.region_seq,
+            &state.last_frame_stamp,
+        )
+        .await;
+    }
+
+    /// Publish one region as the map now holds it. Cloud and bounds carry the
+    /// region number in their header seq, which consumers pair on.
     async fn publish_seed_region(
         &self,
         mapper: &Mapper,
@@ -1171,16 +1251,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_jobs_go_ahead_of_seed_tiles() {
+    async fn queued_jobs_go_ahead_of_region_steps() {
         let (tx, mut rx) = mpsc::channel(JOB_QUEUE_CAPACITY);
         tx.send(lidar_job(1)).await.unwrap();
         assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(1));
-        assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
-        assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
+        assert!(matches!(next_turn(&mut rx, true).await, Turn::Region));
+        assert!(matches!(next_turn(&mut rx, true).await, Turn::Region));
 
         tx.send(lidar_job(2)).await.unwrap();
         assert_eq!(lidar_seq(next_turn(&mut rx, true).await), Some(2));
-        assert!(matches!(next_turn(&mut rx, true).await, Turn::SeedTile));
+        assert!(matches!(next_turn(&mut rx, true).await, Turn::Region));
 
         drop(tx);
         assert!(matches!(next_turn(&mut rx, true).await, Turn::Closed));
@@ -1290,34 +1370,20 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_is_placed_by_the_latest_correction_over_its_stamped_odometry() {
-        let correction = Transform::new(
-            "world",
-            "map",
-            90.0,
-            Isometry3::from_parts(
-                Translation3::new(10.0, 0.0, 0.0),
-                UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2),
-            ),
-        );
-        let stamped = Transform::new(
-            "map",
-            "front_lidar",
-            100.0,
-            Isometry3::translation(1.0, 2.0, 3.0),
-        );
-        let placed = place(Some(&correction), &stamped);
+    fn regions_a_correction_moved_go_out_nearest_first_with_their_chunks() {
+        let mut republish = Republish::default();
+        // voxel 1 m, chunks of 8: chunk (5, 0, 0) is in region (10, 0), chunks (0, 0, 0) and
+        // (0, 0, 1) share region (0, 0)
+        republish.add([(5, 0, 0), (0, 0, 0), (0, 0, 1)], 1.0, 4.0);
+        let near = republish.next((1.0, 1.0, 0.0), 1.0, 4.0).unwrap();
         assert_eq!(
-            (placed.parent.as_str(), placed.child.as_str()),
-            ("world", "front_lidar")
+            (near.cx, near.cy, near.z_min, near.z_max),
+            (4.0, 4.0, -1.0, 17.0)
         );
-        // Stamped as the cloud, not the older correction.
-        assert_eq!(placed.ts, 100.0);
-        // (1, 2, 3) turned a quarter about z is (-2, 1, 3), then moved by (10, 0, 0).
-        assert!((placed.translation() - Vector3::new(8.0, 1.0, 3.0)).norm() < 1e-9);
-        let without = place(None, &stamped);
-        assert!((without.translation() - Vector3::new(1.0, 2.0, 3.0)).norm() < 1e-9);
-        assert_eq!(without.parent, "map");
+        let far = republish.next((1.0, 1.0, 0.0), 1.0, 4.0).unwrap();
+        assert_eq!((far.cx, far.cy), (44.0, 4.0));
+        assert!(republish.next((1.0, 1.0, 0.0), 1.0, 4.0).is_none());
+        assert!(republish.is_empty());
     }
 
     #[test]
