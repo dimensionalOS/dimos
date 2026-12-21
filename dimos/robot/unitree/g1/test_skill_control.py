@@ -591,3 +591,35 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
         ]
         HardwareModule.blueprint_checks(frames)
         TfModule.blueprint_checks(frames)
+
+
+def test_executor_drive_hysteresis_suppresses_sonic_replan_chatter() -> None:
+    """Small policy wobbles near SONIC's walk/turn thresholds must never oscillate drive."""
+    kin = KeypointKinematics()
+    state = _body_state(openings=(1.0, 1.0))
+    proprio = observe_proprioception(kin, state)
+    executor = SkillChunkExecutor(stride=5)
+    executor.start("exec-hyst", state, proprio)
+
+    # Sequence: sub-threshold noise (0.04, 0.03) -> stays 0; real walk (-0.18, 0.0) -> walks;
+    # slight dip above release (0.050) -> stays moving; drop below release (0.03) -> stops cleanly.
+    actions = [
+        SkillAction(wrists=proprio.wrists, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0), drive=np.array([0.04, 0.0, 0.03])),
+        SkillAction(wrists=proprio.wrists, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0), drive=np.array([-0.18, 0.0, 0.0])),
+        SkillAction(wrists=proprio.wrists, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0), drive=np.array([-0.050, 0.0, 0.0])),
+        SkillAction(wrists=proprio.wrists, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0), drive=np.array([-0.030, 0.0, 0.0]), done=True),
+    ]
+    policy = _ScriptedPolicy(actions)
+    per_step_drives: list[list[float]] = []
+    for tick in range(20):
+        t = executor.step(_body_state(ts=1.0 + 0.02 * tick), proprio, policy)
+        assert t is not None
+        if tick % 5 == 0:
+            per_step_drives.append(t.drive.tolist())
+        # Piecewise-constant within each 10 Hz segment (no intermediate 50 Hz crossings).
+        assert np.allclose(t.drive, per_step_drives[-1])
+
+    assert per_step_drives[0] == [0.0, 0.0, 0.0]
+    assert per_step_drives[1] == pytest.approx([-0.18, 0.0, 0.0])
+    assert per_step_drives[2] == pytest.approx([-0.050, 0.0, 0.0])
+    assert per_step_drives[3] == [0.0, 0.0, 0.0]

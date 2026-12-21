@@ -273,8 +273,10 @@ class ExecutorLimits:
     max_opening_rate_per_s: float = 4.0
     max_drive_xy_mps: float = 0.6
     max_drive_yaw_radps: float = 0.8
-    drive_xy_deadband_mps: float = 0.015
-    drive_yaw_deadband_radps: float = 0.015
+    drive_xy_deadband_mps: float = 0.058
+    drive_xy_release_mps: float = 0.045
+    drive_yaw_deadband_radps: float = 0.050
+    drive_yaw_release_radps: float = 0.032
 
 
 class SkillChunkExecutor:
@@ -424,16 +426,26 @@ class SkillChunkExecutor:
             np.clip(raw_pitch - self._current_pitch, -max_dpitch, max_dpitch)
         )
 
-        raw_drive = self._segment_start.drive + alpha * (target.drive - self._segment_start.drive)
-        vx = float(np.clip(raw_drive[0], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
-        vy = float(np.clip(raw_drive[1], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
-        wz = float(np.clip(raw_drive[2], -lim.max_drive_yaw_radps, lim.max_drive_yaw_radps))
-        if abs(vx) < lim.drive_xy_deadband_mps and abs(vy) < lim.drive_xy_deadband_mps:
-            vx = 0.0
-            vy = 0.0
-        if abs(wz) < lim.drive_yaw_deadband_radps:
-            wz = 0.0
-        self._current_drive = np.array([vx, vy, wz], dtype=np.float64)
+        # Apply hysteresis deadband to 10 Hz drive goals (held steady across the 5 substeps)
+        # so small policy wobbles near SONIC's 0.05 m/s walk / 0 rad/s turn cutoffs never
+        # trigger rapid stop<->walk replan storms inside motion_stream.
+        if self._substep == 1:
+            vx = float(np.clip(target.drive[0], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
+            vy = float(np.clip(target.drive[1], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
+            wz = float(np.clip(target.drive[2], -lim.max_drive_yaw_radps, lim.max_drive_yaw_radps))
+            prev_xy_moving = float(np.hypot(self._current_drive[0], self._current_drive[1])) > 0.0
+            xy_speed = float(np.hypot(vx, vy))
+            xy_thresh = lim.drive_xy_release_mps if prev_xy_moving else lim.drive_xy_deadband_mps
+            if xy_speed < xy_thresh:
+                vx = 0.0
+                vy = 0.0
+            prev_yaw_moving = abs(float(self._current_drive[2])) > 0.0
+            yaw_thresh = (
+                lim.drive_yaw_release_radps if prev_yaw_moving else lim.drive_yaw_deadband_radps
+            )
+            if abs(wz) < yaw_thresh:
+                wz = 0.0
+            self._current_drive = np.array([vx, vy, wz], dtype=np.float64)
 
     def ticks_until_query(self, body_state: BodyState) -> int | None:
         """Return 50 Hz ticks remaining until ``step()`` will invoke ``policy.act()``, or None."""
