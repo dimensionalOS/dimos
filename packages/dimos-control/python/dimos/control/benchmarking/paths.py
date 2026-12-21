@@ -22,8 +22,7 @@ from __future__ import annotations
 
 import math
 
-from dimos.memory.vis.space.elements import Point, Polyline, Text
-from dimos.memory.vis.space.space import Space
+from dimos.core.packages import name_missing_package
 from dimos.msgs.geometry_msgs.Point import Point as GeoPoint
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -428,11 +427,15 @@ _COHORT_COLORS = (
 
 
 def path_to_svg(path: Path, size_px: int = 400, margin_px: int = 20) -> str:
-    """Render a Path as an SVG polyline via memory.vis.space.
+    """Render a Path as an SVG polyline via mapping.space.
 
     ``size_px`` / ``margin_px`` are kept for API compatibility but ignored;
     Space picks its own dimensions from world-space content bounds.
     """
+    with name_missing_package("an SVG of a path"):
+        from dimos.mapping.space.elements import Point, Polyline
+        from dimos.mapping.space.space import Space
+
     if not path.poses:
         return Space().to_svg()
 
@@ -449,7 +452,11 @@ def trajectory_to_svg(
     size_px: int = 500,
     margin_px: int = 20,
 ) -> str:
-    """Reference path (gray) + executed trajectory (blue), via memory.vis.space."""
+    """Reference path (gray) + executed trajectory (blue), via mapping.space."""
+    with name_missing_package("an SVG of a path"):
+        from dimos.mapping.space.elements import Point, Polyline
+        from dimos.mapping.space.space import Space
+
     if not reference.poses or not executed_xy:
         return Space().to_svg()
 
@@ -470,7 +477,7 @@ def multi_trajectory_to_svg(
     margin_px: int = 30,
     title: str | None = None,
 ) -> str:
-    """Reference + multiple executed trajectories overlaid, via memory.vis.space.
+    """Reference + multiple executed trajectories overlaid, via mapping.space.
 
     Each cohort gets a distinct color from ``_COHORT_COLORS`` (10 unique
     entries; no collisions for the current cohort matrix). A small dot at
@@ -480,6 +487,10 @@ def multi_trajectory_to_svg(
     auto-fit viewBox alongside the trajectories. Axes / grid / tick labels
     are drawn by memory's Space renderer (`show_axes=True`).
     """
+    with name_missing_package("an SVG of a path"):
+        from dimos.mapping.space.elements import Point, Polyline, Text
+        from dimos.mapping.space.space import Space
+
     if not reference.poses:
         return Space().to_svg()
 

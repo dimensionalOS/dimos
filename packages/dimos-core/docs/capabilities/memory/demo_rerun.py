@@ -17,11 +17,11 @@ from typing import TypeVar
 
 from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.mapping.pointclouds.occupancy import general_occupancy
+from dimos.mapping.space.elements import Point
+from dimos.mapping.space.space import Space
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.transform import normalize, smooth
 from dimos.memory.vis.color import Color
-from dimos.memory.vis.space.elements import Point
-from dimos.memory.vis.space.space import Space
 from dimos.memory.vis.utils import mosaic
 from dimos.models.embedding.clip import CLIPModel
 from dimos.utils.data import get_data

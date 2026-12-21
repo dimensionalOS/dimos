@@ -200,7 +200,7 @@ Let's auto-detect the peaks, extract images from those moments, and run a 2D det
 
 ```python skip session=robotdata
 from dimos.mapping.voxels.module import VoxelMapTransformer
-from dimos.memory.vis.space.space import Space
+from dimos.mapping.space.space import Space
 from dimos.memory.transform import peaks
 from dimos.memory.vis.color import ColorRange
 from dimos.memory.vis.plot.elements import VLine
@@ -308,7 +308,7 @@ We'll also pull all lidar frames in their vicinity and reconstruct global maps f
 
 ```python skip session=robotdata
 
-from dimos.memory.vis.space.elements import Point
+from dimos.mapping.space.elements import Point
 from dimos.memory.transform import QualityWindow
 
 drawing = Space()
@@ -361,7 +361,7 @@ from dimos.robot.unitree.go2.connection import (
     _camera_info_static as go2_camerainfo,
     BASE_TO_OPTICAL,
 )
-from dimos.memory.vis.space.elements import Box3D
+from dimos.mapping.space.elements import Box3D
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

@@ -36,8 +36,6 @@ all_commands: dict[str, str] = {}
 # A module of a package that this one does not require, and that package.
 optional_imports: dict[str, str] = {
     "dimos.mapping.experimental.mesh": "dimos-mapping",
-    "dimos.mapping.occupancy.inflation": "dimos-contracts",
-    "dimos.mapping.pointclouds.occupancy": "dimos-mapping",
     "dimos.memory.semantic_search": "dimos-models",
     "dimos.models.embedding.base": "dimos-models",
     "dimos.robot.unitree.go2.dds.codec": "dimos-unitree",

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from dimos.navigation.go2.loop_closure.pgo import PoseGraph
 
 PATH_THICKNESS = 0.01
-# Pin pattern (from dimos/memory/vis/space/rerun.py): thin vertical line
+# Pin pattern (from dimos/mapping/space/rerun.py): thin vertical line
 # from each marker with the label floating at the top so multi-marker
 # labels never overlap the boxes.
 MARKER_STEM = 1.0

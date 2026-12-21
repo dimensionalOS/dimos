@@ -23,9 +23,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from dimos.memory.type.observation import EmbeddedObservation, Observation
-from dimos.memory.vis.color import ColorRange, resolve_deferred
-from dimos.memory.vis.space.elements import (
+from dimos.mapping.space.elements import (
     Arrow,
     Box3D,
     Camera,
@@ -35,6 +33,8 @@ from dimos.memory.vis.space.elements import (
     SpaceElement,
     Text,
 )
+from dimos.memory.type.observation import EmbeddedObservation, Observation
+from dimos.memory.vis.color import ColorRange, resolve_deferred
 from dimos.msgs.geometry_msgs.Point import Point as GeoPoint
 from dimos.msgs.geometry_msgs.Pose import Pose as GeoPose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -153,7 +153,7 @@ class Space:
 
     def to_svg(self, path: str | None = None) -> str:
         """Render to SVG string. Optionally write to file."""
-        from dimos.memory.vis.space.svg import render
+        from dimos.mapping.space.svg import render
 
         resolve_deferred(self._elements)
         svg = render(self)
@@ -164,7 +164,7 @@ class Space:
 
     def to_rerun(self, app_id: str = "space", spawn: bool = True) -> None:
         """Render to Rerun viewer."""
-        from dimos.memory.vis.space.rerun import render
+        from dimos.mapping.space.rerun import render
 
         resolve_deferred(self._elements)
         render(self, app_id=app_id, spawn=spawn)

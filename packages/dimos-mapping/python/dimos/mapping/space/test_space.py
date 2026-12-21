@@ -17,16 +17,14 @@
 import numpy as np
 import pytest
 
-from dimos.core.packages import MissingPackageError
+from dimos.mapping.space.elements import Arrow, Box3D, Camera, Point, Polyline, Pose, Text
+from dimos.mapping.space.space import Space
 from dimos.memory.type.observation import EmbeddedObservation, Observation
-from dimos.memory.vis.space.elements import Arrow, Box3D, Camera, Point, Polyline, Pose, Text
-from dimos.memory.vis.space.space import Space
 from dimos.msgs.geometry_msgs.Point import Point as GeoPoint
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path as Path
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 
 
@@ -330,17 +328,6 @@ class TestSVGRender:
         svg = s.to_svg()
         assert "<image" in svg
         assert "data:image/png;base64," in svg
-
-    def test_point_cloud_names_the_package_it_needs(self, uninstall):
-        uninstall("dimos-mapping", "dimos.mapping.pointclouds.occupancy")
-        space = Space().add(PointCloud2.from_numpy(np.zeros((3, 3))))
-
-        with pytest.raises(MissingPackageError) as error:
-            space.to_svg()
-
-        assert str(error.value) == (
-            "an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping==1.2.3"
-        )
 
     def test_mixed_space(self):
         s = Space()

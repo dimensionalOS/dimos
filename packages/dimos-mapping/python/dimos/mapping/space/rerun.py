@@ -19,9 +19,9 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+from dimos.mapping.space.elements import Arrow, Box3D, Camera, Point, Polyline, Pose, Text
 from dimos.memory.type.observation import Observation
 from dimos.memory.vis.color import Color
-from dimos.memory.vis.space.elements import Arrow, Box3D, Camera, Point, Polyline, Pose, Text
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -31,7 +31,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.executable import find_executable
 
 if TYPE_CHECKING:
-    from dimos.memory.vis.space.space import Space
+    from dimos.mapping.space.space import Space
 
 
 def _rgba(el: Any) -> tuple[int, int, int, int]:

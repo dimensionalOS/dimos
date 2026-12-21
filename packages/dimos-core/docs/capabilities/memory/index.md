@@ -15,8 +15,8 @@ from dimos.mapping.pointclouds.occupancy import general_occupancy, simple_occupa
 from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.memory.vis.color import Color
 from dimos.memory.transform import downsample, throttle, speed, smooth
-from dimos.memory.vis.space.space import Space
-from dimos.memory.vis.space.elements import Point
+from dimos.mapping.space.space import Space
+from dimos.mapping.space.elements import Point
 ```
 
 </details>

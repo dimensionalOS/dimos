@@ -31,11 +31,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PIL import Image as PILImage
 
-from dimos.core.packages import name_missing_package
+from dimos.mapping.occupancy.inflation import simple_inflate
 from dimos.mapping.occupancy.visualizations import generate_rgba_texture
-from dimos.memory.type.observation import Observation
-from dimos.memory.vis.color import Color
-from dimos.memory.vis.space.elements import (
+from dimos.mapping.pointclouds.occupancy import height_cost_occupancy
+from dimos.mapping.space.elements import (
     Arrow,
     Box3D,
     Camera,
@@ -45,11 +44,13 @@ from dimos.memory.vis.space.elements import (
     SpaceElement,
     Text,
 )
+from dimos.memory.type.observation import Observation
+from dimos.memory.vis.color import Color
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 if TYPE_CHECKING:
-    from dimos.memory.vis.space.space import Space
+    from dimos.mapping.space.space import Space
 
 
 @dataclass
@@ -287,12 +288,6 @@ def _render_element(el: SpaceElement, b: Bounds) -> str:
     elif isinstance(el, OccupancyGrid):
         return _render_occupancy_grid(el, b)
     elif isinstance(el, PointCloud2):
-        # Core runs without dimos-mapping. Only a point cloud needs its height map.
-        with name_missing_package("an SVG of a PointCloud2"):
-            from dimos.mapping.pointclouds.occupancy import height_cost_occupancy
-        # dimos-mapping requires dimos-contracts, which has the inflation.
-        from dimos.mapping.occupancy.inflation import simple_inflate
-
         return _render_occupancy_grid(simple_inflate(height_cost_occupancy(el), 0.05), b)
     elif isinstance(el, Observation):
         ps = el.pose_stamped
