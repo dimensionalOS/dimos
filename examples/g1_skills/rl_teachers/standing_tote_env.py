@@ -595,8 +595,8 @@ class NablaStandingToteEnv:
         else:
             # set_down_tote: Robot standing in front of Desk 11 facing +x (yaw ~ 0),
             # initialized along the exact real G1SkillHarness rim-clamped carry height manifold
-            # (CARRY_LOW -> CARRY_HIGH, alpha in [0.0, 1.8]) reaching tote_z up to ~0.93 m!
-            alpha_h = 1.8 * torch.rand((k, 1), device=self.device)
+            # (CARRY_LOW -> CARRY_HIGH, alpha in [0.0, 1.5]) reaching tote_z up to ~0.95 m!
+            alpha_h = 1.5 * torch.rand((k, 1), device=self.device)
             upper_init = self.carry_low_upper_dds.unsqueeze(0) + alpha_h * (
                 self.carry_high_upper_dds - self.carry_low_upper_dds
             ).unsqueeze(0)
@@ -662,10 +662,11 @@ class NablaStandingToteEnv:
             rg_w = xp_fk[:, self.right_wrist_bid] + quat_rotate_vec(xq_fk[:, self.right_wrist_bid], self.grip_pivot_vec)
             mid_w = 0.5 * (lg_w + rg_w)
             # Align tote rim midpoint (z=+0.104 in tote frame) dead-center between closed Dex1 jaws,
-            # WITH randomized initial tote tilt (pitch/roll +-18 deg) matching real SONIC carry sway!
+            # WITH randomized sagittal tote swing around the WestGrip-EastGrip handle axis (tote X = roll
+            # in ZYX Euler: +-18 deg keeps BOTH rims 100% clamped!) plus small +-4 deg lateral tilt!
             tyaw = yaw_err - math.pi / 2.0
-            tpitch = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(18.0)
-            troll = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(12.0)
+            tpitch = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(4.0)
+            troll = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(18.0)
             tquat = euler_zyx_to_quat_wxyz(tyaw, tpitch, troll)
             rim_mid_local = torch.tensor([0.0, 0.0, 0.104], dtype=torch.float32, device=self.device).expand(k, 3)
             tpos = mid_w - quat_rotate_vec(tquat, rim_mid_local)
