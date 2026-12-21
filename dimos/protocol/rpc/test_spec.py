@@ -32,9 +32,10 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.pubsubrpc import LCMRPC, RPC_WIRE_VERSION
 from dimos.protocol.rpc.rpc_utils import RemoteError, deserialize_exception
-from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, RPCSpec
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, WEB_CALL, RPCSpec, WebRpcCall
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.web.relay_bridge import rpc_codec
 
 
 class CustomTestError(Exception):
@@ -554,3 +555,53 @@ def test_lcm_request_from_another_wire_version_is_ignored() -> None:
             assert calls == [1]
         finally:
             unsub()
+
+
+@pytest.mark.parametrize("rpc_context, impl_name", testdata)
+def test_call_sync_once_returns_and_raises_like_call_sync(rpc_context, impl_name: str) -> None:
+    with rpc_context() as (server, client):
+        server.serve_rpc(add_function, "add")
+        server.serve_rpc(failing_function, "failing")
+        assert client.call_sync_once("add", ([1], {"b": 2})) == 3
+        with pytest.raises(ValueError, match="Test error message"):
+            client.call_sync_once("failing", (["fail"], {}))
+
+
+class Arm:
+    """Serves one RPC. Its other methods are not on the bus."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    @property
+    def rpcs(self) -> dict[str, Callable[..., Any]]:
+        return {"move": self.move}
+
+    def move(self) -> str:
+        self.calls.append("move")
+        return "moved"
+
+    def _reset(self) -> None:
+        self.calls.append("_reset")
+
+    def calibrate(self) -> None:
+        self.calls.append("calibrate")
+
+
+@pytest.mark.parametrize("rpc_context, impl_name", testdata)
+def test_the_web_call_address_serves_only_the_rpcs(rpc_context, impl_name: str) -> None:
+    """Any bus peer can send to it, so it cannot count on the checks of the bridge."""
+    arm = Arm()
+    with rpc_context() as (server, client):
+        server.serve_module_rpc(arm)
+
+        def call(method: str) -> Any:
+            request = WebRpcCall(rpc_codec.dumps(None), time.monotonic() + 30)
+            return client.call_sync(f"Arm/{WEB_CALL}", ([method, request], {}), rpc_timeout=5.0)[0]
+
+        for method in ("_reset", "calibrate", "__init__", "missing"):
+            refused = call(method)
+            assert isinstance(refused, rpc_codec.RefusedCall)
+            assert refused.code == "unknown_method"
+        assert arm.calls == []
+        assert call("move") == "moved"

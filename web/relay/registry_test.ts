@@ -102,6 +102,7 @@ class FakeRobot implements RobotPeer {
   control: Msg[] = [];
   /** Forwarded publishes (tx data frames on the carrier). */
   pubs: { ch: string; payload: Uint8Array; meta: Record<string, unknown> }[] = [];
+  rpc = null;
   closed: string | null = null;
 
   constructor(id: string, channels: ChannelSpec[] = [], manifest: RobotManifest | null = null) {
@@ -112,6 +113,10 @@ class FakeRobot implements RobotPeer {
 
   sendMsg(msg: Msg): void {
     this.msgs.push(msg);
+  }
+
+  sendRpc(): boolean {
+    return true;
   }
 
   sendControl(msg: Msg): void {

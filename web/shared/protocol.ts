@@ -66,7 +66,8 @@ export { RESERVED_CHANNEL_PREFIX, TRACK_ENCODING } from "./manifest.ts";
 // misparse.
 // v8: separately authenticated topic sources and operations; ordered topic
 // streams upstream and binary publications. Exact-version peers fail loudly.
-export const PROTOCOL_VERSION = 8;
+// v9: module RPC. @rpc frames on their own persistent streams, hello.rpc.
+export const PROTOCOL_VERSION = 9;
 
 // The reserved data-frame channel carrying robot-leg control messages (v5+:
 // the robot's hello upstream, subs snapshots downstream on the robot control
@@ -83,6 +84,17 @@ export const MAX_CONTROL_PAYLOAD_BYTES = 64 * 1024;
 // Cap for a pub message's serialized `data` JSON. The SDK checks it before
 // sending; the relay enforces it independently (callers can bypass the SDK).
 export const MAX_PUB_DATA_BYTES = 32 * 1024;
+
+// Module RPC (docs/web/rpc.md): a call and its result are @rpc data frames
+// whose payload is CBOR, on persistent streams of their own. The viewer opens
+// one that starts with the magic ("DIMR").
+export const RPC_CHANNEL = "@rpc";
+export const RPC_STREAM_MAGIC = 0x524d4944;
+export const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
+export const MAX_RPC_METHOD_LEN = 256;
+// Bound for the id the relay gives a call on the robot leg: the viewer's own
+// request id behind the viewer it came from.
+export const MAX_RPC_TOKEN_LEN = 96;
 
 // Bound for pub request ids (and the error requestId correlating a failure
 // to its publish). Ids are opaque: the SDK sends random-prefix + counter,
@@ -119,6 +131,35 @@ export interface RobotInfo {
 // being silently dropped here.
 export type RobotManifest = Record<string, unknown>;
 
+/** What a robot lets pages call: the declared "Instance.method" names, or
+ * with `local` every RPC of every module (honoured by a loopback relay only). */
+export interface RpcAccess {
+  methods: string[];
+  local: boolean;
+}
+
+/** Why a call has no result. "rejected": the method did not run. "failed": it
+ * ran and raised, or its result could not be sent. "unknown": it may have run. */
+export type RpcOutcome = "rejected" | "failed" | "unknown";
+
+/** Meta of a call frame. A viewer names the robot it was watching; the relay
+ * forwards the frame with an id of its own and without the robot. */
+export interface RpcCallMeta {
+  id: string;
+  method: string;
+  robot?: string;
+}
+
+/** Meta of a result frame: the payload is the result unless `outcome` is set.
+ * The relay stamps the robot that answered. */
+export interface RpcResultMeta {
+  id: string;
+  robot?: string;
+  outcome?: RpcOutcome;
+  code?: string;
+  message?: string;
+}
+
 export interface HelloMsg {
   t: "hello";
   v: number;
@@ -131,6 +172,8 @@ export interface HelloMsg {
   topicSource?: string;
   topicCapabilities?: TopicCapabilities;
   topicsVersion?: 1;
+  // role=robot only: the module RPCs a page may call.
+  rpc?: RpcAccess;
 }
 
 export interface WelcomeMsg {
@@ -416,6 +459,11 @@ const isIceServer = (v: unknown) =>
   isRecord(v) &&
   Array.isArray(v.urls) && v.urls.length >= 1 && v.urls.every((u) => typeof u === "string") &&
   absentOrString(v.username) && absentOrString(v.credential);
+export const rpcMethodOk = (v: unknown): v is string =>
+  typeof v === "string" && v.length >= 1 && v.length <= MAX_RPC_METHOD_LEN;
+const isRpcAccess = (v: unknown) =>
+  isRecord(v) && Array.isArray(v.methods) && v.methods.every(rpcMethodOk) &&
+  typeof v.local === "boolean";
 const isRtcTrack = (v: unknown) =>
   isRecord(v) &&
   typeof v.ch === "string" && v.ch.length >= 1 && v.ch.length <= MAX_MANIFEST_ID_LEN &&
@@ -427,7 +475,8 @@ const MSG_VALIDATORS: Record<string, (value: Record<string, unknown>) => boolean
     (v.token === undefined || tokenOk(v.token)) &&
     (v.topicSource === undefined || topicSourceOk(v.topicSource)) &&
     (v.topicCapabilities === undefined || topicCapabilitiesOk(v.topicCapabilities)) &&
-    (v.topicsVersion === undefined || v.topicsVersion === 1),
+    (v.topicsVersion === undefined || v.topicsVersion === 1) &&
+    (v.rpc === undefined || isRpcAccess(v.rpc)),
   pong: (v) => v.aborted === undefined || topicGenerationOk(v.aborted),
   error: (v) => v.requestId === undefined || requestIdOk(v.requestId),
   robots: (v) => Array.isArray(v.robots) && v.robots.every(isRobotInfo),
@@ -465,6 +514,26 @@ export function msgFromUnknown(value: unknown): Msg | null {
   const structural = Object.hasOwn(MSG_VALIDATORS, value.t) ? MSG_VALIDATORS[value.t] : undefined;
   if (structural !== undefined && !structural(value)) return null;
   return value as unknown as Msg;
+}
+
+/** Validated meta of an @rpc call frame; null if malformed. */
+export function rpcCallMeta(meta: unknown): RpcCallMeta | null {
+  return isRecord(meta) && requestIdOk(meta.id) && rpcMethodOk(meta.method) &&
+      absentOrString(meta.robot)
+    ? meta as unknown as RpcCallMeta
+    : null;
+}
+
+/** Validated meta of an @rpc result frame; null if malformed. */
+export function rpcResultMeta(meta: unknown): RpcResultMeta | null {
+  return isRecord(meta) && typeof meta.id === "string" && meta.id.length >= 1 &&
+      meta.id.length <= MAX_RPC_TOKEN_LEN && absentOrString(meta.robot) &&
+      (meta.outcome === undefined ||
+        ((meta.outcome === "rejected" || meta.outcome === "failed" ||
+          meta.outcome === "unknown") &&
+          typeof meta.code === "string" && typeof meta.message === "string"))
+    ? meta as unknown as RpcResultMeta
+    : null;
 }
 
 /** Validated data-frame header from parsed JSON; null if malformed. */
