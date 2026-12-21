@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 import weakref
@@ -62,7 +63,8 @@ def _register_channel(
 
 
 def _write_message(writer: McapWriter, channel_id: int, ts: float, message: Any) -> None:
-    timestamp_ns = round(ts * 1_000_000_000)
+    # Round to integer nanoseconds without first rounding the scaled epoch to a float.
+    timestamp_ns = round(Fraction(ts) * 1_000_000_000)
     writer.add_message(
         channel_id=channel_id,
         log_time=timestamp_ns,
@@ -73,7 +75,7 @@ def _write_message(writer: McapWriter, channel_id: int, ts: float, message: Any)
     )
 
 
-def _write_collection(path: Path) -> None:
+def _write_collection(path: Path, start_ts: float = 10.0) -> None:
     with path.open("wb") as output:
         writer = McapWriter(output)
         writer.start(profile="dimos", library="test")
@@ -90,9 +92,9 @@ def _write_collection(path: Path) -> None:
         _write_message(
             writer,
             channels["status"],
-            10.0,
+            start_ts,
             EpisodeStatus(
-                ts=10.0,
+                ts=start_ts,
                 state="recording",
                 last_event="start",
                 episodes_saved=0,
@@ -101,7 +103,7 @@ def _write_collection(path: Path) -> None:
             ),
         )
         for index in range(3):
-            ts = 10.0 + index / 30.0
+            ts = start_ts + index / 30.0
             _write_message(
                 writer,
                 channels["color_image"],
@@ -141,12 +143,13 @@ def _write_collection(path: Path) -> None:
                     effort=[],
                 ),
             )
+        end_ts = start_ts + 2 / 30.0
         _write_message(
             writer,
             channels["status"],
-            10.0 + 2 / 30.0,
+            end_ts,
             EpisodeStatus(
-                ts=10.0 + 2 / 30.0,
+                ts=end_ts,
                 state="idle",
                 last_event="save",
                 episodes_saved=1,
@@ -197,11 +200,15 @@ def _config(source: Path, output: Path) -> DataPrepConfig:
     )
 
 
-def test_mcap_recording_inspects_and_produces_valid_samples(tmp_path: Path) -> None:
+# Scaling epoch seconds by 1e9 shifts the .75 start forward or the .25 save backward.
+@pytest.mark.parametrize("start_ts", [10.0, 1_780_000_000.75, 1_780_000_000.25 - 2 / 30.0])
+def test_mcap_recording_inspects_and_produces_valid_samples(
+    tmp_path: Path, start_ts: float
+) -> None:
     source = tmp_path / "session.mcap"
     output = tmp_path / "dataset"
     output.mkdir()
-    _write_collection(source)
+    _write_collection(source, start_ts)
     config = _config(source, output)
     received: list[Sample] = []
 
@@ -221,7 +228,7 @@ def test_mcap_recording_inspects_and_produces_valid_samples(tmp_path: Path) -> N
     assert info["saved_episodes"] == 1
     assert info["quality"][0]["valid"] is True
     assert dataset_path == output
-    assert len(received) == 3
+    assert [sample.observation["observation.state"][0] for sample in received] == [0.0, 1.0, 2.0]
     np.testing.assert_array_equal(received[0].observation["observation.state"], [0.0, 1.0])
     np.testing.assert_array_equal(received[0].action["action"], [0.25, 1.25])
 

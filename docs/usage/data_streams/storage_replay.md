@@ -138,9 +138,14 @@ for ts, frame in replay.iterate_ts(loop=True):
 
 ### Finding Specific Frames
 
+Apply a recording window to a finite stream before looking up a frame. For example,
+`window.apply(stream).closest(ts, tolerance)` returns the nearest matching observation
+inside that window. A tie selects the earlier timestamp. An empty match raises
+`LookupError`. The legacy adapter below searches the whole stream and returns
+`None` when there is no match.
+
 ```python skip
-# First recorded frame within 1s of an absolute timestamp, not the nearest one
-# (None if there is none). Use a small tolerance for a frame near the timestamp.
+# Nearest frame within 1s of an absolute timestamp (None if there is none)
 timestamp = replay.first_timestamp() + 5.0
 frame = replay.find_closest(timestamp)
 
@@ -154,6 +159,8 @@ frame = replay.find_closest(timestamp, tolerance=0.1)
 ### Observable Stream
 
 The `.stream()` method returns an Observable that emits frames with original timing.
+With `loop=True`, the `TimedSensorReplay` adapter waits 50 ms between passes,
+even for a one-frame clip. Frames with equal timestamps in one pass are emitted together.
 `subscribe()` delivers the first frame before returning; subsequent frames arrive
 on timer threads. Keep the program alive while listening, and dispose the
 subscription when finished. For finite playback in a script, use the blocking
@@ -227,7 +234,7 @@ Recordings are stored in the `data/` directory. See [Data Loading](/docs/develop
 | `iterate()`                                           | Iterate frames (no timing)        |
 | `iterate_ts(seek, duration, from_timestamp, loop)`    | Iterate with absolute timestamps  |
 | `stream(speed, seek, duration, from_timestamp, loop)` | Observable with original timing   |
-| `find_closest(timestamp, tolerance=1.0)`              | First frame within tolerance of an absolute timestamp |
+| `find_closest(timestamp, tolerance=1.0)`              | Nearest frame to an absolute timestamp |
 | `find_closest_seek(seconds)`                          | Find frame by relative time       |
 | `first()`                                             | Get first frame                   |
 | `first_timestamp()`                                   | Get first timestamp               |

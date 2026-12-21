@@ -17,13 +17,16 @@ Compatible with TimedSensorReplay/TimedSensorStorage file format.
 """
 
 from collections.abc import Callable, Iterator
+from functools import partial
 import glob
+import io
 import os
 from pathlib import Path
 import pickle
 import re
 from typing import Any, cast
 
+import reactivex as rx
 from reactivex.observable import Observable
 
 from dimos.utils.data import (
@@ -152,18 +155,21 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         """Delete not supported for legacy pickle format."""
         raise NotImplementedError("LegacyPickleStore does not support deletion")
 
-    def _iter_items(
-        self, start: float | None = None, end: float | None = None
-    ) -> Iterator[tuple[float, T]]:
-        """Lazy iteration - loads one file at a time.
+    def _decode_pickle_bytes(self, blob: bytes) -> T:
+        raw = _LegacyUnpickler(io.BytesIO(blob)).load()
+        data = raw[1] if isinstance(raw, tuple) and len(raw) == 2 else raw
+        if self._autocast is not None:
+            data = self._autocast(data)
+        return cast("T", data)
 
-        Handles both timed format (timestamp, data) and non-timed format (just data).
-        For non-timed data, uses file index as synthetic timestamp.
-        """
+    def _iter_entries(
+        self, start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, T, Callable[[], T] | None]]:
         for idx, filepath in enumerate(self._iter_files()):
             try:
                 with open(filepath, "rb") as f:
-                    raw = _LegacyUnpickler(f).load()
+                    blob = f.read()
+                raw = _LegacyUnpickler(io.BytesIO(blob)).load()
 
                 # Handle both timed (timestamp, data) and non-timed (just data) formats
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -183,32 +189,47 @@ class LegacyPickleStore(TimeSeriesStore[T]):
 
             if self._autocast is not None:
                 data = self._autocast(data)
-            yield (ts, cast("T", data))
+            yield (ts, cast("T", data), partial(self._decode_pickle_bytes, blob))
+
+    def _iter_items(
+        self, start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, T]]:
+        """Lazy iteration - loads one file at a time.
+
+        Handles both timed format (timestamp, data) and non-timed format (just data).
+        For non-timed data, uses file index as synthetic timestamp.
+        """
+        for ts, data, _ in self._iter_entries(start=start, end=end):
+            yield ts, data
+
+    def _closest_item(
+        self, timestamp: float, tolerance: float | None = None
+    ) -> tuple[float, T] | None:
+        """Numbered files preserve arrival order, which can differ from timestamp order."""
+        best: tuple[float, T] | None = None
+        best_key: tuple[float, float] | None = None
+        for ts, data in self._iter_items():
+            diff = abs(ts - timestamp)
+            # A NaN distance or tolerance cannot satisfy an inclusive window.
+            if not (diff < float("inf") and (tolerance is None or diff <= tolerance)):
+                continue
+            if ts == timestamp:
+                return (ts, data)
+            key = (diff, ts)
+            if best_key is None or key < best_key:
+                best_key = key
+                best = (ts, data)
+        return best
 
     def _find_closest_timestamp(
         self, timestamp: float, tolerance: float | None = None
     ) -> float | None:
-        """Linear scan with early exit (assumes timestamps are monotonically increasing)."""
-        closest_ts: float | None = None
-        closest_diff = float("inf")
+        found = self._closest_item(timestamp, tolerance)
+        return found[0] if found is not None else None
 
-        for ts, _ in self._iter_items():
-            diff = abs(ts - timestamp)
-
-            if diff < closest_diff:
-                closest_diff = diff
-                closest_ts = ts
-            elif diff > closest_diff:
-                # Moving away from target, can stop
-                break
-
-        if closest_ts is None:
-            return None
-
-        if tolerance is not None and closest_diff > tolerance:
-            return None
-
-        return closest_ts
+    def find_closest(self, timestamp: float, tolerance: float | None = None) -> T | None:
+        found = self._closest_item(timestamp, tolerance)
+        return found[1] if found is not None else None
 
     def _count(self) -> int:
         return sum(1 for _ in self._iter_files())
@@ -291,27 +312,9 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         Yields:
             (timestamp, data) tuples
         """
-        first = self.first_timestamp()
-        if first is None:
-            return
-
-        # Calculate start timestamp
-        start: float | None = None
-        if from_timestamp is not None:
-            start = from_timestamp
-        elif seek is not None:
-            start = first + seek
-
-        # Calculate end timestamp
-        end: float | None = None
-        if duration is not None:
-            start_ts = start if start is not None else first
-            end = start_ts + duration
-
-        while True:
-            yield from self._iter_items(start=start, end=end)
-            if not loop:
-                break
+        yield from self.iterate_items(
+            seek=seek, duration=duration, from_timestamp=from_timestamp, loop=loop
+        )
 
     def stream(
         self,
@@ -325,11 +328,10 @@ class LegacyPickleStore(TimeSeriesStore[T]):
 
         Uses stored timestamps from pickle files for timing (not data.ts).
         """
-        from dimos.utils.testing.replay import timed_playback
+        from dimos.utils.testing.replay import _timed_playback_entries
 
-        return timed_playback(
-            lambda: self.iterate_ts(
-                seek=seek, duration=duration, from_timestamp=from_timestamp, loop=loop
-            ),
-            speed=speed,
+        return rx.defer(
+            lambda _: _timed_playback_entries(
+                self._clip_entries(seek, duration, from_timestamp), speed=speed, loop=loop
+            )
         )
