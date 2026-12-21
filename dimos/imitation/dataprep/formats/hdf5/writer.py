@@ -676,9 +676,14 @@ def staged_write(
         mode = stat.S_IMODE(temporary.lstat().st_mode)
         if mode & stat.S_IRWXU != stat.S_IRWXU:
             # A restrictive umask or default ACL can leave a private staging dir unlistable.
-            temporary.chmod(mode | stat.S_IRWXU)
-            if stat.S_IMODE(temporary.lstat().st_mode) & stat.S_IRWXU != stat.S_IRWXU:
-                raise PermissionError(f"Staging directory is not usable by its owner: {temporary}")
+            expected_mode = mode | stat.S_IRWXU
+            temporary.chmod(expected_mode)
+            actual_mode = stat.S_IMODE(temporary.lstat().st_mode)
+            if actual_mode != expected_mode:
+                raise PermissionError(
+                    f"Cannot set staging directory mode to {expected_mode:#o} "
+                    f"(got {actual_mode:#o}): {temporary}"
+                )
         if sys.platform == "darwin":
             # Inherited allow entries can override the staging directory's 0700 mode.
             _check_darwin_acl(temporary, "staging")

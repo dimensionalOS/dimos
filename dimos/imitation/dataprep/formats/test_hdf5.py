@@ -24,6 +24,7 @@ from itertools import chain
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
@@ -323,24 +324,28 @@ def test_rebuild_recovers_unreadable_staging_directory(
     real_append = hdf5_writer._Hdf5Writer.append
     created: list[Path] = []
     seen_modes: list[int] = []
+    initial_mode = 0o300
     chmod_mode = "normal"
     fail_write = False
 
     def restricted_mkdtemp(*, prefix: str, dir: Path) -> str:
         staging = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
         created.append(staging)
-        real_chmod(staging, 0o300)
+        real_chmod(staging, initial_mode)
+        assert stat.S_IMODE(staging.lstat().st_mode) == initial_mode
         return str(staging)
 
     def intercept_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
         if created and path == created[-1] and chmod_mode != "normal":
             if chmod_mode == "raise":
                 raise PermissionError(errno.EPERM, "chmod blocked")
-            return
+            if chmod_mode == "noop":
+                return
+            mode &= ~stat.S_ISGID
         real_chmod(path, mode, follow_symlinks=follow_symlinks)
 
     def track_append(writer_self: hdf5_writer._Hdf5Writer, sample: Sample) -> None:
-        seen_modes.append(created[-1].stat().st_mode & 0o777)
+        seen_modes.append(stat.S_IMODE(created[-1].lstat().st_mode))
         if fail_write:
             raise RuntimeError("forced sample failure")
         real_append(writer_self, sample)
@@ -350,8 +355,12 @@ def test_rebuild_recovers_unreadable_staging_directory(
     monkeypatch.setattr(hdf5_writer._Hdf5Writer, "append", track_append)
     samples = mocker.spy(build, "iter_episode_samples")
     try:
-        for mode, match in (("raise", "chmod blocked"), ("noop", "usable")):
-            chmod_mode = mode
+        for start_mode, mode, match in (
+            (0o300, "raise", "chmod blocked"),
+            (0o2600, "strip_sgid", "0o2700"),
+            (0o300, "noop", "0o700"),
+        ):
+            initial_mode, chmod_mode = start_mode, mode
             with pytest.raises(PermissionError, match=match):
                 run_dataprep(build_config)
             samples.assert_not_called()
@@ -359,16 +368,22 @@ def test_rebuild_recovers_unreadable_staging_directory(
             assert set(dataset.parent.iterdir()) == {dataset, sidecar}
 
         chmod_mode = "normal"
-        for fail_write in (True, False):
+        for initial_mode, fail_write, end_ts in (
+            (0o300, True, 3),
+            (0o300, False, 3),
+            (0o2600, False, 2),
+        ):
             seen_modes.clear()
+            build_config.recording_schema.episodes.ranges = [(1, end_ts)]
             if fail_write:
                 with pytest.raises(RuntimeError, match="forced sample failure"):
                     run_dataprep(build_config)
                 assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+                frames = 2
             else:
                 assert run_dataprep(build_config) == dataset
-            frames = 2 if fail_write else 3
-            assert seen_modes == [0o700] * (1 if fail_write else 3)
+                frames = end_ts
+            assert seen_modes == [initial_mode | stat.S_IRWXU] * (1 if fail_write else frames)
             assert inspect_dataset(dataset)["frames"] == frames
             assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == frames
             assert set(dataset.parent.iterdir()) == {dataset, sidecar}
