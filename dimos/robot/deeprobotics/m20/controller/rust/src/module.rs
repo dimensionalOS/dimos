@@ -27,7 +27,7 @@
 //! Every frame is published as it arrives; a publish still in flight when newer data lands makes the older data be
 //! skipped (latest wins).
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -86,6 +86,9 @@ pub struct Config {
     policy_dir: String,
     /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: String,
+    /// The USD's links on tf for every this many joint states (a count, not a timer); joint_state keeps every state.
+    #[validate(range(min = 1))]
+    links_tf_every_states: u32,
     /// policy: seconds without a command before velocity is zeroed (overrides safety.command_timeout_s; 0 keeps the TOML's).
     #[validate(range(min = 0.0))]
     command_timeout_s: f64,
@@ -305,15 +308,23 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
-/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
+/// The USD's links on tf once per `every` joint states the bus saw (`states` counts them, so states the channel dropped count too).
 fn forward_links(
     links: crate::links::Links,
     mut latest: watch::Receiver<Option<JointState>>,
+    states: Arc<AtomicU64>,
     output: Output<TFMessage>,
+    every: u32,
 ) {
     tokio::spawn(async move {
+        let mut sent_batch = 0;
         while latest.changed().await.is_ok() {
             let state = latest.borrow_and_update().clone();
+            let batch = states.load(Ordering::Relaxed) / u64::from(every);
+            if batch == sent_batch {
+                continue;
+            }
+            sent_batch = batch;
             let Some(state) = state else { continue };
             match links.tf(&state) {
                 Ok(message) => {
@@ -331,6 +342,8 @@ fn forward_links(
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Latest {
     joint_state: watch::Sender<Option<JointState>>,
+    /// joint states seen on the bus, for forward_links' every-Nth count
+    joint_states: Arc<AtomicU64>,
     joint_command: watch::Sender<Option<JointState>>,
     battery: watch::Sender<Option<BatteryState>>,
     left: watch::Sender<Option<BatteryState>>,
@@ -347,7 +360,10 @@ impl Latest {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn see(&self, timestamp_ns: u64, direction: Direction, frame: &[u8]) {
         match self.handler.handle(timestamp_ns, direction, frame) {
-            Ok(Some(Published::JointState(m))) => drop(self.joint_state.send_replace(Some(m))),
+            Ok(Some(Published::JointState(m))) => {
+                self.joint_states.fetch_add(1, Ordering::Relaxed);
+                drop(self.joint_state.send_replace(Some(m)))
+            }
             Ok(Some(Published::JointCommand(m))) => drop(self.joint_command.send_replace(Some(m))),
             Ok(Some(Published::Battery(b))) => {
                 let Batteries {
@@ -392,6 +408,7 @@ impl M20Controller {
             .await;
         self.shared.operator.set_start_gait(config.gait);
         let (joint_state, joint_state_rx) = watch::channel(None);
+        let joint_states = Arc::new(AtomicU64::new(0));
         let (joint_command, joint_command_rx) = watch::channel(None);
         let (battery, battery_rx) = watch::channel(None);
         let (left, left_rx) = watch::channel(None);
@@ -412,7 +429,13 @@ impl M20Controller {
             0.0,
         );
         match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
-            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
+            Ok(links) => forward_links(
+                links,
+                joint_state.subscribe(),
+                joint_states.clone(),
+                self.tf.clone(),
+                config.links_tf_every_states,
+            ),
             Err(error) => {
                 warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
             }
@@ -462,6 +485,7 @@ impl M20Controller {
         }
         let latest = Latest {
             joint_state,
+            joint_states,
             joint_command,
             battery,
             left,
@@ -1512,7 +1536,7 @@ mod tests {
             "frame_id": "base_link",
             "blackbox_dir": "", "blackbox_keep_files": 1, "blackbox_file_mb": 1.0, "blackbox_hz": 10.0,
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
-            "controller_config": "", "policy_dir": "", "hardware_dir": "",
+            "controller_config": "", "policy_dir": "", "hardware_dir": "", "links_tf_every_states": 20,
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",
             "status_log_height_step_m": 0.01, "cmd_vel_limits": [2.0, 1.0, 2.0], "command_ready_hz": 10.0,
         });
