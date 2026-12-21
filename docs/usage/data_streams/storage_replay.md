@@ -191,6 +191,10 @@ Replay your own recording with
 
 ## Record and replay a SQLite stream in Python
 
+Run this example in the environment created by the
+[dimOS installer](/docs/installation/index.md). Python's `sqlite3` module must
+use SQLite 3.45 or later and support loading the `sqlite-vec` extension.
+
 Store three simulated temperatures with timestamps a quarter second apart.
 Close the temporary database, then reopen it to play the readings back.
 
