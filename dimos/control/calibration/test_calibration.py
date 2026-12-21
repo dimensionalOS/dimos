@@ -55,7 +55,7 @@ from dimos.robot.manipulators.dual_openyam.config import DUAL_OPENYAM
 
 TRUE_LINKS = {"fore": LinkInertial(mass_kg=0.7, com_m=(0.13, 0.0, 0.02))}
 WAIT_S = 10.0
-PARKED = "Parked at rest; you can stop the run."
+PARKED = "Parked at init; you can stop the run."
 
 
 @pytest.fixture(scope="module")
@@ -65,7 +65,7 @@ def arm() -> ArmModel:
 
 @pytest.fixture(scope="module")
 def bent() -> ArmModel:
-    """The toy arm with its home away from rest, where every joint is zero."""
+    """The toy arm with its home away from zero, where it starts."""
     return toy_arm(home_rad=(0.0, -0.3, 0.6))
 
 
@@ -113,15 +113,15 @@ def assert_the_saved_fit_finds_the_truth(arm: ArmModel, fake: FakeArm, run: Cali
     assert total["held_out"] < total["urdf"]
 
 
-def test_a_full_run_saves_the_fit_and_the_gains_and_parks_at_rest(bent: ArmModel) -> None:
+def test_a_full_run_saves_the_fit_and_the_gains_and_parks_at_init(bent: ArmModel) -> None:
     fake = FakeArm(bent, true_links=TRUE_LINKS, friction_nm=dict.fromkeys(bent.joint_names, 0.02))
     operator = FakeOperator()
     run = calibration(bent, operator, fake)
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert ok and rest, text
+    ok, text, parked = operator.done
+    assert ok and parked, text
     assert operator.status().message == f"Calibration done:\n{text}\n{PARKED}"
     assert_the_saved_fit_finds_the_truth(bent, fake, run)
     assert set(fake.file["gains"]) == set(bent.joint_names)
@@ -130,7 +130,7 @@ def test_a_full_run_saves_the_fit_and_the_gains_and_parks_at_rest(bent: ArmModel
     assert all(row["passed"] for row in fake.file["checks"]["float"]["joints"].values())
     assert "2 poses compared" in text
     assert fake.live == {} and fake.floating == {}
-    np.testing.assert_allclose(fake.q, np.zeros(3), atol=1e-3)
+    np.testing.assert_allclose(fake.q, run.init, atol=1e-3)
 
 
 def test_every_move_is_confirmed_and_a_skipped_step_moves_nothing(arm: ArmModel) -> None:
@@ -140,7 +140,8 @@ def test_every_move_is_confirmed_and_a_skipped_step_moves_nothing(arm: ArmModel)
 
     assert operator.done is not None and operator.done[0], operator.done
     assert "gravity_poses: skipped by the operator" in operator.done[1]
-    assert [p for p in operator.asked if "Move to" in p] == ["Move to rest [0.0, 0.0, 0.0] deg?"]
+    [parking] = [p for p in operator.asked if "Move to" in p]
+    assert parking.startswith("Move to init [")
     moving = FakeOperator()
     calibration(arm, moving, FakeArm(arm), steps=["confirm_tracking"]).run()
     assert sum("Move to" in prompt for prompt in moving.asked) == 2 + 1 + 1
@@ -170,15 +171,25 @@ def test_abort_stops_streaming_so_the_deadman_holds_then_home_is_offered(bent: A
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and rest and "aborted by the operator" in text
+    ok, text, parked = operator.done
+    assert not ok and parked and "aborted by the operator" in text
     assert operator.status().message.endswith(f"\n{PARKED}")
     [t_abort] = aborted_at
     held = [t for t in fake.halts if t > t_abort]
     assert held and held[0] - t_abort <= fake.deadman_s + 2 * fake.period_s
     resumed = [t for t in fake.commands if t > t_abort]
     assert resumed[0] > held[0]
-    np.testing.assert_allclose(fake.q, np.zeros(3), atol=1e-3)
+    np.testing.assert_allclose(fake.q, bent.home, atol=1e-3)
+
+
+def test_parking_returns_to_init_where_the_run_began(bent: ArmModel) -> None:
+    fake, operator = FakeArm(bent), FakeOperator()
+    fake.q, fake.target = np.radians([3.0, -6.0, 12.0]), np.radians([3.0, -6.0, 12.0])
+    calibration(bent, operator, fake, steps=["summary"]).run()
+
+    assert operator.done is not None and operator.done[2], operator.done
+    assert "Move to init [3.0, -6.0, 12.0] deg?" in operator.asked
+    np.testing.assert_allclose(fake.q, np.radians([3.0, -6.0, 12.0]), atol=1e-3)
 
 
 def started(run: Calibration) -> threading.Thread:
@@ -215,8 +226,8 @@ def test_the_run_waits_on_its_question_until_it_is_answered(arm: ArmModel) -> No
     assert view[-2].startswith("? The arm moves home") and view[-1] == "  answer: go"
     assert operator.answer("skip") == "unknown answer 'skip'; answer go"
     assert operator.answer(" Go ") == "ok"
-    parking = asked(operator, "Move to rest")
-    assert (parking.step, parking.question) == ("summary", "Move to rest [0.0, 0.0, 0.0] deg?")
+    parking = asked(operator, "Move to init")
+    assert (parking.step, parking.question) == ("summary", "Move to init [0.0, 0.0, 0.0] deg?")
     assert operator.answer("go") == "ok"
     thread.join(WAIT_S)
     assert operator.answer("go") == "no question pending"
@@ -319,9 +330,9 @@ def test_a_run_whose_readings_stop_fails_within_the_timeout_and_going_home_canno
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
+    ok, text, parked = operator.done
     lost = "RuntimeError: no joint_state for 1.0 s; the connection stopped publishing"
-    assert not ok and not rest
+    assert not ok and not parked
     assert text == f"gravity_poses failed: {lost}; parking failed: {lost}"
     assert f"gravity_poses failed: {lost}\nThe arm holds where it is. Go home?" in operator.asked
     [t_stop] = stopped
@@ -367,10 +378,10 @@ def test_a_refused_set_config_fails_the_run_and_the_arm_holds(arm: ArmModel) -> 
     calibration(arm, operator, fake, steps=["step_sweep"]).run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and not rest
+    ok, text, parked = operator.done
+    assert not ok and not parked
     assert operator.status().message.endswith(
-        "\nThe arm is not at rest: support it before stopping the run, which turns its motors off."
+        "\nThe arm is not parked at init: support it before stopping the run, which turns its motors off."
     )
     assert "step_sweep failed: ValueError: set_config changed nothing" in text
     assert "refused by the test" in text
@@ -558,8 +569,8 @@ def test_too_few_poses_measured_fails_gravity_poses(arm: ArmModel) -> None:
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and rest
+    ok, text, parked = operator.done
+    assert not ok and parked
     assert (
         "gravity_poses failed: RuntimeError: only 3 of 4 poses measured; need at least 4 "
         "(min_poses), 1 skipped: pose_02 (elbow oscillates "
