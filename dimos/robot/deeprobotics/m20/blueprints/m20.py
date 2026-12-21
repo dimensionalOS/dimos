@@ -112,8 +112,7 @@ def m20_nav_stack(
     """Voxel map, planners and follower for an M20 whose step and body limits are `embodiment`'s; the ray tracer traces the scans on `lidar`.
 
     ``odom_frame``: when set, only that frame's transform is matched to each scan's stamp, and a world -> odom_frame change
-    moves the live voxels. The robot stacks pass `MAP_FRAME` (their SLAM publishes map -> base_link); empty, as in the sim
-    whose tf is only world -> base_link, matches the whole chain."""
+    moves the live voxels. Empty matches the whole chain."""
     return autoconnect(
         RayTracingVoxelMap.blueprint(
             voxel_size=VOXEL_SIZE_M,

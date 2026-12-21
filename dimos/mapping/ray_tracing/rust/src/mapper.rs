@@ -16,12 +16,12 @@ use std::sync::Arc;
 
 use ahash::AHashSet;
 use dimos_module::worker_pool;
-use nalgebra::{Isometry3, Quaternion, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion, Vector3};
 
 use crate::voxel_ray_tracer::{
     batch_local_bounds, chunk_points, emit_points, emit_points_fine, emit_points_flags,
     emit_points_ungated, emit_points_ungated_flags, global_normal_fits, global_normals,
-    seed_points, seed_tile, update_map, ChunkKey, Config, Cylinder, FrameHits, LocalBounds,
+    seed_points, seed_tile, update_map, ChunkKey, Config, Cylinder, FrameHits, LocalBounds, Moved,
     VoxelKey, VoxelMap,
 };
 
@@ -48,7 +48,7 @@ pub struct Mapper {
     last_registered: Vec<Point>,
     last_origin: Point,
     frame_count: u32,
-    /// The world -> odometry transform frames are registered under, once one is set.
+    /// The world -> odometry transform `add_frame` registers poses under, once one is set.
     correction: Option<Isometry3<f64>>,
 }
 
@@ -77,22 +77,27 @@ impl Mapper {
         &self.map
     }
 
-    /// Register a sensor-frame cloud into the world by `pose` and fold it into
-    /// the map.
+    /// Register a sensor-frame cloud into the world by `pose`, an odometry pose under the
+    /// correction if one is set, and fold it into the map.
     pub fn add_frame(&mut self, sensor_points: Vec<Point>, pose: Pose) {
+        let pose = match self.correction {
+            Some(correction) => corrected(correction, pose),
+            None => pose,
+        };
         let mut sensor_points = self.pre_trace_subsample(sensor_points);
         register(&mut sensor_points, pose);
         self.ingest(sensor_points, pose.position);
     }
 
     /// Register the next frames under `correction`, a world -> odometry transform. A change
-    /// moves the voxels hit since the last one by new * old^-1. Returns how many moved.
-    pub fn set_correction(&mut self, correction: Isometry3<f64>) -> usize {
+    /// moves the voxels hit since the last one by new * old^-1.
+    pub fn set_correction(&mut self, correction: Isometry3<f64>) -> Moved {
         let Some(old) = self.correction.replace(correction) else {
-            return 0;
+            self.map.track_live();
+            return Moved::default();
         };
         if old == correction {
-            return 0;
+            return Moved::default();
         }
         self.live = FrameHits::default();
         let delta = (correction * old.inverse()).cast::<f32>();
@@ -293,6 +298,25 @@ impl Mapper {
         self.last_origin = (0.0, 0.0, 0.0);
         self.frame_count = 0;
         self.correction = None;
+    }
+}
+
+/// `pose` under `correction`.
+fn corrected(correction: Isometry3<f64>, pose: Pose) -> Pose {
+    let (px, py, pz) = pose.position;
+    let (qx, qy, qz, qw) = pose.orientation;
+    let odom = Isometry3::from_parts(
+        Translation3::new(px as f64, py as f64, pz as f64),
+        UnitQuaternion::from_quaternion(Quaternion::new(
+            qw as f64, qx as f64, qy as f64, qz as f64,
+        )),
+    );
+    let world = correction * odom;
+    let t = world.translation.vector;
+    let q = world.rotation.quaternion();
+    Pose {
+        position: (t.x as f32, t.y as f32, t.z as f32),
+        orientation: (q.i as f32, q.j as f32, q.k as f32, q.w as f32),
     }
 }
 
@@ -558,7 +582,7 @@ mod tests {
             Vector3::new(10.0, 0.0, 0.0),
             Vector3::z() * std::f64::consts::FRAC_PI_2,
         );
-        assert_eq!(mapper.set_correction(yaw_and_shift), 1);
+        assert_eq!(mapper.set_correction(yaw_and_shift).voxels, 1);
         assert_near(
             &sorted_points(&mapper.global_points()),
             &[[0.625, 0.375, 0.5], [9.75, 5.25, 0.75]],
@@ -571,12 +595,75 @@ mod tests {
         let along_x = |x: f64| Isometry3::translation(x, 0.0, 0.0);
         mapper.set_correction(along_x(0.0));
         mapper.add_frame_world(vec![(0.5, 0.5, 0.5)], (0.5, 5.5, 0.5));
-        assert_eq!(mapper.set_correction(along_x(10.0)), 1);
+        assert_eq!(mapper.set_correction(along_x(10.0)).voxels, 1);
         mapper.add_frame_world(vec![(0.5, 2.5, 0.5)], (0.5, 5.5, 0.5));
-        assert_eq!(mapper.set_correction(along_x(30.0)), 1);
+        assert_eq!(mapper.set_correction(along_x(30.0)).voxels, 1);
         assert_near(
             &sorted_points(&mapper.global_points()),
             &[[10.5, 0.5, 0.5], [20.5, 2.5, 0.5]],
+        );
+    }
+
+    #[test]
+    fn a_move_carries_fine_cells_and_the_surface_normal() {
+        let mut mapper = Mapper::new(Config {
+            fine_divisor: 2,
+            ..config()
+        });
+        mapper.set_correction(Isometry3::identity());
+        let patch: Vec<Point> = [(5.2, 5.2), (5.7, 5.2), (5.2, 5.7), (5.7, 5.7)]
+            .into_iter()
+            .map(|(x, y)| (x, y, 5.25))
+            .collect();
+        mapper.add_frame_world(patch, (5.45, 5.45, 9.0));
+
+        // a quarter turn about x: (x, y, z) becomes (x, -z, y), so the floor patch stands up as a wall
+        let roll = Isometry3::new(Vector3::zeros(), Vector3::x() * std::f64::consts::FRAC_PI_2);
+        assert_eq!(mapper.set_correction(roll).voxels, 1);
+        let everywhere = LocalBounds {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            r_xy_max_sq: 1e6,
+            z_min: -100.0,
+            z_max: 100.0,
+        };
+        assert_near(
+            &sorted_points(&mapper.fine_points(&everywhere).unwrap()),
+            &[
+                [5.25, -5.25, 5.25],
+                [5.25, -5.25, 5.75],
+                [5.75, -5.25, 5.25],
+                [5.75, -5.25, 5.75],
+            ],
+        );
+        let (_, normals) = mapper.normals();
+        assert!(normals[1].abs() > 0.99, "{normals:?}");
+    }
+
+    #[test]
+    fn add_frame_registers_the_odometry_pose_under_the_correction() {
+        let mut mapper = Mapper::new(config());
+        mapper.set_correction(Isometry3::new(
+            Vector3::new(10.0, 0.0, 0.0),
+            Vector3::z() * std::f64::consts::FRAC_PI_2,
+        ));
+        let odometry = Pose {
+            position: (1.0, 2.0, 3.0),
+            orientation: IDENTITY,
+        };
+        mapper.add_frame(vec![(1.0, 0.0, 0.0)], odometry);
+        // (2, 2, 3) in odometry, turned a quarter about z is (-2, 2, 3), then moved by (10, 0, 0)
+        let world = mapper.registered_points()[0];
+        assert!(
+            (world.0 - 8.0).abs() < 1e-5
+                && (world.1 - 2.0).abs() < 1e-5
+                && (world.2 - 3.0).abs() < 1e-5
+        );
+        let origin = mapper.last_origin();
+        assert!(
+            (origin.0 - 8.0).abs() < 1e-5
+                && (origin.1 - 1.0).abs() < 1e-5
+                && (origin.2 - 3.0).abs() < 1e-5
         );
     }
 

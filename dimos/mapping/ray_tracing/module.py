@@ -74,7 +74,7 @@ class RayTracingVoxelMapConfig(NativeModuleConfig):
     # Fixed frame clouds are registered and published in. Each cloud is placed
     # by the tf lookup world_frame -> cloud frame_id at the cloud stamp.
     world_frame: str = "odom"
-    # Odometry frame under a world_frame link moved only by occasional corrections: clouds take the latest correction and match their stamp from here down ("" = whole chain at the stamp).
+    # Odometry frame under a world_frame link moved only by occasional corrections: clouds take the latest correction and match their stamp from here down, and a change of that link moves the live voxels hit since the last one ("" = whole chain at the stamp).
     odom_frame: str = ""
     # Max stamp gap between a cloud and the transform used to register it (s).
     tf_match_tolerance_s: float = TF_MATCH_TOLERANCE_S
@@ -108,7 +108,8 @@ class RayTracingVoxelMap(NativeModule, mapping.GlobalPointcloud):
     local_map: Out[PointCloud2]
     local_map_fine: Out[PointCloud2]
     region_bounds: Out[PoseStamped]
-    # One region of a seeded map as it lands, gated like local_map. seed_bounds
+    # One region of the map as it now holds it, gated like local_map: each region of a seeded
+    # map as it lands, and each region a correction moved live voxels across. seed_bounds
     # carries its cylinder like region_bounds.
     seed_map: Out[PointCloud2]
     seed_bounds: Out[PoseStamped]
