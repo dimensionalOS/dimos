@@ -116,6 +116,8 @@ class MujocoEnvironment(Sim):
         while time.monotonic() < deadline:
             try:
                 latest = joints.last()
+                if time.monotonic() >= deadline:
+                    return
                 state = latest.data
             except LookupError:
                 return
@@ -136,7 +138,7 @@ class MujocoEnvironment(Sim):
                     # Keep the last poll for gap checks and include late predecessors
                     # up to one dwell before the cutoff. Any earlier one leaves a full gap.
                     start = min(start, max(stamp, latest.ts - 2 * dwell))
-                if not self._joint_window_at_rest(joints, start, latest):
+                if not self._joint_window_at_rest(joints, start, latest, deadline):
                     rest_start = now, latest.ts
                 elif ready:
                     return
@@ -150,33 +152,52 @@ class MujocoEnvironment(Sim):
         limit = self.config.at_rest_rad_s
         if self.config.at_rest_s <= 0:
             # Zero dwell retains the original speed-only poll.
-            return not any(abs(v) > limit for v in state.velocity)
+            return not any(abs(speed) > limit for speed in state.velocity)
         return (
             bool(state.velocity)
             and len(state.velocity) == len(state.name)
             and math.isfinite(state.ts)
-            and all(math.isfinite(v) and abs(v) <= limit for v in state.velocity)
+            and all(math.isfinite(speed) and abs(speed) <= limit for speed in state.velocity)
         )
 
     def _joint_window_at_rest(
-        self, joints: Stream[JointState], start: float, latest: Observation[JointState]
+        self,
+        joints: Stream[JointState],
+        start: float,
+        latest: Observation[JointState],
+        deadline: float,
     ) -> bool:
+        if time.monotonic() >= deadline:
+            return False
         dwell = self.config.at_rest_s
         cutoff = latest.ts - dwell
         names = set(latest.data.name)
         last_ts = latest.ts
-        for sample in joints.time_range(start, latest.ts).order_by("ts", desc=True):
-            if last_ts - sample.ts >= dwell:
-                return False
-            # If no row lands at the cutoff, the nearest earlier timestamp
-            # sustains the interval. Check every row at that timestamp too.
-            if sample.ts < cutoff < last_ts:
-                cutoff = sample.ts
-            last_ts = sample.ts
-            if sample.ts < cutoff:
-                continue
-            if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
-                return False
-        # Only incremental checks may start inside the window. A deciding
-        # check needs a sample at or before the cutoff.
-        return start > cutoff or last_ts <= cutoff
+        samples = iter(joints.time_range(start, latest.ts).order_by("ts", desc=True))
+        try:
+            # Both advancing an eager reader and loading a lazy payload can decode a row.
+            while time.monotonic() < deadline:
+                sample = next(samples, None)
+                if time.monotonic() >= deadline:
+                    return False
+                if sample is None:
+                    # Only incremental checks may start inside the window. A deciding
+                    # check needs a sample at or before the cutoff.
+                    return start > cutoff or last_ts <= cutoff
+                if last_ts - sample.ts >= dwell:
+                    return False
+                # If no row lands at the cutoff, the nearest earlier timestamp
+                # sustains the interval. Check every row at that timestamp too.
+                if sample.ts < cutoff < last_ts:
+                    cutoff = sample.ts
+                last_ts = sample.ts
+                if sample.ts < cutoff:
+                    continue
+                if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
+                    return False
+            return False
+        finally:
+            close = getattr(samples, "close", None)
+            if callable(close):
+                close()
+            del samples, close

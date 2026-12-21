@@ -13,8 +13,11 @@
 # limitations under the License.
 
 from collections import deque
+from contextlib import closing
+import gc
 import json
 from pathlib import Path
+import sqlite3
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -29,6 +32,7 @@ from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.guide import PYTHON_API_GUIDE
 from dimos.manipulation.manipulation_module import ManipulationModuleConfig
 from dimos.memory.store.memory import MemoryStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -271,11 +275,13 @@ def test_settle_requires_a_quiet_joint_window(
     monkeypatch: pytest.MonkeyPatch, event_s: float, velocity: list[float], expected_s: float
 ) -> None:
     samples = []
-    for i in range(17):
-        t = i / 4
-        speeds = velocity if t == event_s else [0.0, 0.0]
-        state = JointState(ts=1000 + t, name=["a", "b"], position=[0.0, 0.0], velocity=speeds)
-        samples.append((t, state))
+    for sample_index in range(17):
+        elapsed_s = sample_index / 4
+        speeds = velocity if elapsed_s == event_s else [0.0, 0.0]
+        state = JointState(
+            ts=1000 + elapsed_s, name=["a", "b"], position=[0.0, 0.0], velocity=speeds
+        )
+        samples.append((elapsed_s, state))
 
     assert _settle_elapsed(monkeypatch, samples) == expected_s
 
@@ -287,9 +293,11 @@ def test_settle_needs_both_elapsed_time_and_new_joint_data(
     # Even a full quiet history before settling cannot satisfy a new dwell.
     samples = [(0.0, JointState(ts=ts, name=["j"], velocity=[0.0])) for ts in (998.0, 1000.0)]
     if rate:
-        for i in range(1, 9):
-            t = i / 2
-            samples.append((t, JointState(ts=1000 + rate * t, name=["j"], velocity=[0.0])))
+        for sample_index in range(1, 9):
+            elapsed_s = sample_index / 2
+            samples.append(
+                (elapsed_s, JointState(ts=1000 + rate * elapsed_s, name=["j"], velocity=[0.0]))
+            )
 
     assert _settle_elapsed(monkeypatch, samples) == expected_s
 
@@ -300,9 +308,11 @@ def test_invalid_velocity_cannot_start_joint_rest(
 ) -> None:
     # The incomplete row has left the trailing window when the first good row arrives.
     samples = [(0.0, JointState(ts=999.875, name=["a", "b"], velocity=velocity))]
-    for i in range(4, 9):
-        t = i / 2
-        samples.append((t, JointState(ts=1000 + t, name=["a", "b"], velocity=[0.0, 0.0])))
+    for sample_index in range(4, 9):
+        elapsed_s = sample_index / 2
+        samples.append(
+            (elapsed_s, JointState(ts=1000 + elapsed_s, name=["a", "b"], velocity=[0.0, 0.0]))
+        )
 
     assert _settle_elapsed(monkeypatch, samples) == 4.0
 
@@ -313,8 +323,8 @@ def test_joint_rest_needs_a_fresh_deciding_sample(
 ) -> None:
     # The backlog supplies a full quiet window, delivered newest first.
     samples = [(0.0, JointState(ts=998.0, name=["j"], velocity=[0.0]))]
-    for i in reversed(range(5)):
-        samples.append((1.5, JointState(ts=999.5 + i / 2, name=["j"], velocity=[0.0])))
+    for sample_index in reversed(range(5)):
+        samples.append((1.5, JointState(ts=999.5 + sample_index / 2, name=["j"], velocity=[0.0])))
     if resume:
         samples.append((2.5, JointState(ts=1002.5, name=["j"], velocity=[0.0])))
 
@@ -335,8 +345,8 @@ def test_joint_rest_restarts_after_a_full_dwell_without_samples(
     monkeypatch: pytest.MonkeyPatch, early: tuple[float, ...], expected_s: float
 ) -> None:
     samples = [
-        (t, JointState(ts=1000 + t, name=["j"], velocity=[0.0]))
-        for t in (0.0, *early, 2.5, 3.0, 3.5, 4.0, 4.5)
+        (elapsed_s, JointState(ts=1000 + elapsed_s, name=["j"], velocity=[0.0]))
+        for elapsed_s in (0.0, *early, 2.5, 3.0, 3.5, 4.0, 4.5)
     ]
 
     assert _settle_elapsed(monkeypatch, samples, budget_s=5.25) == expected_s
@@ -359,10 +369,10 @@ def test_joint_rest_checks_the_predecessor_of_a_sparse_window(
 ) -> None:
     # At the 2.5 s poll, the window starts at 0.5 s. Older rows arrive with the first burst.
     samples = [(0.0, JointState(ts=1000.0, name=["j"], velocity=[0.0]))]
-    for t, velocity in delayed:
-        samples.append((2.48, JointState(ts=1000 + t, name=["j"], velocity=velocity)))
-    for t in (2.48, 2.49, 2.5, 3.0, 3.5, 4.0, 4.5):
-        samples.append((t, JointState(ts=1000 + t, name=["j"], velocity=[0.0])))
+    for elapsed_s, velocity in delayed:
+        samples.append((2.48, JointState(ts=1000 + elapsed_s, name=["j"], velocity=velocity)))
+    for elapsed_s in (2.48, 2.49, 2.5, 3.0, 3.5, 4.0, 4.5):
+        samples.append((elapsed_s, JointState(ts=1000 + elapsed_s, name=["j"], velocity=[0.0])))
 
     assert _settle_elapsed(monkeypatch, samples, budget_s=5.25) == expected_s
 
@@ -411,13 +421,103 @@ def test_joint_rest_skips_window_when_latest_read_exhausts_budget(
         def timed_last() -> Observation[JointState]:
             advance(0.125)
             ts = 1000 + elapsed
-            return joints.append(JointState(ts=ts, name=["j"], velocity=[0.0]), ts=ts)
+
+            def load() -> JointState:
+                assert elapsed < 0.75
+                return JointState(ts=ts, name=["j"], velocity=[0.0])
+
+            return Observation(ts=ts, _loader=load)
 
         monkeypatch.setattr(joints, "last", timed_last)
         with patch.object(joints, "time_range") as window:
             env.settle(0.75)  # two reads and one sleep
             assert elapsed == 0.75
             window.assert_not_called()
+
+
+def test_joint_rest_stops_decoding_when_the_scan_exhausts_the_budget(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    elapsed = 0.0
+    interior_decodes = 0
+    decode = JointState.lcm_decode
+
+    def timed_decode(raw: bytes) -> JointState:
+        nonlocal interior_decodes
+        state = decode(raw)
+        if 1000 < state.ts < 1002:
+            interior_decodes += 1
+        return state
+
+    with SqliteStore(path=tmp_path / "joints.db") as store:
+        # With eager blobs, even requesting the next row incurs a decode.
+        joints = store.stream("coordinator_joint_state", JointState, eager_blobs=True)
+        joints.append(JointState(ts=1000, name=["j"], velocity=[0.0]), ts=1000)
+
+        def advance(seconds: float) -> None:
+            nonlocal elapsed
+            elapsed += seconds
+            for sample_index in range(1, 17):
+                stamp = 1000 + sample_index / 8
+                joints.append(JointState(ts=stamp, name=["j"], velocity=[0.0]), ts=stamp)
+
+        monkeypatch.setattr(JointState, "lcm_decode", timed_decode)
+        clock = SimpleNamespace(
+            monotonic=lambda: elapsed + interior_decodes / 256,
+            sleep=advance,
+        )
+        monkeypatch.setattr("dimos.evals.environments.mujoco_sim.time", clock)
+        env = environment(settle_poll_s=2.0)
+        env._recording = store
+        env.settle(2.0 + 8 / 256)
+        assert interior_decodes == 8
+        assert clock.monotonic() == 2.0 + 8 / 256
+
+
+@pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
+def test_joint_rest_releases_scan_cursor_on_decode_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db_path = tmp_path / "joints.db"
+    elapsed = 0.0
+    with (
+        SqliteStore(path=db_path, page_size=1) as writer,
+        closing(sqlite3.connect(db_path, timeout=0)) as control,
+    ):
+        joints = writer.stream("coordinator_joint_state", JointState)
+        joints.append(JointState(ts=1000.0, name=["j"], velocity=[0.0]), ts=1000.0)
+
+        def advance(seconds: float) -> None:
+            nonlocal elapsed
+            elapsed += seconds
+            rows = [
+                joints.append(JointState(ts=stamp, name=["j"], velocity=[0.0]), ts=stamp)
+                for stamp in (1000.5, 1001.5, 1002.0)
+            ]
+            with control:
+                control.execute(
+                    "UPDATE coordinator_joint_state_blob SET data = ? WHERE id = ?",
+                    (b"bad-lcm", rows[1].id),
+                )
+
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+        monkeypatch.setattr("dimos.evals.environments.mujoco_sim.time", clock)
+        with SqliteStore(path=db_path, read_only=True) as reader:
+            env = environment(settle_poll_s=2.0)
+            env._recording = reader
+            env._resources.callback(reader.stop)
+            checkpoint_during_unwind: tuple[int, int, int] | None = None
+            with pytest.raises(ValueError, match="Decode error") as exc_info:
+                try:
+                    env.settle(4.25)
+                finally:
+                    checkpoint_during_unwind = control.execute(
+                        "PRAGMA wal_checkpoint(TRUNCATE)"
+                    ).fetchone()
+                    env.stop()
+            del exc_info
+            gc.collect()
+            assert checkpoint_during_unwind == (0, 0, 0)
 
 
 def test_launch_and_cleanup(tmp_path, mocker):
