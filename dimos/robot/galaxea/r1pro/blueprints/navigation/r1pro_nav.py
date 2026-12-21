@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""R1 Pro 3D navigation on Point-LIO: lidar + lidar-anchored head depth into one ray-traced map: ``dimos run r1pro-nav``."""
+"""R1 Pro 3D navigation on Point-LIO: lidar + lidar-anchored head depth into one ray-traced map: ``dimos run r1pro --choice R1ProMode=nav``."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ GRAZE_RECENT_FRAMES = round(
 )
 
 
-r1pro_nav = autoconnect(
+_r1pro_nav = autoconnect(
     vis_module(
         viewer_backend=global_config.viewer,
         rerun_config=r1pro_nav_rerun_config(VOXEL_SIZE_M, WALL_CLEARANCE_M, PLANNER_VIZ_HZ),

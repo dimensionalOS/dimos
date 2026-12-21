@@ -19,7 +19,7 @@ is driven through the standard manipulation API by its own gripper task. The
 chassis remains driven separately by the velocity task.
 
 Usage:
-    dimos run r1pro-manipulation
+    dimos run r1pro --choice R1ProMode=manipulation
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ _manipulation_tasks = [
     ),
 ]
 
-r1pro_manipulation = autoconnect(
+_r1pro_manipulation = autoconnect(
     r1pro_visualization(),
     r1pro_control(tasks=_manipulation_tasks),
     ManipulationModule.blueprint(

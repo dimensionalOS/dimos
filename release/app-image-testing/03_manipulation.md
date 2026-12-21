@@ -297,7 +297,7 @@ The R1 Pro preview starts on mock hardware from the description in the image. Th
    ```bash
    # vm
    mkdir -p ~/work && cd ~/work
-   dimos run r1pro-planar-preview --daemon > start.log 2>&1; echo "exit=$?"
+   dimos run r1pro --choice R1ProMode=planar-preview --daemon > start.log 2>&1; echo "exit=$?"
    ```
 
    Wait up to 240 s. It took 19 to 23 s.

@@ -33,7 +33,7 @@ Two 7-joint arms on a 4-joint torso, on a wheeled base. The base can drive and t
 2. Emergency stop button released. Remote on, all switches up.
 3. Turn the power switch on.
 4. Press the soft switch and wait for the blue light.
-5. Start dimos on the robot, for example `dimos run r1pro-coordinator`. See the [R1 Pro README](https://github.com/dimensionalOS/dimos/blob/main/dimos/robot/galaxea/r1pro/README.md) for the full setup and the other blueprints.
+5. Start dimos on the robot, for example `dimos run r1pro`. See the [R1 Pro README](https://github.com/dimensionalOS/dimos/blob/main/dimos/robot/galaxea/r1pro/README.md) for the full setup and the other modes.
 
 ## Power off
 
