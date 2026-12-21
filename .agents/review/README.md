@@ -8,21 +8,20 @@ on the pull request, rewritten as each agent finishes.
 
 | File | What it is |
 | --- | --- |
-| `reviewers/*.md` | One reviewer per file. The first line (`# Title`) names it in the comment, the rest is its brief. It can start with a model, effort and context of its own, as below. All reviewers run at the same time. |
+| `reviewers/*.md` | One reviewer per file. The first line (`# Title`) names it in the comment, the rest is its brief. It can start with a model and effort of its own, as below. All reviewers run at the same time. |
 | `rules.md` | What every reviewer is told: how to work in the checkout, what to report and how to rate it. |
 | `findings.schema.json` | The form of a reviewer's answer. `bin/ci/review` turns it into the comment. |
-| `config.toml` | The default model, effort and context, the time limit per reviewer, the pull request's setup command, the devices its tests need and extra environment. |
+| `config.toml` | The default model and effort, the time limit per reviewer, the pull request's setup command, the devices its tests need and extra environment. |
 
 To add a reviewer, add a file to `reviewers/`, named in lower case with hyphens.
 
-A reviewer uses the model, reasoning effort and context of `config.toml` unless
-its file starts with its own, between two `---` lines. Any line can be left out:
+A reviewer uses the model and reasoning effort of `config.toml` unless its file
+starts with its own, between two `---` lines. Either line can be left out:
 
 ```markdown
 ---
 model: sol
 effort: high
-context: 500000
 ---
 # Correctness
 
@@ -46,6 +45,3 @@ new one can need a newer Codex on the runners.
 
 `effort` is `low`, `medium`, `high`, `xhigh` or `max`, as far as the model and
 the runners' account offer it. With none set, the model's own default applies.
-
-`context` is the context window in tokens. Codex caps it at the most the model
-allows. With none set, Codex's own default for the model applies.

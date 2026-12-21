@@ -93,7 +93,7 @@ SEVERITIES = ("high", "medium", "low")
 COMMENT_LIMIT = 60000  # GitHub's is 65536 characters
 LINE_LIMIT = 1 << 26  # bytes in one line of an agent's events: a command's output is in one
 SETTING = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a model's or an effort's name
-TOKENS = re.compile(r"[1-9][0-9]*")  # a context window's size
+CONTEXT_WINDOW = 872000  # tokens, the most Codex allows: compacting a conversation costs minutes
 
 # What a cancelled job must not leave running.
 children: set[asyncio.subprocess.Process] = set()
@@ -226,7 +226,6 @@ class Reviewer:
     brief: str
     model: str  # "" for Codex's default. A family, where main names one, until choose_models
     effort: str
-    context: str  # the context window in tokens, "" for Codex's default
     family: str = ""  # the family its model is the newest of, where main names one
     no_model: str = ""  # why it has no model to review with, if it has none
 
@@ -235,7 +234,6 @@ class Reviewer:
 class Config:
     model: str
     effort: str
-    context: str
     timeout: int  # seconds, per reviewer
     setup: list[str]
     env: dict[str, str]
@@ -247,15 +245,11 @@ class Config:
 
 
 def setting(where: str, key: str, value: object) -> str:
-    """A model's or an effort's name, or a context window's size, from main's settings.
-
-    Empty means Codex's default.
-    """
-    text = str(value).strip()
-    form, kind = (TOKENS, "a number of tokens") if key == "context" else (SETTING, "a name")
-    if text and not form.fullmatch(text):
-        sys.exit(f"{where}: {key} is not {kind}: {text!r}")
-    return text
+    """A model's or an effort's name from main's settings. Empty means Codex's default."""
+    name = str(value).strip()
+    if name and not SETTING.fullmatch(name):
+        sys.exit(f"{where}: {key} is not a name: {name!r}")
+    return name
 
 
 def is_family(model: str) -> bool:
@@ -283,10 +277,8 @@ def front_matter(where: str, text: str) -> tuple[dict[str, str], str]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         key, colon, value = (part.strip() for part in line.partition(":"))
-        if not colon or key not in ("model", "effort", "context"):
-            sys.exit(
-                f"{where}: not a setting of a reviewer (model, effort, context): {line.strip()!r}"
-            )
+        if not colon or key not in ("model", "effort"):
+            sys.exit(f"{where}: not a setting of a reviewer (model, effort): {line.strip()!r}")
         settings[key] = setting(where, key, value.strip("\"'"))
     return settings, text[block.end() :]
 
@@ -298,7 +290,6 @@ def load_config(job: Job) -> Config:
     settings = tomllib.loads(from_main(f"{RULES}/config.toml"))
     model = setting(f"{RULES}/config.toml", "model", settings.get("model", ""))
     effort = setting(f"{RULES}/config.toml", "effort", settings.get("effort", ""))
-    context = setting(f"{RULES}/config.toml", "context", settings.get("context", ""))
     reviewers = []
     for entry in sorted(
         git(job, "ls-tree", "--name-only", f"{MAIN}:{RULES}/reviewers").split("\n")
@@ -318,7 +309,6 @@ def load_config(job: Job) -> Config:
                 brief=brief.strip() if titled else text,
                 model=own.get("model", model),
                 effort=own.get("effort", effort),
-                context=own.get("context", context),
             )
         )
     if not reviewers:
@@ -326,7 +316,6 @@ def load_config(job: Job) -> Config:
     return Config(
         model=model,
         effort=effort,
-        context=context,
         timeout=round(60 * float(settings.get("timeout_minutes", 20))),
         setup=[str(part) for part in settings.get("setup", [])],
         env={str(key): str(value) for key, value in settings.get("env", {}).items()},
@@ -592,7 +581,6 @@ async def codex_exec(
     *,
     model: str,
     effort: str,
-    context: str = "",
     schema: Path | None = None,
     renew: bool = False,
     timeout: int,
@@ -601,6 +589,7 @@ async def codex_exec(
     last = job.own / "out" / f"{name}.json"
     last.unlink(missing_ok=True)
     argv = [codex_binary(), "exec", "--json", "--ephemeral", "-c", "project_doc_max_bytes=0"]
+    argv += ["-c", f"model_context_window={CONTEXT_WINDOW}"]
     argv += ["-o", str(last)]
     if schema:
         argv += ["--output-schema", str(schema)]
@@ -608,8 +597,6 @@ async def codex_exec(
         argv += ["-m", model]
     if effort:
         argv += ["-c", f'model_reasoning_effort="{effort}"']
-    if context:
-        argv += ["-c", f"model_context_window={context}"]
     began = time.monotonic()
     with open(job.own / "logs" / f"{name}.stderr", "w") as stderr:
         process = await start(
@@ -866,8 +853,7 @@ async def review(
     chosen = f" (the newest {reviewer.family})" if reviewer.family else ""
     log(
         f"[{reviewer.name}] model: {reviewer.model or 'the default'}{chosen}, "
-        f"effort: {reviewer.effort or 'the default'}, "
-        f"context: {reviewer.context or 'the default'}"
+        f"effort: {reviewer.effort or 'the default'}"
     )
     run = await codex_exec(
         job,
@@ -876,7 +862,6 @@ async def review(
         prompt_for(job, config, change, reviewer),
         model=reviewer.model,
         effort=reviewer.effort,
-        context=reviewer.context,
         schema=schema,
         timeout=config.timeout,
     )

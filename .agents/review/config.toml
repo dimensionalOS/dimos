@@ -7,11 +7,6 @@
 model = ""
 effort = ""
 
-# Context window in tokens, for the reviewers that do not name their own. Codex
-# caps it at the most a model allows. Empty means Codex's default for the model,
-# which is smaller.
-context = 872000
-
 # How long one reviewer may take. The others' reviews are posted without it.
 timeout_minutes = 20
 
