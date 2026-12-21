@@ -1,12 +1,8 @@
 # Review agents
 
 Every pull request from a branch of this repository is reviewed by a set of
-agents on the warm GPU runners. `bin/ci/review` runs them and keeps one comment
-on the pull request, rewritten as each agent finishes. The review is advisory:
-nothing in it blocks a merge.
-
-The review job reads this directory, `bin/ci/review` and `AGENTS.md` from `main`,
-never from the pull request. A change here takes effect once it is merged.
+agents on the GPU runners. `bin/ci/review` runs them and keeps one comment
+on the pull request, rewritten as each agent finishes.
 
 ## What is here
 
@@ -49,28 +45,3 @@ new one can need a newer Codex on the runners.
 
 `effort` is `low`, `medium`, `high`, `xhigh` or `max`, as far as the model and
 the runners' account offer it. With none set, the model's own default applies.
-`ultra` gains nothing here: it hands work to further agents, which the runners
-turn off.
-
-## What a reviewer can do
-
-A reviewer is a Codex agent (`codex exec`) started in the pull request's checkout,
-merged into its base branch, after the pull request's own `bin/ci/full-env` has
-installed and built everything. It can read the code and run it.
-
-Whatever it runs, and `bin/ci/full-env` before it, runs in the runner's sandbox:
-the checkout, the home directory and `/tmp` are writable, `.git` is not, the
-network works, and there is no credential to find. It has the runner's GPU and
-its X display, with the `DISPLAY` that `config.toml` sets, so tests that need
-them can run in a review.
-
-What an agent writes ends up in a public comment and may repeat what the pull
-request's author wrote, so `bin/ci/review` strips HTML, links, mentions and issue
-references from it.
-
-## Trying a change before it is merged
-
-Jobs only ever run `main`'s copy. To try a branch, on a runner whose agent is
-stopped: `ci-agent review-try <pull request number> <branch>`. It reviews that
-pull request with the branch's `bin/ci/review` and this directory as the branch
-has them, and prints the comment instead of posting it.
