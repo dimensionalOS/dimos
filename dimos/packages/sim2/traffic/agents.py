@@ -152,7 +152,10 @@ class Traffic:
         near: float | None = None,
         keep_clear: NDArray[np.float64] | None = None,
         unseen_beyond: float | None = None,
+        even: bool = False,
     ) -> None:
+        # People spread evenly over the sidewalk: placed by area (each walkway metre weighted by its width, anywhere across it) and never drawn to stop at an attractor (benches, doors), where crowds gather.
+        self.even = even
         # A car leaves and comes back only this far (m) from every robot (its sensors' range), at the mapped streets' outer ends; None: at any entry within reach.
         self.unseen_beyond = unseen_beyond
         self._robots_xy = np.zeros((0, 2))
@@ -254,19 +257,24 @@ class Traffic:
         if count is None:
             count = round(self.flow.people_per_100m * len(spots) / 100)
         flow, rng = self.flow, self.rng
+        widths = np.array([self.walkways[name].half_width(s) for name, s in spots])
+        weights = widths / widths.sum()
         group_id = 0
         placed = 0
         tries = 0
         while placed < count and tries < 50 * count:
             tries += 1
-            name, s = spots[rng.integers(len(spots))]
+            name, s = spots[
+                rng.choice(len(spots), p=weights) if self.even else rng.integers(len(spots))
+            ]
             path = self.walkways[name]
-            band = max(0.0, min(path.wander, path.half_width(s) - PERSON_RADIUS))
+            room = path.half_width(s) - PERSON_RADIUS
+            band = max(0.0, room if self.even else min(path.wander, room))
             size = 1
             if rng.random() < flow.group_share and count - placed >= 2:
                 size = int(rng.integers(flow.group_size[0], flow.group_size[1] + 1))
                 size = min(size, count - placed)
-            home = float(rng.uniform(-band, band) * 0.8)
+            home = float(rng.uniform(-band, band) * (1.0 if self.even else 0.8))
             direction = 1 if rng.random() < 0.5 else -1
             jog = size == 1 and rng.random() < flow.jog_share
             speed = float(rng.uniform(*(flow.jog_speed if jog else flow.walk_speed)))
@@ -386,7 +394,7 @@ class Traffic:
         if leader is None and agent.mode in ("walk",) and self.time >= agent.next_stop:
             agent.until = self.time + float(rng.uniform(*flow.stop_for))
             agent.mode = "stop"
-            if len(self.attractors) and rng.random() < flow.attractor_share:
+            if not self.even and len(self.attractors) and rng.random() < flow.attractor_share:
                 d = np.linalg.norm(self.attractors - agent.xy, axis=1)
                 k = int(np.argmin(d))
                 if d[k] < self.map.attractors[k].radius:

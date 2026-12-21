@@ -65,6 +65,8 @@ class TrafficSimConfig(SimSensorConfig):
     near: float | None = None
     # Cars leave and come back only farther than this (m) from every robot, so no robot sensor sees one vanish or appear (an M20: its lidars' range); None: anywhere within reach.
     unseen_beyond: float | None = None
+    # People spread evenly over the sidewalk (placed by area, no crowding at benches and doors) rather than as the traffic map's flow gathers them.
+    even: bool = False
     seed: int = 0
     # The mount's position in the scene's frame (the scene's `traffic` spawn point is its origin).
     mount_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -137,6 +139,7 @@ def _traffic(values: dict[str, Any]) -> Traffic:
         values.get("near"),
         keep_clear=_spawn_circles(values["scene"], values.get("attached_to")),
         unseen_beyond=values.get("unseen_beyond"),
+        even=bool(values.get("even", False)),
     )
     del held
     return traffic
