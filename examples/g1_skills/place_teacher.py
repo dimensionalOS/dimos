@@ -240,10 +240,40 @@ class PrivilegedPlaceTeacher:
         slot_pelvis, tote_yaw = self._slot_base_pelvis(privileged)
         tote_z_pelvis = float(privileged.tote.pos_pelvis[2])
         is_back_row = self._slot_local_xy[1] > 0.0
-        min_grip_z = (
-            cfg.back_min_grip_z_above_tote_m if is_back_row else cfg.front_min_grip_z_above_tote_m
-        )
-        target_pitch_wrist = cfg.back_wrist_pitch_rad if is_back_row else cfg.front_wrist_pitch_rad
+        # Check whether any seated neighbor bottle occupies a pocket near the target slot (or in front
+        # of a back-row slot where dex1/base passes). When the local pocket is unobstructed, we can
+        # lower deeper and hold the bottle vertical so narrow round-foot Chestnut bottles never bounce
+        # and tip on release in empty/sparse totes.
+        tote_r_world = Rotation.from_quat(privileged.tote.quat_wxyz_world, scalar_first=True)
+        slot_world_xy = privileged.tote.pos_world[:2] + tote_r_world.apply(
+            np.array([self._slot_local_xy[0], self._slot_local_xy[1], 0.0], dtype=np.float64)
+        )[:2]
+        tote_z_world = float(privileged.tote.pos_world[2])
+        has_close_neighbor = False
+        for bid, b_snap in privileged.bottles.items():
+            if bid == target_id:
+                continue
+            if abs(float(b_snap.pos_world[2]) - tote_z_world) > 0.08:
+                continue
+            d_tote = float(np.linalg.norm(b_snap.pos_world[:2] - privileged.tote.pos_world[:2]))
+            if d_tote > 0.19:
+                continue
+            d_slot = float(np.linalg.norm(b_snap.pos_world[:2] - slot_world_xy))
+            if d_slot < 0.135:
+                has_close_neighbor = True
+                break
+        is_chestnut = "Chestnut" in target_id
+        if has_close_neighbor:
+            min_grip_z = (
+                cfg.back_min_grip_z_above_tote_m if is_back_row else cfg.front_min_grip_z_above_tote_m
+            )
+            target_pitch_wrist = (
+                cfg.back_wrist_pitch_rad if is_back_row else cfg.front_wrist_pitch_rad
+            )
+        else:
+            # Clear the 0.1185 m tote rim without dropping bottles 11-12 cm onto a bare floor.
+            min_grip_z = 0.146 if is_chestnut else (0.165 if is_back_row else 0.158)
+            target_pitch_wrist = 0.03 if is_chestnut else 0.06
         held_z = float(np.clip(self._held_offset_pelvis[2], 0.045, 0.125))
         release_base_z = max(cfg.min_release_base_z_m, min_grip_z - held_z)
         waist_yaw = self._step_waist_yaw(slot_pelvis)
