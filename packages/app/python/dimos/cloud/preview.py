@@ -52,7 +52,6 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo as Go2CompressedVideo
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -153,7 +152,7 @@ def _camera(store: Store) -> tuple[Any, Any]:
     direct = _stream(store, Image, "color")
     if direct is not None:
         return direct, direct
-    packets = _stream(store, (CompressedVideo, Go2CompressedVideo), "front")
+    packets = _stream(store, CompressedVideo, "front")
     if packets is None:
         return packets, None
     return packets, packets.transform(_decoded)

@@ -31,7 +31,6 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo as Go2CompressedVideo
 
 
 class Obs(SimpleNamespace):
@@ -298,22 +297,6 @@ def test_a_video_camera_makes_a_timelapse(tmp_path: Path, format: str) -> None:
     assert meta is not None and meta["type"] == "video/mp4"
     assert meta["bytes"] == out.stat().st_size > 0
     assert meta["speed"] == 1.0
-
-
-def test_a_go2_h264_camera_is_decoded_too() -> None:
-    """The Go2's DDS front camera has its own CompressedVideo (no timestamp of its own)."""
-    packets = [
-        (
-            t,
-            Go2CompressedVideo(
-                data=np.frombuffer(v.data, np.uint8), format="h264", frame_id="front"
-            ),
-            None,
-        )
-        for t, v, _ in video_frames(12)
-    ]
-    doc = preview.build(store(frontvideo=packets))
-    assert doc is not None and doc["camera"] and doc["thumb"] is not None
 
 
 def test_a_camera_whose_packets_never_decode_leaves_no_timelapse(tmp_path: Path) -> None:

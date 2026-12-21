@@ -37,8 +37,8 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from dimos.memory.transform import Transformer
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo
 
 if TYPE_CHECKING:
     from dimos.memory.type.observation import Observation

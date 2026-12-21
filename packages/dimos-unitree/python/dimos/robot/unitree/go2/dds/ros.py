@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -44,7 +45,6 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.go2.dds import cdr
-from dimos.robot.unitree.go2.dds.msgs.CompressedVideo import CompressedVideo
 from dimos.robot.unitree.go2.dds.msgs.HeightMap import HeightMap
 
 
@@ -303,7 +303,12 @@ class _CVideoWire:
 def decode_compressed_video(buf: bytes) -> CompressedVideo:
     """Decode the CDR envelope only — the encoded packet is left for H264Decoder."""
     w: _CVideoWire = cdr.decode(buf, _CVideoWire)[0]
-    return CompressedVideo(data=w.data, format=w.format, frame_id=w.frame_id)
+    return CompressedVideo(
+        data=w.data,
+        format=w.format,
+        frame_id=w.frame_id,
+        ts=w.stamp.sec + w.stamp.nanosec * 1e-9,
+    )
 
 
 # unitree_go/HeightMap (rt/utlidar/height_map_array)
