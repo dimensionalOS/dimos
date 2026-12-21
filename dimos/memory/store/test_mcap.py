@@ -755,7 +755,11 @@ def test_adjacent_windows_keep_exact_mcap_boundaries(
     path = tmp_path / "windows.mcap"
     metadata = {"dimos.observation_time": "publish_time"} if publish else {}
     times = [epoch * 10**9 + ns for ns in (0, 125_000_000, 250_000_000, 1_500_000_000)]
-    pairs = [(i, ts) if publish else (ts, i) for i, ts in enumerate(times)]
+    pairs = (
+        [(log_time_ns, time_ns) for log_time_ns, time_ns in enumerate(times)]
+        if publish
+        else [(time_ns, publish_time_ns) for publish_time_ns, time_ns in enumerate(times)]
+    )
     _write_ticks(path, pairs, metadata, indexed=indexed)
 
     with McapStore(path=str(path)) as store:
@@ -770,7 +774,9 @@ def test_publish_sort_keeps_rounded_ties_and_neighboring_floats(tmp_path: Path) 
     path = tmp_path / "neighbors.mcap"
     boundary_ns = 1_780_000_000_250_000_000
     # The first two publish times round to the same float, so log order breaks the tie.
-    times = [(i, boundary_ns + offset) for i, offset in enumerate((1, 0, -238, 238))]
+    times = [
+        (log_time_ns, boundary_ns + offset) for log_time_ns, offset in enumerate((1, 0, -238, 238))
+    ]
     _write_ticks(path, times, {"dimos.observation_time": "publish_time"})
 
     with McapStore(path=str(path)) as store:
