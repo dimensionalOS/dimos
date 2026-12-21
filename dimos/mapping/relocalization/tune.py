@@ -141,8 +141,8 @@ class Dataset(NamedTuple):
 DATASETS = {
     # ~780 s loop walk; premap built from the scans after 400 s.
     "go2-sf-area1": Dataset(
-        recording="recording_go2_mid360_2026-05-29_4-45pm-PST_corrected.db",
-        premap="go2_mid360_sf_office_outdoors_2026-05-29_map.db",
+        recording="e913ca4c640c1bfcce523d67fffbac80/recording_go2_mid360_2026-05-29_4-45pm-PST_corrected.db",
+        premap="83d7343f2f87bf6a13bc9be10aad4a8a/go2_mid360_sf_office_outdoors_2026-05-29_map.db",
         # 0-250 s is revisited after 400 s (in the premap), 250-400 s is not.
         window=(0.0, 400.0),
     ),
