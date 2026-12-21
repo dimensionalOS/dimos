@@ -32,6 +32,11 @@ Intervention-DAgger executing strictly through the normal `unitree_g1_sonic_wbc`
 - **`eval_skill.py`**: Unified single-pass evaluator grading `--policy privileged` and
   camera-only `--policy act` (including chained camera-only `Pick -> Place`) on the exact
   same held-out `eval` splits.
+- **`pack_and_deliver.py`**: Composed end-to-end 6-bottle `Pack & Deliver` sequencer
+  (`Pick -> Place × N -> Carry`) running strictly on deployable onboard observations
+  (`ReadyStancePolicy` returning to SONIC `default_q`, Dex1 finger-shaft grasp confirmation
+  with bounded retries, and `G1SkillModule` `ActionOffer` + ACT policy factory wiring for
+  the live `unitree_g1_sonic_wbc` blueprint).
 
 ## Vast.ai RTX PRO 6000 GPU Runbook
 
@@ -170,4 +175,45 @@ python -m examples.g1_skills.eval_skill \
   --checkpoint /workspace/runs/place_act_v2_dagger1/best.pt \
   --reset-json "$REF" --split eval --count 32 --workers 8 --device cuda \
   --output /workspace/runs/place_act_v2_dagger1/eval32_chained.json
+```
+
+### 7. Stage 4 — Composed End-to-End `Pack & Deliver` (`Pick -> Place -> Carry`)
+
+Runs all three frozen camera-only ACT checkpoints (or privileged teachers) in a single
+continuous zero-reset Sim2 episode with closed-loop `default_q` stance transitions and
+strictly onboard Dex1 finger-shaft grasp verification:
+
+```bash
+# Privileged teacher ceiling (0 -> 6 empty start, front_arc)
+python -m examples.g1_skills.pack_and_deliver \
+  --policy privileged --layout front_arc --split dev --count 8 --workers 4 \
+  --reset-json "$REF" --output /tmp/priv_pack6.json
+
+# Camera-only composed ACT (5 -> 6 -> Deliver single loose bottle + Carry, privileged=None)
+python -m examples.g1_skills.pack_and_deliver \
+  --policy act --layout one_loose --split eval --count 4 --workers 2 --device cpu \
+  --pick-checkpoint /path/to/pick_act_v1_eval9688.pt \
+  --place-checkpoint /path/to/place_act_v7_dev9062.pt \
+  --carry-checkpoint /path/to/carry_act_v7_dev7500.pt \
+  --pick-exec-horizon 4 --place-exec-horizon 1 --carry-exec-horizon 6 \
+  --temporal-ensemble-k 0.0 --reset-json "$REF" --output /tmp/act_pack1_deliver.json
+
+# Camera-only composed ACT (4 -> 6 -> Deliver in-distribution Amber + Carry, privileged=None)
+python -m examples.g1_skills.pack_and_deliver \
+  --policy act --layout two_loose --split eval --count 8 --workers 2 --device cpu \
+  --pick-checkpoint /path/to/pick_act_v1_eval9688.pt \
+  --place-checkpoint /path/to/place_act_v7_dev9062.pt \
+  --carry-checkpoint /path/to/carry_act_v7_dev7500.pt \
+  --pick-exec-horizon 4 --place-exec-horizon 1 --carry-exec-horizon 6 \
+  --temporal-ensemble-k 0.0 --reset-json "$REF" --output /tmp/act_pack2_deliver.json
+
+# Camera-only composed ACT (0 -> 6 -> Deliver full empty start, zero-shot across all 3 bottle families)
+python -m examples.g1_skills.pack_and_deliver \
+  --policy act --layout front_arc --split eval --count 8 --workers 2 --device cpu \
+  --pick-checkpoint /path/to/pick_act_v1_eval9688.pt \
+  --place-checkpoint /path/to/place_act_v7_dev9062.pt \
+  --carry-checkpoint /path/to/carry_act_v7_dev7500.pt \
+  --pick-exec-horizon 4 --place-exec-horizon 1 --carry-exec-horizon 6 \
+  --temporal-ensemble-k 0.0 --canonical-bottle-family Amber \
+  --reset-json "$REF" --output /tmp/act_pack6_deliver.json
 ```

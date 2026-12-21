@@ -668,8 +668,9 @@ class PrivilegedCarryTeacher:
             rim_over, tote_yaw = self._tote_rim_targets_pelvis(
                 privileged, cfg.pinch_height_m + cfg.approach_clearance_m
             )
-            openings = (cfg.release_opening, cfg.release_opening)
-            released = tote_pad_sum <= 1e-6 or self._phase_time >= 0.40
+            retry_release_op = max(cfg.release_opening, 0.62)
+            openings = (retry_release_op, retry_release_op)
+            released = tote_pad_sum <= 1e-6 or self._phase_time >= 0.55
             if released:
                 self._retry_lift_s += cfg.dt_decision_s
             frac = min(1.0, self._retry_lift_s / 0.55)

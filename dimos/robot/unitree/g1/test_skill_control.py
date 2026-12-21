@@ -225,7 +225,10 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
                     requires=("idle",),
                     produces="holding",
                 ),
-            )
+            ),
+            goal_overrides={
+                ("pick", "bottle_01"): {"hand": 1, "metadata": {"slot_idx": 2}},
+            },
         )
 
         # Deliver sensors + initial body state.
@@ -245,6 +248,8 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         assert len(created_policies) == 1
         assert created_policies[0].reset_goal is not None
         assert created_policies[0].reset_goal.target_id == "bottle_01"
+        assert created_policies[0].reset_goal.hand == 1
+        assert created_policies[0].reset_goal.metadata == {"slot_idx": 2}
 
         for i in range(5):
             asyncio.run(module.handle_body_state(_body_state(ts=2.02 + 0.02 * i, generation=1)))

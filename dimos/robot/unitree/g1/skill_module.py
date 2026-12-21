@@ -94,6 +94,7 @@ class G1SkillModule(Module):
         self._head_intrinsics: tuple[float, float, float, float] | None = None
         self._wrist_rgb: list[tuple[float, np.ndarray[Any, Any]] | None] = [None, None]
         self._offers: tuple[ActionOffer, ...] = ()
+        self._goal_overrides: dict[tuple[str, str], dict[str, Any]] = {}
         self._revision = "rev-0"
         self._revision_seq = 0
         self._current: ActionResult | None = None
@@ -104,9 +105,17 @@ class G1SkillModule(Module):
         with self._lock:
             self._policy_factory = factory
 
-    def set_offers(self, offers: tuple[ActionOffer, ...]) -> str:
+    def set_offers(
+        self,
+        offers: tuple[ActionOffer, ...],
+        *,
+        goal_overrides: dict[tuple[str, str], dict[str, Any]] | None = None,
+    ) -> str:
         with self._lock:
             self._offers = offers
+            self._goal_overrides = {
+                (str(k[0]), str(k[1])): dict(v) for k, v in (goal_overrides or {}).items()
+            }
             self._revision_seq += 1
             self._revision = f"rev-{self._revision_seq}"
             return self._revision
@@ -238,7 +247,17 @@ class G1SkillModule(Module):
             target_pos = (
                 np.asarray(offer.position, dtype=np.float64) if offer.position is not None else None
             )
-            goal = SkillGoal(verb=typed_verb, target_id=req.target, target_pos_pelvis=target_pos)
+            override = self._goal_overrides.get((req.verb, req.target), {})
+            hand_raw = override.get("hand")
+            hand = None if hand_raw is None else int(hand_raw)
+            meta = dict(override.get("metadata", {}))
+            goal = SkillGoal(
+                verb=typed_verb,
+                target_id=req.target,
+                hand=hand,
+                target_pos_pelvis=target_pos,
+                metadata=meta,
+            )
             execution_id = f"{typed_verb}-{uuid.uuid4().hex[:10]}"
             policy.reset(goal, proprio)
             self._executor.start(execution_id, self._body_state, proprio)

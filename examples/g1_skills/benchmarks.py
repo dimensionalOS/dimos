@@ -29,6 +29,7 @@ from dimos.robot.unitree.g1.skill_control import SkillGoal
 from examples.g1_skills.harness import EpisodeResult
 
 SplitName = Literal["train", "dev", "eval"]
+PackLayout = Literal["office", "front_arc", "two_loose", "one_loose"]
 
 
 def _sample_camera_noise(seed: int, *, enabled: bool) -> dict[str, Any]:
@@ -215,6 +216,75 @@ class CarryGrade:
         }
 
 
+@dataclass(frozen=True)
+class PackStepSpec:
+    """One bottle's semantic pick-and-place assignment inside a 6-bottle routine."""
+
+    step_idx: int
+    bottle_id: str
+    hand: int
+    slot_idx: int
+    slot_local_xy: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class PackAndDeliverCase:
+    """One deterministic randomized end-to-end 6-bottle Pack & Deliver benchmark trial."""
+
+    case_id: str
+    split: SplitName
+    layout: PackLayout
+    config: PackingConfig
+    plan: tuple[PackStepSpec, ...]
+    carry_goal: SkillGoal
+
+
+@dataclass(frozen=True)
+class PackAndDeliverGrade:
+    """Purely physical outcome grading for composed 6-bottle Pack & Deliver."""
+
+    passed: bool
+    case_id: str
+    layout: PackLayout
+    bottles_packed_before_carry: int
+    bottles_delivered_upright: int
+    total_bottles: int
+    carry_reached: bool
+    tote_on_dest: bool
+    zero_robot_contact_at_end: bool
+    placement_error_m: float
+    tote_tilt_deg: float
+    min_pelvis_z_m: float
+    elapsed_sim_s: float
+    pick_attempts: int
+    pick_retries: int
+    place_attempts: int
+    stage_count: int
+    reasons: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "case_id": self.case_id,
+            "layout": self.layout,
+            "bottles_packed_before_carry": self.bottles_packed_before_carry,
+            "bottles_delivered_upright": self.bottles_delivered_upright,
+            "total_bottles": self.total_bottles,
+            "carry_reached": self.carry_reached,
+            "tote_on_dest": self.tote_on_dest,
+            "zero_robot_contact_at_end": self.zero_robot_contact_at_end,
+            "placement_error_m": round(self.placement_error_m, 4),
+            "tote_tilt_deg": round(self.tote_tilt_deg, 2),
+            "min_pelvis_z_m": round(self.min_pelvis_z_m, 4),
+            "elapsed_sim_s": round(self.elapsed_sim_s, 3),
+            "pick_attempts": self.pick_attempts,
+            "pick_retries": self.pick_retries,
+            "place_attempts": self.place_attempts,
+            "stage_count": self.stage_count,
+            "reasons": list(self.reasons),
+        }
+
+
 def _longest_run(mask: np.ndarray[Any, Any]) -> int:
     if mask.size == 0:
         return 0
@@ -358,6 +428,7 @@ def generate_pick_split(
                 "tote_xy_m": tote_xy,
                 "loose_xy_m": loose_xy,
                 "additional_loose_xy_m": additional_loose,
+                "packed_offsets_m": packed_offsets_world,
                 "robot_error_m": robot_err,
                 "start_yaw_error_rad": start_yaw_err,
                 "tote_yaw_error_rad": tote_yaw_err,
@@ -989,5 +1060,388 @@ def grade_carry(
         tote_tilt_deg=float(last.tote.tilt_deg),
         min_pelvis_z_m=min_pelvis_z,
         elapsed_sim_s=result.elapsed_sim_s,
+        reasons=tuple(reasons),
+    )
+
+
+def generate_pack_and_deliver_split(
+    base_config: PackingConfig,
+    split: SplitName,
+    count: int = 8,
+    *,
+    layout: PackLayout = "office",
+    start_idx: int = 0,
+    randomize_physics: bool = True,
+    randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
+) -> list[PackAndDeliverCase]:
+    """Generate deterministic disjoint trials starting with all 6 bottles loose + empty tote.
+
+    Front-to-back loose clearing schedule separating the two wide 70.8 mm Amber bottles across
+    distinct columns (>=10-23 mm air gap between every adjacent bottle) and packing back row
+    before front row:
+      L->s1 (back-center), R->s2 (back-right), L->s0 (back-left),
+      R->s4 (front-center), L->s3 (front-left), R->s5 (front-right).
+    For ``layout="two_loose"`` (4 narrow bottles pre-packed in s0/s3/s4/s2, 2 loose Ambers),
+    packs L->s1 (back-center, occ4->5) then R->s5 (front-right, occ5->6) before Carry.
+    """
+    seed_base = {"train": 400_000, "dev": 70_000, "eval": 80_000}[split]
+    base_dump = base_config.model_dump(mode="python")
+    packed_names = base_config.bodies.packed
+    cases: list[PackAndDeliverCase] = []
+
+    for offset in range(count):
+        idx = start_idx + offset
+        seed = seed_base + idx
+        rng = np.random.default_rng(seed)
+
+        cfg: PackingConfig | None = None
+        for _attempt in range(64):
+            r = math.sqrt(float(rng.uniform(0.0, 1.0))) * 0.032
+            theta = float(rng.uniform(0.0, 2.0 * math.pi))
+            robot_err = (r * math.cos(theta), r * math.sin(theta))
+            start_yaw_err = float(rng.uniform(-0.04, 0.04))
+
+            tote_xy = (
+                -0.595 + float(rng.uniform(-0.018, 0.018)),
+                0.520 + float(rng.uniform(-0.015, 0.015)),
+            )
+            tote_yaw_err = float(rng.uniform(-0.05, 0.05))
+
+            if layout == "one_loose":
+                hand_one = idx % 2
+                if hand_one == 0:
+                    loose_xy = (
+                        -0.540 + float(rng.uniform(-0.025, 0.025)),
+                        0.295 + float(rng.uniform(-0.025, 0.020)),
+                    )
+                    # Pre-pack Amber01->s2, Chestnut01->s0, Wine01->s3, Chestnut02->s4, Wine02->s5;
+                    # leaves s1 (back-center, L) open with 10-17 mm air gaps and clean Carry rims.
+                    packed_offsets_world = tuple(
+                        (-TOTE_SLOTS_LOCAL[s][1], TOTE_SLOTS_LOCAL[s][0]) for s in (2, 0, 3, 4, 5)
+                    )
+                else:
+                    loose_xy = (
+                        -0.540 + float(rng.uniform(-0.025, 0.025)),
+                        0.745 + float(rng.uniform(-0.020, 0.025)),
+                    )
+                    # Pre-pack Amber01->s2, Chestnut01->s0, Wine01->s3, Chestnut02->s1, Wine02->s5;
+                    # leaves s4 (front-center, R) open with 10-20 mm air gaps and clean Carry rims.
+                    packed_offsets_world = tuple(
+                        (-TOTE_SLOTS_LOCAL[s][1], TOTE_SLOTS_LOCAL[s][0]) for s in (2, 0, 3, 1, 5)
+                    )
+                additional_loose = {}
+            elif layout == "two_loose":
+                left_front = (
+                    -0.540 + float(rng.uniform(-0.025, 0.025)),
+                    0.295 + float(rng.uniform(-0.025, 0.020)),
+                )
+                right_front = (
+                    -0.540 + float(rng.uniform(-0.025, 0.025)),
+                    0.745 + float(rng.uniform(-0.020, 0.025)),
+                )
+                loose_xy = left_front
+                additional_loose = {packed_names[0]: right_front}
+                # Stage the 4 narrow bottles in (s0, s3, s4, s2) leaving s1 (L) & s5 (R) open
+                # with 10-20 mm air gap around both 70.8 mm Amber bottles; slot s5 entry for
+                # packed_names[0] (Amber01) is overridden by additional_loose_xy_m.
+                packed_offsets_world = tuple(
+                    (-TOTE_SLOTS_LOCAL[s][1], TOTE_SLOTS_LOCAL[s][0]) for s in (5, 0, 3, 4, 2)
+                )
+            elif layout == "office":
+                left_front = (
+                    -0.550 + float(rng.uniform(-0.022, 0.022)),
+                    0.300 + float(rng.uniform(-0.022, 0.022)),
+                )
+                right_front = (
+                    -0.550 + float(rng.uniform(-0.022, 0.022)),
+                    0.740 + float(rng.uniform(-0.022, 0.022)),
+                )
+                left_mid = (
+                    -0.630 + float(rng.uniform(-0.018, 0.018)),
+                    0.215 + float(rng.uniform(-0.018, 0.018)),
+                )
+                right_mid = (
+                    -0.630 + float(rng.uniform(-0.018, 0.018)),
+                    0.825 + float(rng.uniform(-0.018, 0.018)),
+                )
+                left_back = (
+                    -0.710 + float(rng.uniform(-0.018, 0.018)),
+                    0.300 + float(rng.uniform(-0.018, 0.018)),
+                )
+                right_back = (
+                    -0.710 + float(rng.uniform(-0.018, 0.018)),
+                    0.740 + float(rng.uniform(-0.018, 0.018)),
+                )
+                loose_xy = left_front
+                additional_loose = {
+                    packed_names[0]: right_front,  # Amber01
+                    packed_names[1]: left_mid,  # Chestnut01
+                    packed_names[2]: left_back,  # Wine01
+                    packed_names[3]: right_mid,  # Chestnut02
+                    packed_names[4]: right_back,  # Wine02
+                }
+                packed_offsets_world = base_config.packed_offsets_m
+            else:  # front_arc: all 6 bottles within Pick's trained standing reach, clear of tote walls
+                left_front = (
+                    -0.515 + float(rng.uniform(-0.012, 0.012)),
+                    0.305 + float(rng.uniform(-0.012, 0.012)),
+                )
+                right_front = (
+                    -0.515 + float(rng.uniform(-0.012, 0.012)),
+                    0.735 + float(rng.uniform(-0.012, 0.012)),
+                )
+                left_mid = (
+                    -0.562 + float(rng.uniform(-0.012, 0.012)),
+                    0.208 + float(rng.uniform(-0.012, 0.012)),
+                )
+                right_mid = (
+                    -0.562 + float(rng.uniform(-0.012, 0.012)),
+                    0.832 + float(rng.uniform(-0.012, 0.012)),
+                )
+                left_back = (
+                    -0.618 + float(rng.uniform(-0.012, 0.012)),
+                    0.268 + float(rng.uniform(-0.012, 0.012)),
+                )
+                right_back = (
+                    -0.618 + float(rng.uniform(-0.012, 0.012)),
+                    0.772 + float(rng.uniform(-0.012, 0.012)),
+                )
+                loose_xy = left_front
+                additional_loose = {
+                    packed_names[0]: right_front,  # Amber01
+                    packed_names[1]: left_mid,  # Chestnut01
+                    packed_names[2]: left_back,  # Wine01
+                    packed_names[3]: right_mid,  # Chestnut02
+                    packed_names[4]: right_back,  # Wine02
+                }
+                packed_offsets_world = base_config.packed_offsets_m
+
+            bottle_yaw = float(rng.uniform(-0.12, 0.12))
+            packed_yaws = tuple(float(rng.uniform(-0.12, 0.12)) for _ in range(5))
+            bottle_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
+            tote_mass_scale = float(rng.uniform(0.80, 1.25)) if randomize_physics else 1.0
+            handling_friction = float(rng.uniform(0.80, 1.20)) if randomize_physics else 1.0
+            left_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
+            right_force = float(rng.uniform(0.85, 1.00)) if randomize_physics else 1.0
+            pose_delay = int(rng.integers(0, 3)) if randomize_delays else 0
+            jaw_delay = int(rng.integers(0, 3)) if randomize_delays else 0
+            delay_steps = int(rng.integers(0, 3)) if randomize_delays else 0
+
+            candidate = {
+                **base_dump,
+                "seed": seed,
+                "profile": "station",
+                "tote_xy_m": tote_xy,
+                "loose_xy_m": loose_xy,
+                "additional_loose_xy_m": additional_loose,
+                "packed_offsets_m": packed_offsets_world,
+                "robot_error_m": robot_err,
+                "start_yaw_error_rad": start_yaw_err,
+                "tote_yaw_error_rad": tote_yaw_err,
+                "bottle_yaw_rad": bottle_yaw,
+                "packed_yaw_rad": packed_yaws,
+                "bottle_mass_scale": bottle_mass_scale,
+                "tote_mass_scale": tote_mass_scale,
+                "handling_friction_scale": handling_friction,
+                "left_finger_force_scale": left_force,
+                "right_finger_force_scale": right_force,
+                "pose_delay_ticks": pose_delay,
+                "jaw_delay_ticks": jaw_delay,
+                **_sample_camera_noise(seed, enabled=randomize_camera_noise),
+                "delay_steps": delay_steps,
+            }
+            try:
+                cfg = PackingConfig.model_validate(candidate)
+                break
+            except ValueError:
+                continue
+        if cfg is None:
+            raise RuntimeError(
+                f"Failed to sample valid PackAndDeliver PackingConfig for {split}-{idx}"
+            )
+
+        if layout == "one_loose":
+            hand_one = idx % 2
+            slot_one = 1 if hand_one == 0 else 4
+            case_id = f"{split}_{idx:03d}_pack1_{'L' if hand_one == 0 else 'R'}_one_loose"
+            plan: tuple[PackStepSpec, ...] = (
+                PackStepSpec(
+                    0, base_config.bodies.loose, hand_one, slot_one, TOTE_SLOTS_LOCAL[slot_one]
+                ),
+            )
+        elif layout == "two_loose":
+            case_id = f"{split}_{idx:03d}_pack2_two_loose"
+            plan = (
+                PackStepSpec(0, base_config.bodies.loose, 0, 1, TOTE_SLOTS_LOCAL[1]),
+                PackStepSpec(1, packed_names[0], 1, 5, TOTE_SLOTS_LOCAL[5]),
+            )
+        else:
+            case_id = f"{split}_{idx:03d}_pack6_{layout}"
+            plan = (
+                PackStepSpec(0, base_config.bodies.loose, 0, 1, TOTE_SLOTS_LOCAL[1]),
+                PackStepSpec(1, packed_names[0], 1, 2, TOTE_SLOTS_LOCAL[2]),
+                PackStepSpec(2, packed_names[1], 0, 0, TOTE_SLOTS_LOCAL[0]),
+                PackStepSpec(3, packed_names[3], 1, 4, TOTE_SLOTS_LOCAL[4]),
+                PackStepSpec(4, packed_names[2], 0, 3, TOTE_SLOTS_LOCAL[3]),
+                PackStepSpec(5, packed_names[4], 1, 5, TOTE_SLOTS_LOCAL[5]),
+            )
+        carry_goal = SkillGoal(
+            verb="carry",
+            target_id=base_config.bodies.tote,
+            hand=None,
+            metadata={"case_id": case_id, "goal_xy_m": tuple(cfg.site.goal_xy_m)},
+        )
+        cases.append(
+            PackAndDeliverCase(
+                case_id=case_id,
+                split=split,
+                layout=layout,
+                config=cfg,
+                plan=plan,
+                carry_goal=carry_goal,
+            )
+        )
+    return cases
+
+
+def _count_upright_bottles_in_tote(
+    priv: Any,
+    tote_dims: tuple[float, float, float],
+    *,
+    max_bottle_tilt_deg: float = 35.0,
+) -> int:
+    tote_floor_z = float(priv.tote.pos_world[2]) + 0.009
+    return sum(
+        1
+        for snap in priv.bottles.values()
+        if _inside_tote_xy(
+            snap.pos_world[:2], priv.tote.pos_world, priv.tote.quat_wxyz_world, tote_dims
+        )
+        and snap.tilt_deg <= max_bottle_tilt_deg
+        and abs(float(snap.pos_world[2]) - tote_floor_z) <= 0.030
+    )
+
+
+def grade_pack_and_deliver(
+    stage_results: list[EpisodeResult],
+    *,
+    case_id: str = "",
+    layout: PackLayout = "office",
+    max_placement_err_m: float = 0.12,
+    max_bottle_tilt_deg: float = 35.0,
+) -> PackAndDeliverGrade:
+    """Grade a composed 6-bottle Pack & Deliver episode strictly on physical outcomes."""
+    reasons: list[str] = []
+    if not stage_results or not any(r.ticks for r in stage_results):
+        return PackAndDeliverGrade(
+            passed=False,
+            case_id=case_id,
+            layout=layout,
+            bottles_packed_before_carry=0,
+            bottles_delivered_upright=0,
+            total_bottles=6,
+            carry_reached=False,
+            tote_on_dest=False,
+            zero_robot_contact_at_end=False,
+            placement_error_m=float("inf"),
+            tote_tilt_deg=180.0,
+            min_pelvis_z_m=0.0,
+            elapsed_sim_s=0.0,
+            pick_attempts=0,
+            pick_retries=0,
+            place_attempts=0,
+            stage_count=len(stage_results),
+            reasons=("no stages recorded",),
+        )
+
+    faults = [r.fault for r in stage_results if r.fault is not None]
+    if faults:
+        reasons.append(f"controller fault: {faults[0]}")
+
+    total_sim_s = sum(float(r.elapsed_sim_s) for r in stage_results)
+    min_pelvis_z = min(
+        float(rec.privileged.pelvis_pos_world[2])
+        for r in stage_results
+        for rec in r.ticks
+    )
+    pick_attempts = sum(1 for r in stage_results if r.goal.verb == "pick")
+    pick_retries = sum(
+        1 for r in stage_results if r.goal.verb == "pick" and r.goal.metadata.get("retry", 0) > 0
+    )
+    place_attempts = sum(
+        1
+        for r in stage_results
+        if r.goal.verb == "place" and "transition" not in r.goal.metadata
+    )
+
+    carry_stages = [r for r in stage_results if r.goal.verb == "carry" and r.ticks]
+    carry_reached = bool(carry_stages)
+
+    tote_dims = stage_results[-1].config.site.tote_m
+    if carry_reached:
+        pre_carry_priv = carry_stages[0].ticks[0].privileged
+    else:
+        pre_carry_priv = stage_results[-1].ticks[-1].privileged
+    bottles_packed_before_carry = _count_upright_bottles_in_tote(
+        pre_carry_priv, tote_dims, max_bottle_tilt_deg=max_bottle_tilt_deg
+    )
+
+    last_stage = next(r for r in reversed(stage_results) if r.ticks)
+    last = last_stage.ticks[-1].privileged
+    total_bottles = len(last.bottles)
+    tote_on_dest = last.contacts.tote_dest_force >= 1.0 and last.tote.tilt_deg <= 15.0
+    tote_pad_sum = sum(last.contacts.tote_pad_forces[0]) + sum(last.contacts.tote_pad_forces[1])
+    bottle_robot_sum = sum(
+        sum(pads[0]) + sum(pads[1]) for pads in last.contacts.bottle_pad_forces.values()
+    ) + sum(last.contacts.bottle_other_robot_force.values())
+    zero_contact = (
+        tote_pad_sum <= 1e-6
+        and last.contacts.tote_other_robot_force <= 1e-6
+        and bottle_robot_sum <= 1e-6
+    )
+    bottles_delivered = _count_upright_bottles_in_tote(
+        last, tote_dims, max_bottle_tilt_deg=max_bottle_tilt_deg
+    )
+    goal_xy = np.asarray(last_stage.config.site.goal_xy_m, dtype=np.float64)
+    err_m = float(np.linalg.norm(last.tote.pos_world[:2] - goal_xy))
+
+    if min_pelvis_z < 0.65:
+        reasons.append(f"robot lost balance (min_pelvis_z={min_pelvis_z:.3f}m)")
+    if not carry_reached:
+        reasons.append("carry stage never reached")
+    if not tote_on_dest:
+        reasons.append(
+            f"tote not stably supported on destination desk "
+            f"(force={last.contacts.tote_dest_force:.2f}N, tilt={last.tote.tilt_deg:.1f}deg)"
+        )
+    if not zero_contact:
+        reasons.append("robot still contacting tote or bottles at episode end")
+    if bottles_delivered < total_bottles:
+        reasons.append(
+            f"only {bottles_delivered}/{total_bottles} bottles upright inside tote at end "
+            f"({bottles_packed_before_carry}/{total_bottles} before carry)"
+        )
+    if err_m > max_placement_err_m:
+        reasons.append(f"placement error {err_m * 1000:.1f}mm > {max_placement_err_m * 1000:.0f}mm")
+
+    return PackAndDeliverGrade(
+        passed=len(reasons) == 0,
+        case_id=case_id,
+        layout=layout,
+        bottles_packed_before_carry=bottles_packed_before_carry,
+        bottles_delivered_upright=bottles_delivered,
+        total_bottles=total_bottles,
+        carry_reached=carry_reached,
+        tote_on_dest=tote_on_dest,
+        zero_robot_contact_at_end=zero_contact,
+        placement_error_m=err_m,
+        tote_tilt_deg=float(last.tote.tilt_deg),
+        min_pelvis_z_m=min_pelvis_z,
+        elapsed_sim_s=total_sim_s,
+        pick_attempts=pick_attempts,
+        pick_retries=pick_retries,
+        place_attempts=place_attempts,
+        stage_count=len(stage_results),
         reasons=tuple(reasons),
     )

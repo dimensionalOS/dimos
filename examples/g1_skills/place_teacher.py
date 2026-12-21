@@ -62,7 +62,9 @@ class PlaceTeacherConfig:
     back_wrist_pitch_rad: float = 0.18
     min_release_base_z_m: float = 0.030
     lower_ramp_s: float = 0.85
+    # 0.45 gives crisp ~0.9 rad squeeze on 77 mm Amber; 0.25 matches that squeeze on 60-64 mm Wine/Chestnut.
     hold_opening: float = 0.45
+    narrow_hold_opening: float = 0.25
     release_opening: float = 1.00
     release_ramp_s: float = 0.15
     release_timeout_s: float = 1.90
@@ -247,7 +249,10 @@ class PrivilegedPlaceTeacher:
         waist_yaw = self._step_waist_yaw(slot_pelvis)
 
         self._phase_time += cfg.dt_decision_s
-        opening_active = cfg.hold_opening
+        active_hold_opening = (
+            cfg.hold_opening if "Amber" in target_id else cfg.narrow_hold_opening
+        )
+        opening_active = active_hold_opening
         done = False
         desired_yaw = tote_yaw
         desired_pitch_wrist = target_pitch_wrist
@@ -279,7 +284,7 @@ class PrivilegedPlaceTeacher:
                 desired_bottle, bottle.pos_pelvis, integrate_xy=False, integrate_z=True
             )
             cmd_grip = desired_grip + corr
-            opening_active = cfg.hold_opening
+            opening_active = active_hold_opening
 
             xy_err = float(np.linalg.norm(bottle.pos_pelvis[:2] - slot_pelvis[:2]))
             z_above_tote = float(bottle.pos_world[2] - privileged.tote.pos_world[2])
@@ -299,7 +304,7 @@ class PrivilegedPlaceTeacher:
                 desired_bottle, bottle.pos_pelvis, integrate_xy=True, integrate_z=True
             )
             cmd_grip = desired_grip + corr
-            opening_active = cfg.hold_opening
+            opening_active = active_hold_opening
 
             xy_err = float(np.linalg.norm(bottle.pos_pelvis[:2] - slot_pelvis[:2]))
             z_err = abs(float(bottle.pos_pelvis[2] - desired_bottle[2]))
@@ -329,7 +334,7 @@ class PrivilegedPlaceTeacher:
                 desired_bottle, bottle.pos_pelvis, integrate_xy=True, integrate_z=True
             )
             cmd_grip = desired_grip + corr
-            opening_active = cfg.hold_opening
+            opening_active = active_hold_opening
 
             if frac >= 1.0 and xy_err <= 0.014 and abs(z_actual - release_base_z) <= 0.018:
                 self._settled_steps += 1
@@ -344,9 +349,9 @@ class PrivilegedPlaceTeacher:
             desired_yaw = self._release_yaw
             cmd_grip = self._release_anchor_grip.copy()
             opening_active = float(
-                cfg.hold_opening
+                active_hold_opening
                 + np.clip(self._phase_time / cfg.release_ramp_s, 0.0, 1.0)
-                * (cfg.release_opening - cfg.hold_opening)
+                * (cfg.release_opening - active_hold_opening)
             )
             jaw_open = np.isnan(shaft_rad) or shaft_rad >= 4.85
             if pad_sum <= 1e-6 and tote_floor_force > 0.1 and jaw_open:

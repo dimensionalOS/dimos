@@ -430,3 +430,219 @@ def test_proprio_history_and_stride8_head_parity(tmp_path: Path) -> None:
     # Verify stride-8 ResNet-18 head feature grid is 15x20 (double 8x10) on 120x160 inputs.
     feat = model.head_backbone(torch.zeros(1, 5, 120, 160))
     assert feat.shape == (1, 512, 15, 20)
+
+
+def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path: Path) -> None:
+    import asyncio
+    from dataclasses import replace
+
+    from dimos.control._control_test_helpers import LocalTransport
+    from dimos.evals.environments.g1_packing import PackingConfig
+    from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+    from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+    from dimos.msgs.sensor_msgs.JointState import JointState
+    from dimos.robot.unitree.g1.body_reference import BodyState
+    from dimos.robot.unitree.g1.skill_module import G1SkillModule
+    from dimos.robot.unitree.g1.test_pickup_worker import _MemoryRPC
+    from dimos.spec.actions import Action
+    from examples.g1_skills.benchmarks import TOTE_SLOTS_LOCAL, PackAndDeliverCase, PackStepSpec
+    from examples.g1_skills.harness import EpisodeResult
+    from examples.g1_skills.pack_and_deliver import (
+        ACTSkillBundle,
+        PackAndDeliverSequencer,
+        ReadyStancePolicy,
+        build_pack_and_deliver_offers,
+        detect_bottle_in_hand,
+        make_act_policy_factory,
+    )
+
+    # 1. Verify onboard Dex1 finger-shaft grasp detector (zero privileged state).
+    p_held = replace(
+        _dummy_proprio(0),
+        grips=np.array([[0.38, 0.24, 0.24], [0.18, -0.20, -0.16]], dtype=np.float64),
+        finger_shaft_rad=(3.85, 5.40),
+    )
+    p_empty_air = replace(p_held, finger_shaft_rad=(1.15, 5.40))
+    p_low = replace(
+        p_held,
+        grips=np.array([[0.38, 0.24, -0.05], [0.18, -0.20, -0.16]], dtype=np.float64),
+    )
+    assert detect_bottle_in_hand(p_held, 0) is True
+    assert detect_bottle_in_hand(p_empty_air, 0) is False
+    assert detect_bottle_in_hand(p_low, 0) is False
+
+    # 2. Verify ReadyStancePolicy clears forward hands before lowering and waits for settled grips.
+    ready = ReadyStancePolicy(retract_s=0.4, lower_s=0.4, max_settle_s=0.4)
+    p_settled = replace(
+        p_held,
+        grips=np.array([[0.20, 0.23, -0.13], [0.20, -0.23, -0.13]], dtype=np.float64),
+        torso_pitch=0.0,
+    )
+    ready.reset(SkillGoal(verb="place", target_id="ready_stance"), p_held)
+    acts = [ready.act(p_held if i < 7 else p_settled) for i in range(9)]
+    assert not acts[0].done
+    assert not acts[7].done  # requires 2 settled ticks once ramp finishes
+    assert acts[-1].done
+    assert acts[-1].openings == (1.0, 1.0)
+    assert abs(float(acts[-1].pitch)) < 1e-6
+
+    # 3. Verify PackAndDeliverSequencer executes retry -> place -> ready -> carry sequence.
+    plan = (
+        PackStepSpec(0, "/world/Handling/Amber02", 0, 0, TOTE_SLOTS_LOCAL[0]),
+        PackStepSpec(1, "/world/Handling/Amber01", 1, 2, TOTE_SLOTS_LOCAL[2]),
+    )
+    dummy_cfg = PackingConfig.model_construct(seed=70000)
+    case = PackAndDeliverCase(
+        case_id="unit_pack2",
+        split="dev",
+        layout="front_arc",
+        config=dummy_cfg,
+        plan=plan,
+        carry_goal=SkillGoal(verb="carry", target_id="/world/Handling/Tote"),
+    )
+
+    class _NoopPolicy:
+        def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+            _ = (goal, proprio)
+
+        def act(self, proprio: SkillProprioception, **_: object) -> SkillAction:
+            return SkillAction.from_grips(
+                grips=proprio.grips, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0), done=True
+            )
+
+    seq = PackAndDeliverSequencer(
+        case,
+        lambda _verb: _NoopPolicy(),
+        hide_privileged=True,
+        render_cameras=True,
+        max_pick_retries=1,
+    )
+
+    def _fake_res(spec_goal: SkillGoal, label: str) -> EpisodeResult:
+        return EpisodeResult(
+            goal=spec_goal,
+            config=dummy_cfg,
+            completed_by_policy=True,
+            fault=None,
+            ticks=(),
+            decision_count=5,
+            elapsed_sim_s=1.0,
+            metadata={"label": label},
+        )
+
+    s0 = seq.next_stage(0, None, p_empty_air)
+    assert s0 is not None and s0.label == "pick_0_r0" and s0.hide_privileged
+    # First pick closes on empty air -> must schedule retry_ready_0 then pick_0_r1!
+    s1 = seq.next_stage(1, _fake_res(s0.goal, s0.label), p_empty_air)
+    assert s1 is not None and s1.label == "retry_ready_0"
+    s2 = seq.next_stage(2, _fake_res(s1.goal, s1.label), p_held)
+    assert s2 is not None and s2.label == "pick_0_r1"
+    # Retry succeeds -> must proceed to place_0_s0 -> post_place_ready_0 -> pick_1_r0!
+    s3 = seq.next_stage(3, _fake_res(s2.goal, s2.label), p_held)
+    assert s3 is not None and s3.label == "place_0_s0" and s3.goal.metadata["slot_idx"] == 0
+    s4 = seq.next_stage(4, _fake_res(s3.goal, s3.label), p_held)
+    assert s4 is not None and s4.label == "post_place_ready_0"
+    s5 = seq.next_stage(5, _fake_res(s4.goal, s4.label), p_held)
+    assert s5 is not None and s5.label == "pick_1_r0" and s5.goal.hand == 1
+    p_right_held = replace(
+        _dummy_proprio(1),
+        grips=np.array([[0.18, 0.20, -0.16], [0.38, -0.24, 0.24]], dtype=np.float64),
+        finger_shaft_rad=(5.40, 3.80),
+    )
+    s6 = seq.next_stage(6, _fake_res(s5.goal, s5.label), p_right_held)
+    assert s6 is not None and s6.label == "place_1_s2" and s6.goal.metadata["slot_idx"] == 2
+    s7 = seq.next_stage(7, _fake_res(s6.goal, s6.label), p_right_held)
+    assert s7 is not None and s7.label == "pre_carry_ready"
+    s8 = seq.next_stage(8, _fake_res(s7.goal, s7.label), p_right_held)
+    assert s8 is not None and s8.label == "carry_deliver" and s8.goal.verb == "carry"
+    assert seq.next_stage(9, _fake_res(s8.goal, s8.label), p_right_held) is None
+
+    # 4. Verify G1SkillModule executes ACT policies built via make_act_policy_factory + offers.
+    norm = NormalizerStats(
+        proprio_mean=np.zeros(PROPRIO_DIM, dtype=np.float32),
+        proprio_std=np.ones(PROPRIO_DIM, dtype=np.float32),
+        action_mean=np.zeros(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+        action_std=np.ones(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+    )
+    ckpts: dict[str, Path] = {}
+    for skill in ("pick", "place", "carry"):
+        cfg = ACTConfig(
+            skill=skill,
+            backbone="conv_tiny",
+            pretrained=False,
+            chunk_size=4,
+            d_model=32,
+            nhead=4,
+            num_encoder_layers=1,
+            num_decoder_layers=1,
+            num_cvae_layers=1,
+            dim_feedforward=64,
+            emit_yaw=(skill != "pick"),
+        )
+        m = MultiCameraACT(cfg)
+        p = tmp_path / f"{skill}.pt"
+        torch.save(
+            {
+                "config": cfg.to_dict(),
+                "normalizer": norm.to_dict(),
+                "model_state": m.state_dict(),
+                "ema_state": m.state_dict(),
+            },
+            p,
+        )
+        ckpts[skill] = p
+
+    factory = make_act_policy_factory(
+        ACTSkillBundle(
+            pick_checkpoint=ckpts["pick"],
+            place_checkpoint=ckpts["place"],
+            carry_checkpoint=ckpts["carry"],
+            device="cpu",
+        )
+    )
+    offers, overrides = build_pack_and_deliver_offers(case)
+    module = G1SkillModule(rpc_transport=_MemoryRPC)
+    published: list[Any] = []
+    module.set_transport("body_target", LocalTransport())
+    module.body_target.subscribe(published.append)
+    try:
+        module.set_policy_factory(factory)
+        rev = module.set_offers(offers, goal_overrides=overrides)
+        zeros = np.zeros(29, dtype=np.float64)
+        st = BodyState(
+            ts=1.0,
+            odom=None,
+            encoder_q=zeros,
+            default_q=zeros,
+            planner_yaw_offset=0.0,
+            openings=(1.0, 1.0),
+            blocking_reason=None,
+            generation=1,
+            cancelled_reason=None,
+            previous_q=None,
+        )
+        rgb = Image(data=np.zeros((16, 20, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=0.95)
+        depth = Image(data=np.ones((16, 20), dtype=np.float32), format=ImageFormat.DEPTH, ts=0.95)
+        info = CameraInfo(K=[500.0, 0.0, 10.0, 0.0, 500.0, 8.0, 0.0, 0.0, 1.0])
+        hand_msg = JointState(name=["finger"], position=[5.4], effort=[0.0], ts=0.98)
+        asyncio.run(module.handle_color_image(rgb))
+        asyncio.run(module.handle_depth_image(depth))
+        asyncio.run(module.handle_camera_info(info))
+        asyncio.run(module.handle_left_wrist_image(rgb))
+        asyncio.run(module.handle_right_wrist_image(rgb))
+        asyncio.run(module.handle_left_motor_state(hand_msg))
+        asyncio.run(module.handle_right_motor_state(hand_msg))
+        asyncio.run(module.handle_body_state(st))
+
+        for act_req in (
+            Action(verb="pick", target="bottle_Amber02"),
+            Action(verb="place", target="tote_slot_0_Amber02"),
+            Action(verb="carry", target="blue_tote"),
+        ):
+            res = module.start_action(act_req, rev)
+            assert res.state == "running"
+            asyncio.run(module.handle_body_state(replace(st, ts=st.ts + 0.02)))
+            assert len(published) > 0
+            module.cancel_action(res.id)
+    finally:
+        module.stop()

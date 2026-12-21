@@ -198,6 +198,24 @@ class EpisodeResult:
     decisions: tuple[DecisionRecord, ...] = ()
 
 
+@dataclass(frozen=True)
+class StageSpec:
+    """One dynamically scheduled stage inside a continuous multi-skill episode."""
+
+    goal: SkillGoal
+    policy: SkillPolicy
+    max_seconds: float
+    hide_privileged: bool = False
+    render_cameras: bool = True
+    label: str = ""
+
+
+StageProvider = Callable[
+    [int, EpisodeResult | None, SkillProprioception],
+    StageSpec | None,
+]
+
+
 class _DecisionRecorder:
     """Transparent SkillPolicy wrapper that records exact 10 Hz decision tuples."""
 
@@ -1200,6 +1218,324 @@ class G1SkillHarness:
                         decision_count=executor.decision_count,
                         elapsed_sim_s=float(data.time) - stage_start_time if stage_started else 0.0,
                         metadata={"stage_idx": stage_idx},
+                        decisions=(
+                            tuple(stage_recorder.records) if stage_recorder is not None else ()
+                        ),
+                    )
+                )
+            return results
+
+    def run_sequenced_episode(
+        self,
+        config: PackingConfig,
+        stage_provider: StageProvider,
+        *,
+        max_total_seconds: float = 200.0,
+        settle_ticks: int = 75,
+        post_done_hold_ticks: int = 25,
+        executor_limits: ExecutorLimits | None = None,
+        record_decisions: bool = False,
+        record_privileged: bool = False,
+    ) -> list[EpisodeResult]:
+        """Run a closed-loop dynamically sequenced multi-skill episode on one continuous rollout.
+
+        ``stage_provider(next_idx, last_result, delayed_proprio)`` returns the next
+        ``StageSpec`` strictly from onboard delayed proprioception and prior stage completion
+        status (zero privileged leakage), or ``None`` when the composed routine is complete.
+        No physics reset or state teleportation ever occurs between stages.
+        """
+        backend = self.plant.backend
+        model, data = backend.model, backend.data
+
+        self._nominal.restore(model, data)
+        _stage(self.plant, config)
+
+        params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
+        with ExitStack() as ep_stack:
+            controller = G1Dex1MotorCoordinator(**params)
+            io = SteppedG1(ep_stack, backend, controller)
+            ep_stack.enter_context(patch("time.time", io.seconds))
+            backend.wall_origin_ns = round(io.stamp * 1e9)
+
+            task = controller.get_task(params["tasks"][0].name)
+            if not isinstance(task, SonicDex1Task):
+                raise TypeError("G1SkillHarness requires SonicDex1Task")
+
+            joints = [model.joint(f"main/{name}").id for name in JOINT_NAMES]
+            data.qpos[model.jnt_qposadr[joints]] = task.default_q
+            data.qvel[:] = 0
+            mujoco.mj_forward(model, data)
+
+            latest_body_state: list[BodyState] = []
+            ep_stack.callback(controller.body_state.subscribe(latest_body_state.append))
+            task.arm()
+
+            contacts = _ContactAccumulator(model, config)
+            limits = executor_limits or ExecutorLimits()
+            executor = SkillChunkExecutor(limits=limits)
+
+            pose_delay = int(config.pose_delay_ticks)
+            jaw_delay = int(config.jaw_delay_ticks)
+            image_delay = max(int(config.image_delay_ticks), pose_delay)
+            pose_queue: deque[tuple[BodyState, PrivilegedSnapshot]] = deque()
+            jaw_queue: deque[tuple[JointState | None, JointState | None]] = deque()
+            image_queue: deque[tuple[WorldState, float, int]] = deque()
+
+            stage_idx = 0
+            current_spec: StageSpec | None = None
+            stage_started = False
+            stage_start_tick = 0
+            stage_start_time = 0.0
+            stage_records: list[TickRecord] = []
+            stage_recorder: _DecisionRecorder | None = None
+            results: list[EpisodeResult] = []
+            post_done_remaining: int | None = None
+            final_completed_by_policy = False
+            final_timed_out = False
+            fault: str | None = None
+
+            total_budget_ticks = (
+                settle_ticks + round(max_total_seconds * CONTROL_RATE) + post_done_hold_ticks + 50
+            )
+
+            for tick in range(total_budget_ticks):
+                frame = backend.frame()
+                stamp = wall_stamp(frame)
+                if stamp is None:
+                    fault = "missing sensor timestamp"
+                    break
+                io.stamp = stamp
+
+                low_joints, low_imu = self._body_feedback.read(frame, stamp)
+                pelvis_id = model.body("main/pelvis").id
+                pelvis_pos = data.xpos[pelvis_id].copy()
+                pelvis_quat = data.xquat[pelvis_id].copy()
+                odom = Odometry(
+                    ts=stamp,
+                    frame_id="workspace",
+                    child_frame_id="main/base_link",
+                    pose=Pose(
+                        position=Vector3(
+                            float(pelvis_pos[0]), float(pelvis_pos[1]), float(pelvis_pos[2])
+                        ),
+                        orientation=Quaternion(
+                            float(pelvis_quat[1]),
+                            float(pelvis_quat[2]),
+                            float(pelvis_quat[3]),
+                            float(pelvis_quat[0]),
+                        ),
+                    ),
+                )
+                io.publish_sensors(low_joints, low_imu, odom)
+                motors = io.hands(frame, measured=True)
+
+                if tick < settle_ticks // 2:
+                    for port in (
+                        io.coordinator.left_gripper_command,
+                        io.coordinator.right_gripper_command,
+                    ):
+                        port.transport.publish(Float32(data=1.0))
+
+                live_priv = self._capture_privileged(tick, config, contacts.snapshot())
+                live_hands = (motors.get("left"), motors.get("right"))
+
+                issued_target: BodyTarget | None = None
+                body_state_now = latest_body_state[-1] if latest_body_state else None
+                if body_state_now is not None:
+                    pose_queue.append((body_state_now, live_priv))
+                    jaw_queue.append(live_hands)
+                    image_queue.append((frame, stamp, tick))
+
+                    delayed_state, delayed_priv = (
+                        pose_queue.popleft() if len(pose_queue) > pose_delay else pose_queue[0]
+                    )
+                    delayed_hands = (
+                        jaw_queue.popleft() if len(jaw_queue) > jaw_delay else jaw_queue[0]
+                    )
+                    delayed_frame, delayed_img_stamp, delayed_img_tick = (
+                        image_queue.popleft() if len(image_queue) > image_delay else image_queue[0]
+                    )
+                    delayed_proprio = observe_proprioception(
+                        self._kinematics, delayed_state, delayed_hands
+                    )
+
+                    if (
+                        post_done_remaining is None
+                        and not stage_started
+                        and tick >= settle_ticks
+                        and body_state_now.blocking_reason is None
+                    ):
+                        if current_spec is None:
+                            current_spec = stage_provider(0, None, delayed_proprio)
+                            if current_spec is None:
+                                break
+                        stage_recorder = (
+                            _DecisionRecorder(
+                                current_spec.policy, keep_privileged=record_privileged
+                            )
+                            if record_decisions
+                            else None
+                        )
+                        stage_policy: SkillPolicy = (
+                            stage_recorder if stage_recorder is not None else current_spec.policy
+                        )
+                        stage_policy.reset(current_spec.goal, delayed_proprio)
+                        executor = SkillChunkExecutor(limits=limits)
+                        executor.start(
+                            f"seq-{current_spec.goal.verb}-{stage_idx}-{config.seed}",
+                            body_state_now,
+                            delayed_proprio,
+                        )
+                        stage_started = True
+                        stage_start_tick = tick
+                        stage_start_time = float(data.time)
+                        stage_records = []
+
+                    if stage_started and current_spec is not None and executor.active:
+                        will_query = executor.needs_policy_query(body_state_now)
+                        delayed_sensors = (
+                            self._render_sensors(
+                                delayed_frame, delayed_img_stamp, config, delayed_img_tick
+                            )
+                            if (self._render_cameras and current_spec.render_cameras and will_query)
+                            else SkillSensorPacket()
+                        )
+                        active_stage_policy: SkillPolicy = (
+                            stage_recorder if stage_recorder is not None else current_spec.policy
+                        )
+                        if stage_recorder is not None and will_query:
+                            stage_recorder.set_context(
+                                tick - stage_start_tick,
+                                float(data.time) - stage_start_time,
+                                delayed_priv,
+                            )
+                        issued_target = executor.step(
+                            body_state_now,
+                            delayed_proprio,
+                            active_stage_policy,
+                            sensors=delayed_sensors,
+                            privileged=None if current_spec.hide_privileged else delayed_priv,
+                        )
+                        if issued_target is not None:
+                            controller.body_target.transport.publish(issued_target)
+
+                    if stage_started and current_spec is not None:
+                        live_proprio = observe_proprioception(
+                            self._kinematics, body_state_now, live_hands
+                        )
+                        stage_records.append(
+                            TickRecord(
+                                tick=tick - stage_start_tick,
+                                sim_time=float(data.time) - stage_start_time,
+                                proprio=live_proprio,
+                                privileged=live_priv,
+                                target=issued_target,
+                                policy_active=executor.active,
+                            )
+                        )
+
+                        stage_max_ticks = max(1, round(current_spec.max_seconds * CONTROL_RATE))
+                        stage_timed_out = (tick - stage_start_tick + 1) >= stage_max_ticks
+                        if post_done_remaining is None and (executor.done or stage_timed_out):
+                            completed = bool(executor.done)
+                            provisional = EpisodeResult(
+                                goal=current_spec.goal,
+                                config=config,
+                                completed_by_policy=completed,
+                                fault=None,
+                                ticks=tuple(stage_records),
+                                decision_count=executor.decision_count,
+                                elapsed_sim_s=float(data.time) - stage_start_time,
+                                metadata={
+                                    "stage_idx": stage_idx,
+                                    "label": current_spec.label or current_spec.goal.verb,
+                                    "timed_out": not completed,
+                                    "pose_delay_ticks": pose_delay,
+                                    "jaw_delay_ticks": jaw_delay,
+                                    "image_delay_ticks": image_delay,
+                                    "delay_steps": int(config.delay_steps),
+                                },
+                                decisions=(
+                                    tuple(stage_recorder.records)
+                                    if stage_recorder is not None
+                                    else ()
+                                ),
+                            )
+                            next_spec = stage_provider(stage_idx + 1, provisional, delayed_proprio)
+                            if next_spec is not None:
+                                results.append(provisional)
+                                current_spec = next_spec
+                                stage_idx += 1
+                                stage_started = False
+                                stage_records = []
+                                stage_recorder = None
+                            else:
+                                final_completed_by_policy = completed
+                                final_timed_out = not completed
+                                post_done_remaining = post_done_hold_ticks
+
+                task._policy.wait_for_planner()
+                latest_body_state.clear()
+                command = io.tick()
+                if task.fault_reason or command is None:
+                    fault = task.fault_reason or "No motor command"
+                    break
+
+                contacts.reset()
+                delay = int(config.delay_steps) if tick else 0
+                if delay:
+                    backend.advance(delay, on_substep=contacts.observe)
+                io.write_hands(
+                    required=any(task.can_command_gripper(g.name) for g in task.grippers)
+                )
+                backend.advance(
+                    10 - delay, [body_command(command)], on_substep=contacts.observe
+                )
+
+                if post_done_remaining is not None:
+                    if post_done_remaining <= 0 and current_spec is not None:
+                        results.append(
+                            EpisodeResult(
+                                goal=current_spec.goal,
+                                config=config,
+                                completed_by_policy=final_completed_by_policy,
+                                fault=None,
+                                ticks=tuple(stage_records),
+                                decision_count=executor.decision_count,
+                                elapsed_sim_s=float(data.time) - stage_start_time,
+                                metadata={
+                                    "stage_idx": stage_idx,
+                                    "label": current_spec.label or current_spec.goal.verb,
+                                    "timed_out": final_timed_out,
+                                    "pose_delay_ticks": pose_delay,
+                                    "jaw_delay_ticks": jaw_delay,
+                                    "image_delay_ticks": image_delay,
+                                    "delay_steps": int(config.delay_steps),
+                                },
+                                decisions=(
+                                    tuple(stage_recorder.records)
+                                    if stage_recorder is not None
+                                    else ()
+                                ),
+                            )
+                        )
+                        break
+                    post_done_remaining -= 1
+
+            if fault is not None and current_spec is not None and stage_started:
+                results.append(
+                    EpisodeResult(
+                        goal=current_spec.goal,
+                        config=config,
+                        completed_by_policy=False,
+                        fault=fault,
+                        ticks=tuple(stage_records),
+                        decision_count=executor.decision_count,
+                        elapsed_sim_s=float(data.time) - stage_start_time,
+                        metadata={
+                            "stage_idx": stage_idx,
+                            "label": current_spec.label or current_spec.goal.verb,
+                        },
                         decisions=(
                             tuple(stage_recorder.records) if stage_recorder is not None else ()
                         ),
