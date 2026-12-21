@@ -52,54 +52,6 @@
         "type": "github"
       }
     },
-    "cu-vslam-rs": {
-      "inputs": {
-        "flake-utils": [
-          "flake-utils"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1795196085,
-        "narHash": "sha256-Viw90KyxryjmcLiq0hoJcMLaW6WghR0cCA88XC97y3M=",
-        "owner": "jeff-hykin",
-        "repo": "cu_vslam_rs",
-        "rev": "d9ba9642a7b0e7968f71ca27dc183e5bd8beba9f",
-        "type": "github"
-      },
-      "original": {
-        "owner": "jeff-hykin",
-        "ref": "alt_support",
-        "repo": "cu_vslam_rs",
-        "type": "github"
-      }
-    },
-    "depth2depth": {
-      "inputs": {
-        "flake-utils": [
-          "flake-utils"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1791857561,
-        "narHash": "sha256-XmB4XTzdWc9wv2qX/kv8zBJ7Ed4fp9AKDwK1KY68yDo=",
-        "owner": "jeff-hykin",
-        "repo": "depth2depth",
-        "rev": "6553b739826cfc8e37e4550536a7ccbdbfc890dc",
-        "type": "github"
-      },
-      "original": {
-        "owner": "jeff-hykin",
-        "ref": "v0.4.1",
-        "repo": "depth2depth",
-        "type": "github"
-      }
-    },
     "devshell": {
       "inputs": {
         "nixpkgs": [
@@ -324,8 +276,6 @@
     "root": {
       "inputs": {
         "crate2nix": "crate2nix",
-        "cu-vslam-rs": "cu-vslam-rs",
-        "depth2depth": "depth2depth",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs_2"
       }

@@ -8,6 +8,9 @@
 # Not a flake: a flake copies its whole directory into the store before it evaluates, and the crates
 # sit all over the repo. This file copies a crate's folder when that crate is built, and nothing else.
 #
+# A crate that needs nix inputs beyond these pins them in a flake.nix + flake.lock beside its Cargo.toml;
+# its crate.nix gets them in `inputs`, on this file's nixpkgs.
+#
 # What only one crate needs is in a crate.nix beside its Cargo.toml, a function of
 # { pkgs, lib, system, inputs, source } that returns any of:
 #   systems          the systems it builds on; every system when absent
@@ -20,22 +23,33 @@
 let
   root = ../..;
 
-  # flake.lock's pins as the flakes they are. An input names its node, or the inputs to follow from the root.
-  lock = builtins.fromJSON (builtins.readFile ./flake.lock);
-  nodeOf = spec:
-    if builtins.isString spec then spec
-    else builtins.foldl' (node: input: nodeOf lock.nodes.${node}.inputs.${input}) lock.root spec;
-  pinned = builtins.mapAttrs
-    (_: node:
-      let
-        source = builtins.fetchTree node.locked;
-        inputs = builtins.mapAttrs (_: spec: pinned.${nodeOf spec}) (node.inputs or { });
-        outputs = (import (source.outPath + "/flake.nix")).outputs (inputs // { inherit self; });
-        self = outputs // source // { inherit inputs outputs; _type = "flake"; };
-      in
-      if node.flake or true then self else source)
-    (removeAttrs lock.nodes [ lock.root ]);
-  inputs = builtins.mapAttrs (_: spec: pinned.${nodeOf spec}) lock.nodes.${lock.root}.inputs;
+  # A flake.lock's root inputs as the flakes they are. An input names its node, or the inputs to follow
+  # from the root. An input named in `shared` is that flake instead of the lock's own pin, so a crate's
+  # lock and this one build from one nixpkgs.
+  flakesOf = lockFile: shared:
+    let
+      lock = builtins.fromJSON (builtins.readFile lockFile);
+      rootInputs = lock.nodes.${lock.root}.inputs;
+      nodeOf = spec:
+        if builtins.isString spec then spec
+        else builtins.foldl' (node: input: nodeOf lock.nodes.${node}.inputs.${input}) lock.root spec;
+      sharedNodes = builtins.listToAttrs (map
+        (name: { name = nodeOf rootInputs.${name}; value = shared.${name}; })
+        (builtins.filter (name: shared ? ${name}) (builtins.attrNames rootInputs)));
+      pinned = builtins.mapAttrs
+        (key: node:
+          let
+            source = builtins.fetchTree node.locked;
+            inputs = builtins.mapAttrs (_: spec: pinned.${nodeOf spec}) (node.inputs or { });
+            outputs = (import (source.outPath + "/flake.nix")).outputs (inputs // { inherit self; });
+            self = outputs // source // { inherit inputs outputs; _type = "flake"; };
+          in
+          sharedNodes.${key} or (if node.flake or true then self else source))
+        (removeAttrs lock.nodes [ lock.root ]);
+    in
+    builtins.mapAttrs (_: spec: pinned.${nodeOf spec}) rootInputs;
+  # What every crate builds with. A crate that needs more pins it in a flake.lock beside its Cargo.toml.
+  inputs = flakesOf ./flake.lock { };
 
   # No config and no overlays, so nothing in the user's home reaches a build.
   pkgs = import inputs.nixpkgs { inherit system; config = { }; overlays = [ ]; };
@@ -53,7 +67,8 @@ let
       specifics =
         if builtins.pathExists (dir + "/crate.nix") then
           import (dir + "/crate.nix") {
-            inherit pkgs lib system inputs;
+            inherit pkgs lib system;
+            inputs = inputs // lib.optionalAttrs (builtins.pathExists (dir + "/flake.lock")) (flakesOf (dir + "/flake.lock") inputs);
             # The crate's folder and `paths`, for a crate whose build reads outside its own folder.
             source = paths: { src = sourceOf ([ dir ] ++ paths); workspace_member = path; };
           }
@@ -65,10 +80,10 @@ let
     (crate: !crate.vendored && !crate.python && builtins.elem system (crate.specifics.systems or [ system ]))
     workspace;
 
-  # What builds leave in a crate's folder.
+  # What builds leave in a crate's folder, and a crate's own pins, which only this file reads.
   leftovers = fs.unions (lib.concatMap
     (crate: map (name: crate.dir + "/${name}") (lib.filter
-      (name: builtins.elem name [ "target" "build" "__pycache__" ] || lib.hasPrefix "result" name)
+      (name: builtins.elem name [ "target" "build" "__pycache__" "flake.nix" "flake.lock" ] || lib.hasPrefix "result" name)
       (builtins.attrNames (builtins.readDir crate.dir))))
     workspace);
   sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) leftovers; };
