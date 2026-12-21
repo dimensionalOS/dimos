@@ -108,19 +108,19 @@ impl Mask {
     }
 
     fn is_empty(&self) -> bool {
-        self.0.iter().all(|&w| w == 0)
+        self.0.iter().all(|&word| word == 0)
     }
 
     fn or(&mut self, other: &Mask) {
-        for (w, o) in self.0.iter_mut().zip(other.0) {
-            *w |= o;
+        for (word, other_word) in self.0.iter_mut().zip(other.0) {
+            *word |= other_word;
         }
     }
 
     fn and(&self, other: &Mask) -> Mask {
         let mut out = *self;
-        for (w, o) in out.0.iter_mut().zip(other.0) {
-            *w &= o;
+        for (word, other_word) in out.0.iter_mut().zip(other.0) {
+            *word &= other_word;
         }
         out
     }
@@ -435,10 +435,10 @@ impl ChunkMap {
             let mut grown: AHashMap<ChunkKey, Mask> = AHashMap::with_capacity(masks.len() * 2);
             for (ck, mask) in masks {
                 let (inside, up, down) = mask.dilated(axis);
-                let step = |d: i32| match axis {
-                    0 => (ck.0 + d, ck.1, ck.2),
-                    1 => (ck.0, ck.1 + d, ck.2),
-                    _ => (ck.0, ck.1, ck.2 + d),
+                let step = |offset: i32| match axis {
+                    0 => (ck.0 + offset, ck.1, ck.2),
+                    1 => (ck.0, ck.1 + offset, ck.2),
+                    _ => (ck.0, ck.1, ck.2 + offset),
                 };
                 for (key, part) in [(ck, inside), (step(1), up), (step(-1), down)] {
                     if !part.is_empty() {

@@ -1582,7 +1582,8 @@ fn center_of(key: VoxelKey, voxel_size: f32) -> Vector3<f32> {
 }
 
 /// `voxel` at `key` carried by `delta`: the key its returns' centroid lands in, and the voxel
-/// with its moments and fine cells about that key's center.
+/// with its moments and fine cells about that key's center. A centroid landing outside the
+/// map's key range leaves the voxel where it is.
 fn carry(
     key: VoxelKey,
     mut voxel: Voxel,
@@ -1592,16 +1593,20 @@ fn carry(
 ) -> (VoxelKey, Voxel) {
     let center = center_of(key, voxel_size);
     let landed = delta.transform_point(&Point3::from(center + voxel.mean_offset()));
-    let to = world_to_voxel(landed.x, landed.y, landed.z, 1.0 / voxel_size);
+    let inv = 1.0 / voxel_size;
+    if !in_key_range(landed.x, landed.y, landed.z, inv) {
+        return (key, voxel);
+    }
+    let to = world_to_voxel(landed.x, landed.y, landed.z, inv);
     let rot = delta.rotation.to_rotation_matrix().into_inner();
     let shift = rot * center + delta.translation.vector - center_of(to, voxel_size);
-    let n = voxel.num_pts as f32;
+    let num_pts = voxel.num_pts as f32;
     let sum = rot * voxel.sum;
     voxel.m2 = rot * voxel.m2 * rot.transpose()
         + sum * shift.transpose()
         + shift * sum.transpose()
-        + shift * shift.transpose() * n;
-    voxel.sum = sum + shift * n;
+        + shift * shift.transpose() * num_pts;
+    voxel.sum = sum + shift * num_pts;
     if let Some(divisor) = fine_divisor {
         voxel.fine = carry_fine(voxel.fine, key, to, landed, delta, divisor, voxel_size);
     }

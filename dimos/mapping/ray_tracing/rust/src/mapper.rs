@@ -312,11 +312,20 @@ fn corrected(correction: Isometry3<f64>, pose: Pose) -> Pose {
         )),
     );
     let world = correction * odom;
-    let t = world.translation.vector;
-    let q = world.rotation.quaternion();
+    let translation = world.translation.vector;
+    let rotation = world.rotation.quaternion();
     Pose {
-        position: (t.x as f32, t.y as f32, t.z as f32),
-        orientation: (q.i as f32, q.j as f32, q.k as f32, q.w as f32),
+        position: (
+            translation.x as f32,
+            translation.y as f32,
+            translation.z as f32,
+        ),
+        orientation: (
+            rotation.i as f32,
+            rotation.j as f32,
+            rotation.k as f32,
+            rotation.w as f32,
+        ),
     }
 }
 
@@ -602,6 +611,15 @@ mod tests {
             &sorted_points(&mapper.global_points()),
             &[[10.5, 0.5, 0.5], [20.5, 2.5, 0.5]],
         );
+    }
+
+    #[test]
+    fn a_correction_past_the_key_range_leaves_live_voxels_in_place() {
+        let mut mapper = Mapper::new(config());
+        mapper.set_correction(Isometry3::identity());
+        mapper.add_frame_world(vec![(0.5, 0.5, 0.5)], (0.5, 5.5, 0.5));
+        mapper.set_correction(Isometry3::translation(f64::NAN, 1e12, 0.0));
+        assert_near(&sorted_points(&mapper.global_points()), &[[0.5, 0.5, 0.5]]);
     }
 
     #[test]
