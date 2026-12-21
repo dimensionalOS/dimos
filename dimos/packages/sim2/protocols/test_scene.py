@@ -402,3 +402,17 @@ def test_a_scene_made_only_of_sublayers_has_the_spawn_points_they_hold(tmp_path:
     )
     assert spawn_frames_in_file(tmp_path / "scene.usda") == ["street/spawns/robot"]
     assert spawn_volume_paths(tmp_path / "scene.usda") == {"/street/spawns/robot/volume"}
+
+
+def test_a_scene_made_of_sublayers_keeps_them_under_its_mounted_parts(tmp_path: Path) -> None:
+    """A root layer that is only sublayers (the live recording2sim scene) composes with its sublayers' prims, the parts beside them."""
+    ground = tmp_path / "ground.usda"
+    ground.write_text('#usda 1.0\nover "toy" {\n    def Cube "ground" {}\n}\n')
+    root = _toy_usd().replace(
+        '(defaultPrim = "toy")', f'(defaultPrim = "toy"\n    subLayers = [@{ground}@]\n)', 1
+    )
+    arm = usd_under_namespace(_toy_usd("arm_sub"), _MOUNT)
+    stage = _stage(overlay_usds(root, [(arm, _MOUNT)]))
+
+    assert stage.GetPrimAtPath("/toy/ground")
+    assert stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/base_link")

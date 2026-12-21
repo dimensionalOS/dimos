@@ -742,11 +742,22 @@ class RunningHardware(HardwareSpec, Protocol):
 def compose_world(hardware: Sequence[RunningHardware]) -> UsdModel:
     """Overlay every hardware's USD (each already at its tf frames) into one world over the one unmounted USD."""
     # Asked all at once: each part serves its own files, from this machine or another.
-    described = safe_thread_map(
-        list(hardware),
-        lambda part: (fetched_usd(part.instance_name.rpartition("/")[0]), part.attached_to()),
+    started = time.monotonic()
+
+    def fetch(part: RunningHardware) -> tuple[str, str | None]:
+        described = (fetched_usd(part.instance_name.rpartition("/")[0]), part.attached_to())
+        logger.info(
+            f"sim2: fetched {part.instance_name}'s USD {time.monotonic() - started:.1f} s after asking"
+        )
+        return described
+
+    described = safe_thread_map(list(hardware), fetch)
+    fetched = time.monotonic()
+    composed = compose_usds(described)
+    logger.info(
+        f"sim2: fetched every part's USD in {fetched - started:.1f} s, overlaid them in {time.monotonic() - fetched:.1f} s"
     )
-    return compose_usds(described)
+    return composed
 
 
 def fetched_usd(namespace: str) -> str:
