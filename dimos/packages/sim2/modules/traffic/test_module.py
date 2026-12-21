@@ -174,14 +174,18 @@ def _run(
     probe: Any = None,
     traffic: Path | None = None,
     late: bool = False,
+    **settings: Any,
 ) -> tuple[TrafficSim, _SteppedWorld]:
-    config = dict(
-        scene=str(traffic or _map(tmp_path / "traffic.usda")),
-        people=2,
-        cars=1,
-        mount_xyz=MOUNT,
-        seed=4,
-    )
+    config = {
+        **dict(
+            scene=str(traffic or _map(tmp_path / "traffic.usda")),
+            people=2,
+            cars=1,
+            mount_xyz=MOUNT,
+            seed=4,
+        ),
+        **settings,
+    }
     usd = TrafficSimConfig(**config).usd
     assert usd is not None
     scene = SCENE
@@ -216,9 +220,12 @@ def _run(
     return sim, world
 
 
-def test_the_bodies_follow_the_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """After 12 s each body stands where the runtime has its agent (within 0.25 m, facing its way within 15 deg, at the ground's height), and every agent has moved."""
-    sim, world = _run(tmp_path, monkeypatch, 12.0)
+@pytest.mark.parametrize("settings", [{}, {"even": True}, {"even": True, "seed": 7}])
+def test_the_bodies_follow_the_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: dict[str, Any]
+) -> None:
+    """After 12 s each body stands where the runtime has its agent (within 0.25 m, facing its way within 15 deg, at the ground's height), and every agent has moved: whatever the settings (the bodies are built from one placement and the runtime makes its own, so a setting only one of them read put every body off its agent)."""
+    sim, world = _run(tmp_path, monkeypatch, 12.0, **settings)
     data = world.backend.data
     for agent in sim._traffic.agents:
         body = data.body(f"{_SPOT}/{agent.name}")
@@ -314,6 +321,32 @@ def test_a_body_jumps_with_its_agent_instead_of_sliding_back(
     assert jumped_at
     after = [(t, off) for t, off in trace if t > jumped_at[0] + 1.0]
     assert after and max(off for _, off in after) < 0.3, after[:5]
+
+
+def test_the_runtime_starts_where_the_bodies_were_built(tmp_path: Path) -> None:
+    """Every setting placing the agents reaches the runtime as well as the bodies: each agent starts at its body's start."""
+    for settings in ({}, {"even": True}, {"even": True, "people": 5}):
+        config = TrafficSimConfig(
+            **{
+                **dict(
+                    scene=str(_map(tmp_path / "traffic.usda")), people=3, cars=1, mount_xyz=MOUNT
+                ),
+                **settings,
+            }
+        )
+        assert config.usd is not None
+        built = {joint.name for joint in config.usd.joints}
+        agents = config.traffic().agents
+        assert {servo_names(a.name)[0] for a in agents} <= built, settings
+        for agent in agents:
+            start = np.array([*agent.xy, agent.z]) - np.array(MOUNT)
+            assert (
+                f"double3 xformOp:translate = ({start[0]}, {start[1]}, {start[2]})"
+                in config.usd.usd
+            ), (
+                settings,
+                agent.name,
+            )
 
 
 def test_its_usd_is_a_skeleton_with_four_servos_per_agent(tmp_path: Path) -> None:

@@ -98,21 +98,8 @@ class TrafficSimConfig(SimSensorConfig):
         return {**values, "usd": UsdModel.from_file(path)}
 
     def traffic(self) -> Traffic:
-        """The runtime this config asks for: the same agents every time it is made."""
-        return _traffic(
-            self.model_dump(
-                include={
-                    "scene",
-                    "seed",
-                    "people",
-                    "cars",
-                    "center",
-                    "near",
-                    "attached_to",
-                    "unseen_beyond",
-                }
-            )
-        )
+        """The runtime this config asks for: the same agents every time it is made, and the ones its bodies were built from (every setting the validator read, so none can be left out: a dropped `even` placed the runtime's people elsewhere than their bodies, which then walked up to 2 m above or below the sidewalk)."""
+        return _traffic(self.model_dump(exclude={"usd"}))
 
 
 def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
