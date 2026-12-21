@@ -65,6 +65,10 @@ class GraphIndex:
                 visible.append(oid)
                 self._touch_object(oid, det, observation)
             room = _room_from_objects(self._objects, visible)
+            regions: dict[str, list[int]] = {}
+            for det, oid in zip(detections, visible, strict=True):
+                if det.bbox is not None:
+                    regions[str(oid)] = [int(value) for value in det.bbox]
             self._frames[observation.frame_id] = {
                 "frame_id": observation.frame_id,
                 "t": observation.t,
@@ -72,7 +76,7 @@ class GraphIndex:
                 "objects": sorted(set(visible)),
                 "room": room,
                 "relations": [],
-                "object_regions": {},
+                "object_regions": regions,
             }
             if jpeg is not None:
                 self._jpegs[observation.frame_id] = jpeg
@@ -107,6 +111,27 @@ class GraphIndex:
     def frame_jpeg_b64(self, frame_id: int) -> str:
         with self._lock:
             return self._jpegs.get(int(frame_id), "")
+
+    def jpeg_items(self) -> dict[int, str]:
+        """Copy of stored keyframe JPEGs, keyed by frame id."""
+        with self._lock:
+            return dict(self._jpegs)
+
+    def restore_jpegs(self, jpegs: dict[int, str]) -> None:
+        """Replace the in-memory JPEG ring with frames loaded from disk."""
+        with self._lock:
+            self._jpegs = {int(frame_id): payload for frame_id, payload in jpegs.items()}
+
+    def next_frame_id(self) -> int:
+        """Next unused keyframe id after a reload or a live ingest."""
+        with self._lock:
+            if not self._frames:
+                return 0
+            return max(self._frames) + 1
+
+    def has_frames(self) -> bool:
+        with self._lock:
+            return bool(self._frames)
 
     def labels(self) -> dict[str, int]:
         counts: dict[str, int] = defaultdict(int)
@@ -398,6 +423,9 @@ class GraphIndex:
             for oid in frame.get("objects") or []
         ]
         n_caption = sum(1 for frame in frames if frame.get("caption"))
+        relation_edges = {
+            snippet for obj in objects for snippet in obj.get("relations") or [] if snippet
+        }
         return {
             "schema": SCHEMA,
             "source": dict(self._source),
@@ -405,7 +433,7 @@ class GraphIndex:
                 "n_frames": len(frames),
                 "n_objects": len(objects),
                 "n_visibility": len(visibility),
-                "n_relation_edges": 0,
+                "n_relation_edges": len(relation_edges),
                 "n_frames_with_caption": n_caption,
             },
             "frames": frames,

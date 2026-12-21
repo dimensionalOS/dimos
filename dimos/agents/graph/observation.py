@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 # DEPTH16 stores millimetres, matching ScanNet and RealSense depth images.
@@ -100,6 +101,52 @@ def pose_matrix(pose: PoseStamped) -> NDArray[np.float64]:
 def pose_from_odom(odom: Odometry) -> PoseStamped:
     """``slam_odom`` as the same ``PoseStamped`` the graph builder stores."""
     return odom.to_pose_stamped()
+
+
+def camera_info_from_intrinsic(
+    intrinsic: NDArray[np.float64],
+    *,
+    width: int,
+    height: int,
+    ts: float,
+    frame_id: str = "camera",
+) -> CameraInfo:
+    """Pack a 3x3 or 4x4 intrinsic matrix into ``CameraInfo``."""
+    matrix = np.asarray(intrinsic, dtype=np.float64)
+    return CameraInfo(
+        height=int(height),
+        width=int(width),
+        K=[
+            float(matrix[0, 0]),
+            float(matrix[0, 1]),
+            float(matrix[0, 2]),
+            float(matrix[1, 0]),
+            float(matrix[1, 1]),
+            float(matrix[1, 2]),
+            float(matrix[2, 0]),
+            float(matrix[2, 1]),
+            float(matrix[2, 2]),
+        ],
+        ts=float(ts),
+        frame_id=frame_id,
+    )
+
+
+def intrinsic_from_camera_info(info: CameraInfo) -> NDArray[np.float64]:
+    """4x4 intrinsic matrix from ``CameraInfo.K``."""
+    values = list(info.K or [])
+    matrix = np.eye(4, dtype=np.float64)
+    if len(values) >= 9:
+        matrix[0, 0] = float(values[0])
+        matrix[0, 1] = float(values[1])
+        matrix[0, 2] = float(values[2])
+        matrix[1, 0] = float(values[3])
+        matrix[1, 1] = float(values[4])
+        matrix[1, 2] = float(values[5])
+        matrix[2, 0] = float(values[6])
+        matrix[2, 1] = float(values[7])
+        matrix[2, 2] = float(values[8])
+    return matrix
 
 
 def depth_meters(depth: Image) -> NDArray[np.float32]:

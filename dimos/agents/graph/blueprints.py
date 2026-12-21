@@ -14,15 +14,18 @@
 
 """Graph-agent overlays. The M20 connection and nav blueprints stay unchanged."""
 
+from dimos.agents.agent import Agent
 from dimos.agents.graph.live_graph import LiveGraphBuilder
 from dimos.agents.graph.replay_source import GraphReplaySource
 from dimos.agents.graph.skills import GraphSkillContainer
+from dimos.agents.graph.system_prompt import GRAPH_SYSTEM_PROMPT
 from dimos.agents.mcp.mcp_server import McpServer
+from dimos.agents.web_human_input import WebInput
 from dimos.core.coordination.blueprints import autoconnect
 
-# Live path: expects color_image, odom or slam_odom, and sparse_depth from
-# outside this overlay. Object names come from the offboard OneFormer pass.
-# Falls back to ScanNet replay of those same three streams when they stay empty.
+# Live path: expects color_image, odom or slam_odom, sparse_depth, and camera
+# info from outside this overlay. Object names come from the offboard OneFormer
+# pass. Falls back to ScanNet replay of those same streams when they stay empty.
 m20_graph_agent = autoconnect(
     LiveGraphBuilder.blueprint(
         fallback_episode="002-scannet-scene0709_00",
@@ -32,10 +35,13 @@ m20_graph_agent = autoconnect(
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
-)
+    Agent.blueprint(system_prompt=GRAPH_SYSTEM_PROMPT),
+    WebInput.blueprint(),
+).global_config(n_workers=8)
 
-# Replay path: publishes RGB, pose, and sparse depth. The builder names objects
-# from that RGB; artifact centers stay off unless use_artifact_centers is set.
+# Replay path: publishes RGB, pose, sparse depth, and camera info. The builder
+# names objects from that RGB; artifact centers stay off unless
+# use_artifact_centers is set.
 m20_graph_agent_replay = autoconnect(
     GraphReplaySource.blueprint(use_artifact_centers=False),
     LiveGraphBuilder.blueprint(
@@ -46,4 +52,6 @@ m20_graph_agent_replay = autoconnect(
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
-)
+    Agent.blueprint(system_prompt=GRAPH_SYSTEM_PROMPT),
+    WebInput.blueprint(),
+).global_config(n_workers=8)

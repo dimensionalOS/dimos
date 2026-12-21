@@ -20,11 +20,13 @@ import threading
 import time
 from typing import Any
 
+from dimos.agents.graph.observation import GraphObservation, camera_info_from_intrinsic
 from dimos.agents.graph.replay_feed import iter_replay_observations
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.logging_config import setup_logger
 
@@ -48,6 +50,8 @@ class GraphReplaySource(Module):
     color_image: Out[Image]
     odom: Out[PoseStamped]
     sparse_depth: Out[Image]
+    color_camera_info: Out[CameraInfo]
+    depth_camera_info: Out[CameraInfo]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -86,8 +90,30 @@ class GraphReplaySource(Module):
                 if observation.sparse_depth is not None:
                     self.sparse_depth.publish(observation.sparse_depth)
                 if observation.color is not None:
+                    self._publish_camera_info(observation)
                     self.color_image.publish(observation.color)
                 if period:
                     time.sleep(period)
         except FileNotFoundError:
             logger.exception("graph replay source has no scene or artifacts")
+
+    def _publish_camera_info(self, observation: GraphObservation) -> None:
+        color = observation.color
+        depth = observation.sparse_depth
+        color_k = observation.color_intrinsic
+        depth_k = observation.depth_intrinsic
+        ts = float(observation.t)
+        if color is not None and color_k is not None:
+            height, width = color.data.shape[:2]
+            self.color_camera_info.publish(
+                camera_info_from_intrinsic(
+                    color_k, width=int(width), height=int(height), ts=ts, frame_id="color"
+                )
+            )
+        if depth is not None and depth_k is not None:
+            height, width = depth.data.shape[:2]
+            self.depth_camera_info.publish(
+                camera_info_from_intrinsic(
+                    depth_k, width=int(width), height=int(height), ts=ts, frame_id="depth"
+                )
+            )
