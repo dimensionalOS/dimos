@@ -131,12 +131,19 @@ def train_ppo(
     desired_kl: float = 0.015,
     eval_every: int = 5,
     seed: int = 42,
+    resume_from: Path | None = None,
+    init_log_std: float = -0.7,
 ) -> dict[str, float]:
     torch.manual_seed(seed)
     device = torch.device(env_cfg.device)
     env = NablaStandingToteEnv(env_cfg)
     obs_norm = RunningObsNorm(env.OBS_DIM).to(device)
-    ac = GaussianActorCritic(env.OBS_DIM, env.ACT_DIM).to(device)
+    ac = GaussianActorCritic(env.OBS_DIM, env.ACT_DIM, init_log_std=init_log_std).to(device)
+    if resume_from is not None:
+        ckpt = torch.load(resume_from, map_location=device, weights_only=False)
+        ac.actor.load_state_dict(ckpt["actor_state_dict"])
+        obs_norm.load_state_dict(ckpt["obs_norm_state_dict"])
+        print(f"Resumed actor & obs_norm from {resume_from} (iter={ckpt.get('iteration')})", flush=True)
     opt = torch.optim.AdamW(ac.parameters(), lr=lr, weight_decay=1e-4)
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -282,6 +289,9 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", type=str, default="cuda:0")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--resume-from", type=Path, default=None)
+    parser.add_argument("--strict-bottles", action="store_true")
+    parser.add_argument("--init-log-std", type=float, default=-0.7)
     args = parser.parse_args()
 
     cfg = StandingToteEnvConfig(
@@ -290,6 +300,7 @@ def main() -> None:
         num_envs=args.num_envs,
         max_steps=args.max_steps,
         device=args.device,
+        strict_bottles=args.strict_bottles,
     )
     summary = train_ppo(
         env_cfg=cfg,
@@ -298,6 +309,8 @@ def main() -> None:
         lr=args.lr,
         eval_every=args.eval_every,
         seed=args.seed,
+        resume_from=args.resume_from,
+        init_log_std=args.init_log_std,
     )
     print(f"DONE PPO {args.task}: {summary}", flush=True)
 

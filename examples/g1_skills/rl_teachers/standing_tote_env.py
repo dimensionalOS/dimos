@@ -193,6 +193,7 @@ class StandingToteEnvConfig:
     pelvis_sway_xy_m: float = 0.008
     pelvis_sway_z_m: float = 0.006
     pelvis_sway_yaw_rad: float = 0.015
+    strict_bottles: bool = False
 
 
 class NablaStandingToteEnv:
@@ -727,6 +728,7 @@ class NablaStandingToteEnv:
 
         # Bounded [0, 1] bottle stability & containment score (zero exploding negative spikes!).
         bottle_score_sum = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
+        bottle_score_min = torch.ones((self.n,), dtype=torch.float32, device=self.device)
         bottles_ok = torch.ones((self.n,), dtype=torch.bool, device=self.device)
         n_bottles = max(1, len(self.bottle_bids))
         for bid in self.bottle_bids:
@@ -738,13 +740,20 @@ class NablaStandingToteEnv:
             out_y = torch.relu(torch.abs(brel[:, 1]) - 0.080)
             out_z = torch.relu(torch.abs(brel[:, 2] - 0.009) - 0.028)
             in_score = torch.exp(-18.0 * (out_x + out_y + out_z))
-            bottle_score_sum = bottle_score_sum + (bz.pow(3) * in_score)
+            b_score = bz.pow(4 if self.cfg.strict_bottles else 3) * in_score
+            bottle_score_sum = bottle_score_sum + b_score
+            bottle_score_min = torch.minimum(bottle_score_min, b_score)
             b_ok = (bz >= math.cos(math.radians(35.0))) & (torch.abs(brel[:, 0]) <= 0.135) & (
                 torch.abs(brel[:, 1]) <= 0.083
             ) & (torch.abs(brel[:, 2] - 0.009) <= 0.032)
             bottles_ok = bottles_ok & b_ok
-        bottle_stab = bottle_score_sum / float(n_bottles)  # in [0, 1]
-        tote_stab = torch.clamp(tote_upright, 0.0, 1.0).pow(4)  # in [0, 1]
+        bottle_mean = bottle_score_sum / float(n_bottles)
+        bottle_stab = (
+            (0.2 * bottle_mean + 0.8 * bottle_score_min)
+            if self.cfg.strict_bottles
+            else bottle_mean
+        )
+        tote_stab = torch.clamp(tote_upright, 0.0, 1.0).pow(12 if self.cfg.strict_bottles else 4)
         stability = tote_stab * bottle_stab  # in [0, 1]
 
         # Gentle bounded posture & velocity smoothness regularizer.
