@@ -109,8 +109,8 @@ def _last_flag_value(argv: list[str], flags: tuple[str, ...]) -> str | None:
     return found
 
 
-def run_domain_id(entry: RunEntry) -> str | None:
-    """The domain ID a run uses: its registry entry, overrides, CLI flags, launch, env, or cwd."""
+def run_domain_id(entry: RunEntry, *, guess_from_cwd: bool = True) -> str | None:
+    """The domain ID a run uses: its registry entry, overrides, CLI flags, launch, env, or (guess_from_cwd) its cwd's default."""
     from dimos.core.domain_id import default_domain_id
     from experimental.gateway.launches import current_launch
 
@@ -134,10 +134,12 @@ def run_domain_id(entry: RunEntry) -> str | None:
         for env_key in ("DIMOS_DOMAIN_ID", "DOMAIN_ID", "ZENOH_DOMAIN"):
             if env_key in environment:
                 return environment[env_key]
+        if not guess_from_cwd:
+            return None
         cwd = entry.cwd or process.cwd()
         return default_domain_id(cwd)
     except psutil.Error:
-        if entry.cwd:
+        if entry.cwd and guess_from_cwd:
             return default_domain_id(entry.cwd)
         return None
 
