@@ -101,7 +101,7 @@ def test_collection_skips_nested_projects_but_not_workspace_members(
     nested = [
         "packages/member/python/isolated",
         "packages/member/crates/y/py",
-        "packages/member/native_python/x",
+        "packages/member/x",
     ]
     # A checkout from before the code moved into packages/ still has the two old places.
     for folder in ["dimos", "experimental/gateway/tests", member, *nested]:

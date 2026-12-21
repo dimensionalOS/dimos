@@ -25,7 +25,7 @@ import pytest
 from dimos.codebase_checks.sources import read_toml
 from dimos.constants import DIMOS_PROJECT_ROOT
 
-FOLDERS = ("python", "crates", "native_python", "native_cpp", "msgs", "docs")
+FOLDERS = ("python", "crates", "native_cpp", "msgs", "docs")
 PRIVATE = "Private :: Do Not Upload"
 
 
@@ -43,10 +43,19 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
     """`files` are relative to `root` and below packages/."""
     errors = []
     projects, crates = set(), set()
+    # Any other folder of a package with a pyproject.toml of its own is an isolated Python project.
+    isolated = {
+        file.parent for file in files if len(file.parts) == 4 and file.name == "pyproject.toml"
+    }
     for file in files:
         parts = file.parts
+        if len(parts) >= 4 and parts[2] not in FOLDERS and Path(*parts[:3]) in isolated:
+            continue
         if len(parts) < 4 or parts[2] not in FOLDERS:
-            errors.append(f"{file}: a package folder holds only {', '.join(FOLDERS)}")
+            errors.append(
+                f"{file}: a package folder holds only {', '.join(FOLDERS)}"
+                " and isolated Python projects"
+            )
             continue
         package, folder, rest = parts[1], parts[2], parts[3:]
         if folder == "python":
@@ -63,8 +72,6 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
             errors.append(
                 f"{file}: crates/ holds one folder per crate, a README.md and shared .nix files with their flake.lock"
             )
-        elif folder == "native_python" and len(rest) < 2:
-            errors.append(f"{file}: native_python/ holds one folder per isolated Python project")
         elif folder == "msgs" and (len(rest) != 2 or file.suffix != ".lcm"):
             errors.append(f"{file}: msgs/ holds <lcm package>/<Type>.lcm")
     for package in sorted(projects):
@@ -119,9 +126,24 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
         pytest.param(
             {"packages/dimos-core/notes.md": ""},
             [
-                "packages/dimos-core/notes.md: a package folder holds only python, crates, native_python, native_cpp, msgs, docs"
+                "packages/dimos-core/notes.md: a package folder holds only python, crates, native_cpp, msgs, docs and isolated Python projects"
             ],
             id="a file directly in a package folder",
+        ),
+        pytest.param(
+            {
+                "packages/dimos-core/runtime/pyproject.toml": "",
+                "packages/dimos-core/runtime/x/run.py": "",
+            },
+            [],
+            id="an isolated Python project",
+        ),
+        pytest.param(
+            {"packages/dimos-core/runtime/x/run.py": ""},
+            [
+                "packages/dimos-core/runtime/x/run.py: a package folder holds only python, crates, native_cpp, msgs, docs and isolated Python projects"
+            ],
+            id="a folder without a pyproject.toml",
         ),
         pytest.param(
             {"packages/tools/python/pyproject.toml": '[project]\nname = "tools"\n'},

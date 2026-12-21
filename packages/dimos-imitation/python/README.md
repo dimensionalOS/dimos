@@ -12,7 +12,7 @@ real arm are in the package of that arm.
 
 - HDF5 datasets are written by this package.
 - LeRobot datasets, training and policies run in a Python environment of their own, with
-  LeRobot and its PyTorch. It is built on first use from `packages/dimos-imitation/native_python/lerobot` in the
+  LeRobot and its PyTorch. It is built on first use from `packages/dimos-imitation/lerobot` in the
   clone of the repository, so a wheel holds none of it.
 
 See the [documentation](https://docs.dimensional.org/) to get started.

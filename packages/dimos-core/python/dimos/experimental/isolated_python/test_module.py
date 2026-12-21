@@ -38,7 +38,7 @@ class Contract(IsolatedPythonModule):
 
 
 def runtime_dir(root: Path, project_dir: str = Contract.project_dir) -> Path:
-    return root / Path(Contract.dimos_project_dir).parent / "native_python" / project_dir
+    return root / Path(Contract.dimos_project_dir).parent / project_dir
 
 
 @pytest.fixture
@@ -117,7 +117,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[3] / Contract.dimos_project_dir),
+            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -127,7 +127,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[3] / Contract.dimos_project_dir),
+            str(project.parents[2] / Contract.dimos_project_dir),
         ]
     finally:
         module.stop()
@@ -155,7 +155,7 @@ def test_pixi_supplies_uv_when_manifest_exists(project):
             "run",
             "--frozen",
             "--with-editable",
-            str(project.parents[3] / Contract.dimos_project_dir),
+            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",

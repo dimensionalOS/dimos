@@ -87,8 +87,8 @@ class IsolatedPythonModule(NativeModule):
     """A host RPC contract implemented by an isolated Python subclass.
 
     Contract classes set :attr:`implementation` to an import reference in the
-    project :attr:`project_dir` names, a folder of the package's ``native_python/``
-    (``packages/<package>/native_python/<project_dir>``). Contract RPCs are
+    project :attr:`project_dir` names, a folder directly in the package
+    (``packages/<package>/<project_dir>``). Contract RPCs are
     forwarded to the concrete runtime subclass. Framework and lifecycle RPCs
     remain on the host facade.
 
@@ -130,9 +130,9 @@ class IsolatedPythonModule(NativeModule):
 
     @classmethod
     def runtime_project_path(cls) -> Path:
-        """Where the runtime project sits: ``native_python/<project_dir>`` of the contract's package."""
+        """Where the runtime project sits: ``<project_dir>`` in the contract's package folder."""
         package = get_project_root() / Path(cls.dimos_project_dir).parent
-        return package / "native_python" / cls.project_dir
+        return package / cls.project_dir
 
     @property
     def runtime_project(self) -> Path:

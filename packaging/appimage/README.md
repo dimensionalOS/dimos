@@ -113,7 +113,7 @@ use. That needs git and network.
 
 Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3.0),
 recordings, the `dds` extra, the SDK of Unitree for DDS, the `dimos agent` Node harness
-and the isolated Python modules in each package's `native_python/`.
+and the isolated Python modules in their package folders (e.g. `packages/dimos-imitation/lerobot/`).
 
 Both images ship the same data, models and robot descriptions. Both builds install
 the application, `packages/app`, with its `cpu` and `cuda` extras. The x86_64 build

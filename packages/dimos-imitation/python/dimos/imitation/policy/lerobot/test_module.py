@@ -43,10 +43,7 @@ def test_contract_resolves_checkout_runtime_project() -> None:
         joint_names=["joint"],
     )
     try:
-        assert (
-            module.runtime_project
-            == get_project_root() / "packages/dimos-imitation/native_python/lerobot"
-        )
+        assert module.runtime_project == get_project_root() / "packages/dimos-imitation/lerobot"
     finally:
         module.stop()
 

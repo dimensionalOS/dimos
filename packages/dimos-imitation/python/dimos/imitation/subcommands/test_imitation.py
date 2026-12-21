@@ -319,7 +319,7 @@ def test_train_forwards_arguments_and_exit_code(mocker, monkeypatch, tmp_path):
     assert run.call_args.kwargs["env"]["UV_PROJECT_ENVIRONMENT"] != "/host/env"
     command = run.call_args.args[0]
     assert command[command.index("--project") + 1] == str(
-        get_project_root() / "packages/dimos-imitation/native_python/lerobot"
+        get_project_root() / "packages/dimos-imitation/lerobot"
     )
     assert run.call_args.args[0][-3:] == [
         "lerobot-train",
@@ -350,7 +350,7 @@ def test_visualize_launches_local_viewer(visualization, monkeypatch, flags, epis
     monkeypatch.setenv("VIRTUAL_ENV", "/host/venv")
     result = CliRunner().invoke(app, ["visualize", dataset.name, *flags])
     assert result.exit_code == 0, result.output
-    project = get_project_root() / "packages/dimos-imitation/native_python/lerobot"
+    project = get_project_root() / "packages/dimos-imitation/lerobot"
     assert run.call_args.args[0] == [
         "uv",
         "run",
