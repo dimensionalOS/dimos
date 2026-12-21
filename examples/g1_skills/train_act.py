@@ -217,6 +217,7 @@ def train_act(
     if device.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
 
     episodes = discover_episodes(data_dirs, skill=skill, dagger_weight=dagger_weight)
     if not episodes:
@@ -333,14 +334,16 @@ def train_act(
     param_groups = [{"params": other_params, "lr": lr}]
     if backbone_params:
         param_groups.append({"params": backbone_params, "lr": lr * backbone_lr_scale})
-    optimizer = torch.optim.AdamW(param_groups, weight_decay=weight_decay)
+    optimizer = torch.optim.AdamW(
+        param_groups, weight_decay=weight_decay, fused=(device.type == "cuda")
+    )
 
     ema_float_params = [p.data for p in ema_model.parameters() if p.is_floating_point()]
     model_float_params = [p.data for p in model.parameters() if p.is_floating_point()]
 
-    compute_loss_fn = model.compute_loss
     if compile_model and device.type == "cuda":
-        compute_loss_fn = torch.compile(model.compute_loss)  # type: ignore[assignment]
+        # Compile forward() once (avoid recompiling on varying Python float kl_scale).
+        model.forward = torch.compile(model.forward)  # type: ignore[method-assign]
 
     def _lr_mult(step_i: int) -> float:
         if warmup_steps > 0 and step_i < warmup_steps:
@@ -385,7 +388,7 @@ def train_act(
             min(1.0, float(step_i) / float(warmup_steps)) if warmup_steps > 0 else 1.0
         )
         with amp_ctx:
-            losses = compute_loss_fn(batch_dev, kl_scale=kl_scale)
+            losses = model.compute_loss(batch_dev, kl_scale=kl_scale)
             loss = losses["loss"]
 
         loss.backward()
