@@ -154,7 +154,7 @@ class Traffic:
         unseen_beyond: float | None = None,
         even: bool = False,
     ) -> None:
-        # People spread evenly over the sidewalk: placed by area (each walkway metre weighted by its width, anywhere across it) and never drawn to stop at an attractor (benches, doors), where crowds gather.
+        # People spread evenly over the sidewalk: placed by area (each walkway metre weighted by its width), wandering across its whole width (its half-width less a person's radius, not the walkway's wander), and never drawn to stop at an attractor (benches, doors), where crowds gather.
         self.even = even
         # A car leaves and comes back only this far (m) from every robot (its sensors' range), at the mapped streets' outer ends; None: at any entry within reach.
         self.unseen_beyond = unseen_beyond
@@ -410,7 +410,8 @@ class Traffic:
             agent.next_stop = self.time + float(rng.uniform(*flow.stop_every))
             agent.s, agent.offset = path.project(agent.xy, agent.s)
         # the soft rail: its offset drifts inside the band, pulled back toward its own preferred offset
-        band = max(0.0, min(path.wander, path.half_width(agent.s) - agent.radius))
+        room = path.half_width(agent.s) - agent.radius
+        band = max(0.0, room if self.even else min(path.wander, room))
         self._drift(agent, band, dt, hold=(4.0, 15.0), settle=2.0)
         catch_up = np.zeros(2)  # how fast a follower is closing on its place beside its leader
         if leader is not None:
@@ -498,7 +499,8 @@ class Traffic:
         ]
         if not len(near):
             return agent.offset
-        band = max(0.0, min(path.wander + 1.0, path.half_width(agent.s) - agent.radius))
+        room = path.half_width(agent.s) - agent.radius
+        band = max(0.0, room if self.even else min(path.wander + 1.0, room))
         offsets = np.r_[agent.offset, np.linspace(-band, band, 15)]
         ahead = path.points(agent.s + agent.direction * np.array([1.0, 2.0, 3.0, look]), offsets)
         ways = np.concatenate([np.broadcast_to(agent.xy, (len(offsets), 1, 2)), ahead], 1)

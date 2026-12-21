@@ -152,11 +152,9 @@ m20_sim_dimpi5_loop_traffic = autoconnect(
     TrafficSim.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic,
         scene=str(DIMPI5_LOOP_TRAFFIC.path),
-        # a busy street around the robot: 40 people and 12 cars placed within 30 m of the walk beside its spawn
-        people=40,
+        # people spread evenly over the whole walk at the traffic map's density, and 12 cars
+        even=True,
         cars=12,
-        center=(-2.0, -8.0),
-        near=30.0,
         rate_hz=10.0,  # a runtime step of ~67 ms for 52 agents
         # no car vanishes or appears within the M20's lidars' range
         unseen_beyond=AIRY_RETURNS.max_range,
