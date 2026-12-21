@@ -99,6 +99,9 @@ def _collect_worker_batch(
     recovery_fraction: float,
     resume: bool,
     max_seconds: float | None,
+    pick_checkpoint: str | None = None,
+    pick_exec_horizon: int = 4,
+    device: str = "cpu",
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -158,6 +161,17 @@ def _collect_worker_batch(
     if not pending:
         return rows
 
+    pick_act = None
+    if skill == "place" and pick_checkpoint is not None:
+        from examples.g1_skills.act_policy import VisuomotorSkillPolicy
+
+        pick_act = VisuomotorSkillPolicy.from_checkpoint(
+            pick_checkpoint,
+            device=device,
+            temporal_ensemble_k=0.0,
+            exec_horizon=pick_exec_horizon,
+        )
+
     with G1SkillHarness(base_cfg, render_cameras=True) as harness:
         for case, ep_path in pending:
             t0 = time.perf_counter()
@@ -198,7 +212,7 @@ def _collect_worker_batch(
                     "grade": grade.to_dict(),
                 }
             elif skill == "place":
-                pick_pol = PrivilegedPickTeacher(PickTeacherConfig())
+                pick_pol = pick_act if pick_act is not None else PrivilegedPickTeacher(PickTeacherConfig())
                 place_pol = PrivilegedPlaceTeacher(PlaceTeacherConfig())
                 stage_results = harness.run_chained_episode(
                     case.config,
@@ -208,7 +222,8 @@ def _collect_worker_batch(
                     ],
                     post_done_hold_ticks=25,
                     record_decisions=True,
-                    render_stages=(False, True),
+                    hide_privileged=(pick_act is not None, False),
+                    render_stages=(pick_act is not None, True),
                 )
                 pick_grade = grade_pick(stage_results[0], case_id=case.case_id)
                 expected_in_tote = (*case.pre_packed_bottles, case.place_goal.target_id)
@@ -303,6 +318,9 @@ def collect_demos(
     recovery_fraction: float = 0.25,
     resume: bool = True,
     max_seconds: float | None = None,
+    pick_checkpoint: Path | None = None,
+    pick_exec_horizon: int = 4,
+    device: str = "cpu",
 ) -> dict[str, Any]:
     """Collect multi-camera teacher demonstrations across parallel worker processes."""
     t0 = time.perf_counter()
@@ -312,6 +330,7 @@ def collect_demos(
     for i in range(count):
         buckets[i % workers].append(i)
 
+    pick_ckpt_str = None if pick_checkpoint is None else str(pick_checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _collect_worker_batch(
@@ -329,6 +348,9 @@ def collect_demos(
             recovery_fraction=recovery_fraction,
             resume=resume,
             max_seconds=max_seconds,
+            pick_checkpoint=pick_ckpt_str,
+            pick_exec_horizon=pick_exec_horizon,
+            device=device,
         )
     else:
         with ProcessPoolExecutor(
@@ -351,6 +373,9 @@ def collect_demos(
                     recovery_fraction=recovery_fraction,
                     resume=resume,
                     max_seconds=max_seconds,
+                    pick_checkpoint=pick_ckpt_str,
+                    pick_exec_horizon=pick_exec_horizon,
+                    device=device,
                 )
                 for bucket in buckets
                 if bucket
@@ -401,6 +426,9 @@ def main() -> None:
     parser.add_argument("--no-delay-rand", action="store_true")
     parser.add_argument("--no-camera-noise", action="store_true")
     parser.add_argument("--no-resume", action="store_true")
+    parser.add_argument("--pick-checkpoint", type=Path, default=None)
+    parser.add_argument("--pick-exec-horizon", type=int, default=4)
+    parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 
     summary = collect_demos(
@@ -418,6 +446,9 @@ def main() -> None:
         recovery_fraction=args.recovery_fraction,
         resume=not args.no_resume,
         max_seconds=args.max_seconds,
+        pick_checkpoint=args.pick_checkpoint,
+        pick_exec_horizon=args.pick_exec_horizon,
+        device=args.device,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "episodes"}, indent=2))
 

@@ -282,6 +282,7 @@ def _run_place_worker_batch(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    pick_exec_horizon: int | None = None,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_place_split(
@@ -306,7 +307,7 @@ def _run_place_worker_batch(
             pick_checkpoint,
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
-            exec_horizon=exec_horizon,
+            exec_horizon=exec_horizon if pick_exec_horizon is None else pick_exec_horizon,
         )
         if pick_checkpoint is not None
         else None
@@ -389,6 +390,7 @@ def evaluate_place(
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
+    pick_exec_horizon: int | None = None,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized Pick -> Place episodes across ``workers`` processes."""
     t_start = time.perf_counter()
@@ -425,6 +427,7 @@ def evaluate_place(
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
             exec_horizon=exec_horizon,
+            pick_exec_horizon=pick_exec_horizon,
         )
     else:
         with ProcessPoolExecutor(
@@ -449,6 +452,7 @@ def evaluate_place(
                     device=device,
                     temporal_ensemble_k=temporal_ensemble_k,
                     exec_horizon=exec_horizon,
+                    pick_exec_horizon=pick_exec_horizon,
                 )
                 for bucket in buckets
                 if bucket
@@ -674,6 +678,7 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--temporal-ensemble-k", type=float, default=0.01)
     parser.add_argument("--exec-horizon", type=int, default=1)
+    parser.add_argument("--pick-exec-horizon", type=int, default=None)
     parser.add_argument("--reset-json", type=Path, required=True)
     parser.add_argument("--split", choices=("train", "dev", "eval"), default="dev")
     parser.add_argument("--count", type=int, default=8)
@@ -723,6 +728,7 @@ def main() -> None:
             device=args.device,
             temporal_ensemble_k=args.temporal_ensemble_k,
             exec_horizon=args.exec_horizon,
+            pick_exec_horizon=args.pick_exec_horizon,
         )
     else:
         summary = evaluate_carry(

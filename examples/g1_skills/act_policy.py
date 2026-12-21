@@ -84,6 +84,9 @@ class ACTConfig:
     done_loss_weight: float = 0.25
     done_pos_weight: float = 3.0
     emit_yaw: bool = True
+    proprio_history_steps: int = 1
+    proprio_history_stride: int = 2
+    head_stride: int = 16
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -155,8 +158,10 @@ class _ResNet18Stride16Backbone(nn.Module):
     and tote-slot geometry remains sharp for Transformer cross-attention.
     """
 
-    def __init__(self, in_channels: int, *, pretrained: bool = False) -> None:
+    def __init__(self, in_channels: int, *, pretrained: bool = False, stride: int = 16) -> None:
         super().__init__()
+        if stride not in (8, 16):
+            raise ValueError(f"ResNet-18 backbone stride must be 8 or 16, got {stride}")
         weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
         base = resnet18(weights=weights)
         if in_channels != 3:
@@ -179,7 +184,13 @@ class _ResNet18Stride16Backbone(nn.Module):
                     new_conv.weight[:, 3:] *= 0.25
             base.conv1 = new_conv
 
-        # Keep stride-16 spatial grid through layer4 by removing the final downsampling stride.
+        # Preserve stride-16 (or stride-8) spatial grids through layer4 without adding params.
+        if stride == 8:
+            base.layer3[0].conv1.stride = (1, 1)
+            if base.layer3[0].downsample is not None:
+                down_conv3 = base.layer3[0].downsample[0]
+                if isinstance(down_conv3, nn.Conv2d):
+                    down_conv3.stride = (1, 1)
         base.layer4[0].conv1.stride = (1, 1)
         if base.layer4[0].downsample is not None:
             down_conv = base.layer4[0].downsample[0]
@@ -201,9 +212,16 @@ class _ResNet18Stride16Backbone(nn.Module):
         return self.layer4(x)
 
 
-def _make_backbone(backbone: BackboneType, in_channels: int, d_model: int, pretrained: bool) -> nn.Module:
+def _make_backbone(
+    backbone: BackboneType,
+    in_channels: int,
+    d_model: int,
+    pretrained: bool,
+    *,
+    stride: int = 16,
+) -> nn.Module:
     if backbone == "resnet18":
-        return _ResNet18Stride16Backbone(in_channels, pretrained=pretrained)
+        return _ResNet18Stride16Backbone(in_channels, pretrained=pretrained, stride=stride)
     if backbone == "conv_tiny":
         return _SpatialConvBackbone(in_channels, d_model)
     raise ValueError(f"Unsupported backbone: {backbone}")
@@ -225,8 +243,10 @@ class MultiCameraACT(nn.Module):
         )
 
         # Visual encoders: dedicated 5-ch head RGB-D encoder + shared 3-ch wrist RGB encoder.
-        self.head_backbone = _make_backbone(config.backbone, 5, d, config.pretrained)
-        self.wrist_backbone = _make_backbone(config.backbone, 3, d, config.pretrained)
+        self.head_backbone = _make_backbone(
+            config.backbone, 5, d, config.pretrained, stride=config.head_stride
+        )
+        self.wrist_backbone = _make_backbone(config.backbone, 3, d, config.pretrained, stride=16)
         self.head_proj = nn.Conv2d(int(self.head_backbone.out_channels), d, kernel_size=1)
         self.wrist_proj = nn.Conv2d(int(self.wrist_backbone.out_channels), d, kernel_size=1)
 
@@ -345,9 +365,11 @@ class MultiCameraACT(nn.Module):
     ) -> dict[str, Tensor]:
         b = proprio.shape[0]
         device = proprio.device
+        proprio_curr = proprio if proprio.ndim == 2 else proprio[:, -1]
+        proprio_seq = proprio.unsqueeze(1) if proprio.ndim == 2 else proprio
 
         if actions_cont is not None:
-            z, mu, logvar = self._encode_cvae(proprio, goal, actions_cont, is_pad)
+            z, mu, logvar = self._encode_cvae(proprio_curr, goal, actions_cont, is_pad)
         else:
             z = torch.zeros((b, self.config.latent_dim), device=device, dtype=proprio.dtype)
             mu = z
@@ -370,7 +392,9 @@ class MultiCameraACT(nn.Module):
 
         d = self.config.d_model
         z_tok = self.latent_out_proj(z).unsqueeze(1) + self.token_type_embed.weight[0].view(1, 1, d)
-        p_tok = self.proprio_proj(proprio).unsqueeze(1) + self.token_type_embed.weight[1].view(1, 1, d)
+        p_tok = self.proprio_proj(proprio_seq) + self.token_type_embed.weight[1].view(1, 1, d)
+        if proprio_seq.shape[1] > 1:
+            p_tok = p_tok + _sinusoidal_pos_embed_1d(proprio_seq.shape[1], d, device).unsqueeze(0)
         g_tok = self.goal_proj(goal).unsqueeze(1) + self.token_type_embed.weight[2].view(1, 1, d)
 
         src = torch.cat([z_tok, p_tok, g_tok, head_tok, left_tok, right_tok], dim=1)
@@ -475,6 +499,11 @@ class VisuomotorSkillPolicy:
         )
         # For open-loop receding horizon (temporal_ensemble_k <= 0): queued steps.
         self._action_buffer: deque[SkillAction] = deque()
+        hist_steps = max(1, int(self.config.proprio_history_steps))
+        hist_stride = max(1, int(self.config.proprio_history_stride))
+        self._proprio_ring: deque[np.ndarray[Any, Any]] = deque(
+            maxlen=(hist_steps - 1) * hist_stride + 1
+        )
 
     @classmethod
     def from_checkpoint(
@@ -513,6 +542,33 @@ class VisuomotorSkillPolicy:
         self._done_streak = 0
         self._pred_history.clear()
         self._action_buffer.clear()
+        self._proprio_ring.clear()
+
+    def _record_proprio(self, proprio: SkillProprioception) -> None:
+        from examples.g1_skills.visuomotor_codec import encode_proprio
+
+        self._proprio_ring.append(encode_proprio(proprio))
+
+    def _proprio_window_norm(self) -> np.ndarray[Any, Any]:
+        hist_steps = max(1, int(self.config.proprio_history_steps))
+        hist_stride = max(1, int(self.config.proprio_history_stride))
+        ring = list(self._proprio_ring)
+        if hist_steps == 1:
+            p = ring[-1]
+            return np.asarray(
+                (p - self.normalizer.proprio_mean) / self.normalizer.proprio_std,
+                dtype=np.float32,
+            )
+        last_i = len(ring) - 1
+        frames = [
+            ring[max(0, last_i - (hist_steps - 1 - k) * hist_stride)]
+            for k in range(hist_steps)
+        ]
+        arr = np.stack(frames, axis=0)  # (H, 44)
+        return np.asarray(
+            (arr - self.normalizer.proprio_mean[None, :]) / self.normalizer.proprio_std[None, :],
+            dtype=np.float32,
+        )
 
     @torch.inference_mode()
     def _predict_chunk(
@@ -522,7 +578,7 @@ class VisuomotorSkillPolicy:
         obs = encode_observation(
             proprio, sensors, self._goal, image_size=self.config.image_size
         )
-        proprio_norm = (obs.proprio - self.normalizer.proprio_mean) / self.normalizer.proprio_std
+        proprio_norm = self._proprio_window_norm()
 
         head_rgb = torch.from_numpy(obs.head_rgb).permute(2, 0, 1).float().div_(255.0)
         head_depth = torch.from_numpy(depth_mm_to_channels(obs.head_depth_mm))
@@ -553,6 +609,7 @@ class VisuomotorSkillPolicy:
         _ = privileged
         if self._goal is None:
             raise RuntimeError("VisuomotorSkillPolicy.reset() must be called before act()")
+        self._record_proprio(proprio)
 
         if self.temporal_ensemble_k > 0.0:
             pred_cont, pred_done = self._predict_chunk(proprio, sensors)

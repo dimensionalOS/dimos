@@ -76,12 +76,14 @@ class InterventionDAggerPolicy:
         *,
         intervene_pos_m: float = 0.040,
         intervene_open: float = 0.40,
+        intervene_vel: float = 0.16,
         always_takeover_after_intervene: bool = True,
     ) -> None:
         self.student = student
         self.teacher = teacher
         self.intervene_pos_m = float(intervene_pos_m)
         self.intervene_open = float(intervene_open)
+        self.intervene_vel = float(intervene_vel)
         self.always_takeover_after_intervene = bool(always_takeover_after_intervene)
         self.taken_over: bool = False
         self.intervene_step: int | None = None
@@ -130,8 +132,19 @@ class InterventionDAggerPolicy:
                 abs(student_action.openings[0] - expert_action.openings[0]),
                 abs(student_action.openings[1] - expert_action.openings[1]),
             )
+            vel_err = float(
+                np.linalg.norm(
+                    np.asarray(student_action.drive, dtype=np.float64)
+                    - np.asarray(expert_action.drive, dtype=np.float64)
+                )
+            )
             premature_done = student_action.done and not expert_action.done
-            if pos_err > self.intervene_pos_m or open_err > self.intervene_open or premature_done:
+            if (
+                pos_err > self.intervene_pos_m
+                or open_err > self.intervene_open
+                or vel_err > self.intervene_vel
+                or premature_done
+            ):
                 if self.always_takeover_after_intervene:
                     self.taken_over = True
                 if self.intervene_step is None:
@@ -181,8 +194,11 @@ def _dagger_worker_batch(
     *,
     device: str,
     temporal_ensemble_k: float,
+    exec_horizon: int,
+    pick_exec_horizon: int | None,
     intervene_pos_m: float,
     intervene_open: float,
+    intervene_vel: float,
     collect_on_pass: bool,
     image_size: tuple[int, int],
 ) -> list[dict[str, Any]]:
@@ -224,11 +240,17 @@ def _dagger_worker_batch(
         raise ValueError(f"Unsupported skill: {skill}")
 
     student = VisuomotorSkillPolicy.from_checkpoint(
-        checkpoint, device=device, temporal_ensemble_k=temporal_ensemble_k
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
     )
     pick_student = (
         VisuomotorSkillPolicy.from_checkpoint(
-            pick_checkpoint, device=device, temporal_ensemble_k=temporal_ensemble_k
+            pick_checkpoint,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon if pick_exec_horizon is None else pick_exec_horizon,
         )
         if pick_checkpoint is not None
         else None
@@ -297,6 +319,7 @@ def _dagger_worker_batch(
                         teacher,
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
+                        intervene_vel=intervene_vel,
                     )
                     res = harness.run_episode(case.config, case.goal, dagger_pol, max_seconds=12.0)
                     rescue_passed = grade_pick(res, case_id=case.case_id).passed
@@ -311,6 +334,7 @@ def _dagger_worker_batch(
                         teacher,
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
+                        intervene_vel=intervene_vel,
                     )
                     stages_res = harness.run_chained_episode(
                         case.config,
@@ -339,6 +363,7 @@ def _dagger_worker_batch(
                         teacher,
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
+                        intervene_vel=intervene_vel,
                     )
                     res = harness.run_episode(
                         case.config,
@@ -409,8 +434,11 @@ def run_dagger_round(
     device: str = "cpu",
     pick_checkpoint: Path | None = None,
     temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
+    pick_exec_horizon: int | None = None,
     intervene_pos_m: float = 0.040,
     intervene_open: float = 0.40,
+    intervene_vel: float = 0.16,
     collect_on_pass: bool = False,
     seed: int = 0,
 ) -> dict[str, Any]:
@@ -442,8 +470,11 @@ def run_dagger_round(
             buckets[0],
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
+            pick_exec_horizon=pick_exec_horizon,
             intervene_pos_m=intervene_pos_m,
             intervene_open=intervene_open,
+            intervene_vel=intervene_vel,
             collect_on_pass=collect_on_pass,
             image_size=DEFAULT_IMAGE_SIZE,
         )
@@ -465,8 +496,11 @@ def run_dagger_round(
                     bucket,
                     device=device,
                     temporal_ensemble_k=temporal_ensemble_k,
+                    exec_horizon=exec_horizon,
+                    pick_exec_horizon=pick_exec_horizon,
                     intervene_pos_m=intervene_pos_m,
                     intervene_open=intervene_open,
+                    intervene_vel=intervene_vel,
                     collect_on_pass=collect_on_pass,
                     image_size=DEFAULT_IMAGE_SIZE,
                 )
@@ -516,8 +550,11 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--temporal-ensemble-k", type=float, default=0.01)
+    parser.add_argument("--exec-horizon", type=int, default=1)
+    parser.add_argument("--pick-exec-horizon", type=int, default=None)
     parser.add_argument("--intervene-pos-m", type=float, default=0.040)
     parser.add_argument("--intervene-open", type=float, default=0.40)
+    parser.add_argument("--intervene-vel", type=float, default=0.16)
     parser.add_argument("--collect-on-pass", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -535,8 +572,11 @@ def main() -> None:
         device=args.device,
         pick_checkpoint=args.pick_checkpoint,
         temporal_ensemble_k=args.temporal_ensemble_k,
+        exec_horizon=args.exec_horizon,
+        pick_exec_horizon=args.pick_exec_horizon,
         intervene_pos_m=args.intervene_pos_m,
         intervene_open=args.intervene_open,
+        intervene_vel=args.intervene_vel,
         collect_on_pass=args.collect_on_pass,
         seed=args.seed,
     )

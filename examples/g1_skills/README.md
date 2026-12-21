@@ -68,10 +68,12 @@ rsync -azP -e "ssh -p <PORT>" ~/.cache/dimos/data/ root@<HOST>:/root/.cache/dimo
 ```bash
 apt-get update && apt-get install -y libegl1 libgl1 libvulkan1 rsync
 cd /workspace/dimos
-uv sync --python 3.12 --extra sim --extra learning --extra control --extra cpu
-# Install CUDA 12.8 PyTorch + torchvision for RTX PRO 6000 (Blackwell sm_120)
-uv pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu128
-source .venv/bin/activate
+uv pip install --python /venv/main/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python /venv/main/bin/python -e ".[sim,learning,control,web,visualization]" \
+  unitree-sdk2py-dimos gtsam-extended "onnxruntime-gpu>=1.21,<1.27"
+source /venv/main/bin/activate
+# Download SHA-256 verified NVIDIA SONIC v1.1 models directly on the GPU box (~15 s)
+SONIC_MODEL_DIR="$HOME/.cache/dimos/sonic" python -m dimos.control.sonic.models --skip-motions
 
 export DIMOS_SIMULATION=mujoco SIMULATION=mujoco LCM_DEFAULT_URL=memq:// DIMOS_TRANSPORT=lcm
 export SONIC_MODEL_DIR="$HOME/.cache/dimos/sonic"

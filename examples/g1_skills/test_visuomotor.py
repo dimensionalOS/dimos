@@ -359,3 +359,74 @@ def test_portable_asset_resolution_for_remote_gpu_hosts(
     override = tmp_path / "override.usdz"
     monkeypatch.setenv("G1_SCENE_USD", str(override))
     assert Path(_resolve_portable_asset("/nonexistent/Office.usdz", reset_json, "G1_SCENE_USD")) == override
+
+
+def test_proprio_history_and_stride8_head_parity(tmp_path: Path) -> None:
+    goal = SkillGoal(verb="carry", target_id="tote")
+    decisions = [
+        DecisionRecord(
+            decision_idx=i,
+            tick=i * 5,
+            sim_time=i * 0.1,
+            proprio=(p := _dummy_proprio(i)),
+            sensors=_dummy_sensors(i),
+            action=SkillAction.from_grips(
+                grips=p.grips,
+                wrist_quat=p.wrist_quat,
+                openings=p.openings,
+                pitch=p.torso_pitch,
+                done=(i == 9),
+            ),
+        )
+        for i in range(10)
+    ]
+    ep_path = tmp_path / "episodes" / "carry_hist.h5"
+    meta = save_episode_h5(
+        ep_path,
+        episode_id="carry_hist",
+        skill="carry",
+        goal=goal,
+        decisions=decisions,
+        seed=99,
+    )
+    norm = compute_normalizer([meta])
+    ds = SkillChunkDataset(
+        [meta],
+        norm,
+        chunk_size=4,
+        proprio_history_steps=4,
+        proprio_history_stride=2,
+        augment=False,
+        preload_ram=True,
+    )
+    sample_t7 = ds[7]
+    assert sample_t7["proprio"].shape == (4, PROPRIO_DIM)
+
+    cfg = ACTConfig(
+        skill="carry",
+        backbone="resnet18",
+        pretrained=False,
+        chunk_size=4,
+        d_model=32,
+        nhead=4,
+        num_encoder_layers=1,
+        num_decoder_layers=1,
+        num_cvae_layers=1,
+        dim_feedforward=64,
+        proprio_history_steps=4,
+        proprio_history_stride=2,
+        head_stride=8,
+    )
+    model = MultiCameraACT(cfg)
+    policy = VisuomotorSkillPolicy(model, norm, device="cpu", temporal_ensemble_k=0.0, exec_horizon=2)
+    policy.reset(goal, decisions[0].proprio)
+    for i in range(8):
+        act = policy.act(decisions[i].proprio, sensors=decisions[i].sensors, privileged=None)
+        assert isinstance(act, SkillAction)
+    # Online ring buffer window at t=7 must match SkillChunkDataset[7] exactly: [t=1, t=3, t=5, t=7].
+    online_win = policy._proprio_window_norm()
+    np.testing.assert_allclose(online_win, sample_t7["proprio"].numpy(), atol=1e-5)
+
+    # Verify stride-8 ResNet-18 head feature grid is 15x20 (double 8x10) on 120x160 inputs.
+    feat = model.head_backbone(torch.zeros(1, 5, 120, 160))
+    assert feat.shape == (1, 512, 15, 20)

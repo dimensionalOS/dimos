@@ -267,6 +267,8 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         normalizer: NormalizerStats,
         *,
         chunk_size: int = 16,
+        proprio_history_steps: int = 1,
+        proprio_history_stride: int = 2,
         augment: bool = False,
         preload_ram: bool = False,
         proprio_noise_std: float = 0.002,
@@ -276,6 +278,8 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         self.episodes = list(episodes)
         self.normalizer = normalizer
         self.chunk_size = int(chunk_size)
+        self.proprio_history_steps = max(1, int(proprio_history_steps))
+        self.proprio_history_stride = max(1, int(proprio_history_stride))
         self.augment = bool(augment)
         self.preload_ram = bool(preload_ram)
         self.proprio_noise_std = float(proprio_noise_std)
@@ -338,13 +342,22 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         ep_idx, t = self._index[idx]
+        hist_steps = self.proprio_history_steps
+        hist_stride = self.proprio_history_stride
+        hist_indices = [
+            max(0, t - (hist_steps - 1 - k) * hist_stride) for k in range(hist_steps)
+        ]
         if self._ram_cache is not None:
             ep = self._ram_cache[ep_idx]
             head_rgb_np = ep.head_rgb[t]
             head_depth_np = ep.head_depth_mm[t]
             left_rgb_np = ep.left_wrist_rgb[t]
             right_rgb_np = ep.right_wrist_rgb[t]
-            proprio_np = ep.proprio[t].copy()
+            proprio_np = (
+                ep.proprio[t].copy()
+                if hist_steps == 1
+                else ep.proprio[hist_indices].copy()
+            )
             goal_np = ep.goal
             ep_actions = ep.actions
             num_steps = ep_actions.shape[0]
@@ -354,7 +367,13 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
             head_depth_np = np.asarray(f["head_depth_mm"][t], dtype=np.uint16)
             left_rgb_np = np.asarray(f["left_wrist_rgb"][t], dtype=np.uint8)
             right_rgb_np = np.asarray(f["right_wrist_rgb"][t], dtype=np.uint8)
-            proprio_np = np.asarray(f["proprio"][t], dtype=np.float32)
+            if hist_steps == 1:
+                proprio_np = np.asarray(f["proprio"][t], dtype=np.float32)
+            else:
+                p_dset = f["proprio"]
+                proprio_np = np.stack(
+                    [np.asarray(p_dset[i], dtype=np.float32) for i in hist_indices], axis=0
+                )
             goal_np = np.asarray(f["goal"][:], dtype=np.float32)
             ep_actions = f["actions"]
             num_steps = int(ep_actions.shape[0])
@@ -386,7 +405,12 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
                 ).astype(np.float32)
 
         # Normalize proprioception and continuous actions using saved dataset stats.
-        proprio_norm = (proprio_np - self.normalizer.proprio_mean) / self.normalizer.proprio_std
+        if proprio_np.ndim == 2:
+            proprio_norm = (
+                proprio_np - self.normalizer.proprio_mean[None, :]
+            ) / self.normalizer.proprio_std[None, :]
+        else:
+            proprio_norm = (proprio_np - self.normalizer.proprio_mean) / self.normalizer.proprio_std
         actions_cont_norm = (
             actions_cont - self.normalizer.action_mean[None, :]
         ) / self.normalizer.action_std[None, :]

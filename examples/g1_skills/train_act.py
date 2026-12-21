@@ -140,6 +140,9 @@ def train_act(
     backbone: BackboneType = "resnet18",
     pretrained: bool = False,
     chunk_size: int = 16,
+    proprio_history_steps: int = 1,
+    proprio_history_stride: int = 2,
+    head_stride: int = 16,
     d_model: int = 256,
     nhead: int = 8,
     num_encoder_layers: int = 4,
@@ -204,6 +207,9 @@ def train_act(
             latent_dim=latent_dim,
             kl_weight=kl_weight,
             emit_yaw=emit_yaw,
+            proprio_history_steps=proprio_history_steps,
+            proprio_history_stride=proprio_history_stride,
+            head_stride=head_stride,
         )
         model = MultiCameraACT(cfg).to(device)
         ema_model = copy.deepcopy(model)
@@ -212,6 +218,8 @@ def train_act(
         train_eps,
         normalizer,
         chunk_size=cfg.chunk_size,
+        proprio_history_steps=cfg.proprio_history_steps,
+        proprio_history_stride=cfg.proprio_history_stride,
         augment=True,
         preload_ram=preload_ram,
     )
@@ -219,6 +227,8 @@ def train_act(
         val_eps,
         normalizer,
         chunk_size=cfg.chunk_size,
+        proprio_history_steps=cfg.proprio_history_steps,
+        proprio_history_stride=cfg.proprio_history_stride,
         augment=False,
         preload_ram=preload_ram,
     )
@@ -385,6 +395,9 @@ def main() -> None:
     parser.add_argument("--backbone", choices=("resnet18", "conv_tiny"), default="resnet18")
     parser.add_argument("--pretrained", action="store_true")
     parser.add_argument("--chunk-size", type=int, default=16)
+    parser.add_argument("--proprio-history-steps", type=int, default=1)
+    parser.add_argument("--proprio-history-stride", type=int, default=2)
+    parser.add_argument("--head-stride", type=int, choices=(8, 16), default=16)
     parser.add_argument("--d-model", type=int, default=256)
     parser.add_argument("--nhead", type=int, default=8)
     parser.add_argument("--encoder-layers", type=int, default=4)
@@ -417,6 +430,9 @@ def main() -> None:
         backbone=args.backbone,
         pretrained=args.pretrained,
         chunk_size=args.chunk_size,
+        proprio_history_steps=args.proprio_history_steps,
+        proprio_history_stride=args.proprio_history_stride,
+        head_stride=args.head_stride,
         d_model=args.d_model,
         nhead=args.nhead,
         num_encoder_layers=args.encoder_layers,
