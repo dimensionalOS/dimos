@@ -1202,3 +1202,35 @@ def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
     with McapStore(path=str(path)) as store:
         ticks: Stream[bytes] = store.stream("ticks")
         assert [obs.ts for obs in ticks.time_range(-inf, 3.0)] == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("publish", [False, True], ids=["log", "publish"])
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "unindexed"])
+def test_stream_with_ticks_keeps_exact_epoch_bounds_and_log_order(
+    tmp_path: Path, publish: bool, indexed: bool
+) -> None:
+    path = tmp_path / "ticks_ns.mcap"
+    boundary_ns = 1_780_000_000_250_000_000
+    metadata = {"dimos.observation_time": "publish_time"} if publish else {}
+    offsets = (0, 1, -1, 0) if publish else (-1, 0, 0, 1)
+    pairs = (
+        [(index, boundary_ns + offset) for index, offset in enumerate(offsets)]
+        if publish
+        else [(boundary_ns + offset, 0) for offset in offsets]
+    )
+    _write_ticks(path, pairs, metadata, indexed=indexed)
+
+    with McapStore(path=str(path)) as store:
+        exact = [
+            (tick, obs.id)
+            for tick, obs in store._stream_with_ticks("ticks", boundary_ns, boundary_ns)
+        ]
+        up_to = [
+            (tick, obs.id) for tick, obs in store._stream_with_ticks("ticks", None, boundary_ns)
+        ]
+        if publish:
+            assert exact == [(boundary_ns, 0), (boundary_ns, 3)]
+            assert up_to == [(boundary_ns, 0), (boundary_ns - 1, 2), (boundary_ns, 3)]
+        else:
+            assert exact == [(boundary_ns, 1), (boundary_ns, 2)]
+            assert up_to == [(boundary_ns - 1, 0), (boundary_ns, 1), (boundary_ns, 2)]
