@@ -33,6 +33,8 @@ from examples.g1_skills.visuomotor_codec import (
     ACTION_DIM,
     CONTINUOUS_ACTION_DIM,
     DEFAULT_IMAGE_SIZE,
+    DEPTH_MAX_M,
+    DEPTH_MIN_M,
     GOAL_DIM,
     PROPRIO_DIM,
     NormalizerStats,
@@ -67,6 +69,7 @@ def save_episode_h5(
     source: str = "teacher",
     image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
     extra_attrs: dict[str, Any] | None = None,
+    intervention_mask: NDArray[np.bool_] | None = None,
 ) -> EpisodeMeta:
     """Write one recorded 10 Hz episode atomically to a per-frame chunked HDF5 file."""
     if not decisions:
@@ -108,6 +111,7 @@ def save_episode_h5(
         actions=actions,
         sim_time=sim_time,
         extra_attrs=extra_attrs,
+        intervention_mask=intervention_mask,
     )
 
 
@@ -127,6 +131,7 @@ def save_episode_arrays_h5(
     actions: NDArray[np.float32],
     sim_time: NDArray[np.float32],
     extra_attrs: dict[str, Any] | None = None,
+    intervention_mask: NDArray[np.bool_] | None = None,
 ) -> EpisodeMeta:
     """Atomically write pre-encoded episode arrays to an HDF5 file."""
     num_steps = int(actions.shape[0])
@@ -163,6 +168,10 @@ def save_episode_arrays_h5(
         f.create_dataset("goal", data=goal.astype(np.float32, copy=False))
         f.create_dataset("actions", data=actions.astype(np.float32, copy=False))
         f.create_dataset("sim_time", data=sim_time.astype(np.float32, copy=False))
+        if intervention_mask is not None:
+            f.create_dataset(
+                "intervention_mask", data=np.asarray(intervention_mask, dtype=np.bool_)
+            )
 
     tmp_path.replace(path)
     return EpisodeMeta(
@@ -242,6 +251,7 @@ class _LoadedEpisode:
         "goal",
         "head_depth_mm",
         "head_rgb",
+        "intervention_mask",
         "left_wrist_rgb",
         "proprio",
         "right_wrist_rgb",
@@ -256,6 +266,168 @@ class _LoadedEpisode:
             self.proprio = np.asarray(f["proprio"][:], dtype=np.float32)
             self.goal = np.asarray(f["goal"][:], dtype=np.float32)
             self.actions = np.asarray(f["actions"][:], dtype=np.float32)
+            self.intervention_mask: NDArray[np.bool_] | None = (
+                np.asarray(f["intervention_mask"][:], dtype=np.bool_)
+                if "intervention_mask" in f
+                else None
+            )
+
+
+@dataclass(frozen=True)
+class NormalizerDeviceTensors:
+    """Device-resident normalizer tensors for vectorized GPU batch preprocessing."""
+
+    proprio_mean: torch.Tensor
+    proprio_std: torch.Tensor
+
+    @classmethod
+    def from_stats(cls, stats: NormalizerStats, device: torch.device) -> NormalizerDeviceTensors:
+        return cls(
+            proprio_mean=torch.as_tensor(stats.proprio_mean, dtype=torch.float32, device=device),
+            proprio_std=torch.as_tensor(stats.proprio_std, dtype=torch.float32, device=device),
+        )
+
+
+def _augment_rgb_batch(imgs: torch.Tensor) -> torch.Tensor:
+    """Vectorized Sim2Real photometric augmentation on a ``(B, 3, H, W)`` float32 batch in [0, 1]."""
+    b, _, h, w = imgs.shape
+    dev = imgs.device
+    dtype = imgs.dtype
+
+    brightness = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(-0.18, 0.18)
+    contrast = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(0.78, 1.22)
+    saturation = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(0.75, 1.25)
+    gamma = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(0.82, 1.22)
+    channel_gain = torch.empty((b, 3, 1, 1), device=dev, dtype=dtype).uniform_(0.86, 1.14)
+
+    out = imgs.clamp(1e-4, 1.0).pow(gamma)
+    luma = 0.299 * out[:, 0:1] + 0.587 * out[:, 1:2] + 0.114 * out[:, 2:3]
+    out = luma + (out - luma) * saturation
+    mean = out.mean(dim=(2, 3), keepdim=True)
+    out = (out - mean) * contrast + mean + brightness
+    out = out * channel_gain
+
+    ramp_mask = (torch.rand((b, 1, 1, 1), device=dev, dtype=dtype) < 0.5).to(dtype)
+    gx = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(-0.10, 0.10) * ramp_mask
+    gy = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(-0.10, 0.10) * ramp_mask
+    ramp_x = torch.linspace(-0.5, 0.5, w, device=dev, dtype=dtype).view(1, 1, 1, w)
+    ramp_y = torch.linspace(-0.5, 0.5, h, device=dev, dtype=dtype).view(1, 1, h, 1)
+    out = out + gx * ramp_x + gy * ramp_y
+
+    noise_mask = (torch.rand((b, 1, 1, 1), device=dev, dtype=dtype) < 0.6).to(dtype)
+    sigma = torch.empty((b, 1, 1, 1), device=dev, dtype=dtype).uniform_(0.005, 0.020) * noise_mask
+    out = out + torch.randn_like(out) * sigma
+    return out.clamp_(0.0, 1.0)
+
+
+def _augment_depth_mm_batch(depth_mm: torch.Tensor) -> torch.Tensor:
+    """Vectorized RealSense depth noise, bias, dropouts, and specular cutouts on ``(B, H, W)``."""
+    b, h, w = depth_mm.shape
+    dev = depth_mm.device
+    dtype = depth_mm.dtype
+    zeros = torch.zeros_like(depth_mm)
+
+    valid = depth_mm > 0.0
+    bias_mm = torch.empty((b, 1, 1), device=dev, dtype=dtype).uniform_(-10.0, 10.0)
+    sigma_mm = torch.empty((b, 1, 1), device=dev, dtype=dtype).uniform_(0.0, 5.5)
+    noisy = (depth_mm + bias_mm + torch.randn_like(depth_mm) * sigma_mm).clamp_(min=0.0)
+    d = torch.where(valid, noisy, zeros)
+
+    drop_p = torch.empty((b, 1, 1), device=dev, dtype=dtype).uniform_(0.0, 0.08)
+    d = torch.where(torch.rand_like(d) < drop_p, zeros, d)
+
+    ys = torch.arange(h, device=dev).view(1, h, 1)
+    xs = torch.arange(w, device=dev).view(1, 1, w)
+    apply_cutout = torch.rand((b, 1, 1), device=dev) < 0.30
+    num_boxes = torch.randint(1, 3, (b, 1, 1), device=dev)
+    for box_i in range(2):
+        active = apply_cutout & (num_boxes > box_i)
+        rh = torch.randint(6, max(7, h // 6), (b, 1, 1), device=dev)
+        rw = torch.randint(6, max(7, w // 6), (b, 1, 1), device=dev)
+        y0 = (torch.rand((b, 1, 1), device=dev) * (h - rh).clamp(min=1)).long()
+        x0 = (torch.rand((b, 1, 1), device=dev) * (w - rw).clamp(min=1)).long()
+        in_box = active & (ys >= y0) & (ys < y0 + rh) & (xs >= x0) & (xs < x0 + rw)
+        d = torch.where(in_box, zeros, d)
+
+    full_drop = torch.rand((b, 1, 1), device=dev) < 0.03
+    d = torch.where(full_drop, zeros, d)
+    return d.round_().clamp_(0.0, 65535.0)
+
+
+@torch.no_grad()
+def prepare_batch_on_device(
+    batch: dict[str, torch.Tensor],
+    normalizer_dev: NormalizerDeviceTensors,
+    device: torch.device,
+    *,
+    augment: bool = False,
+    proprio_noise_std: float = 0.0,
+) -> dict[str, torch.Tensor]:
+    """Move a raw or pre-encoded batch to ``device`` and run vectorized GPU augmentation."""
+    if "head_rgbd" in batch:
+        return {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+
+    head_rgb = (
+        batch["head_rgb"].to(device, non_blocking=True).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+    )
+    left_rgb = (
+        batch["left_wrist_rgb"]
+        .to(device, non_blocking=True)
+        .permute(0, 3, 1, 2)
+        .float()
+        .mul_(1.0 / 255.0)
+    )
+    right_rgb = (
+        batch["right_wrist_rgb"]
+        .to(device, non_blocking=True)
+        .permute(0, 3, 1, 2)
+        .float()
+        .mul_(1.0 / 255.0)
+    )
+    depth_mm = batch["head_depth_mm"].to(device, non_blocking=True).float()
+    proprio = batch["proprio"].to(device, non_blocking=True).float()
+
+    if augment:
+        head_rgb = _augment_rgb_batch(head_rgb)
+        left_rgb = _augment_rgb_batch(left_rgb)
+        right_rgb = _augment_rgb_batch(right_rgb)
+        depth_mm = _augment_depth_mm_batch(depth_mm)
+        if proprio_noise_std > 0.0:
+            proprio = proprio + torch.randn_like(proprio) * proprio_noise_std
+            b = proprio.shape[0]
+            grip_bias = torch.randn((b, 6), device=device, dtype=proprio.dtype) * 0.002
+            shaft_bias = torch.randn((b, 2), device=device, dtype=proprio.dtype) * 0.04
+            if proprio.ndim == 3:
+                proprio[:, :, 0:6] += grip_bias[:, None, :]
+                proprio[:, :, 20:22] += shaft_bias[:, None, :]
+            else:
+                proprio[:, 0:6] += grip_bias
+                proprio[:, 20:22] += shaft_bias
+
+    if proprio.ndim == 3:
+        proprio_norm = (
+            proprio - normalizer_dev.proprio_mean[None, None, :]
+        ) / normalizer_dev.proprio_std[None, None, :]
+    else:
+        proprio_norm = (
+            proprio - normalizer_dev.proprio_mean[None, :]
+        ) / normalizer_dev.proprio_std[None, :]
+
+    depth_m = depth_mm * 0.001
+    valid = ((depth_m >= DEPTH_MIN_M) & (depth_m <= DEPTH_MAX_M)).float()
+    norm = ((depth_m - DEPTH_MIN_M) / (DEPTH_MAX_M - DEPTH_MIN_M)).clamp_(0.0, 1.0) * valid
+    head_rgbd = torch.cat([head_rgb, norm.unsqueeze(1), valid.unsqueeze(1)], dim=1)
+
+    return {
+        "head_rgbd": head_rgbd,
+        "left_wrist_rgb": left_rgb,
+        "right_wrist_rgb": right_rgb,
+        "proprio": proprio_norm,
+        "goal": batch["goal"].to(device, non_blocking=True),
+        "actions_cont": batch["actions_cont"].to(device, non_blocking=True),
+        "actions_done": batch["actions_done"].to(device, non_blocking=True),
+        "is_pad": batch["is_pad"].to(device, non_blocking=True),
+    }
 
 
 class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
@@ -273,6 +445,7 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         preload_ram: bool = False,
         proprio_noise_std: float = 0.002,
         phase_boost: float = 1.0,
+        raw_tensors: bool = False,
     ) -> None:
         if not episodes:
             raise ValueError("SkillChunkDataset requires at least one episode")
@@ -285,25 +458,37 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         self.preload_ram = bool(preload_ram)
         self.proprio_noise_std = float(proprio_noise_std)
         self.phase_boost = max(1.0, float(phase_boost))
+        self.raw_tensors = bool(raw_tensors)
 
         self._ram_cache: list[_LoadedEpisode] | None = (
             [_LoadedEpisode(meta.path) for meta in self.episodes] if preload_ram else None
         )
         # Build flat index table (ep_idx, step_t) plus per-sample sampling weights.
-        # When phase_boost > 1.0, upsample high-precision contact/grasp/set-down transitions
-        # (e.g. non-walking Desk-10 rim grasp & Desk-11 placement in Carry) purely from actions.
+        # When an episode includes an explicit ``intervention_mask`` (true DAgger recovery),
+        # apply ``meta.weight`` selectively to the intervention/recovery windows rather than
+        # blindly upweighting hundreds of vanilla cruising steps.
         self._index: list[tuple[int, int]] = []
         self._weights: list[float] = []
         for ep_idx, meta in enumerate(self.episodes):
             ep_actions: NDArray[np.float32] | None = None
-            if self.phase_boost > 1.0:
-                if self._ram_cache is not None:
+            ep_mask: NDArray[np.bool_] | None = None
+            if self._ram_cache is not None:
+                if self.phase_boost > 1.0:
                     ep_actions = self._ram_cache[ep_idx].actions
-                else:
+                ep_mask = self._ram_cache[ep_idx].intervention_mask
+            else:
+                if self.phase_boost > 1.0 or meta.weight > 1.0:
                     with h5py.File(meta.path, "r") as f:
-                        ep_actions = np.asarray(f["actions"][:], dtype=np.float32)
+                        if self.phase_boost > 1.0:
+                            ep_actions = np.asarray(f["actions"][:], dtype=np.float32)
+                        if "intervention_mask" in f:
+                            ep_mask = np.asarray(f["intervention_mask"][:], dtype=np.bool_)
+            has_step_mask = ep_mask is not None and bool(ep_mask.any())
             for t in range(meta.num_steps):
-                w = meta.weight
+                if has_step_mask and ep_mask is not None:
+                    w = meta.weight if bool(ep_mask[t]) else 1.0
+                else:
+                    w = meta.weight
                 if self.phase_boost > 1.0 and ep_actions is not None:
                     if meta.skill == "carry":
                         drive_norm = float(np.linalg.norm(ep_actions[t, 22:25]))
@@ -448,6 +633,26 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
             actions_done[valid_len:] = 1.0
             is_pad[valid_len:] = True
 
+        if self.raw_tensors:
+            actions_cont_norm = (
+                actions_cont - self.normalizer.action_mean[None, :]
+            ) / self.normalizer.action_std[None, :]
+            return {
+                "head_rgb": torch.from_numpy(np.ascontiguousarray(head_rgb_np)),
+                "head_depth_mm": torch.from_numpy(
+                    np.ascontiguousarray(head_depth_np, dtype=np.int32)
+                ),
+                "left_wrist_rgb": torch.from_numpy(np.ascontiguousarray(left_rgb_np)),
+                "right_wrist_rgb": torch.from_numpy(np.ascontiguousarray(right_rgb_np)),
+                "proprio": torch.from_numpy(np.ascontiguousarray(proprio_np, dtype=np.float32)),
+                "goal": torch.from_numpy(
+                    np.ascontiguousarray(goal_np, dtype=np.float32).reshape(GOAL_DIM)
+                ),
+                "actions_cont": torch.from_numpy(actions_cont_norm.astype(np.float32, copy=False)),
+                "actions_done": torch.from_numpy(actions_done),
+                "is_pad": torch.from_numpy(is_pad),
+            }
+
         if self.augment:
             head_depth_np = self._augment_depth_mm(head_depth_np)
             if self.proprio_noise_std > 0.0:
@@ -480,6 +685,26 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         head_rgb_t = torch.from_numpy(head_rgb_np).permute(2, 0, 1).float().div_(255.0)
         left_rgb_t = torch.from_numpy(left_rgb_np).permute(2, 0, 1).float().div_(255.0)
         right_rgb_t = torch.from_numpy(right_rgb_np).permute(2, 0, 1).float().div_(255.0)
+        if self.raw_tensors:
+            actions_cont_norm = (
+                actions_cont - self.normalizer.action_mean[None, :]
+            ) / self.normalizer.action_std[None, :]
+            return {
+                "head_rgb": torch.from_numpy(np.ascontiguousarray(head_rgb_np)),
+                "head_depth_mm": torch.from_numpy(
+                    np.ascontiguousarray(head_depth_np, dtype=np.int32)
+                ),
+                "left_wrist_rgb": torch.from_numpy(np.ascontiguousarray(left_rgb_np)),
+                "right_wrist_rgb": torch.from_numpy(np.ascontiguousarray(right_rgb_np)),
+                "proprio": torch.from_numpy(np.ascontiguousarray(proprio_np, dtype=np.float32)),
+                "goal": torch.from_numpy(
+                    np.ascontiguousarray(goal_np, dtype=np.float32).reshape(GOAL_DIM)
+                ),
+                "actions_cont": torch.from_numpy(actions_cont_norm.astype(np.float32, copy=False)),
+                "actions_done": torch.from_numpy(actions_done),
+                "is_pad": torch.from_numpy(is_pad),
+            }
+
         if self.augment:
             head_rgb_t = self._augment_rgb(head_rgb_t)
             left_rgb_t = self._augment_rgb(left_rgb_t)

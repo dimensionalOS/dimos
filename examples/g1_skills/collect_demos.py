@@ -204,10 +204,11 @@ def _collect_worker_batch(
                     max_seconds=12.0 if max_seconds is None else max_seconds,
                     perturbation_fn=perturb,
                     record_decisions=True,
+                    deferred_render=True,
                 )
                 grade = grade_pick(res, case_id=case.case_id)
                 passed = grade.passed
-                decisions = res.decisions
+                decisions = harness.render_decisions(res.decisions, case.config) if passed else ()
                 goal_for_save = case.goal
                 extra = {
                     "cluttered": case.cluttered,
@@ -229,6 +230,7 @@ def _collect_worker_batch(
                     record_decisions=True,
                     hide_privileged=(pick_act is not None, False),
                     render_stages=(pick_act is not None, True),
+                    deferred_render=(pick_act is None, True),
                 )
                 pick_grade = grade_pick(stage_results[0], case_id=case.case_id)
                 expected_in_tote = (*case.pre_packed_bottles, case.place_goal.target_id)
@@ -240,7 +242,11 @@ def _collect_worker_batch(
                         slot_local_xy=case.target_slot_local_xy,
                     )
                     passed = place_grade.passed
-                    decisions = stage_results[1].decisions
+                    decisions = (
+                        harness.render_decisions(stage_results[1].decisions, case.config)
+                        if passed
+                        else ()
+                    )
                 else:
                     place_grade = grade_place(
                         stage_results[-1],
@@ -273,12 +279,13 @@ def _collect_worker_batch(
                     post_done_hold_ticks=25,
                     load_loose_into_tote_slot=case.sixth_slot_local_xy,
                     record_decisions=True,
+                    deferred_render=True,
                 )
                 grade = grade_carry(res, case_id=case.case_id)
                 passed = grade.passed and (
                     max_carry_retries is None or policy._rim_retries <= max_carry_retries
                 )
-                decisions = res.decisions
+                decisions = harness.render_decisions(res.decisions, case.config) if passed else ()
                 goal_for_save = case.goal
                 extra = {
                     "final_phase": policy.phase,

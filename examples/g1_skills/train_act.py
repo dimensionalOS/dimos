@@ -25,6 +25,7 @@ import argparse
 from contextlib import nullcontext
 import copy
 from dataclasses import replace
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -38,9 +39,11 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from examples.g1_skills.act_policy import ACTConfig, BackboneType, MultiCameraACT
 from examples.g1_skills.demo_dataset import (
     EpisodeMeta,
+    NormalizerDeviceTensors,
     SkillChunkDataset,
     compute_normalizer,
     discover_episodes,
+    prepare_batch_on_device,
 )
 from examples.g1_skills.visuomotor_codec import DEFAULT_IMAGE_SIZE, NormalizerStats
 
@@ -55,25 +58,57 @@ def _resolve_device(requested: str) -> torch.device:
     return torch.device(requested)
 
 
+def _episode_val_score(episode_id: str, seed: int) -> float:
+    """Stable deterministic [0, 1) hash score keyed strictly by ``(seed, episode_id)``.
+
+    Guarantees that appending new data directories (e.g. DAgger rounds) never flips an
+    existing training episode into the validation split and stratifies every source cleanly.
+    """
+    digest = hashlib.blake2b(f"{seed}:{episode_id}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "little") / float(1 << 64)
+
+
 def _split_episodes(
     episodes: list[EpisodeMeta], val_fraction: float, seed: int
 ) -> tuple[list[EpisodeMeta], list[EpisodeMeta]]:
     if len(episodes) <= 1 or val_fraction <= 0.0:
         return list(episodes), list(episodes)
-    rng = np.random.default_rng(seed)
-    order = rng.permutation(len(episodes)).tolist()
-    val_count = max(1, min(len(episodes) - 1, round(len(episodes) * val_fraction)))
-    val_set = set(order[:val_count])
-    train_eps = [ep for i, ep in enumerate(episodes) if i not in val_set]
-    val_eps = [ep for i, ep in enumerate(episodes) if i in val_set]
+    scored = [(_episode_val_score(ep.episode_id, seed), ep) for ep in episodes]
+    train_eps = [ep for score, ep in scored if score >= val_fraction]
+    val_eps = [ep for score, ep in scored if score < val_fraction]
+    # Ensure non-empty train and val splits for tiny unit-test corpora.
+    if not val_eps:
+        ordered = sorted(scored, key=lambda item: item[0])
+        val_eps = [ordered[0][1]]
+        train_eps = [ep for _, ep in ordered[1:]]
+    elif not train_eps:
+        ordered = sorted(scored, key=lambda item: item[0])
+        train_eps = [ordered[-1][1]]
+        val_eps = [ep for _, ep in ordered[:-1]]
     return train_eps, val_eps
 
 
+def _unwrap_model(model: torch.nn.Module) -> MultiCameraACT:
+    orig = getattr(model, "_orig_mod", model)
+    assert isinstance(orig, MultiCameraACT)
+    return orig
+
+
 @torch.no_grad()
-def _update_ema(ema_model: MultiCameraACT, model: MultiCameraACT, decay: float) -> None:
-    for ema_p, p in zip(ema_model.parameters(), model.parameters(), strict=True):
-        ema_p.data.mul_(decay).add_(p.data, alpha=1.0 - decay)
-    for ema_b, b in zip(ema_model.buffers(), model.buffers(), strict=True):
+def _update_ema(
+    ema_model: MultiCameraACT,
+    model: torch.nn.Module,
+    decay: float,
+    ema_float_params: list[torch.Tensor] | None = None,
+    model_float_params: list[torch.Tensor] | None = None,
+) -> None:
+    src = _unwrap_model(model)
+    if ema_float_params is not None and model_float_params is not None and ema_float_params:
+        torch._foreach_lerp_(ema_float_params, model_float_params, 1.0 - decay)
+    else:
+        for ema_p, p in zip(ema_model.parameters(), src.parameters(), strict=True):
+            ema_p.data.mul_(decay).add_(p.data, alpha=1.0 - decay)
+    for ema_b, b in zip(ema_model.buffers(), src.buffers(), strict=True):
         ema_b.copy_(b)
 
 
@@ -83,11 +118,12 @@ def _evaluate_loader(
     loader: DataLoader[dict[str, torch.Tensor]],
     device: torch.device,
     *,
+    normalizer_dev: NormalizerDeviceTensors,
     use_bf16: bool,
     max_batches: int | None = None,
 ) -> dict[str, float]:
     model.eval()
-    totals = {"loss": 0.0, "l1_loss": 0.0, "done_loss": 0.0, "kl_loss": 0.0}
+    totals = {k: torch.zeros((), device=device, dtype=torch.float64) for k in ("loss", "l1_loss", "done_loss", "kl_loss")}
     count = 0
     amp_ctx = (
         torch.amp.autocast("cuda", dtype=torch.bfloat16)
@@ -95,35 +131,39 @@ def _evaluate_loader(
         else nullcontext()
     )
     for batch in loader:
-        batch_dev = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+        batch_dev = prepare_batch_on_device(
+            batch, normalizer_dev, device, augment=False, proprio_noise_std=0.0
+        )
         with amp_ctx:
             losses = model.compute_loss(batch_dev)
         for key in totals:
-            totals[key] += float(losses[key].item())
+            totals[key] = totals[key] + losses[key].detach().to(torch.float64)
         count += 1
         if max_batches is not None and count >= max_batches:
             break
     model.train()
-    return {k: v / max(1, count) for k, v in totals.items()}
+    denom = max(1, count)
+    return {k: float(v.item()) / denom for k, v in totals.items()}
 
 
 def _save_checkpoint(
     path: Path,
     *,
-    model: MultiCameraACT,
+    model: torch.nn.Module,
     ema_model: MultiCameraACT,
     normalizer: NormalizerStats,
     step: int,
     val_metrics: dict[str, float],
 ) -> None:
+    raw_model = _unwrap_model(model)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     torch.save(
         {
             "step": step,
-            "config": model.config.to_dict(),
+            "config": raw_model.config.to_dict(),
             "normalizer": normalizer.to_dict(),
-            "model_state": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+            "model_state": {k: v.detach().cpu() for k, v in raw_model.state_dict().items()},
             "ema_state": {k: v.detach().cpu() for k, v in ema_model.state_dict().items()},
             "val_metrics": val_metrics,
         },
@@ -166,6 +206,7 @@ def train_act(
     preload_ram: bool = False,
     device_str: str = "auto",
     use_bf16: bool = True,
+    compile_model: bool = False,
     resume_from: Path | None = None,
     seed: int = 42,
 ) -> dict[str, Any]:
@@ -188,7 +229,9 @@ def train_act(
         ckpt = torch.load(resume_from, map_location="cpu", weights_only=False)
         cfg = ACTConfig.from_dict(ckpt["config"])
         normalizer = NormalizerStats.from_dict(ckpt["normalizer"])
+        # Skip ImageNet weight download on resume while preserving cfg.pretrained in metadata.
         model = MultiCameraACT(replace(cfg, pretrained=False)).to(device)
+        model.config = cfg
         model.load_state_dict(ckpt["model_state"])
         ema_model = copy.deepcopy(model)
         if ckpt.get("ema_state") is not None:
@@ -216,16 +259,20 @@ def train_act(
         model = MultiCameraACT(cfg).to(device)
         ema_model = copy.deepcopy(model)
 
+    use_gpu_aug = device.type == "cuda"
+    normalizer_dev = NormalizerDeviceTensors.from_stats(normalizer, device)
+
     train_ds = SkillChunkDataset(
         train_eps,
         normalizer,
         chunk_size=cfg.chunk_size,
         proprio_history_steps=cfg.proprio_history_steps,
         proprio_history_stride=cfg.proprio_history_stride,
-        augment=True,
+        augment=not use_gpu_aug,
         preload_ram=preload_ram,
         proprio_noise_std=proprio_noise_std,
         phase_boost=phase_boost,
+        raw_tensors=use_gpu_aug,
     )
     val_ds = SkillChunkDataset(
         val_eps,
@@ -235,9 +282,11 @@ def train_act(
         proprio_history_stride=cfg.proprio_history_stride,
         augment=False,
         preload_ram=preload_ram,
+        raw_tensors=use_gpu_aug,
     )
 
     eff_batch = min(batch_size, len(train_ds))
+    val_batch_size = max(batch_size, 256) if device.type == "cuda" else batch_size
     use_weighted = any(abs(w - 1.0) > 1e-6 for w in train_ds.sample_weights)
     sampler = (
         WeightedRandomSampler(
@@ -261,20 +310,23 @@ def train_act(
     )
     val_loader = DataLoader(
         val_ds,
-        batch_size=min(batch_size, len(val_ds)),
+        batch_size=min(val_batch_size, len(val_ds)),
         shuffle=False,
         num_workers=min(2, num_workers),
         pin_memory=pin,
         drop_last=False,
     )
 
-    # Apply reduced LR to pretrained visual backbones if enabled.
+    # Apply reduced LR to visual backbones on BOTH fresh pretrained runs AND resumed fine-tunes.
+    use_backbone_scale = (pretrained or cfg.pretrained or resume_from is not None) and (
+        backbone_lr_scale != 1.0
+    )
     backbone_params = []
     other_params = []
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
-        if pretrained and ("head_backbone" in name or "wrist_backbone" in name):
+        if use_backbone_scale and ("head_backbone" in name or "wrist_backbone" in name):
             backbone_params.append(p)
         else:
             other_params.append(p)
@@ -282,6 +334,13 @@ def train_act(
     if backbone_params:
         param_groups.append({"params": backbone_params, "lr": lr * backbone_lr_scale})
     optimizer = torch.optim.AdamW(param_groups, weight_decay=weight_decay)
+
+    ema_float_params = [p.data for p in ema_model.parameters() if p.is_floating_point()]
+    model_float_params = [p.data for p in model.parameters() if p.is_floating_point()]
+
+    compute_loss_fn = model.compute_loss
+    if compile_model and device.type == "cuda":
+        compute_loss_fn = torch.compile(model.compute_loss)  # type: ignore[assignment]
 
     def _lr_mult(step_i: int) -> float:
         if warmup_steps > 0 and step_i < warmup_steps:
@@ -300,7 +359,8 @@ def train_act(
     model.train()
 
     amp_enabled = use_bf16 and device.type == "cuda"
-    running = {"loss": 0.0, "l1_loss": 0.0, "done_loss": 0.0, "kl_loss": 0.0}
+    loss_keys = ("loss", "l1_loss", "done_loss", "kl_loss")
+    running = {k: torch.zeros((), device=device, dtype=torch.float64) for k in loss_keys}
     running_n = 0
 
     for step_i in range(1, steps + 1):
@@ -310,7 +370,13 @@ def train_act(
             train_iter = iter(train_loader)
             batch = next(train_iter)
 
-        batch_dev = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+        batch_dev = prepare_batch_on_device(
+            batch,
+            normalizer_dev,
+            device,
+            augment=use_gpu_aug,
+            proprio_noise_std=proprio_noise_std if use_gpu_aug else 0.0,
+        )
         optimizer.zero_grad(set_to_none=True)
         amp_ctx = (
             torch.amp.autocast("cuda", dtype=torch.bfloat16) if amp_enabled else nullcontext()
@@ -319,26 +385,39 @@ def train_act(
             min(1.0, float(step_i) / float(warmup_steps)) if warmup_steps > 0 else 1.0
         )
         with amp_ctx:
-            losses = model.compute_loss(batch_dev, kl_scale=kl_scale)
+            losses = compute_loss_fn(batch_dev, kl_scale=kl_scale)
             loss = losses["loss"]
 
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
         scheduler.step()
-        _update_ema(ema_model, model, ema_decay)
+        _update_ema(
+            ema_model,
+            model,
+            ema_decay,
+            ema_float_params=ema_float_params,
+            model_float_params=model_float_params,
+        )
 
-        for key in running:
-            running[key] += float(losses[key].item())
+        for key in loss_keys:
+            running[key] = running[key] + losses[key].detach().to(torch.float64)
         running_n += 1
 
         if step_i % eval_every == 0 or step_i == steps:
+            # Evaluate 100% of validation episodes across all data directories (no truncation!).
             val_metrics = _evaluate_loader(
-                ema_model, val_loader, device, use_bf16=amp_enabled, max_batches=32
+                ema_model,
+                val_loader,
+                device,
+                normalizer_dev=normalizer_dev,
+                use_bf16=amp_enabled,
+                max_batches=None,
             )
             last_val = val_metrics
-            train_avg = {k: round(v / max(1, running_n), 5) for k, v in running.items()}
-            running = {k: 0.0 for k in running}
+            denom = max(1, running_n)
+            train_avg = {k: round(float(running[k].item()) / denom, 5) for k in loss_keys}
+            running = {k: torch.zeros((), device=device, dtype=torch.float64) for k in loss_keys}
             running_n = 0
             row = {
                 "step": step_i,
@@ -370,15 +449,25 @@ def train_act(
                     val_metrics=val_metrics,
                 )
 
+    val_sources: dict[str, int] = {}
+    for ep in val_eps:
+        parent_tag = ep.path.parent.parent.name if ep.path.parent.name == "episodes" else ep.path.parent.name
+        val_sources[parent_tag] = val_sources.get(parent_tag, 0) + 1
+
     summary = {
         "skill": skill,
         "device": str(device),
         "backbone": cfg.backbone,
         "pretrained": cfg.pretrained,
+        "backbone_lr_scaled": use_backbone_scale,
+        "gpu_augment": use_gpu_aug,
+        "compiled": bool(compile_model and device.type == "cuda"),
         "chunk_size": cfg.chunk_size,
         "d_model": cfg.d_model,
         "train_episodes": len(train_eps),
         "val_episodes": len(val_eps),
+        "val_samples": len(val_ds),
+        "val_sources": val_sources,
         "train_samples": len(train_ds),
         "steps": steps,
         "best_val_l1": round(best_val_l1, 5),
@@ -425,6 +514,7 @@ def main() -> None:
     parser.add_argument("--preload-ram", action="store_true")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--no-bf16", action="store_true")
+    parser.add_argument("--compile", action="store_true")
     parser.add_argument("--resume-from", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -462,6 +552,7 @@ def main() -> None:
         preload_ram=args.preload_ram,
         device_str=args.device,
         use_bf16=not args.no_bf16,
+        compile_model=args.compile,
         resume_from=args.resume_from,
         seed=args.seed,
     )

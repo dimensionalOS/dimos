@@ -36,7 +36,6 @@ from typing import Any
 
 import numpy as np
 
-from dimos.autoresearch.sampling import SuccessGuidedSampler
 from dimos.robot.unitree.g1.skill_control import (
     SkillAction,
     SkillGoal,
@@ -62,11 +61,65 @@ from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlace
 from examples.g1_skills.visuomotor_codec import DEFAULT_IMAGE_SIZE
 
 
-class InterventionDAggerPolicy:
-    """Executes student actions until deviation threshold, then hands off to teacher.
+class FailureGuidedSampler:
+    """Deterministic-seed failure-targeting sampler without within-round replacement.
 
-    Records exact aligned ``(proprio, sensors, teacher_action)`` supervision tuples at
-    every 10 Hz decision tick visited during the rollout.
+    Unlike ``p*(1-p)`` (which downweights 1-shot deterministic failures ``[False]`` 7x
+    below unvisited seeds), this sampler explicitly prioritizes observed failing seeds
+    above unvisited seeds and unvisited seeds above passing seeds, and draws unique
+    pool indices without replacement within each round.
+    """
+
+    def __init__(
+        self,
+        size: int,
+        *,
+        unvisited_weight: float = 0.65,
+        pass_weight: float = 0.12,
+        fail_base_weight: float = 0.25,
+        fail_slope: float = 1.50,
+        recent_window: int = 4,
+    ) -> None:
+        self._outcomes: list[list[bool]] = [[] for _ in range(size)]
+        self.unvisited_weight = float(unvisited_weight)
+        self.pass_weight = float(pass_weight)
+        self.fail_base_weight = float(fail_base_weight)
+        self.fail_slope = float(fail_slope)
+        self.recent_window = max(1, int(recent_window))
+
+    def observe(self, index: int, success: bool) -> None:
+        self._outcomes[index].append(bool(success))
+
+    def probabilities(self) -> np.ndarray[Any, Any]:
+        weights = np.empty(len(self._outcomes), dtype=np.float64)
+        for i, hist in enumerate(self._outcomes):
+            if not hist:
+                weights[i] = self.unvisited_weight
+            else:
+                recent = hist[-self.recent_window :]
+                fail_rate = 1.0 - (sum(recent) / float(len(recent)))
+                if fail_rate > 0.0:
+                    weights[i] = self.fail_base_weight + self.fail_slope * fail_rate
+                else:
+                    weights[i] = self.pass_weight
+        weights /= weights.sum()
+        return weights
+
+    def sample(self, rng: np.random.Generator, count: int) -> np.ndarray[Any, Any]:
+        p = self.probabilities()
+        n = len(p)
+        replace = count > n
+        return np.asarray(rng.choice(n, size=count, replace=replace, p=p), dtype=np.int64)
+
+
+class InterventionDAggerPolicy:
+    """Debounced intermittent-recovery DAgger policy with student handback.
+
+    Lets the camera-only student drive through benign open-loop chunk variance, triggers
+    teacher takeover only on sustained divergence (or premature ``done``), hands control
+    back to the student once back inside the corridor (clearing the stale chunk buffer),
+    and labels every visited 10 Hz state with exact continuous expert actions plus an
+    ``intervention_mask`` marking student-drift lead-in and teacher-recovery windows.
     """
 
     def __init__(
@@ -74,21 +127,32 @@ class InterventionDAggerPolicy:
         student: VisuomotorSkillPolicy,
         teacher: SkillPolicy,
         *,
-        intervene_pos_m: float = 0.040,
-        intervene_open: float = 0.40,
-        intervene_vel: float = 0.16,
-        always_takeover_after_intervene: bool = True,
+        intervene_pos_m: float = 0.080,
+        intervene_open: float = 0.50,
+        intervene_vel: float = 0.28,
+        intervene_streak: int = 3,
+        min_takeover_steps: int = 12,
+        handback_ratio: float = 0.50,
+        always_takeover_after_intervene: bool = False,
     ) -> None:
         self.student = student
         self.teacher = teacher
         self.intervene_pos_m = float(intervene_pos_m)
         self.intervene_open = float(intervene_open)
         self.intervene_vel = float(intervene_vel)
+        self.intervene_streak = max(1, int(intervene_streak))
+        self.min_takeover_steps = max(1, int(min_takeover_steps))
+        self.handback_ratio = float(handback_ratio)
         self.always_takeover_after_intervene = bool(always_takeover_after_intervene)
         self.taken_over: bool = False
         self.intervene_step: int | None = None
+        self.intervention_steps: list[int] = []
+        self.intervention_count: int = 0
         self.student_steps: int = 0
         self.teacher_steps: int = 0
+        self._div_streak: int = 0
+        self._takeover_age: int = 0
+        self._step_is_teacher: list[bool] = []
         self.labeled_records: list[DecisionRecord] = []
 
     def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
@@ -96,9 +160,43 @@ class InterventionDAggerPolicy:
         self.teacher.reset(goal, proprio)
         self.taken_over = False
         self.intervene_step = None
+        self.intervention_steps.clear()
+        self.intervention_count = 0
         self.student_steps = 0
         self.teacher_steps = 0
+        self._div_streak = 0
+        self._takeover_age = 0
+        self._step_is_teacher.clear()
         self.labeled_records.clear()
+
+    def build_intervention_mask(self, lead_in_steps: int = 10) -> np.ndarray[Any, Any]:
+        """Return boolean mask marking student-drift lead-in and teacher-recovery steps."""
+        n = len(self._step_is_teacher)
+        mask = np.zeros(n, dtype=np.bool_)
+        for t, is_t in enumerate(self._step_is_teacher):
+            if is_t:
+                mask[max(0, t - lead_in_steps) : t + 1] = True
+        return mask
+
+    @staticmethod
+    def _action_errors(
+        student_action: SkillAction, expert_action: SkillAction
+    ) -> tuple[float, float, float, bool]:
+        s_grips = wrist_to_grip(student_action.wrists, student_action.wrist_quat)
+        e_grips = wrist_to_grip(expert_action.wrists, expert_action.wrist_quat)
+        pos_err = float(np.linalg.norm(s_grips - e_grips, axis=-1).max())
+        open_err = max(
+            abs(student_action.openings[0] - expert_action.openings[0]),
+            abs(student_action.openings[1] - expert_action.openings[1]),
+        )
+        vel_err = float(
+            np.linalg.norm(
+                np.asarray(student_action.drive, dtype=np.float64)
+                - np.asarray(expert_action.drive, dtype=np.float64)
+            )
+        )
+        premature_done = bool(student_action.done and not expert_action.done)
+        return pos_err, open_err, vel_err, premature_done
 
     def act(
         self,
@@ -125,41 +223,68 @@ class InterventionDAggerPolicy:
         if not self.taken_over:
             # Student strictly receives cameras + proprioception only (zero privileged leakage).
             student_action = self.student.act(proprio, sensors=sensors, privileged=None)
-            s_grips = wrist_to_grip(student_action.wrists, student_action.wrist_quat)
-            e_grips = wrist_to_grip(expert_action.wrists, expert_action.wrist_quat)
-            pos_err = float(np.linalg.norm(s_grips - e_grips, axis=-1).max())
-            open_err = max(
-                abs(student_action.openings[0] - expert_action.openings[0]),
-                abs(student_action.openings[1] - expert_action.openings[1]),
+            pos_err, open_err, vel_err, premature_done = self._action_errors(
+                student_action, expert_action
             )
-            vel_err = float(
-                np.linalg.norm(
-                    np.asarray(student_action.drive, dtype=np.float64)
-                    - np.asarray(expert_action.drive, dtype=np.float64)
-                )
-            )
-            premature_done = student_action.done and not expert_action.done
-            if (
+            diverged = (
                 pos_err > self.intervene_pos_m
                 or open_err > self.intervene_open
                 or vel_err > self.intervene_vel
-                or premature_done
-            ):
-                if self.always_takeover_after_intervene:
-                    self.taken_over = True
+            )
+            self._div_streak = self._div_streak + 1 if diverged else 0
+            if premature_done or self._div_streak >= self.intervene_streak:
+                self.taken_over = True
+                self._takeover_age = 0
+                self._div_streak = 0
+                self.intervention_count += 1
+                self.intervention_steps.append(step_i)
                 if self.intervene_step is None:
                     self.intervene_step = step_i
+                self._step_is_teacher.append(True)
                 self.teacher_steps += 1
                 return expert_action
+            self._step_is_teacher.append(False)
             self.student_steps += 1
             return student_action
 
+        self._takeover_age += 1
+        if (
+            not self.always_takeover_after_intervene
+            and self._takeover_age >= self.min_takeover_steps
+        ):
+            # Force fresh inference from the rescued state to test handback readiness.
+            if hasattr(self.student, "_action_buffer"):
+                self.student._action_buffer.clear()
+            student_action = self.student.act(proprio, sensors=sensors, privileged=None)
+            pos_err, open_err, vel_err, premature_done = self._action_errors(
+                student_action, expert_action
+            )
+            back_in_corridor = (
+                not premature_done
+                and pos_err <= self.handback_ratio * self.intervene_pos_m
+                and open_err <= self.handback_ratio * self.intervene_open
+                and vel_err <= self.handback_ratio * self.intervene_vel
+            )
+            if back_in_corridor:
+                self.taken_over = False
+                self._takeover_age = 0
+                self._div_streak = 0
+                self._step_is_teacher.append(False)
+                self.student_steps += 1
+                return student_action
+            if hasattr(self.student, "_action_buffer"):
+                self.student._action_buffer.clear()
+        elif hasattr(self.student, "_record_proprio"):
+            # Keep student's proprioception history ring continuous during teacher takeover.
+            self.student._record_proprio(proprio)
+
+        self._step_is_teacher.append(True)
         self.teacher_steps += 1
         return expert_action
 
 
-def _load_sgs(path: Path, pool_size: int) -> tuple[SuccessGuidedSampler, dict[int, list[bool]]]:
-    sampler = SuccessGuidedSampler(size=pool_size)
+def _load_sgs(path: Path, pool_size: int) -> tuple[FailureGuidedSampler, dict[int, list[bool]]]:
+    sampler = FailureGuidedSampler(size=pool_size)
     history: dict[int, list[bool]] = {}
     if path.exists():
         raw = json.loads(path.read_text())
@@ -199,6 +324,10 @@ def _dagger_worker_batch(
     intervene_pos_m: float,
     intervene_open: float,
     intervene_vel: float,
+    intervene_streak: int,
+    min_takeover_steps: int,
+    handback_ratio: float,
+    always_takeover_after_intervene: bool,
     collect_on_pass: bool,
     image_size: tuple[int, int],
     wide: bool = False,
@@ -310,6 +439,7 @@ def _dagger_worker_batch(
             saved = False
             rescue_passed = False
             intervene_step: int | None = None
+            intervention_count = 0
             student_steps = 0
             teacher_steps = 0
             ep_path: Path | None = None
@@ -324,6 +454,10 @@ def _dagger_worker_batch(
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
                         intervene_vel=intervene_vel,
+                        intervene_streak=intervene_streak,
+                        min_takeover_steps=min_takeover_steps,
+                        handback_ratio=handback_ratio,
+                        always_takeover_after_intervene=always_takeover_after_intervene,
                     )
                     res = harness.run_episode(case.config, case.goal, dagger_pol, max_seconds=12.0)
                     rescue_passed = grade_pick(res, case_id=case.case_id).passed
@@ -339,6 +473,10 @@ def _dagger_worker_batch(
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
                         intervene_vel=intervene_vel,
+                        intervene_streak=intervene_streak,
+                        min_takeover_steps=min_takeover_steps,
+                        handback_ratio=handback_ratio,
+                        always_takeover_after_intervene=always_takeover_after_intervene,
                     )
                     stages_res = harness.run_chained_episode(
                         case.config,
@@ -368,6 +506,10 @@ def _dagger_worker_batch(
                         intervene_pos_m=intervene_pos_m,
                         intervene_open=intervene_open,
                         intervene_vel=intervene_vel,
+                        intervene_streak=intervene_streak,
+                        min_takeover_steps=min_takeover_steps,
+                        handback_ratio=handback_ratio,
+                        always_takeover_after_intervene=always_takeover_after_intervene,
                     )
                     res = harness.run_episode(
                         case.config,
@@ -381,11 +523,13 @@ def _dagger_worker_batch(
                     goal_for_save = case.goal
 
                 intervene_step = dagger_pol.intervene_step
+                intervention_count = dagger_pol.intervention_count
                 student_steps = dagger_pol.student_steps
                 teacher_steps = dagger_pol.teacher_steps
                 if rescue_passed and dagger_pol.labeled_records:
                     ep_id = f"dagger_r{round_idx:02d}_{skill}_{case.case_id}_{seq_k:03d}"
                     ep_path = ep_dir / f"{ep_id}.h5"
+                    mask = dagger_pol.build_intervention_mask(lead_in_steps=10)
                     save_episode_h5(
                         ep_path,
                         episode_id=ep_id,
@@ -395,17 +539,22 @@ def _dagger_worker_batch(
                         seed=int(case.config.seed),
                         source=f"dagger_r{round_idx:02d}",
                         image_size=image_size,
+                        intervention_mask=mask,
                         extra_attrs={
                             "round": round_idx,
                             "pool_idx": pool_idx,
                             "probe_passed": probe_passed,
                             "intervene_step": intervene_step,
+                            "intervention_count": intervention_count,
+                            "intervention_steps": dagger_pol.intervention_steps,
                             "student_steps": student_steps,
                             "teacher_steps": teacher_steps,
+                            "masked_steps": int(mask.sum()),
                         },
                     )
                     saved = True
 
+            total_steps = student_steps + teacher_steps
             rows.append(
                 {
                     "pool_idx": pool_idx,
@@ -415,8 +564,12 @@ def _dagger_worker_batch(
                     "rescue_passed": rescue_passed,
                     "saved": saved,
                     "intervene_step": intervene_step,
+                    "intervention_count": intervention_count,
                     "student_steps": student_steps,
                     "teacher_steps": teacher_steps,
+                    "student_fraction": (
+                        round(student_steps / total_steps, 3) if total_steps > 0 else 0.0
+                    ),
                     "wall_s": round(time.perf_counter() - t0, 2),
                     "path": str(ep_path) if ep_path is not None else None,
                 }
@@ -440,14 +593,18 @@ def run_dagger_round(
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
     pick_exec_horizon: int | None = None,
-    intervene_pos_m: float = 0.040,
-    intervene_open: float = 0.40,
-    intervene_vel: float = 0.16,
+    intervene_pos_m: float = 0.080,
+    intervene_open: float = 0.50,
+    intervene_vel: float = 0.28,
+    intervene_streak: int = 3,
+    min_takeover_steps: int = 12,
+    handback_ratio: float = 0.50,
+    always_takeover_after_intervene: bool = False,
     collect_on_pass: bool = False,
     seed: int = 0,
     wide: bool = False,
 ) -> dict[str, Any]:
-    """Run one SGS-guided DAgger round, updating sampler state and saving rescue shards."""
+    """Run one failure-guided DAgger round, updating sampler state and saving rescue shards."""
     t0 = time.perf_counter()
     output_dir.mkdir(parents=True, exist_ok=True)
     sgs_path = output_dir / "sgs_state.json"
@@ -480,6 +637,10 @@ def run_dagger_round(
             intervene_pos_m=intervene_pos_m,
             intervene_open=intervene_open,
             intervene_vel=intervene_vel,
+            intervene_streak=intervene_streak,
+            min_takeover_steps=min_takeover_steps,
+            handback_ratio=handback_ratio,
+            always_takeover_after_intervene=always_takeover_after_intervene,
             collect_on_pass=collect_on_pass,
             image_size=DEFAULT_IMAGE_SIZE,
             wide=wide,
@@ -507,6 +668,10 @@ def run_dagger_round(
                     intervene_pos_m=intervene_pos_m,
                     intervene_open=intervene_open,
                     intervene_vel=intervene_vel,
+                    intervene_streak=intervene_streak,
+                    min_takeover_steps=min_takeover_steps,
+                    handback_ratio=handback_ratio,
+                    always_takeover_after_intervene=always_takeover_after_intervene,
                     collect_on_pass=collect_on_pass,
                     image_size=DEFAULT_IMAGE_SIZE,
                     wide=wide,
@@ -525,15 +690,28 @@ def run_dagger_round(
     _save_sgs(sgs_path, history, round_idx)
 
     probe_passed = sum(1 for r in rows if r["probe_passed"])
-    saved = sum(1 for r in rows if r["saved"])
+    saved_rows = [r for r in rows if r["saved"]]
+    saved = len(saved_rows)
+    mean_student_frac = (
+        round(sum(float(r.get("student_fraction", 0.0)) for r in saved_rows) / saved, 3)
+        if saved > 0
+        else 0.0
+    )
+    int_steps = sorted(
+        int(r["intervene_step"]) for r in saved_rows if r.get("intervene_step") is not None
+    )
+    median_int_step = int_steps[len(int_steps) // 2] if int_steps else None
     summary = {
         "skill": skill,
         "round": round_idx,
         "checkpoint": str(checkpoint),
         "sampled": len(rows),
+        "unique_pool_indices": len({int(r["pool_idx"]) for r in rows}),
         "probe_passed": probe_passed,
         "probe_success_rate": round(probe_passed / max(1, len(rows)), 4),
         "rescues_saved": saved,
+        "mean_saved_student_fraction": mean_student_frac,
+        "median_saved_intervene_step": median_int_step,
         "wall_s": round(time.perf_counter() - t0, 2),
         "trials": rows,
     }
@@ -559,9 +737,13 @@ def main() -> None:
     parser.add_argument("--temporal-ensemble-k", type=float, default=0.01)
     parser.add_argument("--exec-horizon", type=int, default=1)
     parser.add_argument("--pick-exec-horizon", type=int, default=None)
-    parser.add_argument("--intervene-pos-m", type=float, default=0.040)
-    parser.add_argument("--intervene-open", type=float, default=0.40)
-    parser.add_argument("--intervene-vel", type=float, default=0.16)
+    parser.add_argument("--intervene-pos-m", type=float, default=0.080)
+    parser.add_argument("--intervene-open", type=float, default=0.50)
+    parser.add_argument("--intervene-vel", type=float, default=0.28)
+    parser.add_argument("--intervene-streak", type=int, default=3)
+    parser.add_argument("--min-takeover-steps", type=int, default=12)
+    parser.add_argument("--handback-ratio", type=float, default=0.50)
+    parser.add_argument("--permanent-takeover", action="store_true")
     parser.add_argument("--collect-on-pass", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--wide", action="store_true")
@@ -585,6 +767,10 @@ def main() -> None:
         intervene_pos_m=args.intervene_pos_m,
         intervene_open=args.intervene_open,
         intervene_vel=args.intervene_vel,
+        intervene_streak=args.intervene_streak,
+        min_takeover_steps=args.min_takeover_steps,
+        handback_ratio=args.handback_ratio,
+        always_takeover_after_intervene=args.permanent_takeover,
         collect_on_pass=args.collect_on_pass,
         seed=args.seed,
         wide=args.wide,

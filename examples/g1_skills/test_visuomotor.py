@@ -332,7 +332,7 @@ def test_intervention_dagger_takeover_and_labeling() -> None:
             )
 
     teacher = _FarTeacher()
-    dagger = InterventionDAggerPolicy(student, teacher, intervene_pos_m=0.02)
+    dagger = InterventionDAggerPolicy(student, teacher, intervene_pos_m=0.02, intervene_streak=1)
     goal = SkillGoal(verb="pick", target_id="Amber02", hand=0)
     p0 = _dummy_proprio(0)
     dagger.reset(goal, p0)
@@ -818,4 +818,206 @@ def test_spawned_act_policy_worker_matches_in_process(tmp_path: Path) -> None:
                 assert a_spawn.done == a_cpu.done
     finally:
         spawned_factory._mps_client.close()  # type: ignore[attr-defined]
+
+
+def test_split_episodes_stable_across_dataset_growth_and_full_val_coverage(tmp_path: Path) -> None:
+    """Hash split never leaks train->val on dataset growth, and val evaluates all data dirs."""
+    from examples.g1_skills.demo_dataset import EpisodeMeta
+    from examples.g1_skills.train_act import _split_episodes
+
+    base_eps = [
+        EpisodeMeta(
+            path=tmp_path / "base" / "episodes" / f"base_{i:03d}.h5",
+            episode_id=f"base_{i:03d}",
+            skill="carry",
+            source="teacher",
+            num_steps=10,
+            seed=i,
+        )
+        for i in range(60)
+    ]
+    base_train, base_val = _split_episodes(base_eps, val_fraction=0.15, seed=42)
+    base_train_ids = {ep.episode_id for ep in base_train}
+    base_val_ids = {ep.episode_id for ep in base_val}
+    assert base_train_ids and base_val_ids
+
+    extra_eps = [
+        EpisodeMeta(
+            path=tmp_path / "dagger" / "episodes" / f"dagger_{i:03d}.h5",
+            episode_id=f"dagger_{i:03d}",
+            skill="carry",
+            source="dagger_r01",
+            num_steps=10,
+            seed=1000 + i,
+            weight=3.0,
+        )
+        for i in range(40)
+    ]
+    grown_train, grown_val = _split_episodes(base_eps + extra_eps, val_fraction=0.15, seed=42)
+    grown_train_ids = {ep.episode_id for ep in grown_train}
+    grown_val_ids = {ep.episode_id for ep in grown_val}
+
+    # Zero train -> val leakage for existing episodes, and both sources represented in val.
+    assert base_train_ids.issubset(grown_train_ids)
+    assert base_train_ids.isdisjoint(grown_val_ids)
+    assert base_val_ids.issubset(grown_val_ids)
+    assert any(eid.startswith("dagger_") for eid in grown_val_ids)
+
+
+def test_raw_tensors_and_gpu_batch_prep_match_cpu_dataset(tmp_path: Path) -> None:
+    """raw_tensors=True + prepare_batch_on_device matches CPU SkillChunkDataset exactly (no aug) and supports aug."""
+    from torch.utils.data import DataLoader
+
+    from examples.g1_skills.demo_dataset import NormalizerDeviceTensors, prepare_batch_on_device
+
+    data_dir = tmp_path / "raw_ds"
+    goal = SkillGoal(verb="place", target_id="Amber02", hand=0, metadata={"slot_idx": 2})
+    decisions = []
+    for t in range(8):
+        p = _dummy_proprio(t)
+        s = _dummy_sensors(t)
+        act = SkillAction.from_grips(
+            grips=p.grips, wrist_quat=p.wrist_quat, openings=(0.4, 1.0), pitch=0.1, yaw=0.05, done=(t == 7)
+        )
+        decisions.append(
+            DecisionRecord(decision_idx=t, tick=t * 5, sim_time=0.1 * t, proprio=p, sensors=s, action=act)
+        )
+    mask = np.array([False, False, True, True, True, False, False, False], dtype=np.bool_)
+    save_episode_h5(
+        data_dir / "episodes" / "place_000.h5",
+        episode_id="place_000",
+        skill="place",
+        goal=goal,
+        decisions=decisions,
+        seed=7,
+        source="dagger_r01",
+        intervention_mask=mask,
+    )
+    metas = discover_episodes([data_dir], skill="place", dagger_weight=3.0)
+    norm = compute_normalizer(metas)
+
+    ds_cpu = SkillChunkDataset(metas, norm, chunk_size=4, proprio_history_steps=2, augment=False, raw_tensors=False)
+    ds_raw = SkillChunkDataset(metas, norm, chunk_size=4, proprio_history_steps=2, augment=False, raw_tensors=True)
+    # Selective intervention_mask weighting: only steps 2..4 get 3.0x weight.
+    assert ds_raw.sample_weights == [1.0, 1.0, 3.0, 3.0, 3.0, 1.0, 1.0, 1.0]
+
+    cpu_batch = next(iter(DataLoader(ds_cpu, batch_size=4, shuffle=False)))
+    raw_batch = next(iter(DataLoader(ds_raw, batch_size=4, shuffle=False)))
+    norm_dev = NormalizerDeviceTensors.from_stats(norm, torch.device("cpu"))
+    prepped = prepare_batch_on_device(raw_batch, norm_dev, torch.device("cpu"), augment=False)
+    for key in ("head_rgbd", "left_wrist_rgb", "right_wrist_rgb", "proprio", "goal", "actions_cont", "actions_done"):
+        torch.testing.assert_close(prepped[key], cpu_batch[key], atol=1e-5, rtol=1e-5)
+
+    aug_prepped = prepare_batch_on_device(
+        raw_batch, norm_dev, torch.device("cpu"), augment=True, proprio_noise_std=0.004
+    )
+    assert aug_prepped["head_rgbd"].shape == cpu_batch["head_rgbd"].shape
+    assert float(aug_prepped["head_rgbd"][:, :3].min()) >= 0.0
+    assert float(aug_prepped["head_rgbd"][:, :3].max()) <= 1.0
+
+
+def test_failure_guided_sampler_prioritizes_failures_without_replacement() -> None:
+    """FailureGuidedSampler upweights [False] > unvisited > [True] and never duplicates within a round."""
+    from examples.g1_skills.dagger import FailureGuidedSampler
+
+    sampler = FailureGuidedSampler(size=20)
+    sampler.observe(0, False)
+    sampler.observe(1, True)
+    probs = sampler.probabilities()
+    # Failed seed strictly higher than unvisited, unvisited strictly higher than passed.
+    assert probs[0] > probs[2] > probs[1]
+    assert probs[0] > 2.0 * probs[2]
+    assert probs[0] > 10.0 * probs[1]
+
+    rng = np.random.default_rng(123)
+    draw = sampler.sample(rng, 15).tolist()
+    assert len(draw) == 15
+    assert len(set(draw)) == 15
+
+
+def test_intervention_dagger_debounces_and_hands_back_control() -> None:
+    """InterventionDAggerPolicy ignores 1-tick blips, intervenes on sustained drift, and hands back."""
+    from examples.g1_skills.dagger import InterventionDAggerPolicy
+
+    class _ScriptedPolicy:
+        def __init__(self, xs: list[float]) -> None:
+            self._xs = xs
+            self._i = 0
+            self._action_buffer = [1, 2, 3]
+
+        def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+            _ = (goal, proprio)
+            self._i = 0
+
+        def _record_proprio(self, proprio: SkillProprioception) -> None:
+            _ = proprio
+
+        def act(
+            self, proprio: SkillProprioception, *, sensors: SkillSensorPacket | None = None, privileged: Any = None
+        ) -> SkillAction:
+            _ = (sensors, privileged)
+            x = self._xs[min(self._i, len(self._xs) - 1)]
+            self._i += 1
+            grips = proprio.grips.copy()
+            grips[0, 0] = x
+            return SkillAction.from_grips(grips=grips, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0))
+
+    # Teacher always wants x=0.30.
+    # Student: 1-tick blip (0.45 at t=1) -> benign (0.31) -> sustained drift (0.45 at t=4,5,6) -> recovers (0.31).
+    student_xs = [0.30, 0.45, 0.31, 0.31, 0.45, 0.45, 0.45, 0.31, 0.31, 0.31, 0.31, 0.31]
+    teacher_xs = [0.30] * 20
+    student = _ScriptedPolicy(student_xs)
+    teacher = _ScriptedPolicy(teacher_xs)
+    dag = InterventionDAggerPolicy(
+        student,  # type: ignore[arg-type]
+        teacher,
+        intervene_pos_m=0.08,
+        intervene_streak=3,
+        min_takeover_steps=2,
+        handback_ratio=0.5,
+        always_takeover_after_intervene=False,
+    )
+    goal = SkillGoal(verb="pick", target_id="Amber02", hand=0)
+    p0 = _dummy_proprio(0)
+    dag.reset(goal, p0)
+
+    for _step in range(11):
+        dag.act(p0, sensors=SkillSensorPacket(), privileged=None)
+
+    # 1-tick blip at t=1 must NOT trigger takeover; 3-tick streak at t=4,5,6 triggers at t=6.
+    assert dag.intervene_step == 6
+    assert dag.intervention_count == 1
+    # Teacher runs at t=6,7, then hands control back to student at t=8 (since 0.31 is within 0.04 of 0.30)!
+    assert dag.taken_over is False
+    assert dag.student_steps > dag.teacher_steps
+    mask = dag.build_intervention_mask(lead_in_steps=2)
+    assert mask.shape == (11,)
+    assert bool(mask[4]) and bool(mask[6]) and not bool(mask[10])
+
+
+def test_policy_needs_render_respects_will_infer() -> None:
+    """Harness render gating skips camera rendering when will_infer() is False and not recording."""
+    from examples.g1_skills.harness import _policy_needs_render
+
+    class _ChunkPolicy:
+        def __init__(self, flag: bool) -> None:
+            self.flag = flag
+
+        def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+            _ = (goal, proprio)
+
+        def act(
+            self, proprio: SkillProprioception, *, sensors: SkillSensorPacket | None = None, privileged: Any = None
+        ) -> SkillAction:
+            _ = (sensors, privileged)
+            return SkillAction.from_grips(grips=proprio.grips, wrist_quat=proprio.wrist_quat, openings=(1.0, 1.0))
+
+        def will_infer(self) -> bool:
+            return self.flag
+
+    assert _policy_needs_render(_ChunkPolicy(False), record_decisions=False, deferred_render=False) is False
+    assert _policy_needs_render(_ChunkPolicy(True), record_decisions=False, deferred_render=False) is True
+    assert _policy_needs_render(_ChunkPolicy(False), record_decisions=True, deferred_render=False) is True
+    assert _policy_needs_render(_ChunkPolicy(True), record_decisions=True, deferred_render=True) is False
+
 

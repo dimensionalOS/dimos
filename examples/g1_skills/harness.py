@@ -22,9 +22,9 @@ resets, exact solved contact auditing, and genuine FIFO sensor/actuator latency 
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Sequence
-from contextlib import ExitStack
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -181,6 +181,7 @@ class DecisionRecord:
     sensors: SkillSensorPacket
     action: SkillAction
     privileged: PrivilegedSnapshot | None = None
+    render_frame: tuple[WorldState, float, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,20 @@ StageProvider = Callable[
 ]
 
 
+def _policy_needs_render(
+    policy: SkillPolicy, *, record_decisions: bool, deferred_render: bool
+) -> bool:
+    """Return True if cameras must be rendered live on this 10 Hz query tick."""
+    if deferred_render:
+        return False
+    if record_decisions:
+        return True
+    will_infer_fn = getattr(policy, "will_infer", None)
+    if callable(will_infer_fn):
+        return bool(will_infer_fn())
+    return True
+
+
 class _DecisionRecorder:
     """Transparent SkillPolicy wrapper that records exact 10 Hz decision tuples."""
 
@@ -226,17 +241,28 @@ class _DecisionRecorder:
         self._rel_tick: int = 0
         self._rel_sim_time: float = 0.0
         self._live_priv: PrivilegedSnapshot | None = None
+        self._render_frame: tuple[WorldState, float, int] | None = None
 
     def set_context(
-        self, rel_tick: int, rel_sim_time: float, priv: PrivilegedSnapshot | None
+        self,
+        rel_tick: int,
+        rel_sim_time: float,
+        priv: PrivilegedSnapshot | None,
+        *,
+        render_frame: tuple[WorldState, float, int] | None = None,
     ) -> None:
         self._rel_tick = rel_tick
         self._rel_sim_time = rel_sim_time
         self._live_priv = priv
+        self._render_frame = render_frame
 
     def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
         self.records.clear()
         self._inner.reset(goal, proprio)
+
+    def will_infer(self) -> bool:
+        fn = getattr(self._inner, "will_infer", None)
+        return bool(fn()) if callable(fn) else True
 
     def act(
         self,
@@ -256,6 +282,7 @@ class _DecisionRecorder:
                 sensors=sensors if sensors is not None else SkillSensorPacket(),
                 action=action,
                 privileged=self._live_priv if self._keep_privileged else None,
+                render_frame=self._render_frame,
             )
         )
         return out
@@ -482,6 +509,7 @@ class G1SkillHarness:
         self._head_camera_id: str | None = None
         self._head_intrinsics: tuple[float, float, float, float] | None = None
         self._wrist_camera_ids: dict[str, str] = {}
+        self._sonic_session_cache: dict[tuple[str, str, bool, bool], Any] = {}
         if render_cameras:
             self._setup_cameras()
 
@@ -518,7 +546,63 @@ class G1SkillHarness:
         self._stack.callback(self._renderer.close)
         self._renderer.load(self.plant.world, (head_cfg, *wrist_cfgs))
 
+    @contextmanager
+    def _cached_sonic_sessions(self) -> Iterator[None]:
+        """Reuse immutable frozen SONIC ONNX InferenceSessions across episodes in this worker."""
+        from dimos.control.sonic import sonic_pipeline as _sonic_pipeline
+        from dimos.control.sonic.sonic_onnx_runtime import create_sonic_session as _orig_create
+
+        cache = self._sonic_session_cache
+
+        def _cached_create(
+            model_name: str,
+            model_path: str | Path,
+            *,
+            allow_cpu_shape_ops: bool,
+            session_options: Any | None = None,
+            cpu_simulation: bool = False,
+        ) -> Any:
+            if session_options is not None:
+                return _orig_create(
+                    model_name,
+                    model_path,
+                    allow_cpu_shape_ops=allow_cpu_shape_ops,
+                    session_options=session_options,
+                    cpu_simulation=cpu_simulation,
+                )
+            key = (model_name, str(model_path), bool(allow_cpu_shape_ops), bool(cpu_simulation))
+            sess = cache.get(key)
+            if sess is None:
+                sess = _orig_create(
+                    model_name,
+                    model_path,
+                    allow_cpu_shape_ops=allow_cpu_shape_ops,
+                    cpu_simulation=cpu_simulation,
+                )
+                cache[key] = sess
+            return sess
+
+        with patch.object(_sonic_pipeline, "create_sonic_session", _cached_create):
+            yield
+
+    def render_decisions(
+        self, decisions: Sequence[DecisionRecord], config: PackingConfig
+    ) -> tuple[DecisionRecord, ...]:
+        """Render deferred ``WorldState`` frames into ``SkillSensorPacket``s for passing episodes."""
+        if not self._render_cameras:
+            return tuple(decisions)
+        out: list[DecisionRecord] = []
+        for rec in decisions:
+            if rec.render_frame is not None:
+                frame, stamp, img_tick = rec.render_frame
+                sensors = self._render_sensors(frame, stamp, config, img_tick)
+                out.append(replace(rec, sensors=sensors, render_frame=None))
+            else:
+                out.append(rec)
+        return tuple(out)
+
     def close(self) -> None:
+        self._sonic_session_cache.clear()
         self._stack.close()
 
     def __enter__(self) -> G1SkillHarness:
@@ -642,6 +726,7 @@ class G1SkillHarness:
         record_decisions: bool = False,
         record_privileged: bool = False,
         hide_privileged: bool = False,
+        deferred_render: bool = False,
     ) -> EpisodeResult:
         """Run one clean single-pass episode under ``config`` without test-time rewinding."""
         backend = self.plant.backend
@@ -678,6 +763,7 @@ class G1SkillHarness:
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:
+            ep_stack.enter_context(self._cached_sonic_sessions())
             controller = G1Dex1MotorCoordinator(**params)
             io = SteppedG1(ep_stack, backend, controller)
             ep_stack.enter_context(patch("time.time", io.seconds))
@@ -800,11 +886,21 @@ class G1SkillHarness:
 
                     if started and executor.active:
                         will_query = executor.needs_policy_query(body_state_now)
+                        use_deferred = bool(deferred_render and record_decisions)
+                        need_render = (
+                            self._render_cameras
+                            and will_query
+                            and _policy_needs_render(
+                                policy,
+                                record_decisions=record_decisions,
+                                deferred_render=use_deferred,
+                            )
+                        )
                         delayed_sensors = (
                             self._render_sensors(
                                 delayed_frame, delayed_img_stamp, config, delayed_img_tick
                             )
-                            if (self._render_cameras and will_query)
+                            if need_render
                             else SkillSensorPacket()
                         )
                         if recorder is not None and will_query:
@@ -812,6 +908,11 @@ class G1SkillHarness:
                                 tick - settle_ticks,
                                 float(data.time) - sim_start_t,
                                 delayed_priv,
+                                render_frame=(
+                                    (delayed_frame, delayed_img_stamp, delayed_img_tick)
+                                    if (self._render_cameras and use_deferred)
+                                    else None
+                                ),
                             )
                         issued_target = executor.step(
                             body_state_now,
@@ -894,6 +995,7 @@ class G1SkillHarness:
         record_privileged: bool = False,
         hide_privileged: bool | Sequence[bool] = False,
         render_stages: Sequence[bool] | None = None,
+        deferred_render: bool | Sequence[bool] = False,
     ) -> list[EpisodeResult]:
         """Run consecutive skill stages seamlessly on one continuous Sim2 + SONIC rollout.
 
@@ -910,6 +1012,7 @@ class G1SkillHarness:
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:
+            ep_stack.enter_context(self._cached_sonic_sessions())
             controller = G1Dex1MotorCoordinator(**params)
             io = SteppedG1(ep_stack, backend, controller)
             ep_stack.enter_context(patch("time.time", io.seconds))
@@ -953,6 +1056,13 @@ class G1SkillHarness:
             )
             if len(render_flags) != len(stages):
                 raise ValueError("render_stages length must match stages")
+            defer_flags = (
+                [bool(deferred_render)] * len(stages)
+                if isinstance(deferred_render, bool)
+                else [bool(flag) for flag in deferred_render]
+            )
+            if len(defer_flags) != len(stages):
+                raise ValueError("deferred_render length must match stages")
 
             stage_idx = 0
             stage_started = False
@@ -1059,11 +1169,21 @@ class G1SkillHarness:
 
                     if stage_started and executor.active:
                         will_query = executor.needs_policy_query(body_state_now)
+                        use_deferred = bool(defer_flags[stage_idx] and record_decisions)
+                        need_render = (
+                            render_flags[stage_idx]
+                            and will_query
+                            and _policy_needs_render(
+                                policy,
+                                record_decisions=record_decisions,
+                                deferred_render=use_deferred,
+                            )
+                        )
                         delayed_sensors = (
                             self._render_sensors(
                                 delayed_frame, delayed_img_stamp, config, delayed_img_tick
                             )
-                            if (render_flags[stage_idx] and will_query)
+                            if need_render
                             else SkillSensorPacket()
                         )
                         active_stage_policy: SkillPolicy = (
@@ -1074,6 +1194,11 @@ class G1SkillHarness:
                                 tick - stage_start_tick,
                                 float(data.time) - stage_start_time,
                                 delayed_priv,
+                                render_frame=(
+                                    (delayed_frame, delayed_img_stamp, delayed_img_tick)
+                                    if (render_flags[stage_idx] and use_deferred)
+                                    else None
+                                ),
                             )
                         issued_target = executor.step(
                             body_state_now,
@@ -1252,6 +1377,7 @@ class G1SkillHarness:
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:
+            ep_stack.enter_context(self._cached_sonic_sessions())
             controller = G1Dex1MotorCoordinator(**params)
             io = SteppedG1(ep_stack, backend, controller)
             ep_stack.enter_context(patch("time.time", io.seconds))
@@ -1393,11 +1519,21 @@ class G1SkillHarness:
 
                     if stage_started and current_spec is not None and executor.active:
                         will_query = executor.needs_policy_query(body_state_now)
+                        need_render = (
+                            self._render_cameras
+                            and current_spec.render_cameras
+                            and will_query
+                            and _policy_needs_render(
+                                current_spec.policy,
+                                record_decisions=record_decisions,
+                                deferred_render=False,
+                            )
+                        )
                         delayed_sensors = (
                             self._render_sensors(
                                 delayed_frame, delayed_img_stamp, config, delayed_img_tick
                             )
-                            if (self._render_cameras and current_spec.render_cameras and will_query)
+                            if need_render
                             else SkillSensorPacket()
                         )
                         active_stage_policy: SkillPolicy = (
