@@ -1,5 +1,5 @@
 ---
-model: gpt-6.2-sol
+model: sol
 effort: high
 ---
 # Tests
@@ -10,3 +10,4 @@ Evaluate the test changes in this PR:
 - Are they testing the actual behaviour and not just implementation details?
 - Is every new test needed, or do they duplicate coverage from existing tests?
 - Could they introduce flaky failures (e.g. caused by timing issues)?
+- Are resources in tests torn down correctly at the end of the test (and when an exception is raised and the test fails)?
