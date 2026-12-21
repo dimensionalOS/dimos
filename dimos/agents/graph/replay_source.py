@@ -34,7 +34,8 @@ logger = setup_logger()
 
 
 class GraphReplaySourceConfig(ModuleConfig):
-    episode: str = "002-scannet-scene0709_00"
+    # Required for replay; set via config / CLI (no hardcoded demo episode).
+    episode: str | None = None
     stride: int = 10
     sparse_stride: int = 8
     max_frames: int = 0
@@ -61,6 +62,11 @@ class GraphReplaySource(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        if not self.config.episode:
+            logger.error(
+                "graph replay source missing episode; set GraphReplaySource.episode via config/CLI"
+            )
+            return
         self._thread = threading.Thread(target=self._publish_loop, name="graph-replay", daemon=True)
         self._thread.start()
 
@@ -74,9 +80,12 @@ class GraphReplaySource(Module):
 
     def _publish_loop(self) -> None:
         period = 1.0 / self.config.publish_hz if self.config.publish_hz > 0 else 0.0
+        episode = self.config.episode
+        if not episode:
+            return
         try:
             observations = iter_replay_observations(
-                episode=self.config.episode,
+                episode=episode,
                 stride=self.config.stride,
                 sparse_stride=self.config.sparse_stride,
                 max_frames=self.config.max_frames,
@@ -95,7 +104,9 @@ class GraphReplaySource(Module):
                 if period:
                     time.sleep(period)
         except FileNotFoundError:
-            logger.exception("graph replay source has no scene or artifacts")
+            logger.exception("graph replay source has no scene or artifacts for %s", episode)
+        except ValueError:
+            logger.exception("graph replay source misconfigured")
 
     def _publish_camera_info(self, observation: GraphObservation) -> None:
         color = observation.color

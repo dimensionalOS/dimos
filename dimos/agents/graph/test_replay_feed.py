@@ -141,3 +141,68 @@ def test_artifact_centers_remain_a_fallback(tmp_path: Path) -> None:
     hits = index.search("cabinet")
     assert hits[0]["label"] == "cabinet"
     assert index.describe(0)["center"] == [9.0, 9.0, 9.0]
+
+
+def test_artifact_centers_match_original_frame_index_under_stride(tmp_path: Path) -> None:
+    """obs_regions keys are ScanNet frame indices; stride must not renumber them."""
+    scene = tmp_path / "scene"
+    scene.mkdir()
+    artifacts = tmp_path / "episode"
+    artifacts.mkdir()
+    _write_scene(scene)
+    objects = artifacts / "moshi-objects"
+    objects.mkdir(parents=True)
+    # Only frame index 1 has the cabinet; with stride=2 that is the second scheduled
+    # frame (indices 0,1 → keep 0). Stride-2 keeps index 0 only — use 3 frames.
+    for index in range(2, 3):
+        stem = f"{index:06d}"
+        color = np.zeros((4, 4, 3), dtype=np.uint8)
+        cv2.imwrite(str(scene / f"{stem}-rgb.png"), color)
+        depth = np.full((4, 4), 1200, dtype=np.uint16)
+        cv2.imwrite(str(scene / f"{stem}-depth.png"), depth)
+        (scene / f"{stem}.txt").write_text(_POSE)
+    (objects / "objects.json").write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "id": 0,
+                        "label": "cabinet",
+                        "kind": "object",
+                        "center": [3.0, 4.0, 5.0],
+                        "obs_regions": [[1, [1]]],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    observations = list(
+        iter_replay_observations(
+            episode="synthetic",
+            episode_dir=artifacts,
+            scene_path=scene,
+            stride=1,
+            sparse_stride=2,
+            use_artifact_centers=True,
+        )
+    )
+    assert [obs.frame_id for obs in observations] == [0, 1, 2]
+    assert observations[0].detections == []
+    assert observations[1].detections[0].label == "cabinet"
+    assert observations[1].detections[0].center == [3.0, 4.0, 5.0]
+
+    strided = list(
+        iter_replay_observations(
+            episode="synthetic",
+            episode_dir=artifacts,
+            scene_path=scene,
+            stride=2,
+            sparse_stride=2,
+            use_artifact_centers=True,
+        )
+    )
+    # frames 0,2 kept; cabinet on original index 1 must not attach to enumerate slot 0
+    assert [obs.frame_id for obs in strided] == [0, 2]
+    assert all(obs.detections == [] for obs in strided)

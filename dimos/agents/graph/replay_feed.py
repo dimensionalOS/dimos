@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Turn ScanNet frames and graph artifacts into the live observation stream."""
+"""Turn ScanNet frames and graph artifacts into the live observation stream.
+
+SceneSync / ScanNet tar layout is an optional replay adapter, imported only when
+a scene path is opened.
+"""
 
 from __future__ import annotations
 
@@ -31,7 +35,6 @@ from dimos.agents.graph.observation import (
     pose_stamped_from_matrix,
     sparsify_depth,
 )
-from dimos.mapping.metric.sync import SceneSync
 
 
 def iter_replay_observations(
@@ -49,7 +52,11 @@ def iter_replay_observations(
     The default path does not read prebuilt object centers. Pass
     ``use_artifact_centers=True`` only as a fallback when segmentation is
     unavailable. RGB, pose, and sparse depth come from the ScanNet tar.
+    Artifact detection keys use the scene's original frame index, so stride
+    must look up by ``SyncedFrame.index`` (not the post-stride enumerate id).
     """
+    if not episode or not str(episode).strip():
+        raise ValueError("replay episode is required")
     work = episode_dir or default_episode_dir(episode)
     scene_file = scene_path or default_scene_path(episode)
     detections: dict[int, list] = {}
@@ -90,6 +97,8 @@ def _iter_scene(
     max_frames: int,
     use_metric_calibration: bool,
 ) -> Iterator[GraphObservation]:
+    from dimos.mapping.metric.sync import SceneSync
+
     scene = SceneSync(scene_path)
     try:
         scheduled = list(scene.frames[:: max(stride, 1)])
@@ -97,7 +106,9 @@ def _iter_scene(
             scheduled = scheduled[:max_frames]
         color_k = np.asarray(scene.color_intrinsic, dtype=np.float64)
         depth_k = np.asarray(scene.depth_intrinsic, dtype=np.float64)
-        for frame_id, frame in enumerate(scheduled):
+        for frame in scheduled:
+            # Artifact obs_regions / tracks use the original ScanNet frame index.
+            frame_id = int(frame.index)
             color = scene.color(frame)
             depth = sparsify_depth(scene.depth(frame), sparse_stride)
             pose = pose_stamped_from_matrix(np.asarray(frame.pose, dtype=np.float64), frame.t)

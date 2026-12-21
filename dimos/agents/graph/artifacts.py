@@ -74,23 +74,39 @@ def rooms_by_object(episode_dir: Path) -> dict[int, dict[str, Any]]:
     return _rooms_by_object(episode_dir)
 
 
+def object_to_room_map(scene: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """Public object_id → ``{id, name}`` map from a places ``scene-both`` payload.
+
+    Prefer room.objects when present; otherwise map object→place→room.
+    """
+    rooms = scene.get("rooms") or []
+    place_to_room: dict[int, dict[str, Any]] = {}
+    for room in rooms:
+        rid = int(room["id"])
+        info = {"id": rid, "name": str(room.get("name") or f"room_{rid}")}
+        for pid in room.get("places") or room.get("place_ids") or []:
+            place_to_room[int(pid)] = info
+    object_to_room: dict[int, dict[str, Any]] = {}
+    for room in rooms:
+        info = {
+            "id": int(room["id"]),
+            "name": str(room.get("name") or f"room_{room['id']}"),
+        }
+        for oid in room.get("objects") or []:
+            object_to_room[int(oid)] = info
+    for oid, pid in (scene.get("object_place") or {}).items():
+        object_id = int(oid)
+        if object_id in object_to_room:
+            continue
+        place_id = int(pid)
+        if place_id in place_to_room:
+            object_to_room[object_id] = place_to_room[place_id]
+    return object_to_room
+
+
 def _rooms_by_object(episode_dir: Path) -> dict[int, dict[str, Any]]:
     scene_path = episode_dir / "moshi-places" / "scene-both.json"
     if not scene_path.is_file():
         return {}
     scene = json.loads(scene_path.read_text(encoding="utf-8"))
-    names = {
-        int(room["id"]): str(room.get("name") or f"room_{room['id']}")
-        for room in scene.get("rooms") or []
-    }
-    out: dict[int, dict[str, Any]] = {}
-    for oid, pid in (scene.get("object_place") or {}).items():
-        room_id = int(pid)
-        # Places files sometimes store place ids; prefer an explicit object→room map.
-        out[int(oid)] = {"id": room_id, "name": names.get(room_id, f"room_{room_id}")}
-    for room in scene.get("rooms") or []:
-        rid = int(room["id"])
-        name = names[rid]
-        for oid in room.get("objects") or []:
-            out[int(oid)] = {"id": rid, "name": name}
-    return out
+    return object_to_room_map(scene)

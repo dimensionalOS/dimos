@@ -25,16 +25,26 @@ from dimos.mapping.metric.moshi555.paths import dimos_data
 
 INDEX_NAME = "retrieval_index.json"
 FRAMES_DIR = "frames"
+_BANK_ROOT = ("runs", "m20-graph-agent")
 
 
-def default_memory_dir() -> Path:
-    """Stable memory-bank directory under the DimOS data root."""
-    return dimos_data() / "runs" / "m20-graph-agent" / "memory"
+def default_memory_dir(*, scope: str | None = None) -> Path:
+    """Episode/run-scoped memory bank under the DimOS data root.
+
+    Without an explicit ``scope``, banks land in ``…/live/memory`` so a prior
+    demo episode cannot poison a later live or other-episode run.
+    """
+    key = (scope or "live").strip() or "live"
+    return dimos_data().joinpath(*_BANK_ROOT, key, "memory")
 
 
-def resolve_memory_dir(memory_dir: str | Path | None) -> Path:
+def resolve_memory_dir(
+    memory_dir: str | Path | None,
+    *,
+    scope: str | None = None,
+) -> Path:
     if memory_dir is None or str(memory_dir).strip() == "":
-        return default_memory_dir()
+        return default_memory_dir(scope=scope)
     return Path(memory_dir).expanduser()
 
 

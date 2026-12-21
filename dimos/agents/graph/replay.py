@@ -19,7 +19,7 @@ uses. Prebuilt artifact centers are a fallback only.
 
 Example::
 
-    python -m dimos.agents.graph.replay --episode 002-scannet-scene0709_00 --search oven
+    python -m dimos.agents.graph.replay --episode <scannet-episode-id> --search oven
 """
 
 from __future__ import annotations
@@ -111,7 +111,11 @@ def _look_meta(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--episode", default="002-scannet-scene0709_00")
+    parser.add_argument(
+        "--episode",
+        required=True,
+        help="ScanNet/OpenEQA episode id (config/CLI; no hardcoded default).",
+    )
     parser.add_argument("--episode-dir", type=Path, default=None)
     parser.add_argument("--scene", type=Path, default=None)
     parser.add_argument("--from-index", type=Path, default=None)
@@ -123,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stride", type=int, default=10)
     parser.add_argument("--sparse-stride", type=int, default=8)
     parser.add_argument("--max-frames", type=int, default=0)
-    parser.add_argument("--search", default="oven")
+    parser.add_argument("--search", default=None)
     parser.add_argument("--describe-id", type=int, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)

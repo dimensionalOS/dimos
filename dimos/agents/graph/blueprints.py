@@ -12,7 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Graph-agent overlays. The M20 connection and nav blueprints stay unchanged."""
+"""Graph-agent overlays. The M20 connection and nav blueprints stay unchanged.
+
+Live overlay expects ``color_image``, pose, ``sparse_depth``, and camera info from
+outside this package. It does not auto-replay a ScanNet episode.
+
+Replay overlay takes ``episode`` via module config / CLI on ``GraphReplaySource``
+and matching ``enrich_episode`` / ``memory_scope`` on ``LiveGraphBuilder`` when
+room enrich or a scoped memory bank is desired.
+"""
 
 from dimos.agents.agent import Agent
 from dimos.agents.graph.live_graph import LiveGraphBuilder
@@ -23,17 +31,14 @@ from dimos.agents.mcp.mcp_server import McpServer
 from dimos.agents.web_human_input import WebInput
 from dimos.core.coordination.blueprints import autoconnect
 
-# Live path: expects color_image, odom or slam_odom, sparse_depth, and camera
-# info from outside this overlay. Object names come from the offboard OneFormer
-# pass. Falls back to ScanNet replay of those same streams when they stay empty.
+# Live path: bring your own streams. No ScanNet fallback, no episode pin.
 m20_graph_agent = autoconnect(
     LiveGraphBuilder.blueprint(
-        fallback_episode="002-scannet-scene0709_00",
-        enrich_episode="002-scannet-scene0709_00",
         live_wait_s=2.0,
         segment=True,
         use_artifact_centers=False,
         enrich=True,
+        enrich_captions=True,
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
@@ -41,10 +46,12 @@ m20_graph_agent = autoconnect(
     WebInput.blueprint(),
 ).global_config(n_workers=8)
 
-# Replay path: publishes RGB, pose, sparse depth, and camera info. The builder
-# names objects from that RGB; artifact centers stay off unless
-# use_artifact_centers is set. After frames settle, enrich fills rooms,
-# captions, and relations with the existing offline writers.
+# Replay path: set episode (and optional enrich_episode / memory_scope) via config.
+# Example:
+#   dimos run m20-graph-agent-replay \
+#     --GraphReplaySource.episode=003-scannet-scene0762_00 \
+#     --LiveGraphBuilder.enrich_episode=003-scannet-scene0762_00 \
+#     --LiveGraphBuilder.memory_scope=003-scannet-scene0762_00
 m20_graph_agent_replay = autoconnect(
     GraphReplaySource.blueprint(use_artifact_centers=False),
     LiveGraphBuilder.blueprint(
@@ -53,8 +60,7 @@ m20_graph_agent_replay = autoconnect(
         segment=True,
         use_artifact_centers=False,
         enrich=True,
-        enrich_episode="002-scannet-scene0709_00",
-        fallback_episode="002-scannet-scene0709_00",
+        enrich_captions=True,
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),

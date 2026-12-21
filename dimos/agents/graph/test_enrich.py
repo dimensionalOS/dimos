@@ -103,8 +103,6 @@ def test_enrich_captions_uses_caption_one_hook() -> None:
 def test_enrich_captions_reports_missing_key_without_calling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import dimos.agents.graph.enrich as enrich_mod
-
     index = _index_with_objects()
     called = {"n": 0}
 
@@ -112,12 +110,35 @@ def test_enrich_captions_reports_missing_key_without_calling(
         called["n"] += 1
         raise AssertionError("should not run")
 
-    monkeypatch.setattr(enrich_mod, "openai_api_key", lambda: None)
+    monkeypatch.setattr(
+        "dimos.mapping.metric.moshi555.paths.openai_api_key",
+        lambda: None,
+    )
     summary = enrich_captions(index, caption_fn=boom, require_api_key=True)
     assert summary["hook"] == "caption_one"
     assert summary["ran"] is False
     assert summary["reason"] == "missing_openai_api_key"
     assert called["n"] == 0
+
+
+def test_enrich_relations_cleans_owned_temp_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    index = _index_with_objects()
+    created: list[Path] = []
+
+    def fake_mkdtemp(prefix: str = "tmp") -> str:
+        path = tmp_path / f"{prefix}{len(created)}"
+        path.mkdir()
+        created.append(path)
+        return str(path)
+
+    monkeypatch.setattr("dimos.agents.graph.enrich.tempfile.mkdtemp", fake_mkdtemp)
+    summary = enrich_relations(index, work_dir=None)
+    assert summary["ran"] is True
+    assert created
+    assert all(not path.exists() for path in created)
 
 
 def test_enrich_relations_runs_writer_with_boxes(tmp_path: Path) -> None:

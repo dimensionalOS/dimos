@@ -36,7 +36,6 @@ from dimos.agents.graph.observation import (
     pose_from_odom,
     sparsify_depth,
 )
-from dimos.agents.graph.replay_feed import iter_replay_observations
 from dimos.agents.graph.segment import GraphSegmenter, complete_detections, load_default_segmenter
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -66,6 +65,8 @@ class LiveGraphBuilderConfig(ModuleConfig):
     use_artifact_centers: bool = False
     persist: bool = True
     memory_dir: str | None = None
+    # Episode/run key for the default memory bank when memory_dir is unset.
+    memory_scope: str | None = None
     enrich: bool = True
     enrich_captions: bool = True
     enrich_episode: str | None = None
@@ -77,8 +78,8 @@ class LiveGraphBuilder(Module):
     Raw lidar is not an input. Compact geometry is a sparse depth ``Image``.
     RGB plus that depth cannot name objects, so an offboard OneFormer pass
     labels each keyframe. Prebuilt artifact centers are used only when
-    ``use_artifact_centers`` is set. When the live streams stay empty,
-    ``fallback_episode`` replays the same three streams.
+    ``use_artifact_centers`` is set. ScanNet replay runs only when
+    ``fallback_episode`` is set explicitly.
     """
 
     config: LiveGraphBuilderConfig
@@ -113,8 +114,12 @@ class LiveGraphBuilder(Module):
         self._ingest_thread: threading.Thread | None = None
         self._segmenter: GraphSegmenter | None = None
         self._segmenter_ready = False
-        self._memory_dir = resolve_memory_dir(self.config.memory_dir)
+        self._memory_dir = resolve_memory_dir(
+            self.config.memory_dir,
+            scope=self._memory_scope(),
+        )
         self._enrich_thread: threading.Thread | None = None
+        self._idle_thread: threading.Thread | None = None
         self._enriched = False
         self._enrich_lock = threading.Lock()
         self._last_enrich: dict[str, Any] = {}
@@ -146,6 +151,13 @@ class LiveGraphBuilder(Module):
                 daemon=True,
             )
             self._fallback_thread.start()
+        else:
+            self._idle_thread = threading.Thread(
+                target=self._log_if_idle,
+                name="graph-idle-log",
+                daemon=True,
+            )
+            self._idle_thread.start()
         if self.config.enrich:
             self._enrich_thread = threading.Thread(
                 target=self._enrich_watchdog,
@@ -161,6 +173,9 @@ class LiveGraphBuilder(Module):
         thread = self._fallback_thread
         if thread is not None:
             thread.join(timeout=2.0)
+        idle = self._idle_thread
+        if idle is not None:
+            idle.join(timeout=2.0)
         ingest = self._ingest_thread
         if ingest is not None:
             ingest.join(timeout=2.0)
@@ -186,13 +201,19 @@ class LiveGraphBuilder(Module):
         """Reload the persisted memory bank, if one exists."""
         if not self.config.persist:
             return False
-        loaded = load_memory(self._index, self._memory_dir)
+        try:
+            loaded = load_memory(self._index, self._memory_dir)
+        except Exception:
+            logger.exception("graph memory reload failed from %s", self._memory_dir)
+            return False
         if loaded:
             self._frame_id = self._index.next_frame_id()
             logger.info("graph memory reloaded from %s", self._memory_dir)
             if self.config.enrich and self._index.needs_enrichment():
                 # Reload skips already-seen times, so fill empty fields in place.
                 self.enrich_memory()
+        else:
+            logger.info("graph memory empty or missing at %s", self._memory_dir)
         return loaded
 
     def persist_memory(self) -> Path | None:
@@ -214,9 +235,15 @@ class LiveGraphBuilder(Module):
             self._last_enrich = summary
             self._enriched = True
             self._persist()
+            rooms = summary.get("rooms") or {}
+            if rooms.get("ran") is False:
+                logger.info(
+                    "graph room enrich skipped: %s",
+                    rooms.get("reason") or "unknown",
+                )
             logger.info(
                 "graph enrich rooms=%s captions=%s relations=%s",
-                (summary.get("rooms") or {}).get("n_objects"),
+                rooms.get("n_objects"),
                 (summary.get("captions") or {}).get("n_captions"),
                 (summary.get("relations") or {}).get("n_edges"),
             )
@@ -230,6 +257,33 @@ class LiveGraphBuilder(Module):
     def ingest_observation(self, observation: GraphObservation) -> None:
         """Shared live/replay entry. Replay and stream callbacks both land here."""
         if self._index.has_time(observation.t):
+            return
+        has_centers = any(det.center is not None for det in observation.detections)
+        if observation.color is None and not has_centers:
+            logger.warning("graph ingest skipped frame %s: missing color", observation.frame_id)
+            return
+        if observation.pose is None and observation.sparse_depth is not None and not has_centers:
+            logger.warning(
+                "graph ingest skipped frame %s: missing pose for depth lift",
+                observation.frame_id,
+            )
+            return
+        if (
+            observation.sparse_depth is None
+            and not has_centers
+            and observation.color is not None
+            and self.config.segment
+        ):
+            # Color-only keyframes can still be labeled; depth-less centers stay None.
+            logger.info(
+                "graph ingest frame %s without depth; centers may stay empty",
+                observation.frame_id,
+            )
+        if observation.sparse_depth is None and observation.color is None and not has_centers:
+            logger.warning(
+                "graph ingest skipped frame %s: missing depth, color, and detections",
+                observation.frame_id,
+            )
             return
         if observation.sparse_depth is not None and self.config.sparse_stride > 1:
             observation.sparse_depth = sparsify_depth(
@@ -255,19 +309,26 @@ class LiveGraphBuilder(Module):
 
     def replay_episode(self, episode: str) -> int:
         """Feed recorded frames through ``ingest_observation``. Returns frame count."""
+        from dimos.agents.graph.replay_feed import iter_replay_observations
+
         self._index.set_source({"kind": "m20-graph-agent", "mode": "replay", "episode": episode})
         count = 0
-        for observation in iter_replay_observations(
-            episode=episode,
-            stride=self.config.fallback_stride,
-            sparse_stride=1,
-            max_frames=self.config.max_replay_frames,
-            use_artifact_centers=self.config.use_artifact_centers,
-        ):
-            if self._stop.is_set():
-                break
-            self.ingest_observation(observation)
-            count += 1
+        try:
+            observations = iter_replay_observations(
+                episode=episode,
+                stride=self.config.fallback_stride,
+                sparse_stride=1,
+                max_frames=self.config.max_replay_frames,
+                use_artifact_centers=self.config.use_artifact_centers,
+            )
+            for observation in observations:
+                if self._stop.is_set():
+                    break
+                self.ingest_observation(observation)
+                count += 1
+        except FileNotFoundError:
+            logger.exception("graph replay failed for episode %s", episode)
+            return count
         if count and self.config.enrich:
             if not self.config.enrich_episode:
                 self.config.enrich_episode = episode
@@ -378,12 +439,38 @@ class LiveGraphBuilder(Module):
             return
         episode = self.config.fallback_episode
         if not episode:
+            logger.info(
+                "no live graph streams after %.1fs; fallback disabled "
+                "(set fallback_episode to replay ScanNet)",
+                self.config.live_wait_s,
+            )
             return
         logger.info("no live graph streams; replaying episode %s", episode)
         try:
             self.replay_episode(episode)
         except FileNotFoundError:
             logger.exception("graph replay fallback failed for %s", episode)
+
+    def _log_if_idle(self) -> None:
+        """Surface empty streams without auto-falling back to a demo episode."""
+        deadline = time.monotonic() + max(self.config.live_wait_s, 0.0)
+        while time.monotonic() < deadline and not self._stop.is_set():
+            if self._saw_live.wait(timeout=0.05):
+                return
+        if self._saw_live.is_set() or self._stop.is_set() or self._index.has_frames():
+            return
+        logger.info(
+            "graph streams empty after %.1fs; index stays empty "
+            "(no fallback_episode configured)",
+            self.config.live_wait_s,
+        )
+
+    def _memory_scope(self) -> str | None:
+        return (
+            self.config.memory_scope
+            or self.config.enrich_episode
+            or self.config.fallback_episode
+        )
 
     def _labels(self) -> GraphSegmenter | None:
         if not self.config.segment:
