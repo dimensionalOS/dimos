@@ -23,7 +23,7 @@ from pathlib import Path
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
@@ -42,6 +42,7 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.piper.config import PIPER_DOF, piper_model
+from dimos.robot.manipulators.piper.gravity import PiperGravityConfig, PiperGravityModel
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -57,9 +58,13 @@ _STANDBY = 0x00
 _CAN_CONTROL = 0x01
 # The arm's status when nothing is wrong.
 _NORMAL = 0x00
-# MotionCtrl_2's move mode for joint targets (MOVE J), and its MIT mode left off.
+# MotionCtrl_2's move modes: joint targets (MOVE J), and MIT pass-through (0x04 on
+# firmware < S-V1.8-8, 0x06 on firmware >= S-V1.8-8).
 _MOVE_J = 0x01
+_MOVE_MIT_V2 = 0x04
+_MOVE_MIT_V3 = 0x06
 _MIT_OFF = 0x00
+_MIT_ON = 0xAD
 # MotionCtrl_1's emergency stop, where the motors brake the arm as it sinks
 # slowly, and its reset, which clears that and the arm's errors and turns its
 # motors off.
@@ -79,6 +84,7 @@ _READING_MAX_AGE_S = 10 / _READ_HZ
 _GRIPPER_READ_EVERY = 10
 # How long the arm has to answer, turn its motors on or clear its errors, in seconds.
 _ANSWER_TIMEOUT_S = 2.0
+_FIRMWARE_QUERY_TIMEOUT_S = 0.15
 _POLL_S = 0.005
 # How long the arm takes to reset before its motors can be turned on, in seconds.
 _RESET_SETTLE_S = 0.5
@@ -94,6 +100,17 @@ _HOME_TIMEOUT_S = 15.0
 # How long the arm may take to go home when it stops, in seconds: DimOS gives a
 # module about 5 s to stop.
 _PARK_TIMEOUT_S = 4.0
+# Tolerance for recognizing an untouched pre-float hold vs. a fresh post-float target (rad).
+_PRE_FLOAT_HOLD_TOL_RAD = 1e-4
+# Maximum distance from measured pose for a post-float target to take over a joint (rad).
+_POST_FLOAT_SYNC_TOL_RAD = 0.06
+# Margin inside URDF limits on float exit, plus gentle inward MOVE_J ease parameters.
+_FLOAT_EXIT_LIMIT_MARGIN_RAD = 0.06
+_FLOAT_EXIT_SPEED_PERCENT = 20
+_FLOAT_EXIT_RATE_RAD_S = 0.5
+_FLOAT_EXIT_STEP_S = 0.03
+_FLOAT_EXIT_TOLERANCE_RAD = 0.02
+_FLOAT_EXIT_SETTLE_TIMEOUT_S = 2.0
 
 
 class PiperError(RuntimeError):
@@ -117,6 +134,9 @@ class PiperConfig(ConnectionConfig):
         jump_limit_s: How far a joint target may be from where the joint is,
             in seconds at the joint's top speed (its URDF velocity limit). A
             target further away is refused.
+        mit_protocol: MIT protocol framing for gravity float: ``"auto"`` detects
+            from arm firmware (V3 for ``>= S-V1.8-8``, V2 for older), or force
+            ``"v2"`` / ``"v3"`` explicitly.
     """
 
     can_port: str
@@ -125,8 +145,11 @@ class PiperConfig(ConnectionConfig):
     source: str = "arm"
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     speed_percent: int = Field(default=50, ge=1, le=100)
+    gripper_effort: int = Field(default=_GRIPPER_EFFORT, ge=0, le=5000)
     home: tuple[float, ...] | None = (0.0,) * PIPER_DOF
     jump_limit_s: float = 0.1
+    gravity: PiperGravityConfig = Field(default_factory=PiperGravityConfig)
+    mit_protocol: Literal["auto", "v2", "v3"] = "auto"
 
     @model_validator(mode="after")
     def _model_from_gripper(self) -> Self:
@@ -175,7 +198,7 @@ class PiperConnection(ConnectionModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         prefix = f"{self.config.source}{SEPARATOR}"
-        self._joints = [f"{prefix}joint{i}" for i in range(1, PIPER_DOF + 1)]
+        self._joints = [f"{prefix}joint{joint_index}" for joint_index in range(1, PIPER_DOF + 1)]
         self._gripper = f"{prefix}gripper" if self.config.gripper else None
         self._sdk: Any = None
         # Set when the arm reports a problem or stops taking commands; only
@@ -191,6 +214,22 @@ class PiperConnection(ConnectionModule):
         self._measured_at = float("-inf")
         # How far each joint's target may be from where it is, in rad.
         self._reach: list[float] = []
+        self._gravity_model = PiperGravityModel(self.config.gravity)
+        # Serializes gravity-float state transitions with _read_loop MIT streaming and halt().
+        # Always acquired after self._hardware_lock when both are held.
+        self._float_lock = threading.RLock()
+        self._gravity_float = False
+        self._last_commanded: list[float] | None = None
+        self._pre_float_cmd: list[float] | None = None
+        self._post_float_hold: list[float] | None = None
+        self._post_float_unsynced: set[int] = set()
+        self._mit_v3: bool | None = (
+            True
+            if self.config.mit_protocol == "v3"
+            else False
+            if self.config.mit_protocol == "v2"
+            else None
+        )
         self._stop_reading = threading.Event()
         self._reader: threading.Thread | None = None
 
@@ -225,6 +264,17 @@ class PiperConnection(ConnectionModule):
         super().stop()
         sdk = self._sdk
         if sdk is not None:
+            if self._gravity_float:
+                try:
+                    with self._hardware_lock, self._float_lock:
+                        if self._gravity_float and self._fault is None:
+                            self._exit_gravity_float(sdk)
+                        else:
+                            self._gravity_float = False
+                except Exception as error:
+                    logger.warning(
+                        f"PiperConnection: could not exit gravity float on stop: {error}"
+                    )
             try:
                 self._park()
             except Exception as error:
@@ -232,6 +282,236 @@ class PiperConnection(ConnectionModule):
             sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
             self._sdk = None
             sdk.DisconnectPort()
+
+    @rpc
+    def set_gravity_float(self, enabled: bool) -> bool:
+        """Toggle MIT-mode zero-gravity hand-guiding float (arm ``kp=0`` + gripper free-drive).
+
+        When disabling float mode, any joint hand-guided past its model limits is
+        eased smoothly back inside limits before ``MOVE_J`` position hold is
+        restored so the arm locks cleanly in place. If the arm is faulted,
+        disabling float clears local float state without sending commands.
+        """
+        want_float = bool(enabled)
+        detected_mit_v3: bool | None = None
+        detected_sdk: Any = None
+        if want_float and self._mit_v3 is None:
+            with self._hardware_lock, self._float_lock:
+                sdk = self._sdk
+                if sdk is None:
+                    raise PiperError("not connected")
+                if self._fault is not None:
+                    raise PiperError(self._fault)
+                if self._gravity_float:
+                    return True
+                self._check_reading_freshness("gravity float")
+                needs_detect = self._mit_v3 is None
+            if needs_detect:
+                detected_mit_v3 = _detect_mit_v3(sdk)
+                if detected_mit_v3 is None:
+                    raise PiperError(
+                        "cannot enable gravity float: arm firmware version is unknown; "
+                        "retry once the arm replies or set mit_protocol='v2'/'v3'"
+                    )
+                detected_sdk = sdk
+
+        with self._hardware_lock, self._float_lock:
+            sdk = self._sdk
+            if sdk is None:
+                raise PiperError("not connected")
+            if not want_float:
+                if self._fault is not None:
+                    self._gravity_float = False
+                    return False
+                if not self._gravity_float:
+                    return False
+                self._exit_gravity_float(sdk)
+                return False
+            if self._fault is not None:
+                raise PiperError(self._fault)
+            if self._gravity_float:
+                return True
+            if self._mit_v3 is None and detected_mit_v3 is not None and sdk is detected_sdk:
+                self._mit_v3 = detected_mit_v3
+            mit_v3 = self._mit_v3
+            if mit_v3 is None:
+                raise PiperError(
+                    "cannot enable gravity float: arm firmware version is unknown; "
+                    "retry once the arm replies or set mit_protocol='v2'/'v3'"
+                )
+            if mit_v3 and getattr(sdk, "_C_PiperInterface_V2__arm_can", None) is None:
+                raise PiperError(
+                    "cannot enable gravity float: V3 MIT framing requires raw CAN access on "
+                    "piper_sdk"
+                )
+            self._check_reading_freshness("gravity float")
+            positions = self._read_joints()[1]
+            self._pre_float_cmd = (
+                list(self._last_commanded)
+                if self._last_commanded is not None and len(self._last_commanded) == PIPER_DOF
+                else list(positions)
+            )
+            self._post_float_hold = None
+            self._post_float_unsynced.clear()
+            if self._gripper is not None:
+                sdk.GripperCtrl(0, 0, 0x00, 0)
+            self._send_mit_float(sdk, positions)
+            self._gravity_float = True
+            return True
+
+    def _check_reading_freshness(self, purpose: str) -> None:
+        """Raise ``PiperError`` if the latest joint reading is older than ``_READING_MAX_AGE_S``."""
+        reading_age_s = time.monotonic() - self._measured_at
+        if reading_age_s > _READING_MAX_AGE_S:
+            raise PiperError(
+                f"the joints were last read {reading_age_s:.2f} s ago; {purpose} needs a "
+                f"reading at most {_READING_MAX_AGE_S} s old"
+            )
+
+    def _send_mit_float(self, sdk: Any, positions: list[float]) -> None:
+        """Stream one MIT gravity-compensation torque frame for all 6 arm joints."""
+        torques = self._gravity_model.gravity_torque(positions)
+        float_kd = self.config.gravity.float_kd
+        if self._mit_v3:
+            _send_mit_v3_frames(sdk, positions, float_kd, [float(torque) for torque in torques])
+            return
+        sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_MIT_V2, 0, _MIT_ON)
+        for joint_index in range(PIPER_DOF):
+            sdk.JointMitCtrl(
+                joint_index + 1,
+                float(positions[joint_index]),
+                0.0,
+                0.0,
+                float(float_kd[joint_index]),
+                float(torques[joint_index]),
+            )
+
+    def _clamp_model_pos(self, positions: list[float]) -> list[float]:
+        """Clamp joint angles slightly inside the model limits enforced by ControlCoordinator."""
+        clamped = list(positions)
+        for joint_index, joint in enumerate(self._joints):
+            limit = self.limits.get(f"{joint}/{Interface.POSITION}")
+            if limit is None:
+                continue
+            lower = -math.inf if limit.lo is None else float(limit.lo)
+            upper = math.inf if limit.hi is None else float(limit.hi)
+            span = upper - lower
+            # Leave enough margin inside URDF limits so steady-state tracking error
+            # never lets ControlCoordinator see a settled joint past a limit.
+            margin = (
+                min(_FLOAT_EXIT_LIMIT_MARGIN_RAD, 0.025 * max(0.0, span))
+                if math.isfinite(span)
+                else _FLOAT_EXIT_LIMIT_MARGIN_RAD
+            )
+            clamped[joint_index] = min(upper - margin, max(lower + margin, clamped[joint_index]))
+        return clamped
+
+    def _exit_gravity_float(self, sdk: Any) -> None:
+        """Ease any over-limit joint smoothly inside model limits and restore MOVE_J hold."""
+        reading_age_s = time.monotonic() - self._measured_at
+        if reading_age_s > _READING_MAX_AGE_S:
+            self._abort_gravity_float_locked(
+                sdk,
+                f"gravity float stopped: the joints were last read {reading_age_s:.2f} s ago "
+                f"(max {_READING_MAX_AGE_S} s)",
+            )
+            return
+        self._gravity_float = False
+        start_heard, start_pos = self._read_joints()
+        end_pos = self._clamp_model_pos(start_pos)
+        max_err = max(abs(end - start) for start, end in zip(start_pos, end_pos, strict=True))
+        if max_err > 1e-6:
+            ease_speed = min(self.config.speed_percent, _FLOAT_EXIT_SPEED_PERCENT)
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, ease_speed, _MIT_OFF)
+            steps = max(
+                4,
+                math.ceil(max(0.12, max_err / _FLOAT_EXIT_RATE_RAD_S) / _FLOAT_EXIT_STEP_S),
+            )
+            for step_index in range(1, steps + 1):
+                alpha = step_index / steps
+                target = [
+                    start + alpha * (end - start)
+                    for start, end in zip(start_pos, end_pos, strict=True)
+                ]
+                self._send_joints(target)
+                if step_index < steps:
+                    time.sleep(_FLOAT_EXIT_STEP_S)
+
+            def settled() -> bool:
+                positions = self._read_joints()[1]
+                return all(
+                    abs(now - goal) <= _FLOAT_EXIT_TOLERANCE_RAD
+                    for now, goal in zip(positions, end_pos, strict=True)
+                )
+
+            if not _wait_for(settled, _FLOAT_EXIT_SETTLE_TIMEOUT_S):
+                logger.warning(
+                    "PiperConnection: joints did not fully settle inside model limits on float exit"
+                )
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, self.config.speed_percent, _MIT_OFF)
+            actual_heard, measured = self._read_joints()
+            if actual_heard != start_heard:
+                self._measured_at = time.monotonic()
+        else:
+            sdk.MotionCtrl_2(_CAN_CONTROL, _MOVE_J, self.config.speed_percent, _MIT_OFF)
+            self._send_joints(end_pos)
+            measured = start_pos
+        if self._gripper is not None:
+            gap_limit = self.limits.get(f"{self._gripper}/{Interface.POSITION}")
+            max_gap_m = gap_limit.hi if gap_limit is not None and gap_limit.hi is not None else 0.07
+            gap_m = min(float(max_gap_m), max(0.0, self._read_gripper()[1]))
+            sdk.GripperCtrl(round(gap_m * _SDK_PER_M), self.config.gripper_effort, _GRIPPER_ON, 0)
+        self._measured = measured
+        if self._pre_float_cmd is not None:
+            self._post_float_hold = list(measured)
+            self._post_float_unsynced = {
+                joint_index
+                for joint_index in range(PIPER_DOF)
+                if abs(measured[joint_index] - self._pre_float_cmd[joint_index])
+                > _PRE_FLOAT_HOLD_TOL_RAD
+            }
+            if not self._post_float_unsynced:
+                self._pre_float_cmd = None
+                self._post_float_hold = None
+        else:
+            self._post_float_hold = None
+            self._post_float_unsynced.clear()
+
+    def _abort_gravity_float_locked(self, sdk: Any, reason: str) -> None:
+        """Exit gravity float safely when joint feedback is stale or reading fails.
+
+        Cannot restore ``MOVE_J`` at an unreliable pose, so drop out of MIT mode
+        via emergency stop (damped brake) and stop streaming torques.
+        """
+        self._gravity_float = False
+        self._pre_float_cmd = None
+        self._post_float_hold = None
+        self._post_float_unsynced.clear()
+        try:
+            sdk.MotionCtrl_1(_EMERGENCY_STOP, 0, 0)
+        except Exception as error:
+            logger.warning(
+                f"PiperConnection: could not send emergency stop while aborting float: {error}"
+            )
+        self._report(reason)
+
+    def _step_gravity_float(self, fresh_joints: bool, positions: list[float]) -> None:
+        """Stream one MIT torque update or abort float if joint feedback has gone stale."""
+        with self._hardware_lock, self._float_lock:
+            if not self._gravity_float or self._sdk is None:
+                return
+            if self._fault is not None:
+                self._gravity_float = False
+                return
+            reading_age_s = 0.0 if fresh_joints else time.monotonic() - self._measured_at
+            if reading_age_s > _READING_MAX_AGE_S:
+                self._abort_gravity_float_locked(
+                    self._sdk,
+                    f"gravity float stopped: the joints were last read "
+                    f"{reading_age_s:.2f} s ago (max {_READING_MAX_AGE_S} s)",
+                )
+            else:
+                self._send_mit_float(self._sdk, positions)
 
     @rpc
     def clear_errors(self) -> None:
@@ -244,9 +524,13 @@ class PiperConnection(ConnectionModule):
         Raises:
             PiperError: If the arm still takes no commands afterwards.
         """
-        with self._hardware_lock:
+        with self._hardware_lock, self._float_lock:
             if self._sdk is None:
                 raise PiperError("not connected")
+            self._gravity_float = False
+            self._pre_float_cmd = None
+            self._post_float_hold = None
+            self._post_float_unsynced.clear()
             self._bring_up()
             self._fault = None
 
@@ -283,6 +567,7 @@ class PiperConnection(ConnectionModule):
                 self._go_home(list(self.config.home))
             self._measured = self._read_joints()[1]
             self._measured_at = time.monotonic()
+            self._last_commanded = list(self._measured)
         except Exception:
             self._sdk = None
             try:
@@ -296,32 +581,74 @@ class PiperConnection(ConnectionModule):
             raise
 
     def write(self, values: Values) -> None:
-        if self._fault is not None:
-            raise PiperError(self._fault)
-        targets = [values.get(f"{joint}/{Interface.POSITION}") for joint in self._joints]
-        gripper = None
-        if self._gripper is not None:
-            gripper = values.get(f"{self._gripper}/{Interface.POSITION}")
-        if any(target is not None for target in targets):
-            # Joints left out, and the jump guard, go by where the joints were last read.
-            age = time.monotonic() - self._measured_at
-            if age > _READING_MAX_AGE_S:
-                raise PiperError(
-                    f"the joints were last read {age:.2f} s ago; joint targets need a "
-                    f"reading at most {_READING_MAX_AGE_S} s old"
+        with self._float_lock:
+            if self._fault is not None:
+                raise PiperError(self._fault)
+            if self._gravity_float:
+                return
+            targets = [values.get(f"{joint}/{Interface.POSITION}") for joint in self._joints]
+            gripper = None
+            if self._gripper is not None:
+                gripper = values.get(f"{self._gripper}/{Interface.POSITION}")
+            if any(target is not None for target in targets):
+                # Joints left out, and the jump guard, go by where the joints were last read.
+                self._check_reading_freshness("joint targets")
+                # A joint left out stays where it is.
+                measured = self._measured
+                angles = [
+                    measured_angle if target is None else target
+                    for target, measured_angle in zip(targets, measured, strict=True)
+                ]
+                newly_synced: list[int] = []
+                if self._post_float_unsynced and self._post_float_hold is not None:
+                    pre_float_cmd = self._pre_float_cmd
+                    post_float_hold = self._post_float_hold
+                    for joint_index in range(PIPER_DOF):
+                        if joint_index not in self._post_float_unsynced:
+                            continue
+                        target = targets[joint_index]
+                        if target is None:
+                            angles[joint_index] = post_float_hold[joint_index]
+                            continue
+                        is_stale_hold = (
+                            pre_float_cmd is not None
+                            and abs(target - pre_float_cmd[joint_index]) <= _PRE_FLOAT_HOLD_TOL_RAD
+                        )
+                        if is_stale_hold:
+                            angles[joint_index] = post_float_hold[joint_index]
+                            continue
+                        if abs(target - measured[joint_index]) <= _POST_FLOAT_SYNC_TOL_RAD:
+                            newly_synced.append(joint_index)
+                        else:
+                            angles[joint_index] = post_float_hold[joint_index]
+                self._check_jump(angles, measured)
+                self._send_joints(angles)
+                if newly_synced:
+                    self._post_float_unsynced.difference_update(newly_synced)
+                    if not self._post_float_unsynced:
+                        self._pre_float_cmd = None
+                        self._post_float_hold = None
+                if self._last_commanded is None or len(self._last_commanded) != PIPER_DOF:
+                    self._last_commanded = list(measured)
+                for joint_index, target in enumerate(targets):
+                    if target is not None and joint_index not in self._post_float_unsynced:
+                        self._last_commanded[joint_index] = angles[joint_index]
+            if gripper is not None:
+                # Sent with every command, as AgileX's gripper demo does.
+                self._sdk.GripperCtrl(
+                    round(gripper * _SDK_PER_M), self.config.gripper_effort, _GRIPPER_ON, 0
                 )
-            # A joint left out stays where it is.
-            measured = self._measured
-            angles = [m if t is None else t for t, m in zip(targets, measured, strict=True)]
-            self._check_jump(angles, measured)
-            self._send_joints(angles)
-        if gripper is not None:
-            # Sent with every command, as AgileX's gripper demo does.
-            self._sdk.GripperCtrl(round(gripper * _SDK_PER_M), _GRIPPER_EFFORT, _GRIPPER_ON, 0)
 
     def halt(self) -> None:
-        """Nothing to send: the arm finishes its last joint target, which the
-        jump guard keeps close, and holds there."""
+        """Stop gravity float immediately if active; otherwise hold the arm's last joint target."""
+        with self._float_lock:
+            if not self._gravity_float:
+                return
+            sdk = self._sdk
+            if sdk is None or self._fault is not None:
+                self._gravity_float = False
+                return
+            self._exit_gravity_float(sdk)
 
     def _bring_up(self) -> None:
         """Make the arm take joint targets, as AgileX's demos do: reset it unless
@@ -378,8 +705,8 @@ class PiperConnection(ConnectionModule):
         self._send_joints(self._read_joints()[1])
         if self._gripper is not None:
             gap = max(0, round(self._read_gripper()[1] * _SDK_PER_M))
-            self._sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_OFF_CLEARED, 0)
-            self._sdk.GripperCtrl(gap, _GRIPPER_EFFORT, _GRIPPER_ON, 0)
+            self._sdk.GripperCtrl(gap, self.config.gripper_effort, _GRIPPER_OFF_CLEARED, 0)
+            self._sdk.GripperCtrl(gap, self.config.gripper_effort, _GRIPPER_ON, 0)
 
     def _park(self) -> None:
         """Move the arm home before it stops, unless it has a fault, takes no
@@ -439,19 +766,24 @@ class PiperConnection(ConnectionModule):
     def _watch_status(self) -> None:
         """Latch a fault once the arm reports a problem, or stops taking
         commands (out of CAN control, or its motors off) without DimOS asking."""
-        state = self._sdk.GetArmStatus().arm_status
-        motors = self._sdk.GetArmEnableStatus()
-        ready = state.ctrl_mode == _CAN_CONTROL and all(motors)
-        problem = _problem(state)
-        if problem is None and self._ready and not ready:
-            problem = (
-                f"the arm was stopped outside DimOS (control mode {state.ctrl_mode!s}, "
-                f"motors on {motors}); call clear_errors() once it is safe"
-            )
-        self._ready = ready
-        if problem is not None and self._fault is None:
-            self._fault = problem
-            self._report(problem)
+        with self._hardware_lock:
+            if self._sdk is None:
+                return
+            state = self._sdk.GetArmStatus().arm_status
+            motors = self._sdk.GetArmEnableStatus()
+            ready = state.ctrl_mode == _CAN_CONTROL and all(motors)
+            problem = _problem(state)
+            if problem is None and self._ready and not ready:
+                problem = (
+                    f"the arm was stopped outside DimOS (control mode {state.ctrl_mode!s}, "
+                    f"motors on {motors}); call clear_errors() once it is safe"
+                )
+            self._ready = ready
+            if problem is not None and self._fault is None:
+                self._fault = problem
+                with self._float_lock:
+                    self._gravity_float = False
+                self._report(problem)
 
     def _report_times(self) -> list[float]:
         """When the joints, the status and the gripper (if on) last reported:
@@ -495,10 +827,30 @@ class PiperConnection(ConnectionModule):
             try:
                 self._watch_status()
                 heard, positions = self._read_joints()
-                if heard != joints_heard:
+                fresh_joints = heard != joints_heard
+                if fresh_joints:
                     joints_heard = heard
                     self._measured = positions
                     self._measured_at = time.monotonic()
+                if self._gravity_float:
+                    self._step_gravity_float(fresh_joints, positions)
+            except Exception as error:
+                message = f"reading failed: {type(error).__name__}: {error}"
+                if self._gravity_float:
+                    with self._hardware_lock, self._float_lock:
+                        if self._gravity_float and self._sdk is not None:
+                            self._abort_gravity_float_locked(
+                                self._sdk, f"gravity float stopped: {message}"
+                            )
+                        else:
+                            self._gravity_float = False
+                            self._report(message)
+                else:
+                    self._report(message)
+                count += 1
+                continue
+            if fresh_joints:
+                try:
                     speeds, efforts = self._read_motors()
                     self.joint_state.publish(
                         JointState(
@@ -509,7 +861,10 @@ class PiperConnection(ConnectionModule):
                             effort=efforts,
                         )
                     )
-                if self._gripper is not None and count % _GRIPPER_READ_EVERY == 0:
+                except Exception as error:
+                    self._report(f"reading failed: {type(error).__name__}: {error}")
+            if self._gripper is not None and count % _GRIPPER_READ_EVERY == 0:
+                try:
                     heard, gap = self._read_gripper()
                     if heard != gripper_heard:
                         gripper_heard = heard
@@ -517,8 +872,8 @@ class PiperConnection(ConnectionModule):
                         self.joint_state.publish(
                             JointState(ts=time.time(), name=[self._gripper], position=[gap])
                         )
-            except Exception as error:
-                self._report(f"reading failed: {type(error).__name__}: {error}")
+                except Exception as error:
+                    self._report(f"reading failed: {type(error).__name__}: {error}")
             count += 1
 
 
@@ -544,6 +899,86 @@ def _problem(state: Any) -> str | None:
             "call clear_errors() once it is safe"
         )
     return None
+
+
+def _parse_firmware_tuple(version: Any) -> tuple[int, int, int] | None:
+    """Parse a Piper firmware string like ``'S-V1.9-0'`` into ``(1, 9, 0)``."""
+    if not isinstance(version, str) or "S-V" not in version:
+        return None
+    tail = version.split("S-V", 1)[1].strip()
+    parts = [token for chunk in tail.split(".") for token in chunk.split("-") if token.isdigit()]
+    if len(parts) < 3:
+        return None
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
+def _detect_mit_v3(sdk: Any) -> bool | None:
+    """Detect whether connected Piper uses protocol V3 MIT framing (firmware >= S-V1.8-8).
+
+    Returns ``True`` for confirmed V3 firmware, ``False`` for confirmed V2 firmware,
+    or ``None`` when the firmware version cannot be determined.
+    """
+    get_firmware = getattr(sdk, "GetPiperFirmwareVersion", None)
+    if not callable(get_firmware):
+        return None
+    parsed_version = _parse_firmware_tuple(get_firmware())
+    if parsed_version is None and hasattr(sdk, "SearchPiperFirmwareVersion"):
+        sdk.SearchPiperFirmwareVersion()
+        deadline = time.monotonic() + _FIRMWARE_QUERY_TIMEOUT_S
+        while time.monotonic() < deadline and parsed_version is None:
+            time.sleep(_POLL_S)
+            parsed_version = _parse_firmware_tuple(get_firmware())
+    if parsed_version is None:
+        return None
+    return parsed_version >= (1, 8, 8)
+
+
+def _float_to_uint(value: float, low: float, high: float, bits: int) -> int:
+    clamped = min(high, max(low, value))
+    return int((clamped - low) * float((1 << bits) - 1) / (high - low))
+
+
+def _pack_mit_v3_joint_bytes(
+    pos_ref: float, vel_ref: float, kp: float, kd: float, torque_ref: float
+) -> list[int]:
+    """Pack an 8-byte CAN frame for ``0x15A..0x15F`` matching ``C_PiperInterface_V3.JointMitCtrl``."""
+    pos_uint = _float_to_uint(pos_ref, -12.5, 12.5, 16)
+    vel_uint = _float_to_uint(vel_ref, -45.0, 45.0, 12)
+    kp_uint = _float_to_uint(kp, 0.0, 500.0, 12)
+    kd_uint = _float_to_uint(kd, -5.0, 5.0, 12)
+    torque_uint = _float_to_uint(torque_ref, -16.0, 16.0, 12)
+    return [
+        (pos_uint >> 8) & 0xFF,
+        pos_uint & 0xFF,
+        (vel_uint >> 4) & 0xFF,
+        ((vel_uint & 0xF) << 4) | ((kp_uint >> 8) & 0xF),
+        kp_uint & 0xFF,
+        (kd_uint >> 4) & 0xFF,
+        ((kd_uint & 0xF) << 4) | ((torque_uint >> 8) & 0xF),
+        torque_uint & 0xFF,
+    ]
+
+
+def _send_mit_v3_frames(
+    sdk: Any,
+    positions: list[float],
+    float_kd: tuple[float, ...],
+    torques: list[float],
+) -> None:
+    """Send V3 MIT ``0x151`` (``move_mode=0x06``) + ``0x15A..0x15F`` over ``piper_sdk 0.6.1``."""
+    arm_can = sdk._C_PiperInterface_V2__arm_can
+    arm_can.SendCanMessage(
+        0x151, [_CAN_CONTROL, _MOVE_MIT_V3, 0x00, _MIT_ON, 0x00, 0x00, 0x00, 0x00]
+    )
+    for joint_index in range(PIPER_DOF):
+        frame = _pack_mit_v3_joint_bytes(
+            positions[joint_index],
+            0.0,
+            0.0,
+            float(float_kd[joint_index]),
+            torques[joint_index],
+        )
+        arm_can.SendCanMessage(0x15A + joint_index, frame)
 
 
 def _wait_for(done: Callable[[], bool], timeout_s: float = _ANSWER_TIMEOUT_S) -> bool:

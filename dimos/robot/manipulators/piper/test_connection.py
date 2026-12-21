@@ -23,6 +23,7 @@ touches a CAN bus.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from itertools import pairwise
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -35,6 +36,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.piper import connection
 from dimos.robot.manipulators.piper.connection import PiperConfig, PiperConnection, PiperError
+from dimos.robot.manipulators.piper.gravity import PiperGravityConfig
 from dimos.utils.testing.waiting import wait_until
 
 PORT = "can9"
@@ -45,6 +47,16 @@ STANDBY, CAN_CONTROL, TEACHING = 0x00, 0x01, 0x02
 COLLISION = 0x07
 
 Call = tuple[str, tuple[Any, ...], dict[str, Any]]
+
+
+class FakeCanBus:
+    """In-memory stand-in for piper_sdk's raw CAN sender used by MIT V3 framing."""
+
+    def __init__(self) -> None:
+        self.frames: list[tuple[int, list[int]]] = []
+
+    def SendCanMessage(self, can_id: int, data: list[int]) -> None:
+        self.frames.append((can_id, list(data)))
 
 
 class FakePiper:
@@ -59,7 +71,12 @@ class FakePiper:
     once, a reset clears the status and turns them off.
     """
 
-    def __init__(self, arm_status: int = 0) -> None:
+    def __init__(
+        self,
+        arm_status: int = 0,
+        firmware_version: Any = "S-V1.7-3",
+        with_arm_can: bool = False,
+    ) -> None:
         self.positions = [0] * 6
         self.speeds = [0] * 6
         self.efforts = [0] * 6
@@ -71,6 +88,11 @@ class FakePiper:
         self.status_reads = 0
         self.calls: list[Call] = []
         self._frames = 0
+        self.firmware_version: Any = firmware_version
+        self.firmware_searches = 0
+        self.arm_can: FakeCanBus | None = FakeCanBus() if with_arm_can else None
+        if self.arm_can is not None:
+            self._C_PiperInterface_V2__arm_can = self.arm_can
 
     def MotionCtrl_1(self, *args: int) -> None:
         self._record("MotionCtrl_1", *args)
@@ -79,7 +101,9 @@ class FakePiper:
 
     def MotionCtrl_2(self, *args: int) -> None:
         self._record("MotionCtrl_2", *args)
-        self.ctrl_mode = args[0]
+        # Like the real arm, CAN mode commands cannot leave teach mode or a fault until reset.
+        if self.ctrl_mode in (STANDBY, CAN_CONTROL) and self.arm_status == 0:
+            self.ctrl_mode = args[0]
 
     def EnablePiper(self) -> bool:
         self._record("EnablePiper")
@@ -93,6 +117,15 @@ class FakePiper:
 
     def GripperCtrl(self, *args: int) -> None:
         self._record("GripperCtrl", *args)
+
+    def JointMitCtrl(self, *args: Any) -> None:
+        self._record("JointMitCtrl", *args)
+
+    def GetPiperFirmwareVersion(self) -> Any:
+        return self.firmware_version
+
+    def SearchPiperFirmwareVersion(self) -> None:
+        self.firmware_searches += 1
 
     def DisconnectPort(self) -> None:
         self._record("DisconnectPort")
@@ -218,7 +251,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..
     monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
     made: list[Rig] = []
 
-    def build(sdk: FakePiper | None = None) -> Rig:
+    def build(sdk: FakePiper | None = None, **config_kwargs: Any) -> Rig:
         fake = sdk or FakePiper()
         monkeypatch.setattr(connection, "_open_sdk", lambda port: fake)
         module = PiperConnection(
@@ -226,6 +259,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..
             gripper=True,
             deadman_timeout_s=DEADMAN_S,
             model=piper_like_model(tmp_path),
+            **config_kwargs,
         )
         made.append(Rig(module, fake))
         module.start()
@@ -444,3 +478,571 @@ def test_the_piper_urdf_drives_six_joints_and_the_gripper_but_not_its_fingers() 
         "arm/gripper/position",
     ]
     assert table["arm/gripper/position"].hi == pytest.approx(0.07)
+
+
+def test_gravity_float_streams_mit_torques_ignores_writes_and_locks_in_place(
+    rig: Callable[..., Rig],
+) -> None:
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    assert harness.module.set_gravity_float(True) is True
+    assert harness.sdk.sent("GripperCtrl")[-1] == (0, 0, 0x00, 0)
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+    assert harness.sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x04, 0, 0xAD)
+
+    # Simulate hand-guiding the arm to a new pose while floating; position writes are ignored.
+    joint_sent = len(harness.sdk.sent("JointCtrl"))
+    harness.sdk.positions = [30_000, 45_000, -20_000, 0, 0, 15_000]
+    harness.sdk.gap = 42_000
+    harness.move(joint1=0.0)
+    assert len(harness.sdk.sent("JointCtrl")) == joint_sent
+
+    assert harness.module.set_gravity_float(False) is False
+    assert harness.sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x01, 50, 0x00)
+    assert harness.sdk.sent("JointCtrl")[-1] == (30_000, 45_000, -20_000, 0, 0, 15_000)
+    assert harness.sdk.sent("GripperCtrl")[-1] == (42_000, 1000, 0x01, 0)
+
+
+def test_mit_v3_firmware_detection_and_exact_can_frames(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FIRMWARE_QUERY_TIMEOUT_S", 0.02)
+
+    assert connection._parse_firmware_tuple("S-V1.9-0") == (1, 9, 0)
+    assert connection._parse_firmware_tuple("S-V1.8-8") == (1, 8, 8)
+    assert connection._parse_firmware_tuple("S-V1.7-3") == (1, 7, 3)
+    assert connection._parse_firmware_tuple(-0x4AF) is None
+
+    # Direct _detect_mit_v3 checks: V3, V2, delayed search reply, unknown/timeout, missing API.
+    assert connection._detect_mit_v3(FakePiper(firmware_version="S-V1.9-0")) is True
+    assert connection._detect_mit_v3(FakePiper(firmware_version="S-V1.8-8")) is True
+    assert connection._detect_mit_v3(FakePiper(firmware_version="S-V1.7-3")) is False
+    assert connection._detect_mit_v3(FakePiper(firmware_version=-0x4AF)) is None
+    assert connection._detect_mit_v3(SimpleNamespace()) is None
+
+    delayed_sdk = FakePiper(firmware_version=-0x4AF)
+    original_search = delayed_sdk.SearchPiperFirmwareVersion
+
+    def answer_on_search() -> None:
+        original_search()
+        delayed_sdk.firmware_version = "S-V1.8-8"
+
+    monkeypatch.setattr(delayed_sdk, "SearchPiperFirmwareVersion", answer_on_search)
+    assert connection._detect_mit_v3(delayed_sdk) is True
+    assert delayed_sdk.firmware_searches == 1
+
+    # Hand-verified 8-byte CAN payloads for _pack_mit_v3_joint_bytes.
+    assert connection._pack_mit_v3_joint_bytes(0.0, 0.0, 0.0, 0.0, 0.0) == [
+        0x7F,
+        0xFF,
+        0x7F,
+        0xF0,
+        0x00,
+        0x7F,
+        0xF7,
+        0xFF,
+    ]
+    assert connection._pack_mit_v3_joint_bytes(0.25, 0.0, 0.0, 0.05, -2.5) == [
+        0x82,
+        0x8E,
+        0x7F,
+        0xF0,
+        0x00,
+        0x81,
+        0x36,
+        0xBF,
+    ]
+    assert connection._pack_mit_v3_joint_bytes(12.5, -45.0, 500.0, 5.0, -16.0) == [
+        0xFF,
+        0xFF,
+        0x00,
+        0x0F,
+        0xFF,
+        0xFF,
+        0xF0,
+        0x00,
+    ]
+
+    # Full V3 gravity float end-to-end against a fake V3 SDK with deterministic torques.
+    sdk_v3 = FakePiper(firmware_version="S-V1.9-0", with_arm_can=True)
+    gravity_cfg = PiperGravityConfig(
+        torque_scale=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        torque_bias_nm=(0.0, -2.5, 1.5, -0.5, 0.25, 0.0),
+        float_kd=(0.05, 0.0, 0.0, 0.0, 0.0, 0.0),
+    )
+    harness = rig(sdk_v3, gravity=gravity_cfg)
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    assert harness.module.set_gravity_float(True) is True
+    arm_can = sdk_v3.arm_can
+    assert arm_can is not None
+    wait_until(lambda: len(arm_can.frames) >= 7, timeout=5.0, interval=0.01)
+    assert sdk_v3.sent("JointMitCtrl") == []
+
+    first_batch = arm_can.frames[:7]
+    assert first_batch[0] == (0x151, [CAN_CONTROL, 0x06, 0x00, 0xAD, 0x00, 0x00, 0x00, 0x00])
+    expected_joint_frames = [
+        (0x15A, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x81, 0x37, 0xFF]),
+        (0x15B, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x7F, 0xF6, 0xBF]),
+        (0x15C, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x7F, 0xF8, 0xBF]),
+        (0x15D, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x7F, 0xF7, 0xBF]),
+        (0x15E, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x7F, 0xF8, 0x1F]),
+        (0x15F, [0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x7F, 0xF7, 0xFF]),
+    ]
+    assert first_batch[1:] == expected_joint_frames
+
+
+def test_unknown_firmware_refuses_float_retries_later_and_respects_explicit_protocol(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FIRMWARE_QUERY_TIMEOUT_S", 0.02)
+
+    sdk = FakePiper(firmware_version=-0x4AF, with_arm_can=True)
+    harness = rig(sdk)
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    before_calls = list(harness.sdk.calls)
+    with pytest.raises(PiperError, match="firmware version is unknown"):
+        harness.module.set_gravity_float(True)
+    assert harness.module._mit_v3 is None
+    assert harness.module._gravity_float is False
+    assert harness.sdk.calls == before_calls
+    assert sdk.arm_can is not None and sdk.arm_can.frames == []
+
+    # Once firmware answers on a subsequent retry, auto-detection succeeds and uses V3.
+    sdk.firmware_version = "S-V1.9-0"
+    assert harness.module.set_gravity_float(True) is True
+    assert harness.module._mit_v3 is True
+    assert sdk.arm_can.frames[0][0] == 0x151
+    assert sdk.sent("JointMitCtrl") == []
+
+    # Explicit mit_protocol="v2" / "v3" bypasses firmware detection even when firmware is unknown.
+    explicit_v2_sdk = FakePiper(firmware_version=-0x4AF)
+    v2_harness = rig(explicit_v2_sdk, mit_protocol="v2")
+    wait_until(lambda: bool(v2_harness.readings()), timeout=5.0)
+    assert v2_harness.module.set_gravity_float(True) is True
+    assert explicit_v2_sdk.firmware_searches == 0
+    assert explicit_v2_sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x04, 0, 0xAD)
+
+    explicit_v3_sdk = FakePiper(firmware_version=-0x4AF, with_arm_can=True)
+    v3_harness = rig(explicit_v3_sdk, mit_protocol="v3")
+    wait_until(lambda: bool(v3_harness.readings()), timeout=5.0)
+    assert v3_harness.module.set_gravity_float(True) is True
+    assert explicit_v3_sdk.firmware_searches == 0
+    assert explicit_v3_sdk.arm_can is not None
+    assert explicit_v3_sdk.arm_can.frames[0][0] == 0x151
+
+
+def test_first_gravity_float_firmware_wait_does_not_starve_reader_freshness(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FIRMWARE_QUERY_TIMEOUT_S", 1.0)
+    sdk = FakePiper(firmware_version=-0x4AF, with_arm_can=True)
+    reads_at_search = [0]
+    original_search = sdk.SearchPiperFirmwareVersion
+
+    def on_search() -> None:
+        original_search()
+        reads_at_search[0] = sdk.status_reads
+
+    def delayed_firmware_version() -> Any:
+        # Require the reader thread to run _watch_status() during the firmware wait.
+        if sdk.firmware_searches > 0 and sdk.status_reads >= reads_at_search[0] + 3:
+            return "S-V1.9-0"
+        return -0x4AF
+
+    monkeypatch.setattr(sdk, "SearchPiperFirmwareVersion", on_search)
+    monkeypatch.setattr(sdk, "GetPiperFirmwareVersion", delayed_firmware_version)
+
+    harness = rig(sdk)
+    wait_until(lambda: bool(harness.readings()), timeout=5.0, interval=0.01)
+
+    assert harness.module.set_gravity_float(True) is True
+    assert harness.module._mit_v3 is True
+    assert sdk.firmware_searches == 1
+    assert sdk.status_reads >= reads_at_search[0] + 3
+    assert sdk.arm_can is not None
+    assert sdk.arm_can.frames[0][0] == 0x151
+
+
+def test_fault_stops_gravity_float_and_requires_explicit_reenable(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fault-handling test; widen freshness window so slow CI thread scheduling cannot flake it.
+    monkeypatch.setattr(connection, "_READING_MAX_AGE_S", 1.0)
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0, interval=0.01)
+
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0, interval=0.01)
+
+    harness.sdk.ctrl_mode = TEACHING
+    wait_until(lambda: "control mode 2" in harness.last_error(), timeout=5.0, interval=0.01)
+    wait_until(lambda: not harness.module._gravity_float, timeout=5.0, interval=0.01)
+
+    mit_count = len(harness.sdk.sent("JointMitCtrl"))
+    mode_count = len(harness.sdk.sent("MotionCtrl_2"))
+    reads_after_fault = harness.sdk.status_reads
+    wait_until(
+        lambda: harness.sdk.status_reads >= reads_after_fault + 5,
+        timeout=5.0,
+        interval=0.01,
+    )
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_count
+    assert len(harness.sdk.sent("MotionCtrl_2")) == mode_count
+
+    # Disabling float while faulted safely clears state without sending CAN commands.
+    calls_before_clear_float = len(harness.sdk.calls)
+    assert harness.module.set_gravity_float(False) is False
+    assert len(harness.sdk.calls) == calls_before_clear_float
+    with pytest.raises(PiperError, match="control mode 2"):
+        harness.module.set_gravity_float(True)
+
+    # Clearing errors does not auto-resume float until explicitly re-enabled.
+    harness.module.clear_errors()
+    reading_count = len(harness.readings())
+    reads_after_clear = harness.sdk.status_reads
+    wait_until(
+        lambda: (
+            harness.sdk.status_reads >= reads_after_clear + 5
+            and len(harness.readings()) > reading_count
+        ),
+        timeout=5.0,
+        interval=0.01,
+    )
+    assert harness.module._gravity_float is False
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_count
+
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(
+        lambda: len(harness.sdk.sent("JointMitCtrl")) > mit_count, timeout=5.0, interval=0.01
+    )
+
+
+def test_halt_and_deadman_stop_gravity_float_without_deadlock(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_READING_MAX_AGE_S", 1.0)
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    # Arm deadman via a normal command, then enter float and hand-guide to a new pose.
+    harness.move(joint1=0.1)
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+    harness.sdk.positions = [25_000, 15_000, -10_000, 0, 0, 5_000]
+
+    # Deadman expiry acquires _hardware_lock before calling halt() (simulating coordinator E-stop).
+    harness.module._deadman_expired(harness.module._command_seq)
+    assert harness.module._gravity_float is False
+    assert harness.module.status().deadman_fired is True
+    assert harness.sdk.sent("MotionCtrl_2")[-1] == (CAN_CONTROL, 0x01, 50, 0x00)
+    assert harness.sdk.sent("JointCtrl")[-1] == (25_000, 15_000, -10_000, 0, 0, 5_000)
+
+    mit_count = len(harness.sdk.sent("JointMitCtrl"))
+    reads_after_deadman = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads_after_deadman + 5, timeout=5.0)
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_count
+
+    # Direct halt() while in gravity float also stops MIT streaming immediately.
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) > mit_count, timeout=5.0)
+    harness.module.halt()
+    assert harness.module._gravity_float is False
+    mit_after_halt = len(harness.sdk.sent("JointMitCtrl"))
+    reads_after_halt = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads_after_halt + 5, timeout=5.0)
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_after_halt
+
+
+def test_post_float_hold_filter_blocks_stale_commands_past_half_second_and_keeps_gripper(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_READING_MAX_AGE_S", 1.0)
+    real_monotonic = time.monotonic
+    clock_offset_s = 0.0
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + clock_offset_s)
+
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    # Establish pre-float commanded pose.
+    harness.move(joint1=0.1, joint2=-0.1)
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+
+    # Hand-guide arm far away from pre-float pose, then exit float.
+    moved_pose_sdk = [45_000, 30_000, -25_000, 0, 0, 15_000]
+    harness.sdk.positions = list(moved_pose_sdk)
+    assert harness.module.set_gravity_float(False) is False
+    assert harness.sdk.sent("JointCtrl")[-1] == tuple(moved_pose_sdk)
+
+    # Advance well past the old 0.5 s window while keeping joint readings fresh.
+    clock_offset_s = 2.0
+    reading_count = len(harness.readings())
+    wait_until(lambda: len(harness.readings()) > reading_count, timeout=5.0)
+
+    # Stale pre-float coordinator hold must NOT snap back or error, and gripper still goes through.
+    harness.move(
+        joint1=0.1,
+        joint2=-0.1,
+        joint3=0.0,
+        joint4=0.0,
+        joint5=0.0,
+        joint6=0.0,
+        gripper=0.05,
+    )
+    assert harness.module.status().last_error is None
+    assert harness.sdk.sent("JointCtrl")[-1] == tuple(moved_pose_sdk)
+    assert harness.sdk.sent("GripperCtrl")[-1] == (50_000, 1000, 0x01, 0)
+
+    # A new target still far from the measured post-float pose does not release that joint.
+    harness.move(joint1=0.3)
+    assert harness.module.status().last_error is None
+    assert harness.sdk.sent("JointCtrl")[-1] == tuple(moved_pose_sdk)
+    assert 0 in harness.module._post_float_unsynced
+
+    # Fresh targets within sync tolerance of the new pose take over cleanly and clear filter state.
+    harness.move(
+        joint1=0.80,
+        joint2=0.54,
+        joint3=-0.42,
+        joint4=0.0,
+        joint5=0.0,
+        joint6=0.25,
+    )
+    assert harness.module.status().last_error is None
+    assert harness.module._post_float_unsynced == set()
+    assert harness.module._pre_float_cmd is None
+    assert harness.module._post_float_hold is None
+    expected_synced = tuple(
+        round(angle * connection._SDK_PER_RAD) for angle in (0.80, 0.54, -0.42, 0.0, 0.0, 0.25)
+    )
+    assert harness.sdk.sent("JointCtrl")[-1] == expected_synced
+
+    # Normal jump guard remains enforced once synced.
+    wait_until(
+        lambda: abs(harness.module._measured[0] - 0.80) < 0.01,
+        timeout=5.0,
+    )
+    before_jump = len(harness.sdk.sent("JointCtrl"))
+    harness.move(joint1=1.4)
+    assert len(harness.sdk.sent("JointCtrl")) == before_jump
+    assert "arm/joint1 told 1.400 rad" in harness.last_error()
+
+
+def test_stale_feedback_refuses_and_stops_gravity_float(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+
+    # Part 1: Entering float while feedback is stale is refused without sending commands.
+    harness.sdk.silent = True
+    reads = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads + 2, timeout=5.0)
+    real_monotonic = time.monotonic
+    offset_s = 1.0
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + offset_s)
+    before_calls = list(harness.sdk.calls)
+    with pytest.raises(PiperError, match="the joints were last read .* s ago"):
+        harness.module.set_gravity_float(True)
+    assert harness.sdk.calls == before_calls
+    assert harness.module._gravity_float is False
+
+    # Restore fresh feedback (keep monotonic clock moving forward) and enter float.
+    harness.sdk.silent = False
+    reading_count = len(harness.readings())
+    wait_until(lambda: len(harness.readings()) > reading_count, timeout=5.0, interval=0.01)
+
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0, interval=0.01)
+
+    # Part 2: Feedback going stale during active float stops float via emergency stop.
+    joint_ctrl_before = len(harness.sdk.sent("JointCtrl"))
+    harness.sdk.silent = True
+    reads = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads + 2, timeout=5.0, interval=0.01)
+    offset_s = 2.0
+    wait_until(lambda: not harness.module._gravity_float, timeout=5.0, interval=0.01)
+    wait_until(lambda: "gravity float stopped" in harness.last_error(), timeout=5.0, interval=0.01)
+
+    assert harness.sdk.sent("MotionCtrl_1")[-1] == (0x01, 0, 0)
+    assert len(harness.sdk.sent("JointCtrl")) == joint_ctrl_before
+    mit_count = len(harness.sdk.sent("JointMitCtrl"))
+    reads_after_stop = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads_after_stop + 5, timeout=5.0)
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_count
+
+
+def test_gravity_float_exit_clamps_overtravel_and_eases_smoothly_inside_model_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_RESET_SETTLE_S", 0.0)
+    monkeypatch.setattr(connection, "_MOTORS_SETTLE_S", 0.0)
+    monkeypatch.setattr(connection, "_FLOAT_EXIT_STEP_S", 0.001)
+    monkeypatch.setattr(connection, "_READING_MAX_AGE_S", 1.0)
+
+    # Use Piper-realistic limits (including joint2 >= 0, joint3 <= 0, joint5 in [-1.222, 1.222]).
+    joint_limits = [
+        (-2.618, 2.618),
+        (0.0, 3.14),
+        (-2.967, 0.0),
+        (-1.745, 1.745),
+        (-1.222, 1.222),
+        (-2.0944, 2.0944),
+    ]
+    joints = [
+        f'<joint name="joint{idx}" type="revolute"><parent link="link{idx - 1}"/>'
+        f'<child link="link{idx}"/>'
+        f'<limit lower="{lo}" upper="{hi}" velocity="3" effort="100"/></joint>'
+        for idx, (lo, hi) in enumerate(joint_limits, 1)
+    ]
+    links = [f'<link name="link{idx}"/>' for idx in range(7)]
+    urdf_path = tmp_path / "piper_limits.urdf"
+    urdf_path.write_text(f'<robot name="piper">{"".join(links)}{"".join(joints)}</robot>')
+    model = RobotModel.from_file(urdf_path)
+
+    sdk = FakePiper()
+    monkeypatch.setattr(connection, "_open_sdk", lambda port: sdk)
+    module = PiperConnection(
+        can_port=PORT,
+        gripper=False,
+        deadman_timeout_s=DEADMAN_S,
+        model=model,
+        home=(0.0, 0.5, -0.5, 0.0, 0.0, 0.0),
+    )
+    harness = Rig(module, sdk)
+    module.start()
+    try:
+        wait_until(lambda: bool(harness.readings()), timeout=5.0)
+        assert module.set_gravity_float(True) is True
+        wait_until(lambda: len(sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+
+        # Simulate hand-guiding joint2 below 0.0 (-0.05 rad) and joint5 past 1.222 (1.325 rad),
+        # while joint1/joint3/joint4/joint6 remain comfortably inside limits.
+        overtravel_rad = [0.2, -0.05, -0.6, 0.1, 1.325, -0.3]
+        sdk.positions = [round(angle * connection._SDK_PER_RAD) for angle in overtravel_rad]
+
+        # Simulate gradual hardware convergence on JointCtrl so settle waiting is exercised too.
+        original_joint_ctrl = sdk.JointCtrl
+        pending_target: list[int] = list(sdk.positions)
+
+        def lagging_joint_ctrl(*args: int) -> None:
+            sdk._record("JointCtrl", *args)
+            pending_target[:] = list(args)
+
+        original_get_joints = sdk.GetArmJointMsgs
+
+        def converging_get_joints() -> SimpleNamespace:
+            # Move 50% closer to pending_target on each read.
+            sdk.positions = [
+                cur + round(0.5 * (tgt - cur))
+                for cur, tgt in zip(sdk.positions, pending_target, strict=True)
+            ]
+            return original_get_joints()
+
+        monkeypatch.setattr(sdk, "JointCtrl", lagging_joint_ctrl)
+        monkeypatch.setattr(sdk, "GetArmJointMsgs", converging_get_joints)
+
+        joint_ctrl_before = len(sdk.sent("JointCtrl"))
+        mode_before = len(sdk.sent("MotionCtrl_2"))
+        assert module.set_gravity_float(False) is False
+
+        # Restore normal FakePiper behavior after exit.
+        monkeypatch.setattr(sdk, "JointCtrl", original_joint_ctrl)
+        monkeypatch.setattr(sdk, "GetArmJointMsgs", original_get_joints)
+
+        # MotionCtrl_2 eased at reduced speed (20%) then restored configured speed (50%).
+        exit_modes = sdk.sent("MotionCtrl_2")[mode_before:]
+        assert exit_modes == [
+            (CAN_CONTROL, 0x01, connection._FLOAT_EXIT_SPEED_PERCENT, 0x00),
+            (CAN_CONTROL, 0x01, 50, 0x00),
+        ]
+
+        # Multiple monotonic JointCtrl waypoints moved joint2 up and joint5 down inside limits.
+        exit_targets = sdk.sent("JointCtrl")[joint_ctrl_before:]
+        assert len(exit_targets) >= 4
+        j2_path = [cmd[1] / connection._SDK_PER_RAD for cmd in exit_targets]
+        j5_path = [cmd[4] / connection._SDK_PER_RAD for cmd in exit_targets]
+        assert all(b >= a for a, b in pairwise(j2_path))
+        assert all(b <= a for a, b in pairwise(j5_path))
+
+        expected_j2 = 0.0 + connection._FLOAT_EXIT_LIMIT_MARGIN_RAD
+        expected_j5 = 1.222 - connection._FLOAT_EXIT_LIMIT_MARGIN_RAD
+        assert j2_path[-1] == pytest.approx(expected_j2, abs=1e-3)
+        assert j5_path[-1] == pytest.approx(expected_j5, abs=1e-3)
+
+        # Final measured and post-float hold positions are strictly inside URDF limits.
+        for idx, (lo, hi) in enumerate(joint_limits):
+            assert lo < module._measured[idx] < hi
+        assert module._measured[1] == pytest.approx(expected_j2, abs=0.02)
+        assert module._measured[4] == pytest.approx(expected_j5, abs=0.02)
+        assert module._post_float_hold is not None
+        for idx, (lo, hi) in enumerate(joint_limits):
+            assert lo < module._post_float_hold[idx] < hi
+
+        # Immediate write after ease succeeds (fresh _measured_at) and filters stale pre-float hold.
+        harness.move(joint1=0.0, joint2=0.5, joint3=-0.5, joint4=0.0, joint5=0.0, joint6=0.0)
+        assert module.status().last_error is None
+    finally:
+        module.stop()
+
+
+def test_publish_error_does_not_skip_mit_torque_updates_or_stale_float_stop(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+
+    def broken_broadcast(_selfstream: Any, _value: Any) -> None:
+        raise RuntimeError("LCM publish failed")
+
+    monkeypatch.setattr(harness.ports["joint_state"], "broadcast", broken_broadcast)
+
+    # Even while joint_state publication raises on every tick, MIT torque updates keep streaming.
+    mit_before = len(harness.sdk.sent("JointMitCtrl"))
+    wait_until(lambda: "LCM publish failed" in harness.last_error(), timeout=5.0, interval=0.01)
+    wait_until(
+        lambda: len(harness.sdk.sent("JointMitCtrl")) >= mit_before + 18,
+        timeout=5.0,
+        interval=0.01,
+    )
+    assert harness.module._gravity_float is True
+
+    # If joint feedback also goes stale while publish is failing, the stale-feedback abort still fires.
+    harness.sdk.silent = True
+    reads = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads + 2, timeout=5.0, interval=0.01)
+    real_monotonic = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 2.0)
+
+    wait_until(lambda: not harness.module._gravity_float, timeout=5.0, interval=0.01)
+    assert harness.sdk.sent("MotionCtrl_1")[-1] == (0x01, 0, 0)
+    assert "gravity float stopped" in harness.last_error()
+
+
+def test_core_read_failure_stops_gravity_float_with_emergency_stop(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = rig()
+    wait_until(lambda: bool(harness.readings()), timeout=5.0)
+    assert harness.module.set_gravity_float(True) is True
+    wait_until(lambda: len(harness.sdk.sent("JointMitCtrl")) >= 12, timeout=5.0)
+
+    def broken_joint_read() -> Any:
+        raise RuntimeError("CAN read failed")
+
+    monkeypatch.setattr(harness.sdk, "GetArmJointMsgs", broken_joint_read)
+
+    wait_until(lambda: not harness.module._gravity_float, timeout=5.0, interval=0.01)
+    wait_until(lambda: "gravity float stopped" in harness.last_error(), timeout=5.0, interval=0.01)
+    assert harness.sdk.sent("MotionCtrl_1")[-1] == (0x01, 0, 0)
+
+    mit_count = len(harness.sdk.sent("JointMitCtrl"))
+    reads_after = harness.sdk.status_reads
+    wait_until(lambda: harness.sdk.status_reads >= reads_after + 5, timeout=5.0, interval=0.01)
+    assert len(harness.sdk.sent("JointMitCtrl")) == mit_count
