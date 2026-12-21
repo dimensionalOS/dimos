@@ -205,7 +205,9 @@ A command line takes a reference where it takes a recording, for example `dimos 
 | Go2, 60 s, the default of `--replay` | `8a19846a0adf5755815fd039492c0255/go2_short` |
 | Go2, big office | `e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice` |
 | Go2, Hong Kong office | `d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office` |
-| Go2 DDS, stairs (MCAP) | `8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap` |
+| Go2 DDS, stairs | `9a611351920b768fccb6846a22604778/go2_dds_stairs` |
+| Go2 DDS, China office indoors | `e31752937f0edbe32bafdbb47950eb82/go2_china_office_indoor` |
+| Go2 DDS, stairs, raw (MCAP, opens through `Go2McapStore`) | `8ad28ba489eb66eb42b6a636e6060d44/go2_dds_stairs.mcap` |
 | G1, SF office | `a9c3da0a657297ccbf96ed350ecd9c02/g1_sf_office.db` |
 | Mid-360, shake and stairs (pcap) | `d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap` |
 | Mid-360 on a Go2, SF office outdoors | `a18199b11bd440f74569823eb6a5c553/go2_mid360_sf_office_outdoors_2026-05-29` |
