@@ -72,8 +72,8 @@ let
       (name: builtins.elem name [ "target" "build" "__pycache__" ] || lib.hasPrefix "result" name)
       (builtins.attrNames (builtins.readDir crate.dir))))
     workspace);
-  # Python beside a crate (a package's modules and tests) is never read by its build, so editing it rebuilds nothing.
-  python = fs.unions (map (crate: fs.fileFilter (file: file.hasExt "py" || file.hasExt "pyi") crate.dir) workspace);
+  # Python beside a crate (a package's modules and tests, and the bytecode running them leaves in any __pycache__) is never read by its build, so editing or running it rebuilds nothing.
+  python = fs.unions (map (crate: fs.fileFilter (file: lib.any file.hasExt [ "py" "pyi" "pyc" ]) crate.dir) workspace);
   sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) (fs.union leftovers python); };
   lockFiles = [ (root + "/Cargo.toml") (root + "/Cargo.lock") (root + "/crate-hashes.json") ];
   crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) (fs.union leftovers python);
