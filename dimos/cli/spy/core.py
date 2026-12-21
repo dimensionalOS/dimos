@@ -75,8 +75,8 @@ def split_type_suffix(topic: str) -> tuple[str, str | None]:
 class WindowStats:
     """One consistent reading of a TopicStats: windowed rates + lifetime totals.
 
-    Built in a single pass under the stats lock (see TopicStats.window_stats),
-    so a UI thread never sees values torn by a concurrent record().
+    History and totals are captured under the same lock, so a UI thread
+    never sees values torn by a concurrent record().
     """
 
     freq: float  # messages per second over the window
@@ -97,8 +97,8 @@ class TopicStats:
     functions of recorded data.
 
     Thread-safety: record() may be called from transport threads while readers
-    query from a UI thread; readers must go through window_stats() (or the
-    freq/bytes_per_sec wrappers), which take the lock.
+    query from a UI thread. Use window_stats() for one topic or
+    TransportSpy.window_snapshot() for a shared cutoff across topics.
     """
 
     total_bytes: int
@@ -142,7 +142,7 @@ class TopicStats:
                 self._history.insert(idx, (timestamp, nbytes))
 
     def window_stats(self, window: float, now: float | Callable[[], float]) -> WindowStats:
-        """Rates, largest completed gap, and totals over [now - window, now] in one locked pass.
+        """Rates, largest completed gap, and totals over [now - window, now].
 
         Live readers pass the clock so the cutoff and age are sampled under the
         same lock as the arrivals. An explicit timestamp selects a fixed window.
@@ -151,36 +151,24 @@ class TopicStats:
         arrivals whose completing arrival lies in [now - window, now] (bounded by
         history_window). Returns None when no interval completes in the window.
         """
-        count = 0
-        nbytes = 0
-        prev_ts: float | None = None
-        max_gap = -1.0
         with self._lock:
             if callable(now):
                 now = now()
-            cutoff = now - window
-            for ts, message_bytes in self._history:
-                if ts < cutoff:
-                    prev_ts = ts
-                    continue
-                if ts > now:
+            snapshot = self._snapshot_locked(window, now)
+        return snapshot.window_stats(window, now)
+
+    def _snapshot_locked(self, window: float, end: float | None) -> _TopicSnapshot:
+        """Keep the window and one predecessor for the first completed gap."""
+        history = []
+        if end is not None:
+            cutoff = end - window
+            for sample in reversed(self._history):
+                history.append(sample)
+                if sample[0] < cutoff:
                     break
-                count += 1
-                nbytes += message_bytes
-                if prev_ts is not None:
-                    gap = ts - prev_ts
-                    if gap > max_gap:
-                        max_gap = gap
-                prev_ts = ts
-            return WindowStats(
-                freq=count / window if count else 0.0,
-                bytes_per_sec=nbytes / window if count else 0.0,
-                total_bytes=self.total_bytes,
-                total_msgs=self.total_msgs,
-                last_seen=self.last_seen,
-                max_gap=max_gap if max_gap >= 0.0 else None,
-                age=max(0.0, now - self.last_seen) if self.last_seen is not None else None,
-            )
+        return _TopicSnapshot(
+            tuple(reversed(history)), self.total_bytes, self.total_msgs, self.last_seen
+        )
 
     def freq(self, window: float, now: float) -> float:
         """Messages per second over [now - window, now]. 0.0 if none."""
@@ -189,6 +177,43 @@ class TopicStats:
     def bytes_per_sec(self, window: float, now: float) -> float:
         """Payload bytes per second over [now - window, now]. 0.0 if none."""
         return self.window_stats(window, now).bytes_per_sec
+
+
+@dataclass(frozen=True, slots=True)
+class _TopicSnapshot:
+    history: tuple[tuple[float, int], ...]
+    total_bytes: int
+    total_msgs: int
+    last_seen: float | None
+
+    def window_stats(self, window: float, now: float) -> WindowStats:
+        count = 0
+        nbytes = 0
+        prev_ts: float | None = None
+        max_gap = -1.0
+        cutoff = now - window
+        for ts, message_bytes in self.history:
+            if ts < cutoff:
+                prev_ts = ts
+                continue
+            if ts > now:
+                break
+            count += 1
+            nbytes += message_bytes
+            if prev_ts is not None:
+                gap = ts - prev_ts
+                if gap > max_gap:
+                    max_gap = gap
+            prev_ts = ts
+        return WindowStats(
+            freq=count / window if count else 0.0,
+            bytes_per_sec=nbytes / window if count else 0.0,
+            total_bytes=self.total_bytes,
+            total_msgs=self.total_msgs,
+            last_seen=self.last_seen,
+            max_gap=max_gap if max_gap >= 0.0 else None,
+            age=max(0.0, now - self.last_seen) if self.last_seen is not None else None,
+        )
 
 
 @runtime_checkable
@@ -411,6 +436,24 @@ class TransportSpy:
         """Current per-topic stats, safe to iterate while messages keep arriving."""
         with self._lock:
             return dict(self._stats)
+
+    def window_snapshot(self, window: float) -> dict[SpyKey, WindowStats]:
+        """Use one cutoff for all rows, locking only one topic at a time.
+
+        Messages arriving after a topic's capture appear on the next redraw.
+        """
+        topics = self.snapshot()
+        if not topics:
+            return {}
+        snapshots = {}
+        for key, stats in topics.items():
+            with stats._lock:
+                # The redraw clock can't precede this topic's latest arrival.
+                snapshots[key] = stats._snapshot_locked(window, stats.last_seen)
+                # Include arrivals that won the last topic lock, then freeze the cutoff.
+                if len(snapshots) == len(topics):
+                    now = self.now()
+        return {key: snapshot.window_stats(window, now) for key, snapshot in snapshots.items()}
 
 
 SOURCE_FACTORIES: dict[str, Callable[[], SpySource]] = {

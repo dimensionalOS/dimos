@@ -15,7 +15,7 @@
 """`dimos spy` TUI: live table of all topics across all pubsub transports.
 
 Textual app (DataTable, 0.5s refresh, theme colors, 'q' to quit). One row per
-(transport, topic) from TransportSpy.snapshot():
+(transport, topic) from TransportSpy.window_snapshot():
 
     Source | Hz | Max Gap | Age | Topic | Type | BW | Total
 
@@ -173,9 +173,8 @@ class SpyApp(App[None]):
         table = self.table
         if table is None:
             return
-        snap = self.spy.snapshot()
         rows: list[tuple[SpyKey, WindowStats]] = sorted(
-            ((key, stats.window_stats(STAT_WINDOW, self.spy.now)) for key, stats in snap.items()),
+            self.spy.window_snapshot(STAT_WINDOW).items(),
             key=lambda kv: kv[1].total_bytes,
             reverse=True,
         )

@@ -370,12 +370,36 @@ async def test_spy_app_two_domains_same_basename_visible_at_width_80(request):
         assert _has_row(lines, f"500ms 0.5s {d1}") and _has_row(lines, f"1.5s 0.0s {d2}")
 
 
+async def test_spy_app_uses_one_cutoff_per_redraw(request: pytest.FixtureRequest) -> None:
+    # At 10s the 5s gap still counts and the last arrival is exactly 3s old.
+    times = iter([0.0, 0.0, 5.0, 5.0, 7.0, 7.0, 10.0])
+    spy, src = _make_spy(request, "lcm", clock=lambda: next(times, 10.001))
+    app = SpyApp(spy)
+    async with app.run_test():
+        for _ in range(3):
+            src.emit("/left", 100)
+            src.emit("/right", 100)
+
+        table = app.query_one(DataTable)
+        for expected, style in [
+            (["0.4", "5.0s", "3.0s"], theme.ACCENT),
+            (["0.2", "2.0s", "3s"], theme.DIM),
+        ]:
+            app.refresh_table()
+            for index in range(2):
+                row = table.get_row_at(index)
+                assert [str(cell) for cell in row[1:4]] == expected
+                assert row[3].style == style
+
+
 async def test_spy_app_arrival_before_row_lock(
     monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
     now = [0.0]
     spy, src = _make_spy(request, "lcm", clock=lambda: now[0])
+    src.emit("/idle", 25)
     src.emit("/scan", 50)
+    _emit_at(src, now, "/idle", [5.0], nbytes=25)
     stats = spy.snapshot()[SpyKey("lcm", "/scan")]
     lock = stats._lock
 
@@ -393,9 +417,12 @@ async def test_spy_app_arrival_before_row_lock(
         now[0] = 9.5
         monkeypatch.setattr(stats, "_lock", arrival_before_lock())
         app.refresh_table()
-        row = [str(cell) for cell in app.query_one(DataTable).get_row_at(0)]
+        table = app.query_one(DataTable)
+        row = [str(cell) for cell in table.get_row_at(0)]
         assert row[1:4] == ["0.2", "10.0s", "0.5s"]
         assert row[-2:] == ["20.0B/s", "150.0B"]
+        # The same cutoff must expire the gap on the topic read before /scan.
+        assert str(table.get_row_at(1)[2]) == "-"
 
 
 async def test_spy_app_counts_suspend_in_age_and_gap(
