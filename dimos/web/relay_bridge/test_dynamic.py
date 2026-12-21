@@ -96,6 +96,16 @@ def deployed_proxies(worker_manager):
 
 
 @pytest.fixture
+def existing_worker(worker_manager, deployed_proxies):
+    """Workers start on demand, so a static module starts the one shared worker.
+    That worker then predates every class a test generates afterwards."""
+    deployed_proxies.append(worker_manager.deploy(_PingProducer, global_config, {}))
+    (worker,) = worker_manager.workers
+    assert worker.pid is not None
+    return worker
+
+
+@pytest.fixture
 def ping_transport():
     transport = pLCMTransport("/test_dynamic/fork_ping")
     transport.start()
@@ -303,13 +313,11 @@ def test_module_init_constructs_runtime_streams(local_modules):
 
 @pytest.mark.skipif_flaky_in_ci
 def test_forkserver_worker_predates_class_deploy_rpc_and_stream(
-    worker_manager, deployed_proxies, ping_transport, retry_until
+    worker_manager, existing_worker, deployed_proxies, ping_transport, retry_until
 ):
     """The W5 flagship proof: the worker process exists before the class does,
     so the class can only arrive in the worker through the pipe, not fork
     inheritance. Deploy, call an RPC, wire a generated stream, see data."""
-    assert worker_manager.workers[0].pid is not None
-
     generated = make_relay_bridge_class(
         [
             DynamicPortSpec("fork_ping", Vector3, "rx"),
@@ -318,6 +326,7 @@ def test_forkserver_worker_predates_class_deploy_rpc_and_stream(
     )
     proxy = worker_manager.deploy(generated, global_config, {})
     deployed_proxies.append(proxy)
+    assert worker_manager.workers == [existing_worker]
 
     assert isinstance(proxy.peek_stream("no_such_stream", 0.1), PeekNotFound)
 
@@ -391,13 +400,13 @@ class _OpsNote:
     priority: int
 
 
-def test_cockpit_channels_blueprint_deploys_through_forkserver(worker_manager, deployed_proxies):
+def test_cockpit_channels_blueprint_deploys_through_forkserver(
+    worker_manager, existing_worker, deployed_proxies
+):
     """W6: a cockpit(channels=)-compiled atom - generated class plus runtime
     specs carrying by-reference encoder callables in the kwargs - must
     survive the real forkserver deploy path (config re-validates in the
     child)."""
-    assert worker_manager.workers[0].pid is not None
-
     blueprint = cockpit(
         channels=[
             Channel("target_pose", PoseStamped, encoding="pose.json.v1", max_hz=5.0),
@@ -408,6 +417,7 @@ def test_cockpit_channels_blueprint_deploys_through_forkserver(worker_manager, d
     assert atom.module.__name__.startswith("DynamicRelayBridge_")
     proxy = worker_manager.deploy(atom.module, global_config, atom.kwargs)
     deployed_proxies.append(proxy)
+    assert worker_manager.workers == [existing_worker]
 
     assert isinstance(proxy.peek_stream("no_such_stream", 0.1), PeekNotFound)
     # Both generated ports exist in the worker (unwired: None, not NotFound).
