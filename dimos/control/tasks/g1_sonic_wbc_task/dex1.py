@@ -67,6 +67,7 @@ class SonicDex1Task(G1SonicWBCTask):
         self._cancelled_reason: str | None = None
         self._pending: tuple[BodyTarget, float] | None = None
         self._target: BodyTarget | None = None
+        self._hold_gravity = False
         self._reference_height = False
         self._support = GravitySupport()
         self.grippers = [
@@ -164,6 +165,7 @@ class SonicDex1Task(G1SonicWBCTask):
         self._generation += 1
         self._cancelled_reason = reason
         self._pending = self._target = None
+        self._hold_gravity = False
         self._motor_fields = None
 
     def latch_fault(self, reason: str) -> None:
@@ -234,7 +236,7 @@ class SonicDex1Task(G1SonicWBCTask):
 
     def _policy_positions(self, targets: FloatArray, imu: dict[str, float]) -> FloatArray:
         self._motor_fields = None
-        if self._target is None:
+        if self._target is None and not self._hold_gravity:
             return super()._policy_positions(targets, imu)
         # Keep the torque requested by the frozen decoder. Clipping a PD
         # equilibrium alone can discard the torque supporting extended arms.
@@ -251,7 +253,8 @@ class SonicDex1Task(G1SonicWBCTask):
             self._effort_limits,
         )
         output = MotorTargets(q, dq, tau, kp, kd)
-        if self._target.gravity:
+        gravity_on = self._target.gravity if self._target is not None else self._hold_gravity
+        if gravity_on:
             output = self._support.command(
                 output,
                 self._cached_q_29.astype(float),
@@ -282,6 +285,7 @@ class SonicDex1Task(G1SonicWBCTask):
         if self._target is None or target.execution_id != self._target.execution_id:
             self.ik.reset(np.clip(self._cached_q_29, self.ik.lower, self.ik.upper))
         self._target = target if target.running else None
+        self._hold_gravity = bool(target.gravity)
         self._cancelled_reason = None
         for hand, opening in zip(self.grippers, target.openings, strict=True):
             hand.opening = opening

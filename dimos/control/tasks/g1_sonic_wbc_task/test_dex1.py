@@ -272,3 +272,7 @@ def test_only_latest_wrist_reference_reaches_encoder_and_returns_solution_in_fee
     held, _ = sonic_pipeline.set_upper_body_wire17.call_args.args
     np.testing.assert_array_equal(held, wire)
     sonic_pipeline.set_velocity.assert_called_with(0.0, 0.0, 0.0)
+    # Gravity support stays active during an upper-body hold until motion is released.
+    assert dex1._hold_gravity
+    dex1.stop_motion()
+    assert not dex1._hold_gravity

@@ -23,7 +23,7 @@ import importlib
 import json
 from pathlib import Path
 import threading
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 import uuid
 
 import numpy as np
@@ -31,6 +31,7 @@ import numpy as np
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -45,10 +46,19 @@ from dimos.robot.unitree.g1.skill_control import (
     SkillVerb,
     observe_proprioception,
 )
+from dimos.sim2.state import body_rows
 from dimos.spec.actions import Action, ActionContext, ActionOffer, ActionResult
+from dimos.spec.utils import Spec
 from dimos.utils.generic import high_rate_worker_gc
 
 PolicyFactory = Callable[[SkillVerb], SkillPolicy]
+
+
+class SimulatedSceneResetSpec(Spec, Protocol):
+    """Optional SimModule RPC subset for resetting free scene objects in simulation."""
+
+    def inspect(self) -> WorldState: ...
+    def place(self, body_id: str, pose: tuple[float, ...]) -> WorldState: ...
 
 
 class G1SkillModuleConfig(ModuleConfig):
@@ -80,6 +90,7 @@ class G1SkillModule(Module):
 
     dedicated_worker: ClassVar[bool] = True
     config: G1SkillModuleConfig
+    _simulation: SimulatedSceneResetSpec | None = None
 
     body_state: In[BodyState]
     body_target: Out[BodyTarget]
@@ -124,6 +135,8 @@ class G1SkillModule(Module):
         self._last_cameras_ready: bool = False
         self._state = "idle"
         self._detail = "Waiting for body state"
+        self._captured_scene_poses: dict[str, tuple[float, ...]] = {}
+        self._scene_pose_captured = False
         # Single worker thread keeps PyTorch/MPS policy inference off the asyncio loop
         # and avoids concurrent GPU/model calls while sensor callbacks stay responsive.
         self._infer_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-skill-infer")
@@ -191,8 +204,107 @@ class G1SkillModule(Module):
             return self._bump_revision()
 
     async def main(self) -> AsyncIterator[None]:
+        capture_task: asyncio.Task[None] | None = None
         with high_rate_worker_gc():
-            yield
+            if self._simulation is not None:
+                capture_task = asyncio.create_task(self._capture_initial_scene_poses_when_ready())
+            try:
+                yield
+            finally:
+                if capture_task is not None:
+                    capture_task.cancel()
+                    try:
+                        await capture_task
+                    except asyncio.CancelledError:
+                        pass
+
+    async def _capture_initial_scene_poses_when_ready(self) -> None:
+        """Wait until SimModule is running and snapshot pristine t=0 free-body poses once."""
+        while not self._scene_pose_captured:
+            captured = await asyncio.to_thread(self._capture_initial_scene_poses)
+            if captured:
+                return
+            await asyncio.sleep(0.5)
+
+    def _capture_initial_scene_poses(self) -> bool:
+        """Snapshot initial 7-DoF poses of manifest-configured free objects once in simulation."""
+        sim = self._simulation
+        if sim is None:
+            return False
+        with self._lock:
+            if self._scene_pose_captured:
+                return True
+            bodies: list[str] = []
+            for override in self._goal_overrides.values():
+                for body_id in override.get("scene_reset_bodies", ()):
+                    name = str(body_id)
+                    if name not in bodies:
+                        bodies.append(name)
+        if not bodies:
+            with self._lock:
+                self._scene_pose_captured = True
+            return True
+        try:
+            world = sim.inspect()
+        except Exception:
+            return False
+        rows = body_rows(world)
+        index = {bid: i for i, bid in enumerate(world.body_ids)}
+        captured: dict[str, tuple[float, ...]] = {}
+        for bid in bodies:
+            if bid in index:
+                p = rows[index[bid], :7]
+                captured[bid] = tuple(float(v) for v in p)
+        with self._lock:
+            self._captured_scene_poses.update(captured)
+            self._scene_pose_captured = True
+        return True
+
+    def _place_scene_objects(
+        self,
+        bodies: tuple[str, ...] | list[str],
+        explicit_poses: dict[str, list[float]] | None = None,
+    ) -> list[str]:
+        sim = self._simulation
+        if sim is None:
+            raise ValueError("Scene reset is only available in simulation")
+        if not self._scene_pose_captured:
+            self._capture_initial_scene_poses()
+        with self._lock:
+            pose_map: dict[str, tuple[float, ...]] = dict(self._captured_scene_poses)
+        if explicit_poses:
+            for bid, pose in explicit_poses.items():
+                pose_map[str(bid)] = tuple(float(v) for v in pose)
+        targets = list(bodies) if bodies else list(pose_map.keys())
+        placed: list[str] = []
+        for bid in targets:
+            pose = pose_map.get(bid)
+            if pose is None or len(pose) != 7:
+                raise ValueError(f"No initial 7-DoF pose recorded for {bid!r}")
+            sim.place(bid, pose)
+            placed.append(bid)
+        return placed
+
+    @rpc
+    def reset_scene(self) -> dict[str, Any]:
+        """Restore manifest-configured simulated objects to their initial poses."""
+        with self._lock:
+            bodies: list[str] = []
+            explicit: dict[str, list[float]] = {}
+            for override in self._goal_overrides.values():
+                for bid in override.get("scene_reset_bodies", ()):
+                    name = str(bid)
+                    if name not in bodies:
+                        bodies.append(name)
+                for bid, pose in dict(override.get("scene_reset_poses", {})).items():
+                    explicit[str(bid)] = list(pose)
+        placed = self._place_scene_objects(bodies, explicit or None)
+        with self._lock:
+            if not self._executor.active:
+                self._state = "idle"
+                self._detail = "Scene reset"
+                self._bump_revision()
+        return {"placed": placed, "count": len(placed)}
 
     def _sensor_packet(self) -> SkillSensorPacket:
         head_ts = None
@@ -387,9 +499,14 @@ class G1SkillModule(Module):
             cameras_ready = self._cameras_ready()
             effective_offers: list[ActionOffer] = []
             for offer in self._offers:
+                override = self._goal_overrides.get((offer.verb, offer.target), {})
+                has_scene_reset = bool(
+                    override.get("scene_reset_bodies") or override.get("scene_reset_poses")
+                )
                 reason = offer.reason or blocking
+                if reason is None and has_scene_reset and self._simulation is None:
+                    reason = "Scene reset is only available in simulation"
                 if reason is None and not cameras_ready:
-                    override = self._goal_overrides.get((offer.verb, offer.target), {})
                     if override.get("require_cameras", False):
                         reason = "Waiting for head and wrist cameras"
                 effective_offers.append(
@@ -411,6 +528,22 @@ class G1SkillModule(Module):
     @rpc
     def start_action(self, action: Action, revision: str) -> ActionResult:
         req = Action.model_validate(action)
+        scene_bodies: list[str] = []
+        scene_poses: dict[str, list[float]] | None = None
+        with self._lock:
+            ctx = self.action_context()
+            offer = ctx.resolve(req, revision)
+            override = self._goal_overrides.get((req.verb, req.target), {})
+            scene_bodies = [str(b) for b in override.get("scene_reset_bodies", ())]
+            raw_poses = override.get("scene_reset_poses")
+            scene_poses = dict(raw_poses) if raw_poses else None
+
+        if scene_bodies or scene_poses:
+            self._place_scene_objects(scene_bodies, scene_poses)
+        elif self._simulation is not None and not self._scene_pose_captured:
+            # Ensure pristine initial poses are captured before the first skill moves objects.
+            self._capture_initial_scene_poses()
+
         with self._lock:
             ctx = self.action_context()
             offer = ctx.resolve(req, revision)

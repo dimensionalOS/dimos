@@ -324,6 +324,99 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         module.stop()
 
 
+def test_skill_module_scene_reset_captures_and_restores_sim_objects() -> None:
+    from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+    from dimos.msgs.raw.sensor_msgs.JointState import JointState as RawJointState
+    from dimos.msgs.raw.world_msgs.WorldState import WorldState
+
+    placed: list[tuple[str, tuple[float, ...]]] = []
+
+    class _FakeSim:
+        def inspect(self) -> WorldState:
+            # 2 bodies × 19 columns: [x, y, z, qx, qy, qz, qw, 12 zeros]
+            vals = [
+                -0.60,
+                0.52,
+                0.725,
+                0.0,
+                0.0,
+                0.707,
+                0.707,
+                *([0.0] * 12),
+                -0.55,
+                0.30,
+                0.725,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                *([0.0] * 12),
+            ]
+            return WorldState(
+                header=SampleHeader(
+                    clock_id="c", epoch=0, time_ns=0, source_id="s", sequence=0, frame_id="world"
+                ),
+                model_revision="r",
+                body_ids_length=2,
+                body_ids=["world/Tote", "world/Bottle"],
+                body_values_length=len(vals),
+                body_values=vals,
+                joint_truth=RawJointState(),
+            )
+
+        def place(self, body_id: str, pose: tuple[float, ...]) -> WorldState:
+            placed.append((body_id, pose))
+            return self.inspect()
+
+    module = G1SkillModule(rpc_transport=_MemoryRPC)
+    module.set_transport("body_target", LocalTransport())
+    module.set_policy_factory(
+        lambda _verb: _ScriptedPolicy(
+            [
+                SkillAction(
+                    wrists=np.zeros((2, 3)),
+                    wrist_quat=np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (2, 1)),
+                    openings=(1.0, 1.0),
+                    done=True,
+                )
+            ]
+        )
+    )
+    try:
+        module.set_offers(
+            (
+                ActionOffer(
+                    verb="reset",
+                    target="scene_objects",
+                    label="Reset scene",
+                    object_name="Scene",
+                    requires=("idle", "holding"),
+                    produces="idle",
+                ),
+            ),
+            goal_overrides={
+                ("reset", "scene_objects"): {"scene_reset_bodies": ["world/Tote", "world/Bottle"]}
+            },
+        )
+        asyncio.run(module.handle_body_state(_body_state(ts=1.0, generation=1)))
+        # Without _simulation (real hardware), scene reset offer is clearly disabled.
+        assert (
+            module.action_context().offers[0].reason
+            == "Scene reset is only available in simulation"
+        )
+
+        # With _simulation attached, reset_scene captures initial poses and calls place().
+        module._simulation = _FakeSim()  # type: ignore[assignment]
+        assert module.action_context().offers[0].reason is None
+        res = module.reset_scene()
+        assert res == {"placed": ["world/Tote", "world/Bottle"], "count": 2}
+        assert [b for b, _ in placed] == ["world/Tote", "world/Bottle"]
+        assert placed[0][1][:3] == pytest.approx((-0.60, 0.52, 0.725))
+        assert placed[1][1][:3] == pytest.approx((-0.55, 0.30, 0.725))
+    finally:
+        module.stop()
+
+
 def test_skill_module_loads_generic_manifest_on_build(tmp_path: Path) -> None:
     manifest = {
         "frame_id": "world",
@@ -385,6 +478,7 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
     # ContextualSkills resolves _provider directly to G1SkillModule.
     refs = resolve_module_refs(bp)
     assert refs[atoms["contextualskills"].name, "_provider"] == atoms["g1skillmodule"].name
+    assert (refs.get((atoms["g1skillmodule"].name, "_simulation")) == "simmodule") is simulation
 
     # Head RGB-D + wrist cameras + coordinated Dex1 hands wired in both modes.
     if simulation:

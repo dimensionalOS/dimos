@@ -689,7 +689,8 @@ def test_cpu_only_runtime_fails_before_loading_models(mocker):
 def test_explicit_cpu_simulation_loads_all_models_without_cuda(velocity_pipeline):
     for call in ort.InferenceSession.call_args_list:
         assert call.kwargs["providers"] == ["CPUExecutionProvider"]
-        assert call.kwargs["sess_options"].intra_op_num_threads == 4
+        assert call.kwargs["sess_options"].intra_op_num_threads == 1
+        assert call.kwargs["sess_options"].inter_op_num_threads == 1
     ort.preload_dlls.assert_not_called()
 
     targets = velocity_pipeline.step(
@@ -721,9 +722,7 @@ def test_planner_disables_corrupting_memory_patterns(mocker, cpu_simulation):
     )
 
     assert session_factory.call_args.kwargs["sess_options"].enable_mem_pattern is False
-    assert session_factory.call_args.kwargs["sess_options"].intra_op_num_threads == (
-        4 if cpu_simulation else 1
-    )
+    assert session_factory.call_args.kwargs["sess_options"].intra_op_num_threads == 1
 
 
 @pytest.mark.parametrize("l4t_major", [35, 36])

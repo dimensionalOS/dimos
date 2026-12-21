@@ -96,7 +96,11 @@ def create_sonic_session(
             # other cores, outside the process affinity chosen for planning.
             options.intra_op_num_threads = 1
     if cpu_simulation:
-        options.intra_op_num_threads = 4
+        # Single-threaded execution runs inline on the caller thread without
+        # spawning three competing 4-thread ONNX pools (encoder, decoder, planner)
+        # that cause severe tail-latency spikes under multi-process CPU load.
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
         providers = [CPU_PROVIDER]
     elif allow_cpu_shape_ops:
         providers = [CUDA_PROVIDER, CPU_PROVIDER]
