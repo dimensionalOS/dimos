@@ -50,14 +50,18 @@ def _oven_observation(frame_id: int) -> GraphObservation:
 
 @pytest.fixture
 def builder(tmp_path: Path) -> Iterator[LiveGraphBuilder]:
-    module = LiveGraphBuilder(persist=True, memory_dir=str(tmp_path), segment=False)
+    module = LiveGraphBuilder(
+        persist=True, memory_dir=str(tmp_path), segment=False, enrich=False
+    )
     yield module
     module.stop()
 
 
 @pytest.fixture
 def restarted(tmp_path: Path) -> Iterator[LiveGraphBuilder]:
-    module = LiveGraphBuilder(persist=True, memory_dir=str(tmp_path), segment=False)
+    module = LiveGraphBuilder(
+        persist=True, memory_dir=str(tmp_path), segment=False, enrich=False
+    )
     yield module
     module.stop()
 

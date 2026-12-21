@@ -29,9 +29,11 @@ from dimos.core.coordination.blueprints import autoconnect
 m20_graph_agent = autoconnect(
     LiveGraphBuilder.blueprint(
         fallback_episode="002-scannet-scene0709_00",
+        enrich_episode="002-scannet-scene0709_00",
         live_wait_s=2.0,
         segment=True,
         use_artifact_centers=False,
+        enrich=True,
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
@@ -41,7 +43,8 @@ m20_graph_agent = autoconnect(
 
 # Replay path: publishes RGB, pose, sparse depth, and camera info. The builder
 # names objects from that RGB; artifact centers stay off unless
-# use_artifact_centers is set.
+# use_artifact_centers is set. After frames settle, enrich fills rooms,
+# captions, and relations with the existing offline writers.
 m20_graph_agent_replay = autoconnect(
     GraphReplaySource.blueprint(use_artifact_centers=False),
     LiveGraphBuilder.blueprint(
@@ -49,6 +52,9 @@ m20_graph_agent_replay = autoconnect(
         sparse_stride=1,
         segment=True,
         use_artifact_centers=False,
+        enrich=True,
+        enrich_episode="002-scannet-scene0709_00",
+        fallback_episode="002-scannet-scene0709_00",
     ),
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),

@@ -1,0 +1,156 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dimos.agents.graph.enrich import enrich_captions, enrich_index, enrich_relations, enrich_rooms
+from dimos.agents.graph.index import GraphIndex
+from dimos.agents.graph.memory_store import load_memory, save_memory
+from dimos.agents.graph.observation import (
+    GraphDetection,
+    GraphObservation,
+    pose_stamped_from_matrix,
+)
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+
+
+def _color(ts: float) -> Image:
+    rgb = np.zeros((8, 8, 3), dtype=np.uint8)
+    rgb[:, :] = (10, 20, 30)
+    return Image.from_numpy(rgb, format=ImageFormat.RGB, ts=ts)
+
+
+def _index_with_objects() -> GraphIndex:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 1.0, 0.8],
+                    box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                    bbox=(1, 1, 3, 3),
+                ),
+                GraphDetection(
+                    label="bowl",
+                    object_id=1,
+                    center=[1.0, 1.0, 0.5],
+                    box=[[0.7, 0.7, 0.4], [1.3, 1.3, 0.7]],
+                    bbox=(2, 2, 5, 5),
+                ),
+            ],
+        )
+    )
+    return index
+
+
+def test_apply_rooms_captions_relations_persist(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    assert index.needs_enrichment() is True
+    index.apply_rooms({0: {"id": 0, "name": "room_0"}, 1: {"id": 0, "name": "room_0"}})
+    index.apply_captions({0: "A cup sits near a bowl."})
+    n_snip = index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    assert n_snip == 1
+    snap = index.snapshot()
+    assert snap["frames"][0]["room"]["name"] == "room_0"
+    assert snap["frames"][0]["caption"] == "A cup sits near a bowl."
+    assert snap["objects"][0]["relations"]
+    assert snap["stats"]["n_frames_with_caption"] == 1
+    assert snap["stats"]["n_relation_edges"] == 1
+
+    save_memory(index, tmp_path)
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.frame_summary(0)["caption"] == "A cup sits near a bowl."
+    assert restored.describe(0)["room"]["name"] == "room_0"
+    assert restored.related(0)
+    assert restored.needs_enrichment() is False
+
+
+def test_enrich_captions_uses_caption_one_hook() -> None:
+    index = _index_with_objects()
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        assert b64
+        return f"f{i}", f"caption at {t:.1f}"
+
+    summary = enrich_captions(index, caption_fn=fake_caption, require_api_key=False)
+    assert summary["ran"] is True
+    assert summary["n_captions"] == 1
+    assert index.frame_summary(0)["caption"] == "caption at 1.0"
+
+
+def test_enrich_captions_reports_missing_key_without_calling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dimos.agents.graph.enrich as enrich_mod
+
+    index = _index_with_objects()
+    called = {"n": 0}
+
+    def boom(i: int, t: float, b64: str) -> tuple[str, str]:
+        called["n"] += 1
+        raise AssertionError("should not run")
+
+    monkeypatch.setattr(enrich_mod, "openai_api_key", lambda: None)
+    summary = enrich_captions(index, caption_fn=boom, require_api_key=True)
+    assert summary["hook"] == "caption_one"
+    assert summary["ran"] is False
+    assert summary["reason"] == "missing_openai_api_key"
+    assert called["n"] == 0
+
+
+def test_enrich_relations_runs_writer_with_boxes(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    # Bowl under cup: cup bottom near bowl top with xy overlap → on edge.
+    summary = enrich_relations(index, work_dir=tmp_path)
+    assert summary["ran"] is True
+    assert summary["n_boxed"] == 2
+    assert "n_edges" in summary
+    # Edges may be 0 or more depending on geometry thresholds; writer must have run.
+    rel_path = tmp_path / "moshi-objects" / "relations.json"
+    assert rel_path.is_file()
+
+
+def test_enrich_rooms_missing_episode_scene(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    summary = enrich_rooms(index, episode="missing-episode-xyz", work_dir=tmp_path)
+    assert summary["ran"] is False
+    assert "missing_scene" in str(summary.get("reason") or "")
+
+
+def test_enrich_index_without_episode_skips_rooms_only(tmp_path: Path) -> None:
+    index = _index_with_objects()
+    summary = enrich_index(
+        index,
+        episode=None,
+        captions=True,
+        rooms=True,
+        relations=True,
+        work_dir=tmp_path,
+        caption_fn=lambda i, t, b64: (f"f{i}", "hello"),
+    )
+    assert summary["rooms"]["ran"] is False
+    assert summary["relations"]["ran"] is True
+    assert summary["captions"]["ran"] is True
+    assert index.frame_summary(0)["caption"] == "hello"

@@ -43,6 +43,7 @@ class GraphDetection:
     kind: str = "object"
     uv: tuple[int, int] | None = None
     bbox: tuple[int, int, int, int] | None = None
+    box: list[list[float]] | None = None
     room: dict[str, object] | None = None
 
 
@@ -241,3 +242,65 @@ def lift_bbox(
     camera = np.array([(u - cx) * z / fx, (v - cy) * z / fy, z, 1.0], dtype=np.float64)
     world = pose_matrix(pose) @ camera
     return [float(world[0]), float(world[1]), float(world[2])]
+
+
+def lift_bbox_box(
+    bbox: tuple[int, int, int, int],
+    color_shape: tuple[int, int],
+    depth: Image,
+    pose: PoseStamped,
+    metric_intrinsics: NDArray[np.float64],
+    *,
+    min_points: int = 8,
+    max_search: int = 16,
+) -> list[list[float]] | None:
+    """3D axis-aligned box from sparse depth inside a color-image bbox.
+
+    Matches the offline ``build_objects`` percentile box shape
+    ``[[xmin, ymin, zmin], [xmax, ymax, zmax]]``.
+    """
+    metres = depth_meters(depth)
+    depth_h, depth_w = metres.shape
+    color_h, color_w = color_shape
+    if color_w <= 0 or color_h <= 0:
+        return None
+    x0, y0, x1, y1 = bbox
+    u0 = int(np.clip(np.floor(x0 * depth_w / color_w), 0, depth_w - 1))
+    v0 = int(np.clip(np.floor(y0 * depth_h / color_h), 0, depth_h - 1))
+    u1 = int(np.clip(np.ceil(x1 * depth_w / color_w), u0 + 1, depth_w))
+    v1 = int(np.clip(np.ceil(y1 * depth_h / color_h), v0 + 1, depth_h))
+    region = metres[v0:v1, u0:u1]
+    valid_mask = region > 0
+    if not np.any(valid_mask):
+        grow = max_search
+        u0 = max(0, u0 - grow)
+        v0 = max(0, v0 - grow)
+        u1 = min(depth_w, u1 + grow)
+        v1 = min(depth_h, v1 + grow)
+        region = metres[v0:v1, u0:u1]
+        valid_mask = region > 0
+        if not np.any(valid_mask):
+            return None
+    ys, xs = np.nonzero(valid_mask)
+    if int(ys.size) < min_points:
+        return None
+    k = np.asarray(metric_intrinsics, dtype=np.float64)
+    fx = float(k[0, 0])
+    fy = float(k[1, 1])
+    cx = float(k[0, 2])
+    cy = float(k[1, 2])
+    if fx == 0.0 or fy == 0.0:
+        return None
+    z = region[valid_mask].astype(np.float64)
+    u = (u0 + xs).astype(np.float64)
+    v = (v0 + ys).astype(np.float64)
+    camera = np.stack(
+        ((u - cx) * z / fx, (v - cy) * z / fy, z, np.ones(z.shape[0], dtype=np.float64)),
+        axis=1,
+    )
+    world = (pose_matrix(pose) @ camera.T).T[:, :3]
+    lo, hi = np.percentile(world, [5, 95], axis=0)
+    return [
+        [float(lo[0]), float(lo[1]), float(lo[2])],
+        [float(hi[0]), float(hi[1]), float(hi[2])],
+    ]

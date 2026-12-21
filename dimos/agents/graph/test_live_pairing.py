@@ -62,6 +62,7 @@ def builder(tmp_path: Path) -> Iterator[LiveGraphBuilder]:
         memory_dir=str(tmp_path),
         segment=True,
         sparse_stride=1,
+        enrich=False,
     )
     module.set_segmenter(_BoxSegmenter())
     yield module
@@ -101,6 +102,7 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
         memory_dir=str(tmp_path),
         segment=True,
         sparse_stride=1,
+        enrich=False,
     )
     restarted.set_segmenter(_BoxSegmenter())
     assert restarted.restore_memory() is True

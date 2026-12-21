@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections import deque
+import json
 from pathlib import Path
 import threading
 import time
@@ -26,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 from reactivex.disposable import Disposable
 
+from dimos.agents.graph.enrich import enrich_index
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import load_memory, resolve_memory_dir, save_memory
 from dimos.agents.graph.observation import (
@@ -49,6 +51,7 @@ logger = setup_logger()
 
 _PAIR_TOL_S = 0.05
 _BUFFER_LIMIT = 400
+_ENRICH_STABLE_S = 3.0
 
 
 class LiveGraphBuilderConfig(ModuleConfig):
@@ -63,6 +66,9 @@ class LiveGraphBuilderConfig(ModuleConfig):
     use_artifact_centers: bool = False
     persist: bool = True
     memory_dir: str | None = None
+    enrich: bool = True
+    enrich_captions: bool = True
+    enrich_episode: str | None = None
 
 
 class LiveGraphBuilder(Module):
@@ -108,6 +114,10 @@ class LiveGraphBuilder(Module):
         self._segmenter: GraphSegmenter | None = None
         self._segmenter_ready = False
         self._memory_dir = resolve_memory_dir(self.config.memory_dir)
+        self._enrich_thread: threading.Thread | None = None
+        self._enriched = False
+        self._enrich_lock = threading.Lock()
+        self._last_enrich: dict[str, Any] = {}
 
     @rpc
     def start(self) -> None:
@@ -136,6 +146,13 @@ class LiveGraphBuilder(Module):
                 daemon=True,
             )
             self._fallback_thread.start()
+        if self.config.enrich:
+            self._enrich_thread = threading.Thread(
+                target=self._enrich_watchdog,
+                name="graph-enrich",
+                daemon=True,
+            )
+            self._enrich_thread.start()
 
     @rpc
     def stop(self) -> None:
@@ -147,6 +164,11 @@ class LiveGraphBuilder(Module):
         ingest = self._ingest_thread
         if ingest is not None:
             ingest.join(timeout=2.0)
+        enrich = self._enrich_thread
+        if enrich is not None:
+            enrich.join(timeout=2.0)
+        if self.config.enrich and self._index.has_frames() and not self._enriched:
+            self.enrich_memory()
         self._persist()
         super().stop()
 
@@ -168,11 +190,42 @@ class LiveGraphBuilder(Module):
         if loaded:
             self._frame_id = self._index.next_frame_id()
             logger.info("graph memory reloaded from %s", self._memory_dir)
+            if self.config.enrich and self._index.needs_enrichment():
+                # Reload skips already-seen times, so fill empty fields in place.
+                self.enrich_memory()
         return loaded
 
     def persist_memory(self) -> Path | None:
         """Write the current memory bank to disk."""
         return self._persist()
+
+    @rpc
+    def enrich_memory(self) -> str:
+        """Fill rooms, captions, and relations with the existing offline writers."""
+        if not self.config.enrich:
+            return json_dumps({"ran": False, "reason": "enrich_disabled"})
+        with self._enrich_lock:
+            episode = self.config.enrich_episode or self.config.fallback_episode
+            summary = enrich_index(
+                self._index,
+                episode=episode,
+                captions=self.config.enrich_captions,
+            )
+            self._last_enrich = summary
+            self._enriched = True
+            self._persist()
+            logger.info(
+                "graph enrich rooms=%s captions=%s relations=%s",
+                (summary.get("rooms") or {}).get("n_objects"),
+                (summary.get("captions") or {}).get("n_captions"),
+                (summary.get("relations") or {}).get("n_edges"),
+            )
+            return json_dumps(summary)
+
+    @rpc
+    def enrich_status(self) -> str:
+        """Last enrich summary, or empty when enrich has not run."""
+        return json_dumps(self._last_enrich)
 
     def ingest_observation(self, observation: GraphObservation) -> None:
         """Shared live/replay entry. Replay and stream callbacks both land here."""
@@ -192,6 +245,7 @@ class LiveGraphBuilder(Module):
             self._labels(),
         )
         self._index.ingest_observation(observation)
+        self._enriched = False
         self._persist()
 
     def set_segmenter(self, segmenter: GraphSegmenter | None) -> None:
@@ -214,6 +268,10 @@ class LiveGraphBuilder(Module):
                 break
             self.ingest_observation(observation)
             count += 1
+        if count and self.config.enrich:
+            if not self.config.enrich_episode:
+                self.config.enrich_episode = episode
+            self.enrich_memory()
         return count
 
     def process_pending(self) -> int:
@@ -344,6 +402,36 @@ class LiveGraphBuilder(Module):
         if not self.config.persist:
             return None
         return save_memory(self._index, self._memory_dir)
+
+    def _enrich_watchdog(self) -> None:
+        """After stream ingest goes quiet, fill rooms/captions/relations once."""
+        last_n = 0
+        stable_since: float | None = None
+        while not self._stop.is_set():
+            time.sleep(0.5)
+            if self._enriched or not self._index.has_frames():
+                continue
+            n_frames = int(self._index.snapshot().get("stats", {}).get("n_frames") or 0)
+            if n_frames <= 0:
+                continue
+            now = time.monotonic()
+            if n_frames != last_n:
+                last_n = n_frames
+                stable_since = now
+                continue
+            if stable_since is None:
+                stable_since = now
+                continue
+            if (now - stable_since) < _ENRICH_STABLE_S:
+                continue
+            if self._index.needs_enrichment():
+                self.enrich_memory()
+            else:
+                self._enriched = True
+
+
+def json_dumps(value: Any) -> str:
+    return json.dumps(value)
 
 
 def _pop_match(buf: deque[Any], ts: float) -> Any | None:

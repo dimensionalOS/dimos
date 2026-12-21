@@ -29,6 +29,7 @@ from dimos.agents.graph.observation import (
     GraphDetection,
     GraphObservation,
     lift_bbox,
+    lift_bbox_box,
     lift_uv,
 )
 from dimos.msgs.sensor_msgs.Image import ImageFormat
@@ -81,6 +82,89 @@ class GraphIndex:
             if jpeg is not None:
                 self._jpegs[observation.frame_id] = jpeg
             self._trim_locked()
+
+    def apply_rooms(self, rooms_by_oid: dict[int, dict[str, Any]]) -> int:
+        """Write room labels onto objects and refresh frame rooms. Returns filled count."""
+        with self._lock:
+            filled = 0
+            for oid, room in rooms_by_oid.items():
+                obj = self._objects.get(int(oid))
+                if obj is None or not room:
+                    continue
+                obj["room"] = dict(room)
+                filled += 1
+            for frame in self._frames.values():
+                frame["room"] = _room_from_objects(self._objects, list(frame.get("objects") or []))
+            return filled
+
+    def apply_captions(self, captions_by_frame: dict[int, str]) -> int:
+        """Write caption sentences onto keyframes. Returns filled count."""
+        with self._lock:
+            filled = 0
+            for frame_id, caption in captions_by_frame.items():
+                frame = self._frames.get(int(frame_id))
+                text = (caption or "").strip()
+                if frame is None or not text:
+                    continue
+                frame["caption"] = text
+                filled += 1
+            return filled
+
+    def apply_relations(self, edges: list[dict[str, Any]]) -> int:
+        """Write relation snippets onto objects and frames. Returns unique snippet count."""
+        with self._lock:
+            labels = {
+                int(oid): str(obj.get("label") or "?") for oid, obj in self._objects.items()
+            }
+            obj_rel: dict[int, list[str]] = defaultdict(list)
+            snippets: set[str] = set()
+            for edge in edges:
+                snippet = _edge_snippet(edge, labels)
+                snippets.add(snippet)
+                for key in ("a", "b"):
+                    value = edge.get(key)
+                    if value is None:
+                        continue
+                    obj_rel[int(value)].append(snippet)
+            for oid, obj in self._objects.items():
+                obj["relations"] = list(obj_rel.get(int(oid), []))[:32]
+            for frame in self._frames.values():
+                visible = {int(oid) for oid in frame.get("objects") or []}
+                rels: list[str] = []
+                for edge in edges:
+                    endpoints = [
+                        int(value) for value in (edge.get("a"), edge.get("b")) if value is not None
+                    ]
+                    if endpoints and all(oid in visible for oid in endpoints):
+                        rels.append(_edge_snippet(edge, labels))
+                frame["relations"] = rels[:32]
+            return len(snippets)
+
+    def objects_records(self) -> list[dict[str, Any]]:
+        """Compact object rows for the offline places/relations writers."""
+        with self._lock:
+            rows: list[dict[str, Any]] = []
+            for oid, obj in sorted(self._objects.items()):
+                row: dict[str, Any] = {
+                    "id": int(oid),
+                    "label": obj.get("label"),
+                    "kind": obj.get("kind") or "object",
+                    "center": obj.get("center"),
+                }
+                if obj.get("box") is not None:
+                    row["box"] = obj.get("box")
+                rows.append(row)
+            return rows
+
+    def needs_enrichment(self) -> bool:
+        """True when rooms, captions, or relations still look empty."""
+        with self._lock:
+            if not self._frames:
+                return False
+            has_room = any((obj.get("room") for obj in self._objects.values()))
+            has_caption = any(frame.get("caption") for frame in self._frames.values())
+            has_relation = any(obj.get("relations") for obj in self._objects.values())
+            return not (has_room and has_caption and has_relation)
 
     def load_snapshot(self, index: dict[str, Any]) -> None:
         """Replace the live index with an already-built ``retrieval_index.v1``."""
@@ -317,7 +401,7 @@ class GraphIndex:
         raise KeyError(name)
 
     def _resolve_center(self, observation: GraphObservation, det: GraphDetection) -> GraphDetection:
-        if det.center is not None:
+        if det.center is not None and det.box is not None:
             return det
         if observation.sparse_depth is None or observation.pose is None:
             return det
@@ -326,18 +410,29 @@ class GraphIndex:
             metric_k = observation.color_intrinsic
         if metric_k is None:
             return det
-        center = None
+        center = det.center
+        box = det.box
         if det.bbox is not None and observation.color is not None:
             height = int(observation.color.data.shape[0])
             width = int(observation.color.data.shape[1])
-            center = lift_bbox(
-                det.bbox,
-                (height, width),
-                observation.sparse_depth,
-                observation.pose,
-                metric_k,
-            )
-        elif det.uv is not None:
+            shape = (height, width)
+            if center is None:
+                center = lift_bbox(
+                    det.bbox,
+                    shape,
+                    observation.sparse_depth,
+                    observation.pose,
+                    metric_k,
+                )
+            if box is None:
+                box = lift_bbox_box(
+                    det.bbox,
+                    shape,
+                    observation.sparse_depth,
+                    observation.pose,
+                    metric_k,
+                )
+        elif det.uv is not None and center is None:
             uv = det.uv
             if observation.color is not None:
                 uv = _scale_uv(
@@ -349,7 +444,7 @@ class GraphIndex:
             else:
                 metric_for_point = observation.color_intrinsic or metric_k
             center = lift_uv(uv, observation.sparse_depth, observation.pose, metric_for_point)
-        if center is None:
+        if center is None and box is None:
             return det
         return GraphDetection(
             label=det.label,
@@ -358,6 +453,7 @@ class GraphIndex:
             kind=det.kind,
             uv=det.uv,
             bbox=det.bbox,
+            box=box,
             room=det.room,
         )
 
@@ -388,6 +484,7 @@ class GraphIndex:
                 "label": det.label,
                 "kind": det.kind,
                 "center": det.center,
+                "box": det.box,
                 "room": None,
                 "frames": [],
                 "relations": [],
@@ -406,6 +503,8 @@ class GraphIndex:
             obj["first_seen"] = observation.t
         if det.center is not None:
             obj["center"] = _mean_center(obj.get("center"), det.center)
+        if det.box is not None:
+            obj["box"] = _merge_box(obj.get("box"), det.box)
         if det.room is not None:
             obj["room"] = dict(det.room)
         if not obj.get("label"):
@@ -482,6 +581,38 @@ def _mean_center(old: list[float] | None, new: list[float]) -> list[float]:
         (float(old[1]) + float(new[1])) / 2.0,
         (float(old[2]) + float(new[2])) / 2.0,
     ]
+
+
+def _merge_box(
+    old: list[list[float]] | None, new: list[list[float]]
+) -> list[list[float]]:
+    if not old:
+        return [
+            [float(new[0][0]), float(new[0][1]), float(new[0][2])],
+            [float(new[1][0]), float(new[1][1]), float(new[1][2])],
+        ]
+    return [
+        [
+            min(float(old[0][0]), float(new[0][0])),
+            min(float(old[0][1]), float(new[0][1])),
+            min(float(old[0][2]), float(new[0][2])),
+        ],
+        [
+            max(float(old[1][0]), float(new[1][0])),
+            max(float(old[1][1]), float(new[1][1])),
+            max(float(old[1][2]), float(new[1][2])),
+        ],
+    ]
+
+
+def _edge_snippet(edge: dict[str, Any], labels: dict[int, str]) -> str:
+    a, b = edge.get("a"), edge.get("b")
+    la = edge.get("a_label") or (labels.get(int(a)) if a is not None else None) or "?"
+    lb = edge.get("b_label") or (labels.get(int(b)) if b is not None else "surface")
+    rel = edge.get("type") or "related"
+    a_s = f"{la}-{a}" if a is not None else str(la)
+    b_s = f"{lb}-{b}" if b is not None else str(lb)
+    return f"{a_s} {rel} {b_s}"
 
 
 def _room_from_objects(
