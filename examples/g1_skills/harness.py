@@ -755,13 +755,11 @@ class G1SkillHarness:
             stage_started = True
         raise_s = stage_set_down.raise_start_tick
         pin_s = stage_set_down.pin_start_tick
-        eng_e = pin_s + stage_set_down.pin_engage_ticks
         pin_e = stage_set_down.pin_release_tick
         raise_frac = float(np.clip((tick - raise_s) / max(1, pin_s - raise_s - 6), 0.0, 1.0))
-        close_frac = float(np.clip((tick - eng_e) / max(1, pin_e - eng_e - 4), 0.0, 1.0))
+        close_frac = float(np.clip((tick - pin_s - 2) / max(1, pin_e - pin_s - 6), 0.0, 1.0))
         hs = 0.143 + close_frac * (0.1385 - 0.143)
-        # Straddle rims cleanly at rim_opening=0.46 during smooth bottom-up engagement, then clamp to 0.0.
-        op = 0.46 * (1.0 - close_frac)
+        op = 0.48 * (1.0 - close_frac)
         pel_rot_s = Rotation.from_quat(pelvis_quat, scalar_first=True)
         fwd_s = pel_rot_s.apply(np.array([1.0, 0.0, 0.0], dtype=np.float64))
         pel_yaw_s = float(np.arctan2(float(fwd_s[1]), float(fwd_s[0])))
@@ -803,6 +801,7 @@ class G1SkillHarness:
             openings=(op, op),
             pitch=0.06,
             yaw=0.0,
+            gravity=(tick >= pin_e),
             done=False,
         )
 
@@ -827,15 +826,12 @@ class G1SkillHarness:
         if pin_s <= tick < pin_e:
             grip_mid_p = 0.5 * (stage_proprio.grips[0] + stage_proprio.grips[1])
             grip_mid_w = pelvis_pos + pel_rot_s.apply(grip_mid_p)
-            eng_frac = float(np.clip((tick - pin_s) / max(1, eng_e - pin_s), 0.0, 1.0))
-            # Rise smoothly from 12 cm below fingertips into the 0.46 rim gap (zero teleport impulse!).
-            z_off = (stage_set_down.tote_z_offset_m + 0.125) * (1.0 - eng_frac) + (
-                stage_set_down.tote_z_offset_m * eng_frac
-            )
             t_rot_w = Rotation.from_euler(
-                "z", pel_yaw_s - 0.5 * np.pi + stage_set_down.tote_yaw_jitter_rad * eng_frac
+                "z", pel_yaw_s - 0.5 * np.pi + stage_set_down.tote_yaw_jitter_rad
             )
-            t_pos_w = grip_mid_w - np.array([0.0, 0.0, z_off], dtype=np.float64)
+            t_pos_w = grip_mid_w - np.array(
+                [0.0, 0.0, stage_set_down.tote_z_offset_m], dtype=np.float64
+            )
             t_q_w = t_rot_w.as_quat(scalar_first=True)
             t_bid = model.body(config.bodies.tote).id
             t_j = int(model.body_jntadr[t_bid])
