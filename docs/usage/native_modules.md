@@ -229,7 +229,7 @@ int main() {
 }
 ```
 
-The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects over its fields (via PFR, C++20), so the struct declaration is the whole contract: every field is required, unknown fields are rejected, and there is no limit on field count. Python owns all defaults and always sends every field. Add a `void validate() const` method for range checks. It runs automatically after parsing. Input handlers run serialized on the dispatch thread. Each output publishes through its own worker, so a slow channel only stalls itself. A source-style module with no inputs (a sensor driver) overrides `handle()` with its own loop and `setup()`/`teardown()` for device lifecycle.
+The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects over its fields (via PFR, C++20), so the struct declaration is the whole contract: every field is required, unknown fields are rejected, and there is no limit on field count. Python owns all defaults and always sends every field. Add a `void validate() const` method for range checks. It runs automatically after parsing. Input handlers run serialized on the dispatch thread. Each output publishes through its own worker, so a slow channel only stalls itself. A source-style module with no inputs (a sensor driver) overrides `handle()` with its own loop and `setup()`/`teardown()` for device lifecycle. Like a Rust module, it serves the module's own `start` and `stop`: `setup()` runs at launch, `start` runs `handle()`, and `stop` ends it, so `stop` returns once `teardown()` has run. A C++ module serves no other rpcs.
 
 `run_with_transport` reads `DIMOS_TRANSPORT`, which the coordinator sets from the global `transport` setting, and opens LCM or zenoh. The zenoh side is built on [zenoh-c](https://github.com/eclipse-zenoh/zenoh-c) and [zenoh-cpp](https://github.com/eclipse-zenoh/zenoh-cpp), reads the same `session` and `qos` blocks the Rust SDK reads, and waits for the dialed endpoints to link before the module starts, so a C++ module behaves like a Rust one on either transport.
 
@@ -277,13 +277,7 @@ At startup the process checks its methods against the wrapper's `@native_rpc` st
 
 ### Start and stop
 
-A process that serves RPCs also serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
-
-```python skip
-class GainDemo(NativeModule):
-    config: GainDemoConfig
-    native_lifecycle = True
-```
+A Rust module always serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called:
 
 ```rust
 #[dimos_module::rpc_methods]
@@ -301,6 +295,43 @@ impl GainDemo {
 `build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
 
 A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
+
+## RPCs served by a Python module
+
+A native process can also be Python, for code that needs its own interpreter or environment (Habitat runs python 3.9 from conda). It subclasses `NativeProcess` from [process.py](/dimos/native_python/process.py), which needs only zenoh and cbor2, not dimos. Its `@rpc` methods are written like any module's, and `start` and `stop` are its hooks:
+
+```python skip
+from dimos.native_python.process import NativeProcess, rpc
+
+
+class GainDemoProcess(NativeProcess):
+    gain = 1.0
+
+    def start(self) -> None:
+        self.device = open_device(self.config["port"])
+
+    def stop(self) -> None:
+        self.device.close()
+
+    @rpc
+    def set_gain(self, gain: float) -> bool:
+        self.gain = gain
+        return True
+
+
+if __name__ == "__main__":
+    GainDemoProcess.main()
+```
+
+The wrapper names the class as its `process_class` and gets a forwarding RPC for each `@rpc` method, so it never writes `@native_rpc` stubs:
+
+```python skip
+class GainDemo(NativeModule):
+    config: GainDemoConfig  # stdin_config = True
+    process_class = GainDemoProcess
+```
+
+Calls run one at a time on the process's main thread, RPCs only after `start`. Work that keeps running between calls goes on a thread that `start` makes and `stop` ends. It is zenoh only, and values come back as plain CBOR, so a tuple arrives as a list.
 
 ## Examples
 

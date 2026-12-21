@@ -439,6 +439,10 @@ impl Go2Dds {
             self.threads
                 .push(spawn_worker("video", move || video.run()));
         }
+        // Stands up like every Go2 connection does at start; the dds loop runs it once dds is up.
+        for cmd in parse_verb("stand-up").expect("stand-up is a verb") {
+            self.send(cmd);
+        }
     }
 
     async fn stop(&mut self) {

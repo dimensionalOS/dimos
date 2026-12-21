@@ -8,6 +8,7 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -389,6 +390,50 @@ public:
     void set_publisher_qos(const nlohmann::json& qos) override {
         std::lock_guard<std::mutex> lock(publishers_mu_);
         qos_ = zenoh_detail::parse_channel_qos(qos);
+    }
+
+    void publish_once_heard(const std::string& channel, std::vector<uint8_t> data) override {
+        // A put made before zenoh routes it to the subscriber is dropped, so wait for the route.
+        std::mutex heard_mu;
+        std::condition_variable heard_cv;
+        bool heard = false;
+        const ::zenoh::Publisher publisher =
+            session_.declare_publisher(::zenoh::KeyExpr(zenoh_key(channel)));
+        const auto listener = publisher.declare_matching_listener(
+            [&](const ::zenoh::MatchingStatus& status) {
+                if (status.matching) {
+                    std::lock_guard<std::mutex> lock(heard_mu);
+                    heard = true;
+                    heard_cv.notify_all();
+                }
+            },
+            ::zenoh::closures::none);
+        std::unique_lock<std::mutex> lock(heard_mu);
+        heard = heard || publisher.get_matching_status().matching;
+        heard_cv.wait(lock, [&] { return heard; });
+        publisher.put(::zenoh::Bytes(std::move(data)));
+    }
+
+    /// `ZenohRPC.serve_rpc`: a queryable on the address's key, like the Rust SDK's.
+    void serve_rpc(const nlohmann::json& address, std::uint64_t /*wire_version*/,
+                   RpcHandler on_call) override {
+        ::zenoh::Session::QueryableOptions options = ::zenoh::Session::QueryableOptions::create_default();
+        options.complete = true;
+        session_.declare_background_queryable(
+            ::zenoh::KeyExpr(address.at("key").get<std::string>()),
+            [on_call = std::move(on_call)](::zenoh::Query& query) {
+                // python's call_nowait marks its query with an attachment.
+                if (query.get_attachment().has_value()) {
+                    on_call(Respond());
+                    return;
+                }
+                // The query stays open, and its caller waiting, until this clone is answered and dropped.
+                auto held = std::make_shared<::zenoh::Query>(query.clone());
+                on_call([held] {
+                    held->reply(held->get_keyexpr(), ::zenoh::Bytes(nlohmann::json::to_cbor(nullptr)));
+                });
+            },
+            ::zenoh::closures::none, std::move(options));
     }
 
 private:
