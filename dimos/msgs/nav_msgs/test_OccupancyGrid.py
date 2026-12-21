@@ -26,7 +26,7 @@ from dimos.mapping.pointclouds.occupancy import general_occupancy
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid, block_max_reduce
+from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid, block_max_reduce
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.data import get_data
 
@@ -97,6 +97,27 @@ def test_world_grid_coordinate_conversion() -> None:
     world_pos = grid.grid_to_world((10, 5))
     assert world_pos.x == 1.5
     assert world_pos.y == 2.25
+
+
+@pytest.mark.parametrize(
+    ("world_x", "world_y", "expected"),
+    [
+        (2.875, 2.75, CostValues.UNKNOWN),
+        (3.75, 1.875, CostValues.UNKNOWN),
+        (3.0, 2.0, 10),
+        (3.875, 2.875, 40),
+        (4.0, 2.75, CostValues.UNKNOWN),
+        (3.75, 3.0, CostValues.UNKNOWN),
+    ],
+)
+def test_cell_value_respects_grid_bounds(world_x: float, world_y: float, expected: int) -> None:
+    grid = OccupancyGrid(
+        grid=np.array([[10, 20], [30, 40]], dtype=np.int8),
+        resolution=0.5,
+        origin=Pose(3.0, 2.0, 0.0),
+    )
+
+    assert grid.cell_value(Vector3(world_x, world_y, 0.0)) == expected
 
 
 def test_lcm_encode_decode() -> None:
