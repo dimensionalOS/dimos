@@ -413,7 +413,11 @@ def _build_tick_series(series: _FeatureSeries) -> _TickSeries | None:
             seed_ratio = _timestamp_ns_ratio(seed_ts)
         elif seed_ts != -math.inf:
             return None
-    real_ticks = [t.tick_ns for t in timestamps[real_offset:] if isinstance(t, _TickTimestamp)]
+    real_ticks = [
+        timestamp.tick_ns
+        for timestamp in timestamps[real_offset:]
+        if isinstance(timestamp, _TickTimestamp)
+    ]
     if len(real_ticks) != len(timestamps) - real_offset:
         return None
     return _TickSeries(real_ticks, real_offset, seed_ratio)
