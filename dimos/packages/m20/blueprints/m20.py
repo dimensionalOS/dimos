@@ -42,6 +42,7 @@ under real time on the RK3588).
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 import math
 from pathlib import Path
 from typing import Any, Literal
@@ -564,6 +565,10 @@ def m20_sim(
             shared={"cmd_vel", "slam_odom", "deskewed_cloud", "coordinator_joint_state", "lidar"},
         ),
         m20_nav_stack(
+            # Jeff: the sim walks at twice the robot's cruise (under the policy's 2.0 m/s command_max for its gait)
+            embodiment=replace(
+                M20, max_speed=2 * M20.max_speed, gait_band=(M20.gait_band[0], 2 * M20.gait_band[1])
+            ),
             lidar="deskewed_cloud",
             # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
             pre_trace_subsample=1,

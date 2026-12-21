@@ -143,19 +143,19 @@ m20_sim_dimpi5_loop_models = autoconnect(
 # The live loop scene (recording2sim's sim_live, every agent's work composed from its layers) with its traffic layer (lanes, the walk as a walkway, parking spots from the parked cars, crosswalks where the walk crossed a road): 40 people and 12 cars placed within 30 m of the robot's spawn, moved by the traffic runtime (TrafficSim on the scene's `traffic` spawn point, its origin) (watched by the chase camera: --choice ChaseCamera=on).
 DIMPI5_LOOP_TRAFFIC = Environment(
     LfsPath("dimpi5_loop_live_local/scene.usda"),
-    "dimpi5_loop/spawns/robot",
+    "dimpi5_loop/spawns/walker_2",
     "dimpi5_loop/spawns/traffic",
 )
 m20_sim_dimpi5_loop_traffic = autoconnect(
-    # no robot cameras unless asked (--choice RobotCameras=on): nothing in the traffic runs reads them
-    m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.robot, robot_cameras=False),
+    # on walker_2's spot, open sidewalk with few people (headless runtime: 0.16 within 3 m on average there, 5.2 at the robot spawn, where benches and doors draw crowds); no robot cameras unless asked (--choice RobotCameras=on): nothing in the traffic runs reads them
+    m20_sim(DIMPI5_LOOP_TRAFFIC, DIMPI5_LOOP_TRAFFIC.mounts.walker_2, robot_cameras=False),
     TrafficSim.attach(
         DIMPI5_LOOP_TRAFFIC.mounts.traffic,
         scene=str(DIMPI5_LOOP_TRAFFIC.path),
-        # a busy street around the robot: 40 people and 12 cars placed within 30 m of the walk beside its spawn
+        # a busy street around the robot: 40 people and 12 cars placed within 30 m of its spawn (walker_2's spot)
         people=40,
         cars=12,
-        center=(-2.0, -8.0),
+        center=(51.4, -29.7),
         near=30.0,
         rate_hz=10.0,  # a runtime step of ~67 ms for 52 agents
         # no car vanishes or appears within the M20's lidars' range
