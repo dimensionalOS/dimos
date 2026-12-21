@@ -31,6 +31,7 @@ optional capability, and A+X selects it when a complete body window exists.
 """
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -340,14 +341,14 @@ def _mapping(mounted: str, scene_frame: str, onboard: bool) -> MetaBlueprint:
     )
 
 
-def _head_rgbd(mount: str) -> Blueprint:
+def _head_rgbd(mount: str, *, hz: int = 30) -> Blueprint:
     """Keep the original housing, optical frame and shared renderer. Expose metric depth."""
     camera = SimCameraConfig()
     return SimCameraModule.blueprint(
         attached_to=mount,
         usd=camera.usd,
         tf_frames_local=camera.tf_frames_local,
-        sensor=HEAD_RGBD,
+        sensor=HEAD_RGBD if hz == HEAD_RGBD.hz else replace(HEAD_RGBD, hz=hz),
         renderer_name="main/camerarendermodule",
     )
 
@@ -509,7 +510,7 @@ def _robot(
                     + (("/overhead/simcameramodule",) if source == "workspace" else ()),
                 ),
                 on_mount(
-                    _head_rgbd(body.mounts.camera.name)
+                    _head_rgbd(body.mounts.camera.name, hz=10 if skills_mode else 30)
                     if rgbd
                     else SimCamera.blueprint(
                         attached_to=body.mounts.camera.name, shared_renderer=True
@@ -889,7 +890,7 @@ def _robot(
                         "color_image",
                         *({"depth_image"} if onboard or manipulating else set()),
                         "camera_info",
-                        "lidar",
+                        *({"lidar"} if not skills_mode else set()),
                         "cmd_vel",
                         "object_contacts",
                     },
@@ -936,10 +937,7 @@ def _robot(
             source="packing",
         )
     elif skills_mode:
-        robot = with_control(
-            *([lidar(25)] if simulation else []),
-            source="truth",
-        )
+        robot = with_control(source="truth")
     elif simulation:
 
         def localization(*, premap: bool = False) -> MetaBlueprint:

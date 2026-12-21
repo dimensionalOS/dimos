@@ -359,6 +359,11 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
     if simulation:
         assert atoms["surveyedroom"].kwargs["object_pose_rate_hz"] == 25
         assert "camera/simcameramodule" in atoms
+        assert "lidar/livoxsim" not in atoms
+        # Also verify recording=off solidifies cleanly without lidar stream.
+        unitree_g1_sonic_wbc.solidify(
+            choices={**choices, "manipulation": "skills", "recording": "off"}
+        )
         assert "left_wrist_camera/simcamera" in atoms
         assert "right_wrist_camera/simcamera" in atoms
     else:

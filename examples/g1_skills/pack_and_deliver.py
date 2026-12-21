@@ -265,6 +265,11 @@ def make_act_policy_factory(bundle: ACTSkillBundle) -> Callable[[SkillVerb], Ski
 
 def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVerb], SkillPolicy]:
     """Build a frozen ACT + ReadyStance policy factory from a ``G1SkillModule`` JSON manifest."""
+    import torch
+
+    num_threads = int(manifest.get("num_threads", 1))
+    if num_threads >= 1:
+        torch.set_num_threads(num_threads)
     ckpts = dict(manifest.get("checkpoints", {}))
     bundle = ACTSkillBundle(
         pick_checkpoint=Path(str(ckpts["pick"])),
