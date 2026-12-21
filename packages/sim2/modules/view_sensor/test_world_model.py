@@ -234,3 +234,19 @@ def test_changing_any_sublayer_changes_the_world_key(tmp_path: Path) -> None:
         (tmp_path / f"{name}.usda").write_text(layer.format(name=name + "_moved"))
         keys.append(world_models._cache_key(tmp_path / "scene.usda", [], True))
     assert None not in keys and len(set(keys)) == len(keys)
+
+
+def test_editing_only_a_texture_keeps_the_world_key(tmp_path: Path) -> None:
+    (tmp_path / "wood.png").write_bytes(b"one")
+    (tmp_path / "scene.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "w")\ndef Xform "w"\n{\n    def Shader "s"\n    {\n        uniform token info:id = "UsdUVTexture"\n        asset inputs:file = @wood.png@\n    }\n}\n'
+    )
+    before = world_models._cache_key(tmp_path / "scene.usda", [], True)
+    (tmp_path / "wood.png").write_bytes(b"two")
+    assert (
+        before is not None and world_models._cache_key(tmp_path / "scene.usda", [], True) == before
+    )
+    (tmp_path / "scene.usda").write_text(
+        (tmp_path / "scene.usda").read_text().replace('"s"', '"t"')
+    )
+    assert world_models._cache_key(tmp_path / "scene.usda", [], True) != before

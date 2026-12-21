@@ -55,6 +55,19 @@ logger = setup_logger()
 
 # Under this user's cache, as the scene layers it is built from are.
 CACHE = CACHE_DIR / "sim2-mujoco"
+TEXTURE_SUFFIXES = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".exr",
+    ".hdr",
+    ".tif",
+    ".tiff",
+    ".bmp",
+    ".tga",
+    ".ktx2",
+    ".webp",
+)
 
 
 def world_model(
@@ -218,7 +231,8 @@ def _cache_key(
     # keyed by content, not location: paths relative to the files' folder, that folder blanked out of their text
     others = [str(Path(f).parent) for f in files if Path(f).resolve() != scene.resolve()]
     base = os.path.commonpath(others) if others else ""
-    for file in files:
+    # A texture can't change the compiled world (it keeps no visuals) or what rays see (opacity is read only as a value), so editing one rebuilds nothing.
+    for file in (f for f in files if not f.lower().endswith(TEXTURE_SUFFIXES)):
         digest.update(
             (
                 os.path.relpath(file, base)
