@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from collections.abc import Generator, Iterator
 from contextlib import closing
+import ctypes
+import errno
 from itertools import chain
 import json
 import os
@@ -33,6 +35,7 @@ import pytest_mock
 
 from dimos.imitation.dataprep import build
 from dimos.imitation.dataprep.build import inspect_dataset, run_dataprep
+from dimos.imitation.dataprep.formats.hdf5 import writer as hdf5_writer
 from dimos.imitation.dataprep.formats.hdf5.reader import inspect
 from dimos.imitation.dataprep.formats.hdf5.writer import write
 from dimos.imitation.dataprep.schema import (
@@ -46,6 +49,41 @@ from dimos.imitation.dataprep.schema import (
 )
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.JointState import JointState
+
+if sys.platform == "darwin":
+    import pwd
+
+
+def _read_darwin_xattr(path: Path, name: str) -> bytes | None:
+    result = subprocess.run(["/usr/bin/xattr", "-px", name, path], capture_output=True, text=True)
+    if result.returncode != 0:
+        return None
+    return bytes.fromhex(result.stdout)
+
+
+def _set_unknown_uuid_deny_delete_child(path: Path) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.acl_init.restype = ctypes.c_void_p
+    acl = ctypes.c_void_p(libc.acl_init(1))
+    assert acl
+    try:
+        entry = ctypes.c_void_p()
+        assert libc.acl_create_entry(ctypes.byref(acl), ctypes.byref(entry)) == 0
+        assert libc.acl_set_tag_type(entry, 2) == 0  # ACL_EXTENDED_DENY
+        unknown_uuid = (ctypes.c_char * 16).from_buffer_copy(
+            bytes.fromhex("11111111222233334444555555555555")
+        )
+        assert libc.acl_set_qualifier(entry, unknown_uuid) == 0
+        permset = ctypes.c_void_p()
+        assert libc.acl_get_permset(entry, ctypes.byref(permset)) == 0
+        assert libc.acl_add_perm(permset, 0x40) == 0  # ACL_DELETE_CHILD
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            assert libc.acl_set_fd(fd, acl) == 0
+        finally:
+            os.close(fd)
+    finally:
+        libc.acl_free(acl)
 
 
 def _samples(n_episodes: int = 2, n_frames: int = 3) -> Iterator[Sample]:
@@ -306,22 +344,64 @@ def test_rebuild_with_access_acl(build_config: DataPrepConfig, name: str) -> Non
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS quarantine metadata")
-def test_rebuild_quarantined_pair(build_config: DataPrepConfig) -> None:
+def test_rebuild_quarantined_pair(
+    build_config: DataPrepConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dataset = run_dataprep(build_config)
     sidecar = dataset.with_suffix(".dimos_meta.json")
-    for path, mode in ((dataset, 0o640), (sidecar, 0o600)):
+    dataset_label = b"0081;656c11ab;DatasetSource;"
+    sidecar_label = b"0081;656c11ac;SidecarSource;"
+    for path, mode, label in (
+        (dataset, 0o640, dataset_label),
+        (sidecar, 0o600, sidecar_label),
+    ):
         path.chmod(mode)
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", label, path], check=True)
         subprocess.run(
-            ["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;656c11ab;Synthetic;", path],
-            check=True,
+            ["/usr/bin/xattr", "-w", "com.example.unrelated", "drop-me", path], check=True
         )
 
+    # Paired rebuild retains each file's exact quarantine without copying unrelated xattrs.
     build_config.recording_schema.episodes.ranges = [(1, 3)]
     run_dataprep(build_config)
     assert inspect_dataset(dataset)["frames"] == 3
     assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == 3
     assert dataset.stat().st_mode & 0o777 == 0o640
     assert sidecar.stat().st_mode & 0o777 == 0o600
+    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
+    assert _read_darwin_xattr(sidecar, "com.apple.quarantine") == sidecar_label
+    assert _read_darwin_xattr(dataset, "com.example.unrelated") is None
+    assert _read_darwin_xattr(sidecar, "com.example.unrelated") is None
+
+    # Direct standalone rebuild retains the dataset's exact quarantine.
+    write(_samples(1, 2), build_config.output)
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert dataset.stat().st_mode & 0o777 == 0o640
+    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
+
+    # Failed dataset rename rolls back the sidecar with its exact quarantine, not a mutated copy.
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    replace = Path.replace
+
+    def fail_dataset(source: Path, target: Path) -> Path:
+        if target.name != dataset.name:
+            return replace(source, target)
+        monkeypatch.setattr(Path, "replace", replace)
+        raise PermissionError("destination busy")
+
+    monkeypatch.setattr(Path, "replace", fail_dataset)
+    with pytest.raises(PermissionError, match="destination busy"):
+        run_dataprep(build_config)
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
+    assert _read_darwin_xattr(sidecar, "com.apple.quarantine") == sidecar_label
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+
+    # Removing quarantine from only the sidecar keeps the dataset label and does not leak it.
+    subprocess.run(["/usr/bin/xattr", "-d", "com.apple.quarantine", sidecar], check=True)
+    run_dataprep(build_config)
+    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
+    assert _read_darwin_xattr(sidecar, "com.apple.quarantine") is None
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACL inheritance")
@@ -385,36 +465,115 @@ def test_create_cannot_bypass_inherited_deny(build_config: DataPrepConfig, case:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS directory ACLs and flags")
+def test_guest_delete_child_deny_does_not_block_owner_export(
+    build_config: DataPrepConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = build_config.output.path.parent
+    parent.mkdir()
+    subprocess.run(["/bin/chmod", "+a", "guest deny delete_child", parent], check=True)
+
+    dataset = write(_samples(1, 2), build_config.output)
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert list(parent.iterdir()) == [dataset]
+
+    assert run_dataprep(build_config) == dataset
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert set(parent.iterdir()) == {dataset, sidecar}
+
+    # Rollback and staging cleanup still succeed when dataset rename fails.
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    replace = Path.replace
+
+    def fail_dataset(source: Path, target: Path) -> Path:
+        if target.name != dataset.name:
+            return replace(source, target)
+        monkeypatch.setattr(Path, "replace", replace)
+        raise PermissionError("destination busy")
+
+    monkeypatch.setattr(Path, "replace", fail_dataset)
+    with pytest.raises(PermissionError, match="destination busy"):
+        run_dataprep(build_config)
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert set(parent.iterdir()) == {dataset, sidecar}
+
+    # Unrelated principals remain subject to file-inheritance and staging privacy guards.
+    subprocess.run(["/bin/chmod", "+a", "guest deny write,file_inherit", parent], check=True)
+    with pytest.raises(PermissionError, match="ACL"):
+        run_dataprep(build_config)
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+
+    subprocess.run(["/bin/chmod", "-N", parent], check=True)
+    subprocess.run(
+        ["/bin/chmod", "+a", "guest allow list,directory_inherit,only_inherit", parent], check=True
+    )
+    with pytest.raises(PermissionError, match="ACL"):
+        run_dataprep(build_config)
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert set(parent.iterdir()) == {dataset, sidecar}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS directory ACLs and flags")
 @pytest.mark.parametrize(
-    ("restriction", "late"),
+    ("principal", "restriction", "late"),
     [
-        ("delete_child", False),
-        ("delete_child", True),
-        ("readattr,directory_inherit,only_inherit", False),
-        ("readsecurity,directory_inherit,only_inherit", False),
-        ("uappnd", False),
-        ("uappnd", True),
+        ("everyone", "delete_child", False),
+        ("everyone", "delete_child", True),
+        ("owner", "delete_child", False),
+        ("owner", "delete_child", True),
+        ("self", "delete_child", False),
+        ("group", "delete_child", False),
+        ("unknown", "delete_child", False),
+        ("guest_mbr_error", "delete_child", False),
+        ("everyone", "readattr,directory_inherit,only_inherit", False),
+        ("everyone", "readsecurity,directory_inherit,only_inherit", False),
+        ("everyone", "uappnd", False),
+        ("everyone", "uappnd", True),
     ],
 )
 def test_rebuild_rejects_directory_blocking_cleanup(
-    build_config: DataPrepConfig, restriction: str, late: bool
+    build_config: DataPrepConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    principal: str,
+    restriction: str,
+    late: bool,
 ) -> None:
     # A standalone export has no old sidecar to restore if the dataset rename fails.
     dataset = write(_samples(1, 2), build_config.output)
     previous = dataset.read_bytes()
     build_config.recording_schema.episodes.ranges = [(1, 3)]
     if restriction == "uappnd":
-        restrict: list[str | Path] = ["/usr/bin/chflags", "uappnd", dataset.parent]
         restore: list[str | Path] = ["/usr/bin/chflags", "nouappnd", dataset.parent]
     else:
-        restrict = ["/bin/chmod", "+a", f"everyone deny {restriction}", dataset.parent]
         restore = ["/bin/chmod", "-RN", dataset.parent]
+
+    def apply_restriction() -> None:
+        if restriction == "uappnd":
+            subprocess.run(["/usr/bin/chflags", "uappnd", dataset.parent], check=True)
+        elif principal == "unknown":
+            _set_unknown_uuid_deny_delete_child(dataset.parent)
+        else:
+            acl_principal = (
+                pwd.getpwuid(os.geteuid()).pw_name
+                if principal == "self"
+                else "guest"
+                if principal == "guest_mbr_error"
+                else principal
+            )
+            subprocess.run(
+                ["/bin/chmod", "+a", f"{acl_principal} deny {restriction}", dataset.parent],
+                check=True,
+            )
+
+    if principal == "guest_mbr_error":
+        monkeypatch.setattr(hdf5_writer._libc, "mbr_check_membership", lambda *_: errno.EIO)
 
     class RestrictParent:
         applied = False
 
         def __str__(self) -> str:
-            subprocess.run(restrict, check=True)
+            apply_restriction()
             self.applied = True
             return restriction
 
@@ -423,7 +582,7 @@ def test_rebuild_rejects_directory_blocking_cleanup(
         if late:
             build_config.output.metadata = {"access": late_restriction}
         else:
-            subprocess.run(restrict, check=True)
+            apply_restriction()
         with pytest.raises(PermissionError):
             run_dataprep(build_config)
     finally:

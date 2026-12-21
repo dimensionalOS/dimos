@@ -62,6 +62,8 @@ if os.name == "posix":
 
 if sys.platform == "darwin":
     import ctypes
+    import grp
+    import pwd
 
     # Darwin <sys/acl.h>
     _ACL_LAST_ENTRY = -2
@@ -74,12 +76,58 @@ if sys.platform == "darwin":
     _ACL_DELETE_CHILD = 0x40
     # Cleaning the staging directory also needs list, search, delete, readattr and readsecurity.
     _ACL_CLEANUP = _ACL_DELETE_CHILD | 0x02 | 0x08 | 0x10 | 0x80 | 0x800
+    # Darwin <membership.h> and well-known contextual ACL group IDs/UUIDs.
+    _ID_TYPE_UID = 0
+    _ID_TYPE_GID = 1
+    _DARWIN_CONTEXT_GIDS = frozenset((10, 12, 16))  # owner, everyone, group
+    _DARWIN_CONTEXT_UUIDS = frozenset(
+        (
+            bytes.fromhex("abcdefabcdefabcdefabcdef0000000a"),  # owner
+            bytes.fromhex("abcdefabcdefabcdefabcdef0000000c"),  # everyone
+            bytes.fromhex("abcdefabcdefabcdefabcdef00000010"),  # group
+        )
+    )
+    _QUARANTINE_XATTR = b"com.apple.quarantine"
 
     _APPEND_ONLY_FLAGS = stat.UF_APPEND | stat.SF_APPEND
 
     _libc = ctypes.CDLL(None, use_errno=True)
     _libc.acl_get_fd.restype = ctypes.c_void_p
     _libc.acl_get_qualifier.restype = ctypes.c_void_p
+    _libc.fgetxattr.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.c_int,
+    ]
+    _libc.fgetxattr.restype = ctypes.c_ssize_t
+    _libc.fsetxattr.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.c_int,
+    ]
+    _libc.fsetxattr.restype = ctypes.c_int
+    _libc.fremovexattr.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    _libc.fremovexattr.restype = ctypes.c_int
+    _libc.mbr_uid_to_uuid.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    _libc.mbr_uid_to_uuid.restype = ctypes.c_int
+    _libc.mbr_uuid_to_id.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    _libc.mbr_uuid_to_id.restype = ctypes.c_int
+    _libc.mbr_check_membership.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    _libc.mbr_check_membership.restype = ctypes.c_int
 
 _ACCESS_ACL = "system.posix_acl_access"
 
@@ -216,6 +264,94 @@ def _is_open_in_hdf5(fd: int) -> bool:
 
 if sys.platform == "darwin":
 
+    def _darwin_principal_applies(principal: bytes) -> bool:
+        """Return False only when a Darwin ACL principal is demonstrably unrelated to the caller."""
+        if len(principal) != 16 or principal in _DARWIN_CONTEXT_UUIDS:
+            return True
+        effective_uid = os.geteuid()
+        try:
+            pwd.getpwuid(effective_uid)
+        except KeyError:
+            return True
+        caller = (ctypes.c_char * 16)()
+        if _libc.mbr_uid_to_uuid(effective_uid & 0xFFFFFFFF, caller) != 0:
+            return True
+        if principal == caller.raw:
+            return True
+        target = (ctypes.c_char * 16).from_buffer_copy(principal)
+        principal_id = ctypes.c_uint32()
+        id_type = ctypes.c_int()
+        if _libc.mbr_uuid_to_id(target, ctypes.byref(principal_id), ctypes.byref(id_type)) != 0:
+            return True
+        if id_type.value == _ID_TYPE_UID:
+            if principal_id.value in {effective_uid & 0xFFFFFFFF, os.getuid() & 0xFFFFFFFF}:
+                return True
+            try:
+                pwd.getpwuid(principal_id.value)
+            except KeyError:
+                return True
+        elif id_type.value == _ID_TYPE_GID:
+            caller_gids = {gid & 0xFFFFFFFF for gid in (os.getgid(), os.getegid(), *os.getgroups())}
+            if principal_id.value in caller_gids or principal_id.value in _DARWIN_CONTEXT_GIDS:
+                return True
+            try:
+                grp.getgrgid(principal_id.value)
+            except KeyError:
+                return True
+        else:
+            return True
+        is_member = ctypes.c_int(1)
+        if _libc.mbr_check_membership(caller, target, ctypes.byref(is_member)) != 0:
+            return True
+        return bool(is_member.value)
+
+    def _darwin_quarantine(path: Path, *, fd: int | None = None) -> bytes | None:
+        """Read com.apple.quarantine without following symlinks, or None if absent."""
+        owned = fd is None
+        target = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW) if fd is None else fd
+        try:
+            for _ in range(8):
+                ctypes.set_errno(0)
+                size = _libc.fgetxattr(target, _QUARANTINE_XATTR, None, 0, 0, 0)
+                if size < 0:
+                    error_number = ctypes.get_errno()
+                    if error_number == errno.ENOATTR:
+                        return None
+                    raise OSError(error_number, os.strerror(error_number), path)
+                if size == 0:
+                    return b""
+                buffer = ctypes.create_string_buffer(size)
+                ctypes.set_errno(0)
+                read = _libc.fgetxattr(target, _QUARANTINE_XATTR, buffer, size, 0, 0)
+                if read >= 0:
+                    return buffer.raw[:read]
+                error_number = ctypes.get_errno()
+                if error_number == errno.ERANGE:
+                    continue
+                if error_number == errno.ENOATTR:
+                    return None
+                raise OSError(error_number, os.strerror(error_number), path)
+            raise OSError(errno.ERANGE, os.strerror(errno.ERANGE), path)
+        finally:
+            if owned:
+                os.close(target)
+
+    def _set_darwin_quarantine(path: Path, value: bytes | None) -> None:
+        """Apply or remove com.apple.quarantine without copying unrelated extended attributes."""
+        fd = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
+        try:
+            ctypes.set_errno(0)
+            if value is None:
+                if _libc.fremovexattr(fd, _QUARANTINE_XATTR, 0) < 0:
+                    error_number = ctypes.get_errno()
+                    if error_number != errno.ENOATTR:
+                        raise OSError(error_number, os.strerror(error_number), path)
+            elif _libc.fsetxattr(fd, _QUARANTINE_XATTR, value, len(value), 0, 0) < 0:
+                error_number = ctypes.get_errno()
+                raise OSError(error_number, os.strerror(error_number), path)
+        finally:
+            os.close(fd)
+
     def _check_darwin_acl(
         path: Path, role: Literal["file", "parent", "staging", "new"]
     ) -> dict[bytes, int]:
@@ -265,9 +401,6 @@ if sys.platform == "darwin":
                     raise PermissionError(f"Cannot stage privately under the ACL on {path}")
                 if role == "staging":
                     continue
-                mask = _file_deny_mask(path, entry, role)
-                if not mask:
-                    continue
                 qualifier = ctypes.c_void_p(_libc.acl_get_qualifier(entry))
                 if not qualifier:
                     raise PermissionError(f"Cannot read the ACL on {path}")
@@ -275,12 +408,17 @@ if sys.platform == "darwin":
                     principal = ctypes.string_at(qualifier, 16)
                 finally:
                     _libc.acl_free(qualifier)
+                mask = _file_deny_mask(path, entry, principal, role)
+                if not mask:
+                    continue
                 denied[principal] = denied.get(principal, 0) | mask
             return denied
         finally:
             _libc.acl_free(acl)
 
-    def _file_deny_mask(path: Path, entry: ctypes.c_void_p, role: Literal["parent", "new"]) -> int:
+    def _file_deny_mask(
+        path: Path, entry: ctypes.c_void_p, principal: bytes, role: Literal["parent", "new"]
+    ) -> int:
         """Return the rights denied to a new file, checking rollback and cleanup on its parent."""
         flags = ctypes.c_void_p()
         permissions = ctypes.c_uint64()
@@ -303,7 +441,7 @@ if sys.platform == "darwin":
             raise PermissionError(f"Staging would bypass a file ACL on {path}")
         # Even a non-inheriting deny can prevent removing a new sidecar or staging directory.
         required = _ACL_CLEANUP if directories else _ACL_DELETE_CHILD
-        if permissions.value & required:
+        if permissions.value & required and _darwin_principal_applies(principal):
             raise PermissionError(f"ACL on {path} may prevent rollback or staging cleanup")
         return permissions.value if files else 0
 
@@ -336,7 +474,9 @@ def _access_acl(path: Path) -> bytes | None:
         return None
 
 
-def _check_destination(destination: Path) -> tuple[os.stat_result, bytes | None] | None:
+def _check_destination(
+    destination: Path,
+) -> tuple[os.stat_result, bytes | None, bytes | None] | None:
     """Return the access metadata of a writable regular file, or None for a new output."""
     try:
         metadata = destination.lstat()
@@ -357,7 +497,11 @@ def _check_destination(destination: Path) -> tuple[os.stat_result, bytes | None]
                 raise PermissionError(f"Refusing to change the owner of {destination}")
             if mode & (stat.S_ISUID | stat.S_ISGID):
                 raise PermissionError(f"Refusing to replace set-ID file {destination}")
-        return metadata, _access_acl(destination)
+        acl = _access_acl(destination)
+        quarantine: bytes | None = None
+        if sys.platform == "darwin":
+            quarantine = _darwin_quarantine(destination, fd=existing.fileno())
+        return metadata, acl, quarantine
 
 
 def prepare_replacement(
@@ -367,7 +511,7 @@ def prepare_replacement(
     access = _check_destination(destination)
     if access is None:
         return staged
-    metadata, acl = access
+    metadata, acl, quarantine = access
     for path in (staged, backup):
         if path is None:
             continue
@@ -380,6 +524,11 @@ def prepare_replacement(
                 os.removexattr(path, _ACCESS_ACL)
             else:
                 os.setxattr(path, _ACCESS_ACL, acl)
+        if sys.platform == "darwin":
+            if _darwin_quarantine(path) != quarantine:
+                _set_darwin_quarantine(path, quarantine)
+            if _darwin_quarantine(path) != quarantine:
+                raise PermissionError(f"Cannot preserve access to {destination}")
         current = path.stat()
         if (
             current.st_uid != metadata.st_uid
