@@ -18,7 +18,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.packages.sim2.traffic.agents import Agent, Traffic
+from dimos.packages.sim2.traffic.agents import (
+    Agent,
+    Path as TrafficPath,
+    Traffic,
+    _avoid_velocity,
+    _inside_many,
+)
 from dimos.packages.sim2.traffic.map import (
     Attractor,
     Crosswalk,
@@ -628,3 +634,57 @@ def test_a_car_leaves_and_comes_back_only_out_of_a_robots_sensors(
         assert not car.jumped
     traffic.step(0.1, np.array([[200.0, 200.0, 0.0, 0.0, 0.6]]))
     assert car.jumped
+
+
+def test_crosswalk_occupancy_batches_points_and_handles_horizontal_edges() -> None:
+    polygon = np.array([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]])
+    points = np.array([[1.0, 1.0], [-1.0, 1.0], [3.0, 1.0], [1.0, 0.0], [1.0, 2.0]])
+    assert _inside_many(points, polygon).tolist() == [True, False, False, True, False]
+    assert _inside_many(np.empty((0, 2)), polygon).tolist() == []
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_scalar_path_interpolation_matches_sampled_path(closed: bool) -> None:
+    points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 1.0], [2.0, 2.0, 2.0], [0.0, 0.0, 0.0]])
+    path = TrafficPath("test", points, np.ones(4), 0.0, closed)
+    for distance in (
+        -1.0,
+        0.0,
+        0.23,
+        0.5,
+        1.01,
+        path.length - 0.01,
+        path.length,
+        path.length + 1.0,
+    ):
+        xy, z, heading = path.at(distance, 0.3)
+        at = distance % path.length if closed else np.clip(distance, 0, path.length)
+        expected = np.array([np.interp(at, path.s, path.xyz[:, i]) for i in range(3)])
+        index = path._i(at)
+        assert xy == pytest.approx(expected[:2] + 0.3 * path.n[index])
+        assert z == pytest.approx(expected[2])
+        assert heading == pytest.approx(math.atan2(path.t[index, 1], path.t[index, 0]))
+
+
+@pytest.mark.parametrize(
+    ("want", "others", "impatience", "expected"),
+    [
+        ([1.0, 0.0], [], 0.0, [1.0, 0.0]),
+        ([1.0, 0.0], [[0.8, 0.0, 0.0, 0.0, 0.3]], 2.0, [0.0, 1.0]),
+        ([0.0, 0.0], [[0.2, 0.0, 0.0, 0.0, 0.3]], 2.0, [-1.0, 0.0]),
+    ],
+)
+def test_velocity_cost_avoids_contact_and_separates_when_touching(
+    want: list[float], others: list[list[float]], impatience: float, expected: list[float]
+) -> None:
+    candidates = np.array([[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]])
+    actual = _avoid_velocity(
+        candidates,
+        np.array(want),
+        np.array(others).reshape(-1, 5),
+        np.zeros(2),
+        0.3,
+        2.5,
+        impatience,
+    )
+    assert actual == pytest.approx(expected)

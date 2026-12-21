@@ -33,3 +33,16 @@ Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the
   Another engine does the same thing with its own bodies.
 
 A recording's traffic layer is made by the recording2sim_traffic skill (`traffic_layer.py`).
+
+TrafficSim runs in a dedicated Python worker so sensor decoding and relocalization
+do not contend with crowd planning for the GIL. It uses the latest world observation
+each control tick. If the worker misses
+updates, it resumes from the observed body poses and plans one control step, rather
+than replaying missed steps. Behaviour timers still advance with world time.
+Commands that become older than one control period during computation are dropped;
+the next tick starts from the newest observation. This keeps a busy worker from
+building a backlog of stale velocities.
+
+Crosswalk occupancy is evaluated in batches, scalar path queries use the uniform
+path sampling directly, and candidate velocity scoring uses a cached Numba kernel.
+The kernel is warmed during traffic setup so compilation does not delay a control tick.

@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 
+from numba import njit
 import numpy as np
 from numpy.typing import NDArray
 
@@ -52,6 +53,11 @@ class Path:
         self.n = np.c_[-self.t[:, 1], self.t[:, 0]]
         heading = np.unwrap(np.arctan2(self.t[:, 1], self.t[:, 0]))
         self.curvature = np.gradient(heading, self.s) if len(self.s) > 2 else np.zeros(len(self.s))
+        # Scalar path queries dominate each walker's tick. Avoid three tiny NumPy
+        # interpolation calls for each query.
+        self._samples = self.xyz.tolist()
+        self._normals = self.n.tolist()
+        self._headings = np.arctan2(self.t[:, 1], self.t[:, 0]).tolist()
 
     def _i(self, s: float) -> int:
         return min(max(round(s / 0.5), 0), len(self.s) - 1)
@@ -61,12 +67,21 @@ class Path:
         if self.closed:
             s %= self.length
         s = min(max(float(s), 0.0), self.length)
-        xy = np.array([np.interp(s, self.s, self.xyz[:, 0]), np.interp(s, self.s, self.xyz[:, 1])])
+        lower = min(int(s / 0.5), len(self._samples) - 1)
+        upper = min(lower + 1, len(self._samples) - 1)
+        fraction = min(s / 0.5 - lower, 1.0)
+        a, b = self._samples[lower], self._samples[upper]
         i = self._i(s)
+        nx, ny = self._normals[i]
         return (
-            xy + offset * self.n[i],
-            float(np.interp(s, self.s, self.xyz[:, 2])),
-            float(math.atan2(self.t[i, 1], self.t[i, 0])),
+            np.array(
+                [
+                    a[0] + fraction * (b[0] - a[0]) + offset * nx,
+                    a[1] + fraction * (b[1] - a[1]) + offset * ny,
+                ]
+            ),
+            a[2] + fraction * (b[2] - a[2]),
+            self._headings[i],
         )
 
     def points(self, s: NDArray[np.float64], offsets: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -193,6 +208,8 @@ class Traffic:
         self.near = near
         self._init_junctions(tmap)
         self.agents: list[Agent] = []
+        # Compile/load the scoring kernel during setup, never in the first control tick.
+        _avoid_velocity(np.zeros((1, 2)), np.zeros(2), np.empty((0, 5)), np.zeros(2), 0.0, 1.0, 0.0)
         self._place_people(people)
         self._place_cars(cars)
         for i, agent in enumerate(self.agents):
@@ -371,11 +388,11 @@ class Traffic:
             ]
         ).reshape(-1, 5)
         everyone = np.vstack([bodies, others])
-        people = [a.xy for a in self.agents if a.kind == "pedestrian"]
+        people = np.array([a.xy for a in self.agents if a.kind == "pedestrian"]).reshape(-1, 2)
         self._occupied_crosswalks = {
             k
             for k, (outline, _) in enumerate(self.crosswalks)
-            if any(_inside(xy, outline) for xy in people)
+            if _inside_many(people, outline).any()
         }
         for i, agent in enumerate(self.agents):
             if agent.kind == "pedestrian":
@@ -383,6 +400,31 @@ class Traffic:
             else:
                 self._step_car(i, agent, dt, everyone)
         self._separate()
+
+    def observe(self, states: NDArray[np.float64]) -> None:
+        """Resume planning from observed bodies after missed updates (same columns as states())."""
+        for agent, state in zip(self.agents, states, strict=True):
+            agent.xy = state[:2].copy()
+            # Ground height remains a map target: feeding gravity/servo sag back
+            # into a parked body's height would lower it again on every late tick.
+            agent.heading = float(state[3])
+            agent.velocity = state[4:6].copy()
+            path = (self.walkways if agent.kind == "pedestrian" else self.lanes)[agent.path]
+            agent.s, agent.offset = path.project(agent.xy)
+            if agent.kind == "car":
+                agent.v = float(np.linalg.norm(agent.velocity))
+            if agent.manoeuvre is not None:
+                points = agent.manoeuvre
+                delta = np.diff(points, axis=0)
+                length = np.linalg.norm(delta, axis=1)
+                along = np.clip(
+                    np.sum((agent.xy - points[:-1]) * delta, axis=1) / np.maximum(length**2, 1e-12),
+                    0.0,
+                    1.0,
+                )
+                nearest = points[:-1] + along[:, None] * delta
+                k = int(np.argmin(np.sum((nearest - agent.xy) ** 2, axis=1)))
+                agent.manoeuvre_s = float(length[:k].sum() + along[k] * length[k])
 
     # -------------------------------------------------------------- people
 
@@ -571,33 +613,9 @@ class Traffic:
                 self.obstacles[close, :2], np.zeros((close.sum(), 2)), self.obstacles[close, 2]
             ]
             others = np.vstack([others, obstacles])
-        cost = np.sum((candidates - want) ** 2, 1)
-        cost[0] += 1.5 * min(impatience, 5.0)
-        if len(others):
-            rel_p = others[:, :2] - agent.xy  # (m, 2)
-            radius = others[:, 4] + agent.radius + 0.1
-            rel_v = candidates[:, None, :] - others[None, :, 2:4]  # (k, m, 2)
-            # time to contact: |rel_p - rel_v t| = radius
-            a = np.sum(rel_v**2, 2)
-            b = np.sum(rel_v * rel_p[None], 2)
-            c = np.sum(rel_p**2, 1)[None] - radius[None] ** 2
-            disc = b**2 - a * c
-            t = np.where(
-                (disc > 0) & (a > 1e-9),
-                (b - np.sqrt(np.maximum(disc, 0))) / np.maximum(a, 1e-9),
-                np.inf,
-            )
-            # Already touching: no contact ahead to time (it would rule out every move but standing still, and it would never get free); the separation term below handles it.
-            t = np.where((t < 0) | (c < 0), np.inf, t)
-            ttc = np.min(t, 1)
-            with np.errstate(invalid="ignore"):
-                cost = cost + np.where(ttc < horizon, 4.0 * (horizon - ttc) / (ttc + 0.05), 0.0)
-            # touching: only velocities that separate are free
-            touching = c[0] < 0
-            if touching.any():
-                away = np.sum(candidates[:, None, :] * -rel_p[None, touching], 2)
-                cost = cost + 10.0 * np.sum(np.maximum(-away, 0), 1)
-        return candidates[int(np.argmin(cost))]
+        return _avoid_velocity(
+            candidates, want, others, agent.xy, agent.radius, horizon, impatience
+        )
 
     # -------------------------------------------------------------- cars
 
@@ -980,6 +998,54 @@ class Traffic:
     def states(self) -> NDArray[np.float64]:
         """(n, 6): x, y, z, heading, vx, vy per agent, in ``agents`` order."""
         return np.array([[*a.xy, a.z, a.heading, *a.velocity] for a in self.agents]).reshape(-1, 6)
+
+
+@njit(cache=True, nogil=True)
+def _avoid_velocity(
+    candidates: NDArray[np.float64],
+    want: NDArray[np.float64],
+    others: NDArray[np.float64],
+    xy: NDArray[np.float64],
+    radius: float,
+    horizon: float,
+    impatience: float,
+) -> NDArray[np.float64]:
+    """Score candidate velocities without allocating candidate-by-neighbour tensors."""
+    best, best_cost = 0, math.inf
+    for k in range(len(candidates)):
+        vx, vy = candidates[k, 0], candidates[k, 1]
+        cost = (vx - want[0]) ** 2 + (vy - want[1]) ** 2
+        if k == 0:
+            cost += 1.5 * min(impatience, 5.0)
+        earliest = math.inf
+        for j in range(len(others)):
+            px, py = others[j, 0] - xy[0], others[j, 1] - xy[1]
+            dx, dy = vx - others[j, 2], vy - others[j, 3]
+            r = others[j, 4] + radius + 0.1
+            a, b, c = dx * dx + dy * dy, dx * px + dy * py, px * px + py * py - r * r
+            discriminant = b * b - a * c
+            if c < 0.0:
+                cost += 10.0 * max(vx * px + vy * py, 0.0)
+            elif discriminant > 0.0 and a > 1e-9:
+                t = (b - math.sqrt(discriminant)) / a
+                if t >= 0.0:
+                    earliest = min(earliest, t)
+        if earliest < horizon:
+            cost += 4.0 * (horizon - earliest) / (earliest + 0.05)
+        if cost < best_cost:
+            best, best_cost = k, cost
+    return candidates[best].copy()
+
+
+def _inside_many(xy: NDArray[np.float64], poly: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Ray crossings for all points together, with the scalar test's boundary convention."""
+    a, b = poly, np.roll(poly, -1, 0)
+    x, y = xy[:, 0, None], xy[:, 1, None]
+    crosses = (a[None, :, 1] > y) != (b[None, :, 1] > y)
+    dy = b[:, 1] - a[:, 1]
+    slope = np.divide(b[:, 0] - a[:, 0], dy, out=np.zeros_like(dy, dtype=float), where=dy != 0)
+    hits = crosses & (x < a[None, :, 0] + (y - a[None, :, 1]) * slope)
+    return np.logical_xor.reduce(hits, axis=1)
 
 
 def _inside(xy: NDArray[np.float64], poly: NDArray[np.float64]) -> bool:

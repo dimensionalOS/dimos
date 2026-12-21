@@ -20,7 +20,7 @@ from functools import cached_property
 import hashlib
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -168,6 +168,10 @@ def _spawn_circles(scene: str, own: str | None) -> np.ndarray:
 class TrafficSim(SimSensor):
     """The traffic of ``scene`` on the mount (its origin the scene's): each tick it reads its bodies and the robots from the world, steps the runtime with the robots as bodies to keep clear of, and drives each body's x, y and yaw velocity servos toward where the runtime has it (z held to the ground under it); the bodies touch nothing."""
 
+    # Crowd planning must not share the GIL with relocalization or sensor decoding:
+    # under load those callbacks starved a 120-person crowd for seconds at a time.
+    dedicated_worker: ClassVar[bool] = True
+
     config: TrafficSimConfig
     world_actions: Out[WorldAction]
 
@@ -227,15 +231,26 @@ class TrafficSim(SimSensor):
             with self._world.lock:
                 names, rows = self._world.joints(robot)
                 now = self._world.time
-            # all the world time since the last tick, in steps of at most a period (clamped, bodies snapped back each tick)
-            dt = period if last is None else max(now - last, 1e-3)
-            last = now
-            robots, steps = self._robots(), max(1, math.ceil(dt / period - 1e-9))
-            jumped = set()
-            for _ in range(steps):
-                traffic.step(dt / steps, robots)
-                jumped |= {a.name for a in traffic.agents if a.jumped}
             q = {name: float(row[0]) for name, row in zip(names, rows, strict=True)}
+            elapsed = period if last is None else max(now - last, 1e-3)
+            dt = min(elapsed, period)
+            last = now
+            # Drop missed work, then plan one step from the newest physical poses.
+            # Merely clamping dt would pull bodies back to the old runtime positions.
+            if elapsed > period + 1e-9:
+                observed = traffic.states()
+                velocities = {name: float(row[1]) for name, row in zip(names, rows, strict=True)}
+                for i, agent in enumerate(traffic.agents):
+                    x, y, z, yaw = servo_names(agent.name)
+                    if x not in q or y not in q:
+                        continue
+                    observed[i, :3] = starts[agent.name] + mount + [q[x], q[y], q.get(z, 0.0)]
+                    observed[i, 3:] = [q.get(yaw, agent.heading), velocities[x], velocities[y]]
+                traffic.observe(observed)
+                last_heading = {a.name: a.heading for a in traffic.agents}
+            traffic.time += elapsed - dt
+            traffic.step(dt, self._robots())
+            jumped = {a.name for a in traffic.agents if a.jumped}
             commands: list[JointCommand | CborKeyValueCommand] = []
             for agent in traffic.agents:
                 x, y, z, yaw = servo_names(agent.name)
@@ -298,7 +313,12 @@ class TrafficSim(SimSensor):
                         dt,
                         now,
                     )
-            self.world_actions.publish(world_action(self._world, *commands))
+            action = world_action(self._world, *commands)
+            # Computing or building commands can lose a race with the world. Do not send an
+            # obsolete velocity command: the next tick reads the newest observation.
+            if self._world.time - now > period:
+                continue
+            self.world_actions.publish(action)
             self.publish_tf(*self.moving_transforms(q, now))
 
 

@@ -325,7 +325,20 @@ def test_a_body_jumps_with_its_agent_instead_of_sliding_back(
 
 def test_the_runtime_starts_where_the_bodies_were_built(tmp_path: Path) -> None:
     """Every setting placing the agents reaches the runtime as well as the bodies: each agent starts at its body's start."""
-    for settings in ({}, {"even": True}, {"even": True, "people": 5}):
+    for settings in (
+        {},
+        {"even": True},
+        {"even": True, "people": 5},
+        {
+            "even": True,
+            "people": 120,
+            "cars": 6,
+            "center": (52.30787311984893, 10.001019847192078),
+            "near": 90.0,
+            "rate_hz": 10.0,
+            "unseen_beyond": 30.0,
+        },
+    ):
         config = TrafficSimConfig(
             **{
                 **dict(
@@ -477,12 +490,10 @@ def test_a_turning_car_body_never_slides_sideways(
     assert np.percentile(shares, 90) < 0.75, np.percentile(shares, 90)
 
 
-def test_a_slow_tick_steps_the_runtime_through_all_the_world_time(
+def test_a_slow_tick_resumes_from_observed_bodies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ticks twelve periods apart (a busy module): the runtime covers all the world time between them, so where a
-    walker's body has been carried to by a tick is where the tick puts its agent (with the step clamped to a quarter
-    second, walkers fell behind the world and snapped back 0.4 m twice a second live)."""
+    """Missed ticks resume at the carried bodies, without replaying historical movement."""
     gaps: list[float] = []
     carried: dict[str, np.ndarray] = {}
 
@@ -498,3 +509,57 @@ def test_a_slow_tick_steps_the_runtime_through_all_the_world_time(
     _run(tmp_path, monkeypatch, 12.0, (12.0,), probe)
     assert len(gaps) > 5
     assert np.median(gaps) < 0.1, np.round(gaps, 2)
+
+
+def test_slow_tick_drops_stale_commands_and_missed_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = TrafficSim(
+        scene=str(_map(tmp_path / "traffic.usda")),
+        people=2,
+        cars=0,
+        instance_name="traffic/trafficsim",
+        rate_hz=10.0,
+    )
+    world = SimpleNamespace(
+        lock=threading.RLock(), time=10.0, entities={}, joints=lambda robot: ([], np.empty((0, 3)))
+    )
+
+    async def ticks(rate_hz: float) -> AsyncIterator[float]:
+        for now in (10.0, 20.0, 20.1):
+            world.time = now
+            yield now
+
+    world.ticks = ticks
+    sim._world = world
+    steps: list[float] = []
+    sent: list[Any] = []
+    step = sim._traffic.step
+
+    def slow_first_step(dt: float, others: np.ndarray) -> None:
+        steps.append(dt)
+        step(dt, others)
+        if len(steps) == 1:
+            world.time += 0.5
+
+    monkeypatch.setattr(sim._traffic, "step", slow_first_step)
+    monkeypatch.setattr(traffic_module, "world_action", lambda world, *commands: commands)
+    monkeypatch.setattr(sim.world_actions, "publish", sent.append)
+    monkeypatch.setattr(sim, "moving_transforms", lambda *args: [])
+    monkeypatch.setattr(sim, "publish_tf", lambda *args: None)
+    try:
+        asyncio.run(sim._run())
+        assert steps == pytest.approx([0.1, 0.1, 0.1])
+        assert sim._traffic.time == pytest.approx(10.2)
+        assert len(sent) == 2
+        stamps = [
+            next(
+                c.value[2]
+                for c in commands
+                if isinstance(c, traffic_module.CborKeyValueCommand) and c.entity.endswith("_x")
+            )
+            for commands in sent
+        ]
+        assert stamps == pytest.approx([20.0, 20.1])
+    finally:
+        sim.stop()
