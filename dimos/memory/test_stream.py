@@ -1182,9 +1182,9 @@ def test_closest_keeps_clip_filters_when_new_observations_arrive(session) -> Non
 @pytest.mark.parametrize(
     "view_fn",
     [
-        pytest.param(lambda s: s, id="default"),
-        pytest.param(lambda s: s.order_by("id"), id="id_order"),
-        pytest.param(lambda s: s.limit(3), id="paginated"),
+        pytest.param(lambda stream: stream, id="default"),
+        pytest.param(lambda stream: stream.order_by("id"), id="id_order"),
+        pytest.param(lambda stream: stream.limit(3), id="paginated"),
     ],
 )
 def test_closest_decodes_only_the_winning_eager_blob(
@@ -1323,8 +1323,8 @@ def test_sqlite_closest_preserves_indexed_descending_tie_page(tmp_path, eager_bl
                         rows.closest(target, 0.0)
             finally:
                 db.set_trace_callback(None)
-            sql = next(q for q in traced if q.lstrip().upper().startswith("SELECT"))
-            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)]
+            sql = next(query for query in traced if query.lstrip().upper().startswith("SELECT"))
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
             assert any("idx_samples_ts" in step for step in plan)
 
 

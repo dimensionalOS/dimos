@@ -515,14 +515,14 @@ class Stream(CompositeResource, Generic[T, O]):
         """Nearest observation in this stream view within tolerance, preferring earlier timestamps on ties."""
         if self.is_live():
             raise TypeError(".closest() requires a finite stream")
-        q = self._query
+        query = self._query
         paginated = (
-            q.limit_val is not None
-            or bool(q.offset_val)
-            or (q.search_vec is not None and q.search_k is not None)
+            query.limit_val is not None
+            or bool(query.offset_val)
+            or (query.search_vec is not None and query.search_k is not None)
         )
         # Pushing the time window into a paged query would change which rows occupy the page.
-        filters = q.filters if paginated else (*q.filters, AtFilter(timestamp, tolerance))
+        filters = query.filters if paginated else (*query.filters, AtFilter(timestamp, tolerance))
         candidates = self._replace_query(filters=filters, nearest=(timestamp, tolerance))
         best: O | None = None
         best_key: tuple[float, float] | None = None
@@ -546,7 +546,7 @@ class Stream(CompositeResource, Generic[T, O]):
         if best is None:
             raise LookupError("No matching observation")
         if isinstance(self._source, Backend):
-            self._source.materialize_nearest(best, q)
+            self._source.materialize_nearest(best, query)
         return best
 
     def last(self) -> O:
