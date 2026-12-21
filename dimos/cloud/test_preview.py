@@ -251,7 +251,10 @@ def test_ros2_tf_static_without_tf(tmp_path: Path) -> None:
 VIDEO_ENCODERS = {  # what each recorded format is encoded with here, kept fast and quiet
     "h264": ("libx264", {"preset": "ultrafast", "tune": "zerolatency"}),
     "h265": ("libx265", {"preset": "ultrafast", "x265-params": "log-level=error"}),
-    "av1": ("libsvtav1", {"preset": "8", "svtav1-params": "lookahead=0"}),
+    # libaom, not SVT-AV1: SVT-AV1 before 4.3.0 can kill the process with SIGTRAP on macOS when
+    # the encoder is freed (upstream issue #2251). PyAV 16 bundles SVT-AV1 3.1.2 and libaom; PyAV
+    # 18.1.1 and later bundle SVT-AV1 4.3.0 but no libaom, so switch back when upgrading to them.
+    "av1": ("libaom-av1", {"usage": "realtime", "cpu-used": "8", "lag-in-frames": "0"}),
     "vp9": ("libvpx-vp9", {"deadline": "realtime", "lag-in-frames": "0"}),
 }
 
