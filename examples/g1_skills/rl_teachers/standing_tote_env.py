@@ -29,7 +29,55 @@ import torch
 
 TaskMode = Literal["grasp_tote", "set_down_tote"]
 
-# Exact DDS upper-body default posture (waist[3], left_arm[7], right_arm[7]).
+# Comfortable forward-ready upper-body center posture (waist[3], left_arm[7], right_arm[7]).
+# Keeps both arms cleanly in SONIC's natural elbow-down manifold near the front workspace.
+READY_UPPER_DDS = np.array(
+    [
+        0.0,
+        0.0,
+        0.08,  # waist_yaw, waist_roll, waist_pitch (slight forward lean)
+        -0.35,
+        0.22,
+        0.10,
+        0.85,
+        0.0,
+        0.0,
+        0.0,  # left arm forward-ready
+        -0.35,
+        -0.22,
+        -0.10,
+        0.85,
+        0.0,
+        0.0,
+        0.0,  # right arm forward-ready
+    ],
+    dtype=np.float32,
+)
+
+# Safe per-joint half-range around READY_UPPER_DDS for bounded absolute targets.
+# Matches SONIC's comfortable standing manipulation envelope (zero elbow-up flips!).
+ACTION_HALF_RANGE_DDS = np.array(
+    [
+        0.0,
+        0.0,
+        0.22,  # waist_pitch in [-0.14, 0.30]
+        1.10,
+        0.55,
+        0.95,
+        0.95,
+        1.10,
+        0.90,
+        0.90,  # left arm
+        1.10,
+        0.55,
+        0.95,
+        0.95,
+        1.10,
+        0.90,
+        0.90,  # right arm
+    ],
+    dtype=np.float32,
+)
 DEFAULT_UPPER_DDS = np.array(
     [
         0.0,
@@ -187,6 +235,8 @@ class NablaStandingToteEnv:
         # Index map into qpos / qvel / ctrl / body xpos.
         self._resolve_indices()
         self.default_upper_dds = torch.tensor(DEFAULT_UPPER_DDS, device=self.device)
+        self.ready_upper_dds = torch.tensor(READY_UPPER_DDS, device=self.device)
+        self.action_half_range = torch.tensor(ACTION_HALF_RANGE_DDS, device=self.device)
         self.q_min = torch.tensor(self._upper_ranges[:, 0], dtype=torch.float32, device=self.device)
         self.q_max = torch.tensor(self._upper_ranges[:, 1], dtype=torch.float32, device=self.device)
 
@@ -587,22 +637,23 @@ class NablaStandingToteEnv:
         pel_quat_prev = self.xquat[:, self.pelvis_bid].detach()
         prev_tote_pel = quat_inv_rotate_vec(pel_quat_prev, self.xpos[:, self.tote_bid].detach() - pel_pos_prev)
 
-        # Rate-limited incremental joint targets (keeps motion 100% SONIC-trackable!).
+        # Rate-limited absolute joint targets around READY_UPPER_DDS (eliminates unbounded
+        # delta drift while staying 100% rate-limited for zero-shot SONIC tracking!).
         start_upper = self.cmd_upper_dds
         start_open = self.cmd_openings
 
-        dpitch = act[:, 0:1] * self.cfg.max_pitch_step_rad
-        darms = act[:, 1:15] * self.cfg.max_joint_step_rad
         zeros_wr = torch.zeros((self.n, 2), dtype=torch.float32, device=self.device)
-        target_upper = torch.cat(
-            [
-                zeros_wr,  # waist_yaw=0, waist_roll=0 (matching SkillChunkExecutor)
-                start_upper[:, 2:3] + dpitch,
-                start_upper[:, 3:17] + darms,
-            ],
-            dim=-1,
+        act_full_17 = torch.cat([zeros_wr, act[:, 0:1], act[:, 1:15]], dim=-1)
+        desired_upper = torch.clamp(
+            self.ready_upper_dds + self.action_half_range * act_full_17,
+            self.q_min,
+            self.q_max,
         )
-        target_upper = torch.clamp(target_upper, self.q_min, self.q_max)
+        max_step_vec = torch.full((17,), self.cfg.max_joint_step_rad, dtype=torch.float32, device=self.device)
+        max_step_vec[0:2] = 0.0
+        max_step_vec[2] = self.cfg.max_pitch_step_rad
+        delta_upper = torch.clamp(desired_upper - start_upper, -max_step_vec, max_step_vec)
+        target_upper = torch.clamp(start_upper + delta_upper, self.q_min, self.q_max)
 
         raw_open = 0.5 * (act[:, 15:17] + 1.0)
         dopen = torch.clamp(raw_open - start_open, -self.cfg.max_opening_step, self.cfg.max_opening_step)
@@ -674,64 +725,71 @@ class NablaStandingToteEnv:
         d_l = torch.norm(lg_world - west_world, dim=-1)
         d_r = torch.norm(rg_world - east_world, dim=-1)
 
-        # Bottle stability & containment across all active bottles.
-        bottle_pen = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
+        # Bounded [0, 1] bottle stability & containment score (zero exploding negative spikes!).
+        bottle_score_sum = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
         bottles_ok = torch.ones((self.n,), dtype=torch.bool, device=self.device)
+        n_bottles = max(1, len(self.bottle_bids))
         for bid in self.bottle_bids:
             bpos = self.xpos[:, bid]
             bquat = self.xquat[:, bid]
-            bz = quat_rotate_vec(bquat, self.unit_z)[:, 2]
+            bz = torch.clamp(quat_rotate_vec(bquat, self.unit_z)[:, 2], 0.0, 1.0)
             brel = quat_inv_rotate_vec(tote_quat, bpos - tote_pos)
             out_x = torch.relu(torch.abs(brel[:, 0]) - 0.132)
             out_y = torch.relu(torch.abs(brel[:, 1]) - 0.080)
             out_z = torch.relu(torch.abs(brel[:, 2] - 0.009) - 0.028)
-            bottle_pen = bottle_pen + 2.5 * (1.0 - bz) + 15.0 * (out_x + out_y + out_z)
+            in_score = torch.exp(-18.0 * (out_x + out_y + out_z))
+            bottle_score_sum = bottle_score_sum + (bz.pow(3) * in_score)
             b_ok = (bz >= math.cos(math.radians(35.0))) & (torch.abs(brel[:, 0]) <= 0.135) & (
                 torch.abs(brel[:, 1]) <= 0.083
             ) & (torch.abs(brel[:, 2] - 0.009) <= 0.032)
             bottles_ok = bottles_ok & b_ok
+        bottle_stab = bottle_score_sum / float(n_bottles)  # in [0, 1]
+        tote_stab = torch.clamp(tote_upright, 0.0, 1.0).pow(4)  # in [0, 1]
+        stability = tote_stab * bottle_stab  # in [0, 1]
 
-        # Smooth SONIC-friendly posture & action rate regularization.
+        # Gentle bounded posture & velocity smoothness regularizer.
         q_upper = self.qpos[:, self.dds_qpos_idx]
-        posture_pen = 0.015 * (q_upper[:, 3:] - self.default_upper_dds[3:]).pow(2).sum(dim=-1)
-        action_pen = 0.06 * act[:, :15].pow(2).sum(dim=-1)
+        dq_upper = (q_upper - self.prev_q_upper_dds) / 0.1
+        posture_pen = 0.005 * torch.clamp((q_upper[:, 3:] - self.ready_upper_dds[3:]).pow(2).sum(dim=-1), 0.0, 20.0)
+        smooth_pen = 0.003 * torch.clamp(dq_upper.pow(2).sum(dim=-1), 0.0, 40.0)
 
         if self.cfg.task == "grasp_tote":
-            # 1. Bilateral reach to WestGrip (left) & EastGrip (right) rim handles.
-            r_reach = 2.0 * (torch.exp(-6.0 * d_l) + torch.exp(-6.0 * d_r)) - 2.0 * (d_l + d_r)
+            # 1. Multi-scale bilateral reach funnel to WestGrip (left) & EastGrip (right) rim handles.
+            r_reach = (
+                1.0 * (torch.exp(-4.0 * d_l) + torch.exp(-4.0 * d_r))
+                + 1.5 * (torch.exp(-18.0 * d_l) + torch.exp(-18.0 * d_r))
+            )
 
-            # 2. Jaw orientation alignment: wrist +x points forward-downward toward tote rim,
-            # wrist +y points inward along the grip ledge (palm facing rim).
+            # 2. Jaw orientation alignment (only rewarded near the tote so arms never pose in empty air).
             lx_pel = quat_inv_rotate_vec(pel_quat, quat_rotate_vec(lw_quat, self.unit_x))
             rx_pel = quat_inv_rotate_vec(pel_quat, quat_rotate_vec(rw_quat, self.unit_x))
-            # Desired wrist +x in pelvis frame: forward (+0.78), slightly inward (+/-0.25), slightly down (-0.55).
             des_lx = torch.tensor([0.78, -0.25, -0.57], device=self.device)
             des_rx = torch.tensor([0.78, 0.25, -0.57], device=self.device)
-            r_orient = 0.4 * ((lx_pel * des_lx).sum(dim=-1) + (rx_pel * des_rx).sum(dim=-1))
+            close_gate_l = torch.exp(-5.0 * d_l)
+            close_gate_r = torch.exp(-5.0 * d_r)
+            r_orient = 0.4 * (
+                close_gate_l * torch.clamp((lx_pel * des_lx).sum(dim=-1), 0.0, 1.0)
+                + close_gate_r * torch.clamp((rx_pel * des_rx).sum(dim=-1), 0.0, 1.0)
+            )
 
-            # 3. Jaw pinch timing: stay open while approaching (> 5 cm), close tight once at rim (< 3.5 cm).
+            # 3. Jaw pinch timing: reward closing ONLY when within 4 cm of the rim (no free reward far away!).
             near_l = torch.sigmoid((0.042 - d_l) * 80.0)
             near_r = torch.sigmoid((0.042 - d_r) * 80.0)
             o_l, o_r = self.cmd_openings[:, 0], self.cmd_openings[:, 1]
             r_pinch = (
-                0.8 * (near_l * (1.0 - o_l) + (1.0 - near_l) * o_l)
-                + 0.8 * (near_r * (1.0 - o_r) + (1.0 - near_r) * o_r)
+                1.5 * (near_l * (1.0 - o_l) + near_r * (1.0 - o_r))
+                - 0.25 * ((1.0 - near_l) * (1.0 - o_l) + (1.0 - near_r) * (1.0 - o_r))
             )
 
-            # 4. Lift clearance & tuck into canonical carry band!
-            clearance = torch.clamp(tote_pos[:, 2] - DESK_SOURCE_Z, 0.0, 0.25)
-            r_lift = 25.0 * clearance
+            # 4. Stability-gated lift clearance & tuck into canonical carry band!
+            clearance = torch.clamp(tote_pos[:, 2] - DESK_SOURCE_Z, 0.0, 0.22)
+            r_lift = 16.0 * (clearance / 0.14) * stability
 
             grip_mid = 0.5 * (lg_pel + rg_pel)
             carry_mid_target = torch.tensor([0.34, 0.0, 0.24], device=self.device)
             tuck_err = torch.norm(grip_mid - carry_mid_target, dim=-1)
-            lifted_gate = torch.sigmoid((clearance - 0.04) * 40.0)
-            r_tuck = lifted_gate * (6.0 * torch.exp(-6.0 * tuck_err) - 2.0 * tuck_err)
-
-            # 5. Keep tote level & all 6 bottles upright!
-            tilt_pen = 10.0 * (1.0 - tote_upright)
-
-            reward = r_reach + r_orient + r_pinch + r_lift + r_tuck - tilt_pen - bottle_pen - posture_pen - action_pen
+            lifted_gate = torch.sigmoid((clearance - 0.04) * 45.0)
+            r_tuck = 8.0 * lifted_gate * torch.exp(-7.0 * tuck_err) * stability
 
             # Exact physical success check matching benchmarks.py:grade_grasp_tote!
             tote_lifted = (clearance >= 0.08) & (tote_upright >= math.cos(math.radians(18.0)))
@@ -743,6 +801,11 @@ class NablaStandingToteEnv:
                 & (grip_mid[:, 2] <= 0.34)
             )
             passed = tote_lifted & both_close & tucked & bottles_ok
+            r_success = 6.0 * passed.float()
+
+            # Multiply task progress by stability so knocking bottles never pays off!
+            reward = (r_reach + r_orient + r_pinch) * (0.25 + 0.75 * stability) + r_lift + r_tuck + r_success - posture_pen - smooth_pen
+
             info = {
                 "passed": passed.float(),
                 "clearance_m": clearance,
@@ -757,14 +820,10 @@ class NablaStandingToteEnv:
             err_z = torch.abs(tote_pos[:, 2] - DESK_DEST_Z)
             seated = torch.sigmoid((0.018 - err_z) * 120.0) * torch.sigmoid((0.06 - err_xy) * 40.0)
 
-            r_place = 8.0 * torch.exp(-8.0 * err_xy) + 8.0 * torch.exp(-15.0 * err_z) - 4.0 * (err_xy + err_z)
-            # Once seated, open jaws and lift both grips +10 cm above tote rim!
+            r_place = (4.0 * torch.exp(-8.0 * err_xy) + 4.0 * torch.exp(-15.0 * err_z)) * stability
             o_l, o_r = self.cmd_openings[:, 0], self.cmd_openings[:, 1]
             hand_clear = torch.clamp(0.5 * (lg_world[:, 2] + rg_world[:, 2]) - (DESK_DEST_Z + 0.14), 0.0, 0.16)
-            r_release = seated * (3.0 * (o_l + o_r) + 18.0 * hand_clear)
-            tilt_pen = 12.0 * (1.0 - tote_upright)
-
-            reward = r_place + r_release - tilt_pen - bottle_pen - posture_pen - action_pen
+            r_release = seated * (2.5 * (o_l + o_r) + 12.0 * (hand_clear / 0.10)) * stability
 
             passed = (
                 (err_xy <= 0.10)
@@ -775,6 +834,7 @@ class NablaStandingToteEnv:
                 & (hand_clear >= 0.06)
                 & bottles_ok
             )
+            reward = r_place + r_release + 6.0 * passed.float() - posture_pen - smooth_pen
             info = {
                 "passed": passed.float(),
                 "err_xy_m": err_xy,

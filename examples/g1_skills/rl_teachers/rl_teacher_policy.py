@@ -29,6 +29,22 @@ from examples.g1_skills.harness import PrivilegedSnapshot
 
 WEST_GRIP_LOCAL = np.array([-0.142, 0.0, 0.104], dtype=np.float64)
 EAST_GRIP_LOCAL = np.array([0.142, 0.0, 0.104], dtype=np.float64)
+READY_UPPER_DDS = np.array(
+    [
+        0.0, 0.0, 0.08,
+        -0.35, 0.22, 0.10, 0.85, 0.0, 0.0, 0.0,
+        -0.35, -0.22, -0.10, 0.85, 0.0, 0.0, 0.0,
+    ],
+    dtype=np.float64,
+)
+ACTION_HALF_RANGE_DDS = np.array(
+    [
+        0.0, 0.0, 0.22,
+        1.10, 0.55, 0.95, 0.95, 1.10, 0.90, 0.90,
+        1.10, 0.55, 0.95, 0.95, 1.10, 0.90, 0.90,
+    ],
+    dtype=np.float64,
+)
 
 
 class _InferenceObsNorm(nn.Module):
@@ -190,11 +206,22 @@ class NablaRLTeacherPolicy(SkillPolicy):
         obs_t = torch.from_numpy(obs_np).to(self.device).unsqueeze(0)
         act = self.actor(self.obs_norm(obs_t)).squeeze(0).cpu().numpy()
 
-        # Apply identical rate-limited joint increment.
-        self._cmd_upper[0] = 0.0
-        self._cmd_upper[1] = 0.0
-        self._cmd_upper[2] = float(np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, -0.15, 0.38))
-        self._cmd_upper[3:17] = self._cmd_upper[3:17] + act[1:15] * self.max_joint_step
+        # Apply identical rate-limited target update (absolute_ready or delta).
+        act_mode = str(self.env_cfg.get("action_mode", "absolute_ready"))
+        if act_mode == "absolute_ready":
+            act_full = np.concatenate([[0.0, 0.0], act[0:1], act[1:15]]).astype(np.float64)
+            desired = READY_UPPER_DDS + ACTION_HALF_RANGE_DDS * act_full
+            desired[2] = float(np.clip(desired[2], -0.15, 0.38))
+            max_step = np.full(17, self.max_joint_step, dtype=np.float64)
+            max_step[0:2] = 0.0
+            max_step[2] = self.max_pitch_step
+            self._cmd_upper = self._cmd_upper + np.clip(desired - self._cmd_upper, -max_step, max_step)
+            self._cmd_upper[0:2] = 0.0
+        else:
+            self._cmd_upper[0] = 0.0
+            self._cmd_upper[1] = 0.0
+            self._cmd_upper[2] = float(np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, -0.15, 0.38))
+            self._cmd_upper[3:17] = self._cmd_upper[3:17] + act[1:15] * self.max_joint_step
         raw_open = 0.5 * (act[15:17] + 1.0)
         dopen = np.clip(raw_open - self._cmd_openings, -self.max_opening_step, self.max_opening_step)
         self._cmd_openings = np.clip(self._cmd_openings + dopen, 0.0, 1.0)

@@ -1,0 +1,306 @@
+"""Massively parallel GPU PPO trainer on NablaEngine (2,048 worlds @ 650k phys-steps/s).
+
+Runs pure forward physics rollouts (``torch.no_grad()``) in ``NablaStandingToteEnv``
+so contact discontinuities never cause analytic-gradient explosions, while exploiting
+NablaEngine's 13x-38x forward speedup over MuJoCo Warp (~7 s for 2,048 full 6-bottle
+wide episodes = 4.6M physics steps per PPO iteration!).
+
+Outputs the EXACT same checkpoint format (``actor_state_dict``, ``obs_norm_state_dict``,
+``env_config``) consumed by ``NablaRLTeacherPolicy`` for zero-shot deployment in
+``G1SkillHarness`` (frozen SONIC v1.1 + Dex1).
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import time
+
+import torch
+import torch.nn as nn
+
+from examples.g1_skills.rl_teachers.standing_tote_env import (
+    NablaStandingToteEnv,
+    StandingToteEnvConfig,
+)
+from examples.g1_skills.rl_teachers.train_shac import ActorMLP, RunningObsNorm
+
+
+class GaussianActorCritic(nn.Module):
+    """Gaussian PPO policy wrapping the exact ``ActorMLP`` used at deployment."""
+
+    def __init__(self, obs_dim: int, act_dim: int, init_log_std: float = -0.7) -> None:
+        super().__init__()
+        self.actor = ActorMLP(obs_dim, act_dim)
+        self.log_std = nn.Parameter(torch.full((act_dim,), float(init_log_std), dtype=torch.float32))
+        self.critic = nn.Sequential(
+            nn.Linear(obs_dim, 256),
+            nn.LayerNorm(256),
+            nn.ELU(),
+            nn.Linear(256, 256),
+            nn.LayerNorm(256),
+            nn.ELU(),
+            nn.Linear(256, 128),
+            nn.LayerNorm(128),
+            nn.ELU(),
+            nn.Linear(128, 1),
+        )
+
+    def dist(self, obs_norm: torch.Tensor) -> torch.distributions.Normal:
+        mean = self.actor(obs_norm)
+        std = torch.exp(torch.clamp(self.log_std, -2.5, 0.3))
+        return torch.distributions.Normal(mean, std)
+
+    def value(self, obs_norm: torch.Tensor) -> torch.Tensor:
+        return self.critic(obs_norm).squeeze(-1)
+
+
+def _save_ppo_checkpoint(
+    path: Path,
+    *,
+    ac: GaussianActorCritic,
+    obs_norm: RunningObsNorm,
+    cfg: StandingToteEnvConfig,
+    iteration: int,
+    metrics: dict[str, float],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_dict = asdict(cfg)
+    cfg_dict["xml_path"] = str(cfg.xml_path)
+    cfg_dict["action_mode"] = "absolute_ready"
+    payload = {
+        "actor_state_dict": ac.actor.state_dict(),
+        "obs_norm_state_dict": obs_norm.state_dict(),
+        "obs_dim": NablaStandingToteEnv.OBS_DIM,
+        "act_dim": NablaStandingToteEnv.ACT_DIM,
+        "env_config": cfg_dict,
+        "iteration": int(iteration),
+        "metrics": metrics,
+    }
+    torch.save(payload, path)
+
+
+@torch.no_grad()
+def evaluate_deterministic(
+    env: NablaStandingToteEnv,
+    ac: GaussianActorCritic,
+    obs_norm: RunningObsNorm,
+) -> dict[str, float]:
+    ac.eval()
+    obs = env.reset()
+    ep_ret = torch.zeros((env.n,), dtype=torch.float32, device=env.device)
+    last_info: dict[str, torch.Tensor] = {}
+    for _ in range(env.cfg.max_steps):
+        act = ac.actor(obs_norm(obs))
+        obs, rew, _done, info = env.step(act)
+        ep_ret += torch.where(torch.isfinite(rew), rew, torch.zeros_like(rew))
+        last_info = info
+    ac.train()
+    metrics = {
+        "pass_rate": float(last_info["passed"].mean().item()),
+        "mean_return": float(ep_ret.mean().item()),
+        "bottles_ok": float(last_info["bottles_ok"].mean().item()),
+        "tote_upright": float(last_info["tote_upright"].mean().item()),
+        "mean_std": float(torch.exp(torch.clamp(ac.log_std, -2.5, 0.3)).mean().item()),
+    }
+    if "clearance_m" in last_info:
+        metrics["clearance_m"] = float(last_info["clearance_m"].mean().item())
+        metrics["d_rim_m"] = float(last_info["d_rim_m"].mean().item())
+        metrics["tucked"] = float(last_info["tucked"].mean().item())
+    if "err_xy_m" in last_info:
+        metrics["err_xy_m"] = float(last_info["err_xy_m"].mean().item())
+        metrics["hand_clear_m"] = float(last_info["hand_clear_m"].mean().item())
+    return metrics
+
+
+def train_ppo(
+    *,
+    env_cfg: StandingToteEnvConfig,
+    output_dir: Path,
+    iterations: int = 120,
+    lr: float = 3e-4,
+    gamma: float = 0.99,
+    gae_lambda: float = 0.95,
+    clip_eps: float = 0.2,
+    entropy_coef: float = 0.005,
+    value_coef: float = 0.5,
+    ppo_epochs: int = 4,
+    num_minibatches: int = 8,
+    desired_kl: float = 0.015,
+    eval_every: int = 5,
+    seed: int = 42,
+) -> dict[str, float]:
+    torch.manual_seed(seed)
+    device = torch.device(env_cfg.device)
+    env = NablaStandingToteEnv(env_cfg)
+    obs_norm = RunningObsNorm(env.OBS_DIM).to(device)
+    ac = GaussianActorCritic(env.OBS_DIM, env.ACT_DIM).to(device)
+    opt = torch.optim.AdamW(ac.parameters(), lr=lr, weight_decay=1e-4)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path = output_dir / "metrics.jsonl"
+
+    T = env_cfg.max_steps
+    N = env.n
+    obs_buf = torch.zeros((T, N, env.OBS_DIM), dtype=torch.float32, device=device)
+    act_buf = torch.zeros((T, N, env.ACT_DIM), dtype=torch.float32, device=device)
+    logp_buf = torch.zeros((T, N), dtype=torch.float32, device=device)
+    rew_buf = torch.zeros((T, N), dtype=torch.float32, device=device)
+    val_buf = torch.zeros((T, N), dtype=torch.float32, device=device)
+    done_buf = torch.zeros((T, N), dtype=torch.float32, device=device)
+
+    best_pass = -1.0
+    best_ret = -1e9
+    cur_lr = lr
+    t0 = time.perf_counter()
+
+    for it in range(1, iterations + 1):
+        # 1. Full parallel episode rollout across all N=2048 wide worlds (pure forward, no autograd!).
+        with torch.no_grad():
+            obs = env.reset()
+            if it == 1:
+                obs_norm.update(obs)
+            for t in range(T):
+                obs_n = obs_norm(obs)
+                dist = ac.dist(obs_n)
+                raw_act = dist.sample()
+                act = torch.clamp(raw_act, -1.0, 1.0)
+                logp = dist.log_prob(raw_act).sum(dim=-1)
+                val = ac.value(obs_n)
+
+                next_obs, rew, done, _info = env.step(act)
+                finite = torch.isfinite(rew) & torch.isfinite(next_obs).all(dim=-1)
+                safe_rew = torch.where(finite, torch.clamp(rew, -10.0, 30.0), torch.zeros_like(rew))
+
+                obs_buf[t] = obs
+                act_buf[t] = raw_act
+                logp_buf[t] = logp
+                rew_buf[t] = safe_rew
+                val_buf[t] = val
+                done_buf[t] = (done | (~finite)).float()
+                obs = torch.where(finite.unsqueeze(-1), next_obs, obs)
+
+            obs_norm.update(obs_buf.reshape(-1, env.OBS_DIM))
+
+            # GAE(lambda)
+            adv = torch.zeros_like(rew_buf)
+            last_gae = torch.zeros((N,), dtype=torch.float32, device=device)
+            next_val = torch.zeros((N,), dtype=torch.float32, device=device)
+            for t in reversed(range(T)):
+                non_term = 1.0 - done_buf[t]
+                delta = rew_buf[t] + gamma * next_val * non_term - val_buf[t]
+                last_gae = delta + gamma * gae_lambda * non_term * last_gae
+                adv[t] = last_gae
+                next_val = val_buf[t]
+            ret = adv + val_buf
+
+        # 2. PPO minibatch updates with adaptive KL LR scheduling (IsaacLab / RSL-RL recipe!).
+        b_obs = obs_norm(obs_buf.reshape(-1, env.OBS_DIM)).detach()
+        b_act = act_buf.reshape(-1, env.ACT_DIM).detach()
+        b_logp = logp_buf.reshape(-1).detach()
+        b_adv = adv.reshape(-1).detach()
+        b_ret = ret.reshape(-1).detach()
+        b_adv = (b_adv - b_adv.mean()) / (b_adv.std() + 1e-8)
+
+        total_n = b_obs.shape[0]
+        mb_size = total_n // num_minibatches
+        mean_kl = 0.0
+        mean_vloss = 0.0
+        for _ in range(ppo_epochs):
+            perm = torch.randperm(total_n, device=device)
+            for start in range(0, total_n, mb_size):
+                idx = perm[start : start + mb_size]
+                dist = ac.dist(b_obs[idx])
+                new_logp = dist.log_prob(b_act[idx]).sum(dim=-1)
+                ent = dist.entropy().sum(dim=-1).mean()
+                ratio = torch.exp(torch.clamp(new_logp - b_logp[idx], -10.0, 10.0))
+                surr1 = ratio * b_adv[idx]
+                surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * b_adv[idx]
+                pi_loss = -torch.minimum(surr1, surr2).mean()
+                v_pred = ac.value(b_obs[idx])
+                v_loss = 0.5 * (v_pred - b_ret[idx]).pow(2).mean()
+                loss = pi_loss + value_coef * v_loss - entropy_coef * ent
+
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(ac.parameters(), max_norm=1.0)
+                opt.step()
+
+                with torch.no_grad():
+                    kl = (b_logp[idx] - new_logp).mean().abs().item()
+                    mean_kl = 0.9 * mean_kl + 0.1 * kl
+                    mean_vloss = 0.9 * mean_vloss + 0.1 * float(v_loss.item())
+
+        # Adaptive LR via KL target (RSL-RL standard for fast, stable locomotion/manipulation PPO).
+        if mean_kl > desired_kl * 2.0:
+            cur_lr = max(1e-5, cur_lr / 1.5)
+        elif mean_kl < desired_kl / 2.0 and mean_kl > 0.0:
+            cur_lr = min(3e-3, cur_lr * 1.5)
+        for pg in opt.param_groups:
+            pg["lr"] = cur_lr
+
+        if it % eval_every == 0 or it == 1 or it == iterations:
+            ev = evaluate_deterministic(env, ac, obs_norm)
+            row = {
+                "iter": it,
+                "elapsed_s": round(time.perf_counter() - t0, 1),
+                "lr": round(cur_lr, 6),
+                "kl": round(mean_kl, 5),
+                "vloss": round(mean_vloss, 3),
+                **{k: round(v, 4) for k, v in ev.items()},
+            }
+            with metrics_path.open("a") as fh:
+                fh.write(json.dumps(row) + "\n")
+            print(json.dumps(row), flush=True)
+
+            _save_ppo_checkpoint(
+                output_dir / "last.pt", ac=ac, obs_norm=obs_norm, cfg=env_cfg, iteration=it, metrics=ev
+            )
+            if ev["pass_rate"] > best_pass or (
+                abs(ev["pass_rate"] - best_pass) < 1e-4 and ev["mean_return"] > best_ret
+            ):
+                best_pass = ev["pass_rate"]
+                best_ret = ev["mean_return"]
+                _save_ppo_checkpoint(
+                    output_dir / "best.pt", ac=ac, obs_norm=obs_norm, cfg=env_cfg, iteration=it, metrics=ev
+                )
+
+    return {"best_pass_rate": best_pass, "best_return": best_ret}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train Stage C standing RL teachers with 2048-world PPO on NablaEngine.")
+    parser.add_argument("--xml", type=Path, required=True)
+    parser.add_argument("--task", choices=("grasp_tote", "set_down_tote"), default="grasp_tote")
+    parser.add_argument("--num-envs", type=int, default=2048)
+    parser.add_argument("--max-steps", type=int, default=45)
+    parser.add_argument("--iterations", type=int, default=120)
+    parser.add_argument("--lr", type=float, default=5e-4)
+    parser.add_argument("--eval-every", type=int, default=5)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--device", type=str, default="cuda:0")
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
+    cfg = StandingToteEnvConfig(
+        xml_path=args.xml,
+        task=args.task,
+        num_envs=args.num_envs,
+        max_steps=args.max_steps,
+        device=args.device,
+    )
+    summary = train_ppo(
+        env_cfg=cfg,
+        output_dir=args.output_dir,
+        iterations=args.iterations,
+        lr=args.lr,
+        eval_every=args.eval_every,
+        seed=args.seed,
+    )
+    print(f"DONE PPO {args.task}: {summary}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
