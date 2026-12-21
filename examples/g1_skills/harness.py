@@ -571,6 +571,8 @@ class G1SkillHarness:
 
         cache = self._sonic_session_cache
 
+        force_cpu_sonic = os.environ.get("G1_SKILLS_SONIC_CPU", "").strip() == "1"
+
         def _cached_create(
             model_name: str,
             model_path: str | Path,
@@ -579,6 +581,8 @@ class G1SkillHarness:
             session_options: Any | None = None,
             cpu_simulation: bool = False,
         ) -> Any:
+            if force_cpu_sonic:
+                cpu_simulation = True
             if session_options is not None:
                 return _orig_create(
                     model_name,
