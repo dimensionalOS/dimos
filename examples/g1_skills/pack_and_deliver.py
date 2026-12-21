@@ -254,11 +254,29 @@ def make_act_policy_factory(bundle: ACTSkillBundle) -> Callable[[SkillVerb], Ski
     }
 
     def _factory(verb: SkillVerb) -> SkillPolicy:
+        if verb == "reset":
+            return ReadyStancePolicy()
         if verb not in policies:
             raise ValueError(f"Unsupported skill verb: {verb}")
         return policies[verb]
 
     return _factory
+
+
+def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVerb], SkillPolicy]:
+    """Build a frozen ACT + ReadyStance policy factory from a ``G1SkillModule`` JSON manifest."""
+    ckpts = dict(manifest.get("checkpoints", {}))
+    bundle = ACTSkillBundle(
+        pick_checkpoint=Path(str(ckpts["pick"])),
+        place_checkpoint=Path(str(ckpts["place"])),
+        carry_checkpoint=Path(str(ckpts["carry"])),
+        device=str(manifest.get("device", "cpu")),
+        pick_exec_horizon=int(manifest.get("pick_exec_horizon", 4)),
+        place_exec_horizon=int(manifest.get("place_exec_horizon", 2)),
+        carry_exec_horizon=int(manifest.get("carry_exec_horizon", 6)),
+        temporal_ensemble_k=float(manifest.get("temporal_ensemble_k", 0.0)),
+    )
+    return make_act_policy_factory(bundle)
 
 
 def build_pack_and_deliver_offers(

@@ -857,7 +857,7 @@ def _robot(
             robot = autoconnect(
                 scene.blueprint(
                     **({"contact_profile": "logistics"} if manipulating else {}),
-                    object_pose_rate_hz=25 if packing or (kitchen_actions and not workspace) else 0,
+                    object_pose_rate_hz=25 if manipulating or (kitchen_actions and not workspace) else 0,
                     **(
                         {
                             "main_spawn": "tote_approach",

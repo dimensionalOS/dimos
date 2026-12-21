@@ -607,7 +607,7 @@ def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path
     module.body_target.subscribe(published.append)
     try:
         module.set_policy_factory(factory)
-        rev = module.set_offers(offers, goal_overrides=overrides)
+        module.set_offers(offers, goal_overrides=overrides)
         zeros = np.zeros(29, dtype=np.float64)
         st = BodyState(
             ts=1.0,
@@ -639,7 +639,7 @@ def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path
             Action(verb="place", target="tote_slot_0_Amber02"),
             Action(verb="carry", target="blue_tote"),
         ):
-            res = module.start_action(act_req, rev)
+            res = module.start_action(act_req, module.action_context().revision)
             assert res.state == "running"
             asyncio.run(module.handle_body_state(replace(st, ts=st.ts + 0.02)))
             assert len(published) > 0

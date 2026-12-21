@@ -17,6 +17,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
+import importlib
+import json
+from pathlib import Path
 import threading
 from typing import Any, ClassVar
 import uuid
@@ -52,6 +55,18 @@ class G1SkillModuleConfig(ModuleConfig):
     frame_id: str = "base_link"
     candidate_name: str | None = None
     candidate_sha256: str | None = None
+    skills_manifest: Path | None = None
+
+
+def _resolve_factory(spec: str) -> Callable[[dict[str, Any]], PolicyFactory]:
+    module_name, sep, attr_name = spec.partition(":")
+    if not sep or not module_name or not attr_name:
+        raise ValueError(f"Expected 'module:callable' factory path, got {spec!r}")
+    module = importlib.import_module(module_name)
+    loader = getattr(module, attr_name)
+    if not callable(loader):
+        raise TypeError(f"Manifest factory {spec!r} is not callable")
+    return loader  # type: ignore[no-any-return]
 
 
 class G1SkillModule(Module):
@@ -95,11 +110,56 @@ class G1SkillModule(Module):
         self._wrist_rgb: list[tuple[float, np.ndarray[Any, Any]] | None] = [None, None]
         self._offers: tuple[ActionOffer, ...] = ()
         self._goal_overrides: dict[tuple[str, str], dict[str, Any]] = {}
+        self._frame_id: str = self.config.frame_id
+        self._candidate_name: str | None = self.config.candidate_name
+        self._candidate_sha256: str | None = self.config.candidate_sha256
         self._revision = "rev-0"
         self._revision_seq = 0
         self._current: ActionResult | None = None
+        self._active_produces: str = "idle"
+        self._active_max_ticks: int | None = None
+        self._last_blocking_reason: str | None = None
+        self._last_cameras_ready: bool = False
         self._state = "idle"
         self._detail = "Waiting for body state"
+
+    def _bump_revision(self) -> str:
+        self._revision_seq += 1
+        self._revision = f"rev-{self._revision_seq}"
+        return self._revision
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        if self.config.skills_manifest is not None:
+            self.load_skills_manifest(self.config.skills_manifest)
+
+    def load_skills_manifest(self, path: Path) -> str:
+        """Load a generic JSON manifest specifying policy factory, offers, and goal metadata."""
+        manifest = json.loads(Path(path).read_bytes())
+        if not isinstance(manifest, dict):
+            raise ValueError("Skills manifest must be a JSON object")
+        factory_spec = manifest.get("factory")
+        factory = _resolve_factory(str(factory_spec))(manifest) if factory_spec else None
+        offers = tuple(ActionOffer.model_validate(item) for item in manifest.get("offers", ()))
+        overrides: dict[tuple[str, str], dict[str, Any]] = {}
+        for raw_key, value in dict(manifest.get("goal_overrides", {})).items():
+            verb, sep, target = str(raw_key).partition(":")
+            if not sep:
+                raise ValueError(f"goal_overrides key must be 'verb:target', got {raw_key!r}")
+            overrides[(verb, target)] = dict(value)
+        with self._lock:
+            if factory is not None:
+                self._policy_factory = factory
+            if manifest.get("frame_id"):
+                self._frame_id = str(manifest["frame_id"])
+            if manifest.get("candidate_name") is not None:
+                self._candidate_name = str(manifest["candidate_name"])
+            if manifest.get("candidate_sha256") is not None:
+                self._candidate_sha256 = str(manifest["candidate_sha256"])
+            self._offers = offers
+            self._goal_overrides = overrides
+            return self._bump_revision()
 
     def set_policy_factory(self, factory: PolicyFactory) -> None:
         with self._lock:
@@ -116,9 +176,7 @@ class G1SkillModule(Module):
             self._goal_overrides = {
                 (str(k[0]), str(k[1])): dict(v) for k, v in (goal_overrides or {}).items()
             }
-            self._revision_seq += 1
-            self._revision = f"rev-{self._revision_seq}"
-            return self._revision
+            return self._bump_revision()
 
     async def main(self) -> AsyncIterator[None]:
         with high_rate_worker_gc():
@@ -172,41 +230,76 @@ class G1SkillModule(Module):
         with self._lock:
             self._wrist_rgb[1] = (msg.ts, msg.to_rgb().data)
 
+    def _cameras_ready(self) -> bool:
+        return (
+            self._head_rgb is not None
+            and self._head_depth is not None
+            and self._wrist_rgb[0] is not None
+            and self._wrist_rgb[1] is not None
+        )
+
     async def handle_body_state(self, msg: BodyState) -> None:
         target: BodyTarget | None = None
         with self._lock:
             self._body_state = msg
+            cameras_ready = self._cameras_ready()
+            if msg.blocking_reason != self._last_blocking_reason or (
+                cameras_ready != self._last_cameras_ready
+            ):
+                self._last_blocking_reason = msg.blocking_reason
+                self._last_cameras_ready = cameras_ready
+                self._bump_revision()
+
             if self._executor.active and self._policy is not None:
-                proprio = observe_proprioception(
-                    self._kinematics, msg, (self._hands[0], self._hands[1])
-                )
-                target = self._executor.step(
-                    msg, proprio, self._policy, sensors=self._sensor_packet()
-                )
-                if not self._executor.active and self._current is not None:
+                if (
+                    self._active_max_ticks is not None
+                    and self._executor.tick_count >= self._active_max_ticks
+                ):
+                    target = self._executor.cancel("Skill time limit reached")
                     self._policy = None
-                    if self._executor.done:
+                    if self._current is not None:
                         self._current = ActionResult(
                             id=self._current.id,
                             action=self._current.action,
-                            state="succeeded",
-                            phase="done",
-                            detail="Skill completed",
+                            state="failed",
+                            phase="timeout",
+                            detail="Skill time limit reached",
                         )
-                        self._state = "idle"
-                        self._detail = "Ready"
-                    else:
-                        reason = self._executor.cancelled_reason or "Stopped"
-                        self._current = ActionResult(
-                            id=self._current.id,
-                            action=self._current.action,
-                            state="cancelled",
-                            phase="cancelled",
-                            detail=reason,
-                        )
-                        self._state = "idle"
-                        self._detail = reason
-            elif self._state == "idle":
+                    self._state = "idle"
+                    self._detail = "Skill time limit reached"
+                    self._bump_revision()
+                else:
+                    proprio = observe_proprioception(
+                        self._kinematics, msg, (self._hands[0], self._hands[1])
+                    )
+                    target = self._executor.step(
+                        msg, proprio, self._policy, sensors=self._sensor_packet()
+                    )
+                    if not self._executor.active and self._current is not None:
+                        self._policy = None
+                        if self._executor.done:
+                            self._current = ActionResult(
+                                id=self._current.id,
+                                action=self._current.action,
+                                state="succeeded",
+                                phase="done",
+                                detail="Skill completed",
+                            )
+                            self._state = self._active_produces
+                            self._detail = "Ready"
+                        else:
+                            reason = self._executor.cancelled_reason or "Stopped"
+                            self._current = ActionResult(
+                                id=self._current.id,
+                                action=self._current.action,
+                                state="cancelled",
+                                phase="cancelled",
+                                detail=reason,
+                            )
+                            self._state = "idle"
+                            self._detail = reason
+                        self._bump_revision()
+            elif self._current is None or self._current.state != "running":
                 self._detail = msg.blocking_reason or "Ready"
         if target is not None:
             self.body_target.publish(target)
@@ -214,15 +307,35 @@ class G1SkillModule(Module):
     @rpc
     def action_context(self) -> ActionContext:
         with self._lock:
+            blocking: str | None = None
+            if self._body_state is None:
+                blocking = "Waiting for G1 body state"
+            elif self._body_state.blocking_reason is not None:
+                blocking = self._body_state.blocking_reason
+            elif self._policy_factory is None:
+                blocking = "No skill policy is installed"
+
+            cameras_ready = self._cameras_ready()
+            effective_offers: list[ActionOffer] = []
+            for offer in self._offers:
+                reason = offer.reason or blocking
+                if reason is None and not cameras_ready:
+                    override = self._goal_overrides.get((offer.verb, offer.target), {})
+                    if override.get("require_cameras", False):
+                        reason = "Waiting for head and wrist cameras"
+                effective_offers.append(
+                    offer if reason == offer.reason else offer.model_copy(update={"reason": reason})
+                )
+
             return ActionContext(
                 revision=self._revision,
-                frame_id=self.config.frame_id,
+                frame_id=self._frame_id,
                 source="g1_skills",
-                candidate_name=self.config.candidate_name,
-                candidate_sha256=self.config.candidate_sha256,
+                candidate_name=self._candidate_name,
+                candidate_sha256=self._candidate_sha256,
                 state=self._state,
                 detail=self._detail,
-                offers=self._offers,
+                offers=tuple(effective_offers),
                 current=self._current,
             )
 
@@ -237,7 +350,7 @@ class G1SkillModule(Module):
             if self._policy_factory is None:
                 raise ValueError("No skill policy is installed")
             verb = req.verb
-            if verb not in ("pick", "place", "carry"):
+            if verb not in ("pick", "place", "carry", "reset"):
                 raise ValueError(f"Unsupported skill verb: {verb}")
             typed_verb: SkillVerb = verb  # type: ignore[assignment]
             policy = self._policy_factory(typed_verb)
@@ -251,6 +364,11 @@ class G1SkillModule(Module):
             hand_raw = override.get("hand")
             hand = None if hand_raw is None else int(hand_raw)
             meta = dict(override.get("metadata", {}))
+            max_sec_raw = override.get("max_seconds")
+            self._active_max_ticks = (
+                max(1, round(float(max_sec_raw) * 50.0)) if max_sec_raw is not None else None
+            )
+            self._active_produces = offer.produces
             goal = SkillGoal(
                 verb=typed_verb,
                 target_id=req.target,
@@ -281,6 +399,7 @@ class G1SkillModule(Module):
                 raise ValueError(f"Unknown active action: {action_id}")
             target = self._executor.cancel("Operator cancelled skill")
             self._policy = None
+            self._active_max_ticks = None
             self._state = "idle"
             self._detail = "Cancelled"
             self._current = ActionResult(
@@ -290,6 +409,7 @@ class G1SkillModule(Module):
                 phase="cancelled",
                 detail="Operator cancelled skill",
             )
+            self._bump_revision()
             result = self._current
         if target is not None:
             self.body_target.publish(target)

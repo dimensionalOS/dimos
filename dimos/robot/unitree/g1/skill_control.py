@@ -38,7 +38,7 @@ from dimos.robot.unitree.g1.carry import ACTION_STRIDE, GRIP_PIVOT_M
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE, FloatArray, finite
 
-SkillVerb = Literal["pick", "place", "carry"]
+SkillVerb = Literal["pick", "place", "carry", "reset"]
 
 
 def _normalize_quats(quats: NDArray[Any]) -> FloatArray:

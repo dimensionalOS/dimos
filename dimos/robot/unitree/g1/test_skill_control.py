@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from dataclasses import replace
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -208,13 +210,13 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         created_policies: list[_ScriptedPolicy] = []
 
         def factory(verb: str) -> _ScriptedPolicy:
-            assert verb == "pick"
+            assert verb in ("pick", "reset")
             p = _ScriptedPolicy([goal_action])
             created_policies.append(p)
             return p
 
         module.set_policy_factory(factory)
-        rev = module.set_offers(
+        module.set_offers(
             (
                 ActionOffer(
                     verb="pick",
@@ -225,13 +227,26 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
                     requires=("idle",),
                     produces="holding",
                 ),
+                ActionOffer(
+                    verb="reset",
+                    target="ready_stance",
+                    label="Reset stance",
+                    object_name="Ready stance",
+                    requires=("holding", "idle"),
+                    produces="idle",
+                ),
             ),
             goal_overrides={
                 ("pick", "bottle_01"): {"hand": 1, "metadata": {"slot_idx": 2}},
             },
         )
 
-        # Deliver sensors + initial body state.
+        # Unarmed state surfaces blocking_reason on every offer.
+        asyncio.run(module.handle_body_state(_body_state(ts=1.8, blocking_reason="Activate SONIC")))
+        unarmed_ctx = module.action_context()
+        assert all(o.reason == "Activate SONIC" for o in unarmed_ctx.offers)
+
+        # Deliver sensors + armed body state.
         rgb = Image(data=np.zeros((8, 10, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=1.9)
         depth = Image(data=np.ones((8, 10), dtype=np.float32), format=ImageFormat.DEPTH, ts=1.95)
         info = CameraInfo(K=[500.0, 0.0, 5.0, 0.0, 505.0, 4.0, 0.0, 0.0, 1.0])
@@ -243,6 +258,7 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         asyncio.run(module.handle_left_motor_state(hand))
         asyncio.run(module.handle_body_state(state))
 
+        rev = module.action_context().revision
         result = module.start_action(Action(verb="pick", target="bottle_01"), rev)
         assert result.state == "running"
         assert len(created_policies) == 1
@@ -257,7 +273,7 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         assert len(published) == 5
         assert not published[-1].running
         ctx = module.action_context()
-        assert ctx.state == "idle"
+        assert ctx.state == "holding"
         assert ctx.current is not None and ctx.current.state == "succeeded"
         sensors = created_policies[0].last_sensors
         assert sensors is not None
@@ -266,12 +282,47 @@ def test_skill_module_action_lifecycle_and_sensors() -> None:
         assert sensors.head_intrinsics == (500.0, 505.0, 5.0, 4.0)
         assert sensors.left_wrist_rgb is not None
 
-        # Verify explicit cancel_action publishes a release target.
-        started = module.start_action(Action(verb="pick", target="bottle_01"), rev)
+        # Verify reset verb transitions back to idle and cancel_action publishes a release target.
+        started = module.start_action(Action(verb="reset", target="ready_stance"), ctx.revision)
         cancelled = module.cancel_action(started.id)
         assert cancelled.state == "cancelled"
+        assert module.action_context().state == "idle"
         assert not published[-1].running
         assert published[-1].cancelled_reason == "Operator cancelled skill"
+    finally:
+        module.stop()
+
+
+def test_skill_module_loads_generic_manifest_on_build(tmp_path: Path) -> None:
+    manifest = {
+        "frame_id": "world",
+        "candidate_name": "test-manifest",
+        "offers": [
+            {
+                "verb": "pick",
+                "target": "bottle_Amber02",
+                "label": "Pick Amber02",
+                "object_name": "Amber02",
+                "position": [-0.55, 0.30, 0.80],
+                "requires": ["idle"],
+                "produces": "holding_Amber02",
+            }
+        ],
+        "goal_overrides": {
+            "pick:bottle_Amber02": {"hand": 0, "metadata": {"slot_idx": 3}, "max_seconds": 12.0}
+        },
+    }
+    manifest_path = tmp_path / "skills.json"
+    manifest_path.write_text(json.dumps(manifest))
+    module = G1SkillModule(skills_manifest=manifest_path, rpc_transport=_MemoryRPC)
+    try:
+        module.build()
+        ctx = module.action_context()
+        assert ctx.frame_id == "world"
+        assert ctx.candidate_name == "test-manifest"
+        assert len(ctx.offers) == 1
+        assert ctx.offers[0].target == "bottle_Amber02"
+        assert ctx.offers[0].reason == "Waiting for G1 body state"
     finally:
         module.stop()
 
@@ -306,6 +357,7 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
 
     # Head RGB-D + wrist cameras + coordinated Dex1 hands wired in both modes.
     if simulation:
+        assert atoms["surveyedroom"].kwargs["object_pose_rate_hz"] == 25
         assert "camera/simcameramodule" in atoms
         assert "left_wrist_camera/simcamera" in atoms
         assert "right_wrist_camera/simcamera" in atoms
