@@ -42,7 +42,7 @@ class Depth2DepthCloudConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-perception/crates/dimos-depth2depth-cloud"
     executable: str = "result/bin/depth2depth_cloud"
     # The default uses the CPU (Metal on a Mac). Supported NVIDIA hosts select TensorRT.
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-depth2depth-cloud"
+    build_command: str | None = "nix build -L -f ../../../dimos-core/crates dimos-depth2depth-cloud"
     stdin_config: bool = True
     # frame_id is also a NativeModuleConfig field; listed so it still crosses to the Rust config.
     base_fields: frozenset[str] = frozenset({"frame_id"})

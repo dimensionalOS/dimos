@@ -41,7 +41,7 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-hardware/crates/dimos-rockchip-h264-cameras"
     executable: str = "result/bin/rockchip_h264_cameras"
     build_command: str | None = (
-        "nix build -L -f ../../../../native/rust dimos-rockchip-h264-cameras"
+        "nix build -L -f ../../../dimos-core/crates dimos-rockchip-h264-cameras"
     )
     stdin_config: bool = True
 

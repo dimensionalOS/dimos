@@ -329,5 +329,5 @@ def test_prepare_builds_a_missing_recorder(
     assert rust_cli_recorder.prepare_rust_recorder() == executable
     assert popen.call_args.kwargs["cwd"] == str(source)
     assert popen.call_args.args[0] == (
-        "nix build -L -f ../../../../native/rust dimos-transport-recorder"
+        "nix build -L -f ../../../dimos-core/crates dimos-transport-recorder"
     )

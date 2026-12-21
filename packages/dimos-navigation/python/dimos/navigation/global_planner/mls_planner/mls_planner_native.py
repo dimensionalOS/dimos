@@ -32,7 +32,7 @@ from dimos.navigation import spec
 class MLSPlannerNativeConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-navigation/crates/dimos-mls-planner"
     executable: str = "result/bin/mls_planner"
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-mls-planner"
+    build_command: str | None = "nix build -L -f ../../../dimos-core/crates dimos-mls-planner"
     stdin_config: bool = True
 
     world_frame: str = "odom"

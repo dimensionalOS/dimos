@@ -63,7 +63,7 @@ def test_a_jpeg_scale_the_decoder_cannot_do_is_refused():
 
 def test_select_tensorrt_on_supported_hardware(monkeypatch):
     monkeypatch.setattr(module, "supports_tensorrt_build", lambda: False)
-    default = "nix build -L -f ../../../../native/rust dimos-depth2depth-cloud"
+    default = "nix build -L -f ../../../dimos-core/crates dimos-depth2depth-cloud"
     assert Depth2DepthCloudConfig().build_command == default
     monkeypatch.setattr(module, "supports_tensorrt_build", lambda: True)
     assert Depth2DepthCloudConfig().build_command == f"{default}.tensorrt"

@@ -18,7 +18,7 @@ when the native sources have not changed. To build it ahead of time, run:
 ```bash
 cd packages/dimos-core/crates/dimos-memory-recorder
 nix --extra-experimental-features 'nix-command flakes' \
-  build -L -f ../../../../native/rust dimos-memory-recorder
+  build -L -f ../../../dimos-core/crates dimos-memory-recorder
 ```
 
 The resulting executable is available at

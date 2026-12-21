@@ -30,7 +30,7 @@ from dimos.navigation.embodiment.base import Embodiment
 class LocalPlannerNativeConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-navigation/crates/dimos-local-planner"
     executable: str = "result/bin/local_planner"
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-local-planner"
+    build_command: str | None = "nix build -L -f ../../../dimos-core/crates dimos-local-planner"
     stdin_config: bool = True
     cli_exclude: frozenset[str] = frozenset({"embodiment"})
 

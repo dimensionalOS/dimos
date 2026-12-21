@@ -1,9 +1,9 @@
 # Builds every rust crate of the cargo workspace at the repo root.
 #
-#   nix build -L -f native/rust <crate>              the crate's package
-#   nix build -L -f native/rust <crate>.<variant>    a variant its crate.nix declares
-#   nix build -L -f native/rust lint.<crate>         clippy over the crate and its tests
-#   nix build -L -f native/rust tests.<crate>        the crate's tests, run
+#   nix build -L -f packages/dimos-core/crates <crate>              the crate's package
+#   nix build -L -f packages/dimos-core/crates <crate>.<variant>    a variant its crate.nix declares
+#   nix build -L -f packages/dimos-core/crates lint.<crate>         clippy over the crate and its tests
+#   nix build -L -f packages/dimos-core/crates tests.<crate>        the crate's tests, run
 #
 # Not a flake: a flake copies its whole directory into the store before it evaluates, and the crates
 # sit all over the repo. This file copies a crate's folder when that crate is built, and nothing else.
@@ -21,7 +21,7 @@
 #   tests            skip (test names the build sandbox cannot run) and preRun (shell run before them)
 { system ? builtins.currentSystem }:
 let
-  root = ../..;
+  root = ../../..;
 
   # A flake.lock's root inputs as the flakes they are. An input names its node, or the inputs to follow
   # from the root. An input named in `shared` is that flake instead of the lock's own pin, so a crate's

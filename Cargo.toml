@@ -1,5 +1,5 @@
 # Every rust crate of the repository: one workspace, one Cargo.lock.
-# native/rust/default.nix builds each member with nix.
+# packages/dimos-core/crates/default.nix builds each member with nix.
 
 [workspace]
 resolver = "2"

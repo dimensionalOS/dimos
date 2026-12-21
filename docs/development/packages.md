@@ -48,7 +48,7 @@ A file belongs to the package whose folder holds it, and a package requires what
     needs it. Nothing else sits there. A crate folder may hold crates of its own: a PyO3
     crate in `py/`, vendored crates in `vendor/`. `crates/` may also hold a `README.md` and
     the `.nix` files that its crates share. The crates of every package are one cargo
-    workspace: the root `Cargo.toml` lists them, and `native/rust/default.nix` builds them.
+    workspace: the root `Cargo.toml` lists them, and `packages/dimos-core/crates/default.nix` builds them.
 12. The name says who can install a package. The folder name is the distribution name. A name
     that starts with `dimos-` is published to PyPI. Any other name is private. Today that is
     `app`.

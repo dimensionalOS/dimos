@@ -51,8 +51,8 @@ Modes (exactly one):
 
 Why git object hashes are sound gate keys: a nix sandbox only sees store paths,
 and every native module is a crate of the cargo workspace, built with
-`nix build -f <native/rust> <crate>` from its own directory. The only content
-that build can reach is the root manifest and its lock, native/rust (the nix
+`nix build -f <packages/dimos-core/crates> <crate>` from its own directory. The only content
+that build can reach is the root manifest and its lock, packages/dimos-core/crates (the nix
 file and the flake.lock whose rev + narHash pin every remote input, so pinned
 inputs are deliberately not traversed), the crate folders, and whatever a nix
 file there names by relative path. `git rev-parse HEAD:<path>` hashes exactly the
@@ -86,7 +86,7 @@ MARKER_SALT = 2
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The directory of the nix file that builds every crate of the cargo workspace.
-WORKSPACE = "native/rust"
+WORKSPACE = "packages/dimos-core/crates"
 
 
 @lru_cache(maxsize=1)
@@ -194,7 +194,7 @@ def is_nix_build(command: str | None) -> bool:
 
 
 def workspace_target(command: str, build_dir: str, where: str) -> str:
-    """The attribute of the workspace's nix file a `nix build -L -f <native/rust> <attribute>` names."""
+    """The attribute of the workspace's nix file a `nix build -L -f <packages/dimos-core/crates> <attribute>` names."""
     tokens = command.split()
     arguments = tokens[tokens.index("build") + 1 :]
     file = arguments[arguments.index("-f") + 1] if "-f" in arguments[:-1] else None

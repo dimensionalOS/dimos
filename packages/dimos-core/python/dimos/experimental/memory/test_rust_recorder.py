@@ -234,7 +234,9 @@ def test_native_recorder_is_built_and_run_from_the_nix_package() -> None:
     config = RustRecorderConfig()
 
     assert config.source_dir == "packages/dimos-core/crates/dimos-memory-recorder"
-    assert config.build_command == "nix build -L -f ../../../../native/rust dimos-memory-recorder"
+    assert (
+        config.build_command == "nix build -L -f ../../../dimos-core/crates dimos-memory-recorder"
+    )
     assert config.executable == "result/bin/dimos-memory-recorder"
 
 

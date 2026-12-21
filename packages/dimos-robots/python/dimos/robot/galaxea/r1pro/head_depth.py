@@ -39,7 +39,7 @@ BASE_FRAME = R1ProLioConfig.model_fields["base_frame"].default
 class R1ProHeadDepthConfig(Depth2DepthCloudConfig, NativeModuleConfig):
     source_dir: str | None = "packages/dimos-robots/crates/dimos-r1pro-floor-prior"
     executable: str = "result/bin/r1pro_head_depth"
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-r1pro-floor-prior"
+    build_command: str | None = "nix build -L -f ../../../dimos-core/crates dimos-r1pro-floor-prior"
     # Which head cameras get depth; each one runs its own model.
     head_left: bool = True
     head_right: bool = False

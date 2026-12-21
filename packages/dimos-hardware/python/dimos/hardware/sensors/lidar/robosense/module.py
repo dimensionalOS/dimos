@@ -51,7 +51,7 @@ logger = setup_logger()
 class AiryConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-hardware/crates/dimos-robosense"
     executable: str = "result/bin/airy_native"
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-robosense"
+    build_command: str | None = "nix build -L -f ../../../dimos-core/crates dimos-robosense"
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
     # Multicast group the lidar sends to. None listens for unicast.

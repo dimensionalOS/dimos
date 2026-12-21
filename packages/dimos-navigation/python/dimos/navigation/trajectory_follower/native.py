@@ -31,7 +31,9 @@ from dimos.navigation.embodiment.base import Embodiment
 class TrajectoryFollowerNativeConfig(NativeModuleConfig):
     source_dir: str | None = "packages/dimos-navigation/crates/dimos-trajectory-follower"
     executable: str = "result/bin/trajectory_follower"
-    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-trajectory-follower"
+    build_command: str | None = (
+        "nix build -L -f ../../../dimos-core/crates dimos-trajectory-follower"
+    )
     stdin_config: bool = True
     # argv is ignored by the rust side, which reads stdin; keeping a thirty-field
     # object out of it leaves `ps` readable.
