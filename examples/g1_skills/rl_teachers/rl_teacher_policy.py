@@ -48,6 +48,22 @@ READY_UPPER_DDS = np.array(
     ],
     dtype=np.float64,
 )
+LEFT_HOLD_UPPER_DDS = np.array(
+    [
+        0.0, 0.0, -0.12,
+        -0.63, 0.81, -0.34, 1.13, -0.79, -0.08, -0.69,
+        0.20, -0.20, 0.00, 0.60, 0.00, 0.00, 0.00,
+    ],
+    dtype=np.float64,
+)
+RIGHT_HOLD_UPPER_DDS = np.array(
+    [
+        0.0, 0.0, -0.12,
+        0.20, 0.20, 0.00, 0.60, 0.00, 0.00, 0.00,
+        -0.63, -0.81, 0.34, 1.13, 0.79, -0.08, 0.69,
+    ],
+    dtype=np.float64,
+)
 ACTION_HALF_RANGE_DDS = np.array(
     [
         0.0, 0.0, 0.40,
@@ -102,6 +118,12 @@ class NablaRLTeacherPolicy(SkillPolicy):
         self.max_opening_step = float(self.env_cfg.get("max_opening_step", 0.40))
         self.ready_upper_dds = np.asarray(
             self.env_cfg.get("ready_upper_dds", READY_UPPER_DDS), dtype=np.float64
+        )
+        self.left_hold_upper_dds = np.asarray(
+            self.env_cfg.get("left_hold_upper_dds", LEFT_HOLD_UPPER_DDS), dtype=np.float64
+        )
+        self.right_hold_upper_dds = np.asarray(
+            self.env_cfg.get("right_hold_upper_dds", RIGHT_HOLD_UPPER_DDS), dtype=np.float64
         )
         self.action_half_range_dds = np.asarray(
             self.env_cfg.get("action_half_range_dds", ACTION_HALF_RANGE_DDS), dtype=np.float64
@@ -308,11 +330,16 @@ class NablaRLTeacherPolicy(SkillPolicy):
         obs_t = torch.from_numpy(obs_np).to(self.device).unsqueeze(0)
         act = self.actor(self.obs_norm(obs_t)).squeeze(0).cpu().numpy()
 
-        # Apply identical rate-limited target update (absolute_ready or delta).
+        # Apply identical rate-limited target update (absolute_ready, absolute_hold, or delta).
         act_mode = str(self.env_cfg.get("action_mode", "absolute_ready"))
-        if act_mode == "absolute_ready":
+        if act_mode in ("absolute_ready", "absolute_hold"):
             act_full = np.concatenate([[0.0, 0.0], act[0:1], act[1:15]]).astype(np.float64)
-            desired = self.ready_upper_dds + self.action_half_range_dds * act_full
+            if act_mode == "absolute_hold":
+                hand = int(self._goal.hand) if (self._goal is not None and self._goal.hand is not None) else 0
+                center = self.right_hold_upper_dds if hand == 1 else self.left_hold_upper_dds
+            else:
+                center = self.ready_upper_dds
+            desired = center + self.action_half_range_dds * act_full
             desired[2] = float(np.clip(desired[2], self.waist_pitch_min, self.waist_pitch_max))
             max_step = np.full(17, self.max_joint_step, dtype=np.float64)
             max_step[0:2] = 0.0

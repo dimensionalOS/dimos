@@ -79,26 +79,30 @@ ACTION_HALF_RANGE_DDS = np.array(
     ],
     dtype=np.float32,
 )
-# Verified median rim-clamped carry posture (span=0.279m -> 100% firm 6-bottle hold).
+# Verified real G1SkillHarness rim-clamped carry postures (P10 low -> P90 high, exact span=0.280 m).
+# Interpolating along (CARRY_HIGH - CARRY_LOW) keeps forearm pitch constant so wrists translate
+# cleanly vertically across tote_z in [0.85, 0.94] m with 100% 4-pad rim clamping!
+CARRY_LOW_UPPER_DDS = np.array(
+    [
+        0.0, 0.0, -0.155,
+        -1.234, 0.292, 0.055, 1.143, -1.455, 0.938, 1.140,
+        -1.234, -0.292, -0.055, 1.143, 1.455, 0.938, -1.140,
+    ],
+    dtype=np.float32,
+)
 CARRY_UPPER_DDS = np.array(
     [
-        0.0,
-        0.0,
-        -0.22,
-        -1.41,
-        0.31,
-        -0.23,
-        1.50,
-        -1.41,
-        1.13,
-        0.90,
-        -1.41,
-        -0.31,
-        0.23,
-        1.50,
-        1.41,
-        1.13,
-        -0.90,
+        0.0, 0.0, -0.151,
+        -1.308, 0.323, 0.000, 1.211, -1.449, 0.983, 1.142,
+        -1.308, -0.323, 0.000, 1.211, 1.449, 0.983, -1.142,
+    ],
+    dtype=np.float32,
+)
+CARRY_HIGH_UPPER_DDS = np.array(
+    [
+        0.0, 0.0, -0.165,
+        -1.367, 0.332, 0.003, 1.272, -1.470, 0.968, 1.161,
+        -1.367, -0.332, -0.003, 1.272, 1.470, 0.968, -1.161,
     ],
     dtype=np.float32,
 )
@@ -261,7 +265,9 @@ class NablaStandingToteEnv:
         self._resolve_indices()
         self.default_upper_dds = torch.tensor(DEFAULT_UPPER_DDS, device=self.device)
         self.ready_upper_dds = torch.tensor(READY_UPPER_DDS, device=self.device)
+        self.carry_low_upper_dds = torch.tensor(CARRY_LOW_UPPER_DDS, device=self.device)
         self.carry_upper_dds = torch.tensor(CARRY_UPPER_DDS, device=self.device)
+        self.carry_high_upper_dds = torch.tensor(CARRY_HIGH_UPPER_DDS, device=self.device)
         self.action_half_range = torch.tensor(ACTION_HALF_RANGE_DDS, device=self.device)
         self.q_min = torch.tensor(self._upper_ranges[:, 0], dtype=torch.float32, device=self.device)
         self.q_max = torch.tensor(self._upper_ranges[:, 1], dtype=torch.float32, device=self.device)
@@ -282,6 +288,7 @@ class NablaStandingToteEnv:
         self.com_zero = torch.zeros((self.n, 3), dtype=torch.float32, device=self.device)
 
         self.pelvis_nom = torch.zeros((self.n, 4), dtype=torch.float32, device=self.device)
+        self.pelvis_drift_x = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
         self.goal_world = torch.zeros((self.n, 3), dtype=torch.float32, device=self.device)
         self.cmd_upper_dds = self.default_upper_dds.unsqueeze(0).repeat(self.n, 1)
         self.cmd_openings = torch.ones((self.n, 2), dtype=torch.float32, device=self.device)
@@ -533,19 +540,25 @@ class NablaStandingToteEnv:
                 [px - 0.34, py, pz + 0.235],
                 dim=-1,
             )
+            # Desk 10 faces -x, so SONIC backward CoM shift during reach is +x.
+            self.pelvis_drift_x[ids] = -0.015 + 0.050 * torch.rand(k, device=self.device)
             self.cmd_openings[ids] = 1.0
         else:
             # set_down_tote: Robot standing in front of Desk 11 facing +x (yaw ~ 0),
-            # initialized in verified rim-clamped CARRY_UPPER_DDS holding the 6-bottle tote!
-            upper_init = self.carry_upper_dds.unsqueeze(0).repeat(k, 1)
-            # Symmetric height/pitch jitter preserves exact 0.280 m bilateral rim clamp span.
-            sp_jit = (torch.rand(k, device=self.device) - 0.5) * 0.06
-            el_jit = (torch.rand(k, device=self.device) - 0.5) * 0.06
-            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.04
+            # initialized along the exact real G1SkillHarness rim-clamped carry height manifold
+            # (CARRY_LOW -> CARRY_HIGH, alpha in [-0.3, 1.6]) keeping wrists vertical & clamped=1.0!
+            alpha_h = (-0.3 + 1.9 * torch.rand((k, 1), device=self.device))
+            upper_init = self.carry_low_upper_dds.unsqueeze(0) + alpha_h * (
+                self.carry_high_upper_dds - self.carry_low_upper_dds
+            ).unsqueeze(0)
+            # Tiny symmetric pitch/elbow jitter for extra robustness without tilting wrists.
+            sp_jit = (torch.rand(k, device=self.device) - 0.5) * 0.04
+            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.05
             upper_init[:, 3] += sp_jit
             upper_init[:, 10] += sp_jit
-            upper_init[:, 6] += el_jit
-            upper_init[:, 13] += el_jit
+            upper_init[:, 6] -= sp_jit
+            upper_init[:, 13] -= sp_jit
+            upper_init = torch.clamp(upper_init, self.q_min, self.q_max)
             qp[:, self.dds_qpos_idx] = upper_init
 
             gx_lo, gx_hi = (-0.025, 0.045) if wide else (-0.020, 0.030)
@@ -559,7 +572,11 @@ class NablaStandingToteEnv:
             yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.100
             px = torch.clamp(gx - 0.425 + err_x, max=DEST_EDGE_X - 0.225)
             py = gy + err_y
-            pz = torch.full((k,), self.pelvis_z_nom, device=self.device)
+            pz = torch.full((k,), self.pelvis_z_nom, device=self.device) + (
+                torch.rand(k, device=self.device) - 0.5
+            ) * 0.035
+            # Desk 11 faces +x, so SONIC backward CoM shift during forward reach is -x.
+            self.pelvis_drift_x[ids] = -0.060 + 0.075 * torch.rand(k, device=self.device)
             qp[:, 0] = px
             qp[:, 1] = py
             qp[:, 2] = pz
@@ -783,7 +800,7 @@ class NablaStandingToteEnv:
         dopen = torch.clamp(raw_open - start_open, -self.cfg.max_opening_step, self.cfg.max_opening_step)
         target_open = torch.clamp(start_open + dopen, 0.0, 1.0)
 
-        # Gentle standing SONIC pelvis sway perturbation.
+        # Gentle standing SONIC pelvis sway + smooth SONIC CoM backward reach drift.
         sway = torch.zeros_like(self.pelvis_nom)
         if self.cfg.pelvis_sway_xy_m > 0.0:
             t_phase = self.step_count.float().unsqueeze(-1) * 0.35
@@ -791,6 +808,8 @@ class NablaStandingToteEnv:
             sway[:, 1:2] = self.cfg.pelvis_sway_xy_m * torch.cos(t_phase * 0.7)
             sway[:, 2:3] = self.cfg.pelvis_sway_z_m * torch.sin(t_phase * 1.1)
             sway[:, 3:4] = self.cfg.pelvis_sway_yaw_rad * torch.cos(t_phase * 0.5)
+        drift_ramp = torch.clamp(self.step_count.float() / 15.0, 0.0, 1.0)
+        sway[:, 0] = sway[:, 0] + self.pelvis_drift_x * drift_ramp
         pelvis_cmd = self.pelvis_nom + sway
 
         # Execute 5 interpolated 50 Hz ticks; request exact contact table on final tick!
@@ -949,15 +968,20 @@ class NablaStandingToteEnv:
             r_clamp = pad_step + 4.0 * (l_c + r_c) + 6.0 * (l_c * r_c)
 
             # 5. Lift clearance & carry tuck STRICTLY gated on true 4-pad rim clamping + bottle stability!
-            # Include smooth Desk-10 unloading bridge (f_tote_src: 28N -> 0N) so PPO gets immediate
-            # dense gradient as upward pull overcomes mg BEFORE clearance leaves 0.000 m!
+            # Loaded 6-bottle tote weighs 6.67 N: penalize smashing the tote downward into Desk 10
+            # (v5/v6 pushed down with 56-67 N, sitting in a dead zero-gradient zone!) and provide
+            # a smooth multi-scale unloading gradient from 80 N -> 6.7 N -> 0 N -> full clearance!
             clamp_gate = 0.05 + 0.95 * (l_c * r_c)
-            unloaded = torch.clamp((26.0 - f_tote_src) / 26.0, 0.0, 1.0)
+            smash_pen = 0.10 * torch.clamp(f_tote_src - 10.0, 0.0, 70.0)
+            unloaded = (
+                0.35 * torch.exp(-0.03 * f_tote_src)
+                + 0.65 * torch.exp(-0.25 * f_tote_src)
+            )
             clearance = torch.clamp(tote_pos[:, 2] - DESK_SOURCE_Z, 0.0, 0.22)
             r_lift = (
-                10.0 * unloaded
-                + 12.0 * torch.clamp(clearance / 0.03, 0.0, 1.0)
-                + 24.0 * (clearance / 0.14)
+                14.0 * unloaded
+                + 14.0 * torch.clamp(clearance / 0.03, 0.0, 1.0)
+                + 28.0 * (clearance / 0.12)
             ) * stability * clamp_gate
 
             grip_mid = 0.5 * (lg_pel + rg_pel)
@@ -980,7 +1004,7 @@ class NablaStandingToteEnv:
                 & (grip_mid[:, 2] <= 0.34)
             )
             passed = tote_lifted & both_clamped & tucked & bottles_ok
-            r_success = 12.0 * passed.float()
+            r_success = 16.0 * passed.float()
 
             reach_stab = (0.55 + 0.45 * stability) if not self.cfg.strict_bottles else (0.25 + 0.75 * stability)
             reward = (
@@ -988,6 +1012,7 @@ class NablaStandingToteEnv:
                 + r_lift
                 + r_tuck
                 + r_success
+                - smash_pen
                 - posture_pen
                 - smooth_pen
             )

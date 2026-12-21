@@ -109,7 +109,7 @@ class StandingPlaceEnvConfig:
     ticks_per_decision: int = 5
     max_joint_step_rad: float = 0.22
     max_pitch_step_rad: float = 0.09
-    max_opening_step: float = 0.40
+    max_opening_step: float = 0.25
     grad_decay: float = 0.92
     friction_range: tuple[float, float] = (0.72, 1.32)
     pelvis_sway_xy_m: float = 0.006
@@ -180,6 +180,7 @@ class NablaStandingPlaceEnv:
         self.com_zero = torch.zeros((self.n, 3), dtype=torch.float32, device=self.device)
 
         self.pelvis_nom = torch.zeros((self.n, 4), dtype=torch.float32, device=self.device)
+        self.pelvis_drift_x = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
         self.tote_init_xy = torch.zeros((self.n, 2), dtype=torch.float32, device=self.device)
         self.cmd_upper_dds = self.default_upper_dds.unsqueeze(0).repeat(self.n, 1)
         self.cmd_openings = torch.ones((self.n, 2), dtype=torch.float32, device=self.device)
@@ -265,15 +266,27 @@ class NablaStandingPlaceEnv:
         self.tote_bid = _b_idx("tote")
         self.pelvis_z_nom = float(self.meta.get("pelvis_z_nominal", 0.793))
 
-        # Exact contact pair lookup tables: (6, npair) bottle-to-tote_Floor + (npair,) robot-to-obj!
+        # Exact contact pair lookup tables: (6, npair) bottle-to-tote_Floor,
+        # (2, 6, npair) left/right Dex1 finger pads to each bottle, and (npair,) robot-to-obj!
         tote_floor_gid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "tote_Floor")
         assert tote_floor_gid >= 0, "Missing geom tote_Floor"
         obj_bids = {self.tote_bid, *self.bottle_bids}
         robot_bids = {b for b in range(1, m.nbody) if b not in obj_bids}
         bid_to_bidx = {bid: idx for idx, bid in enumerate(self.bottle_bids)}
+        lf_bids = {
+            _b_idx("main__left_hand__finger_1"),
+            _b_idx("main__left_hand__finger_2"),
+            self.left_wrist_bid,
+        }
+        rf_bids = {
+            _b_idx("main__right_hand__finger_1"),
+            _b_idx("main__right_hand__finger_2"),
+            self.right_wrist_bid,
+        }
 
         npair = max(1, int(m.npair))
         m_bfloor = np.zeros((6, npair), dtype=np.float32)
+        m_hand_bot = np.zeros((2, 6, npair), dtype=np.float32)
         m_rob = np.zeros(npair, dtype=np.float32)
         for p in range(m.npair):
             g1, g2 = int(m.pair_geom1[p]), int(m.pair_geom2[p])
@@ -282,10 +295,19 @@ class NablaStandingPlaceEnv:
                 m_bfloor[bid_to_bidx[b2], p] = 1.0
             elif g2 == tote_floor_gid and b1 in bid_to_bidx:
                 m_bfloor[bid_to_bidx[b1], p] = 1.0
+            if b1 in lf_bids and b2 in bid_to_bidx:
+                m_hand_bot[0, bid_to_bidx[b2], p] = 1.0
+            elif b2 in lf_bids and b1 in bid_to_bidx:
+                m_hand_bot[0, bid_to_bidx[b1], p] = 1.0
+            if b1 in rf_bids and b2 in bid_to_bidx:
+                m_hand_bot[1, bid_to_bidx[b2], p] = 1.0
+            elif b2 in rf_bids and b1 in bid_to_bidx:
+                m_hand_bot[1, bid_to_bidx[b1], p] = 1.0
             if (b1 in robot_bids and b2 in obj_bids) or (b2 in robot_bids and b1 in obj_bids):
                 m_rob[p] = 1.0
 
         self.pair_bottle_floor = torch.tensor(m_bfloor, device=self.device)  # (6, npair)
+        self.pair_hand_bottle = torch.tensor(m_hand_bot, device=self.device)  # (2, 6, npair)
         self.pair_robot_obj = torch.tensor(m_rob, device=self.device)  # (npair,)
 
     def _build_ctrl(
@@ -410,6 +432,8 @@ class NablaStandingPlaceEnv:
         self.qvel[ids] = 0.0
         self.warm[ids] = 0.0
         self.pelvis_nom[ids] = qp[:, 0:4]
+        # Desk 10 faces -x, so SONIC backward CoM shift during reach is +x.
+        self.pelvis_drift_x[ids] = -0.015 + 0.045 * torch.rand(k, device=self.device)
         self.cmd_upper_dds[ids] = upper_init
         self.cmd_openings[ids] = openings_init
         ctrl_fk = self._build_ctrl(self.pelvis_nom, self.cmd_upper_dds, self.cmd_openings)
@@ -608,8 +632,16 @@ class NablaStandingPlaceEnv:
         start_open = self.cmd_openings
         zeros_wr = torch.zeros((self.n, 2), dtype=torch.float32, device=self.device)
         act_full_17 = torch.cat([zeros_wr, act[:, 0:1], act[:, 1:15]], dim=-1)
+        # Center action space around per-hand elevated hold posture so act=0 holds bottle
+        # level and upright instead of twisting the wrist toward READY_UPPER_DDS!
+        is_right = (self.active_hand == 1).unsqueeze(-1)
+        center_upper = torch.where(
+            is_right,
+            self.right_hold_upper_dds.unsqueeze(0),
+            self.left_hold_upper_dds.unsqueeze(0),
+        )
         desired_upper = torch.clamp(
-            self.ready_upper_dds + self.action_half_range * act_full_17,
+            center_upper + self.action_half_range * act_full_17,
             self.q_min,
             self.q_max,
         )
@@ -630,6 +662,8 @@ class NablaStandingPlaceEnv:
             sway[:, 1:2] = self.cfg.pelvis_sway_xy_m * torch.cos(t_phase * 0.7)
             sway[:, 2:3] = self.cfg.pelvis_sway_z_m * torch.sin(t_phase * 1.1)
             sway[:, 3:4] = self.cfg.pelvis_sway_yaw_rad * torch.cos(t_phase * 0.5)
+        drift_ramp = torch.clamp(self.step_count.float() / 15.0, 0.0, 1.0)
+        sway[:, 0] = sway[:, 0] + self.pelvis_drift_x * drift_ramp
         pelvis_cmd = self.pelvis_nom + sway
 
         n_ticks = self.cfg.ticks_per_decision
@@ -684,9 +718,11 @@ class NablaStandingPlaceEnv:
             torch.zeros_like(tab["force_normal"]),
         )
         f_robot_obj = (fn * self.pair_robot_obj[pidx]).sum(dim=-1)
-        # Per-world normal force between the ACTIVE held bottle and tote_Floor!
+        # Per-world normal force between the ACTIVE held bottle and tote_Floor, and active hand pads!
         held_floor_mask = self.pair_bottle_floor[self.held_idx]  # (N, npair)
         f_held_floor = (fn * held_floor_mask.gather(1, pidx)).sum(dim=-1)
+        held_grip_mask = self.pair_hand_bottle[self.active_hand, self.held_idx]  # (N, npair)
+        f_held_grip = (fn * held_grip_mask.gather(1, pidx)).sum(dim=-1)
 
         lw_pos, lw_quat = self.xpos[:, self.left_wrist_bid], self.xquat[:, self.left_wrist_bid]
         rw_pos, rw_quat = self.xpos[:, self.right_wrist_bid], self.xquat[:, self.right_wrist_bid]
@@ -739,23 +775,33 @@ class NablaStandingPlaceEnv:
 
         stability = nb_min_score * tote_undisturbed
 
-        # 1. Over-then-down vertical insertion funnel (clears tote rim & neighbor caps when d_xy > 3.5 cm!).
+        # 1. Broad-basin XY approach + over-then-down vertical insertion funnel!
+        # Broad exp(-2.8 * d_xy) gives strong non-flat gradient all the way from 30 cm -> 0 cm,
+        # and soft upright factor during transit avoids punishing small dynamic tilt while swinging!
         aligned = torch.sigmoid((0.036 - d_xy) * 85.0)
         hover_z = tote_z + 0.145
         seat_z = slot_pos_w[:, 2]
         des_z = hover_z * (1.0 - aligned) + seat_z * aligned
         err_z_funnel = torch.abs(held_pos_w[:, 2] - des_z)
+        upright_soft = 0.35 + 0.65 * held_upright.pow(2)
         r_funnel = (
-            2.5 * torch.exp(-7.0 * d_xy)
-            + 3.5 * torch.exp(-26.0 * d_xy)
-            + 2.5 * torch.exp(-16.0 * err_z_funnel)
-        ) * held_upright.pow(4) * stability
+            6.0 * torch.exp(-2.8 * d_xy)
+            + 5.0 * torch.exp(-10.0 * d_xy)
+            + 5.0 * torch.exp(-32.0 * d_xy)
+            + 3.5 * torch.exp(-16.0 * err_z_funnel)
+        ) * upright_soft * stability
 
-        # Keep jaw closed until seated so bottle is never dropped from mid-air!
+        # Strong airborne grip-hold & anti-drop guard: NEVER drop or open jaw until physically seated!
+        bottle_grip_pt = held_pos_w.clone()
+        bottle_grip_pt[:, 2] = bottle_grip_pt[:, 2] + _BOTTLE_GRIP_Z_OFFSET_M
+        d_bottle_grip = torch.norm(bottle_grip_pt - active_grip_w, dim=-1)
+        still_held = (d_bottle_grip <= 0.065) & (f_held_grip >= 0.2)
+        drop_pen = 6.0 * torch.clamp((d_bottle_grip - 0.065) / 0.075, 0.0, 1.0)
         seated_now = (f_held_floor > 0.1) & (d_z_floor <= 0.024) & (d_xy <= 0.036)
         r_hold = (~seated_now).float() * (
-            1.5 * (1.0 - o_active) * held_upright.pow(4) * stability
-            - 2.5 * torch.relu(o_active - 0.15)
+            2.5 * (1.0 - o_active) * still_held.float() * held_upright.pow(2) * stability
+            - 6.0 * torch.relu(o_active - 0.12)
+            - drop_pen
         )
 
         # 2. Exact physical seating on tote floor!
@@ -765,7 +811,7 @@ class NablaStandingPlaceEnv:
             * torch.exp(-38.0 * d_z_floor)
             * held_upright.pow(6)
         )
-        r_seat = 7.0 * seat_score * stability
+        r_seat = 10.0 * seat_score * stability
 
         # 3. Release & vertical withdrawal strictly gated on physical seating!
         zero_contact = f_robot_obj <= 0.05
@@ -773,8 +819,8 @@ class NablaStandingPlaceEnv:
         r_release = (
             seat_score
             * (
-                3.0 * o_active
-                + 6.0 * zero_contact.float()
+                3.5 * o_active
+                + 7.0 * zero_contact.float()
                 + 14.0 * (hand_clear / 0.10)
             )
             * stability
@@ -795,7 +841,7 @@ class NablaStandingPlaceEnv:
             & (o_active >= 0.70)
             & (hand_clear >= 0.04)
         )
-        r_success = 10.0 * passed.float()
+        r_success = 16.0 * passed.float()
 
         # Gentle smoothness & inactive-arm posture regularizer.
         q_upper = self.qpos[:, self.dds_qpos_idx]

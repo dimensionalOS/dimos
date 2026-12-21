@@ -22,6 +22,8 @@ import torch
 import torch.nn as nn
 
 from examples.g1_skills.rl_teachers.standing_place_env import (
+    LEFT_HOLD_UPPER_DDS,
+    RIGHT_HOLD_UPPER_DDS,
     NablaStandingPlaceEnv,
     StandingPlaceEnvConfig,
 )
@@ -77,7 +79,12 @@ def _save_ppo_checkpoint(
     path.parent.mkdir(parents=True, exist_ok=True)
     cfg_dict = asdict(cfg)
     cfg_dict["xml_path"] = str(cfg.xml_path)
-    cfg_dict["action_mode"] = "absolute_ready"
+    if cfg.task == "place":
+        cfg_dict["action_mode"] = "absolute_hold"
+        cfg_dict["left_hold_upper_dds"] = LEFT_HOLD_UPPER_DDS.tolist()
+        cfg_dict["right_hold_upper_dds"] = RIGHT_HOLD_UPPER_DDS.tolist()
+    else:
+        cfg_dict["action_mode"] = "absolute_ready"
     cfg_dict["ready_upper_dds"] = READY_UPPER_DDS.tolist()
     cfg_dict["action_half_range_dds"] = ACTION_HALF_RANGE_DDS.tolist()
     cfg_dict["waist_pitch_min"] = -0.35
