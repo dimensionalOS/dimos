@@ -89,6 +89,9 @@ from _pytest.mark.expression import Expression
 from dotenv import dotenv_values
 import pytest
 import tqdm
+from xdist.remote import Producer
+from xdist.scheduler import LoadFileScheduling, LoadGroupScheduling, LoadScopeScheduling
+from xdist.workermanage import WorkerController
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import spawn_watchdog
@@ -199,6 +202,41 @@ def pytest_make_collect_report(
         report.outcome = "failed"
         report.longrepr = f"Forbidden skipped collection: {report.longrepr}"
     return report
+
+
+class _RequeueOnlyPendingWork(LoadScopeScheduling):
+    """pytest-xdist 3.8 requeues every work unit of a crashed worker, the finished ones too
+    (pytest-dev/pytest-xdist#1323). Near the end of the run such an empty unit can be all a worker
+    gets while it holds one last test, which it starts only once it knows what follows: nothing
+    more comes, so the session waits forever with no test running and nothing reported. Requeue
+    only the units with tests left, as pytest-xdist 3.9 does; drop this once uv.lock has it."""
+
+    def remove_node(self, node: WorkerController) -> str | None:
+        workload = self.assigned_work.get(node, {})
+        for scope in [scope for scope, unit in workload.items() if all(unit.values())]:
+            del workload[scope]
+        return super().remove_node(node)
+
+
+class _LoadFileScheduling(_RequeueOnlyPendingWork, LoadFileScheduling):
+    pass
+
+
+class _LoadGroupScheduling(_RequeueOnlyPendingWork, LoadGroupScheduling):
+    pass
+
+
+_SCOPE_SCHEDULERS: dict[str, type[LoadScopeScheduling]] = {
+    "loadscope": _RequeueOnlyPendingWork,
+    "loadfile": _LoadFileScheduling,
+    "loadgroup": _LoadGroupScheduling,
+}
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config: pytest.Config, log: Producer) -> LoadScopeScheduling | None:
+    scheduler = _SCOPE_SCHEDULERS.get(config.getvalue("dist"))
+    return None if scheduler is None else scheduler(config, log)
 
 
 def pytest_configure(config):
