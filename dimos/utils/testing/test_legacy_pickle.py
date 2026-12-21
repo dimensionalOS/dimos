@@ -17,7 +17,7 @@ import pickle
 
 import pytest
 
-from dimos.robot.unitree.type.vector import Vector
+from dimos.robot.unitree.type.odometry import Odometry
 from dimos.types.timestamped import Timestamped
 from dimos.utils import data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
@@ -75,13 +75,13 @@ def test_save_to_reference_fails_before_creating_frames(tmp_path, monkeypatch):
 
 def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_path: Path) -> None:
     # Protocol 2 names classes as "module\nname" text, so the old path can be swapped in.
-    old = pickle.dumps((1.0, Vector(1.0, 2.0, 3.0)), protocol=2).replace(
-        b"dimos.robot.unitree.type.vector", b"dimos.robot.unitree_webrtc.type.vector"
+    odometry = Odometry(position=[1.0, 2.0, 3.0], orientation=[0.0, 0.0, 0.0, 1.0], ts=1.0)
+    old = pickle.dumps((1.0, odometry), protocol=2).replace(
+        b"dimos.robot.unitree.type.odometry", b"dimos.robot.unitree_webrtc.type.odometry"
     )
     assert b"unitree_webrtc" in old
     (tmp_path / "000.pickle").write_bytes(old)
-    store = LegacyPickleStore[Vector](tmp_path)
+    store = LegacyPickleStore[Odometry](tmp_path)
 
-    ts, vector = store.load_one(0)
-    assert (ts, vector) == (1.0, Vector(1.0, 2.0, 3.0))
-    assert list(store.iterate_ts()) == [(1.0, Vector(1.0, 2.0, 3.0))]
+    assert store.load_one(0) == (1.0, odometry)
+    assert list(store.iterate_ts()) == [(1.0, odometry)]
