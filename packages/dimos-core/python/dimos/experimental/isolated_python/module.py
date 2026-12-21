@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import inspect
 import os
 from pathlib import Path
 import select
@@ -38,16 +39,15 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def isolated_python_run_command(project: Path, *command: str, dimos_project: Path) -> list[str]:
-    """Run a project with dimOS from the shared source checkout.
+def isolated_python_run_command(project: Path, *command: str) -> list[str]:
+    """Run a command in a project's own environment.
 
-    The child installs `dimos_project`, a package of that checkout, and the packages it
-    requires.
+    The project's pyproject.toml requires the dimos packages it runs with, like any other
+    dependency (from git, pinned in its uv.lock).
     """
     args = ["uv", "run"]
     if (project / "uv.lock").is_file():
         args.append("--frozen")
-    args.extend(("--with-editable", str(dimos_project)))
     args.extend(command)
     if (project / "pixi.toml").is_file():
         return ["pixi", "run", "--executable", *args]
@@ -92,15 +92,13 @@ class IsolatedPythonModule(NativeModule):
     forwarded to the concrete runtime subclass. Framework and lifecycle RPCs
     remain on the host facade.
 
-    The runtime installs dimOS from the package of the checkout that
-    :attr:`dimos_project_dir` names, such as ``packages/dimos-core/python``, with the
-    packages it requires. Name the package that holds the contract class.
+    The project's pyproject.toml requires the dimos packages the runtime imports, the
+    contract's package among them, from git at a pinned revision.
     """
 
     config: IsolatedPythonModuleConfig
     implementation: ClassVar[str]
     project_dir: ClassVar[str]
-    dimos_project_dir: ClassVar[str]
 
     _isolated_python_runtime: bool
     _runtime_client: RPCClient | None
@@ -130,9 +128,21 @@ class IsolatedPythonModule(NativeModule):
 
     @classmethod
     def runtime_project_path(cls) -> Path:
-        """Where the runtime project sits: ``<project_dir>`` in the contract's package folder."""
-        package = get_project_root() / Path(cls.dimos_project_dir).parent
-        return package / cls.project_dir
+        """The project ``<project_dir>`` nearest the contract's file, beside its package.
+
+        In dimos that is ``packages/dimos-imitation/lerobot`` for a contract below
+        ``packages/dimos-imitation/python``; in another repository, wherever that repository
+        keeps it. An installed contract has no folder around it, so its project comes from
+        the shared dimos checkout.
+        """
+        source = Path(inspect.getfile(cls)).resolve()
+        for folder in source.parents:
+            if (folder / cls.project_dir / "pyproject.toml").is_file():
+                return folder / cls.project_dir
+            if (folder / ".git").exists():
+                break
+        found = sorted(get_project_root().glob(f"packages/*/{cls.project_dir}/pyproject.toml"))
+        return found[0].parent if len(found) == 1 else source.parent / cls.project_dir
 
     @property
     def runtime_project(self) -> Path:
@@ -140,7 +150,7 @@ class IsolatedPythonModule(NativeModule):
         if not project.is_dir():
             raise FileNotFoundError(
                 f"Isolated Python runtime project is missing: {project}; "
-                "ensure the shared dimOS checkout contains this project"
+                "it sits beside the package that defines the contract"
             )
         if not (project / "pyproject.toml").is_file():
             raise FileNotFoundError(
@@ -149,15 +159,10 @@ class IsolatedPythonModule(NativeModule):
         return project
 
     def _run_command(self, *command: str) -> list[str]:
-        return isolated_python_run_command(
-            self.runtime_project,
-            *command,
-            dimos_project=get_project_root() / self.dimos_project_dir,
-        )
+        return isolated_python_run_command(self.runtime_project, *command)
 
     def _prepare_command(self) -> list[str]:
-        # `uv run` syncs the declared project and builds the cached overlay that
-        # holds the shared checkout’s dimOS with its dependencies. Doing it here keeps the
+        # `uv run` syncs the project, with the dimos it requires. Doing it here keeps the
         # first install, which can take minutes, out of the startup timeout.
         return self._run_command("python", "-c", "pass")
 

@@ -48,7 +48,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.data import get_data
 
 _CRATES = DIMOS_PROJECT_ROOT / "packages" / "dimos-hardware" / "crates"
-_WORKSPACE = DIMOS_PROJECT_ROOT / "native" / "rust"
+_WORKSPACE = DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "crates"
 _CRATE_OF = {"mid360_native": "dimos-livox", "virtual_mid360": "dimos-virtual-mid360"}
 
 GRAVITY_MS2 = 9.80665

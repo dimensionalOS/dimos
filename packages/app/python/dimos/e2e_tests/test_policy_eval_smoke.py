@@ -27,7 +27,6 @@ import subprocess
 
 import pytest
 
-from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.evals.agents.policy import STATUS_FILE, PolicySubject
 from dimos.evals.runner import EvalRunner
 from dimos.evals.suites.xarm_policy import SUITE
@@ -35,11 +34,11 @@ from dimos.experimental.isolated_python.module import (
     isolated_python_environment,
     isolated_python_run_command,
 )
-from dimos.imitation.dataprep.formats.lerobot.adapter import lerobot_dimos_project
+from dimos.imitation.dataprep.formats.lerobot.adapter import lerobot_project
 
 pytestmark = pytest.mark.self_hosted_large
 
-LEROBOT_PROJECT = DIMOS_PROJECT_ROOT / "native" / "python" / "lerobot"
+LEROBOT_PROJECT = lerobot_project()
 JOINTS = (*(f"arm/joint{number}" for number in range(1, 8)), "arm/drive_joint")
 CASE_ID = "xarm_policy_pick_cylinder"
 
@@ -56,7 +55,6 @@ def untrained_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
             "-m",
             "dimos_lerobot.random_checkpoint",
             str(checkpoint),
-            dimos_project=lerobot_dimos_project(),
         ),
         cwd=LEROBOT_PROJECT,
         env=isolated_python_environment(LEROBOT_PROJECT),

@@ -238,5 +238,5 @@ project directory, including new tests without a workflow change:
 
 ```bash
 cd packages/dimos-imitation/lerobot
-uv run --frozen --group tests --with-editable ../../../packages/dimos-imitation/python pytest dimos_lerobot
+uv run --frozen --group tests pytest dimos_lerobot
 ```

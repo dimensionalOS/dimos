@@ -40,17 +40,11 @@ from dimos.imitation.dataprep.formats.lerobot.protocol import (
 from dimos.imitation.dataprep.schema import DataPrepConfig
 from dimos.imitation.policy.lerobot.module import LeRobotPolicyModule
 from dimos.utils.cache import cache_usage_guard
-from dimos.utils.data import get_project_root
 
 
 def lerobot_project() -> Path:
     """Locate the LeRobot project in the shared checkout."""
     return LeRobotPolicyModule.runtime_project_path()
-
-
-def lerobot_dimos_project() -> Path:
-    """Locate the package of the shared checkout that the LeRobot environment installs."""
-    return get_project_root() / LeRobotPolicyModule.dimos_project_dir
 
 
 def _failure_detail(output: str) -> str:
@@ -115,7 +109,6 @@ def _run(request: Request) -> Result:
         "python",
         "-m",
         "dimos_lerobot.dataprep",
-        dimos_project=lerobot_dimos_project(),
     )
     env = isolated_python_environment(project)
     try:

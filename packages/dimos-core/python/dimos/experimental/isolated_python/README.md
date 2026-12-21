@@ -32,7 +32,6 @@ class MultiplierConfig(IsolatedPythonModuleConfig):
 
 class Multiplier(IsolatedPythonModule):
     project_dir = "my_module"  # packages/dimos-my-module/my_module
-    dimos_project_dir = "packages/dimos-my-module/python"
     implementation = "my_runtime.runtime:MultiplierRuntime"
     config: MultiplierConfig
 
@@ -72,20 +71,29 @@ The first build can take minutes to download; later builds reuse the cache.
 If `pixi.toml` exists, Pixi supplies `uv`. If `uv.lock` exists, dimOS uses
 `--frozen` and treats the lockfile as the source of truth.
 
-The runtime project and child dimOS come from `get_project_root()`. Development
-uses the current checkout, including local edits. An installed host clones the
-repository on first use. A release clones its own tag. A version without a tag
-shares one clone of `main`
+The runtime project is the folder `project_dir` nearest the contract's file, so it sits
+beside the package that defines the contract: `packages/dimos-my-module/my_module` here, or
+anywhere in another repository. An installed contract has no folder around it; its project
+then comes from the shared dimOS checkout (`get_project_root()`), which an installed host
+clones on first use
 ([native sources](/packages/dimos-core/docs/usage/native_modules.md#native-sources-in-pip-installations)).
-The child installs dimOS from that clone with `--with-editable`. A clone is never
-updated, so a clone of `main` may differ from the host. The checkout must contain
-the declared project. Restart running modules after editing sources.
 
-The child installs one package of the checkout, the one the contract names in
-`dimos_project_dir`, and the packages that one requires. Name the package that holds the
-contract class, because the runtime imports it. The example sets
-`packages/dimos-core/python`, so its child holds only `dimos-core`. A contract without the
-setting fails at its first build.
+The child gets dimOS like any other dependency: the project's `pyproject.toml` requires
+the dimos packages its runtime imports, the contract's package among them, from git at a
+pinned revision, and its `uv.lock` records them:
+
+```toml
+[project]
+dependencies = ["dimos-my-module"]
+
+[tool.uv.sources]
+dimos-my-module = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-my-module/python", rev = "<sha>" }
+dimos-core = { git = "https://github.com/dimensionalOS/dimos", subdirectory = "packages/dimos-core/python", rev = "<sha>" }
+```
+
+The child runs that revision, not the host's checkout: an edit to the contract reaches the
+runtime once it is pushed and the project's `rev` moves to it (`uv lock` again). So two
+runtimes can run different versions of dimOS.
 
 An installed host without git, or without access to GitHub, cannot clone. The
 build then fails with an error that says the repository is needed.
@@ -129,8 +137,8 @@ checks inside their own environment. For GraspGenX, from the repository root:
 ```bash
 cd packages/dimos-manipulation/graspgenx
 export UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/dimos/graspgenx-tests"
-uv run --frozen --group tests --with-editable ../../../packages/dimos-manipulation/python python -m pytest
-uv run --frozen --group lint --with-editable ../../../packages/dimos-manipulation/python python -m mypy
+uv run --frozen --group tests python -m pytest
+uv run --frozen --group lint python -m mypy
 ```
 
 The tests mock the model backend and need no GPU or checkpoints. Runtime mypy

@@ -29,7 +29,6 @@ from dimos.experimental.isolated_python.module import (
 )
 from dimos.imitation.dataprep.build import inspect_dataset, inspect_recording
 from dimos.imitation.dataprep.formats.lerobot.adapter import (
-    lerobot_dimos_project,
     lerobot_project,
     run_lerobot_dataprep,
 )
@@ -159,7 +158,6 @@ def visualize(
         "0",
         "--mode",
         "local",
-        dimos_project=lerobot_dimos_project(),
     )
     env = isolated_python_environment(project)
     env["HF_HUB_OFFLINE"] = "1"
@@ -189,7 +187,6 @@ def train(ctx: typer.Context) -> None:
         str(project),
         "lerobot-train",
         *ctx.args,
-        dimos_project=lerobot_dimos_project(),
     )
     result = subprocess.run(command, env=isolated_python_environment(project), check=False)
     if result.returncode:

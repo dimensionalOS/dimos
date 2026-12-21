@@ -57,6 +57,6 @@ Run isolated runtime checks with:
 
 ```bash
 cd packages/dimos-imitation/lerobot
-uv run --isolated --locked --group tests --with-editable ../../../packages/dimos-imitation/python python -m pytest
-uv run --isolated --locked --group tests --with-editable ../../../packages/dimos-imitation/python python -m mypy
+uv run --isolated --locked --group tests python -m pytest
+uv run --isolated --locked --group tests python -m mypy
 ```

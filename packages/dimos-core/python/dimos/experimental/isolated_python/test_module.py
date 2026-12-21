@@ -28,7 +28,6 @@ from dimos.utils import data
 
 class Contract(IsolatedPythonModule):
     project_dir = "test"
-    dimos_project_dir = "packages/dimos-core/python"
     implementation = "runtime:Runtime"
     config: IsolatedPythonModuleConfig
 
@@ -38,7 +37,7 @@ class Contract(IsolatedPythonModule):
 
 
 def runtime_dir(root: Path, project_dir: str = Contract.project_dir) -> Path:
-    return root / Path(Contract.dimos_project_dir).parent / project_dir
+    return root / "packages" / "dimos-core" / project_dir
 
 
 @pytest.fixture
@@ -98,8 +97,6 @@ def test_runtime_uses_shared_checkout(tmp_path, monkeypatch, installed):
         assert module._prepare_command() == [
             "uv",
             "run",
-            "--with-editable",
-            str(checkout / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -116,8 +113,6 @@ def test_uv_lock_enables_frozen_commands(project):
             "uv",
             "run",
             "--frozen",
-            "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
@@ -126,19 +121,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "uv",
             "run",
             "--frozen",
-            "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
         ]
-    finally:
-        module.stop()
-
-
-def test_a_contract_without_a_dimos_project_fails_at_its_first_build(project, monkeypatch):
-    monkeypatch.delattr(Contract, "dimos_project_dir")
-    module = Contract()
-    try:
-        with pytest.raises(AttributeError, match="dimos_project_dir"):
-            module._prepare_command()
     finally:
         module.stop()
 
@@ -154,8 +137,6 @@ def test_pixi_supplies_uv_when_manifest_exists(project):
             "uv",
             "run",
             "--frozen",
-            "--with-editable",
-            str(project.parents[2] / Contract.dimos_project_dir),
             "python",
             "-c",
             "pass",
