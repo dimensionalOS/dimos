@@ -45,9 +45,9 @@ def m20_usd() -> UsdModel:
 
 
 def m20_sim_usd() -> UsdModel:
-    """m20.usda with its meshes (visual only, in the data bucket so the robot, which reads only m20.usda, fetches nothing), for a sim to draw."""
+    """m20.usda with its meshes and their look (one textured UsdPreviewSurface; visual only, in the data bucket so the robot, which reads only m20.usda, fetches nothing), for a sim to draw."""
     pxr = load_pxr()
-    visuals = get_data("b63a03191a5b9ad9a7d3b2efb45ba715/m20_visuals")
+    visuals = get_data("fbe738c053a4ac0c4f6a3de1e1b7c19d/m20_visuals")
     layer = pxr.Sdf.Layer.CreateAnonymous(".usda")
     layer.ImportFromString(M20_USD_PATH.read_text())
     pxr.UsdUtils.StitchLayers(layer, pxr.Sdf.Layer.FindOrOpen(str(visuals / "visuals.usda")))
