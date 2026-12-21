@@ -743,3 +743,79 @@ def test_phase_boost_upsamples_carry_contact_steps(tmp_path: Path) -> None:
     ds = SkillChunkDataset(metas, norm, chunk_size=4, augment=False, preload_ram=True, phase_boost=3.0)
     assert ds.sample_weights[:4] == [3.0, 3.0, 3.0, 3.0]
     assert ds.sample_weights[4:] == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+
+def test_spawned_act_policy_worker_matches_in_process(tmp_path: Path) -> None:
+    """Fresh-exec inference worker reproduces in-process ACT outputs and will_infer() flags."""
+    from examples.g1_skills.pack_and_deliver import policy_factory_from_manifest
+
+    norm = NormalizerStats(
+        proprio_mean=np.zeros(PROPRIO_DIM, dtype=np.float32),
+        proprio_std=np.ones(PROPRIO_DIM, dtype=np.float32),
+        action_mean=np.zeros(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+        action_std=np.ones(CONTINUOUS_ACTION_DIM, dtype=np.float32),
+    )
+    ckpts: dict[str, str] = {}
+    for skill in ("pick", "place", "carry"):
+        cfg = ACTConfig(
+            skill=skill,
+            backbone="conv_tiny",
+            pretrained=False,
+            chunk_size=4,
+            d_model=32,
+            nhead=4,
+            num_encoder_layers=1,
+            num_decoder_layers=1,
+            num_cvae_layers=1,
+            dim_feedforward=64,
+            proprio_history_steps=2,
+            emit_yaw=(skill != "pick"),
+        )
+        m = MultiCameraACT(cfg)
+        p = tmp_path / f"{skill}.pt"
+        torch.save(
+            {
+                "config": cfg.to_dict(),
+                "normalizer": norm.to_dict(),
+                "model_state": m.state_dict(),
+                "ema_state": m.state_dict(),
+            },
+            p,
+        )
+        ckpts[skill] = str(p)
+
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    manifest = {
+        "device": device,
+        "spawn_inference_worker": True,
+        "num_threads": 1,
+        "warmup": True,
+        "pick_exec_horizon": 2,
+        "place_exec_horizon": 2,
+        "carry_exec_horizon": 3,
+        "temporal_ensemble_k": 0.0,
+        "checkpoints": ckpts,
+    }
+    spawned_factory = policy_factory_from_manifest(manifest)
+    cpu_factory = policy_factory_from_manifest(
+        {**manifest, "device": "cpu", "spawn_inference_worker": False}
+    )
+    try:
+        for verb in ("pick", "place", "carry"):
+            goal = SkillGoal(verb=verb, target_id="t", hand=0 if verb != "carry" else None)
+            p_spawn = spawned_factory(verb)
+            p_cpu = cpu_factory(verb)
+            p_spawn.reset(goal, _dummy_proprio(0))
+            p_cpu.reset(goal, _dummy_proprio(0))
+            for step in range(5):
+                assert p_spawn.will_infer() == p_cpu.will_infer()
+                prop = _dummy_proprio(step)
+                sens = _dummy_sensors(step)
+                a_spawn = p_spawn.act(prop, sensors=sens)
+                a_cpu = p_cpu.act(prop, sensors=sens)
+                np.testing.assert_allclose(a_spawn.wrists, a_cpu.wrists, atol=1e-4)
+                np.testing.assert_allclose(a_spawn.openings, a_cpu.openings, atol=1e-4)
+                assert a_spawn.done == a_cpu.done
+    finally:
+        spawned_factory._mps_client.close()  # type: ignore[attr-defined]
+

@@ -323,10 +323,28 @@ def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVer
     import torch
 
     num_threads = int(manifest.get("num_threads", 1))
-    if num_threads >= 1:
-        torch.set_num_threads(num_threads)
     device = _resolve_manifest_device(str(manifest.get("device", "auto")))
     ckpts = dict(manifest.get("checkpoints", {}))
+    use_spawned_worker = bool(manifest.get("spawn_inference_worker", device == "mps"))
+    if use_spawned_worker:
+        from examples.g1_skills.mps_worker import SpawnedACTPolicyClient
+
+        client = SpawnedACTPolicyClient(
+            pick_checkpoint=Path(str(ckpts["pick"])),
+            place_checkpoint=Path(str(ckpts["place"])),
+            carry_checkpoint=Path(str(ckpts["carry"])),
+            device=device,
+            num_threads=num_threads,
+            pick_exec_horizon=int(manifest.get("pick_exec_horizon", 4)),
+            place_exec_horizon=int(manifest.get("place_exec_horizon", 2)),
+            carry_exec_horizon=int(manifest.get("carry_exec_horizon", 6)),
+            temporal_ensemble_k=float(manifest.get("temporal_ensemble_k", 0.0)),
+            warmup=bool(manifest.get("warmup", True)),
+        )
+        return client.make_factory(ReadyStancePolicy)
+
+    if num_threads >= 1:
+        torch.set_num_threads(num_threads)
     bundle = ACTSkillBundle(
         pick_checkpoint=Path(str(ckpts["pick"])),
         place_checkpoint=Path(str(ckpts["place"])),
