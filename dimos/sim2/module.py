@@ -374,7 +374,7 @@ class SimModule(Module):
                 if self.config.pace_to_wall_time:
                     deadline += step_s
                     delay = deadline - now
-                    if delay < -max(step_s, 0.02):
+                    if delay < -max(step_s, 0.10):
                         with self._status_lock:
                             self._status["late_steps"] += 1
                         deadline = now
