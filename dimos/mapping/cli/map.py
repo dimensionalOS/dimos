@@ -171,7 +171,7 @@ def _tag_map(
     """Each tag placed in the PGO map from every sighting of it, and the ids of the tags seen but not placed."""
     from dimos.mapping.relocalization.fiducial_module import Config as TagModuleConfig
     from dimos.mapping.relocalization.fiducial_relocalizer import Sighting, build_tag_map
-    from dimos.mapping.relocalization.utils import MapTag, sightings_of
+    from dimos.mapping.relocalization.utils import MapTag, sightings_of, tag_id
 
     config = TagModuleConfig()
     sightings: list[Sighting] = []
@@ -186,9 +186,11 @@ def _tag_map(
         if found is None:
             continue
         correction = graph.correction_at(msg.ts)
-        sightings += [s._replace(live_to_tag=correction + s.live_to_tag) for s in found]
+        sightings += [
+            sighting._replace(live_to_tag=correction + sighting.live_to_tag) for sighting in found
+        ]
         for detection in msg.detections[: msg.detections_length]:
-            sizes[detection.id] = detection.bbox.size.x
+            sizes[tag_id(detection)] = detection.bbox.size.x
     poses = build_tag_map(sightings, config.fiducials)
     tags = {tag_id: MapTag(pose, sizes[tag_id]) for tag_id, pose in poses.items()}
     return tags, [tag_id for tag_id in sorted(sizes) if tag_id not in tags]

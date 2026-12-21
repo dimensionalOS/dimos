@@ -289,6 +289,11 @@ def load_locations(path: str, stream: str) -> dict[str, PoseStamped]:
     return {named.name: pose_of(named) for named in last.poses}
 
 
+def tag_id(detection: Detection3D) -> str:
+    """The tag's id as maps hold it: the native detector's ``tag_<n>``, or the alias it gave the tag."""
+    return f"tag_{detection.id}" if detection.id.isdigit() else detection.id
+
+
 def tag_pose(detection: Detection3D, frame_id: str) -> Transform:
     """``frame_id -> tag`` for a detection whose pose is in *frame_id*."""
     center = detection.bbox.center
@@ -298,7 +303,7 @@ def tag_pose(detection: Detection3D, frame_id: str) -> Transform:
             center.orientation.x, center.orientation.y, center.orientation.z, center.orientation.w
         ),
         frame_id=frame_id,
-        child_frame_id=f"tag_{detection.id}",
+        child_frame_id=tag_id(detection),
     )
 
 
@@ -347,7 +352,7 @@ def sightings_of(
         to_tag = tag_pose(detection, msg.frame_id)
         found.append(
             Sighting(
-                msg.ts, detection.id, to_frame + to_tag, to_tag.translation.length(), turn_rate
+                msg.ts, tag_id(detection), to_frame + to_tag, to_tag.translation.length(), turn_rate
             )
         )
     return found

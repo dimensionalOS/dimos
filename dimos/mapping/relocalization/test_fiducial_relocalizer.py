@@ -22,6 +22,7 @@ from dimos.mapping.relocalization.fiducial_relocalizer import (
     FiducialRelocalizer,
     Sighting,
     build_tag_map,
+    positions_hold_rotation,
     solve_covariance,
 )
 from dimos.mapping.relocalization.utils import MapTag, fix_error, load_fiducials, save_fiducials
@@ -159,3 +160,14 @@ def test_the_solve_covariance_is_each_tags_sigma_and_the_lever_arm_between_tags(
     # A looser track holds the pose less
     spread = solve_covariance(np.zeros((1, 3)), np.array([0.04]), 1, config)
     np.testing.assert_allclose(math.sqrt(spread[0, 0]), 0.05)
+
+
+def test_tags_in_a_line_hold_no_rotation_however_many_there_are():
+    config = FiducialConfig(position_sigma_m=0.03)
+    rng = np.random.default_rng(0)
+    along = np.linspace(0.0, 6.0, 8)
+    # A corridor's tags, a couple of centimeters off its line
+    corridor = np.column_stack([along, rng.normal(0.0, 0.02, 8), rng.normal(0.0, 0.02, 8)])
+    assert not positions_hold_rotation(corridor, config)
+    room = np.array([[0.0, 0.0, 1.0], [4.0, 0.0, 1.0], [2.0, 3.0, 1.0]])
+    assert positions_hold_rotation(room, config)

@@ -15,7 +15,6 @@
 import asyncio
 import math
 import threading
-import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -303,12 +302,14 @@ def test_estimates_that_arrive_together_are_all_fused_in_order(module):
     _without_a_bus(m)
     arriving = Subject()
     m.relocalization_estimate = SimpleNamespace(pure_observable=lambda: arriving)
-    fused, release = [], threading.Event()
+    fused, release, all_fused = [], threading.Event(), threading.Event()
     add = m.fusion.add
 
     def slow(estimate, robot_xy):
         fused.append(estimate.stamp)
         release.wait(5.0)
+        if len(fused) == 3:
+            all_fused.set()
         return add(estimate, robot_xy)
 
     m.fusion.add = slow
@@ -316,9 +317,7 @@ def test_estimates_that_arrive_together_are_all_fused_in_order(module):
     for ts in (100.0, 100.5, 100.6):
         arriving.on_next(_estimate(2.0, sigma_m=0.5, ts=ts, frame_id="world"))
     release.set()
-    deadline = time.monotonic() + 5.0
-    while len(fused) < 3 and time.monotonic() < deadline:
-        time.sleep(0.01)
+    assert all_fused.wait(5.0)
     assert fused == [100.0, 100.5, 100.6]
 
 

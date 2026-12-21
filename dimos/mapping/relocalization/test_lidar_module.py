@@ -238,12 +238,14 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     # Subscribed after the worker, so a change seen here has reached the worker first
     sizes_told = []
     m._live_changed.subscribe(lambda _: sizes_told.append(len(m.live)))
-    send(1)
-    busy.wait(5.0)
-    for n in (2, 3, 4):
-        send(n)
-    wait_for(lambda: sizes_told[-1] == 4)
-    release.set()
+    try:
+        send(1)
+        busy.wait(5.0)
+        for n in (2, 3, 4):
+            send(n)
+        wait_for(lambda: sizes_told and sizes_told[-1] == 4)
+    finally:
+        release.set()
     wait_for(lambda: len(seen) == 2)
     # One attempt on the first map, then one on the latest, none for those between
     assert seen == [1, 4]

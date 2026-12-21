@@ -97,7 +97,7 @@ def started(tmp_path):
 
 
 def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(started):
-    published, detections, _ = started({"25": TAG})
+    published, detections, _ = started({"tag_25": TAG})
     for frame in range(20):
         detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
 
@@ -112,7 +112,7 @@ def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(start
 
 
 def test_detections_with_no_tf_for_the_robot_at_their_stamp_give_no_estimate(started):
-    published, detections, edges = started({"25": TAG})
+    published, detections, edges = started({"tag_25": TAG})
     del edges["odom", "base_link"]
     for frame in range(20):
         detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))

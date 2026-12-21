@@ -124,10 +124,12 @@ def seen_from(covariance: Matrix, frame_in_other: Matrix) -> Matrix:
 
     *frame_in_other* is the first frame's pose in the other one, 4x4.
     """
-    rotation, (x, y, z) = frame_in_other[:3, :3], frame_in_other[:3, 3]
+    rotation, (pos_x, pos_y, pos_z) = frame_in_other[:3, :3], frame_in_other[:3, 3]
     adjoint = np.zeros((6, 6))
     adjoint[:3, :3] = adjoint[3:, 3:] = rotation
-    adjoint[:3, 3:] = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]]) @ rotation
+    adjoint[:3, 3:] = (
+        np.array([[0.0, -pos_z, pos_y], [pos_z, 0.0, -pos_x], [-pos_y, pos_x, 0.0]]) @ rotation
+    )
     moved: Matrix = adjoint @ covariance @ adjoint.T
     return moved
 
@@ -164,10 +166,10 @@ def usable(covariance: Matrix) -> bool:
     return bool(np.all(np.isfinite(covariance)) and np.all(np.linalg.eigvalsh(covariance) > 0.0))
 
 
-def _distance_squared(a: Estimate, b: Estimate, b_covariance: Matrix) -> float:
+def _distance_squared(estimate: Estimate, other: Estimate, other_covariance: Matrix) -> float:
     """Squared distance between two estimates in units of their combined spread."""
-    apart = motion_between(b.pose, a.pose)
-    return float(apart @ np.linalg.solve(a.covariance + b_covariance, apart))
+    apart = motion_between(other.pose, estimate.pose)
+    return float(apart @ np.linalg.solve(estimate.covariance + other_covariance, apart))
 
 
 def intersect(fix: Estimate, covariance: Matrix, estimate: Estimate) -> Estimate:

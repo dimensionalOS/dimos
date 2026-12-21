@@ -72,6 +72,8 @@ class FiducialConfig(BaseConfig):
     orientation_weight_m: float = 0.2
     # Sigma (m) of a tracked tag's position against the tag map
     position_sigma_m: float = 0.03
+    # Without tag orientations, the tags' RMS distance off one line must be this many position_sigma_m to solve the rotation
+    off_line_sigmas: float = 3.0
     # Sigma (deg) of a tracked tag's own orientation, about each axis
     orientation_sigma_deg: float = 2.0
 
@@ -118,16 +120,16 @@ def track(sightings: Sequence[Sighting], config: FiducialConfig) -> TagTrack | N
     """The tag's median position and dominant orientation, None when the sightings are too few or too spread."""
     if len(sightings) < config.min_sightings:
         return None
-    positions = np.array([s.live_to_tag.translation.to_numpy() for s in sightings])
+    positions = np.array([sighting.live_to_tag.translation.to_numpy() for sighting in sightings])
     position = np.median(positions, axis=0)
     spread = float(np.median(np.linalg.norm(positions - position, axis=1)))
     if spread > config.max_position_spread_m:
         return None
     quats = np.array(
         [
-            s.live_to_tag.rotation.to_numpy()
-            for s in sightings
-            if s.range_m <= config.orientation_range_m
+            sighting.live_to_tag.rotation.to_numpy()
+            for sighting in sightings
+            if sighting.range_m <= config.orientation_range_m
         ]
     )
     rotation = None
@@ -183,7 +185,7 @@ def consistent_tags(mapped: Matrix, live: Matrix, tolerance: float) -> list[int]
         if len(keep) == 2:
             return []
         keep = min(
-            ([i for i in keep if i != left_out] for left_out in keep),
+            ([index for index in keep if index != left_out] for left_out in keep),
             key=lambda rest: _fit_error(mapped[rest], live[rest]),
         )
     return keep
@@ -193,9 +195,10 @@ def positions_hold_rotation(mapped: Matrix, config: FiducialConfig) -> bool:
     """Whether the tags' positions alone fix the rotation: three or more, further off one line than their noise."""
     if len(mapped) < 3:
         return False
-    return bool(
-        np.linalg.svd(mapped - mapped.mean(axis=0), compute_uv=False)[1] > config.position_sigma_m
+    off_line_rms = np.linalg.svd(mapped - mapped.mean(axis=0), compute_uv=False)[1] / math.sqrt(
+        len(mapped)
     )
+    return bool(off_line_rms > config.off_line_sigmas * config.position_sigma_m)
 
 
 def solve_pose(
@@ -209,7 +212,7 @@ def solve_pose(
 
     *rotations* is each tag's own estimate of the rotation, None where it has none.
     """
-    known = [i for i, rotation in enumerate(rotations) if rotation is not None]
+    known = [index for index, rotation in enumerate(rotations) if rotation is not None]
     measured = [rotation for rotation in rotations if rotation is not None]
     if measured:
         start = Rotation.concatenate(measured).mean()
@@ -220,14 +223,14 @@ def solve_pose(
     else:
         return None
 
-    def residuals(x: Vector) -> Vector:
-        rotation = Rotation.from_rotvec(x[3:]) * start
-        off = (rotation.apply(mapped) + x[:3] - live) * weights[:, None]
+    def residuals(motion: Vector) -> Vector:
+        rotation = Rotation.from_rotvec(motion[3:]) * start
+        off = (rotation.apply(mapped) + motion[:3] - live) * weights[:, None]
         turns = [
             (rotation * measured_rotation.inv()).as_rotvec()
-            * weights[i]
+            * weights[index]
             * config.orientation_weight_m
-            for i, measured_rotation in zip(known, measured, strict=True)
+            for index, measured_rotation in zip(known, measured, strict=True)
         ]
         return np.concatenate([off.ravel(), *turns])
 
@@ -248,8 +251,9 @@ def solve_covariance(
     *with_rotation* is how many of the tags gave their own orientation.
     """
     information = np.zeros((6, 6))
-    for (x, y, z), spread in zip(live, spreads, strict=True):
-        rows = np.column_stack([np.eye(3), [[0.0, z, -y], [-z, 0.0, x], [y, -x, 0.0]]])
+    for (pos_x, pos_y, pos_z), spread in zip(live, spreads, strict=True):
+        lever = [[0.0, pos_z, -pos_y], [-pos_z, 0.0, pos_x], [pos_y, -pos_x, 0.0]]
+        rows = np.column_stack([np.eye(3), lever])
         information += rows.T @ rows / (config.position_sigma_m**2 + spread**2)
     information[3:, 3:] += (
         np.eye(3) * with_rotation / math.radians(config.orientation_sigma_deg) ** 2
@@ -306,7 +310,7 @@ class FiducialRelocalizer:
         keep = consistent_tags(mapped, live, self.config.pair_tolerance_m)
         if not keep:
             return None
-        used = [tag_ids[i] for i in keep]
+        used = [tag_ids[index] for index in keep]
         spreads = np.array([tracks[tag_id].spread for tag_id in used])
         rotations = [self._rotation(tag_id, tracks[tag_id].rotation) for tag_id in used]
         weights = _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M)
