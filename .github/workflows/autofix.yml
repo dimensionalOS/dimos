@@ -31,13 +31,13 @@ jobs:
       - name: uv lock
         run: uv lock
 
-      - name: Did native/cpp, a flake or a Cargo file change, or does a pin miss this commit's code?
+      - name: Did packages/dimos-core/native_cpp, a flake or a Cargo file change, or does a pin miss this commit's code?
         id: shared
         run: |
           set -euo pipefail
           base=${{ github.event.pull_request.base.sha }}
           git fetch --quiet --depth 1 origin "$base"
-          if git diff --quiet "$base" HEAD -- native/cpp '*flake.nix' '*flake.lock' '*Cargo.toml' '*Cargo.lock' \
+          if git diff --quiet "$base" HEAD -- packages/dimos-core/native_cpp '*flake.nix' '*flake.lock' '*Cargo.toml' '*Cargo.lock' \
             && python3 bin/relock-shared-flakes --check; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else

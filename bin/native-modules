@@ -333,7 +333,7 @@ def _strip_nix_comments(text: str) -> str:
 
 
 # Every way a nix file can reference repo content outside its own directory:
-# a bare relative path literal (`../../common`, `${../../../native/cpp}`,
+# a bare relative path literal (`../../common`, `${../../../dimos-core/native_cpp}`,
 # `./livox-sdk2-darwin.patch`), a `path:…` input URL, or a `git+file:…` input
 # URL. The scheme decides the handling; the lookbehind keeps the token from
 # starting mid-word.

@@ -188,7 +188,7 @@ Malformed lines fall back to plain text logging.
 
 ## Writing the C++ side
 
-The header-only C++ SDK lives at [native/cpp/](/native/cpp/). Set `stdin_config: bool = True` in the Python config. Topics, config, and the transport's `session` and `qos` blocks then arrive as one JSON line on stdin instead of CLI args. A module includes `dimos/native.hpp`, subclasses `Module`, and calls `run_with_transport<M>()` from `main()`:
+The header-only C++ SDK lives at [packages/dimos-core/native_cpp/](/packages/dimos-core/native_cpp/). Set `stdin_config: bool = True` in the Python config. Topics, config, and the transport's `session` and `qos` blocks then arrive as one JSON line on stdin instead of CLI args. A module includes `dimos/native.hpp`, subclasses `Module`, and calls `run_with_transport<M>()` from `main()`:
 
 ```cpp
 #include "dimos/native.hpp"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Relock every flake onto the pushed revision that holds this commit's shared code.
 
-native/cpp is a flake input of the flakes that build against it. A change there
+packages/dimos-core/native_cpp is a flake input of the flakes that build against it. A change there
 lands while those flakes still pin the revision before it, and they keep building
 against the older code.
 
@@ -151,7 +151,7 @@ def _unpushed(path: Path, what: str) -> str:
     )
 
 
-# --- flake.lock: the C++ modules' native/cpp input -----------------------------
+# --- flake.lock: the C++ modules' native_cpp input -----------------------------
 
 
 def flake_locks() -> list[Path]:

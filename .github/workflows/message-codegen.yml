@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - packages/app/python/dimos/message_codegen/**
-      - native/cpp/include/dimos/native/cdr_codec.hpp
+      - packages/dimos-core/native_cpp/include/dimos/native/cdr_codec.hpp
       - docs/development/message-source-packages.md
       - pyproject.toml
       - uv.lock

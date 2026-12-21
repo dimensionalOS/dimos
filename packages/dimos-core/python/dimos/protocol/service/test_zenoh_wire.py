@@ -82,8 +82,8 @@ def test_lcm_sends_no_session_settings() -> None:
 
 
 def test_the_cpp_suite_reads_the_same_fixtures() -> None:
-    """native/cpp keeps a copy: a nix build of that directory sees nothing outside it."""
-    cpp = DIMOS_PROJECT_ROOT / "native" / "cpp" / "tests" / "fixtures"
+    """native_cpp keeps a copy: a nix build of that directory sees nothing outside it."""
+    cpp = DIMOS_PROJECT_ROOT / "packages" / "dimos-core" / "native_cpp" / "tests" / "fixtures"
     goldens = sorted(_GOLDENS.glob("session_wire_*.json"))
     assert [p.name for p in goldens] == sorted(p.name for p in cpp.iterdir())
     for golden in goldens:

@@ -43,7 +43,8 @@ A file belongs to the package whose folder holds it, and a package requires what
 11. One folder per package. `packages/<package>/` holds `python/` (the Python project),
     `crates/` (one folder per Rust crate, named after the crate), `msgs/` (message
     definitions, `<lcm package>/<Type>.lcm`), `native_python/` (one folder per isolated
-    Python project, with its own `pyproject.toml`) and `docs/`. Each exists only when the package
+    Python project, with its own `pyproject.toml`), `native_cpp/` (core's header-only C++ SDK for
+    native modules) and `docs/`. Each exists only when the package
     needs it. Nothing else sits there. A crate folder may hold crates of its own: a PyO3
     crate in `py/`, vendored crates in `vendor/`. `crates/` may also hold a `README.md` and
     the `.nix` files that its crates share. The crates of every package are one cargo
@@ -70,6 +71,7 @@ packages/dimos-<name>/
     docs/
     crates/<crate name>/
     native_python/<project>/            an isolated Python project (IsolatedPythonModule)
+    native_cpp/                         C++ native-module SDK (core only)
     msgs/<lcm package>/<Type>.lcm
     python/
         pyproject.toml

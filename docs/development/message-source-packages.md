@@ -30,7 +30,7 @@ imports and dependency declarations to `dimos_cdrgen` and `dimos-cdrgen`.
 dimOS retains two adapters:
 
 - `dimos.message_codegen.native_build.write_cmake_toolchain` adds SDK discovery
-  for installed `dimos/_native/cpp` and source-checkout `native/cpp` layouts.
+  for installed `dimos/_native/cpp` and source-checkout `packages/dimos-core/native_cpp` layouts.
   Import other build functions directly from `dimos_cdrgen.native_build`.
 - `dimos/native/cdr_codec.hpp` exposes the library codec under `dimos::native`
   for dimOS C++ consumers.

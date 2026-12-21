@@ -300,7 +300,7 @@ def test_a_flake_that_fails_to_evaluate_fails_the_gate(monkeypatch: pytest.Monke
     monkeypatch.setattr(_SCRIPT.subprocess, "run", broken_eval)
     _SCRIPT.current_system.cache_clear()
     with pytest.raises(RuntimeError, match="syntax error"):
-        _SCRIPT._checks_of("native/cpp")
+        _SCRIPT._checks_of("packages/dimos-core/native_cpp")
     _SCRIPT.current_system.cache_clear()
 
 
@@ -403,7 +403,7 @@ def test_unanalyzable_references_are_caught(tmp_path: Path) -> None:
     map them to input trees — the parser must refuse rather than under-hash."""
     flake = tmp_path / "flake.nix"
     for snippet in (
-        'cmakeFlags = [ "-DX=${self}/native/cpp" ];',
+        'cmakeFlags = [ "-DX=${self}/packages/dimos-core/native_cpp" ];',
         'src = self + "/native";',
         "p = self.outPath;",
         "src = builtins.fetchGit ../../..;",
@@ -459,7 +459,7 @@ def test_in_repo_inputs_follow_the_default_branch() -> None:
 
 @pytest.mark.skipif(not _IN_GIT_CHECKOUT, reason="needs a git checkout to read refs")
 def test_module_locks_pin_the_shared_code_as_it_is_now() -> None:
-    """Every flake's pin on native/cpp must hold this commit's tree, and crate-hashes.json the cargo lock's git dependencies.
+    """Every flake's pin on native_cpp must hold this commit's tree, and crate-hashes.json the cargo lock's git dependencies.
 
     `nix flake lock` does not notice that the shared code moved -- it only checks
     that the lock is complete -- so a change there can land while every flake still

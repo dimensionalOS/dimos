@@ -28,7 +28,7 @@ def write_cmake_toolchain(prefix: Path, destination: Path) -> Path:
     result = library_toolchain(prefix, destination)
     # A wheel holds the SDK inside the package. A checkout holds it at the repository root.
     installed = [Path(folder) / "_native/cpp" for folder in dimos.__path__]
-    for sdk in [*installed, DIMOS_PROJECT_ROOT / "native/cpp"]:
+    for sdk in [*installed, DIMOS_PROJECT_ROOT / "packages/dimos-core/native_cpp"]:
         if (sdk / "dimos_nativeConfig.cmake").is_file():
             with result.open("a") as output:
                 output.write("list(APPEND CMAKE_PREFIX_PATH " + json.dumps(str(sdk)) + ")\n")

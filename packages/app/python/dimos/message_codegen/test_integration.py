@@ -39,7 +39,11 @@ def test_sdk_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: 
     (prefix / "native-prefixes.json").write_text(json.dumps([str(prefix)]))
     (prefix / "native-target.json").write_text('{"values": {}, "toolchain_sha256": null}')
     package = tmp_path / "dimos"
-    sdk = package / "_native/cpp" if layout == "installed" else tmp_path / "native/cpp"
+    sdk = (
+        package / "_native/cpp"
+        if layout == "installed"
+        else tmp_path / "packages/dimos-core/native_cpp"
+    )
     if layout != "absent":
         sdk.mkdir(parents=True)
         (sdk / "dimos_nativeConfig.cmake").write_text("")
@@ -163,7 +167,7 @@ Path(sys.argv[3]).write_text(str(prefix))
     )
     prefix = Path(prefix_file.read_text())
     toolchain = native_build.write_cmake_toolchain(prefix, tmp_path / "toolchain.cmake")
-    include = DIMOS_PROJECT_ROOT / "native/cpp/include"
+    include = DIMOS_PROJECT_ROOT / "packages/dimos-core/native_cpp/include"
     (tmp_path / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.20)
 project(dimos_cdr_consumer LANGUAGES CXX)
 find_package(dimos_consumer CONFIG REQUIRED)
