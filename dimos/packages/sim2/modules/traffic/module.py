@@ -305,8 +305,8 @@ class TrafficSim(SimSensor):
 def _walk_commands(
     robot: str, name: str, walk: Walk, phase: dict[str, float], speed: float, dt: float, now: float
 ) -> list[CborKeyValueCommand]:
-    """A walker's limb hinges where its walk cycle has them now; below the cycle's pace, stride and cadence scale with sqrt(speed)."""
-    swing = min(1.0, math.sqrt(speed * walk.seconds / walk.stride))
+    """A walker's limb hinges where its walk cycle has them now; away from the cycle's own pace, stride (the limbs' swing) and cadence both scale with sqrt(speed), so a faster walker takes longer steps rather than spinning its legs."""
+    swing = math.sqrt(speed * walk.seconds / walk.stride)
     rate = speed / (walk.stride * swing) if swing > 0 else 0.0
     here, ahead = walk.at(phase[name]), walk.at(phase[name] + rate * dt)
     phase[name] = (phase[name] + rate * dt) % 1.0
