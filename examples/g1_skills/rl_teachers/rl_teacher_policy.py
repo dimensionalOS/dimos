@@ -353,7 +353,10 @@ class NablaRLTeacherPolicy(SkillPolicy):
                 np.clip(self._cmd_upper[2] + act[0] * self.max_pitch_step, self.waist_pitch_min, self.waist_pitch_max)
             )
             self._cmd_upper[3:17] = self._cmd_upper[3:17] + act[1:15] * self.max_joint_step
-        raw_open = 0.5 * (act[15:17] + 1.0)
+        if act_mode == "absolute_hold":
+            raw_open = np.clip(act[15:17], 0.0, 1.0)
+        else:
+            raw_open = 0.5 * (act[15:17] + 1.0)
         dopen = np.clip(raw_open - self._cmd_openings, -self.max_opening_step, self.max_opening_step)
         self._cmd_openings = np.clip(self._cmd_openings + dopen, 0.0, 1.0)
 

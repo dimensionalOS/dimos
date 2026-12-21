@@ -651,7 +651,9 @@ class NablaStandingPlaceEnv:
         delta_upper = torch.clamp(desired_upper - start_upper, -max_step_vec, max_step_vec)
         target_upper = torch.clamp(start_upper + delta_upper, self.q_min, self.q_max)
 
-        raw_open = 0.5 * (act[:, 15:17] + 1.0)
+        # Closed-biased opening map for Place: act <= 0 keeps jaw firmly closed (0.0),
+        # eliminating half-open tick-0 bottle slip while act in (0, 1] smoothly opens to release!
+        raw_open = torch.clamp(act[:, 15:17], 0.0, 1.0)
         dopen = torch.clamp(raw_open - start_open, -self.cfg.max_opening_step, self.cfg.max_opening_step)
         target_open = torch.clamp(start_open + dopen, 0.0, 1.0)
 

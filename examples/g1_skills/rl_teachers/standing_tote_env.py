@@ -85,8 +85,8 @@ ACTION_HALF_RANGE_DDS = np.array(
 CARRY_LOW_UPPER_DDS = np.array(
     [
         0.0, 0.0, -0.155,
-        -1.234, 0.292, 0.055, 1.143, -1.455, 0.938, 1.140,
-        -1.234, -0.292, -0.055, 1.143, 1.455, 0.938, -1.140,
+        -1.234, 0.322, 0.002, 1.143, -1.455, 0.968, 1.140,
+        -1.234, -0.322, -0.002, 1.143, 1.455, 0.968, -1.140,
     ],
     dtype=np.float32,
 )
@@ -546,14 +546,14 @@ class NablaStandingToteEnv:
         else:
             # set_down_tote: Robot standing in front of Desk 11 facing +x (yaw ~ 0),
             # initialized along the exact real G1SkillHarness rim-clamped carry height manifold
-            # (CARRY_LOW -> CARRY_HIGH, alpha in [-0.3, 1.6]) keeping wrists vertical & clamped=1.0!
-            alpha_h = (-0.3 + 1.9 * torch.rand((k, 1), device=self.device))
+            # (CARRY_LOW -> CARRY_HIGH, alpha in [0.0, 1.5]) keeping span=0.280 m & clamped=1.0!
+            alpha_h = 1.5 * torch.rand((k, 1), device=self.device)
             upper_init = self.carry_low_upper_dds.unsqueeze(0) + alpha_h * (
                 self.carry_high_upper_dds - self.carry_low_upper_dds
             ).unsqueeze(0)
             # Tiny symmetric pitch/elbow jitter for extra robustness without tilting wrists.
-            sp_jit = (torch.rand(k, device=self.device) - 0.5) * 0.04
-            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.05
+            sp_jit = (torch.rand(k, device=self.device) - 0.5) * 0.03
+            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.04
             upper_init[:, 3] += sp_jit
             upper_init[:, 10] += sp_jit
             upper_init[:, 6] -= sp_jit
