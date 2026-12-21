@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 from pytest_mock import MockerFixture
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -31,3 +32,17 @@ def test_positions_older_than_the_time_window_are_ignored(mocker: MockerFixture)
         tracker.add_position(PoseStamped(position=[5.0, 0.0, 0.0]))
 
     assert tracker.is_stuck()
+
+
+def test_sub_millisecond_window_still_records_a_position() -> None:
+    tracker = PositionTracker(time_window=0.0005, threshold=0.1)
+
+    tracker.add_position(PoseStamped(position=(1.0, 2.0, 0.0), frame_id="world"))
+
+    assert tracker._size == 1
+
+
+@pytest.mark.parametrize("window", [0.0, -1.0])
+def test_non_positive_window_is_rejected(window: float) -> None:
+    with pytest.raises(ValueError):
+        PositionTracker(time_window=window, threshold=0.1)
