@@ -55,9 +55,13 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
                 errors.append(f"{file}: a crate goes into crates/, a message into msgs/")
         elif folder == "crates" and len(rest) > 1:
             crates.add(Path(*parts[:4]))
-        elif folder == "crates" and file.name != "README.md" and file.suffix != ".nix":
+        elif (
+            folder == "crates"
+            and file.name not in ("README.md", "flake.lock")
+            and file.suffix != ".nix"
+        ):
             errors.append(
-                f"{file}: crates/ holds one folder per crate, a README.md and shared .nix files"
+                f"{file}: crates/ holds one folder per crate, a README.md and shared .nix files with their flake.lock"
             )
         elif folder == "native_python" and len(rest) < 2:
             errors.append(f"{file}: native_python/ holds one folder per isolated Python project")
@@ -177,7 +181,7 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
             {"packages/dimos-core/crates/notes.md": ""},
             [
                 "packages/dimos-core/crates/notes.md: "
-                "crates/ holds one folder per crate, a README.md and shared .nix files"
+                "crates/ holds one folder per crate, a README.md and shared .nix files with their flake.lock"
             ],
             id="another file directly in crates",
         ),
