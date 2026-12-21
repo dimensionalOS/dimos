@@ -141,8 +141,17 @@ class IsolatedPythonModule(NativeModule):
                 return folder / cls.project_dir
             if (folder / ".git").exists():
                 break
-        found = sorted(get_project_root().glob(f"packages/*/{cls.project_dir}/pyproject.toml"))
-        return found[0].parent if len(found) == 1 else source.parent / cls.project_dir
+        found = sorted(
+            path
+            for path in get_project_root().glob(f"packages/*/{cls.project_dir}")
+            if path.is_dir()
+        )
+        if len(found) != 1:
+            raise FileNotFoundError(
+                f"Isolated Python runtime project is missing: no folder {cls.project_dir}/ with a "
+                f"pyproject.toml beside {source}, nor one package folder holding it in {get_project_root()}"
+            )
+        return found[0]
 
     @property
     def runtime_project(self) -> Path:

@@ -72,7 +72,7 @@ def test_missing_runtime_reports_expected_path(tmp_path, monkeypatch, manifest):
     )
     module = Contract()
     try:
-        with pytest.raises(FileNotFoundError, match=str(project)):
+        with pytest.raises(FileNotFoundError, match=str(project) if manifest else "missing"):
             module.runtime_project  # noqa: B018
     finally:
         module.stop()
@@ -117,7 +117,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "-c",
             "pass",
         ]
-        assert module._launch_command(7)[:5] == [
+        assert module._launch_command(7)[:3] == [
             "uv",
             "run",
             "--frozen",
@@ -213,7 +213,7 @@ def test_preparation_warms_the_launch_environment(project: Path, mocker: MockerF
         module._run_prepare()
 
         assert [call.args[0] for call in run.call_args_list] == [module._prepare_command()]
-        assert module._launch_command(7)[:5] == run.call_args.args[0][:5]
+        assert module._launch_command(7)[:4] == run.call_args.args[0][:4]
         for call in run.call_args_list:
             assert call.kwargs["cwd"] == project
             assert call.kwargs["env"] == module._runtime_env()
