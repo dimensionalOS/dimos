@@ -146,6 +146,28 @@ directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
+This command exports a clip without publishing to the bus or opening the viewer.
+
+```bash
+dimos mem rerun memory.db --seek 30 --seconds 5 --no-gui --out incident.rrd
+```
+
+`--seek` counts from the earliest observation across all streams. This clip
+includes frames at 30 seconds and excludes frames at 35 seconds. Omit
+`--seconds` to export the rest of the recording.
+
+The requested start is time zero. If a JPEG image is damaged, an image payload
+is missing, or a video packet uses an unsupported format, later frames keep
+their original timing. The clip carries forward the last known transforms and
+matching camera intrinsics. If a camera frame first appears in a later
+transform, its calibration waits for that transform.
+
+With `--seek` (including `--seek 0`), `--seconds` must be positive and the end
+is exclusive. Alone, `--seconds` counts from the first renderable arrivals and
+includes the endpoint. Compressed video may start at the next keyframe. To
+include earlier packets with the same end time, use `--seek 28 --seconds 7`
+in this example.
+
 View contents of the memory by stream:
 ```console
 $ dimos mem summary recordings/<run-id>/memory.db

@@ -34,7 +34,12 @@ def rerun(
         ),
     ),
     out: str = typer.Option(None, "--out", help="Output .rrd (default: alongside the source)"),
-    seconds: float = typer.Option(None, "--seconds", help="Only the first N seconds"),
+    seek: float | None = typer.Option(
+        None, "--seek", help="Start N seconds after the recording's earliest observation"
+    ),
+    seconds: float | None = typer.Option(
+        None, "--seconds", help="Duration in seconds (end excluded with --seek, included otherwise)"
+    ),
     no_gui: bool = typer.Option(False, "--no-gui", help="Write the .rrd but don't open the viewer"),
     root: str = typer.Option(
         None, "--root", help="Nest every stream under this entity path (<root>/<name>)"
@@ -47,12 +52,21 @@ def rerun(
     """
     # Load memory dependencies only when running the command.
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
-    from dimos.memory.cli.render import render_store
+    from dimos.memory.cli.render import RenderError, render_store, validate_render_times
     from dimos.memory.errors import InvalidDatasetError
 
     try:
+        validate_render_times(seek, seconds)
         store = open_store(resolve_dataset(path), read_only=True)
+    except RenderError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
-    with store:
-        render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)
+
+    try:
+        with store:
+            render_store(store, out=out, seek=seek, seconds=seconds, no_gui=no_gui, root=root)
+    except RenderError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except InvalidDatasetError as exc:
+        raise typer.BadParameter(str(exc), param_hint="PATH") from exc

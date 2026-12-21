@@ -277,6 +277,8 @@ def decode_compressed_image(buf: bytes) -> Image | None:
     import cv2
 
     w: _CImgWire = cdr.decode(buf, _CImgWire)[0]
+    if w.data.size == 0:
+        return None
     bgr = cv2.imdecode(w.data, cv2.IMREAD_COLOR)
     if bgr is None:
         return None
