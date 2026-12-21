@@ -173,8 +173,8 @@ def _physics_in_extras(
                 f"bodies at {', '.join(physics)}: an extra holds only heavy data, so move those into "
                 f"a skeleton layer"
             )
-        names = [asset for _, spec in stated for asset in spec_asset_paths(pxr, spec)]
-        for child in _resolved(layer, [*names, *layer.subLayerPaths]):
+        # Only a layer an extra composes (sublayer, reference, payload) can author anything; a texture or mesh file it names is a leaf, so USD's own list of those is enough (walking every spec's asset paths took ~20 s on the dimpi5 loop's meshes).
+        for child in _resolved(layer, layer.GetCompositionAssetDependencies()):
             if child not in visited:
                 visited.add(child)
                 reached_from[child] = reached_from[path]

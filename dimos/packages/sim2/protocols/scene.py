@@ -92,12 +92,11 @@ def overlay_usds(root_usd: str, mounted: Sequence[tuple[str, str]]) -> str:
     root_layer = layer_from(pxr, root_usd, "the root", None)
     # Kept in a name: a sublayer is found by its identifier, and an anonymous layer lives only as long as its handle.
     mounted_layers = [(_without_physics_scenes(pxr, usd), frame) for usd, frame in mounted]
-    # The root's own sublayers stay (a scene made only of sublayers is otherwise empty), the parts weaker than them.
-    root_layer.subLayerPaths = [
-        *root_layer.subLayerPaths,
-        *(layer.identifier for layer, _ in mounted_layers),
-    ]
+    # The root's own sublayers stay sublayers of the result, unflattened (flattening the live scene's took ~20 s), under the root's layer and the parts flattened into one.
+    scene_sublayers = [root_layer.ComputeAbsolutePath(path) for path in root_layer.subLayerPaths]
+    root_layer.subLayerPaths = [layer.identifier for layer, _ in mounted_layers]
     flattened = UsdUtils.FlattenLayerStack(pxr.Usd.Stage.Open(root_layer))
+    flattened.subLayerPaths = scene_sublayers
     world = pxr.Usd.Stage.Open(flattened)
     for layer, frame in mounted_layers:
         _weld_to_mount(pxr, world, pxr.Usd.Stage.Open(layer), frame)
