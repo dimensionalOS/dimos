@@ -27,6 +27,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 
 import h5py
 import numpy as np
@@ -306,6 +307,75 @@ def test_failed_rebuild_preserves_dataset_and_metadata(build_config: DataPrepCon
     assert updated["quality_reports"][0]["emitted_frames"] == 3
     assert updated["metadata"] == {"robot": "arm"}
     assert set(path.parent.iterdir()) == {path, meta}
+
+
+def test_rebuild_recovers_unreadable_staging_directory(
+    build_config: DataPrepConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+
+    real_chmod = Path.chmod
+    real_append = hdf5_writer._Hdf5Writer.append
+    created: list[Path] = []
+    seen_modes: list[int] = []
+    chmod_mode = "normal"
+    fail_write = False
+
+    def restricted_mkdtemp(*, prefix: str, dir: Path) -> str:
+        staging = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
+        created.append(staging)
+        real_chmod(staging, 0o300)
+        return str(staging)
+
+    def intercept_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+        if created and path == created[-1] and chmod_mode != "normal":
+            if chmod_mode == "raise":
+                raise PermissionError(errno.EPERM, "chmod blocked")
+            return
+        real_chmod(path, mode, follow_symlinks=follow_symlinks)
+
+    def track_append(writer_self: hdf5_writer._Hdf5Writer, sample: Sample) -> None:
+        seen_modes.append(created[-1].stat().st_mode & 0o777)
+        if fail_write:
+            raise RuntimeError("forced sample failure")
+        real_append(writer_self, sample)
+
+    monkeypatch.setattr(hdf5_writer, "mkdtemp", restricted_mkdtemp)
+    monkeypatch.setattr(Path, "chmod", intercept_chmod)
+    monkeypatch.setattr(hdf5_writer._Hdf5Writer, "append", track_append)
+    samples = mocker.spy(build, "iter_episode_samples")
+    try:
+        for mode, match in (("raise", "chmod blocked"), ("noop", "usable")):
+            chmod_mode = mode
+            with pytest.raises(PermissionError, match=match):
+                run_dataprep(build_config)
+            samples.assert_not_called()
+            assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+            assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+        chmod_mode = "normal"
+        for fail_write in (True, False):
+            seen_modes.clear()
+            if fail_write:
+                with pytest.raises(RuntimeError, match="forced sample failure"):
+                    run_dataprep(build_config)
+                assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+            else:
+                assert run_dataprep(build_config) == dataset
+            frames = 2 if fail_write else 3
+            assert seen_modes == [0o700] * (1 if fail_write else 3)
+            assert inspect_dataset(dataset)["frames"] == frames
+            assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == frames
+            assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+    finally:
+        for staging in created:
+            if staging.exists():
+                real_chmod(staging, 0o700)
 
 
 def test_rebuild_truncated_dataset_and_metadata(build_config: DataPrepConfig) -> None:

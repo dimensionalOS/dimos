@@ -672,12 +672,25 @@ def staged_write(
     # Remove directly rather than via TemporaryDirectory: CPython 3.10's onerror recurses
     # when the parent denies removing the empty staging directory.
     temporary = Path(mkdtemp(prefix=".hdf5-", dir=destination.parent))
+    try:
+        mode = stat.S_IMODE(temporary.lstat().st_mode)
+        if mode & stat.S_IRWXU != stat.S_IRWXU:
+            # A restrictive umask or default ACL can leave a private staging dir unlistable.
+            temporary.chmod(mode | stat.S_IRWXU)
+            if stat.S_IMODE(temporary.lstat().st_mode) & stat.S_IRWXU != stat.S_IRWXU:
+                raise PermissionError(f"Staging directory is not usable by its owner: {temporary}")
+        if sys.platform == "darwin":
+            # Inherited allow entries can override the staging directory's 0700 mode.
+            _check_darwin_acl(temporary, "staging")
+    except BaseException:
+        try:
+            temporary.rmdir()
+        except OSError:
+            pass
+        raise
     retained: list[Path] = []
     try:
         staged = temporary / destination.name
-        if sys.platform == "darwin":
-            # Inherited allow entries can override the staging directory's 0700 mode.
-            _check_darwin_acl(staged.parent, "staging")
         with h5py.File(staged, "w") as h5:
             writer = _Hdf5Writer(output, h5)
             for sample in samples:
