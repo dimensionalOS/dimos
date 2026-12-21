@@ -88,6 +88,11 @@ from dimos.robot.unitree.g1.body_sim import G1_ODOM_FRAME, G1_ODOM_TF
 from dimos.robot.unitree.g1.commissioning import CommissioningMode
 from dimos.robot.unitree.g1.config import G1, G1_JOINT_NAMES
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
+
+# Real G1 hardware enforces strict 100 ms COMMAND_TIMEOUT_SECONDS on Jetson.
+# Desktop simulation runs on non-RT OSes where SimModule pauses alongside the
+# coordinator during brief host stalls; tolerate up to 1 s of wall-clock jitter.
+_SIMULATION_READING_TIMEOUT_SECONDS = 1.0
 from dimos.robot.unitree.g1.dex1_body_sim import G1Dex1BodySim, wrist_camera_config
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1MotorWrite,
@@ -714,7 +719,9 @@ def _robot(
                     if manipulating
                     else 1
                 ),
-                reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
+                reading_timeout_s=(
+                    _SIMULATION_READING_TIMEOUT_SECONDS if simulation else COMMAND_TIMEOUT_SECONDS
+                ),
                 standby_tasks=[humanoid_gpt_standby()] if switching else [],
                 connections=[
                     ConnectionConfig(

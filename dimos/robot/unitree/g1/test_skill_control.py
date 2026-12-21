@@ -482,6 +482,7 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
 
     # Head RGB-D + wrist cameras + coordinated Dex1 hands wired in both modes.
     if simulation:
+        assert control.kwargs["reading_timeout_s"] == pytest.approx(1.0)
         assert atoms["surveyedroom"].kwargs["object_pose_rate_hz"] == 25
         assert atoms["simmodule"].kwargs["observation_hz"] == 100
         assert control.kwargs["feedback_decimation"] == 2
@@ -497,6 +498,7 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
         assert "left_wrist_camera/simcamera" in atoms
         assert "right_wrist_camera/simcamera" in atoms
     else:
+        assert control.kwargs["reading_timeout_s"] == pytest.approx(0.1)
         head = atoms["realsensecamera"]
         assert head.kwargs["align_depth_to_color"] and head.kwargs["require_metric_rgbd"]
         assert {"left_wrist", "right_wrist"} <= set(atoms)
