@@ -29,7 +29,7 @@ from dimos.utils.usd_utils.pxr import (
     frame_path,
     layer_from,
     load_pxr,
-    open_stage,
+    read_stage,
 )
 
 # A scene's spawn points (dimos/packages/sim2/protocols/schema): each is a tf frame, which robots and objects mount on.
@@ -75,14 +75,14 @@ def frame_prims(stage: Stage, named: Iterable[str] = ()) -> list[Prim]:
 def usd_frame_names(
     usd: str, root: Path | str | None = None, named: Iterable[str] = ()
 ) -> set[str]:
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     return {frame_path(prim) for prim in frame_prims(stage, named)}
 
 
 def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
     """The frame of the layer's default prim, the top of every frame in it."""
     # The stage is kept in a name: a prim of a stage already collected reads as absent.
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     default = stage.GetDefaultPrim()
     if not default:
         raise ValueError("the layer declares no defaultPrim, so it has no top frame")
@@ -94,7 +94,7 @@ def usd_frame_edges(
 ) -> list[tuple[str, str, NDArray[np.float64]]]:
     """Every frame's (parent, frame, 4x4 transform): the nearest frame above it, and where the prims between put it."""
     pxr = load_pxr()
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     framed = frame_prims(stage, named)
     paths = {prim.GetPath() for prim in framed}
     cache = pxr.UsdGeom.XformCache()
@@ -125,7 +125,7 @@ def _matrix(gf_matrix: Any) -> NDArray[np.float64]:
 def usd_frame_pose(usd: str, frame: str, root: Path | str | None = None) -> NDArray[np.float64]:
     """Where the prim ``frame`` sits in the frame this USD is mounted on (its default prim's parent), as a 4x4."""
     pxr = load_pxr()
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     prim = stage.GetPrimAtPath(f"/{frame}")
     if not prim or not prim.IsA(pxr.UsdGeom.Xformable):
         raise KeyError(frame)
