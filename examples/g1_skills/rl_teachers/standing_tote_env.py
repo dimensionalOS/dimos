@@ -188,6 +188,20 @@ def yaw_to_quat_wxyz(yaw: torch.Tensor) -> torch.Tensor:
     return torch.stack([torch.cos(half), zeros, zeros, torch.sin(half)], dim=-1)
 
 
+def euler_zyx_to_quat_wxyz(
+    yaw: torch.Tensor, pitch: torch.Tensor, roll: torch.Tensor
+) -> torch.Tensor:
+    """Convert ZYX Euler angles (yaw, pitch, roll in rad) to unit WXYZ quaternions (..., 4)."""
+    cy, sy = torch.cos(0.5 * yaw), torch.sin(0.5 * yaw)
+    cp, sp = torch.cos(0.5 * pitch), torch.sin(0.5 * pitch)
+    cr, sr = torch.cos(0.5 * roll), torch.sin(0.5 * roll)
+    w = cr * cp * cy + sr * sp * sy
+    x = sr * cp * cy - cr * sp * sy
+    y = cr * sp * cy + sr * cp * sy
+    z = cr * cp * sy - sr * sp * cy
+    return torch.stack([w, x, y, z], dim=-1)
+
+
 def opening_to_finger_slide(opening: torch.Tensor) -> torch.Tensor:
     """Differentiably map Dex1 opening in [0, 1] to finger slide position in meters."""
     o = torch.clamp(opening, 0.0, 1.0)
@@ -289,6 +303,7 @@ class NablaStandingToteEnv:
 
         self.pelvis_nom = torch.zeros((self.n, 4), dtype=torch.float32, device=self.device)
         self.pelvis_drift_x = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
+        self.pelvis_com_gain = torch.zeros((self.n,), dtype=torch.float32, device=self.device)
         self.goal_world = torch.zeros((self.n, 3), dtype=torch.float32, device=self.device)
         self.cmd_upper_dds = self.default_upper_dds.unsqueeze(0).repeat(self.n, 1)
         self.cmd_openings = torch.ones((self.n, 2), dtype=torch.float32, device=self.device)
@@ -542,18 +557,19 @@ class NablaStandingToteEnv:
             )
             # Desk 10 faces -x, so SONIC backward CoM shift during reach is +x.
             self.pelvis_drift_x[ids] = -0.015 + 0.050 * torch.rand(k, device=self.device)
+            self.pelvis_com_gain[ids] = 0.08 * torch.rand(k, device=self.device)
             self.cmd_openings[ids] = 1.0
         else:
             # set_down_tote: Robot standing in front of Desk 11 facing +x (yaw ~ 0),
             # initialized along the exact real G1SkillHarness rim-clamped carry height manifold
-            # (CARRY_LOW -> CARRY_HIGH, alpha in [0.0, 1.5]) keeping span=0.280 m & clamped=1.0!
-            alpha_h = 1.5 * torch.rand((k, 1), device=self.device)
+            # (CARRY_LOW -> CARRY_HIGH, alpha in [0.0, 1.8]) reaching tote_z up to ~0.93 m!
+            alpha_h = 1.8 * torch.rand((k, 1), device=self.device)
             upper_init = self.carry_low_upper_dds.unsqueeze(0) + alpha_h * (
                 self.carry_high_upper_dds - self.carry_low_upper_dds
             ).unsqueeze(0)
             # Tiny symmetric pitch/elbow jitter for extra robustness without tilting wrists.
             sp_jit = (torch.rand(k, device=self.device) - 0.5) * 0.03
-            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.04
+            upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.05
             upper_init[:, 3] += sp_jit
             upper_init[:, 10] += sp_jit
             upper_init[:, 6] -= sp_jit
@@ -574,9 +590,10 @@ class NablaStandingToteEnv:
             py = gy + err_y
             pz = torch.full((k,), self.pelvis_z_nom, device=self.device) + (
                 torch.rand(k, device=self.device) - 0.5
-            ) * 0.035
+            ) * 0.045
             # Desk 11 faces +x, so SONIC backward CoM shift during forward reach is -x.
             self.pelvis_drift_x[ids] = -0.060 + 0.075 * torch.rand(k, device=self.device)
+            self.pelvis_com_gain[ids] = -0.16 * torch.rand(k, device=self.device)
             qp[:, 0] = px
             qp[:, 1] = py
             qp[:, 2] = pz
@@ -610,22 +627,26 @@ class NablaStandingToteEnv:
             lg_w = xp_fk[:, self.left_wrist_bid] + quat_rotate_vec(xq_fk[:, self.left_wrist_bid], self.grip_pivot_vec)
             rg_w = xp_fk[:, self.right_wrist_bid] + quat_rotate_vec(xq_fk[:, self.right_wrist_bid], self.grip_pivot_vec)
             mid_w = 0.5 * (lg_w + rg_w)
-            # Align tote rim midpoint (z=+0.104 in tote frame) dead-center between closed Dex1 jaws!
-            tx = mid_w[:, 0]
-            ty = mid_w[:, 1]
-            tz = mid_w[:, 2] - 0.104
+            # Align tote rim midpoint (z=+0.104 in tote frame) dead-center between closed Dex1 jaws,
+            # WITH randomized initial tote tilt (pitch/roll +-18 deg) matching real SONIC carry sway!
             tyaw = yaw_err - math.pi / 2.0
-            qp[:, self.tote_q : self.tote_q + 3] = torch.stack([tx, ty, tz], dim=-1)
-            qp[:, self.tote_q + 3 : self.tote_q + 7] = yaw_to_quat_wxyz(tyaw)
+            tpitch = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(18.0)
+            troll = (torch.rand(k, device=self.device) * 2.0 - 1.0) * math.radians(12.0)
+            tquat = euler_zyx_to_quat_wxyz(tyaw, tpitch, troll)
+            rim_mid_local = torch.tensor([0.0, 0.0, 0.104], dtype=torch.float32, device=self.device).expand(k, 3)
+            tpos = mid_w - quat_rotate_vec(tquat, rim_mid_local)
+            qp[:, self.tote_q : self.tote_q + 3] = tpos
+            qp[:, self.tote_q + 3 : self.tote_q + 7] = tquat
 
-            ct, st = torch.cos(tyaw), torch.sin(tyaw)
             for bi, bq in enumerate(self.bottle_qs):
-                sx, sy = float(TOTE_SLOTS_LOCAL_NP[bi, 0]), float(TOTE_SLOTS_LOCAL_NP[bi, 1])
-                bx = tx + ct * sx - st * sy
-                by = ty + st * sx + ct * sy
-                bz = tz + 0.011
-                qp[:, bq : bq + 3] = torch.stack([bx, by, bz], dim=-1)
-                qp[:, bq + 3 : bq + 7] = yaw_to_quat_wxyz(tyaw)
+                b_loc = torch.tensor(
+                    [float(TOTE_SLOTS_LOCAL_NP[bi, 0]), float(TOTE_SLOTS_LOCAL_NP[bi, 1]), 0.011],
+                    dtype=torch.float32,
+                    device=self.device,
+                ).expand(k, 3)
+                bpos = tpos + quat_rotate_vec(tquat, b_loc)
+                qp[:, bq : bq + 3] = bpos
+                qp[:, bq + 3 : bq + 7] = tquat
 
             self.goal_world[ids] = torch.stack(
                 [gx, gy, torch.full((k,), DESK_DEST_Z, device=self.device)],
@@ -809,7 +830,9 @@ class NablaStandingToteEnv:
             sway[:, 2:3] = self.cfg.pelvis_sway_z_m * torch.sin(t_phase * 1.1)
             sway[:, 3:4] = self.cfg.pelvis_sway_yaw_rad * torch.cos(t_phase * 0.5)
         drift_ramp = torch.clamp(self.step_count.float() / 15.0, 0.0, 1.0)
-        sway[:, 0] = sway[:, 0] + self.pelvis_drift_x * drift_ramp
+        # Dynamic waist-pitch-coupled SONIC CoM balance shift: leaning waist forward shifts pelvis back!
+        com_shift = self.pelvis_com_gain * torch.relu(target_upper[:, 2] + 0.10)
+        sway[:, 0] = sway[:, 0] + self.pelvis_drift_x * drift_ramp + com_shift
         pelvis_cmd = self.pelvis_nom + sway
 
         # Execute 5 interpolated 50 Hz ticks; request exact contact table on final tick!
@@ -968,11 +991,11 @@ class NablaStandingToteEnv:
             r_clamp = pad_step + 4.0 * (l_c + r_c) + 6.0 * (l_c * r_c)
 
             # 5. Lift clearance & carry tuck STRICTLY gated on true 4-pad rim clamping + bottle stability!
-            # Loaded 6-bottle tote weighs 6.67 N: penalize smashing the tote downward into Desk 10
-            # (v5/v6 pushed down with 56-67 N, sitting in a dead zero-gradient zone!) and provide
+            # Loaded 6-bottle tote weighs 6.70 N: penalize smashing the tote downward into Desk 10
+            # above 8 N (eliminating the 60 N desk-pinning local optimum!) and provide
             # a smooth multi-scale unloading gradient from 80 N -> 6.7 N -> 0 N -> full clearance!
             clamp_gate = 0.05 + 0.95 * (l_c * r_c)
-            smash_pen = 0.10 * torch.clamp(f_tote_src - 10.0, 0.0, 70.0)
+            smash_pen = 0.12 * torch.clamp(f_tote_src - 8.0, 0.0, 70.0)
             unloaded = (
                 0.35 * torch.exp(-0.03 * f_tote_src)
                 + 0.65 * torch.exp(-0.25 * f_tote_src)
