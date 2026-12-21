@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use ahash::AHashSet;
 use dimos_module::worker_pool;
-use nalgebra::{Quaternion, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Quaternion, UnitQuaternion, Vector3};
 
 use crate::voxel_ray_tracer::{
     batch_local_bounds, chunk_points, emit_points, emit_points_fine, emit_points_flags,
@@ -48,6 +48,8 @@ pub struct Mapper {
     last_registered: Vec<Point>,
     last_origin: Point,
     frame_count: u32,
+    /// The world -> odometry transform frames are registered under, once one is set.
+    correction: Option<Isometry3<f64>>,
 }
 
 impl Mapper {
@@ -63,6 +65,7 @@ impl Mapper {
             last_registered: Vec::new(),
             last_origin: (0.0, 0.0, 0.0),
             frame_count: 0,
+            correction: None,
         }
     }
 
@@ -80,6 +83,22 @@ impl Mapper {
         let mut sensor_points = self.pre_trace_subsample(sensor_points);
         register(&mut sensor_points, pose);
         self.ingest(sensor_points, pose.position);
+    }
+
+    /// Register the next frames under `correction`, a world -> odometry transform. A change
+    /// moves the voxels hit since the last one by new * old^-1. Returns how many moved.
+    pub fn set_correction(&mut self, correction: Isometry3<f64>) -> usize {
+        let Some(old) = self.correction.replace(correction) else {
+            return 0;
+        };
+        if old == correction {
+            return 0;
+        }
+        self.live = FrameHits::default();
+        let delta = (correction * old.inverse()).cast::<f32>();
+        let fine = self.config.fine_layer().map(|(divisor, _)| divisor as i32);
+        let pool = Arc::clone(&self.pool);
+        pool.install(|| self.map.move_live(&delta, self.config.voxel_size, fine))
     }
 
     /// Fold an already world-frame cloud into the map, raycasting from `origin`.
@@ -273,6 +292,7 @@ impl Mapper {
         self.last_registered.clear();
         self.last_origin = (0.0, 0.0, 0.0);
         self.frame_count = 0;
+        self.correction = None;
     }
 }
 
@@ -508,6 +528,56 @@ mod tests {
             "isolated seed gated out"
         );
         assert_eq!(mapper.global_points().len(), 30);
+    }
+
+    fn sorted_points(flat: &[f32]) -> Vec<[f32; 3]> {
+        let mut points: Vec<[f32; 3]> = flat.chunks(3).map(|p| [p[0], p[1], p[2]]).collect();
+        points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        points
+    }
+
+    fn assert_near(got: &[[f32; 3]], want: &[[f32; 3]]) {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(
+                g.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-5),
+                "{got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_correction_change_moves_live_voxels_and_leaves_seeded_ones() {
+        let mut mapper = Mapper::new(config());
+        mapper.seed_points(&[(0.5, 0.5, 0.5)]);
+        mapper.set_correction(Isometry3::identity());
+        mapper.add_frame_world(vec![(0.75, 0.25, 0.5)], (0.5, 5.5, 0.5));
+        mapper.add_frame_world(vec![(5.25, 0.25, 0.75)], (5.5, 5.5, 0.5));
+
+        let yaw_and_shift = Isometry3::new(
+            Vector3::new(10.0, 0.0, 0.0),
+            Vector3::z() * std::f64::consts::FRAC_PI_2,
+        );
+        assert_eq!(mapper.set_correction(yaw_and_shift), 1);
+        assert_near(
+            &sorted_points(&mapper.global_points()),
+            &[[0.625, 0.375, 0.5], [9.75, 5.25, 0.75]],
+        );
+    }
+
+    #[test]
+    fn only_voxels_hit_since_the_last_change_move() {
+        let mut mapper = Mapper::new(config());
+        let along_x = |x: f64| Isometry3::translation(x, 0.0, 0.0);
+        mapper.set_correction(along_x(0.0));
+        mapper.add_frame_world(vec![(0.5, 0.5, 0.5)], (0.5, 5.5, 0.5));
+        assert_eq!(mapper.set_correction(along_x(10.0)), 1);
+        mapper.add_frame_world(vec![(0.5, 2.5, 0.5)], (0.5, 5.5, 0.5));
+        assert_eq!(mapper.set_correction(along_x(30.0)), 1);
+        assert_near(
+            &sorted_points(&mapper.global_points()),
+            &[[10.5, 0.5, 0.5], [20.5, 2.5, 0.5]],
+        );
     }
 
     #[test]

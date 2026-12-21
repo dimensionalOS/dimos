@@ -14,7 +14,7 @@
 
 use ahash::{AHashMap, AHashSet};
 use dimos_module::native_config;
-use nalgebra::{Matrix3, Vector3};
+use nalgebra::{Isometry3, Matrix3, Point3, Vector3};
 use rayon::prelude::*;
 use validator::ValidationError;
 
@@ -200,6 +200,17 @@ pub fn coarse_of_fine(fine_key: VoxelKey, divisor: i32) -> VoxelKey {
     split_fine_key(fine_key, divisor).0
 }
 
+/// The flat child index of the fine cell of voxel `key` that holds `point`.
+#[inline]
+fn fine_index(point: (f32, f32, f32), key: VoxelKey, divisor: i32, voxel_size: f32) -> usize {
+    let inv_fine = divisor as f32 / voxel_size;
+    let local = |p: f32, k: i32| {
+        (((p - k as f32 * voxel_size) * inv_fine).floor() as i32).clamp(0, divisor - 1)
+    };
+    ((local(point.0, key.0) * divisor + local(point.1, key.1)) * divisor + local(point.2, key.2))
+        as usize
+}
+
 /// Rebuild a fine key from its voxel key and flat child index.
 #[inline]
 fn join_fine_key(coarse: VoxelKey, index: usize, divisor: i32) -> VoxelKey {
@@ -220,6 +231,10 @@ pub struct VoxelMap {
     support_min: i32,
     /// Frames integrated so far, which voxels stamp their last hit with.
     frame: u32,
+    /// Chunks holding a voxel hit since the last move, where the next one looks.
+    hit_chunks: AHashSet<ChunkKey>,
+    /// The frame of the last move: voxels hit after it move next.
+    moved_at: u32,
 }
 
 impl VoxelMap {
@@ -255,16 +270,9 @@ impl VoxelMap {
             .expect("a return's voxel is recorded before its points are accumulated");
         let milestone = v.observe(Vector3::new(point.0, point.1, point.2) - center);
         let fine = fine_divisor.map(|divisor| {
-            let inv_fine = divisor as f32 / voxel_size;
-            let local = |p: f32, k: i32| {
-                (((p - k as f32 * voxel_size) * inv_fine).floor() as i32).clamp(0, divisor - 1)
-            };
-            let lx = local(point.0, key.0);
-            let ly = local(point.1, key.1);
-            let lz = local(point.2, key.2);
-            let index = (lx * divisor + ly) * divisor + lz;
+            let index = fine_index(point, key, divisor, voxel_size);
             v.fine |= 1 << index;
-            join_fine_key(key, index as usize, divisor)
+            join_fine_key(key, index, divisor)
         });
         (key, milestone, fine)
     }
@@ -346,6 +354,7 @@ impl VoxelMap {
     /// A non-`premap` seed makes an existing voxel non-premap too.
     fn insert_seed(&mut self, key: VoxelKey, premap: bool) -> bool {
         if let Some(voxel) = self.voxels.get_mut(&key) {
+            voxel.seeded = true;
             if !premap {
                 voxel.set_premap(false);
             }
@@ -353,6 +362,7 @@ impl VoxelMap {
         }
         let support = self.count_healthy_neighbors(key);
         let mut seed = Voxel::with_health(SEED_HEALTH);
+        seed.seeded = true;
         seed.set_last_hit(self.frame);
         seed.set_premap(premap);
         self.voxels.insert(key, seed, support);
@@ -422,6 +432,75 @@ impl VoxelMap {
 
     pub fn clear(&mut self) {
         self.voxels.clear();
+        self.hit_chunks.clear();
+    }
+
+    /// Carry the voxels live rays hit since the last move by `delta`, each re-binned where its
+    /// returns land. Seeded voxels stay put. Returns how many moved.
+    pub fn move_live(
+        &mut self,
+        delta: &Isometry3<f32>,
+        voxel_size: f32,
+        fine_divisor: Option<i32>,
+    ) -> usize {
+        let keys = self.live_since_move();
+        let taken: Vec<(VoxelKey, Voxel)> = keys.iter().map(|&k| (k, self.take(k))).collect();
+        let carried: Vec<(VoxelKey, Voxel)> = taken
+            .into_par_iter()
+            .map(|(key, voxel)| carry(key, voxel, delta, voxel_size, fine_divisor))
+            .collect();
+        let mut landed: AHashSet<VoxelKey> = AHashSet::with_capacity(carried.len());
+        for (key, voxel) in carried {
+            self.land(key, voxel);
+            landed.insert(key);
+        }
+        mark_stale(self, &landed, &keys);
+        keys.len()
+    }
+
+    /// The unseeded voxels hit since the last move, starting the next stretch.
+    fn live_since_move(&mut self) -> Vec<VoxelKey> {
+        let (since, now) = (self.moved_at, self.frame);
+        self.moved_at = now;
+        let chunks = std::mem::take(&mut self.hit_chunks);
+        chunks
+            .iter()
+            .filter_map(|chunk| self.voxels.chunk(chunk))
+            .flat_map(|chunk| chunk.iter())
+            .filter(|(_, v)| !v.seeded && hit_after(v.last_hit(), since, now))
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// Remove the voxel at `key`, keeping its neighbors' support counts in sync.
+    fn take(&mut self, key: VoxelKey) -> Voxel {
+        let voxel = self
+            .voxels
+            .remove(&key)
+            .expect("a moving voxel was found in the map");
+        if voxel.health > 0 {
+            self.health_crossed(key, false);
+        }
+        voxel
+    }
+
+    /// Put a carried voxel at `key`, folded into the one already there if any.
+    fn land(&mut self, key: VoxelKey, voxel: Voxel) {
+        let health = voxel.health;
+        let Some(there) = self.voxels.get_mut(&key) else {
+            let support = self.count_healthy_neighbors(key);
+            self.voxels.insert(key, voxel, support);
+            if health > 0 {
+                self.health_crossed(key, true);
+            }
+            return;
+        };
+        there.absorb(&voxel);
+        if let Some((was, now)) = self.voxels.update_health(key, |h| h.max(health)) {
+            if (was > 0) != (now > 0) {
+                self.health_crossed(key, now > 0);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -466,6 +545,8 @@ pub struct Voxel {
     /// The map frame this voxel was last hit (or seeded) in.
     stamp: u32,
     flags: VoxelFlags,
+    /// A loaded map put a point here, so it stays put when live voxels move.
+    seeded: bool,
 }
 
 /// Per-voxel bits, named in order by `NAMES`; all their masking lives here.
@@ -512,6 +593,7 @@ impl Default for Voxel {
             normal: NormalFit::Stale,
             stamp: 0,
             flags: VoxelFlags::default(),
+            seeded: false,
         }
     }
 }
@@ -544,6 +626,17 @@ impl Voxel {
 
     fn set_last_hit(&mut self, frame: u32) {
         self.stamp = frame;
+    }
+
+    /// Fold in another voxel's returns about the same center, as live hits would land.
+    fn absorb(&mut self, other: &Voxel) {
+        self.num_pts += other.num_pts;
+        self.sum += other.sum;
+        self.m2 += other.m2;
+        self.fine |= other.fine;
+        self.stamp = self.stamp.max(other.stamp);
+        self.normal = NormalFit::Stale;
+        self.set_premap(false);
     }
 
     /// Mean of the returns folded in, as an offset from the voxel center.
@@ -1154,6 +1247,7 @@ pub fn update_map(
             voxel.set_premap(false);
         }
     }
+    map.hit_chunks.extend(hits.iter().map(|&v| chunk_of(v)));
 
     let mut fine_live: AHashSet<VoxelKey> =
         AHashSet::with_capacity(if fine.is_some() { points.len() } else { 0 });
@@ -1395,6 +1489,77 @@ fn world_to_voxel(x: f32, y: f32, z: f32, inv: f32) -> VoxelKey {
         (y * inv).floor() as i32,
         (z * inv).floor() as i32,
     )
+}
+
+/// Whether a voxel last hit in frame `last_hit` was hit after frame `since`, up to `now`.
+fn hit_after(last_hit: u32, since: u32, now: u32) -> bool {
+    let age = last_hit.wrapping_sub(since);
+    age != 0 && age <= now.wrapping_sub(since)
+}
+
+fn center_of(key: VoxelKey, voxel_size: f32) -> Vector3<f32> {
+    let (x, y, z) = voxel_center(key, voxel_size);
+    Vector3::new(x, y, z)
+}
+
+/// `voxel` at `key` carried by `delta`: the key its returns' centroid lands in, and the voxel
+/// with its moments and fine cells about that key's center.
+fn carry(
+    key: VoxelKey,
+    mut voxel: Voxel,
+    delta: &Isometry3<f32>,
+    voxel_size: f32,
+    fine_divisor: Option<i32>,
+) -> (VoxelKey, Voxel) {
+    let center = center_of(key, voxel_size);
+    let landed = delta.transform_point(&Point3::from(center + voxel.mean_offset()));
+    let to = world_to_voxel(landed.x, landed.y, landed.z, 1.0 / voxel_size);
+    let rot = delta.rotation.to_rotation_matrix().into_inner();
+    let shift = rot * center + delta.translation.vector - center_of(to, voxel_size);
+    let n = voxel.num_pts as f32;
+    let sum = rot * voxel.sum;
+    voxel.m2 = rot * voxel.m2 * rot.transpose()
+        + sum * shift.transpose()
+        + shift * sum.transpose()
+        + shift * shift.transpose() * n;
+    voxel.sum = sum + shift * n;
+    if let Some(divisor) = fine_divisor {
+        voxel.fine = carry_fine(voxel.fine, key, to, landed, delta, divisor, voxel_size);
+    }
+    voxel.normal = NormalFit::Stale;
+    (to, voxel)
+}
+
+/// Fine cells of voxel `from` carried into voxel `to`: those whose centers `delta` puts there,
+/// and always the cell `landed` is in, so a voxel with observed cells keeps one.
+fn carry_fine(
+    fine: u64,
+    from: VoxelKey,
+    to: VoxelKey,
+    landed: Point3<f32>,
+    delta: &Isometry3<f32>,
+    divisor: i32,
+    voxel_size: f32,
+) -> u64 {
+    if fine == 0 {
+        return 0;
+    }
+    let cell = voxel_size / divisor as f32;
+    let inv = 1.0 / voxel_size;
+    let mut out = 1 << fine_index((landed.x, landed.y, landed.z), to, divisor, voxel_size);
+    for index in (0..divisor.pow(3) as usize).filter(|i| fine >> i & 1 == 1) {
+        let (fx, fy, fz) = join_fine_key(from, index, divisor);
+        let center = Point3::new(
+            (fx as f32 + 0.5) * cell,
+            (fy as f32 + 0.5) * cell,
+            (fz as f32 + 0.5) * cell,
+        );
+        let p = delta.transform_point(&center);
+        if world_to_voxel(p.x, p.y, p.z, inv) == to {
+            out |= 1 << fine_index((p.x, p.y, p.z), to, divisor, voxel_size);
+        }
+    }
+    out
 }
 
 /// Keys stay this far inside i32 so the neighborhood and chunk arithmetic

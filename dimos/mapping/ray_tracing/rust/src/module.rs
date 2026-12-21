@@ -27,7 +27,8 @@ use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::pointcloud::{extract_xyz, ExtractError};
 use dimos_module::{
-    debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
+    debug_throttled, error_throttled, info_throttled, warn_throttled, Input, Module, Output, Tf,
+    Transform,
 };
 use nalgebra::{Isometry3, Translation3};
 use tokio::sync::mpsc;
@@ -120,14 +121,16 @@ fn place(correction: Option<&Transform>, stamped: &Transform) -> Transform {
     let Some(correction) = correction else {
         return stamped.clone();
     };
-    let iso =
-        |t: &Transform| Isometry3::from_parts(Translation3::from(t.translation()), t.rotation());
     Transform::new(
         correction.parent.clone(),
         stamped.child.clone(),
         stamped.ts,
-        iso(correction) * iso(stamped),
+        isometry(correction) * isometry(stamped),
     )
+}
+
+fn isometry(t: &Transform) -> Isometry3<f64> {
+    Isometry3::from_parts(Translation3::from(t.translation()), t.rotation())
 }
 
 /// Whether a cloud is more than `max_age_s` older than the newest transform for its frame (0 keeps all).
@@ -450,8 +453,10 @@ impl Worker {
         let mapper = &mut state.mapper;
         let emit_fine = self.config.emit_fine;
         let process_start = Instant::now();
-        let (region, global_points, local_points, fine_points) =
+        let correction = correction.as_ref().map(isometry);
+        let (moved, region, global_points, local_points, fine_points) =
             tokio::task::block_in_place(|| {
+                let moved = correction.map_or(0, |c| mapper.set_correction(c));
                 mapper.add_frame(points, tf_to_pose(&tf_pose));
                 let region = mapper.local_due().then(|| mapper.take_local_bounds());
                 let cylinder = region.map(|c| c.bounds());
@@ -460,9 +465,17 @@ impl Worker {
                 let fine_points = emit_fine
                     .then(|| cylinder.as_ref().and_then(|cyl| mapper.fine_points(cyl)))
                     .flatten();
-                (region, global_points, local_points, fine_points)
+                (moved, region, global_points, local_points, fine_points)
             });
         let process_ms = process_start.elapsed().as_secs_f64() * 1e3;
+        if moved > 0 {
+            info_throttled!(
+                Duration::from_secs(10),
+                moved,
+                process_ms,
+                "Moved live voxels with a world_frame -> odom_frame change."
+            );
+        }
         let wait_ms = process_start.duration_since(received).as_secs_f64() * 1e3;
         if let SeedState::Loading(load) = &mut state.seed {
             load.max_live_wait_ms = load.max_live_wait_ms.max(wait_ms);
