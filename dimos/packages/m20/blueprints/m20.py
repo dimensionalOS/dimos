@@ -101,6 +101,7 @@ def m20_nav_stack(
     pre_trace_subsample: int = constants.pre_trace_subsample,
     ray_subsample: int = 5,
     emit_every: int = 1,
+    global_emit_every: int = 50,
     odom_frame: str = "",
     base_frame: str = constants.base_frame,
     world_frame: str = constants.world_frame,
@@ -118,7 +119,7 @@ def m20_nav_stack(
             pre_trace_subsample=pre_trace_subsample,
             ray_subsample=ray_subsample,
             emit_every=emit_every,
-            global_emit_every=50,
+            global_emit_every=global_emit_every,
             # the local map spans the median ray, not the 95th: with the premap loaded, 95% made it most of the building (16 MB a message)
             region_percentile=50.0,
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
@@ -572,8 +573,10 @@ def m20_sim(
             lidar="deskewed_cloud",
             # the Airy twins already cast only the points the ray tracer would keep, so it thins no further
             pre_trace_subsample=1,
-            # no premap to seed the planner's graph, so it plans on the whole live map
-            planner_map="global",
+            # Jeff 12-21: the planner plans on the local map, 10 Hz (every 2nd of the 20 Hz deskewed clouds); no global map, whose 0.4 Hz let people walk 3.5 m between the planner's looks
+            planner_map="local",
+            emit_every=2,
+            global_emit_every=0,
             # the scene's root holds every spawn point, as world holds the robot's map
             world_frame=spawn.frame.partition("/")[0],
             odom_frame=f"{spawn.name}/{constants.map_frame}",
