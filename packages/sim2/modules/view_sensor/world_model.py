@@ -75,7 +75,7 @@ def world_model(
 ) -> tuple[mujoco.MjModel, Path, bool]:
     """The compiled world (only what collides), from the cache when nothing it is built from changed, else built and cached in place of the last one of this scene and robots; with the shapes file rays cast against (write_world_shapes), and whether that file is a world's not cached, for this run alone, which its user removes."""
     started = time.monotonic()
-    keyed = _cache_key(scene, simulated, fuse_static) if cache else None
+    keyed = _resolved_key(scene, simulated, fuse_static) if cache else None
     logger.info(f"sim2: keyed the world's files in {time.monotonic() - started:.1f} s")
     if keyed is None:
         built = _build(scene, simulated, fuse_static)
@@ -95,8 +95,14 @@ def world_model(
         built.write_shapes(shapes)
         logger.info(f"sim2: cached the compiled world at {path}")
     # A world of the same scene and robots built from anything older is never read again.
-    for stale in [*CACHE.glob(f"{slot}-*.mjb"), *CACHE.glob(f"{slot}-*.shapes")]:
-        if stale not in (path, shapes):
+    for stale in [
+        *CACHE.glob(f"{slot}-*.mjb"),
+        *CACHE.glob(f"{slot}-*.shapes"),
+        *CACHE.glob(f"{slot}-*.alias"),
+    ]:
+        if stale not in (path, shapes) and not (
+            stale.suffix == ".alias" and stale.read_text() == key
+        ):
             stale.unlink(missing_ok=True)
     return model, shapes, False
 
@@ -151,6 +157,25 @@ class Built:
 
     def write_shapes(self, path: Path) -> None:
         write_world_shapes(self.model, path, self.opacity, self.visuals, self.chain)
+
+
+def _resolved_key(
+    scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool
+) -> tuple[str, str] | None:
+    """The key of what the world is built from, looks left out; read through an alias named by every byte (looks included) when those bytes were keyed before, as that key is twice as fast."""
+    exact = _cache_key(scene, simulated, fuse_static, looks=True)
+    if exact is None:
+        return None
+    slot, exact_key = exact
+    alias = CACHE / f"{slot}-{exact_key}.alias"
+    if alias.exists():
+        return slot, alias.read_text()
+    blind = _cache_key(scene, simulated, fuse_static)
+    if blind is None:
+        return None
+    alias.parent.mkdir(parents=True, exist_ok=True)
+    alias.write_text(blind[1])
+    return blind
 
 
 def _build(scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool) -> Built:
@@ -214,7 +239,7 @@ def fuse_static_bodies(spec: mujoco.MjSpec, robot_ids: Sequence[str]) -> None:
 
 
 def _cache_key(
-    scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool
+    scene: Path, simulated: Sequence[SimulatedRobot], fuse_static: bool, looks: bool = False
 ) -> tuple[str, str] | None:
     """None when a file it references is missing (so its bytes can't be keyed), else (slot, key): the slot names which world this is (its scene's root prim and robots), the key hashes every byte it is built from."""
     robots = sorted((r.robot_id, r.model.root_link, r.free) for r in simulated)
@@ -240,12 +265,102 @@ def _cache_key(
                 else "<scene>"
             ).encode()
         )
-        data = Path(file).read_bytes()
-        if base and file.lower().endswith((".usda", ".usd")):
+        data = (
+            _without_looks(file)
+            if not looks and Path(file).suffix.lower() in USD_SUFFIXES
+            else None
+        )
+        if data is None:
+            data = Path(file).read_bytes()
+            if base and file.lower().endswith((".usda", ".usd")):
+                data = data.replace(base.encode(), b"<base>")
+        elif base:
             data = data.replace(base.encode(), b"<base>")
         digest.update(data)
     slot = hashlib.sha256(f"{root}{robots}".encode()).hexdigest()[:8]
     return f"{root}-{slot}", digest.hexdigest()[:24]
+
+
+# Properties that only change how a surface looks, never what collides or what rays see (opacity is kept, as rays read it).
+LOOK_PREFIXES = (
+    "inputs:",
+    "primvars:displayColor",
+    "primvars:st",
+    "primvars:normals",
+    "normals",
+    "dimos:look:",
+)
+SEEN_INPUTS = ("inputs:opacity", "inputs:opacityThreshold")
+
+
+def _without_looks(file: str) -> bytes | None:
+    """A layer as text of every spec in it but the properties only a look reads; None when it can't be read (then keyed by its bytes)."""
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    sdf = load_pxr().Sdf
+    layer = sdf.Layer.FindOrOpen(file)
+    if layer is None:
+        return None
+    paths: list[Any] = []
+    layer.Traverse(sdf.Path.absoluteRootPath, paths.append)
+    offsets = [(o.offset, o.scale) for o in layer.subLayerOffsets]
+    root = _info(layer.pseudoRoot, skip={"subLayerOffsets"})
+    if root is None:
+        return None
+    lines = [repr(offsets), root]
+    for path in sorted(paths, key=str):
+        if path.IsPrimPath() or path.IsPrimVariantSelectionPath():
+            spec = layer.GetPrimAtPath(path)
+            if spec is None:
+                continue
+        elif path.IsPropertyPath():
+            name = path.name
+            if name.startswith(LOOK_PREFIXES) and not name.startswith(SEEN_INPUTS):
+                continue
+            spec = layer.GetPropertyAtPath(path)
+            if spec is None:
+                continue
+        else:
+            continue
+        info = _info(spec)
+        if info is None:
+            return None
+        lines.append(f"{path} {info}")
+    return "\n".join(lines).encode()
+
+
+def _text(value: Any) -> str:
+    """A field's value as text that names its content: a list op (references, apiSchemas...) prints its address, so its items are listed instead."""
+    if hasattr(value, "prependedItems"):
+        parts = (
+            "explicitItems",
+            "prependedItems",
+            "appendedItems",
+            "deletedItems",
+            "orderedItems",
+            "addedItems",
+        )
+        return repr((value.isExplicit, [list(getattr(value, part, [])) for part in parts]))
+    # an array (points, indices) is hashed as its numbers, far faster than printed
+    if type(value).__module__.endswith("Vt"):
+        try:
+            return hashlib.sha256(np.asarray(value).tobytes()).hexdigest()
+        except (TypeError, ValueError):
+            pass
+    return repr(value)
+
+
+def _info(spec: Any, skip: frozenset[str] | set[str] = frozenset()) -> str | None:
+    """Every field of a spec as text; None when one can't be read in Python (its layer is then keyed by its bytes)."""
+    fields = []
+    for key in sorted(spec.ListInfoKeys()):
+        if key in skip:
+            continue
+        try:
+            fields.append((key, _text(spec.GetInfo(key))))
+        except TypeError:
+            return None
+    return repr(fields)
 
 
 def _scene_files(scene: Path) -> tuple[str, list[str]] | None:

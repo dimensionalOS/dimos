@@ -165,6 +165,18 @@ def test_a_cached_world_is_the_one_built_and_any_changed_layer_byte_rebuilds_it(
     cached = list((tmp_path / "cache").glob("*.mjb"))
     assert len(cached) == 1, f"the stale world was kept: {cached}"
 
+    # A look-only layer stacked over it (a colour) changes bytes but not the world: read from the cache.
+    look = tmp_path / "look.usda"
+    look.write_text('#usda 1.0\nover "scene"\n{\n    custom float dimos:look:exposure = 0.5\n}\n')
+    root.write_text(
+        f'#usda 1.0\n(\n    defaultPrim = "scene"\n    subLayers = [@{look}@, @{part}@]\n)\n'
+    )
+    world()
+    built_with_look = len(built)
+    look.write_text(look.read_text().replace("0.5", "0.7"))
+    world()
+    assert len(built) == built_with_look, "a look-only edit rebuilt the world"
+
 
 @pytest.mark.parametrize("moving", [False, True])
 def test_a_flat_look_mesh_on_a_static_or_moving_body_compiles(moving: bool) -> None:
@@ -250,3 +262,65 @@ def test_editing_only_a_texture_keeps_the_world_key(tmp_path: Path) -> None:
         (tmp_path / "scene.usda").read_text().replace('"s"', '"t"')
     )
     assert world_models._cache_key(tmp_path / "scene.usda", [], True) != before
+
+
+LOOK = """#usda 1.0
+over "w"
+{{
+    def Material "m"
+    {{
+        token outputs:surface.connect = </w/m/s.outputs:surface>
+        def Shader "s"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = ({color})
+            float inputs:opacity = {opacity}
+            token outputs:surface
+        }}
+    }}
+    over "box"
+    {{
+        color3f[] primvars:displayColor = [({color})]
+        token visibility = "{visibility}"
+    }}
+}}
+"""
+GEO = """#usda 1.0
+def Xform "w"
+{{
+    def Cube "box"
+    {{
+        double3 xformOp:translate = ({x}, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+}}
+"""
+
+
+@pytest.mark.parametrize(
+    "edit, rebuilds",
+    [
+        ({"color": "0.2, 0.3, 0.4"}, False),
+        ({"opacity": "0.5"}, True),
+        ({"visibility": "invisible"}, True),
+        ({"x": "1"}, True),
+    ],
+)
+def test_only_a_look_edit_keeps_the_world_key(
+    tmp_path: Path, edit: dict[str, str], rebuilds: bool
+) -> None:
+    def write(
+        color: str = "1, 1, 1", opacity: str = "1", visibility: str = "inherited", x: str = "0"
+    ) -> Any:
+        (tmp_path / "look.usda").write_text(
+            LOOK.format(color=color, opacity=opacity, visibility=visibility)
+        )
+        (tmp_path / "geo.usda").write_text(GEO.format(x=x))
+        (tmp_path / "scene.usda").write_text(
+            '#usda 1.0\n(\n    defaultPrim = "w"\n    subLayers = [@look.usda@, @geo.usda@]\n)\n'
+        )
+        return world_models._cache_key(tmp_path / "scene.usda", [], True)
+
+    before = write()
+    after = write(**edit)
+    assert before is not None and (after != before) == rebuilds
