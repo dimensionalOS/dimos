@@ -110,6 +110,8 @@ def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str
 
 class OrchestratorConfig(ModuleConfig):
     file: Path
+    # A name the file uses for a module, to the module it means in this blueprint
+    aliases: dict[str, str] = {}
     cancel_deadline_s: float = DEFAULT_LIMITS.cancel_deadline_s
     transition_cap: int = DEFAULT_LIMITS.transition_cap
 
@@ -166,7 +168,7 @@ class Orchestrator(Module):
             return
         namespace = (self.config.instance_name or "").rpartition("/")[0]
         self._addresses = {module.instance_name: module.remote_name for module in modules}
-        definition = resolve(definition, namespace, set(self._addresses))
+        definition = resolve(definition, namespace, set(self._addresses), self.config.aliases)
         deployed, descriptors = self._describe(definition, modules)
         checked = bind(definition, deployed)
         if checked.problems:
