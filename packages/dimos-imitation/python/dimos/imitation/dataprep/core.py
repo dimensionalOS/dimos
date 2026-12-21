@@ -180,9 +180,9 @@ def inspect_episodes(store: Store, cfg: EpisodeExtractor) -> EpisodeReport:
         if isinstance(ev, String):
             ev = EpisodeStatus.from_json(ev.data)
         last_event = getattr(ev, "last_event", None)
-        # MCAP stores all source timestamps as integer nanoseconds. Compare
-        # episode boundaries at that same precision, including the final frame.
-        ts = round(ev.ts * 1e9) / 1e9 if isinstance(store, McapStore) else ev.ts
+        # Round directly to MCAP nanoseconds. Scaling epoch seconds by 1e9
+        # can shift the boundary by one float step and exclude a matching frame.
+        ts = round(ev.ts, 9) if isinstance(store, McapStore) else ev.ts
         label = getattr(ev, "task_label", None)
 
         if last_event == "start":
