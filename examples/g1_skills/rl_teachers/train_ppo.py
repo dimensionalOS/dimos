@@ -353,6 +353,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--resume-from", type=Path, default=None)
     parser.add_argument("--strict-bottles", action="store_true")
+    parser.add_argument("--max-joint-step", type=float, default=0.22)
     parser.add_argument("--init-log-std", type=float, default=-0.7)
     args = parser.parse_args()
 
@@ -372,6 +373,7 @@ def main() -> None:
             task=args.task,
             num_envs=args.num_envs,
             max_steps=args.max_steps,
+            max_joint_step_rad=args.max_joint_step,
             device=args.device,
             strict_bottles=args.strict_bottles,
         )

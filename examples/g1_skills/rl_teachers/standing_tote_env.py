@@ -128,6 +128,29 @@ DEFAULT_UPPER_DDS = np.array(
     ],
     dtype=np.float32,
 )
+# Verified real G1SkillHarness SONIC relaxed standing start pose (grips_z ~ -0.20 m, waist_pitch ~ +0.15).
+SONIC_STAND_UPPER_DDS = np.array(
+    [
+        0.0,
+        0.0,
+        0.153,
+        -0.015,
+        0.297,
+        -0.628,
+        0.994,
+        -0.187,
+        -0.044,
+        0.145,
+        -0.015,
+        -0.297,
+        0.628,
+        0.994,
+        0.187,
+        -0.044,
+        -0.145,
+    ],
+    dtype=np.float32,
+)
 
 # Exact Dex1 opening [0, 1] -> finger_1_joint slide position (m) from Dex1Calibration.
 _FULL_STROKE_RAD = math.radians(322.0)
@@ -278,6 +301,7 @@ class NablaStandingToteEnv:
         # Index map into qpos / qvel / ctrl / body xpos.
         self._resolve_indices()
         self.default_upper_dds = torch.tensor(DEFAULT_UPPER_DDS, device=self.device)
+        self.sonic_stand_upper_dds = torch.tensor(SONIC_STAND_UPPER_DDS, device=self.device)
         self.ready_upper_dds = torch.tensor(READY_UPPER_DDS, device=self.device)
         self.carry_low_upper_dds = torch.tensor(CARRY_LOW_UPPER_DDS, device=self.device)
         self.carry_upper_dds = torch.tensor(CARRY_UPPER_DDS, device=self.device)
@@ -498,9 +522,16 @@ class NablaStandingToteEnv:
         lo_f, hi_f = self.cfg.friction_range
         self.friction[ids] = lo_f + (hi_f - lo_f) * torch.rand(k, device=self.device)
 
-        # Default standing upper-body posture.
-        upper_init = self.default_upper_dds.unsqueeze(0).repeat(k, 1)
-        upper_init[:, 3:] += (torch.rand((k, 14), device=self.device) - 0.5) * 0.04
+        # Standing start posture: 70% real SONIC relaxed stand + 30% default stand for grasp_tote.
+        use_sonic = (torch.rand((k, 1), device=self.device) < 0.70)
+        upper_init = torch.where(
+            use_sonic,
+            self.sonic_stand_upper_dds.unsqueeze(0).expand(k, -1),
+            self.default_upper_dds.unsqueeze(0).expand(k, -1),
+        ).clone()
+        upper_init[:, 2] += (torch.rand(k, device=self.device) - 0.5) * 0.08
+        upper_init[:, 3:] += (torch.rand((k, 14), device=self.device) - 0.5) * 0.12
+        upper_init = torch.clamp(upper_init, self.q_min, self.q_max)
         qp[:, self.dds_qpos_idx] = upper_init
 
         if self.cfg.task == "grasp_tote":
@@ -511,9 +542,11 @@ class NablaStandingToteEnv:
             ang = torch.rand(k, device=self.device) * (2.0 * math.pi)
             px = MARK_XY_SOURCE[0] + rad * torch.cos(ang)
             py = MARK_XY_SOURCE[1] + rad * torch.sin(ang)
+            # Wide pz covers the exact +-6 cm vertical shift of tote_pel_z caused by real SONIC
+            # pelvis pitch (-7 deg .. +10 deg) during forward reach and waist lean!
             pz = torch.full((k,), self.pelvis_z_nom, device=self.device) + (
-                torch.rand(k, device=self.device) - 0.5
-            ) * 0.012
+                -0.055 + 0.120 * torch.rand(k, device=self.device)
+            )
             pyaw = math.pi + (torch.rand(k, device=self.device) * 2.0 - 1.0) * yaw_max
             qp[:, 0] = px
             qp[:, 1] = py
@@ -582,15 +615,16 @@ class NablaStandingToteEnv:
             gx = GOAL_NOMINAL_DEST_XY[0] + gx_lo + (gx_hi - gx_lo) * torch.rand(k, device=self.device)
             gy = GOAL_NOMINAL_DEST_XY[1] + (torch.rand(k, device=self.device) * 2.0 - 1.0) * gy_lim
             # Cover full G1SkillHarness SONIC standoff variance (including SONIC backward CoM shift
-            # during forward reach: goal_x - pelvis_x up to 0.56 m, height 0.16..0.28 m).
+            # during forward reach: goal_x - pelvis_x up to 0.56 m, lateral +-14 cm, and constant
+            # -5.5 deg nose-up SONIC pelvis pitch which shifts Desk 11 ~4 cm lower in pelvis frame!).
             err_x = -0.145 + 0.185 * torch.rand(k, device=self.device)
-            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.095
-            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.100
+            err_y = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.140
+            yaw_err = (torch.rand(k, device=self.device) * 2.0 - 1.0) * 0.110
             px = torch.clamp(gx - 0.425 + err_x, max=DEST_EDGE_X - 0.225)
             py = gy + err_y
             pz = torch.full((k,), self.pelvis_z_nom, device=self.device) + (
-                torch.rand(k, device=self.device) - 0.5
-            ) * 0.045
+                -0.030 + 0.095 * torch.rand(k, device=self.device)
+            )
             # Desk 11 faces +x, so SONIC backward CoM shift during forward reach is -x.
             self.pelvis_drift_x[ids] = -0.060 + 0.075 * torch.rand(k, device=self.device)
             self.pelvis_com_gain[ids] = -0.16 * torch.rand(k, device=self.device)
