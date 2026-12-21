@@ -79,34 +79,34 @@ class WalkWithToteConfig:
     close_opening: float = 0.0
     # Canonical tucked carry pose in level pelvis frame.
     carry_tuck_x_m: float = 0.345
-    carry_grip_z_pelvis_m: float = 0.220
+    carry_grip_z_pelvis_m: float = 0.235
     carry_grip_z_max_m: float = 0.295
     carry_pitch_torso_rad: float = 0.06
     handoff_blend_s: float = 0.40
     # General room-agnostic navigation geometry.
     default_back_clear_m: float = 0.38
-    default_dest_standoff_m: float = 0.425
+    default_dest_standoff_m: float = 0.415
     default_dest_yaw_rad: float = 0.0
     default_dest_height_m: float = 0.777
     nominal_pelvis_z_m: float = 0.775
     held_tote_offset_z_m: float = 0.092
-    dest_clearance_z_m: float = 0.075
+    dest_clearance_z_m: float = 0.090
     # Closed-loop SONIC velocity steering gains & deadband clearances.
     back_speed_mps: float = 0.19
     min_back_step_mps: float = 0.16
     max_turn_rate_radps: float = 0.30
     min_turn_rate_radps: float = 0.20
-    max_walk_vx_mps: float = 0.26
-    max_walk_vy_mps: float = 0.12
-    min_walk_step_mps: float = 0.18
+    max_walk_vx_mps: float = 0.25
+    max_walk_vy_mps: float = 0.11
+    min_walk_step_mps: float = 0.16
     min_lat_step_mps: float = 0.08
     transition_settle_s: float = 0.35
-    final_settle_s: float = 0.40
-    walk_kp_x: float = 1.25
-    walk_kp_y: float = 1.05
+    final_settle_s: float = 0.50
+    walk_kp_x: float = 1.15
+    walk_kp_y: float = 1.00
     walk_kp_yaw: float = 1.05
-    walk_pos_tol_m: float = 0.045
-    standoff_fwd_band_m: tuple[float, float] = (-0.055, 0.075)
+    walk_pos_tol_m: float = 0.042
+    standoff_fwd_band_m: tuple[float, float] = (-0.035, 0.055)
     walk_yaw_tol_rad: float = 0.085
     # Soft common-mode transport grip PI (no differential windup).
     kp_servo: float = 0.30 * 0.45

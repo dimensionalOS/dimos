@@ -1203,8 +1203,11 @@ def test_flow_matching_dinov2_and_spatial_goal_heatmap_end_to_end(tmp_path: Path
     assert summary["policy_head"] == "flow_matching"
     assert summary["use_spatial_goal"] is True
     pol = VisuomotorSkillPolicy.from_checkpoint(
-        Path(summary["best_checkpoint"]), device="cpu", temporal_ensemble_k=0.0, exec_horizon=4
+        Path(summary["best_checkpoint"]), device="cpu", temporal_ensemble_k=0.01, exec_horizon=1
     )
+    # Flow-Matching must auto-disable temporal ensembling so independent noise samples never mode-average.
+    assert pol.temporal_ensemble_k == 0.0
+    assert pol.exec_horizon == 4
     pol.reset(sd_goal, p_desk11)
     act = pol.act(p_desk11, sensors=_dummy_sensors(1), privileged=None)
     assert isinstance(act, SkillAction)

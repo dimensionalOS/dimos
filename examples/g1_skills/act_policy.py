@@ -884,8 +884,15 @@ class VisuomotorSkillPolicy:
         self.normalizer = normalizer
         self.device = torch.device(device)
         self.config = model.config
-        self.temporal_ensemble_k = float(temporal_ensemble_k)
-        self.exec_horizon = max(1, int(exec_horizon))
+        eff_te_k = float(temporal_ensemble_k)
+        eff_eh = max(1, int(exec_horizon))
+        if self.config.policy_head == "flow_matching" and eff_te_k > 0.0:
+            # Never average overlapping Flow-Matching chunks drawn from independent noise modes.
+            eff_te_k = 0.0
+            if eff_eh == 1:
+                eff_eh = 4
+        self.temporal_ensemble_k = eff_te_k
+        self.exec_horizon = eff_eh
         self.done_threshold = float(done_threshold)
         self.done_consecutive = max(1, int(done_consecutive))
         self.min_steps_before_done = max(0, int(min_steps_before_done))

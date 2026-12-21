@@ -169,8 +169,10 @@ class SetDownStagingSpec:
     carry_z_m: float = 0.225
     tote_yaw_jitter_rad: float = 0.0
     tote_z_offset_m: float = 0.092
-    pin_start_tick: int = 58
-    pin_release_tick: int = 84
+    raise_start_tick: int = 35
+    pin_start_tick: int = 80
+    pin_engage_ticks: int = 18
+    pin_release_tick: int = 116
 
 
 @dataclass(frozen=True)
@@ -751,18 +753,25 @@ class G1SkillHarness:
                 f"stage-setdown-{config.seed}", body_state_stage, stage_proprio
             )
             stage_started = True
+        raise_s = stage_set_down.raise_start_tick
         pin_s = stage_set_down.pin_start_tick
+        eng_e = pin_s + stage_set_down.pin_engage_ticks
         pin_e = stage_set_down.pin_release_tick
-        raise_frac = float(np.clip((tick - 8) / max(1, pin_s - 14), 0.0, 1.0))
-        close_frac = float(np.clip((tick - pin_s - 4) / max(1, pin_e - pin_s - 8), 0.0, 1.0))
+        raise_frac = float(np.clip((tick - raise_s) / max(1, pin_s - raise_s - 6), 0.0, 1.0))
+        close_frac = float(np.clip((tick - eng_e) / max(1, pin_e - eng_e - 4), 0.0, 1.0))
         hs = 0.143 + close_frac * (0.1385 - 0.143)
-        op = 0.48 * (1.0 - close_frac)
+        # Straddle rims cleanly at rim_opening=0.46 during smooth bottom-up engagement, then clamp to 0.0.
+        op = 0.46 * (1.0 - close_frac)
         pel_rot_s = Rotation.from_quat(pelvis_quat, scalar_first=True)
         fwd_s = pel_rot_s.apply(np.array([1.0, 0.0, 0.0], dtype=np.float64))
         pel_yaw_s = float(np.arctan2(float(fwd_s[1]), float(fwd_s[0])))
         tilt_comp_s = pel_rot_s.inv() * Rotation.from_euler("z", pel_yaw_s)
         ready_grips = np.array(
             [[0.205, +0.238, -0.132], [0.205, -0.238, -0.132]], dtype=np.float64
+        )
+        ready_quats = np.array(
+            [[0.9168, 0.0897, 0.3864, 0.0463], [0.9168, -0.0897, 0.3864, -0.0463]],
+            dtype=np.float64,
         )
         carry_lvl = np.array(
             [
@@ -772,21 +781,22 @@ class G1SkillHarness:
             dtype=np.float64,
         )
         carry_p = np.asarray(tilt_comp_s.apply(carry_lvl), dtype=np.float64)
-        # Smooth 2-stage ramp: lift hands up and clear before bringing them to carry_x,
-        # preventing SONIC IK joint-travel/effort faults during arm raise.
-        z_frac = min(1.0, raise_frac / 0.70)
-        xy_frac = float(np.clip((raise_frac - 0.25) / 0.75, 0.0, 1.0))
-        grips_p = ready_grips.copy()
-        grips_p[:, 0] = ready_grips[:, 0] + xy_frac * (carry_p[:, 0] - ready_grips[:, 0])
-        grips_p[:, 1] = ready_grips[:, 1] + xy_frac * (carry_p[:, 1] - ready_grips[:, 1])
-        grips_p[:, 2] = ready_grips[:, 2] + z_frac * (carry_p[:, 2] - ready_grips[:, 2])
+        # Extend X forward together with Z so the wrist never crowds the chest and jams
+        # against the +1.614 rad wrist_pitch stop; rotate to oblique 66 deg rim pitch once clear.
+        grips_p = ready_grips + raise_frac * (carry_p - ready_grips)
+        quat_frac = float(np.clip((raise_frac - 0.45) / 0.55, 0.0, 1.0))
         quats_p = np.zeros((2, 4), dtype=np.float64)
         lvl_rot = Rotation.from_euler("y", -3.0, degrees=True)
         for idx_s, sgn in enumerate((-1.0, 1.0)):
             base_r = Rotation.from_euler(
                 "ZYX", [-sgn * 12.0, 66.0, sgn * 18.0], degrees=True
             )
-            quats_p[idx_s] = (tilt_comp_s * lvl_rot * base_r).as_quat(scalar_first=True)
+            tgt_r = tilt_comp_s * lvl_rot * base_r
+            src_r = Rotation.from_quat(ready_quats[idx_s], scalar_first=True)
+            delta_rv = (tgt_r * src_r.inv()).as_rotvec()
+            quats_p[idx_s] = (Rotation.from_rotvec(quat_frac * delta_rv) * src_r).as_quat(
+                scalar_first=True
+            )
         stage_act = SkillAction.from_grips(
             grips=grips_p,
             wrist_quat=quats_p,
@@ -817,12 +827,15 @@ class G1SkillHarness:
         if pin_s <= tick < pin_e:
             grip_mid_p = 0.5 * (stage_proprio.grips[0] + stage_proprio.grips[1])
             grip_mid_w = pelvis_pos + pel_rot_s.apply(grip_mid_p)
+            eng_frac = float(np.clip((tick - pin_s) / max(1, eng_e - pin_s), 0.0, 1.0))
+            # Rise smoothly from 12 cm below fingertips into the 0.46 rim gap (zero teleport impulse!).
+            z_off = (stage_set_down.tote_z_offset_m + 0.125) * (1.0 - eng_frac) + (
+                stage_set_down.tote_z_offset_m * eng_frac
+            )
             t_rot_w = Rotation.from_euler(
-                "z", pel_yaw_s - 0.5 * np.pi + stage_set_down.tote_yaw_jitter_rad
+                "z", pel_yaw_s - 0.5 * np.pi + stage_set_down.tote_yaw_jitter_rad * eng_frac
             )
-            t_pos_w = grip_mid_w - np.array(
-                [0.0, 0.0, stage_set_down.tote_z_offset_m], dtype=np.float64
-            )
+            t_pos_w = grip_mid_w - np.array([0.0, 0.0, z_off], dtype=np.float64)
             t_q_w = t_rot_w.as_quat(scalar_first=True)
             t_bid = model.body(config.bodies.tote).id
             t_j = int(model.body_jntadr[t_bid])
@@ -933,7 +946,7 @@ class G1SkillHarness:
             ]
             data.qvel[:] = 0
             mujoco.mj_forward(model, data)
-            settle_ticks = max(settle_ticks, 134)
+            settle_ticks = max(settle_ticks, 160)
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:
@@ -1034,7 +1047,7 @@ class G1SkillHarness:
                     ):
                         port.transport.publish(Float32(data=1.0))
 
-                if stage_set_down is not None and tick < settle_ticks:
+                if stage_set_down is not None and stage_set_down.raise_start_tick <= tick < settle_ticks:
                     body_state_stage = latest_body_state[-1] if latest_body_state else None
                     if (
                         body_state_stage is not None
