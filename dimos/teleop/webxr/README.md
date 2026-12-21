@@ -135,7 +135,7 @@ webxr/
 ├── extensions.py         # ArmTeleop, TwistTeleop
 ├── controller_types.py   # WebXRControllerState, Buttons
 ├── blueprints.py
-└── web/static/index.html # WebXR client
+└── web/static/           # WebXR client: index.html, teleop.js, teleop.css, webxr_body.mjs
 ```
 
 An xArm's address is `--xarmconnection.ip`; `--choice arm=mock` runs the xArm and Piper blueprints on a mock arm instead. Each arm's connection takes its own address; see [Hardware configuration](/docs/usage/configuration.md#hardware-configuration).
