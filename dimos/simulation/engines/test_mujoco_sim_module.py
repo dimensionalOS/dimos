@@ -32,7 +32,12 @@ from dimos.simulation.engines.mujoco_engine import (
     MujocoEngine,
     _CameraRendererState,
 )
-from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule, MujocoSimModuleConfig
+from dimos.simulation.engines.mujoco_shm import CMD_MODE_PD_TAU
+from dimos.simulation.engines.mujoco_sim_module import (
+    MujocoSimModule,
+    MujocoSimModuleConfig,
+    _WholeBodySimHooks,
+)
 
 
 class _FakeData:
@@ -492,3 +497,27 @@ def test_camera_renders_at_its_fps_when_sim_steps_do_not_divide_the_interval(
         engine._render_cameras(step * step_s, {"cam": state})
 
     assert rgb.render.call_count == pytest.approx(30 * duration_s, abs=1)
+
+
+def test_whole_body_physics_waits_for_complete_pd_command(mocker: Any) -> None:
+    shm = mocker.MagicMock()
+    shm.read_command_mode.return_value = CMD_MODE_PD_TAU
+    shm.read_position_command.return_value = None
+    shm.read_velocity_command.return_value = None
+    shm.read_kp_command.return_value = None
+    shm.read_kd_command.return_value = None
+    shm.read_tau_command.return_value = None
+    engine = mocker.MagicMock()
+    engine.joint_positions = [0.0, 0.0]
+    engine.joint_velocities = [0.0, 0.0]
+    hooks = _WholeBodySimHooks(shm, dof=2)
+
+    hooks.pre_step(engine)
+    assert hooks.ready_for_physics() is False
+
+    shm.read_position_command.return_value = np.array([0.1, 0.2])
+    shm.read_kp_command.return_value = np.array([10.0, 10.0])
+    shm.read_kd_command.return_value = np.array([1.0, 1.0])
+    hooks.pre_step(engine)
+
+    assert hooks.ready_for_physics() is True

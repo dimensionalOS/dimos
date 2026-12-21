@@ -89,7 +89,12 @@ def native_tf_module(cls: _ModuleClass) -> _ModuleClass:
 
 
 class TfModule(Module):
-    """Its ``tf`` port and ``tfbuffer`` publish only the edges in ``tf_edges``, unless ``skip_tf_checks``."""
+    """Its ``tf`` port and ``tfbuffer`` publish only declared edges, unless ``skip_tf_checks``.
+
+    Use ``tf.publish(TFMessage(...))`` to broadcast without receiving or retaining TF.
+    Access ``tfbuffer`` when lookups or local history are needed; creating it subscribes
+    to the incoming stream as well as storing transforms published through the buffer.
+    """
 
     config: TfModuleConfig
     tf: IO[TFMessage]
