@@ -36,12 +36,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+import enum
 import errno
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -130,6 +133,38 @@ if sys.platform == "darwin":
     _libc.mbr_check_membership.restype = ctypes.c_int
 
 _ACCESS_ACL = "system.posix_acl_access"
+
+
+class _XattrState(enum.Enum):
+    UNSUPPORTED = "unsupported"
+
+
+class _DarwinXattrSupport:
+    """Track whether Darwin xattr queries uniformly report support or ENOTSUP."""
+
+    def __init__(self) -> None:
+        self.supported: bool | None = None
+        self._unsupported_path: Path | None = None
+
+    @property
+    def allow_unsupported(self) -> bool:
+        return self.supported is not True
+
+    def record(self, path: Path, quarantine: bytes | _XattrState | None) -> None:
+        if quarantine is _XattrState.UNSUPPORTED:
+            if self.supported is True:
+                raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP), path)
+            self.supported = False
+            if self._unsupported_path is None:
+                self._unsupported_path = path
+            return
+        if self.supported is False:
+            raise OSError(
+                errno.ENOTSUP,
+                os.strerror(errno.ENOTSUP),
+                self._unsupported_path or path,
+            )
+        self.supported = True
 
 
 class _Hdf5Writer:
@@ -305,18 +340,25 @@ if sys.platform == "darwin":
             return True
         return bool(is_member.value)
 
-    def _darwin_quarantine(path: Path, *, fd: int | None = None) -> bytes | None:
+    def _darwin_quarantine(
+        path: Path,
+        *,
+        fd: int | None = None,
+        allow_unsupported: bool = False,
+    ) -> bytes | _XattrState | None:
         """Read com.apple.quarantine without following symlinks, or None if absent."""
         owned = fd is None
         target = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW) if fd is None else fd
         try:
-            for _ in range(8):
+            for attempt in range(8):
                 ctypes.set_errno(0)
                 size = _libc.fgetxattr(target, _QUARANTINE_XATTR, None, 0, 0, 0)
                 if size < 0:
                     error_number = ctypes.get_errno()
                     if error_number == errno.ENOATTR:
                         return None
+                    if allow_unsupported and attempt == 0 and error_number == errno.ENOTSUP:
+                        return _XattrState.UNSUPPORTED
                     raise OSError(error_number, os.strerror(error_number), path)
                 if size == 0:
                     return b""
@@ -475,8 +517,8 @@ def _access_acl(path: Path) -> bytes | None:
 
 
 def _check_destination(
-    destination: Path,
-) -> tuple[os.stat_result, bytes | None, bytes | None] | None:
+    destination: Path, *, xattr_support: _DarwinXattrSupport
+) -> tuple[os.stat_result, bytes | None, bytes | _XattrState | None] | None:
     """Return the access metadata of a writable regular file, or None for a new output."""
     try:
         metadata = destination.lstat()
@@ -498,53 +540,114 @@ def _check_destination(
             if mode & (stat.S_ISUID | stat.S_ISGID):
                 raise PermissionError(f"Refusing to replace set-ID file {destination}")
         acl = _access_acl(destination)
-        quarantine: bytes | None = None
+        quarantine: bytes | _XattrState | None = None
         if sys.platform == "darwin":
-            quarantine = _darwin_quarantine(destination, fd=existing.fileno())
+            quarantine = _darwin_quarantine(
+                destination,
+                fd=existing.fileno(),
+                allow_unsupported=xattr_support.allow_unsupported,
+            )
+            xattr_support.record(destination, quarantine)
         return metadata, acl, quarantine
 
 
-def prepare_replacement(
-    staged: Path, destination: Path, *, backup: Path | None = None
-) -> Path | None:
-    """Preserve access for replacements and backups, or return a new file to check inheritance."""
-    access = _check_destination(destination)
-    if access is None:
-        return staged
-    metadata, acl, quarantine = access
-    for path in (staged, backup):
-        if path is None:
-            continue
-        if path.stat().st_gid != metadata.st_gid:
-            os.chown(path, -1, metadata.st_gid)
-        path.chmod(stat.S_IMODE(metadata.st_mode))
-        # A default ACL on the parent can grant access absent from the original.
-        if sys.platform == "linux" and _access_acl(path) != acl:
-            if acl is None:
-                os.removexattr(path, _ACCESS_ACL)
-            else:
-                os.setxattr(path, _ACCESS_ACL, acl)
-        if sys.platform == "darwin":
-            if _darwin_quarantine(path) != quarantine:
-                _set_darwin_quarantine(path, quarantine)
-            if _darwin_quarantine(path) != quarantine:
+@dataclass(frozen=True)
+class StagedWrite:
+    """Staged HDF5 path and its destination, carrying xattr support observations."""
+
+    staged: Path
+    destination: Path
+    requested: Path
+    _xattr_support: _DarwinXattrSupport
+    _retained: list[Path] = field(default_factory=list)
+
+    def retain(self, path: Path) -> None:
+        """Keep one file inside the private staging directory after a failed rollback."""
+        if path.parent != self.staged.parent or path.name in ("", ".", ".."):
+            raise ValueError(f"Cannot retain path outside staging directory: {path}")
+        if path not in self._retained:
+            self._retained.append(path)
+
+    def prepare_replacement(
+        self, staged: Path, destination: Path, *, backup: Path | None = None
+    ) -> Path | None:
+        """Preserve access for replacements and backups, or return a new file to check inheritance."""
+        access = _check_destination(destination, xattr_support=self._xattr_support)
+        if access is None:
+            if sys.platform == "darwin" and self._xattr_support.supported is False:
+                observed = _darwin_quarantine(staged, allow_unsupported=True)
+                self._xattr_support.record(staged, observed)
+            return staged
+        metadata, acl, quarantine = access
+        for path in (staged, backup):
+            if path is None:
+                continue
+            if path.stat().st_gid != metadata.st_gid:
+                os.chown(path, -1, metadata.st_gid)
+            path.chmod(stat.S_IMODE(metadata.st_mode))
+            # A default ACL on the parent can grant access absent from the original.
+            if sys.platform == "linux" and _access_acl(path) != acl:
+                if acl is None:
+                    os.removexattr(path, _ACCESS_ACL)
+                else:
+                    os.setxattr(path, _ACCESS_ACL, acl)
+            if sys.platform == "darwin":
+                observed = _darwin_quarantine(
+                    path, allow_unsupported=self._xattr_support.allow_unsupported
+                )
+                self._xattr_support.record(path, observed)
+                if quarantine is not _XattrState.UNSUPPORTED and observed != quarantine:
+                    _set_darwin_quarantine(path, quarantine)
+                    if _darwin_quarantine(path) != quarantine:
+                        raise PermissionError(f"Cannot preserve access to {destination}")
+            current = path.stat()
+            if (
+                current.st_uid != metadata.st_uid
+                or current.st_gid != metadata.st_gid
+                or current.st_mode != metadata.st_mode
+                or _access_acl(path) != acl
+            ):
                 raise PermissionError(f"Cannot preserve access to {destination}")
-        current = path.stat()
-        if (
-            current.st_uid != metadata.st_uid
-            or current.st_gid != metadata.st_gid
-            or current.st_mode != metadata.st_mode
-            or _access_acl(path) != acl
-        ):
-            raise PermissionError(f"Cannot preserve access to {destination}")
-    return None
+        return None
+
+
+def _cleanup_staging(staging: Path, retained: list[Path]) -> None:
+    """Remove the staging directory, or only disposable entries when keeping a recovery file."""
+    if not retained:
+        shutil.rmtree(staging)
+        return
+    keep = {path.name for path in retained}
+    try:
+        entries = list(staging.iterdir())
+    except OSError:
+        return
+    kept = False
+    for entry in entries:
+        if entry.name in keep:
+            kept = True
+            continue
+        try:
+            entry.unlink()
+        except (IsADirectoryError, PermissionError):
+            try:
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+            except OSError:
+                pass
+        except OSError:
+            pass
+    if not kept:
+        try:
+            staging.rmdir()
+        except OSError:
+            pass
 
 
 @contextmanager
 def staged_write(
     samples: Iterator[Sample], output: OutputConfig, *, sidecar_suffix: str | None = None
-) -> Iterator[tuple[Path, Path, Path]]:
-    """Yield the closed file, its fixed destination and the caller's logical path."""
+) -> Iterator[StagedWrite]:
+    """Yield the closed staged file, its fixed destination and the caller's logical path."""
     # h5py is optional for recording inspection and other formats.
     try:
         import h5py
@@ -559,14 +662,19 @@ def staged_write(
     # Iteration can change cwd. Resolve the parent once but never follow a final symlink.
     destination = requested.parent.resolve() / requested.name
     # The stream may close its input on exhaustion. Check before consuming it.
-    _check_destination(destination)
+    xattr_support = _DarwinXattrSupport()
+    _check_destination(destination, xattr_support=xattr_support)
     if sidecar_suffix is not None:
-        _check_destination(destination.with_suffix(sidecar_suffix))
+        _check_destination(destination.with_suffix(sidecar_suffix), xattr_support=xattr_support)
 
     requested.parent.mkdir(parents=True, exist_ok=True)
     check_output_directory(destination.parent)
-    with TemporaryDirectory(prefix=".hdf5-", dir=destination.parent) as temporary:
-        staged = Path(temporary) / destination.name
+    # Remove directly rather than via TemporaryDirectory: CPython 3.10's onerror recurses
+    # when the parent denies removing the empty staging directory.
+    temporary = Path(mkdtemp(prefix=".hdf5-", dir=destination.parent))
+    retained: list[Path] = []
+    try:
+        staged = temporary / destination.name
         if sys.platform == "darwin":
             # Inherited allow entries can override the staging directory's 0700 mode.
             _check_darwin_acl(staged.parent, "staging")
@@ -576,13 +684,21 @@ def staged_write(
                 writer.append(sample)
             writer.flush_episode()
             writer.finalize()
-        yield staged, destination, requested
+        yield StagedWrite(
+            staged=staged,
+            destination=destination,
+            requested=requested,
+            _xattr_support=xattr_support,
+            _retained=retained,
+        )
+    finally:
+        _cleanup_staging(temporary, retained)
 
 
 def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
-    with staged_write(samples, output) as (staged, destination, requested):
-        new_dataset = prepare_replacement(staged, destination)
-        check_output_directory(destination.parent, new_dataset)
-        staged.replace(destination)
-        return requested
+    with staged_write(samples, output) as publication:
+        new_dataset = publication.prepare_replacement(publication.staged, publication.destination)
+        check_output_directory(publication.destination.parent, new_dataset)
+        publication.staged.replace(publication.destination)
+        return publication.requested

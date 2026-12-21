@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import closing
 import ctypes
 import errno
@@ -51,7 +51,14 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.JointState import JointState
 
 if sys.platform == "darwin":
+    import grp
     import pwd
+
+_DARWIN_TEST_QUALIFIERS = {
+    "owner": bytes.fromhex("abcdefabcdefabcdefabcdef0000000a"),
+    "group": bytes.fromhex("abcdefabcdefabcdefabcdef00000010"),
+    "unknown": bytes.fromhex("11111111222233334444555555555555"),
+}
 
 
 def _read_darwin_xattr(path: Path, name: str) -> bytes | None:
@@ -61,19 +68,28 @@ def _read_darwin_xattr(path: Path, name: str) -> bytes | None:
     return bytes.fromhex(result.stdout)
 
 
-def _set_unknown_uuid_deny_delete_child(path: Path) -> None:
+def _set_darwin_deny_delete_child(path: Path, qualifier: bytes) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
+    libc.acl_init.argtypes = [ctypes.c_int]
     libc.acl_init.restype = ctypes.c_void_p
+    libc.acl_create_entry.argtypes = [
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    libc.acl_set_tag_type.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    libc.acl_set_qualifier.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    libc.acl_get_permset.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    libc.acl_add_perm.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    libc.acl_set_fd.argtypes = [ctypes.c_int, ctypes.c_void_p]
+    libc.acl_free.argtypes = [ctypes.c_void_p]
     acl = ctypes.c_void_p(libc.acl_init(1))
     assert acl
     try:
         entry = ctypes.c_void_p()
         assert libc.acl_create_entry(ctypes.byref(acl), ctypes.byref(entry)) == 0
         assert libc.acl_set_tag_type(entry, 2) == 0  # ACL_EXTENDED_DENY
-        unknown_uuid = (ctypes.c_char * 16).from_buffer_copy(
-            bytes.fromhex("11111111222233334444555555555555")
-        )
-        assert libc.acl_set_qualifier(entry, unknown_uuid) == 0
+        raw_qualifier = (ctypes.c_char * 16).from_buffer_copy(qualifier)
+        assert libc.acl_set_qualifier(entry, raw_qualifier) == 0
         permset = ctypes.c_void_p()
         assert libc.acl_get_permset(entry, ctypes.byref(permset)) == 0
         assert libc.acl_add_perm(permset, 0x40) == 0  # ACL_DELETE_CHILD
@@ -84,6 +100,47 @@ def _set_unknown_uuid_deny_delete_child(path: Path) -> None:
             os.close(fd)
     finally:
         libc.acl_free(acl)
+
+
+def _unrelated_darwin_principal(kind: str) -> str:
+    if kind == "user":
+        assert (pwd.getpwnam("nobody").pw_uid & 0xFFFFFFFF) not in {
+            os.getuid() & 0xFFFFFFFF,
+            os.geteuid() & 0xFFFFFFFF,
+        }
+        return "user:nobody"
+    assert (grp.getgrnam("nobody").gr_gid & 0xFFFFFFFF) not in {
+        gid & 0xFFFFFFFF for gid in (os.getgid(), os.getegid(), *os.getgroups())
+    }
+    return "group:nobody"
+
+
+def _errno_stub(code: int, result: int | None = -1) -> Callable[..., int | None]:
+    def stub(*_args: object) -> int | None:
+        ctypes.set_errno(code)
+        return result
+
+    return stub
+
+
+def _fail_replace(
+    monkeypatch: pytest.MonkeyPatch,
+    target_name: str,
+    error: BaseException,
+    *,
+    after: bool = False,
+) -> None:
+    replace = Path.replace
+
+    def fail(source: Path, target: Path) -> Path:
+        if target.name != target_name:
+            return replace(source, target)
+        monkeypatch.setattr(Path, "replace", replace)  # Let rollback proceed.
+        if after:
+            replace(source, target)
+        raise error
+
+    monkeypatch.setattr(Path, "replace", fail)
 
 
 def _samples(n_episodes: int = 2, n_frames: int = 3) -> Iterator[Sample]:
@@ -267,16 +324,20 @@ def test_rebuild_truncated_dataset_and_metadata(build_config: DataPrepConfig) ->
 
 
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("name", ["pick.dimos_meta.json", "pick.hdf5"])
+@pytest.mark.parametrize("target", ["sidecar", "dataset"])
 @pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
 def test_publish_failure_keeps_dataset_and_sidecar_together(
     build_config: DataPrepConfig,
     monkeypatch: pytest.MonkeyPatch,
     existing: bool,
-    name: str,
+    target: str,
     after: bool,
 ) -> None:
+    if existing:
+        build_config.output.path = build_config.output.path.with_name("previous")
     destination = build_config.output.path.with_suffix(".hdf5")
+    meta = destination.with_suffix(".dimos_meta.json")
+    name = meta.name if target == "sidecar" else destination.name
     if existing:
         run_dataprep(build_config)
         # Exercise a different group where the user belongs to more than one.
@@ -289,24 +350,13 @@ def test_publish_failure_keeps_dataset_and_sidecar_together(
     before = {path: path.read_bytes() for path in destination.parent.glob("*")}
     access = {path: path.stat() for path in before}
     build_config.recording_schema.episodes.ranges = [(1, 3)]
-    replace = Path.replace
-    error = KeyboardInterrupt() if after else PermissionError("destination busy")
-
-    def fail_publish(source: Path, target: Path) -> Path:
-        if target.name != name:
-            return replace(source, target)
-        monkeypatch.setattr(Path, "replace", replace)  # Let rollback proceed.
-        if after:
-            replace(source, target)
-        raise error
-
-    monkeypatch.setattr(Path, "replace", fail_publish)
+    error: BaseException = KeyboardInterrupt() if after else PermissionError("destination busy")
+    _fail_replace(monkeypatch, name, error, after=after)
     with pytest.raises(type(error)) as caught:
         run_dataprep(build_config)
 
     assert caught.value is error
     if after and name == destination.name:
-        meta = destination.with_suffix(".dimos_meta.json")
         assert inspect_dataset(destination)["frames"] == 3
         assert json.loads(meta.read_text())["quality_reports"][0]["emitted_frames"] == 3
         assert set(destination.parent.iterdir()) == {destination, meta}
@@ -319,6 +369,151 @@ def test_publish_failure_keeps_dataset_and_sidecar_together(
             previous.st_gid,
             previous.st_mode,
         )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "restore",
+        "lookup",
+        "restore_lookup_before",
+        "restore_lookup_after",
+        "restore_lookup_interrupt",
+    ],
+)
+def test_failed_rollback_retains_private_metadata_backup(
+    build_config: DataPrepConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: pytest_mock.MockerFixture,
+    failure: str,
+) -> None:
+    build_config.output.metadata = {"robot": "A"}
+    destination = run_dataprep(build_config)
+    meta = destination.with_suffix(".dimos_meta.json")
+    meta.chmod(0o640)
+    previous_dataset, previous_meta = destination.read_bytes(), meta.read_bytes()
+    previous_access = meta.stat()
+
+    build_config.output.metadata = {"robot": "B"}
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    publish_error = OSError(errno.EIO, "dataset")
+    restore_error = OSError(errno.EIO, "restore")
+    lookup_error: BaseException = (
+        KeyboardInterrupt()
+        if failure == "restore_lookup_interrupt"
+        else PermissionError(errno.EACCES, "backup lookup")
+        if failure.startswith("restore_lookup_")
+        else OSError(errno.EIO, "lookup")
+    )
+    uncertain_restore = failure.startswith("restore_lookup_")
+    restored = failure == "restore_lookup_after"
+    error_log = mocker.spy(build.logger, "error")
+
+    replace = Path.replace
+    real_stat = Path.stat
+    failed_staging: list[Path] = []
+    restore_called = False
+
+    def fail_replace(source: Path, target: Path) -> Path:
+        nonlocal restore_called
+        if target.name == destination.name:
+            failed_staging.append(source.parent)
+            if failure == "lookup":
+                scoped.setattr(Path, "replace", replace)
+            raise publish_error
+        if failed_staging and target.name == meta.name:
+            restore_called = True
+            scoped.setattr(Path, "replace", replace)
+            if restored:
+                replace(source, target)
+            raise restore_error
+        return replace(source, target)
+
+    def fail_staging_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if failed_staging and path.parent == failed_staging[0]:
+            if failure == "lookup" or (
+                uncertain_restore and restore_called and path.name == "previous.json"
+            ):
+                raise lookup_error
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "replace", fail_replace)
+        if failure != "restore":
+            scoped.setattr(Path, "stat", fail_staging_stat)
+        expected_exc = KeyboardInterrupt if failure == "restore_lookup_interrupt" else OSError
+        with pytest.raises(expected_exc) as caught:
+            run_dataprep(build_config)
+
+    assert len(failed_staging) == 1
+    staging = failed_staging[0]
+    backup = staging / "previous.json"
+
+    assert destination.read_bytes() == previous_dataset
+    info = inspect_dataset(destination)
+    assert (info["robot"], info["frames"]) == ("A", 2)
+
+    preserved = meta if restored else backup
+    assert preserved.read_bytes() == previous_meta
+    preserved_access = preserved.stat()
+    assert (preserved_access.st_uid, preserved_access.st_gid, preserved_access.st_mode) == (
+        previous_access.st_uid,
+        previous_access.st_gid,
+        previous_access.st_mode,
+    )
+    if restored:
+        assert set(destination.parent.iterdir()) == {destination, meta}
+        assert not backup.exists()
+    else:
+        assert json.loads(meta.read_text())["quality_reports"][0]["emitted_frames"] == 3
+        assert set(destination.parent.iterdir()) == {destination, meta, staging}
+        assert staging.is_dir() and staging.stat().st_mode & 0o777 == 0o700
+        assert list(staging.iterdir()) == [backup]
+
+    cause: BaseException | None = (
+        caught.value if failure == "restore_lookup_interrupt" else caught.value.__cause__
+    )
+    actual_chain: list[BaseException] = []
+    while cause is not None:
+        actual_chain.append(cause)
+        cause = cause.__context__
+    expected_chain: list[BaseException] = (
+        [lookup_error, restore_error, publish_error]
+        if uncertain_restore
+        else [restore_error if failure == "restore" else lookup_error, publish_error]
+    )
+    assert actual_chain == expected_chain
+    if failure == "restore_lookup_interrupt":
+        error_log.assert_called_once()
+        report = error_log.call_args.args[0] % error_log.call_args.args[1:]
+    else:
+        error_log.assert_not_called()
+        report = str(caught.value)
+
+    assert str(destination) in report
+    assert str(meta) in report
+    assert str(backup) in report
+    if uncertain_restore:
+        assert "Could not verify restoration" in report
+        assert "possible backup" in report
+        assert "Failed to restore" not in report
+        assert "kept" not in report
+    else:
+        assert f"previous metadata kept at {backup}" in report
+        expected_prefix = (
+            "Failed to restore" if failure == "restore" else "Could not verify rollback"
+        )
+        assert expected_prefix in report
+
+    assert run_dataprep(build_config) == destination
+    updated = inspect_dataset(destination)
+    assert (updated["robot"], updated["frames"]) == ("B", 3)
+    assert json.loads(meta.read_text())["metadata"]["robot"] == "B"
+    assert json.loads(meta.read_text())["quality_reports"][0]["emitted_frames"] == 3
+    expected_entries = {destination, meta} if restored else {destination, meta, staging}
+    assert set(destination.parent.iterdir()) == expected_entries
+    if not restored:
+        assert backup.read_bytes() == previous_meta
 
 
 @pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])
@@ -373,23 +568,9 @@ def test_rebuild_quarantined_pair(
     assert _read_darwin_xattr(dataset, "com.example.unrelated") is None
     assert _read_darwin_xattr(sidecar, "com.example.unrelated") is None
 
-    # Direct standalone rebuild retains the dataset's exact quarantine.
-    write(_samples(1, 2), build_config.output)
-    assert inspect_dataset(dataset)["frames"] == 2
-    assert dataset.stat().st_mode & 0o777 == 0o640
-    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
-
     # Failed dataset rename rolls back the sidecar with its exact quarantine, not a mutated copy.
     previous = dataset.read_bytes(), sidecar.read_bytes()
-    replace = Path.replace
-
-    def fail_dataset(source: Path, target: Path) -> Path:
-        if target.name != dataset.name:
-            return replace(source, target)
-        monkeypatch.setattr(Path, "replace", replace)
-        raise PermissionError("destination busy")
-
-    monkeypatch.setattr(Path, "replace", fail_dataset)
+    _fail_replace(monkeypatch, dataset.name, PermissionError("destination busy"))
     with pytest.raises(PermissionError, match="destination busy"):
         run_dataprep(build_config)
     assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
@@ -397,11 +578,147 @@ def test_rebuild_quarantined_pair(
     assert _read_darwin_xattr(sidecar, "com.apple.quarantine") == sidecar_label
     assert sidecar.stat().st_mode & 0o777 == 0o600
 
+    # Direct standalone rebuild retains the dataset's exact quarantine.
+    write(_samples(1, 2), build_config.output)
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert dataset.stat().st_mode & 0o777 == 0o640
+    assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
+
     # Removing quarantine from only the sidecar keeps the dataset label and does not leak it.
     subprocess.run(["/usr/bin/xattr", "-d", "com.apple.quarantine", sidecar], check=True)
     run_dataprep(build_config)
     assert _read_darwin_xattr(dataset, "com.apple.quarantine") == dataset_label
     assert _read_darwin_xattr(sidecar, "com.apple.quarantine") is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS xattr and ACL errors")
+def test_rebuild_without_darwin_xattr_support(
+    build_config: DataPrepConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hdf5_writer._libc, "fgetxattr", _errno_stub(errno.ENOTSUP))
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    dataset.chmod(0o640)
+    sidecar.chmod(0o600)
+
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    assert run_dataprep(build_config) == dataset
+    assert inspect_dataset(dataset)["frames"] == 3
+    assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == 3
+    assert dataset.stat().st_mode & 0o777 == 0o640
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+
+    assert write(_samples(1, 2), build_config.output) == dataset
+    assert inspect_dataset(dataset)["frames"] == 2
+    assert dataset.stat().st_mode & 0o777 == 0o640
+
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    _fail_replace(monkeypatch, dataset.name, PermissionError("destination busy"))
+    with pytest.raises(PermissionError, match="destination busy"):
+        run_dataprep(build_config)
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS xattr and ACL errors")
+@pytest.mark.parametrize(
+    ("boundary", "code"),
+    [
+        ("acl_get_fd", errno.EOPNOTSUPP),
+        ("acl_get_fd", errno.ENOTSUP),
+        ("fgetxattr", errno.EIO),
+        ("fgetxattr", errno.EACCES),
+        ("fgetxattr", errno.EPERM),
+        ("fgetxattr", errno.EOPNOTSUPP),
+        ("fgetxattr_value", errno.ENOTSUP),
+        ("fgetxattr_retry", errno.ENOTSUP),
+        ("fgetxattr_recheck", errno.ENOTSUP),
+        ("fgetxattr_recheck_unlabeled", errno.ENOTSUP),
+        ("fgetxattr_single_file", errno.ENOTSUP),
+        ("fgetxattr_mixed_recheck_sidecar", errno.ENOTSUP),
+        ("fgetxattr_mixed_recheck_dataset", errno.ENOTSUP),
+        ("fsetxattr", errno.ENOTSUP),
+    ],
+)
+def test_rebuild_rejects_darwin_acl_and_quarantine_errors(
+    build_config: DataPrepConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    boundary: str,
+    code: int,
+) -> None:
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    label = b"0081;656c11ab;DatasetSource;"
+    unlabeled = {"acl_get_fd", "fgetxattr", "fgetxattr_recheck_unlabeled"}
+    labeled_target = (
+        None
+        if boundary in unlabeled
+        else sidecar
+        if boundary == "fgetxattr_mixed_recheck_sidecar"
+        else dataset
+    )
+    if labeled_target is not None:
+        subprocess.run(
+            ["/usr/bin/xattr", "-w", "com.apple.quarantine", label, labeled_target], check=True
+        )
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    previous_inodes = dataset.stat().st_ino, sidecar.stat().st_ino
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    size_calls = 0
+
+    if boundary == "acl_get_fd":
+        monkeypatch.setattr(hdf5_writer._libc, "fgetxattr", _errno_stub(errno.ENOTSUP))
+        monkeypatch.setattr(hdf5_writer._libc, "acl_get_fd", _errno_stub(code, None))
+    elif boundary.startswith("fgetxattr_"):
+        real_fgetxattr = hdf5_writer._libc.fgetxattr
+        dataset_stat = dataset.stat()
+        mixed_hits = {
+            "fgetxattr_mixed_recheck_sidecar": {1, 2, 3, 4, 5},
+            "fgetxattr_mixed_recheck_dataset": {1, 2, 6, 7},
+        }.get(boundary)
+
+        def intercept_fgetxattr(
+            fd: int, name: bytes, buf: object, size: int, position: int, options: int
+        ) -> int:
+            nonlocal size_calls
+            if mixed_hits is not None:
+                if buf is None:
+                    size_calls += 1
+                    if size_calls in mixed_hits:
+                        ctypes.set_errno(code)
+                        return -1
+                return int(real_fgetxattr(fd, name, buf, size, position, options))
+            if os.path.samestat(os.fstat(fd), dataset_stat):
+                if buf is None:
+                    size_calls += 1
+                    if boundary == "fgetxattr_single_file" or (
+                        boundary != "fgetxattr_value" and size_calls == 2
+                    ):
+                        ctypes.set_errno(code)
+                        return -1
+                elif boundary == "fgetxattr_value":
+                    ctypes.set_errno(code)
+                    return -1
+                elif boundary == "fgetxattr_retry":
+                    ctypes.set_errno(errno.ERANGE)
+                    return -1
+            return int(real_fgetxattr(fd, name, buf, size, position, options))
+
+        monkeypatch.setattr(hdf5_writer._libc, "fgetxattr", intercept_fgetxattr)
+    else:
+        monkeypatch.setattr(hdf5_writer._libc, boundary, _errno_stub(code))
+
+    with pytest.raises(OSError) as caught:
+        run_dataprep(build_config)
+    assert caught.value.errno == code
+    if boundary in ("fgetxattr_retry", "fgetxattr_recheck", "fgetxattr_recheck_unlabeled"):
+        assert size_calls == 2
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert (dataset.stat().st_ino, sidecar.stat().st_ino) == previous_inodes
+    if labeled_target is not None:
+        assert _read_darwin_xattr(labeled_target, "com.apple.quarantine") == label
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACL inheritance")
@@ -465,12 +782,14 @@ def test_create_cannot_bypass_inherited_deny(build_config: DataPrepConfig, case:
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS directory ACLs and flags")
-def test_guest_delete_child_deny_does_not_block_owner_export(
-    build_config: DataPrepConfig, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("kind", ["user", "group"])
+def test_unrelated_delete_child_deny_does_not_block_owner_export(
+    build_config: DataPrepConfig, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    principal = _unrelated_darwin_principal(kind)
     parent = build_config.output.path.parent
     parent.mkdir()
-    subprocess.run(["/bin/chmod", "+a", "guest deny delete_child", parent], check=True)
+    subprocess.run(["/bin/chmod", "+a", f"{principal} deny delete_child", parent], check=True)
 
     dataset = write(_samples(1, 2), build_config.output)
     assert inspect_dataset(dataset)["frames"] == 2
@@ -484,29 +803,22 @@ def test_guest_delete_child_deny_does_not_block_owner_export(
     # Rollback and staging cleanup still succeed when dataset rename fails.
     previous = dataset.read_bytes(), sidecar.read_bytes()
     build_config.recording_schema.episodes.ranges = [(1, 3)]
-    replace = Path.replace
-
-    def fail_dataset(source: Path, target: Path) -> Path:
-        if target.name != dataset.name:
-            return replace(source, target)
-        monkeypatch.setattr(Path, "replace", replace)
-        raise PermissionError("destination busy")
-
-    monkeypatch.setattr(Path, "replace", fail_dataset)
+    _fail_replace(monkeypatch, dataset.name, PermissionError("destination busy"))
     with pytest.raises(PermissionError, match="destination busy"):
         run_dataprep(build_config)
     assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
     assert set(parent.iterdir()) == {dataset, sidecar}
 
     # Unrelated principals remain subject to file-inheritance and staging privacy guards.
-    subprocess.run(["/bin/chmod", "+a", "guest deny write,file_inherit", parent], check=True)
+    subprocess.run(["/bin/chmod", "+a", f"{principal} deny write,file_inherit", parent], check=True)
     with pytest.raises(PermissionError, match="ACL"):
         run_dataprep(build_config)
     assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
 
     subprocess.run(["/bin/chmod", "-N", parent], check=True)
     subprocess.run(
-        ["/bin/chmod", "+a", "guest allow list,directory_inherit,only_inherit", parent], check=True
+        ["/bin/chmod", "+a", f"{principal} allow list,directory_inherit,only_inherit", parent],
+        check=True,
     )
     with pytest.raises(PermissionError, match="ACL"):
         run_dataprep(build_config)
@@ -525,7 +837,7 @@ def test_guest_delete_child_deny_does_not_block_owner_export(
         ("self", "delete_child", False),
         ("group", "delete_child", False),
         ("unknown", "delete_child", False),
-        ("guest_mbr_error", "delete_child", False),
+        ("unrelated_mbr_error", "delete_child", False),
         ("everyone", "readattr,directory_inherit,only_inherit", False),
         ("everyone", "readsecurity,directory_inherit,only_inherit", False),
         ("everyone", "uappnd", False),
@@ -551,14 +863,14 @@ def test_rebuild_rejects_directory_blocking_cleanup(
     def apply_restriction() -> None:
         if restriction == "uappnd":
             subprocess.run(["/usr/bin/chflags", "uappnd", dataset.parent], check=True)
-        elif principal == "unknown":
-            _set_unknown_uuid_deny_delete_child(dataset.parent)
+        elif restriction == "delete_child" and principal in _DARWIN_TEST_QUALIFIERS:
+            _set_darwin_deny_delete_child(dataset.parent, _DARWIN_TEST_QUALIFIERS[principal])
         else:
             acl_principal = (
                 pwd.getpwuid(os.geteuid()).pw_name
                 if principal == "self"
-                else "guest"
-                if principal == "guest_mbr_error"
+                else _unrelated_darwin_principal("user")
+                if principal == "unrelated_mbr_error"
                 else principal
             )
             subprocess.run(
@@ -566,7 +878,7 @@ def test_rebuild_rejects_directory_blocking_cleanup(
                 check=True,
             )
 
-    if principal == "guest_mbr_error":
+    if principal == "unrelated_mbr_error":
         monkeypatch.setattr(hdf5_writer._libc, "mbr_check_membership", lambda *_: errno.EIO)
 
     class RestrictParent:
@@ -583,15 +895,23 @@ def test_rebuild_rejects_directory_blocking_cleanup(
             build_config.output.metadata = {"access": late_restriction}
         else:
             apply_restriction()
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError) as caught:
             run_dataprep(build_config)
     finally:
         subprocess.run(restore, check=True)
+    guard_error: BaseException = caught.value
+    while guard_error.__context__ is not None:
+        guard_error = guard_error.__context__
+    assert isinstance(guard_error, PermissionError)
+    assert "may prevent rollback or staging cleanup" in str(guard_error)
     assert late_restriction.applied == late
     assert not dataset.with_suffix(".dimos_meta.json").exists()
     assert dataset.read_bytes() == previous
     if not late:  # A late restriction also blocks removal of the staging directory.
         assert list(dataset.parent.iterdir()) == [dataset]
+    else:
+        leftovers = [path for path in dataset.parent.iterdir() if path != dataset]
+        assert leftovers and all(path.is_dir() and not any(path.iterdir()) for path in leftovers)
 
 
 @pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])
