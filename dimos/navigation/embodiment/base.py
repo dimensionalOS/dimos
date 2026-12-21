@@ -65,9 +65,13 @@ class Embodiment:
     min_speed: float
     speed_clearance: float
     max_yaw_rate: float
-    # The gait plant, measured: ground speed ~= walk_gain * cmd - walk_slip above the stall
-    # band; below walk_slip_ramp the inverse fades to identity so a stop stays a stop.
+    # The gait plant, measured. A command shows after walk_dead_time, then the speed closes on
+    # it with walk_time_constant, changing no faster than command_slew, per (vx, vy, wz).
+    # Ground speed ~= walk_gain * cmd - walk_slip above the stall band; below walk_slip_ramp
+    # the inverse fades to identity so a stop stays a stop.
     command_slew: tuple[float, float, float]
+    walk_dead_time: tuple[float, float, float]
+    walk_time_constant: tuple[float, float, float]
     gait_band: tuple[float, float]
     walk_gain: float
     walk_slip: float
@@ -88,6 +92,14 @@ class Embodiment:
     envelope: tuple[tuple[float, float, float, float, float], ...] = ()
     # Extra swept width per rad-per-metre of curvature, so it survives a lattice pitch change.
     arc_inflate: float = 0.0
+
+    def coast(self, speed: float) -> float:
+        """How far the body walks after a stop command at `speed`: the dead time, then the
+        slower of the lag and the slew limit, on the slower walking axis."""
+        dead = max(self.walk_dead_time[:2])
+        lag = max(self.walk_time_constant[:2])
+        slew = min(self.command_slew[:2])
+        return speed * dead + max(speed * lag, speed * speed / (2.0 * slew))
 
     @property
     def half_diag(self) -> float:
