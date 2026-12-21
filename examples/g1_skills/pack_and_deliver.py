@@ -63,6 +63,11 @@ from examples.g1_skills.harness import (
 )
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
+from examples.g1_skills.tote_skills import (
+    ComposedDeliverTotePolicy,
+    WalkWithToteConfig,
+    WalkWithTotePolicy,
+)
 
 PolicyMode = Literal["privileged", "act"]
 
@@ -218,21 +223,29 @@ def detect_bottle_in_hand(
 
 @dataclass(frozen=True)
 class ACTSkillBundle:
-    """Frozen camera-only ACT checkpoints and per-skill receding-horizon execution settings."""
+    """Frozen camera-only checkpoints and per-skill receding-horizon execution settings.
+
+    Supports either monolithic ``carry_checkpoint`` (v1) or decomposed
+    ``grasp_tote_checkpoint`` + ``WalkWithTotePolicy`` + ``set_down_tote_checkpoint`` (v2).
+    """
 
     pick_checkpoint: Path
     place_checkpoint: Path
-    carry_checkpoint: Path
+    carry_checkpoint: Path | None = None
+    grasp_tote_checkpoint: Path | None = None
+    set_down_tote_checkpoint: Path | None = None
     device: str = "cpu"
     pick_exec_horizon: int = 4
     place_exec_horizon: int = 1
     carry_exec_horizon: int = 6
+    grasp_tote_exec_horizon: int = 4
+    set_down_tote_exec_horizon: int = 4
     temporal_ensemble_k: float = 0.0
 
 
 def make_act_policy_factory(bundle: ACTSkillBundle) -> Callable[[SkillVerb], SkillPolicy]:
-    """Load frozen ACT checkpoints once and return a ``G1SkillModule``-compatible policy factory."""
-    policies: dict[SkillVerb, VisuomotorSkillPolicy] = {
+    """Load frozen checkpoints once and return a ``G1SkillModule``-compatible policy factory."""
+    policies: dict[SkillVerb, SkillPolicy] = {
         "pick": VisuomotorSkillPolicy.from_checkpoint(
             bundle.pick_checkpoint,
             device=bundle.device,
@@ -245,13 +258,35 @@ def make_act_policy_factory(bundle: ACTSkillBundle) -> Callable[[SkillVerb], Ski
             temporal_ensemble_k=bundle.temporal_ensemble_k,
             exec_horizon=bundle.place_exec_horizon,
         ),
-        "carry": VisuomotorSkillPolicy.from_checkpoint(
+    }
+    if bundle.grasp_tote_checkpoint is not None and bundle.set_down_tote_checkpoint is not None:
+        grasp_pol = VisuomotorSkillPolicy.from_checkpoint(
+            bundle.grasp_tote_checkpoint,
+            device=bundle.device,
+            temporal_ensemble_k=bundle.temporal_ensemble_k,
+            exec_horizon=bundle.grasp_tote_exec_horizon,
+        )
+        set_down_pol = VisuomotorSkillPolicy.from_checkpoint(
+            bundle.set_down_tote_checkpoint,
+            device=bundle.device,
+            temporal_ensemble_k=bundle.temporal_ensemble_k,
+            exec_horizon=bundle.set_down_tote_exec_horizon,
+        )
+        policies["carry"] = ComposedDeliverTotePolicy(
+            grasp_pol, WalkWithTotePolicy(WalkWithToteConfig()), set_down_pol
+        )
+    elif bundle.carry_checkpoint is not None:
+        policies["carry"] = VisuomotorSkillPolicy.from_checkpoint(
             bundle.carry_checkpoint,
             device=bundle.device,
             temporal_ensemble_k=bundle.temporal_ensemble_k,
             exec_horizon=bundle.carry_exec_horizon,
-        ),
-    }
+        )
+    else:
+        raise ValueError(
+            "ACTSkillBundle requires either carry_checkpoint or both "
+            "grasp_tote_checkpoint and set_down_tote_checkpoint"
+        )
 
     def _factory(verb: SkillVerb) -> SkillPolicy:
         if verb == "reset":
@@ -326,18 +361,25 @@ def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVer
     device = _resolve_manifest_device(str(manifest.get("device", "auto")))
     ckpts = dict(manifest.get("checkpoints", {}))
     use_spawned_worker = bool(manifest.get("spawn_inference_worker", device == "mps"))
+    grasp_ckpt = ckpts.get("grasp_tote")
+    set_down_ckpt = ckpts.get("set_down_tote")
+    carry_ckpt = ckpts.get("carry")
     if use_spawned_worker:
         from examples.g1_skills.mps_worker import SpawnedACTPolicyClient
 
         client = SpawnedACTPolicyClient(
             pick_checkpoint=Path(str(ckpts["pick"])),
             place_checkpoint=Path(str(ckpts["place"])),
-            carry_checkpoint=Path(str(ckpts["carry"])),
+            carry_checkpoint=None if carry_ckpt is None else Path(str(carry_ckpt)),
+            grasp_tote_checkpoint=None if grasp_ckpt is None else Path(str(grasp_ckpt)),
+            set_down_tote_checkpoint=None if set_down_ckpt is None else Path(str(set_down_ckpt)),
             device=device,
             num_threads=num_threads,
             pick_exec_horizon=int(manifest.get("pick_exec_horizon", 4)),
             place_exec_horizon=int(manifest.get("place_exec_horizon", 2)),
             carry_exec_horizon=int(manifest.get("carry_exec_horizon", 6)),
+            grasp_tote_exec_horizon=int(manifest.get("grasp_tote_exec_horizon", 4)),
+            set_down_tote_exec_horizon=int(manifest.get("set_down_tote_exec_horizon", 4)),
             temporal_ensemble_k=float(manifest.get("temporal_ensemble_k", 0.0)),
             warmup=bool(manifest.get("warmup", True)),
         )
@@ -348,11 +390,15 @@ def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVer
     bundle = ACTSkillBundle(
         pick_checkpoint=Path(str(ckpts["pick"])),
         place_checkpoint=Path(str(ckpts["place"])),
-        carry_checkpoint=Path(str(ckpts["carry"])),
+        carry_checkpoint=None if carry_ckpt is None else Path(str(carry_ckpt)),
+        grasp_tote_checkpoint=None if grasp_ckpt is None else Path(str(grasp_ckpt)),
+        set_down_tote_checkpoint=None if set_down_ckpt is None else Path(str(set_down_ckpt)),
         device=device,
         pick_exec_horizon=int(manifest.get("pick_exec_horizon", 4)),
         place_exec_horizon=int(manifest.get("place_exec_horizon", 2)),
         carry_exec_horizon=int(manifest.get("carry_exec_horizon", 6)),
+        grasp_tote_exec_horizon=int(manifest.get("grasp_tote_exec_horizon", 4)),
+        set_down_tote_exec_horizon=int(manifest.get("set_down_tote_exec_horizon", 4)),
         temporal_ensemble_k=float(manifest.get("temporal_ensemble_k", 0.0)),
     )
     factory = make_act_policy_factory(bundle)
@@ -361,6 +407,11 @@ def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVer
             pol = factory(verb)
             if isinstance(pol, VisuomotorSkillPolicy):
                 _warmup_act_policy(pol, verb)
+            elif isinstance(pol, ComposedDeliverTotePolicy):
+                if isinstance(pol.grasp_policy, VisuomotorSkillPolicy):
+                    _warmup_act_policy(pol.grasp_policy, "carry")
+                if isinstance(pol.set_down_policy, VisuomotorSkillPolicy):
+                    _warmup_act_policy(pol.set_down_policy, "carry")
     return factory
 
 
@@ -675,11 +726,27 @@ def _run_pack_worker_batch(
         bundle = ACTSkillBundle(
             pick_checkpoint=Path(bundle_dict["pick_checkpoint"]),
             place_checkpoint=Path(bundle_dict["place_checkpoint"]),
-            carry_checkpoint=Path(bundle_dict["carry_checkpoint"]),
+            carry_checkpoint=(
+                Path(bundle_dict["carry_checkpoint"])
+                if bundle_dict.get("carry_checkpoint") is not None
+                else None
+            ),
+            grasp_tote_checkpoint=(
+                Path(bundle_dict["grasp_tote_checkpoint"])
+                if bundle_dict.get("grasp_tote_checkpoint") is not None
+                else None
+            ),
+            set_down_tote_checkpoint=(
+                Path(bundle_dict["set_down_tote_checkpoint"])
+                if bundle_dict.get("set_down_tote_checkpoint") is not None
+                else None
+            ),
             device=str(bundle_dict["device"]),
             pick_exec_horizon=int(bundle_dict["pick_exec_horizon"]),
             place_exec_horizon=int(bundle_dict["place_exec_horizon"]),
             carry_exec_horizon=int(bundle_dict["carry_exec_horizon"]),
+            grasp_tote_exec_horizon=int(bundle_dict.get("grasp_tote_exec_horizon", 4)),
+            set_down_tote_exec_horizon=int(bundle_dict.get("set_down_tote_exec_horizon", 4)),
             temporal_ensemble_k=float(bundle_dict["temporal_ensemble_k"]),
         )
         factory = make_act_policy_factory(bundle)
@@ -753,11 +820,23 @@ def evaluate_pack_and_deliver(
         {
             "pick_checkpoint": str(bundle.pick_checkpoint),
             "place_checkpoint": str(bundle.place_checkpoint),
-            "carry_checkpoint": str(bundle.carry_checkpoint),
+            "carry_checkpoint": (
+                None if bundle.carry_checkpoint is None else str(bundle.carry_checkpoint)
+            ),
+            "grasp_tote_checkpoint": (
+                None if bundle.grasp_tote_checkpoint is None else str(bundle.grasp_tote_checkpoint)
+            ),
+            "set_down_tote_checkpoint": (
+                None
+                if bundle.set_down_tote_checkpoint is None
+                else str(bundle.set_down_tote_checkpoint)
+            ),
             "device": bundle.device,
             "pick_exec_horizon": bundle.pick_exec_horizon,
             "place_exec_horizon": bundle.place_exec_horizon,
             "carry_exec_horizon": bundle.carry_exec_horizon,
+            "grasp_tote_exec_horizon": bundle.grasp_tote_exec_horizon,
+            "set_down_tote_exec_horizon": bundle.set_down_tote_exec_horizon,
             "temporal_ensemble_k": bundle.temporal_ensemble_k,
         }
         if bundle is not None
@@ -854,10 +933,14 @@ def main() -> None:
     parser.add_argument("--pick-checkpoint", type=Path, default=None)
     parser.add_argument("--place-checkpoint", type=Path, default=None)
     parser.add_argument("--carry-checkpoint", type=Path, default=None)
+    parser.add_argument("--grasp-tote-checkpoint", type=Path, default=None)
+    parser.add_argument("--set-down-tote-checkpoint", type=Path, default=None)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--pick-exec-horizon", type=int, default=4)
     parser.add_argument("--place-exec-horizon", type=int, default=1)
     parser.add_argument("--carry-exec-horizon", type=int, default=6)
+    parser.add_argument("--grasp-tote-exec-horizon", type=int, default=4)
+    parser.add_argument("--set-down-tote-exec-horizon", type=int, default=4)
     parser.add_argument("--temporal-ensemble-k", type=float, default=0.0)
     parser.add_argument("--max-pick-retries", type=int, default=1)
     parser.add_argument("--canonical-bottle-family", type=str, default=None)
@@ -876,18 +959,27 @@ def main() -> None:
 
     bundle: ACTSkillBundle | None = None
     if args.policy == "act":
-        if not (args.pick_checkpoint and args.place_checkpoint and args.carry_checkpoint):
+        has_carry = args.carry_checkpoint is not None
+        has_decomposed = (
+            args.grasp_tote_checkpoint is not None and args.set_down_tote_checkpoint is not None
+        )
+        if not (args.pick_checkpoint and args.place_checkpoint and (has_carry or has_decomposed)):
             raise SystemExit(
-                "--policy act requires --pick-checkpoint, --place-checkpoint, and --carry-checkpoint"
+                "--policy act requires --pick-checkpoint, --place-checkpoint, and either "
+                "--carry-checkpoint or both --grasp-tote-checkpoint and --set-down-tote-checkpoint"
             )
         bundle = ACTSkillBundle(
             pick_checkpoint=args.pick_checkpoint,
             place_checkpoint=args.place_checkpoint,
             carry_checkpoint=args.carry_checkpoint,
+            grasp_tote_checkpoint=args.grasp_tote_checkpoint,
+            set_down_tote_checkpoint=args.set_down_tote_checkpoint,
             device=args.device,
             pick_exec_horizon=args.pick_exec_horizon,
             place_exec_horizon=args.place_exec_horizon,
             carry_exec_horizon=args.carry_exec_horizon,
+            grasp_tote_exec_horizon=args.grasp_tote_exec_horizon,
+            set_down_tote_exec_horizon=args.set_down_tote_exec_horizon,
             temporal_ensemble_k=args.temporal_ensemble_k,
         )
 

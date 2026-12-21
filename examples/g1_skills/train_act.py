@@ -36,7 +36,13 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from examples.g1_skills.act_policy import ACTConfig, BackboneType, MultiCameraACT
+from examples.g1_skills.act_policy import (
+    DINOV2_IMAGE_SIZE,
+    ACTConfig,
+    BackboneType,
+    MultiCameraACT,
+    PolicyHeadType,
+)
 from examples.g1_skills.demo_dataset import (
     EpisodeMeta,
     NormalizerDeviceTensors,
@@ -121,6 +127,7 @@ def _evaluate_loader(
     normalizer_dev: NormalizerDeviceTensors,
     use_bf16: bool,
     max_batches: int | None = None,
+    use_spatial_goal: bool = False,
 ) -> dict[str, float]:
     model.eval()
     totals = {k: torch.zeros((), device=device, dtype=torch.float64) for k in ("loss", "l1_loss", "done_loss", "kl_loss")}
@@ -130,12 +137,19 @@ def _evaluate_loader(
         if use_bf16 and device.type == "cuda"
         else nullcontext()
     )
+    is_fm = model.config.policy_head == "flow_matching"
+    val_gen = torch.Generator(device=device).manual_seed(12345) if is_fm else None
     for batch in loader:
         batch_dev = prepare_batch_on_device(
-            batch, normalizer_dev, device, augment=False, proprio_noise_std=0.0
+            batch,
+            normalizer_dev,
+            device,
+            augment=False,
+            proprio_noise_std=0.0,
+            use_spatial_goal=use_spatial_goal,
         )
         with amp_ctx:
-            losses = model.compute_loss(batch_dev)
+            losses = model.compute_loss(batch_dev, eval_ode=is_fm, generator=val_gen)
         for key in totals:
             totals[key] = totals[key] + losses[key].detach().to(torch.float64)
         count += 1
@@ -178,7 +192,10 @@ def train_act(
     *,
     skill: str = "pick",
     backbone: BackboneType = "resnet18",
+    policy_head: PolicyHeadType = "act_cvae",
     pretrained: bool = False,
+    use_spatial_goal: bool = False,
+    flow_steps: int = 10,
     chunk_size: int = 16,
     proprio_history_steps: int = 1,
     proprio_history_stride: int = 2,
@@ -210,7 +227,7 @@ def train_act(
     resume_from: Path | None = None,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Train a multi-camera 10 Hz ACT skill policy and return summary metrics."""
+    """Train a multi-camera 10 Hz ACT / Flow-Matching skill policy and return summary metrics."""
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = _resolve_device(device_str)
@@ -224,13 +241,13 @@ def train_act(
         raise ValueError(f"No episodes found for skill={skill!r} in {[str(p) for p in data_dirs]}")
 
     train_eps, val_eps = _split_episodes(episodes, val_fraction=val_fraction, seed=seed)
-    emit_yaw = skill in ("place", "carry")
+    emit_yaw = skill in ("place", "carry", "grasp_tote", "set_down_tote")
 
     if resume_from is not None:
         ckpt = torch.load(resume_from, map_location="cpu", weights_only=False)
         cfg = ACTConfig.from_dict(ckpt["config"])
         normalizer = NormalizerStats.from_dict(ckpt["normalizer"])
-        # Skip ImageNet weight download on resume while preserving cfg.pretrained in metadata.
+        # Skip ImageNet/HF weight download on resume while preserving cfg.pretrained in metadata.
         model = MultiCameraACT(replace(cfg, pretrained=False)).to(device)
         model.config = cfg
         model.load_state_dict(ckpt["model_state"])
@@ -239,11 +256,13 @@ def train_act(
             ema_model.load_state_dict(ckpt["ema_state"])
     else:
         normalizer = compute_normalizer(train_eps)
+        img_size = DINOV2_IMAGE_SIZE if backbone == "dinov2_vits14" else DEFAULT_IMAGE_SIZE
         cfg = ACTConfig(
             skill=skill,
             backbone=backbone,
+            policy_head=policy_head,
             pretrained=pretrained,
-            image_size=DEFAULT_IMAGE_SIZE,
+            image_size=img_size,
             chunk_size=chunk_size,
             d_model=d_model,
             nhead=nhead,
@@ -256,6 +275,8 @@ def train_act(
             proprio_history_steps=proprio_history_steps,
             proprio_history_stride=proprio_history_stride,
             head_stride=head_stride,
+            use_spatial_goal=use_spatial_goal,
+            flow_steps=flow_steps,
         )
         model = MultiCameraACT(cfg).to(device)
         ema_model = copy.deepcopy(model)
@@ -274,6 +295,7 @@ def train_act(
         proprio_noise_std=proprio_noise_std,
         phase_boost=phase_boost,
         raw_tensors=use_gpu_aug,
+        use_spatial_goal=cfg.use_spatial_goal,
     )
     val_ds = SkillChunkDataset(
         val_eps,
@@ -284,6 +306,7 @@ def train_act(
         augment=False,
         preload_ram=preload_ram,
         raw_tensors=use_gpu_aug,
+        use_spatial_goal=cfg.use_spatial_goal,
     )
 
     eff_batch = min(batch_size, len(train_ds))
@@ -327,7 +350,9 @@ def train_act(
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
-        if use_backbone_scale and ("head_backbone" in name or "wrist_backbone" in name):
+        if use_backbone_scale and (
+            "head_backbone" in name or "wrist_backbone" in name or "dinov2" in name
+        ):
             backbone_params.append(p)
         else:
             other_params.append(p)
@@ -379,6 +404,7 @@ def train_act(
             device,
             augment=use_gpu_aug,
             proprio_noise_std=proprio_noise_std if use_gpu_aug else 0.0,
+            use_spatial_goal=cfg.use_spatial_goal,
         )
         optimizer.zero_grad(set_to_none=True)
         amp_ctx = (
@@ -416,6 +442,7 @@ def train_act(
                 normalizer_dev=normalizer_dev,
                 use_bf16=amp_enabled,
                 max_batches=None,
+                use_spatial_goal=cfg.use_spatial_goal,
             )
             last_val = val_metrics
             denom = max(1, running_n)
@@ -461,6 +488,9 @@ def train_act(
         "skill": skill,
         "device": str(device),
         "backbone": cfg.backbone,
+        "policy_head": cfg.policy_head,
+        "use_spatial_goal": cfg.use_spatial_goal,
+        "flow_steps": cfg.flow_steps,
         "pretrained": cfg.pretrained,
         "backbone_lr_scaled": use_backbone_scale,
         "gpu_augment": use_gpu_aug,
@@ -485,11 +515,22 @@ def train_act(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train multi-camera 10 Hz ACT policy for G1 skills")
-    parser.add_argument("--skill", choices=("pick", "place", "carry"), required=True)
+    parser.add_argument(
+        "--skill",
+        choices=("pick", "place", "carry", "grasp_tote", "set_down_tote"),
+        required=True,
+    )
     parser.add_argument("--data-dir", type=Path, action="append", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--backbone", choices=("resnet18", "conv_tiny"), default="resnet18")
+    parser.add_argument(
+        "--backbone", choices=("resnet18", "conv_tiny", "dinov2_vits14"), default="resnet18"
+    )
+    parser.add_argument(
+        "--policy-head", choices=("act_cvae", "flow_matching"), default="act_cvae"
+    )
     parser.add_argument("--pretrained", action="store_true")
+    parser.add_argument("--use-spatial-goal", action="store_true")
+    parser.add_argument("--flow-steps", type=int, default=10)
     parser.add_argument("--chunk-size", type=int, default=16)
     parser.add_argument("--proprio-history-steps", type=int, default=1)
     parser.add_argument("--proprio-history-stride", type=int, default=2)
@@ -527,7 +568,10 @@ def main() -> None:
         args.output_dir,
         skill=args.skill,
         backbone=args.backbone,
+        policy_head=args.policy_head,
         pretrained=args.pretrained,
+        use_spatial_goal=args.use_spatial_goal,
+        flow_steps=args.flow_steps,
         chunk_size=args.chunk_size,
         proprio_history_steps=args.proprio_history_steps,
         proprio_history_stride=args.proprio_history_stride,

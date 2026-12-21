@@ -53,22 +53,29 @@ from examples.g1_skills.visuomotor_codec import (
     NormalizerStats,
     depth_mm_to_channels,
     encode_observation,
+    render_spatial_goal_heatmap_np,
+    resolve_deployable_goal_uv,
     vec_to_action,
 )
 
-BackboneType = Literal["resnet18", "conv_tiny"]
+BackboneType = Literal["resnet18", "conv_tiny", "dinov2_vits14"]
+PolicyHeadType = Literal["act_cvae", "flow_matching"]
 
-# ImageNet statistics applied strictly to RGB channels (not depth/mask).
+# Native 4:3 DINOv2-ViT-S/14 resolution (16x12 = 192 patches, exact 640x480 aspect ratio).
+DINOV2_IMAGE_SIZE: tuple[int, int] = (224, 168)  # (width, height)
+
+# ImageNet statistics applied strictly to RGB channels (not depth/mask/goal_heatmap).
 _IMAGENET_MEAN = (0.485, 0.456, 0.406)
 _IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
 @dataclass(frozen=True)
 class ACTConfig:
-    """Architecture and chunking hyperparameters for multi-camera G1 ACT."""
+    """Architecture and chunking hyperparameters for multi-camera G1 ACT / Flow-Matching policies."""
 
     skill: str = "pick"
     backbone: BackboneType = "resnet18"
+    policy_head: PolicyHeadType = "act_cvae"
     pretrained: bool = False
     image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE
     chunk_size: int = 16
@@ -87,6 +94,8 @@ class ACTConfig:
     proprio_history_steps: int = 1
     proprio_history_stride: int = 2
     head_stride: int = 16
+    use_spatial_goal: bool = False
+    flow_steps: int = 10
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -227,13 +236,151 @@ def _make_backbone(
     raise ValueError(f"Unsupported backbone: {backbone}")
 
 
+class _SinusoidalTimeEmbedding(nn.Module):
+    """Continuous flow-time embedding mapping t in [0, 1] -> (B, d_model)."""
+
+    def __init__(self, d_model: int) -> None:
+        super().__init__()
+        self.d_model = d_model
+        self.mlp = nn.Sequential(
+            nn.Linear(d_model, d_model),
+            nn.SiLU(),
+            nn.Linear(d_model, d_model),
+        )
+
+    def forward(self, t: Tensor) -> Tensor:
+        half = self.d_model // 2
+        freqs = torch.exp(
+            torch.arange(half, device=t.device, dtype=torch.float32)
+            * (-math.log(10000.0) / max(1, half - 1))
+        )
+        args = t.float().unsqueeze(-1) * freqs.unsqueeze(0) * 100.0
+        emb = torch.cat([torch.sin(args), torch.cos(args)], dim=-1)
+        if emb.shape[-1] < self.d_model:
+            emb = nnf.pad(emb, (0, self.d_model - emb.shape[-1]))
+        return self.mlp(emb.to(dtype=self.mlp[0].weight.dtype))
+
+
+class _FlowDiTBlock(nn.Module):
+    """AdaLN-Zero Cross-Attention DiT block for Rectified Flow-Matching action chunks."""
+
+    def __init__(self, d_model: int, nhead: int, dim_feedforward: int, dropout: float) -> None:
+        super().__init__()
+        self.norm1 = nn.LayerNorm(d_model, elementwise_affine=False)
+        self.self_attn = nn.MultiheadAttention(
+            d_model, nhead, dropout=dropout, batch_first=True
+        )
+        self.norm2 = nn.LayerNorm(d_model, elementwise_affine=False)
+        self.cross_attn = nn.MultiheadAttention(
+            d_model, nhead, dropout=dropout, batch_first=True
+        )
+        self.norm3 = nn.LayerNorm(d_model, elementwise_affine=False)
+        self.ffn = nn.Sequential(
+            nn.Linear(d_model, dim_feedforward),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(dim_feedforward, d_model),
+            nn.Dropout(dropout),
+        )
+        self.adaln = nn.Sequential(nn.SiLU(), nn.Linear(d_model, 9 * d_model))
+        nn.init.zeros_(self.adaln[1].weight)
+        nn.init.zeros_(self.adaln[1].bias)
+
+    @staticmethod
+    def _modulate(x: Tensor, shift: Tensor, scale: Tensor) -> Tensor:
+        return x * (1.0 + scale.unsqueeze(1)) + shift.unsqueeze(1)
+
+    def forward(self, x: Tensor, memory: Tensor, t_emb: Tensor) -> Tensor:
+        s1, sc1, g1, s2, sc2, g2, s3, sc3, g3 = self.adaln(t_emb).chunk(9, dim=-1)
+        h1 = self._modulate(self.norm1(x), s1, sc1)
+        sa_out, _ = self.self_attn(h1, h1, h1, need_weights=False)
+        x = x + g1.unsqueeze(1) * sa_out
+
+        h2 = self._modulate(self.norm2(x), s2, sc2)
+        ca_out, _ = self.cross_attn(h2, memory, memory, need_weights=False)
+        x = x + g2.unsqueeze(1) * ca_out
+
+        h3 = self._modulate(self.norm3(x), s3, sc3)
+        x = x + g3.unsqueeze(1) * self.ffn(h3)
+        return x
+
+
+class _FlowMatchingHead(nn.Module):
+    """Conditional Rectified Flow-Matching velocity predictor over action chunks."""
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        nhead: int,
+        num_layers: int,
+        dim_feedforward: int,
+        dropout: float,
+        chunk_size: int,
+    ) -> None:
+        super().__init__()
+        self.d_model = d_model
+        self.chunk_size = chunk_size
+        self.time_embed = _SinusoidalTimeEmbedding(d_model)
+        self.action_in = nn.Linear(CONTINUOUS_ACTION_DIM, d_model)
+        self.blocks = nn.ModuleList(
+            [
+                _FlowDiTBlock(d_model, nhead, dim_feedforward, dropout)
+                for _ in range(num_layers)
+            ]
+        )
+        self.final_norm = nn.LayerNorm(d_model, elementwise_affine=False)
+        self.final_adaln = nn.Sequential(nn.SiLU(), nn.Linear(d_model, 2 * d_model))
+        nn.init.zeros_(self.final_adaln[1].weight)
+        nn.init.zeros_(self.final_adaln[1].bias)
+        self.vel_out = nn.Linear(d_model, CONTINUOUS_ACTION_DIM)
+        nn.init.zeros_(self.vel_out.weight)
+        nn.init.zeros_(self.vel_out.bias)
+
+    def forward(self, a_t: Tensor, t: Tensor, memory: Tensor) -> Tensor:
+        t_emb = self.time_embed(t)
+        pe = _sinusoidal_pos_embed_1d(a_t.shape[1], self.d_model, a_t.device).unsqueeze(0)
+        x = self.action_in(a_t) + pe.to(dtype=a_t.dtype)
+        for blk in self.blocks:
+            x = blk(x, memory, t_emb)
+        shift, scale = self.final_adaln(t_emb).chunk(2, dim=-1)
+        x = self.final_norm(x) * (1.0 + scale.unsqueeze(1)) + shift.unsqueeze(1)
+        return self.vel_out(x)
+
+
+class _HeadAuxStride14Stem(nn.Module):
+    """Exact stride-14 spatial CNN aligning head [norm_depth, valid_mask, (goal_heatmap)] to DINOv2 patches."""
+
+    def __init__(self, in_channels: int, out_dim: int) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv2d(in_channels, 64, kernel_size=4, stride=2, padding=1, bias=False),
+            nn.GroupNorm(8, 64),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(64, 128, kernel_size=7, stride=7, padding=0, bias=False),
+            nn.GroupNorm(16, 128),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(128, out_dim, kernel_size=1, bias=True),
+        )
+        # Small init keeps pretrained DINOv2 RGB features clean at step 0 while letting depth/goal learn fast.
+        last_conv = self.net[-1]
+        assert isinstance(last_conv, nn.Conv2d)
+        nn.init.normal_(last_conv.weight, std=0.02)
+        if last_conv.bias is not None:
+            nn.init.zeros_(last_conv.bias)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.net(x)
+
+
 class MultiCameraACT(nn.Module):
-    """CVAE Action Chunking Transformer operating on head RGB-D + bilateral wrist RGB."""
+    """Multi-camera visuomotor policy supporting both CVAE-ACT (v1) and DINOv2 + Flow-Matching (v2)."""
 
     def __init__(self, config: ACTConfig) -> None:
         super().__init__()
         self.config = config
         d = config.d_model
+        self._head_aux_channels = 3 if config.use_spatial_goal else 2
 
         self.register_buffer(
             "rgb_mean", torch.tensor(_IMAGENET_MEAN, dtype=torch.float32).view(1, 3, 1, 1)
@@ -242,13 +389,38 @@ class MultiCameraACT(nn.Module):
             "rgb_std", torch.tensor(_IMAGENET_STD, dtype=torch.float32).view(1, 3, 1, 1)
         )
 
-        # Visual encoders: dedicated 5-ch head RGB-D encoder + shared 3-ch wrist RGB encoder.
-        self.head_backbone = _make_backbone(
-            config.backbone, 5, d, config.pretrained, stride=config.head_stride
-        )
-        self.wrist_backbone = _make_backbone(config.backbone, 3, d, config.pretrained, stride=16)
-        self.head_proj = nn.Conv2d(int(self.head_backbone.out_channels), d, kernel_size=1)
-        self.wrist_proj = nn.Conv2d(int(self.wrist_backbone.out_channels), d, kernel_size=1)
+        # Visual encoders: either pretrained DINOv2-ViT-S/14 (batched across 3 RGB cams + stride-14 aux)
+        # or legacy ResNet-18 / conv_tiny (5-ch or 6-ch head + shared 3-ch wrist).
+        self.dinov2: nn.Module | None = None
+        self.head_aux_stem: nn.Module | None = None
+        self.head_backbone: nn.Module | None = None
+        self.wrist_backbone: nn.Module | None = None
+        if config.backbone == "dinov2_vits14":
+            import timm
+
+            self.dinov2 = timm.create_model(
+                "vit_small_patch14_dinov2.lvd142m",
+                pretrained=config.pretrained,
+                img_size=(DINOV2_IMAGE_SIZE[1], DINOV2_IMAGE_SIZE[0]),
+                num_classes=0,
+                dynamic_img_size=True,
+            )
+            embed_dim = int(getattr(self.dinov2, "embed_dim", 384))
+            self.head_proj = nn.Conv2d(embed_dim, d, kernel_size=1)
+            self.head_aux_stem = _HeadAuxStride14Stem(self._head_aux_channels, d)
+            # Compress 12x16 wrist patch grid -> 6x8 (48 tokens/wrist) to keep memory sharp and fast.
+            self.wrist_proj = nn.Conv2d(embed_dim, d, kernel_size=2, stride=2)
+        else:
+            self.head_backbone = _make_backbone(
+                config.backbone,
+                3 + self._head_aux_channels,
+                d,
+                config.pretrained,
+                stride=config.head_stride,
+            )
+            self.wrist_backbone = _make_backbone(config.backbone, 3, d, config.pretrained, stride=16)
+            self.head_proj = nn.Conv2d(int(self.head_backbone.out_channels), d, kernel_size=1)
+            self.wrist_proj = nn.Conv2d(int(self.wrist_backbone.out_channels), d, kernel_size=1)
 
         # Learned per-camera type embeddings: 0=head, 1=left_wrist, 2=right_wrist.
         self.camera_embed = nn.Embedding(3, d)
@@ -256,32 +428,9 @@ class MultiCameraACT(nn.Module):
         # Proprioception and goal token projections.
         self.proprio_proj = nn.Sequential(nn.Linear(PROPRIO_DIM, d), nn.LayerNorm(d), nn.GELU(), nn.Linear(d, d))
         self.goal_proj = nn.Sequential(nn.Linear(GOAL_DIM, d), nn.LayerNorm(d), nn.GELU(), nn.Linear(d, d))
-        self.latent_out_proj = nn.Linear(config.latent_dim, d)
         self.token_type_embed = nn.Embedding(3, d)  # 0=latent, 1=proprio, 2=goal
 
-        # Training-only CVAE encoder over [CLS, proprio, goal, action_chunk].
-        self.cvae_cls_embed = nn.Parameter(torch.zeros(1, 1, d))
-        nn.init.normal_(self.cvae_cls_embed, std=0.02)
-        self.cvae_proprio_proj = nn.Linear(PROPRIO_DIM, d)
-        self.cvae_goal_proj = nn.Linear(GOAL_DIM, d)
-        self.cvae_action_proj = nn.Linear(CONTINUOUS_ACTION_DIM, d)
-        cvae_layer = nn.TransformerEncoderLayer(
-            d_model=d,
-            nhead=config.nhead,
-            dim_feedforward=config.dim_feedforward,
-            dropout=config.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.cvae_encoder = nn.TransformerEncoder(
-            cvae_layer, num_layers=config.num_cvae_layers, enable_nested_tensor=False
-        )
-        self.cvae_latent_proj = nn.Linear(d, 2 * config.latent_dim)
-        nn.init.normal_(self.cvae_latent_proj.weight, std=0.01)
-        nn.init.zeros_(self.cvae_latent_proj.bias)
-
-        # Policy Transformer encoder + decoder.
+        # Policy observation Transformer encoder.
         enc_layer = nn.TransformerEncoderLayer(
             d_model=d,
             nhead=config.nhead,
@@ -294,21 +443,78 @@ class MultiCameraACT(nn.Module):
         self.encoder = nn.TransformerEncoder(
             enc_layer, num_layers=config.num_encoder_layers, enable_nested_tensor=False
         )
-        dec_layer = nn.TransformerDecoderLayer(
-            d_model=d,
-            nhead=config.nhead,
-            dim_feedforward=config.dim_feedforward,
-            dropout=config.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.decoder = nn.TransformerDecoder(dec_layer, num_layers=config.num_decoder_layers)
 
         self.action_queries = nn.Parameter(torch.zeros(1, config.chunk_size, d))
         nn.init.normal_(self.action_queries, std=0.02)
-        self.action_head = nn.Linear(d, CONTINUOUS_ACTION_DIM)
         self.done_head = nn.Linear(d, 1)
+
+        if config.policy_head == "flow_matching":
+            self.flow_head: _FlowMatchingHead | None = _FlowMatchingHead(
+                d_model=d,
+                nhead=config.nhead,
+                num_layers=config.num_decoder_layers,
+                dim_feedforward=config.dim_feedforward,
+                dropout=config.dropout,
+                chunk_size=config.chunk_size,
+            )
+            done_dec_layer = nn.TransformerDecoderLayer(
+                d_model=d,
+                nhead=config.nhead,
+                dim_feedforward=config.dim_feedforward,
+                dropout=config.dropout,
+                activation="gelu",
+                batch_first=True,
+                norm_first=True,
+            )
+            self.done_decoder: nn.TransformerDecoder | None = nn.TransformerDecoder(
+                done_dec_layer, num_layers=2
+            )
+            self.latent_out_proj = None
+            self.cvae_cls_embed = None
+            self.cvae_proprio_proj = None
+            self.cvae_goal_proj = None
+            self.cvae_action_proj = None
+            self.cvae_encoder = None
+            self.cvae_latent_proj = None
+            self.decoder = None
+            self.action_head = None
+        else:
+            self.flow_head = None
+            self.done_decoder = None
+            self.latent_out_proj = nn.Linear(config.latent_dim, d)
+            # Training-only CVAE encoder over [CLS, proprio, goal, action_chunk].
+            self.cvae_cls_embed = nn.Parameter(torch.zeros(1, 1, d))
+            nn.init.normal_(self.cvae_cls_embed, std=0.02)
+            self.cvae_proprio_proj = nn.Linear(PROPRIO_DIM, d)
+            self.cvae_goal_proj = nn.Linear(GOAL_DIM, d)
+            self.cvae_action_proj = nn.Linear(CONTINUOUS_ACTION_DIM, d)
+            cvae_layer = nn.TransformerEncoderLayer(
+                d_model=d,
+                nhead=config.nhead,
+                dim_feedforward=config.dim_feedforward,
+                dropout=config.dropout,
+                activation="gelu",
+                batch_first=True,
+                norm_first=True,
+            )
+            self.cvae_encoder = nn.TransformerEncoder(
+                cvae_layer, num_layers=config.num_cvae_layers, enable_nested_tensor=False
+            )
+            self.cvae_latent_proj = nn.Linear(d, 2 * config.latent_dim)
+            nn.init.normal_(self.cvae_latent_proj.weight, std=0.01)
+            nn.init.zeros_(self.cvae_latent_proj.bias)
+
+            dec_layer = nn.TransformerDecoderLayer(
+                d_model=d,
+                nhead=config.nhead,
+                dim_feedforward=config.dim_feedforward,
+                dropout=config.dropout,
+                activation="gelu",
+                batch_first=True,
+                norm_first=True,
+            )
+            self.decoder = nn.TransformerDecoder(dec_layer, num_layers=config.num_decoder_layers)
+            self.action_head = nn.Linear(d, CONTINUOUS_ACTION_DIM)
 
         # Emphasize grip XYZ (0..6) and jaw openings (18..20) slightly for millimeter grasp accuracy.
         weights = torch.ones(CONTINUOUS_ACTION_DIM, dtype=torch.float32)
@@ -329,6 +535,12 @@ class MultiCameraACT(nn.Module):
     def _encode_cvae(
         self, proprio: Tensor, goal: Tensor, actions_cont: Tensor, is_pad: Tensor | None
     ) -> tuple[Tensor, Tensor, Tensor]:
+        assert self.cvae_cls_embed is not None
+        assert self.cvae_proprio_proj is not None
+        assert self.cvae_goal_proj is not None
+        assert self.cvae_action_proj is not None
+        assert self.cvae_encoder is not None
+        assert self.cvae_latent_proj is not None
         b, k, _ = actions_cont.shape
         device = proprio.device
         cls = self.cvae_cls_embed.expand(b, -1, -1)
@@ -352,6 +564,132 @@ class MultiCameraACT(nn.Module):
         z = mu + torch.randn_like(std) * std
         return z, mu, logvar
 
+    def _encode_visual_tokens(
+        self,
+        head_rgbd: Tensor,
+        left_wrist_rgb: Tensor,
+        right_wrist_rgb: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        expected_c = 3 + self._head_aux_channels
+        if head_rgbd.shape[1] < expected_c:
+            # Backward-compatible zero goal heatmap channel if caller omitted it.
+            pad = torch.zeros(
+                (head_rgbd.shape[0], expected_c - head_rgbd.shape[1], head_rgbd.shape[2], head_rgbd.shape[3]),
+                device=head_rgbd.device,
+                dtype=head_rgbd.dtype,
+            )
+            head_rgbd = torch.cat([head_rgbd, pad], dim=1)
+        elif head_rgbd.shape[1] > expected_c:
+            head_rgbd = head_rgbd[:, :expected_c]
+
+        if self.dinov2 is not None and self.head_aux_stem is not None:
+            tgt_hw = (DINOV2_IMAGE_SIZE[1], DINOV2_IMAGE_SIZE[0])  # (168, 224)
+            head_rgb = head_rgbd[:, :3]
+            head_aux = head_rgbd[:, 3:]
+            left_rgb = left_wrist_rgb
+            right_rgb = right_wrist_rgb
+            if head_rgb.shape[-2:] != tgt_hw:
+                head_rgb = nnf.interpolate(head_rgb, size=tgt_hw, mode="bilinear", align_corners=False)
+                # Keep depth+valid crisp with nearest-neighbor; upsample spatial goal heatmap bilinearly.
+                depth_valid = nnf.interpolate(head_aux[:, :2], size=tgt_hw, mode="nearest")
+                if head_aux.shape[1] > 2:
+                    gmap = nnf.interpolate(head_aux[:, 2:], size=tgt_hw, mode="bilinear", align_corners=False)
+                    head_aux = torch.cat([depth_valid, gmap], dim=1)
+                else:
+                    head_aux = depth_valid
+            if left_rgb.shape[-2:] != tgt_hw:
+                left_rgb = nnf.interpolate(left_rgb, size=tgt_hw, mode="bilinear", align_corners=False)
+            if right_rgb.shape[-2:] != tgt_hw:
+                right_rgb = nnf.interpolate(right_rgb, size=tgt_hw, mode="bilinear", align_corners=False)
+
+            all_rgb = self._normalize_rgb(torch.cat([head_rgb, left_rgb, right_rgb], dim=0))
+            feats = self.dinov2.forward_features(all_rgb)  # type: ignore[operator]
+            n_prefix = int(getattr(self.dinov2, "num_prefix_tokens", 1))
+            patch_toks = feats[:, n_prefix:, :]  # (3B, 12*16, C)
+            gh, gw = tgt_hw[0] // 14, tgt_hw[1] // 14
+            patch_map = patch_toks.transpose(1, 2).reshape(all_rgb.shape[0], -1, gh, gw)
+            head_rgb_f, left_rgb_f, right_rgb_f = patch_map.chunk(3, dim=0)
+
+            head_feat = self.head_proj(head_rgb_f) + self.head_aux_stem(head_aux)
+            left_feat = self.wrist_proj(left_rgb_f)
+            right_feat = self.wrist_proj(right_rgb_f)
+        else:
+            assert self.head_backbone is not None and self.wrist_backbone is not None
+            head_rgb = self._normalize_rgb(head_rgbd[:, :3])
+            head_in = torch.cat([head_rgb, head_rgbd[:, 3:]], dim=1)
+            left_in = self._normalize_rgb(left_wrist_rgb)
+            right_in = self._normalize_rgb(right_wrist_rgb)
+
+            head_feat = self.head_proj(self.head_backbone(head_in))
+            wrists_feat = self.wrist_proj(self.wrist_backbone(torch.cat([left_in, right_in], dim=0)))
+            left_feat, right_feat = wrists_feat.chunk(2, dim=0)
+
+        head_tok = self._encode_camera_tokens(head_feat, 0)
+        left_tok = self._encode_camera_tokens(left_feat, 1)
+        right_tok = self._encode_camera_tokens(right_feat, 2)
+        return head_tok, left_tok, right_tok
+
+    def encode_memory(
+        self,
+        head_rgbd: Tensor,
+        left_wrist_rgb: Tensor,
+        right_wrist_rgb: Tensor,
+        proprio: Tensor,
+        goal: Tensor,
+        *,
+        z: Tensor | None = None,
+    ) -> Tensor:
+        """Encode multi-camera observations + proprioception + goal once into Transformer memory."""
+        device = proprio.device
+        d = self.config.d_model
+        proprio_seq = proprio.unsqueeze(1) if proprio.ndim == 2 else proprio
+        head_tok, left_tok, right_tok = self._encode_visual_tokens(
+            head_rgbd, left_wrist_rgb, right_wrist_rgb
+        )
+        p_tok = self.proprio_proj(proprio_seq) + self.token_type_embed.weight[1].view(1, 1, d)
+        if proprio_seq.shape[1] > 1:
+            p_tok = p_tok + _sinusoidal_pos_embed_1d(proprio_seq.shape[1], d, device).unsqueeze(0)
+        g_tok = self.goal_proj(goal).unsqueeze(1) + self.token_type_embed.weight[2].view(1, 1, d)
+
+        tokens: list[Tensor] = []
+        if self.latent_out_proj is not None and z is not None:
+            z_tok = self.latent_out_proj(z).unsqueeze(1) + self.token_type_embed.weight[0].view(1, 1, d)
+            tokens.append(z_tok)
+        tokens.extend([p_tok, g_tok, head_tok, left_tok, right_tok])
+        return self.encoder(torch.cat(tokens, dim=1))
+
+    def _predict_done_logits(self, memory: Tensor) -> Tensor:
+        assert self.done_decoder is not None
+        b = memory.shape[0]
+        queries = self.action_queries.expand(b, -1, -1)
+        q_pe = _sinusoidal_pos_embed_1d(self.config.chunk_size, self.config.d_model, memory.device).unsqueeze(0)
+        dec = self.done_decoder(queries + q_pe.to(dtype=queries.dtype), memory)
+        return self.done_head(dec).squeeze(-1)
+
+    def sample_flow_actions(
+        self,
+        memory: Tensor,
+        *,
+        flow_steps: int | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Integrate Rectified Flow ODE from Gaussian noise a_0 -> clean action chunk a_1."""
+        assert self.flow_head is not None
+        steps = max(1, int(self.config.flow_steps if flow_steps is None else flow_steps))
+        b = memory.shape[0]
+        a = torch.randn(
+            (b, self.config.chunk_size, CONTINUOUS_ACTION_DIM),
+            device=memory.device,
+            dtype=memory.dtype,
+            generator=generator,
+        )
+        dt = 1.0 / float(steps)
+        for step_i in range(steps):
+            t = torch.full((b,), float(step_i) / float(steps), device=memory.device, dtype=torch.float32)
+            v = self.flow_head(a, t, memory)
+            a = a + dt * v
+        return a
+
     def forward(
         self,
         head_rgbd: Tensor,
@@ -362,12 +700,26 @@ class MultiCameraACT(nn.Module):
         *,
         actions_cont: Tensor | None = None,
         is_pad: Tensor | None = None,
+        flow_steps: int | None = None,
+        generator: torch.Generator | None = None,
     ) -> dict[str, Tensor]:
         b = proprio.shape[0]
         device = proprio.device
         proprio_curr = proprio if proprio.ndim == 2 else proprio[:, -1]
-        proprio_seq = proprio.unsqueeze(1) if proprio.ndim == 2 else proprio
 
+        if self.config.policy_head == "flow_matching":
+            memory = self.encode_memory(head_rgbd, left_wrist_rgb, right_wrist_rgb, proprio, goal)
+            pred_done_logits = self._predict_done_logits(memory)
+            pred_cont = self.sample_flow_actions(memory, flow_steps=flow_steps, generator=generator)
+            zeros = torch.zeros((b, 1), device=device, dtype=proprio.dtype)
+            return {
+                "pred_cont": pred_cont,
+                "pred_done_logits": pred_done_logits,
+                "mu": zeros,
+                "logvar": zeros,
+            }
+
+        assert self.decoder is not None and self.action_head is not None
         if actions_cont is not None:
             z, mu, logvar = self._encode_cvae(proprio_curr, goal, actions_cont, is_pad)
         else:
@@ -375,33 +727,11 @@ class MultiCameraACT(nn.Module):
             mu = z
             logvar = z
 
-        # Normalize RGB channels while leaving metric depth + valid mask untouched.
-        head_rgb = self._normalize_rgb(head_rgbd[:, :3])
-        head_in = torch.cat([head_rgb, head_rgbd[:, 3:]], dim=1)
-        left_in = self._normalize_rgb(left_wrist_rgb)
-        right_in = self._normalize_rgb(right_wrist_rgb)
-
-        head_feat = self.head_proj(self.head_backbone(head_in))
-        # Batch left & right wrist through the shared wrist encoder in one pass.
-        wrists_feat = self.wrist_proj(self.wrist_backbone(torch.cat([left_in, right_in], dim=0)))
-        left_feat, right_feat = wrists_feat.chunk(2, dim=0)
-
-        head_tok = self._encode_camera_tokens(head_feat, 0)
-        left_tok = self._encode_camera_tokens(left_feat, 1)
-        right_tok = self._encode_camera_tokens(right_feat, 2)
-
-        d = self.config.d_model
-        z_tok = self.latent_out_proj(z).unsqueeze(1) + self.token_type_embed.weight[0].view(1, 1, d)
-        p_tok = self.proprio_proj(proprio_seq) + self.token_type_embed.weight[1].view(1, 1, d)
-        if proprio_seq.shape[1] > 1:
-            p_tok = p_tok + _sinusoidal_pos_embed_1d(proprio_seq.shape[1], d, device).unsqueeze(0)
-        g_tok = self.goal_proj(goal).unsqueeze(1) + self.token_type_embed.weight[2].view(1, 1, d)
-
-        src = torch.cat([z_tok, p_tok, g_tok, head_tok, left_tok, right_tok], dim=1)
-        memory = self.encoder(src)
-
+        memory = self.encode_memory(
+            head_rgbd, left_wrist_rgb, right_wrist_rgb, proprio, goal, z=z
+        )
         queries = self.action_queries.expand(b, -1, -1)
-        q_pe = _sinusoidal_pos_embed_1d(self.config.chunk_size, d, device).unsqueeze(0)
+        q_pe = _sinusoidal_pos_embed_1d(self.config.chunk_size, self.config.d_model, device).unsqueeze(0)
         decoded = self.decoder(queries + q_pe, memory)
 
         pred_cont = self.action_head(decoded)
@@ -413,7 +743,77 @@ class MultiCameraACT(nn.Module):
             "logvar": logvar,
         }
 
-    def compute_loss(self, batch: dict[str, Tensor], *, kl_scale: float = 1.0) -> dict[str, Tensor]:
+    def compute_loss(
+        self,
+        batch: dict[str, Tensor],
+        *,
+        kl_scale: float = 1.0,
+        eval_ode: bool = False,
+        generator: torch.Generator | None = None,
+    ) -> dict[str, Tensor]:
+        if self.config.policy_head == "flow_matching":
+            assert self.flow_head is not None
+            memory = self.encode_memory(
+                batch["head_rgbd"],
+                batch["left_wrist_rgb"],
+                batch["right_wrist_rgb"],
+                batch["proprio"],
+                batch["goal"],
+            )
+            target_cont = batch["actions_cont"].to(dtype=memory.dtype)
+            is_pad = batch["is_pad"].to(dtype=torch.bool)
+            valid_mask = (~is_pad).unsqueeze(-1).float()  # (B, K, 1)
+            b = target_cont.shape[0]
+            device = target_cont.device
+
+            # Logit-normal flow time distribution concentrates capacity on informative mid-ODE steps.
+            z_t = torch.randn((b,), device=device, dtype=torch.float32, generator=generator)
+            t = torch.sigmoid(z_t).clamp(1e-3, 1.0 - 1e-3)
+            t_b = t.view(b, 1, 1).to(dtype=memory.dtype)
+            a0 = torch.randn(
+                target_cont.shape, device=device, dtype=memory.dtype, generator=generator
+            )
+            a_t = (1.0 - t_b) * a0 + t_b * target_cont
+            u_t = target_cont - a0
+            v_pred = self.flow_head(a_t, t, memory)
+
+            per_elem_mse = (
+                (v_pred.float() - u_t.float()).pow(2) * self.action_loss_weights.float()
+            )
+            denom = (valid_mask.sum() * self.action_loss_weights.float().sum()).clamp(min=1.0)
+            fm_loss = (per_elem_mse * valid_mask).sum() / denom
+
+            pred_done_logits = self._predict_done_logits(memory)
+            pos_weight = torch.tensor(
+                [self.config.done_pos_weight], device=device, dtype=torch.float32
+            )
+            done_loss = nnf.binary_cross_entropy_with_logits(
+                pred_done_logits.float(),
+                batch["actions_done"].float(),
+                pos_weight=pos_weight,
+            )
+            total = fm_loss + self.config.done_loss_weight * done_loss
+            zero = torch.zeros((), device=device, dtype=torch.float32)
+
+            if eval_ode:
+                with torch.no_grad():
+                    pred_ode = self.sample_flow_actions(memory, generator=generator).float()
+                    per_elem_l1 = (
+                        nnf.l1_loss(pred_ode, batch["actions_cont"].float(), reduction="none")
+                        * self.action_loss_weights.float()
+                    )
+                    ode_l1 = (per_elem_l1 * valid_mask).sum() / denom
+            else:
+                ode_l1 = fm_loss.detach()
+
+            return {
+                "loss": total,
+                "l1_loss": ode_l1.detach(),
+                "fm_loss": fm_loss.detach(),
+                "done_loss": done_loss.detach(),
+                "kl_loss": zero,
+            }
+
         out = self.forward(
             batch["head_rgbd"],
             batch["left_wrist_rgb"],
@@ -586,7 +986,14 @@ class VisuomotorSkillPolicy:
 
         head_rgb = torch.from_numpy(obs.head_rgb).permute(2, 0, 1).float().div_(255.0)
         head_depth = torch.from_numpy(depth_mm_to_channels(obs.head_depth_mm))
-        head_rgbd = torch.cat([head_rgb, head_depth], dim=0).unsqueeze(0).to(self.device)
+        if self.config.use_spatial_goal:
+            uv = resolve_deployable_goal_uv(self._goal, proprio, sensors)
+            gmap = torch.from_numpy(
+                render_spatial_goal_heatmap_np(uv, self.config.image_size)
+            )
+            head_rgbd = torch.cat([head_rgb, head_depth, gmap], dim=0).unsqueeze(0).to(self.device)
+        else:
+            head_rgbd = torch.cat([head_rgb, head_depth], dim=0).unsqueeze(0).to(self.device)
         left_rgb = (
             torch.from_numpy(obs.left_wrist_rgb).permute(2, 0, 1).float().div_(255.0).unsqueeze(0).to(self.device)
         )

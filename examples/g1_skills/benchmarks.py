@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 from dimos.evals.environments.g1_packing import PackingConfig
 from dimos.robot.unitree.g1.motion_reference import CONTROL_RATE
 from dimos.robot.unitree.g1.skill_control import SkillGoal
-from examples.g1_skills.harness import EpisodeResult
+from examples.g1_skills.harness import EpisodeResult, SetDownStagingSpec
 
 SplitName = Literal["train", "dev", "eval"]
 PackLayout = Literal["office", "front_arc", "two_loose", "one_loose"]
@@ -187,6 +187,64 @@ class CarryCase:
     case_id: str
     split: SplitName
     sixth_slot_local_xy: tuple[float, float]
+    config: PackingConfig
+    goal: SkillGoal
+
+
+@dataclass(frozen=True)
+class GraspToteCase:
+    """One deterministic randomized standing 6-bottle ``GraspTote`` trial."""
+
+    case_id: str
+    split: SplitName
+    sixth_slot_local_xy: tuple[float, float]
+    config: PackingConfig
+    goal: SkillGoal
+
+
+@dataclass(frozen=True)
+class GraspToteGrade:
+    """Purely physical outcome grading for standing ``GraspTote`` (lift + tuck clear of Desk 10)."""
+
+    passed: bool
+    case_id: str
+    tote_lifted: bool
+    both_hands_clamped: bool
+    tucked_in_band: bool
+    bottles_inside_tote: int
+    total_bottles: int
+    tote_clearance_m: float
+    tote_tilt_deg: float
+    min_pelvis_z_m: float
+    elapsed_sim_s: float
+    reasons: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "case_id": self.case_id,
+            "tote_lifted": self.tote_lifted,
+            "both_hands_clamped": self.both_hands_clamped,
+            "tucked_in_band": self.tucked_in_band,
+            "bottles_inside_tote": self.bottles_inside_tote,
+            "total_bottles": self.total_bottles,
+            "tote_clearance_m": round(self.tote_clearance_m, 4),
+            "tote_tilt_deg": round(self.tote_tilt_deg, 2),
+            "min_pelvis_z_m": round(self.min_pelvis_z_m, 4),
+            "elapsed_sim_s": round(self.elapsed_sim_s, 3),
+            "reasons": list(self.reasons),
+        }
+
+
+@dataclass(frozen=True)
+class SetDownToteCase:
+    """One deterministic randomized standing Desk-11 ``SetDownTote`` trial."""
+
+    case_id: str
+    split: SplitName
+    sixth_slot_local_xy: tuple[float, float]
+    staging: SetDownStagingSpec
+    goal_xy_m: tuple[float, float]
     config: PackingConfig
     goal: SkillGoal
 
@@ -1178,6 +1236,260 @@ def grade_carry(
         tote_tilt_deg=float(last.tote.tilt_deg),
         min_pelvis_z_m=min_pelvis_z,
         elapsed_sim_s=result.elapsed_sim_s,
+        reasons=tuple(reasons),
+    )
+
+
+def generate_grasp_tote_split(
+    base_config: PackingConfig,
+    split: SplitName,
+    count: int = 16,
+    *,
+    start_idx: int = 0,
+    randomize_physics: bool = True,
+    randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
+    wide: bool = False,
+) -> list[GraspToteCase]:
+    """Generate disjoint standing ``GraspTote`` trials reusing the exact 6-bottle Carry distribution."""
+    carry_cases = generate_carry_split(
+        base_config,
+        split,
+        count=count,
+        start_idx=start_idx,
+        randomize_physics=randomize_physics,
+        randomize_delays=randomize_delays,
+        randomize_camera_noise=randomize_camera_noise,
+        wide=wide,
+    )
+    out: list[GraspToteCase] = []
+    for c in carry_cases:
+        cid = c.case_id.replace("_carry6", "_grasp_tote")
+        goal = SkillGoal(
+            verb="carry",
+            target_id=c.goal.target_id,
+            hand=None,
+            metadata={**c.goal.metadata, "case_id": cid, "subskill": "grasp_tote"},
+        )
+        out.append(
+            GraspToteCase(
+                case_id=cid,
+                split=c.split,
+                sixth_slot_local_xy=c.sixth_slot_local_xy,
+                config=c.config,
+                goal=goal,
+            )
+        )
+    return out
+
+
+def grade_grasp_tote(
+    result: EpisodeResult,
+    *,
+    case_id: str = "",
+    min_clearance_m: float = 0.08,
+    max_tote_tilt_deg: float = 18.0,
+    max_bottle_tilt_deg: float = 35.0,
+) -> GraspToteGrade:
+    """Grade standing ``GraspTote`` strictly on physical lift, bilateral hold, tuck & 6/6 bottles."""
+    reasons: list[str] = []
+    if result.fault is not None or not result.ticks:
+        reasons.append(result.fault or "no ticks recorded")
+        return GraspToteGrade(
+            passed=False,
+            case_id=case_id,
+            tote_lifted=False,
+            both_hands_clamped=False,
+            tucked_in_band=False,
+            bottles_inside_tote=0,
+            total_bottles=0,
+            tote_clearance_m=0.0,
+            tote_tilt_deg=180.0,
+            min_pelvis_z_m=0.0,
+            elapsed_sim_s=result.elapsed_sim_s,
+            reasons=tuple(reasons),
+        )
+
+    last_tick = result.ticks[-1]
+    last = last_tick.privileged
+    min_pelvis_z = float(min(rec.privileged.pelvis_pos_world[2] for rec in result.ticks))
+    clearance_m = float(last.tote.pos_world[2]) - float(last.source_height_m)
+    tote_lifted = (
+        last.contacts.tote_source_force <= 1e-6
+        and clearance_m >= min_clearance_m
+        and last.tote.tilt_deg <= max_tote_tilt_deg
+    )
+    left_pad_min = float(min(last.contacts.tote_pad_forces[0]))
+    right_pad_min = float(min(last.contacts.tote_pad_forces[1]))
+    both_clamped = left_pad_min >= 0.5 and right_pad_min >= 0.5
+    grip_mid = 0.5 * (last_tick.proprio.grips[0] + last_tick.proprio.grips[1])
+    tucked = (0.24 <= float(grip_mid[0]) <= 0.44) and (0.14 <= float(grip_mid[2]) <= 0.34)
+
+    tote_dims = result.config.site.tote_m
+    tote_floor_z = float(last.tote.pos_world[2]) + 0.009
+    inside_count = sum(
+        1
+        for snap in last.bottles.values()
+        if _inside_tote_xy(
+            snap.pos_world[:2], last.tote.pos_world, last.tote.quat_wxyz_world, tote_dims
+        )
+        and snap.tilt_deg <= max_bottle_tilt_deg
+        and abs(float(snap.pos_world[2]) - tote_floor_z) <= 0.032
+    )
+
+    if min_pelvis_z < 0.65:
+        reasons.append(f"robot lost balance (min_pelvis_z={min_pelvis_z:.3f}m)")
+    if not tote_lifted:
+        reasons.append(
+            f"tote not lifted clear (source_f={last.contacts.tote_source_force:.2f}N, "
+            f"clear={clearance_m:.3f}m, tilt={last.tote.tilt_deg:.1f}deg)"
+        )
+    if not both_clamped:
+        reasons.append(
+            f"tote not securely clamped by both hands (L_min={left_pad_min:.2f}N, R_min={right_pad_min:.2f}N)"
+        )
+    if not tucked:
+        reasons.append(
+            f"grips not tucked in carry band (mid_x={float(grip_mid[0]):.3f}m, mid_z={float(grip_mid[2]):.3f}m)"
+        )
+    if inside_count < len(last.bottles):
+        reasons.append(f"only {inside_count}/{len(last.bottles)} bottles upright inside tote")
+
+    return GraspToteGrade(
+        passed=len(reasons) == 0,
+        case_id=case_id,
+        tote_lifted=tote_lifted,
+        both_hands_clamped=both_clamped,
+        tucked_in_band=tucked,
+        bottles_inside_tote=inside_count,
+        total_bottles=len(last.bottles),
+        tote_clearance_m=clearance_m,
+        tote_tilt_deg=float(last.tote.tilt_deg),
+        min_pelvis_z_m=min_pelvis_z,
+        elapsed_sim_s=result.elapsed_sim_s,
+        reasons=tuple(reasons),
+    )
+
+
+def generate_set_down_tote_split(
+    base_config: PackingConfig,
+    split: SplitName,
+    count: int = 16,
+    *,
+    start_idx: int = 0,
+    randomize_physics: bool = True,
+    randomize_delays: bool = True,
+    randomize_camera_noise: bool = False,
+    wide: bool = False,
+) -> list[SetDownToteCase]:
+    """Generate disjoint randomized Desk-11 standoff ``SetDownTote`` trials.
+
+    Randomizes both the destination landing zone ``goal_xy_m`` across Desk 11 and the
+    robot's arrival standoff pose ``(x, y, yaw)`` + carry tuck height/offset so learned
+    ``SetDownTote`` policies generalize across arrival noise and arbitrary landing spots.
+    """
+    carry_cases = generate_carry_split(
+        base_config,
+        split,
+        count=count,
+        start_idx=start_idx,
+        randomize_physics=randomize_physics,
+        randomize_delays=randomize_delays,
+        randomize_camera_noise=randomize_camera_noise,
+        wide=wide,
+    )
+    out: list[SetDownToteCase] = []
+    for c in carry_cases:
+        rng = np.random.default_rng([int(c.config.seed), 77_321])
+        nom_gx, nom_gy = float(c.config.site.goal_xy_m[0]), float(c.config.site.goal_xy_m[1])
+        if wide:
+            gx = nom_gx + float(rng.uniform(-0.030, 0.055))
+            gy = nom_gy + float(rng.uniform(-0.140, 0.140))
+            err_x = float(rng.uniform(-0.045, 0.055))
+            err_y = float(rng.uniform(-0.050, 0.050))
+            yaw_err = float(rng.uniform(-0.085, 0.085))
+            carry_x = float(rng.uniform(0.335, 0.358))
+            carry_z = float(rng.uniform(0.215, 0.258))
+            tote_yaw_jit = float(rng.uniform(-0.04, 0.04))
+        else:
+            gx = nom_gx + float(rng.uniform(-0.020, 0.035))
+            gy = nom_gy + float(rng.uniform(-0.060, 0.060))
+            err_x = float(rng.uniform(-0.040, 0.040))
+            err_y = float(rng.uniform(-0.040, 0.040))
+            yaw_err = float(rng.uniform(-0.075, 0.075))
+            carry_x = float(rng.uniform(0.335, 0.355))
+            carry_z = float(rng.uniform(0.218, 0.250))
+            tote_yaw_jit = float(rng.uniform(-0.03, 0.03))
+
+        standoff_xy = (gx - 0.425 + err_x, gy + err_y)
+        cid = c.case_id.replace("_carry6", "_set_down_tote")
+        staging = SetDownStagingSpec(
+            standoff_xy_world=standoff_xy,
+            standoff_yaw_rad=yaw_err,
+            sixth_slot_local_xy=c.sixth_slot_local_xy,
+            carry_x_m=carry_x,
+            carry_z_m=carry_z,
+            tote_yaw_jitter_rad=tote_yaw_jit,
+        )
+        goal = SkillGoal(
+            verb="carry",
+            target_id=c.goal.target_id,
+            hand=None,
+            metadata={
+                "case_id": cid,
+                "goal_xy_m": (gx, gy),
+                "dest_height_m": float(c.config.site.destination.height),
+                "subskill": "set_down_tote",
+            },
+        )
+        out.append(
+            SetDownToteCase(
+                case_id=cid,
+                split=c.split,
+                sixth_slot_local_xy=c.sixth_slot_local_xy,
+                staging=staging,
+                goal_xy_m=(gx, gy),
+                config=c.config,
+                goal=goal,
+            )
+        )
+    return out
+
+
+def grade_set_down_tote(
+    result: EpisodeResult,
+    *,
+    case_id: str = "",
+    goal_xy_m: tuple[float, float] | None = None,
+    max_placement_err_m: float = 0.12,
+    max_bottle_tilt_deg: float = 35.0,
+) -> CarryGrade:
+    """Grade standing ``SetDownTote`` strictly on Desk-11 support, zero contact, accuracy & 6/6 bottles."""
+    grade = grade_carry(
+        result,
+        case_id=case_id,
+        max_placement_err_m=max_placement_err_m,
+        max_bottle_tilt_deg=max_bottle_tilt_deg,
+    )
+    if goal_xy_m is None or result.fault is not None or not result.ticks:
+        return grade
+    # Recompute placement error against the trial's randomized goal_xy_m (instead of static site.goal_xy_m).
+    last = result.ticks[-1].privileged
+    err_m = float(np.linalg.norm(last.tote.pos_world[:2] - np.asarray(goal_xy_m, dtype=np.float64)))
+    reasons = [r for r in grade.reasons if not r.startswith("placement error ")]
+    if err_m > max_placement_err_m:
+        reasons.append(f"placement error {err_m * 1000:.1f}mm > {max_placement_err_m * 1000:.0f}mm")
+    return CarryGrade(
+        passed=len(reasons) == 0,
+        case_id=grade.case_id,
+        tote_on_dest=grade.tote_on_dest,
+        zero_robot_contact_at_end=grade.zero_robot_contact_at_end,
+        bottles_inside_tote=grade.bottles_inside_tote,
+        total_bottles=grade.total_bottles,
+        placement_error_m=err_m,
+        tote_tilt_deg=grade.tote_tilt_deg,
+        min_pelvis_z_m=grade.min_pelvis_z_m,
+        elapsed_sim_s=grade.elapsed_sim_s,
         reasons=tuple(reasons),
     )
 

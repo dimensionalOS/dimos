@@ -37,17 +37,25 @@ import numpy as np
 from examples.g1_skills.benchmarks import (
     SplitName,
     generate_carry_split,
+    generate_grasp_tote_split,
     generate_pick_split,
     generate_place_split,
+    generate_set_down_tote_split,
     grade_carry,
+    grade_grasp_tote,
     grade_pick,
     grade_place,
+    grade_set_down_tote,
 )
 from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
 from examples.g1_skills.demo_dataset import save_episode_h5
 from examples.g1_skills.harness import G1SkillHarness, PerturbationFn, load_reference_config
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
+from examples.g1_skills.tote_skills import (
+    PrivilegedGraspToteTeacher,
+    PrivilegedSetDownToteTeacher,
+)
 from examples.g1_skills.visuomotor_codec import DEFAULT_IMAGE_SIZE
 
 
@@ -143,6 +151,28 @@ def _collect_worker_batch(
             randomize_camera_noise=randomize_camera_noise,
             wide=wide,
         )
+    elif skill == "grasp_tote":
+        all_cases = generate_grasp_tote_split(
+            base_cfg,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
+        )
+    elif skill == "set_down_tote":
+        all_cases = generate_set_down_tote_split(
+            base_cfg,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
+        )
     else:
         raise ValueError(f"Unsupported skill: {skill}")
 
@@ -201,9 +231,10 @@ def _collect_worker_batch(
                     case.config,
                     case.goal,
                     policy,
-                    max_seconds=12.0 if max_seconds is None else max_seconds,
+                    max_seconds=18.0 if max_seconds is None else max_seconds,
                     perturbation_fn=perturb,
                     record_decisions=True,
+                    record_privileged=True,
                     deferred_render=True,
                 )
                 grade = grade_pick(res, case_id=case.case_id)
@@ -228,6 +259,7 @@ def _collect_worker_batch(
                     ],
                     post_done_hold_ticks=25,
                     record_decisions=True,
+                    record_privileged=True,
                     hide_privileged=(pick_act is not None, False),
                     render_stages=(pick_act is not None, True),
                     deferred_render=(pick_act is None, True),
@@ -264,6 +296,59 @@ def _collect_worker_batch(
                     "pick_passed": pick_grade.passed,
                     "grade": place_grade.to_dict(),
                 }
+            elif skill == "grasp_tote":
+                carry_cfg = (
+                    CarryTeacherConfig(max_rim_retries=max_carry_retries)
+                    if max_carry_retries is not None
+                    else CarryTeacherConfig()
+                )
+                policy = PrivilegedGraspToteTeacher(carry_cfg)
+                res = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=18.0 if max_seconds is None else max_seconds,
+                    post_done_hold_ticks=25,
+                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                    record_decisions=True,
+                    record_privileged=True,
+                    deferred_render=True,
+                )
+                grade = grade_grasp_tote(res, case_id=case.case_id)
+                passed = grade.passed and (
+                    max_carry_retries is None or policy._rim_retries <= max_carry_retries
+                )
+                decisions = harness.render_decisions(res.decisions, case.config) if passed else ()
+                goal_for_save = case.goal
+                extra = {
+                    "final_phase": policy.phase,
+                    "rim_retries": int(policy._rim_retries),
+                    "grade": grade.to_dict(),
+                }
+            elif skill == "set_down_tote":
+                policy = PrivilegedSetDownToteTeacher(CarryTeacherConfig())
+                res = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=9.0 if max_seconds is None else max_seconds,
+                    post_done_hold_ticks=25,
+                    stage_set_down=case.staging,
+                    record_decisions=True,
+                    record_privileged=True,
+                    deferred_render=True,
+                )
+                grade = grade_set_down_tote(
+                    res, case_id=case.case_id, goal_xy_m=case.goal_xy_m
+                )
+                passed = grade.passed
+                decisions = harness.render_decisions(res.decisions, case.config) if passed else ()
+                goal_for_save = case.goal
+                extra = {
+                    "final_phase": policy.phase,
+                    "goal_xy_m": list(case.goal_xy_m),
+                    "grade": grade.to_dict(),
+                }
             else:
                 carry_cfg = (
                     CarryTeacherConfig(max_rim_retries=max_carry_retries)
@@ -279,6 +364,7 @@ def _collect_worker_batch(
                     post_done_hold_ticks=25,
                     load_loose_into_tote_slot=case.sixth_slot_local_xy,
                     record_decisions=True,
+                    record_privileged=True,
                     deferred_render=True,
                 )
                 grade = grade_carry(res, case_id=case.case_id)
@@ -437,7 +523,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Collect randomized multi-camera teacher demos for modular G1 skills"
     )
-    parser.add_argument("--skill", choices=("pick", "place", "carry"), required=True)
+    parser.add_argument(
+        "--skill",
+        choices=("pick", "place", "carry", "grasp_tote", "set_down_tote"),
+        required=True,
+    )
     parser.add_argument("--reset-json", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--split", choices=("train", "dev", "eval"), default="train")

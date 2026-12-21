@@ -1021,3 +1021,239 @@ def test_policy_needs_render_respects_will_infer() -> None:
     assert _policy_needs_render(_ChunkPolicy(True), record_decisions=True, deferred_render=True) is False
 
 
+def test_walk_with_tote_and_composed_deliver_policy_zero_privileged() -> None:
+    """WalkWithTotePolicy is strictly onboard (will_infer=False) and ComposedDeliverTotePolicy sequences cleanly."""
+    from examples.g1_skills.tote_skills import (
+        ComposedDeliverTotePolicy,
+        WalkWithToteConfig,
+        WalkWithTotePolicy,
+    )
+
+    walk = WalkWithTotePolicy(WalkWithToteConfig())
+    assert walk.will_infer() is False
+
+    # Arbitrary rotated desk layout: start facing +Y, destination 2.5 m away facing -Y.
+    p0 = _dummy_proprio(0)
+    q_start = Rotation.from_euler("z", 0.5 * np.pi).as_quat(scalar_first=True)
+    p_start = SkillProprioception(
+        ts=0.0,
+        encoder_q=p0.encoder_q,
+        wrists=p0.wrists,
+        wrist_quat=p0.wrist_quat,
+        grips=np.array([[0.345, 0.140, 0.220], [0.345, -0.140, 0.220]], dtype=np.float64),
+        openings=(0.0, 0.0),
+        finger_shaft_rad=(2.0, 2.0),
+        finger_effort=(0.5, 0.5),
+        torso_pitch=0.06,
+        pelvis_quat_wxyz=q_start,
+        pelvis_pos=np.array([0.0, 0.0, 0.775], dtype=np.float64),
+    )
+    goal = SkillGoal(
+        verb="carry",
+        target_id="/world/Handling/Tote",
+        hand=None,
+        metadata={"goal_xy_m": (1.5, -2.0), "dest_yaw_rad": -0.5 * np.pi, "dest_standoff_m": 0.425},
+    )
+    walk.reset(goal, p_start)
+    act0 = walk.act(p_start, sensors=None, privileged=None)
+    assert isinstance(act0, SkillAction)
+    # Backing up straight backward along -start_fwd -> negative vx, jaws stayed closed (0.0).
+    assert float(act0.drive[0]) < -0.10
+    assert act0.openings == (0.0, 0.0)
+    assert act0.done is False
+
+    # Verify ComposedDeliverTotePolicy transitions grasp -> walk (will_infer=False) -> set_down -> done.
+    class _OneStepPolicy:
+        def __init__(self, infer_flag: bool) -> None:
+            self._infer = infer_flag
+            self.calls = 0
+
+        def will_infer(self) -> bool:
+            return self._infer
+
+        def reset(self, _g: SkillGoal, _p: SkillProprioception) -> None:
+            pass
+
+        def act(
+            self, proprio: SkillProprioception, *, sensors: SkillSensorPacket | None = None, privileged: Any = None
+        ) -> SkillAction:
+            _ = (sensors, privileged)
+            self.calls += 1
+            return SkillAction.from_grips(
+                grips=proprio.grips, wrist_quat=proprio.wrist_quat, openings=(0.0, 0.0), done=True
+            )
+
+    g_pol = _OneStepPolicy(True)
+    w_pol = _OneStepPolicy(False)
+    s_pol = _OneStepPolicy(True)
+    comp = ComposedDeliverTotePolicy(g_pol, w_pol, s_pol)
+    comp.reset(goal, p_start)
+    assert comp.active_stage == "grasp_tote" and comp.will_infer() is True
+    a1 = comp.act(p_start)
+    assert a1.done is False and comp.active_stage == "walk_with_tote" and comp.will_infer() is False
+    a2 = comp.act(p_start)
+    assert a2.done is False and comp.active_stage == "set_down_tote" and comp.will_infer() is True
+    a3 = comp.act(p_start)
+    assert a3.done is True
+    assert g_pol.calls == 1 and w_pol.calls == 1 and s_pol.calls == 1
+
+
+def test_flow_matching_dinov2_and_spatial_goal_heatmap_end_to_end(tmp_path: Path) -> None:
+    """Flow-Matching head + 2D spatial goal heatmap trains, saves, loads, and infers cleanly; DINOv2-S/14 forward matches."""
+    from examples.g1_skills.demo_dataset import (
+        NormalizerDeviceTensors,
+        prepare_batch_on_device,
+        save_episode_arrays_h5,
+    )
+    from examples.g1_skills.visuomotor_codec import (
+        project_world_point_to_head_uv,
+        render_spatial_goal_heatmap_np,
+        resolve_deployable_goal_uv,
+    )
+
+    # 1. Verify onboard FK projection lands inside [0, 1]^2 for Desk 10 tote center.
+    p = _dummy_proprio(0)
+    p_desk10 = SkillProprioception(
+        ts=0.0,
+        encoder_q=np.zeros(29, dtype=np.float64),
+        wrists=p.wrists,
+        wrist_quat=p.wrist_quat,
+        grips=p.grips,
+        openings=(1.0, 1.0),
+        finger_shaft_rad=(5.4, 5.4),
+        finger_effort=(0.0, 0.0),
+        torso_pitch=0.0,
+        pelvis_quat_wxyz=Rotation.from_euler("z", np.pi).as_quat(scalar_first=True),
+        pelvis_pos=np.array([-0.152, 0.520, 0.793], dtype=np.float64),
+    )
+    uv = project_world_point_to_head_uv((-0.595, 0.520, 0.815), p_desk10)
+    assert uv is not None and 0.40 <= uv[0] <= 0.65 and 0.40 <= uv[1] <= 0.65
+    gmap = render_spatial_goal_heatmap_np(uv, (160, 120))
+    assert gmap.shape == (1, 120, 160) and float(gmap.max()) > 0.95
+
+    # Deployable resolver uses goal_xy_m onboard for set_down_tote (zero privileged state).
+    p_desk11 = SkillProprioception(
+        ts=0.0,
+        encoder_q=np.zeros(29, dtype=np.float64),
+        wrists=p.wrists,
+        wrist_quat=p.wrist_quat,
+        grips=p.grips,
+        openings=(0.0, 0.0),
+        finger_shaft_rad=(2.0, 2.0),
+        finger_effort=(0.5, 0.5),
+        torso_pitch=0.06,
+        pelvis_quat_wxyz=Rotation.from_euler("z", 0.0).as_quat(scalar_first=True),
+        pelvis_pos=np.array([0.828, 0.520, 0.793], dtype=np.float64),
+    )
+    sd_goal = SkillGoal(
+        verb="carry",
+        target_id="/world/Handling/Tote",
+        metadata={"subskill": "set_down_tote", "goal_xy_m": (1.253, 0.520), "dest_height_m": 0.777},
+    )
+    sd_uv = resolve_deployable_goal_uv(sd_goal, p_desk11, _dummy_sensors(0))
+    assert sd_uv is not None and 0.35 <= sd_uv[0] <= 0.65 and 0.35 <= sd_uv[1] <= 0.65
+
+    # 2. Save episodes with goal_uv, train Flow-Matching + spatial goal offline on CPU, load & infer.
+    data_dir = tmp_path / "fm_demos"
+    for ep in range(3):
+        t_len = 10
+        rng = np.random.default_rng(ep + 500)
+        save_episode_arrays_h5(
+            data_dir / "episodes" / f"set_down_tote_{ep:03d}.h5",
+            episode_id=f"set_down_tote_{ep:03d}",
+            skill="set_down_tote",
+            seed=200_000 + ep,
+            source="teacher",
+            head_rgb=rng.integers(0, 255, size=(t_len, 120, 160, 3), dtype=np.uint8),
+            head_depth_mm=rng.integers(400, 1400, size=(t_len, 120, 160), dtype=np.uint16),
+            left_wrist_rgb=rng.integers(0, 255, size=(t_len, 120, 160, 3), dtype=np.uint8),
+            right_wrist_rgb=rng.integers(0, 255, size=(t_len, 120, 160, 3), dtype=np.uint8),
+            proprio=rng.normal(0.0, 0.1, size=(t_len, PROPRIO_DIM)).astype(np.float32),
+            goal=encode_goal(sd_goal),
+            actions=rng.normal(0.0, 0.1, size=(t_len, ACTION_DIM)).astype(np.float32),
+            sim_time=np.arange(t_len, dtype=np.float32) * 0.1,
+            goal_uv=np.tile(np.array([[0.52, 0.51]], dtype=np.float32), (t_len, 1)),
+        )
+
+    out_dir = tmp_path / "fm_run"
+    summary = train_act(
+        [data_dir],
+        out_dir,
+        skill="set_down_tote",
+        backbone="conv_tiny",
+        policy_head="flow_matching",
+        use_spatial_goal=True,
+        flow_steps=4,
+        pretrained=False,
+        chunk_size=8,
+        d_model=64,
+        nhead=4,
+        num_encoder_layers=2,
+        num_decoder_layers=2,
+        dim_feedforward=128,
+        batch_size=8,
+        steps=4,
+        eval_every=2,
+        warmup_steps=1,
+        num_workers=0,
+        preload_ram=True,
+        device_str="cpu",
+        use_bf16=False,
+    )
+    assert summary["policy_head"] == "flow_matching"
+    assert summary["use_spatial_goal"] is True
+    pol = VisuomotorSkillPolicy.from_checkpoint(
+        Path(summary["best_checkpoint"]), device="cpu", temporal_ensemble_k=0.0, exec_horizon=4
+    )
+    pol.reset(sd_goal, p_desk11)
+    act = pol.act(p_desk11, sensors=_dummy_sensors(1), privileged=None)
+    assert isinstance(act, SkillAction)
+
+    # 3. Verify GPU/raw_tensors spatial goal heatmap prep produces 6-channel head_rgbd cleanly.
+    metas = discover_episodes([data_dir], skill="set_down_tote")
+    norm = compute_normalizer(metas)
+    raw_ds = SkillChunkDataset(
+        metas, norm, chunk_size=8, raw_tensors=True, use_spatial_goal=True
+    )
+    sample0 = raw_ds[0]
+    batch = {k: v.unsqueeze(0) for k, v in sample0.items()}
+    prep = prepare_batch_on_device(
+        batch,
+        NormalizerDeviceTensors.from_stats(norm, torch.device("cpu")),
+        torch.device("cpu"),
+        augment=True,
+        use_spatial_goal=True,
+    )
+    assert prep["head_rgbd"].shape == (1, 6, 120, 160)
+
+    # 4. Verify DINOv2-ViT-S/14 + Flow-Matching + Spatial Goal forward pass (offline pretrained=False).
+    dino_cfg = ACTConfig(
+        skill="grasp_tote",
+        backbone="dinov2_vits14",
+        policy_head="flow_matching",
+        pretrained=False,
+        use_spatial_goal=True,
+        flow_steps=2,
+        chunk_size=8,
+        d_model=192,
+        nhead=6,
+        num_encoder_layers=1,
+        num_decoder_layers=1,
+        dim_feedforward=384,
+    )
+    dino_model = MultiCameraACT(dino_cfg).eval()
+    with torch.inference_mode():
+        # Feed 120x160 (legacy) tensors and verify seamless auto-resize to 168x224 inside DINOv2 path.
+        out = dino_model(
+            torch.rand(1, 6, 120, 160),
+            torch.rand(1, 3, 120, 160),
+            torch.rand(1, 3, 120, 160),
+            torch.randn(1, PROPRIO_DIM),
+            torch.zeros(1, GOAL_DIM),
+        )
+    assert out["pred_cont"].shape == (1, 8, CONTINUOUS_ACTION_DIM)
+    assert out["pred_done_logits"].shape == (1, 8)
+    assert torch.isfinite(out["pred_cont"]).all()
+
+
+

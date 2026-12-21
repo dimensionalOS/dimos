@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -39,9 +40,11 @@ from examples.g1_skills.visuomotor_codec import (
     PROPRIO_DIM,
     NormalizerStats,
     action_to_vec,
+    compute_teacher_goal_uv,
     depth_mm_to_channels,
     encode_goal,
     encode_observation,
+    render_spatial_goal_heatmap_np,
 )
 
 
@@ -84,6 +87,7 @@ def save_episode_h5(
     proprio = np.empty((num_steps, PROPRIO_DIM), dtype=np.float32)
     actions = np.empty((num_steps, ACTION_DIM), dtype=np.float32)
     sim_time = np.empty((num_steps,), dtype=np.float32)
+    goal_uv = np.full((num_steps, 2), -1.0, dtype=np.float32)
     goal_vec = encode_goal(goal)
 
     for idx, rec in enumerate(decisions):
@@ -95,6 +99,11 @@ def save_episode_h5(
         proprio[idx] = obs.proprio
         actions[idx] = action_to_vec(rec.action)
         sim_time[idx] = float(rec.sim_time)
+        intr = rec.sensors.head_intrinsics if rec.sensors is not None else None
+        uv = compute_teacher_goal_uv(skill, goal, rec.proprio, rec.privileged, intrinsics=intr)
+        if uv is not None:
+            goal_uv[idx, 0] = uv[0]
+            goal_uv[idx, 1] = uv[1]
 
     return save_episode_arrays_h5(
         path,
@@ -112,6 +121,7 @@ def save_episode_h5(
         sim_time=sim_time,
         extra_attrs=extra_attrs,
         intervention_mask=intervention_mask,
+        goal_uv=goal_uv,
     )
 
 
@@ -132,6 +142,7 @@ def save_episode_arrays_h5(
     sim_time: NDArray[np.float32],
     extra_attrs: dict[str, Any] | None = None,
     intervention_mask: NDArray[np.bool_] | None = None,
+    goal_uv: NDArray[np.float32] | None = None,
 ) -> EpisodeMeta:
     """Atomically write pre-encoded episode arrays to an HDF5 file."""
     num_steps = int(actions.shape[0])
@@ -172,6 +183,8 @@ def save_episode_arrays_h5(
             f.create_dataset(
                 "intervention_mask", data=np.asarray(intervention_mask, dtype=np.bool_)
             )
+        if goal_uv is not None:
+            f.create_dataset("goal_uv", data=np.asarray(goal_uv, dtype=np.float32))
 
     tmp_path.replace(path)
     return EpisodeMeta(
@@ -249,6 +262,7 @@ class _LoadedEpisode:
     __slots__ = (
         "actions",
         "goal",
+        "goal_uv",
         "head_depth_mm",
         "head_rgb",
         "intervention_mask",
@@ -269,6 +283,11 @@ class _LoadedEpisode:
             self.intervention_mask: NDArray[np.bool_] | None = (
                 np.asarray(f["intervention_mask"][:], dtype=np.bool_)
                 if "intervention_mask" in f
+                else None
+            )
+            self.goal_uv: NDArray[np.float32] | None = (
+                np.asarray(f["goal_uv"][:], dtype=np.float32)
+                if "goal_uv" in f
                 else None
             )
 
@@ -354,6 +373,38 @@ def _augment_depth_mm_batch(depth_mm: torch.Tensor) -> torch.Tensor:
     return d.round_().clamp_(0.0, 65535.0)
 
 
+def _render_goal_heatmap_batch(
+    goal_uv: torch.Tensor,
+    h: int,
+    w: int,
+    *,
+    augment: bool = False,
+) -> torch.Tensor:
+    """Synthesize ``(B, 1, H, W)`` 2D Gaussian spatial goal heatmaps on GPU with detector jitter."""
+    b = goal_uv.shape[0]
+    dev = goal_uv.device
+    valid = (goal_uv[:, 0] >= 0.0) & (goal_uv[:, 1] >= 0.0)
+    u = goal_uv[:, 0].float()
+    v = goal_uv[:, 1].float()
+    if augment:
+        # ±12 px detector jitter (at 224x168) + sigma randomization + 15% dropout for robustness.
+        u = (u + torch.randn((b,), device=dev) * 0.028).clamp(0.0, 1.0)
+        v = (v + torch.randn((b,), device=dev) * 0.036).clamp(0.0, 1.0)
+        sigma = torch.empty((b, 1, 1), device=dev).uniform_(0.032, 0.065)
+        keep = valid & (torch.rand((b,), device=dev) >= 0.15)
+    else:
+        sigma = torch.full((b, 1, 1), 0.045, device=dev)
+        keep = valid
+
+    xs = (torch.arange(w, device=dev, dtype=torch.float32) + 0.5) / float(w)
+    ys = (torch.arange(h, device=dev, dtype=torch.float32) + 0.5) / float(h)
+    dx2 = (xs.view(1, 1, w) - u.view(b, 1, 1)).pow(2)
+    dy2 = (ys.view(1, h, 1) - v.view(b, 1, 1)).pow(2)
+    gmap = torch.exp(-0.5 * (dx2 + dy2) / sigma.pow(2).clamp(min=1e-5))
+    gmap = gmap * keep.float().view(b, 1, 1)
+    return gmap.unsqueeze(1)
+
+
 @torch.no_grad()
 def prepare_batch_on_device(
     batch: dict[str, torch.Tensor],
@@ -362,6 +413,7 @@ def prepare_batch_on_device(
     *,
     augment: bool = False,
     proprio_noise_std: float = 0.0,
+    use_spatial_goal: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Move a raw or pre-encoded batch to ``device`` and run vectorized GPU augmentation."""
     if "head_rgbd" in batch:
@@ -416,7 +468,21 @@ def prepare_batch_on_device(
     depth_m = depth_mm * 0.001
     valid = ((depth_m >= DEPTH_MIN_M) & (depth_m <= DEPTH_MAX_M)).float()
     norm = ((depth_m - DEPTH_MIN_M) / (DEPTH_MAX_M - DEPTH_MIN_M)).clamp_(0.0, 1.0) * valid
-    head_rgbd = torch.cat([head_rgb, norm.unsqueeze(1), valid.unsqueeze(1)], dim=1)
+    head_parts = [head_rgb, norm.unsqueeze(1), valid.unsqueeze(1)]
+    if use_spatial_goal:
+        if "goal_uv" in batch:
+            goal_uv_dev = batch["goal_uv"].to(device, non_blocking=True)
+            gmap = _render_goal_heatmap_batch(
+                goal_uv_dev, head_rgb.shape[2], head_rgb.shape[3], augment=augment
+            )
+        else:
+            gmap = torch.zeros(
+                (head_rgb.shape[0], 1, head_rgb.shape[2], head_rgb.shape[3]),
+                device=device,
+                dtype=head_rgb.dtype,
+            )
+        head_parts.append(gmap)
+    head_rgbd = torch.cat(head_parts, dim=1)
 
     return {
         "head_rgbd": head_rgbd,
@@ -446,6 +512,7 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         proprio_noise_std: float = 0.002,
         phase_boost: float = 1.0,
         raw_tensors: bool = False,
+        use_spatial_goal: bool = False,
     ) -> None:
         if not episodes:
             raise ValueError("SkillChunkDataset requires at least one episode")
@@ -459,10 +526,18 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         self.proprio_noise_std = float(proprio_noise_std)
         self.phase_boost = max(1.0, float(phase_boost))
         self.raw_tensors = bool(raw_tensors)
+        self.use_spatial_goal = bool(use_spatial_goal)
 
-        self._ram_cache: list[_LoadedEpisode] | None = (
-            [_LoadedEpisode(meta.path) for meta in self.episodes] if preload_ram else None
-        )
+        if preload_ram:
+            if len(self.episodes) >= 16:
+                with ThreadPoolExecutor(max_workers=12) as pool:
+                    self._ram_cache: list[_LoadedEpisode] | None = list(
+                        pool.map(lambda m: _LoadedEpisode(m.path), self.episodes)
+                    )
+            else:
+                self._ram_cache = [_LoadedEpisode(meta.path) for meta in self.episodes]
+        else:
+            self._ram_cache = None
         # Build flat index table (ep_idx, step_t) plus per-sample sampling weights.
         # When an episode includes an explicit ``intervention_mask`` (true DAgger recovery),
         # apply ``meta.weight`` selectively to the intervention/recovery windows rather than
@@ -595,6 +670,11 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
                 else ep.proprio[hist_indices].copy()
             )
             goal_np = ep.goal
+            goal_uv_np = (
+                ep.goal_uv[t].copy()
+                if ep.goal_uv is not None
+                else np.array([-1.0, -1.0], dtype=np.float32)
+            )
             ep_actions = ep.actions
             num_steps = ep_actions.shape[0]
         else:
@@ -611,6 +691,11 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
                     [np.asarray(p_dset[i], dtype=np.float32) for i in hist_indices], axis=0
                 )
             goal_np = np.asarray(f["goal"][:], dtype=np.float32)
+            goal_uv_np = (
+                np.asarray(f["goal_uv"][t], dtype=np.float32)
+                if "goal_uv" in f
+                else np.array([-1.0, -1.0], dtype=np.float32)
+            )
             ep_actions = f["actions"]
             num_steps = int(ep_actions.shape[0])
 
@@ -648,6 +733,7 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
                 "goal": torch.from_numpy(
                     np.ascontiguousarray(goal_np, dtype=np.float32).reshape(GOAL_DIM)
                 ),
+                "goal_uv": torch.from_numpy(np.ascontiguousarray(goal_uv_np, dtype=np.float32)),
                 "actions_cont": torch.from_numpy(actions_cont_norm.astype(np.float32, copy=False)),
                 "actions_done": torch.from_numpy(actions_done),
                 "is_pad": torch.from_numpy(is_pad),
@@ -685,25 +771,6 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         head_rgb_t = torch.from_numpy(head_rgb_np).permute(2, 0, 1).float().div_(255.0)
         left_rgb_t = torch.from_numpy(left_rgb_np).permute(2, 0, 1).float().div_(255.0)
         right_rgb_t = torch.from_numpy(right_rgb_np).permute(2, 0, 1).float().div_(255.0)
-        if self.raw_tensors:
-            actions_cont_norm = (
-                actions_cont - self.normalizer.action_mean[None, :]
-            ) / self.normalizer.action_std[None, :]
-            return {
-                "head_rgb": torch.from_numpy(np.ascontiguousarray(head_rgb_np)),
-                "head_depth_mm": torch.from_numpy(
-                    np.ascontiguousarray(head_depth_np, dtype=np.int32)
-                ),
-                "left_wrist_rgb": torch.from_numpy(np.ascontiguousarray(left_rgb_np)),
-                "right_wrist_rgb": torch.from_numpy(np.ascontiguousarray(right_rgb_np)),
-                "proprio": torch.from_numpy(np.ascontiguousarray(proprio_np, dtype=np.float32)),
-                "goal": torch.from_numpy(
-                    np.ascontiguousarray(goal_np, dtype=np.float32).reshape(GOAL_DIM)
-                ),
-                "actions_cont": torch.from_numpy(actions_cont_norm.astype(np.float32, copy=False)),
-                "actions_done": torch.from_numpy(actions_done),
-                "is_pad": torch.from_numpy(is_pad),
-            }
 
         if self.augment:
             head_rgb_t = self._augment_rgb(head_rgb_t)
@@ -711,7 +778,29 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
             right_rgb_t = self._augment_rgb(right_rgb_t)
 
         head_depth_t = torch.from_numpy(depth_mm_to_channels(head_depth_np))  # (2, H, W)
-        head_rgbd_t = torch.cat([head_rgb_t, head_depth_t], dim=0)  # (5, H, W)
+        if self.use_spatial_goal:
+            uv_pair: tuple[float, float] | None = (
+                (float(goal_uv_np[0]), float(goal_uv_np[1]))
+                if (goal_uv_np[0] >= 0.0 and goal_uv_np[1] >= 0.0)
+                else None
+            )
+            if self.augment and uv_pair is not None:
+                if float(np.random.random()) < 0.15:
+                    uv_pair = None
+                else:
+                    uv_pair = (
+                        float(np.clip(uv_pair[0] + np.random.normal(0.0, 0.028), 0.0, 1.0)),
+                        float(np.clip(uv_pair[1] + np.random.normal(0.0, 0.036), 0.0, 1.0)),
+                    )
+            sigma = float(np.random.uniform(0.032, 0.065)) if self.augment else 0.045
+            gmap_t = torch.from_numpy(
+                render_spatial_goal_heatmap_np(
+                    uv_pair, (head_rgb_np.shape[1], head_rgb_np.shape[0]), sigma_norm=sigma
+                )
+            )
+            head_rgbd_t = torch.cat([head_rgb_t, head_depth_t, gmap_t], dim=0)  # (6, H, W)
+        else:
+            head_rgbd_t = torch.cat([head_rgb_t, head_depth_t], dim=0)  # (5, H, W)
 
         return {
             "head_rgbd": head_rgbd_t,

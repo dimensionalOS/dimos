@@ -159,6 +159,21 @@ class PrivilegedSnapshot:
 
 
 @dataclass(frozen=True)
+class SetDownStagingSpec:
+    """Physics-settled Desk-11 standoff staging parameters for isolated ``SetDownTote`` trials."""
+
+    standoff_xy_world: tuple[float, float]
+    standoff_yaw_rad: float
+    sixth_slot_local_xy: tuple[float, float]
+    carry_x_m: float = 0.345
+    carry_z_m: float = 0.225
+    tote_yaw_jitter_rad: float = 0.0
+    tote_z_offset_m: float = 0.092
+    pin_start_tick: int = 58
+    pin_release_tick: int = 84
+
+
+@dataclass(frozen=True)
 class TickRecord:
     """One 50 Hz step of an episode for grading, diagnostics, and dataset export."""
 
@@ -711,6 +726,124 @@ class G1SkillHarness:
             right_wrist_ts=stamp if right_rgb is not None else None,
         )
 
+    def _step_set_down_staging(
+        self,
+        *,
+        tick: int,
+        stage_set_down: SetDownStagingSpec,
+        config: PackingConfig,
+        controller: G1Dex1MotorCoordinator,
+        body_state_stage: BodyState,
+        motors: dict[str, JointState],
+        pelvis_pos: FloatArray,
+        pelvis_quat: FloatArray,
+        stage_executor: SkillChunkExecutor,
+        stage_started: bool,
+        staged_bottle_locals: list[tuple[str, NDArray[np.float64], NDArray[np.float64]]],
+    ) -> bool:
+        """Execute one 50 Hz tick of physics-settled Desk-11 standoff staging."""
+        model, data = self.plant.backend.model, self.plant.backend.data
+        stage_proprio = observe_proprioception(
+            self._kinematics, body_state_stage, (motors.get("left"), motors.get("right"))
+        )
+        if not stage_started:
+            stage_executor.start(
+                f"stage-setdown-{config.seed}", body_state_stage, stage_proprio
+            )
+            stage_started = True
+        pin_s = stage_set_down.pin_start_tick
+        pin_e = stage_set_down.pin_release_tick
+        raise_frac = float(np.clip((tick - 8) / max(1, pin_s - 14), 0.0, 1.0))
+        close_frac = float(np.clip((tick - pin_s - 4) / max(1, pin_e - pin_s - 8), 0.0, 1.0))
+        hs = 0.143 + close_frac * (0.1385 - 0.143)
+        op = 0.48 * (1.0 - close_frac)
+        pel_rot_s = Rotation.from_quat(pelvis_quat, scalar_first=True)
+        fwd_s = pel_rot_s.apply(np.array([1.0, 0.0, 0.0], dtype=np.float64))
+        pel_yaw_s = float(np.arctan2(float(fwd_s[1]), float(fwd_s[0])))
+        tilt_comp_s = pel_rot_s.inv() * Rotation.from_euler("z", pel_yaw_s)
+        ready_grips = np.array(
+            [[0.205, +0.238, -0.132], [0.205, -0.238, -0.132]], dtype=np.float64
+        )
+        carry_lvl = np.array(
+            [
+                [stage_set_down.carry_x_m, +hs, stage_set_down.carry_z_m],
+                [stage_set_down.carry_x_m, -hs, stage_set_down.carry_z_m],
+            ],
+            dtype=np.float64,
+        )
+        carry_p = np.asarray(tilt_comp_s.apply(carry_lvl), dtype=np.float64)
+        # Smooth 2-stage ramp: lift hands up and clear before bringing them to carry_x,
+        # preventing SONIC IK joint-travel/effort faults during arm raise.
+        z_frac = min(1.0, raise_frac / 0.70)
+        xy_frac = float(np.clip((raise_frac - 0.25) / 0.75, 0.0, 1.0))
+        grips_p = ready_grips.copy()
+        grips_p[:, 0] = ready_grips[:, 0] + xy_frac * (carry_p[:, 0] - ready_grips[:, 0])
+        grips_p[:, 1] = ready_grips[:, 1] + xy_frac * (carry_p[:, 1] - ready_grips[:, 1])
+        grips_p[:, 2] = ready_grips[:, 2] + z_frac * (carry_p[:, 2] - ready_grips[:, 2])
+        quats_p = np.zeros((2, 4), dtype=np.float64)
+        lvl_rot = Rotation.from_euler("y", -3.0, degrees=True)
+        for idx_s, sgn in enumerate((-1.0, 1.0)):
+            base_r = Rotation.from_euler(
+                "ZYX", [-sgn * 12.0, 66.0, sgn * 18.0], degrees=True
+            )
+            quats_p[idx_s] = (tilt_comp_s * lvl_rot * base_r).as_quat(scalar_first=True)
+        stage_act = SkillAction.from_grips(
+            grips=grips_p,
+            wrist_quat=quats_p,
+            openings=(op, op),
+            pitch=0.06,
+            yaw=0.0,
+            done=False,
+        )
+
+        class _StageHoldPolicy:
+            def reset(self, _g: SkillGoal, _p: SkillProprioception) -> None:
+                pass
+
+            def act(
+                self,
+                _p: SkillProprioception,
+                *,
+                sensors: SkillSensorPacket | None = None,
+                privileged: Any = None,
+            ) -> SkillAction:
+                _ = (sensors, privileged)
+                return stage_act
+
+        stg_target = stage_executor.step(body_state_stage, stage_proprio, _StageHoldPolicy())
+        if stg_target is not None:
+            controller.body_target.transport.publish(stg_target)
+
+        if pin_s <= tick < pin_e:
+            grip_mid_p = 0.5 * (stage_proprio.grips[0] + stage_proprio.grips[1])
+            grip_mid_w = pelvis_pos + pel_rot_s.apply(grip_mid_p)
+            t_rot_w = Rotation.from_euler(
+                "z", pel_yaw_s - 0.5 * np.pi + stage_set_down.tote_yaw_jitter_rad
+            )
+            t_pos_w = grip_mid_w - np.array(
+                [0.0, 0.0, stage_set_down.tote_z_offset_m], dtype=np.float64
+            )
+            t_q_w = t_rot_w.as_quat(scalar_first=True)
+            t_bid = model.body(config.bodies.tote).id
+            t_j = int(model.body_jntadr[t_bid])
+            t_qadr = int(model.jnt_qposadr[t_j])
+            t_vadr = int(model.jnt_dofadr[t_j])
+            data.qpos[t_qadr : t_qadr + 7] = [*t_pos_w, *t_q_w]
+            data.qvel[t_vadr : t_vadr + 6] = 0.0
+            for bname, loc_p, loc_q in staged_bottle_locals:
+                b_bid = model.body(bname).id
+                b_j = int(model.body_jntadr[b_bid])
+                b_qadr = int(model.jnt_qposadr[b_j])
+                b_vadr = int(model.jnt_dofadr[b_j])
+                b_pos_w = t_pos_w + t_rot_w.apply(loc_p)
+                b_q_w = (t_rot_w * Rotation.from_quat(loc_q, scalar_first=True)).as_quat(
+                    scalar_first=True
+                )
+                data.qpos[b_qadr : b_qadr + 7] = [*b_pos_w, *b_q_w]
+                data.qvel[b_vadr : b_vadr + 6] = 0.0
+            mujoco.mj_forward(model, data)
+        return stage_started
+
     def run_episode(
         self,
         config: PackingConfig,
@@ -723,6 +856,7 @@ class G1SkillHarness:
         executor_limits: ExecutorLimits | None = None,
         perturbation_fn: PerturbationFn | None = None,
         load_loose_into_tote_slot: tuple[float, float] | None = None,
+        stage_set_down: SetDownStagingSpec | None = None,
         record_decisions: bool = False,
         record_privileged: bool = False,
         hide_privileged: bool = False,
@@ -735,13 +869,18 @@ class G1SkillHarness:
         # Always restore nominal MuJoCo parameters before _stage so randomization never compounds.
         self._nominal.restore(model, data)
         _stage(self.plant, config)
-        if load_loose_into_tote_slot is not None:
-            # Stage the 6th (loose) bottle cleanly into the empty 6th tote slot so Carry
-            # benchmarks start with a physically settled 6-bottle loaded tote.
+        effective_slot = (
+            stage_set_down.sixth_slot_local_xy
+            if stage_set_down is not None
+            else load_loose_into_tote_slot
+        )
+        if effective_slot is not None:
+            # Stage the 6th (loose) bottle cleanly into the empty 6th tote slot so Carry /
+            # GraspTote / SetDownTote benchmarks start with a physically settled 6-bottle tote.
             tote_bid = model.body(config.bodies.tote).id
             tote_pos = data.xpos[tote_bid].copy()
             tote_rot = Rotation.from_quat(data.xquat[tote_bid], scalar_first=True)
-            sx, sy = load_loose_into_tote_slot
+            sx, sy = effective_slot
             base_geom = model.geom(config.bodies.bottom)
             floor_z = float(base_geom.pos[2] + base_geom.size[2])
             slot_world = tote_pos + tote_rot.apply(np.array([sx, sy, 0.0], dtype=np.float64))
@@ -760,6 +899,41 @@ class G1SkillHarness:
             ]
             data.qvel[:] = 0
             mujoco.mj_forward(model, data)
+
+        staged_bottle_locals: list[tuple[str, NDArray[np.float64], NDArray[np.float64]]] = []
+        if stage_set_down is not None:
+            tote_bid = model.body(config.bodies.tote).id
+            t_pos0 = data.xpos[tote_bid].copy()
+            t_rot0 = Rotation.from_quat(data.xquat[tote_bid], scalar_first=True)
+            t_rot0_inv = t_rot0.inv()
+            for bname in (config.bodies.loose, *config.bodies.packed):
+                bbid = model.body(bname).id
+                loc_p = np.asarray(t_rot0_inv.apply(data.xpos[bbid] - t_pos0), dtype=np.float64)
+                loc_q = np.asarray(
+                    (t_rot0_inv * Rotation.from_quat(data.xquat[bbid], scalar_first=True)).as_quat(
+                        scalar_first=True
+                    ),
+                    dtype=np.float64,
+                )
+                staged_bottle_locals.append((bname, loc_p, loc_q))
+            pel_bid = model.body("main/pelvis").id
+            pel_j = int(model.body_jntadr[pel_bid])
+            pel_adr = int(model.jnt_qposadr[pel_j])
+            pel_q = Rotation.from_euler("z", stage_set_down.standoff_yaw_rad).as_quat(
+                scalar_first=True
+            )
+            data.qpos[pel_adr : pel_adr + 7] = [
+                float(stage_set_down.standoff_xy_world[0]),
+                float(stage_set_down.standoff_xy_world[1]),
+                0.793,
+                float(pel_q[0]),
+                float(pel_q[1]),
+                float(pel_q[2]),
+                float(pel_q[3]),
+            ]
+            data.qvel[:] = 0
+            mujoco.mj_forward(model, data)
+            settle_ticks = max(settle_ticks, 134)
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:
@@ -785,6 +959,12 @@ class G1SkillHarness:
 
             contacts = _ContactAccumulator(model, config)
             executor = SkillChunkExecutor(limits=executor_limits or ExecutorLimits())
+            stage_executor: SkillChunkExecutor | None = (
+                SkillChunkExecutor(limits=executor_limits or ExecutorLimits())
+                if stage_set_down is not None
+                else None
+            )
+            stage_started_exec = False
             max_policy_ticks = round(max_seconds * CONTROL_RATE)
             total_ticks = settle_ticks + max_policy_ticks
 
@@ -847,12 +1027,33 @@ class G1SkillHarness:
                 io.publish_sensors(low_joints, low_imu, odom)
                 motors = io.hands(frame, measured=True)
 
-                if tick < settle_ticks // 2:
+                if stage_set_down is None and tick < settle_ticks // 2:
                     for port in (
                         io.coordinator.left_gripper_command,
                         io.coordinator.right_gripper_command,
                     ):
                         port.transport.publish(Float32(data=1.0))
+
+                if stage_set_down is not None and tick < settle_ticks:
+                    body_state_stage = latest_body_state[-1] if latest_body_state else None
+                    if (
+                        body_state_stage is not None
+                        and body_state_stage.blocking_reason is None
+                        and stage_executor is not None
+                    ):
+                        stage_started_exec = self._step_set_down_staging(
+                            tick=tick,
+                            stage_set_down=stage_set_down,
+                            config=config,
+                            controller=controller,
+                            body_state_stage=body_state_stage,
+                            motors=motors,
+                            pelvis_pos=pelvis_pos,
+                            pelvis_quat=pelvis_quat,
+                            stage_executor=stage_executor,
+                            stage_started=stage_started_exec,
+                            staged_bottle_locals=staged_bottle_locals,
+                        )
 
                 live_priv = self._capture_privileged(tick, config, contacts.snapshot())
                 live_hands = (motors.get("left"), motors.get("right"))

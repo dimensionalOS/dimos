@@ -23,6 +23,7 @@ temporal ensembling never suffer from quaternion double-cover sign flips.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import cv2
@@ -30,6 +31,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
+from dimos.robot.unitree.g1.onboard_workspace import HEAD_RGBD, simulated_head_mount
 from dimos.robot.unitree.g1.skill_control import (
     SkillAction,
     SkillGoal,
@@ -271,6 +274,253 @@ def depth_mm_to_channels(depth_mm: NDArray[np.uint16]) -> NDArray[np.float32]:
     valid = ((depth_m >= DEPTH_MIN_M) & (depth_m <= DEPTH_MAX_M)).astype(np.float32)
     norm = np.clip((depth_m - DEPTH_MIN_M) / (DEPTH_MAX_M - DEPTH_MIN_M), 0.0, 1.0) * valid
     return np.stack([norm, valid], axis=-3)
+
+
+@lru_cache(maxsize=1)
+def _head_camera_mount() -> tuple[NDArray[np.float64], Rotation, KeypointKinematics]:
+    """Cached torso_link -> head camera_optical rigid mount and G1 FK solver."""
+    reg = simulated_head_mount("camera_optical")
+    origin = np.asarray(reg.origin_m, dtype=np.float64)
+    rot = Rotation.from_quat(reg.rotation_xyzw)
+    return origin, rot, KeypointKinematics()
+
+
+def _head_camera_world_pose(
+    proprio: SkillProprioception,
+) -> tuple[NDArray[np.float64], Rotation] | None:
+    """Compute world-frame head camera optical pose strictly from onboard odom + encoders."""
+    if (
+        proprio.pelvis_pos is None
+        or proprio.pelvis_quat_wxyz is None
+        or not np.isfinite(proprio.pelvis_pos).all()
+        or not np.isfinite(proprio.pelvis_quat_wxyz).all()
+    ):
+        return None
+    cam_origin_t, cam_rot_t, kk = _head_camera_mount()
+    enc = np.asarray(proprio.encoder_q, dtype=np.float64).reshape(-1)
+    q_full = enc[:29] if enc.size >= 29 else np.zeros(29, dtype=np.float64)
+    loc = kk.local(q_full)
+    pel_pos = np.asarray(proprio.pelvis_pos, dtype=np.float64)
+    pel_q = np.asarray(proprio.pelvis_quat_wxyz, dtype=np.float64)
+    pel_rot = Rotation.from_quat(pel_q / max(float(np.linalg.norm(pel_q)), 1e-8), scalar_first=True)
+    torso_pos_w = pel_pos + pel_rot.apply(loc.positions[1])
+    torso_rot_w = pel_rot * Rotation.from_quat(loc.orientations[1], scalar_first=True)
+    cam_pos_w = torso_pos_w + torso_rot_w.apply(cam_origin_t)
+    cam_rot_w = torso_rot_w * cam_rot_t
+    return cam_pos_w, cam_rot_w
+
+
+def project_world_point_to_head_uv(
+    point_world: NDArray[Any] | tuple[float, float, float] | list[float],
+    proprio: SkillProprioception,
+    *,
+    intrinsics: tuple[float, float, float, float] | None = None,
+) -> tuple[float, float] | None:
+    """Project a 3D world point to resolution-independent head-camera ``(u_norm, v_norm)`` in ``[0, 1]^2``.
+
+    Uses strictly onboard odometry + waist/torso FK + calibrated intrinsics.
+    Returns ``None`` if the point lies behind the camera or outside the image margin.
+    """
+    pose = _head_camera_world_pose(proprio)
+    if pose is None:
+        return None
+    cam_pos_w, cam_rot_w = pose
+    pt_w = np.asarray(point_world, dtype=np.float64).reshape(3)
+    if not np.isfinite(pt_w).all():
+        return None
+    pc = cam_rot_w.inv().apply(pt_w - cam_pos_w)
+    if float(pc[2]) <= 0.08:
+        return None
+    if intrinsics is not None:
+        fx, fy, cx, cy = intrinsics
+        w_intr = max(1.0, 2.0 * float(cx))
+        h_intr = max(1.0, 2.0 * float(cy))
+    else:
+        fx, fy, cx, cy = (
+            float(HEAD_RGBD.fx),
+            float(HEAD_RGBD.fy),
+            float(HEAD_RGBD.cx),
+            float(HEAD_RGBD.cy),
+        )
+        w_intr, h_intr = float(HEAD_RGBD.width), float(HEAD_RGBD.height)
+    u_norm = (fx * (float(pc[0]) / float(pc[2])) + cx) / w_intr
+    v_norm = (fy * (float(pc[1]) / float(pc[2])) + cy) / h_intr
+    if -0.15 <= u_norm <= 1.15 and -0.15 <= v_norm <= 1.15:
+        return (float(np.clip(u_norm, 0.0, 1.0)), float(np.clip(v_norm, 0.0, 1.0)))
+    return None
+
+
+def _detect_blue_tote_uv_onboard(
+    sensors: SkillSensorPacket | None,
+) -> tuple[tuple[float, float], float] | None:
+    """Purely onboard RGB-D blue-tote centroid detector (zero simulator ground truth)."""
+    if sensors is None or sensors.head_rgb is None or sensors.head_rgb.size == 0:
+        return None
+    rgb = np.asarray(sensors.head_rgb)
+    h, w = rgb.shape[:2]
+    r = rgb[:, :, 0].astype(np.float32)
+    g = rgb[:, :, 1].astype(np.float32)
+    b = rgb[:, :, 2].astype(np.float32)
+    mask = (b > 70.0) & (b > 1.25 * r + 15.0) & (b > 1.12 * g + 8.0)
+    depth_m: NDArray[np.float32] | None = None
+    if sensors.head_depth is not None and sensors.head_depth.shape[:2] == (h, w):
+        depth_m = np.asarray(sensors.head_depth, dtype=np.float32)
+        valid_d = (depth_m >= 0.25) & (depth_m <= 1.45)
+        if int((mask & valid_d).sum()) >= 25:
+            mask = mask & valid_d
+    ys, xs = np.nonzero(mask)
+    if xs.size < 25:
+        return None
+    u_norm = float(np.median(xs)) / float(w)
+    v_norm = float(np.median(ys)) / float(h)
+    med_z = 0.65
+    if depth_m is not None:
+        zs = depth_m[ys, xs]
+        zs = zs[(zs >= 0.25) & (zs <= 1.45)]
+        if zs.size > 0:
+            med_z = float(np.median(zs))
+    return (u_norm, v_norm), med_z
+
+
+def resolve_deployable_goal_uv(
+    goal: SkillGoal,
+    proprio: SkillProprioception,
+    sensors: SkillSensorPacket | None,
+) -> tuple[float, float] | None:
+    """Resolve a 2D spatial goal ``(u_norm, v_norm)`` strictly from onboard data & semantic goals.
+
+    Zero access to simulator privileged state:
+      1. Explicit 2D click/detector ``metadata["target_uv_norm"]`` if provided.
+      2. Explicit 3D world goal ``metadata["target_world_xyz"]`` or SetDownTote ``goal_xy_m``
+         projected through onboard odom + waist FK + head camera intrinsics.
+      3. Onboard RGB-D blue-tote centroid (+ slot offset for ``Place``).
+      4. Spatial Desktop ``offer.position`` (``goal.target_pos_pelvis``) projected onboard.
+    """
+    meta = goal.metadata or {}
+    intr = sensors.head_intrinsics if sensors is not None else None
+
+    raw_uv = meta.get("target_uv_norm")
+    if raw_uv is not None and len(raw_uv) >= 2:
+        u, v = float(raw_uv[0]), float(raw_uv[1])
+        if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
+            return (u, v)
+
+    raw_wxyz = meta.get("target_world_xyz")
+    if raw_wxyz is not None and len(raw_wxyz) >= 3:
+        return project_world_point_to_head_uv(
+            (float(raw_wxyz[0]), float(raw_wxyz[1]), float(raw_wxyz[2])),
+            proprio,
+            intrinsics=intr,
+        )
+
+    subskill = str(meta.get("subskill", "")).lower()
+    if subskill == "set_down_tote" and "goal_xy_m" in meta:
+        gx, gy = float(meta["goal_xy_m"][0]), float(meta["goal_xy_m"][1])
+        gz = float(meta.get("dest_height_m", 0.777)) + 0.04
+        return project_world_point_to_head_uv((gx, gy, gz), proprio, intrinsics=intr)
+
+    if subskill == "grasp_tote" or (goal.verb == "carry" and subskill == ""):
+        det = _detect_blue_tote_uv_onboard(sensors)
+        if det is not None:
+            return det[0]
+
+    if goal.verb == "place":
+        det = _detect_blue_tote_uv_onboard(sensors)
+        if det is not None:
+            (tu, tv), tz = det
+            slot_xy = meta.get("slot_local_xy")
+            if slot_xy is not None and len(slot_xy) >= 2:
+                pose = _head_camera_world_pose(proprio)
+                if pose is not None and proprio.pelvis_quat_wxyz is not None:
+                    cam_pos_w, cam_rot_w = pose
+                    if intr is not None:
+                        fx, fy, cx, cy = intr
+                        w_intr, h_intr = max(1.0, 2.0 * float(cx)), max(1.0, 2.0 * float(cy))
+                    else:
+                        fx, fy, cx, cy = (
+                            float(HEAD_RGBD.fx),
+                            float(HEAD_RGBD.fy),
+                            float(HEAD_RGBD.cx),
+                            float(HEAD_RGBD.cy),
+                        )
+                        w_intr, h_intr = float(HEAD_RGBD.width), float(HEAD_RGBD.height)
+                    u_px = tu * w_intr
+                    v_px = tv * h_intr
+                    pc_tote = np.array(
+                        [(u_px - cx) * tz / fx, (v_px - cy) * tz / fy, tz], dtype=np.float64
+                    )
+                    tote_w = cam_pos_w + cam_rot_w.apply(pc_tote)
+                    # Tote local frame aligned to robot heading (+x_tote = robot right, +y_tote = robot fwd).
+                    pel_rot = Rotation.from_quat(proprio.pelvis_quat_wxyz, scalar_first=True)
+                    fwd = pel_rot.apply(np.array([1.0, 0.0, 0.0], dtype=np.float64))
+                    pyaw = float(np.arctan2(float(fwd[1]), float(fwd[0])))
+                    tote_rot_est = Rotation.from_euler("z", pyaw - 0.5 * np.pi)
+                    slot_w = tote_w + tote_rot_est.apply(
+                        np.array([float(slot_xy[0]), float(slot_xy[1]), 0.0], dtype=np.float64)
+                    )
+                    proj = project_world_point_to_head_uv(slot_w, proprio, intrinsics=intr)
+                    if proj is not None:
+                        return proj
+            return (tu, tv)
+
+    if goal.target_pos_pelvis is not None and np.isfinite(goal.target_pos_pelvis).all():
+        return project_world_point_to_head_uv(goal.target_pos_pelvis, proprio, intrinsics=intr)
+    return None
+
+
+def compute_teacher_goal_uv(
+    skill: str,
+    goal: SkillGoal,
+    proprio: SkillProprioception,
+    privileged: Any,
+    *,
+    intrinsics: tuple[float, float, float, float] | None = None,
+) -> tuple[float, float] | None:
+    """Compute ground-truth 2D spatial goal ``(u_norm, v_norm)`` during offline teacher demo collection."""
+    if privileged is None:
+        return None
+    meta = goal.metadata or {}
+    pt_w: NDArray[np.float64] | None = None
+    if skill == "pick":
+        snap = privileged.bottles.get(goal.target_id)
+        if snap is not None:
+            pt_w = np.asarray(snap.pos_world, dtype=np.float64) + np.array([0.0, 0.0, 0.095])
+    elif skill == "place":
+        t_rot = Rotation.from_quat(privileged.tote.quat_wxyz_world, scalar_first=True)
+        slot_xy = meta.get("slot_local_xy", (0.0, 0.0))
+        pt_w = np.asarray(privileged.tote.pos_world, dtype=np.float64) + t_rot.apply(
+            np.array([float(slot_xy[0]), float(slot_xy[1]), 0.060], dtype=np.float64)
+        )
+    elif skill == "grasp_tote":
+        pt_w = np.asarray(privileged.tote.pos_world, dtype=np.float64) + np.array([0.0, 0.0, 0.092])
+    elif skill == "set_down_tote":
+        gxy = meta.get("goal_xy_m", (1.253, 0.520))
+        pt_w = np.array([float(gxy[0]), float(gxy[1]), float(privileged.dest_height_m) + 0.04])
+    elif skill == "carry":
+        pt_w = np.asarray(privileged.tote.pos_world, dtype=np.float64) + np.array([0.0, 0.0, 0.092])
+    if pt_w is None:
+        return None
+    return project_world_point_to_head_uv(pt_w, proprio, intrinsics=intrinsics)
+
+
+def render_spatial_goal_heatmap_np(
+    uv_norm: tuple[float, float] | None,
+    size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+    *,
+    sigma_norm: float = 0.045,
+) -> NDArray[np.float32]:
+    """Render a ``(1, H, W)`` float32 2D Gaussian goal heatmap in ``[0, 1]``."""
+    w, h = int(size[0]), int(size[1])
+    if uv_norm is None or uv_norm[0] < 0.0 or uv_norm[1] < 0.0:
+        return np.zeros((1, h, w), dtype=np.float32)
+    u, v = float(uv_norm[0]), float(uv_norm[1])
+    xs = (np.arange(w, dtype=np.float32) + 0.5) / float(w)
+    ys = (np.arange(h, dtype=np.float32) + 0.5) / float(h)
+    dx2 = (xs[None, :] - u) ** 2
+    dy2 = (ys[:, None] - v) ** 2
+    s2 = max(1e-5, float(sigma_norm) ** 2)
+    gmap = np.exp(-0.5 * (dx2 + dy2) / s2).astype(np.float32)
+    return gmap[None, :, :]
 
 
 @dataclass(frozen=True)

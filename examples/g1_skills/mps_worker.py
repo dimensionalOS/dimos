@@ -141,13 +141,33 @@ def _worker_main(fd: int) -> None:
                         torch.set_num_threads(num_threads)
                     device = str(cfg["device"])
                     k = float(cfg.get("temporal_ensemble_k", 0.0))
-                    specs = (
-                        ("pick", cfg["pick_checkpoint"], int(cfg["pick_exec_horizon"])),
-                        ("place", cfg["place_checkpoint"], int(cfg["place_exec_horizon"])),
-                        ("carry", cfg["carry_checkpoint"], int(cfg["carry_exec_horizon"])),
-                    )
+                    specs: list[tuple[str, str, int, SkillVerb]] = [
+                        ("pick", cfg["pick_checkpoint"], int(cfg["pick_exec_horizon"]), "pick"),
+                        ("place", cfg["place_checkpoint"], int(cfg["place_exec_horizon"]), "place"),
+                    ]
+                    if cfg.get("grasp_tote_checkpoint") and cfg.get("set_down_tote_checkpoint"):
+                        specs.append(
+                            (
+                                "grasp_tote",
+                                cfg["grasp_tote_checkpoint"],
+                                int(cfg.get("grasp_tote_exec_horizon", 4)),
+                                "carry",
+                            )
+                        )
+                        specs.append(
+                            (
+                                "set_down_tote",
+                                cfg["set_down_tote_checkpoint"],
+                                int(cfg.get("set_down_tote_exec_horizon", 4)),
+                                "carry",
+                            )
+                        )
+                    elif cfg.get("carry_checkpoint"):
+                        specs.append(
+                            ("carry", cfg["carry_checkpoint"], int(cfg["carry_exec_horizon"]), "carry")
+                        )
                     policies.clear()
-                    for verb, ckpt_path, eh in specs:
+                    for key, ckpt_path, eh, warmup_verb in specs:
                         pol = VisuomotorSkillPolicy.from_checkpoint(
                             Path(str(ckpt_path)),
                             device=device,
@@ -155,8 +175,8 @@ def _worker_main(fd: int) -> None:
                             exec_horizon=eh,
                         )
                         if warmup:
-                            _warmup_policy(pol, verb)  # type: ignore[arg-type]
-                        policies[verb] = pol
+                            _warmup_policy(pol, warmup_verb)
+                        policies[key] = pol
                     _send_obj(sock, ("ok", {v: p.will_infer() for v, p in policies.items()}))
                 elif op == "reset":
                     _, verb, goal, proprio = req
@@ -182,7 +202,7 @@ def _worker_main(fd: int) -> None:
 class _SpawnedSkillPolicyProxy:
     """``SkillPolicy`` facade forwarding ``reset``/``act`` to a fresh-exec MPS worker."""
 
-    def __init__(self, client: SpawnedACTPolicyClient, verb: SkillVerb) -> None:
+    def __init__(self, client: SpawnedACTPolicyClient, verb: str) -> None:
         self._client = client
         self._verb = verb
         self._next_will_infer = True
@@ -216,17 +236,24 @@ class SpawnedACTPolicyClient:
         *,
         pick_checkpoint: Path,
         place_checkpoint: Path,
-        carry_checkpoint: Path,
+        carry_checkpoint: Path | None = None,
+        grasp_tote_checkpoint: Path | None = None,
+        set_down_tote_checkpoint: Path | None = None,
         device: str = "mps",
         num_threads: int = 1,
         pick_exec_horizon: int = 4,
         place_exec_horizon: int = 2,
         carry_exec_horizon: int = 8,
+        grasp_tote_exec_horizon: int = 4,
+        set_down_tote_exec_horizon: int = 4,
         temporal_ensemble_k: float = 0.0,
         warmup: bool = True,
     ) -> None:
         self._lock = threading.Lock()
         self._closed = False
+        self._has_decomposed_carry = bool(
+            grasp_tote_checkpoint is not None and set_down_tote_checkpoint is not None
+        )
         parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         child_fd = child_sock.fileno()
         os.set_inheritable(child_fd, True)
@@ -244,12 +271,20 @@ class SpawnedACTPolicyClient:
         cfg = {
             "pick_checkpoint": str(pick_checkpoint),
             "place_checkpoint": str(place_checkpoint),
-            "carry_checkpoint": str(carry_checkpoint),
+            "carry_checkpoint": None if carry_checkpoint is None else str(carry_checkpoint),
+            "grasp_tote_checkpoint": (
+                None if grasp_tote_checkpoint is None else str(grasp_tote_checkpoint)
+            ),
+            "set_down_tote_checkpoint": (
+                None if set_down_tote_checkpoint is None else str(set_down_tote_checkpoint)
+            ),
             "device": str(device),
             "num_threads": int(num_threads),
             "pick_exec_horizon": int(pick_exec_horizon),
             "place_exec_horizon": int(place_exec_horizon),
             "carry_exec_horizon": int(carry_exec_horizon),
+            "grasp_tote_exec_horizon": int(grasp_tote_exec_horizon),
+            "set_down_tote_exec_horizon": int(set_down_tote_exec_horizon),
             "temporal_ensemble_k": float(temporal_ensemble_k),
         }
         try:
@@ -272,15 +307,28 @@ class SpawnedACTPolicyClient:
                 raise RuntimeError(f"Spawned ACT inference worker error:\n{payload}")
             return payload
 
-    def policy_for(self, verb: SkillVerb) -> _SpawnedSkillPolicyProxy:
+    def policy_for(self, verb: str) -> _SpawnedSkillPolicyProxy:
         return _SpawnedSkillPolicyProxy(self, verb)
 
     def make_factory(self, ready_factory: Callable[[], SkillPolicy]) -> Callable[[SkillVerb], SkillPolicy]:
-        proxies: dict[SkillVerb, _SpawnedSkillPolicyProxy] = {
+        proxies: dict[SkillVerb, SkillPolicy] = {
             "pick": self.policy_for("pick"),
             "place": self.policy_for("place"),
-            "carry": self.policy_for("carry"),
         }
+        if self._has_decomposed_carry:
+            from examples.g1_skills.tote_skills import (
+                ComposedDeliverTotePolicy,
+                WalkWithToteConfig,
+                WalkWithTotePolicy,
+            )
+
+            proxies["carry"] = ComposedDeliverTotePolicy(
+                self.policy_for("grasp_tote"),
+                WalkWithTotePolicy(WalkWithToteConfig()),
+                self.policy_for("set_down_tote"),
+            )
+        else:
+            proxies["carry"] = self.policy_for("carry")
 
         def _factory(verb: SkillVerb) -> SkillPolicy:
             if verb == "reset":

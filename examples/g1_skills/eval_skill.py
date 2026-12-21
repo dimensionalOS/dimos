@@ -34,24 +34,38 @@ from examples.g1_skills.act_policy import VisuomotorSkillPolicy
 from examples.g1_skills.benchmarks import (
     CarryCase,
     CarryGrade,
+    GraspToteCase,
+    GraspToteGrade,
     PickGrade,
     PlaceCase,
     PlaceGrade,
+    SetDownToteCase,
     SkillCase,
     SplitName,
     generate_carry_split,
+    generate_grasp_tote_split,
     generate_pick_split,
     generate_place_split,
+    generate_set_down_tote_split,
     grade_carry,
+    grade_grasp_tote,
     grade_pick,
     grade_place,
+    grade_set_down_tote,
 )
 from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
 from examples.g1_skills.harness import G1SkillHarness, load_reference_config
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
+from examples.g1_skills.tote_skills import (
+    ComposedDeliverTotePolicy,
+    PrivilegedGraspToteTeacher,
+    PrivilegedSetDownToteTeacher,
+    WalkWithToteConfig,
+    WalkWithTotePolicy,
+)
 
-PolicyKind = Literal["privileged", "act"]
+PolicyKind = Literal["privileged", "act", "composed"]
 
 
 def _load_act_if_needed(
@@ -529,6 +543,8 @@ def _run_carry_worker_batch(
     *,
     policy_kind: PolicyKind = "privileged",
     checkpoint: str | None = None,
+    grasp_checkpoint: str | None = None,
+    set_down_checkpoint: str | None = None,
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
@@ -548,22 +564,61 @@ def _run_carry_worker_batch(
     )
     selected: list[CarryCase] = [all_cases[i] for i in indices]
     carry_cfg = CarryTeacherConfig(**carry_kwargs)
-    act_policy = _load_act_if_needed(
+    use_composed = policy_kind == "composed" or (
+        grasp_checkpoint is not None and set_down_checkpoint is not None
+    )
+    act_policy = None if use_composed else _load_act_if_needed(
         policy_kind,
         checkpoint,
         device=device,
         temporal_ensemble_k=temporal_ensemble_k,
         exec_horizon=exec_horizon,
     )
-    render_cameras = policy_kind == "act"
+    grasp_act = (
+        VisuomotorSkillPolicy.from_checkpoint(
+            grasp_checkpoint,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
+        )
+        if grasp_checkpoint is not None
+        else None
+    )
+    set_down_act = (
+        VisuomotorSkillPolicy.from_checkpoint(
+            set_down_checkpoint,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
+        )
+        if set_down_checkpoint is not None
+        else None
+    )
+    render_cameras = (policy_kind == "act") or (grasp_act is not None) or (set_down_act is not None)
+    hide_priv = (policy_kind == "act") and (
+        not use_composed or (grasp_act is not None and set_down_act is not None)
+    )
     rows: list[dict[str, Any]] = []
 
     with G1SkillHarness(base_config, render_cameras=render_cameras) as harness:
         for case in selected:
             t0 = time.perf_counter()
-            policy: SkillPolicy = (
-                act_policy if act_policy is not None else PrivilegedCarryTeacher(carry_cfg)
-            )
+            if use_composed:
+                g_pol: SkillPolicy = (
+                    grasp_act if grasp_act is not None else PrivilegedGraspToteTeacher(carry_cfg)
+                )
+                s_pol: SkillPolicy = (
+                    set_down_act
+                    if set_down_act is not None
+                    else PrivilegedSetDownToteTeacher(carry_cfg)
+                )
+                policy: SkillPolicy = ComposedDeliverTotePolicy(
+                    g_pol, WalkWithTotePolicy(WalkWithToteConfig()), s_pol
+                )
+            else:
+                policy = (
+                    act_policy if act_policy is not None else PrivilegedCarryTeacher(carry_cfg)
+                )
             result = harness.run_episode(
                 case.config,
                 case.goal,
@@ -571,14 +626,18 @@ def _run_carry_worker_batch(
                 max_seconds=max_seconds,
                 post_done_hold_ticks=25,
                 load_loose_into_tote_slot=case.sixth_slot_local_xy,
-                hide_privileged=render_cameras,
+                hide_privileged=hide_priv,
             )
             grade: CarryGrade = grade_carry(result, case_id=case.case_id)
             row = grade.to_dict()
             row.update(
                 policy=policy_kind,
                 final_phase=(
-                    policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
+                    policy.active_stage
+                    if isinstance(policy, ComposedDeliverTotePolicy)
+                    else (
+                        policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
+                    )
                 ),
                 completed_by_policy=result.completed_by_policy,
                 decisions=result.decision_count,
@@ -608,6 +667,8 @@ def evaluate_carry(
     carry_kwargs: dict[str, Any] | None = None,
     policy_kind: PolicyKind = "privileged",
     checkpoint: Path | None = None,
+    grasp_checkpoint: Path | None = None,
+    set_down_checkpoint: Path | None = None,
     device: str = "cpu",
     temporal_ensemble_k: float = 0.01,
     exec_horizon: int = 1,
@@ -625,6 +686,8 @@ def evaluate_carry(
         buckets[idx % workers].append(idx)
 
     ckpt_str = None if checkpoint is None else str(checkpoint)
+    grasp_str = None if grasp_checkpoint is None else str(grasp_checkpoint)
+    set_down_str = None if set_down_checkpoint is None else str(set_down_checkpoint)
     rows: list[dict[str, Any]] = []
     if workers == 1:
         rows = _run_carry_worker_batch(
@@ -639,6 +702,8 @@ def evaluate_carry(
             kwargs,
             policy_kind=policy_kind,
             checkpoint=ckpt_str,
+            grasp_checkpoint=grasp_str,
+            set_down_checkpoint=set_down_str,
             device=device,
             temporal_ensemble_k=temporal_ensemble_k,
             exec_horizon=exec_horizon,
@@ -663,6 +728,8 @@ def evaluate_carry(
                     kwargs,
                     policy_kind=policy_kind,
                     checkpoint=ckpt_str,
+                    grasp_checkpoint=grasp_str,
+                    set_down_checkpoint=set_down_str,
                     device=device,
                     temporal_ensemble_k=temporal_ensemble_k,
                     exec_horizon=exec_horizon,
@@ -684,6 +751,8 @@ def evaluate_carry(
         "skill": "carry",
         "policy": policy_kind,
         "checkpoint": ckpt_str,
+        "grasp_checkpoint": grasp_str,
+        "set_down_checkpoint": set_down_str,
         "split": split,
         "count": len(rows),
         "passed": passed,
@@ -699,12 +768,240 @@ def evaluate_carry(
     }
 
 
+def _run_tote_subskill_worker_batch(
+    skill: Literal["grasp_tote", "set_down_tote"],
+    reset_json: str,
+    split: SplitName,
+    count: int,
+    indices: list[int],
+    randomize_physics: bool,
+    randomize_delays: bool,
+    randomize_camera_noise: bool,
+    max_seconds: float,
+    carry_kwargs: dict[str, Any],
+    *,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: str | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
+) -> list[dict[str, Any]]:
+    base_config = load_reference_config(Path(reset_json))
+    if skill == "grasp_tote":
+        all_cases: list[Any] = generate_grasp_tote_split(
+            base_config,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
+        )
+    else:
+        all_cases = generate_set_down_tote_split(
+            base_config,
+            split,
+            count=count,
+            start_idx=start_idx,
+            randomize_physics=randomize_physics,
+            randomize_delays=randomize_delays,
+            randomize_camera_noise=randomize_camera_noise,
+            wide=wide,
+        )
+    selected = [all_cases[i] for i in indices]
+    carry_cfg = CarryTeacherConfig(**carry_kwargs)
+    act_policy = _load_act_if_needed(
+        policy_kind,
+        checkpoint,
+        device=device,
+        temporal_ensemble_k=temporal_ensemble_k,
+        exec_horizon=exec_horizon,
+    )
+    render_cameras = policy_kind == "act"
+    rows: list[dict[str, Any]] = []
+
+    with G1SkillHarness(base_config, render_cameras=render_cameras) as harness:
+        for case in selected:
+            t0 = time.perf_counter()
+            if skill == "grasp_tote":
+                assert isinstance(case, GraspToteCase)
+                policy: SkillPolicy = (
+                    act_policy
+                    if act_policy is not None
+                    else PrivilegedGraspToteTeacher(carry_cfg)
+                )
+                result = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=max_seconds,
+                    post_done_hold_ticks=25,
+                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                    hide_privileged=render_cameras,
+                )
+                grade_g: GraspToteGrade = grade_grasp_tote(result, case_id=case.case_id)
+                row = grade_g.to_dict()
+            else:
+                assert isinstance(case, SetDownToteCase)
+                policy = (
+                    act_policy
+                    if act_policy is not None
+                    else PrivilegedSetDownToteTeacher(carry_cfg)
+                )
+                result = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=max_seconds,
+                    post_done_hold_ticks=25,
+                    stage_set_down=case.staging,
+                    hide_privileged=render_cameras,
+                )
+                grade_s: CarryGrade = grade_set_down_tote(
+                    result, case_id=case.case_id, goal_xy_m=case.goal_xy_m
+                )
+                row = grade_s.to_dict()
+            row.update(
+                policy=policy_kind,
+                final_phase=(
+                    policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
+                ),
+                completed_by_policy=result.completed_by_policy,
+                decisions=result.decision_count,
+                wall_s=round(time.perf_counter() - t0, 2),
+            )
+            rows.append(row)
+    return rows
+
+
+def evaluate_tote_subskill(
+    skill: Literal["grasp_tote", "set_down_tote"],
+    reset_json: Path,
+    *,
+    split: SplitName = "dev",
+    count: int = 8,
+    workers: int = 1,
+    randomize_physics: bool = True,
+    randomize_delays: bool = True,
+    randomize_camera_noise: bool | None = None,
+    max_seconds: float | None = None,
+    carry_kwargs: dict[str, Any] | None = None,
+    policy_kind: PolicyKind = "privileged",
+    checkpoint: Path | None = None,
+    device: str = "cpu",
+    temporal_ensemble_k: float = 0.01,
+    exec_horizon: int = 1,
+    wide: bool = False,
+    start_idx: int = 0,
+) -> dict[str, Any]:
+    """Run ``count`` single-pass randomized ``GraspTote`` or ``SetDownTote`` trials."""
+    t_start = time.perf_counter()
+    kwargs = dict(carry_kwargs or {})
+    cam_noise = (policy_kind == "act") if randomize_camera_noise is None else randomize_camera_noise
+    workers = max(1, min(workers, count))
+    eff_max_s = (18.0 if skill == "grasp_tote" else 9.0) if max_seconds is None else max_seconds
+
+    buckets: list[list[int]] = [[] for _ in range(workers)]
+    for idx in range(count):
+        buckets[idx % workers].append(idx)
+
+    ckpt_str = None if checkpoint is None else str(checkpoint)
+    rows: list[dict[str, Any]] = []
+    if workers == 1:
+        rows = _run_tote_subskill_worker_batch(
+            skill,
+            str(reset_json),
+            split,
+            count,
+            buckets[0],
+            randomize_physics,
+            randomize_delays,
+            cam_noise,
+            eff_max_s,
+            kwargs,
+            policy_kind=policy_kind,
+            checkpoint=ckpt_str,
+            device=device,
+            temporal_ensemble_k=temporal_ensemble_k,
+            exec_horizon=exec_horizon,
+            wide=wide,
+            start_idx=start_idx,
+        )
+    else:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
+            futures = [
+                pool.submit(
+                    _run_tote_subskill_worker_batch,
+                    skill,
+                    str(reset_json),
+                    split,
+                    count,
+                    bucket,
+                    randomize_physics,
+                    randomize_delays,
+                    cam_noise,
+                    eff_max_s,
+                    kwargs,
+                    policy_kind=policy_kind,
+                    checkpoint=ckpt_str,
+                    device=device,
+                    temporal_ensemble_k=temporal_ensemble_k,
+                    exec_horizon=exec_horizon,
+                    wide=wide,
+                    start_idx=start_idx,
+                )
+                for bucket in buckets
+                if bucket
+            ]
+            for fut in futures:
+                rows.extend(fut.result())
+
+    rows.sort(key=lambda r: str(r["case_id"]))
+    passed = sum(1 for r in rows if r["passed"])
+    summary: dict[str, Any] = {
+        "skill": skill,
+        "policy": policy_kind,
+        "checkpoint": ckpt_str,
+        "split": split,
+        "count": len(rows),
+        "passed": passed,
+        "success_rate": round(passed / max(1, len(rows)), 4),
+        "all_six_upright_count": sum(1 for r in rows if r["bottles_inside_tote"] == 6),
+        "wall_s": round(time.perf_counter() - t_start, 2),
+        "randomize_physics": randomize_physics,
+        "randomize_delays": randomize_delays,
+        "randomize_camera_noise": cam_noise,
+        "trials": rows,
+    }
+    if skill == "set_down_tote":
+        errs_mm = [r["placement_error_m"] * 1000.0 for r in rows if r["tote_on_dest"]]
+        summary["tote_on_dest_count"] = sum(1 for r in rows if r["tote_on_dest"])
+        summary["mean_placement_err_mm"] = round(sum(errs_mm) / len(errs_mm), 1) if errs_mm else None
+    else:
+        summary["tote_lifted_count"] = sum(1 for r in rows if r["tote_lifted"])
+        summary["both_clamped_count"] = sum(1 for r in rows if r["both_hands_clamped"])
+    return summary
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate modular single-pass G1 skills in Sim2")
-    parser.add_argument("--skill", choices=("pick", "place", "carry"), default="pick")
-    parser.add_argument("--policy", choices=("privileged", "act"), default="privileged")
+    parser.add_argument(
+        "--skill",
+        choices=("pick", "place", "carry", "grasp_tote", "set_down_tote"),
+        default="pick",
+    )
+    parser.add_argument(
+        "--policy", choices=("privileged", "act", "composed"), default="privileged"
+    )
     parser.add_argument("--checkpoint", type=Path, default=None)
     parser.add_argument("--pick-checkpoint", type=Path, default=None)
+    parser.add_argument("--grasp-checkpoint", type=Path, default=None)
+    parser.add_argument("--set-down-checkpoint", type=Path, default=None)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--temporal-ensemble-k", type=float, default=0.01)
     parser.add_argument("--exec-horizon", type=int, default=1)
@@ -766,6 +1063,25 @@ def main() -> None:
             wide=args.wide,
             start_idx=args.start_idx,
         )
+    elif args.skill in ("grasp_tote", "set_down_tote"):
+        summary = evaluate_tote_subskill(
+            args.skill,
+            args.reset_json,
+            split=args.split,
+            count=args.count,
+            workers=args.workers,
+            randomize_physics=not args.no_physics_rand,
+            randomize_delays=not args.no_delay_rand,
+            randomize_camera_noise=cam_noise,
+            max_seconds=args.max_seconds,
+            policy_kind=args.policy,
+            checkpoint=args.checkpoint,
+            device=args.device,
+            temporal_ensemble_k=args.temporal_ensemble_k,
+            exec_horizon=args.exec_horizon,
+            wide=args.wide,
+            start_idx=args.start_idx,
+        )
     else:
         summary = evaluate_carry(
             args.reset_json,
@@ -778,6 +1094,8 @@ def main() -> None:
             max_seconds=56.0 if args.max_seconds is None else args.max_seconds,
             policy_kind=args.policy,
             checkpoint=args.checkpoint,
+            grasp_checkpoint=args.grasp_checkpoint,
+            set_down_checkpoint=args.set_down_checkpoint,
             device=args.device,
             temporal_ensemble_k=args.temporal_ensemble_k,
             exec_horizon=args.exec_horizon,
