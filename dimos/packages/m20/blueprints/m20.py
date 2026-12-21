@@ -167,18 +167,27 @@ def m20_relocalization(
     lidar: str = "slam_body_points",
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
+    map_file: str | None = None,
+    world_frame: str = constants.world_frame,
+    odom_frame: str | None = constants.map_frame,
 ) -> Blueprint:
-    """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp, each frame's role its name)."""
+    """Continuous relocalization against the premap from the scans on `lidar`, moving `odom_frame` under world (None: placing only the premap, as when a fixed edge holds odometry's frame)."""
     attempt_after_frames = attempt_after_frames or []
+    split = odom_frame is not None
     return PremapModule.blueprint(
+        map_file=map_file,
         # world -> map and world -> premap, the scans arriving in the frames attempts wait on
         # the place's frames are shared by every robot, its map and scan frames its own
-        tf_frames_global={"world": constants.world_frame, "premap": "premap"},
+        tf_frames_global={
+            "world": world_frame,
+            "premap": "premap",
+            **({} if split else {"map": world_frame}),
+        },
         tf_frames_local={
-            "map": constants.map_frame,
+            **({"map": odom_frame} if split else {}),
             **{frame: frame for frame in attempt_after_frames},
         },
-        tf_edges=[("world", "map"), ("world", "premap")],
+        tf_edges=[("world", "map"), ("world", "premap")] if split else [("world", "premap")],
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
@@ -524,9 +533,12 @@ _SIM_SLAM = ChoiceAtom(
 
 
 def m20_sim(
-    env: Environment = OFFICE_555, spawn: Mount = _SPAWN, robot_cameras: bool = True
+    env: Environment = OFFICE_555,
+    spawn: Mount = _SPAWN,
+    robot_cameras: bool = True,
+    premap: str | None = None,
 ) -> Blueprint:
-    """The M20's sim twins on ``spawn`` in ``env``, with the robot's navigation stack to a clicked goal; ``robot_cameras`` is the RobotCameras choice's default."""
+    """The M20's sim twins on ``spawn`` in ``env`` with the robot's navigation stack, relocalizing against ``premap`` (a recording in ``env``'s frame) when given; ``robot_cameras`` is the RobotCameras choice's default."""
     # the scene's root offered as a mount, under its own name, for the chase camera (no spawn point needed; renaming it would rename the world's tf root)
     root = spawn.frame.partition("/")[0]
     scene = env.cbor_encode()
@@ -582,6 +594,25 @@ def m20_sim(
             odom_frame=f"{spawn.name}/{constants.map_frame}",
             # the controller twin's body link
             base_frame=f"{spawn.name}/{constants.base_frame}",
+        ),
+        # the first fix places the premap in the scene's root, which seeds the ray tracer and so the planner
+        *(
+            [
+                m20_relocalization(
+                    lidar="deskewed_cloud",
+                    # the Airy twins' frames under the spawn point; an attempt about once a second, as on the robot
+                    attempt_after_frames=[
+                        f"{spawn.name}/{frame}" for frame in _LIDAR_FRAMES.values()
+                    ],
+                    attempt_every_sweeps=round(1.0 / constants.airy_sweep_s),
+                    map_file=premap,
+                    world_frame=spawn.frame.partition("/")[0],
+                    # the spawn point holds the map frame by a fixed edge: the fix places the premap, not the map
+                    odom_frame=None,
+                )
+            ]
+            if premap
+            else []
         ),
         # --choice ChaseCamera=on: a third-person camera following the robot, swinging round trees to keep it in sight (on the scene's root, which it never draws from)
         ChoiceAtom(
