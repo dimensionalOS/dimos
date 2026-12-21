@@ -11,6 +11,7 @@ for collection, custom profiles, dataset preparation, and existing LeRobot rollo
 - `dataprep/`: MCAP and SQLite preparation for LeRobot or HDF5.
 - `tui.py`: attached episode and rollout controls, discovered through typed Specs.
 - `policy/lerobot/`: isolated single-camera policy runtime.
+- `live/`: online human-in-the-loop diffusion policy learning ([Live Imitation guide](/dimos/imitation/live/README.md)).
 
 The recorder declares ports before autoconnect. Robot Blueprints construct the
 hardware, cameras, and transports; profiles can declare any number of cameras.

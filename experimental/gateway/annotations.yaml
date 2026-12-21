@@ -145,6 +145,7 @@ modules:
   keyboard-teleop: {abilities: [keyboard-teleop]}
   keyboard-teleop-module: {abilities: [keyboard-teleop]}
   le-robot-policy-module: {abilities: [learned-policy]}
+  live-imitation-module: {abilities: [learned-policy, data-collection]}
   local-planner-native: {abilities: [navigation]}
   manipulation-module: {abilities: [arm-control, motion-planning]}
   manipulation-skills: {abilities: [grasping]}
@@ -875,6 +876,25 @@ robots:
           recommended_config:
           - {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
           choices: *choices_arm
+        live-imitation-piper:
+          title: Piper live imitation
+          description: Teach and run an online imitation-learning policy on a Piper arm with live demonstrations and takeovers.
+          recommended_config: [*piper_can_port]
+          choices: &choices_arm_camera
+            arm:
+              label: Arm
+              description: The real arm, or a mock that needs no hardware.
+              options:
+                real: {label: Real arm}
+                mock: {label: Mock, description: 'No hardware: each command comes back as the joint reading.'}
+            camera:
+              label: Camera
+              description: Camera setup feeding visual observations to the live imitation policy.
+              options:
+                dual-v4l2: {label: Dual V4L2, description: External and wrist V4L2/UVC cameras.}
+                realsense: {label: RealSense, description: Single external RealSense camera.}
+                dual: {label: Dual (RealSense + Orbbec), description: External RealSense and wrist Orbbec cameras.}
+                webcam: {label: Webcam, description: Single external V4L2 webcam.}
     makermods_metal:
       name: MakerMods Metal
       description: The six-joint Metal arm and gripper, over CAN.
@@ -1128,6 +1148,24 @@ robots:
           title: A1Z VR teleop
           description: Move a real A1Z with a VR headset's left controller, through A1ZConnection.
           recommended_config: *a1z_connection_config
+        live-imitation-a1z:
+          title: A1Z live imitation
+          description: Teach and run an online imitation-learning policy on a Galaxea A1Z arm with live demonstrations and takeovers.
+          recommended_config: *a1z_connection_config
+          choices: &choices_arm_camera3
+            arm:
+              label: Arm
+              description: The real arm, or a mock that needs no hardware.
+              options:
+                real: {label: Real arm}
+                mock: {label: Mock, description: 'No hardware: each command comes back as the joint reading.'}
+            camera:
+              label: Camera
+              description: Camera setup feeding visual observations to the live imitation policy.
+              options:
+                dual-v4l2: {label: Dual V4L2, description: External and wrist V4L2/UVC cameras.}
+                webcam: {label: Webcam, description: Single external V4L2 webcam.}
+                realsense: {label: RealSense, description: Single external RealSense camera.}
     a750:
       name: A-750
       description: The A-750 arm, over a serial port.
