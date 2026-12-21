@@ -72,9 +72,11 @@ let
       (name: builtins.elem name [ "target" "build" "__pycache__" ] || lib.hasPrefix "result" name)
       (builtins.attrNames (builtins.readDir crate.dir))))
     workspace);
-  sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) leftovers; };
+  # Python beside a crate (a package's modules and tests) is never read by its build, so editing it rebuilds nothing.
+  python = fs.unions (map (crate: fs.fileFilter (file: file.hasExt "py" || file.hasExt "pyi") crate.dir) workspace);
+  sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) (fs.union leftovers python); };
   lockFiles = [ (root + "/Cargo.toml") (root + "/Cargo.lock") (root + "/crate-hashes.json") ];
-  crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) leftovers;
+  crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) (fs.union leftovers python);
   src = sourceOf (lockFiles ++ [ crateFiles ]);
 
   # What crate2nix reads: the manifests and the lock as they are, and every other file as an empty one of
