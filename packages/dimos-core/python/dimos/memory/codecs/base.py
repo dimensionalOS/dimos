@@ -19,6 +19,8 @@ from typing import Any, Protocol, TypeVar, runtime_checkable
 
 T = TypeVar("T")
 _LEGACY_EMBEDDING_TYPE = "dimos.models.embedding.base.Embedding"
+# Type names that old recordings stored, and the type each one reads as now. Never imported.
+LEGACY_TYPE_NAMES = {_LEGACY_EMBEDDING_TYPE: "dimos.memory.type.embedding.Embedding"}
 
 
 @runtime_checkable
@@ -98,9 +100,7 @@ def _class_to_id(codec: Any) -> str:
 
 def canonical_payload_module(payload_module: str) -> str:
     """Resolve the persisted type name used before Embedding moved to core."""
-    if payload_module == _LEGACY_EMBEDDING_TYPE:
-        return "dimos.memory.type.embedding.Embedding"
-    return payload_module
+    return LEGACY_TYPE_NAMES.get(payload_module, payload_module)
 
 
 def resolve_payload_type(payload_module: str) -> type[Any]:

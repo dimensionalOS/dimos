@@ -28,6 +28,7 @@ from dimos.codebase_checks import sources
 from dimos.codebase_checks.import_paths import module_name as imported_name
 from dimos.codebase_checks.package_boundaries import owners, package_imports, requirements
 from dimos.core.packages import REGISTRY
+from dimos.memory.codecs.base import LEGACY_TYPE_NAMES
 from dimos.robot import all_blueprints as merged
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
@@ -275,6 +276,9 @@ def _optional_imports(files: list[tuple[Path, Path]]) -> dict[str, dict[str, str
         source = owner[imported_name(name)]
         for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            # A type name that old recordings stored is read as its new type, not imported.
+            if node.value in LEGACY_TYPE_NAMES:
                 continue
             module = node.value.partition(":")[0]
             if not NAMED_MODULE.fullmatch(module):
