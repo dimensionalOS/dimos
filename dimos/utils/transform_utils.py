@@ -310,6 +310,16 @@ def compose_transforms(*transforms: np.ndarray) -> np.ndarray:
     return result
 
 
+def pose_adjoint(matrix: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The 4x4 pose's adjoint for ROS-order [x, y, z, rx, ry, rz] tangent vectors."""
+    rotation, (pos_x, pos_y, pos_z) = matrix[:3, :3], matrix[:3, 3]
+    skew = np.array([[0.0, -pos_z, pos_y], [pos_z, 0.0, -pos_x], [-pos_y, pos_x, 0.0]])
+    adjoint = np.zeros((6, 6))
+    adjoint[:3, :3] = adjoint[3:, 3:] = rotation
+    adjoint[:3, 3:] = skew @ rotation
+    return adjoint
+
+
 def euler_to_quaternion(euler_angles: Vector3, degrees: bool = False) -> Quaternion:
     """
     Convert euler angles to quaternion.

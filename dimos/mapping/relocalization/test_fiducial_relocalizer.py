@@ -171,3 +171,40 @@ def test_tags_in_a_line_hold_no_rotation_however_many_there_are():
     assert not positions_hold_rotation(corridor, config)
     room = np.array([[0.0, 0.0, 1.0], [4.0, 0.0, 1.0], [2.0, 3.0, 1.0]])
     assert positions_hold_rotation(room, config)
+
+
+def test_far_tags_with_no_orientation_place_the_map_by_position_when_three_span_a_plane():
+    rng = np.random.default_rng(1)
+    truth = Transform(
+        translation=Vector3(3.0, -2.0, 0.1),
+        rotation=Quaternion.from_euler(
+            Vector3(np.radians(-2.0), np.radians(3.0), np.radians(40.0))
+        ),
+        frame_id="odom",
+        child_frame_id="map/v1",
+    )
+    tags = {
+        "25": wall_tag("25", [0.0, 0.0, 1.0], np.array([1.0, 0.0, 0.0])),
+        "35": wall_tag("35", [6.0, 0.0, 1.5], np.array([-1.0, 0.0, 0.0])),
+        "37": wall_tag("37", [3.0, 5.0, 1.0], np.array([0.0, -1.0, 0.0])),
+    }
+    # Every tag over 3 m away, past orientation_range_m, so only positions hold the turn
+    camera = np.array([3.0, 2.0, 1.2])
+    sightings = [
+        Sighting(100.0 + frame / 30.0, tag_id, truth + detected, distance, 5.0)
+        for frame in range(30)
+        for tag_id, map_to_tag in tags.items()
+        for detected, distance in [seen(rng, map_to_tag, camera)]
+    ]
+    three = FiducialRelocalizer(tags, FiducialConfig())
+    two = FiducialRelocalizer({tag: tags[tag] for tag in ("25", "35")}, FiducialConfig())
+    for sighting in sightings:
+        three.add(sighting)
+        two.add(sighting)
+
+    solved = three.solve()
+    assert solved.used == ["25", "35", "37"]
+    assert np.degrees(solved.fix.transform.rotation.angle_to(truth.rotation)) < 1.0
+    assert fix_error(solved.fix.transform, truth)[1] < 0.05
+    # Two tags leave the turn about the line between them open
+    assert two.solve() is None

@@ -244,19 +244,16 @@ def solve_pose(
 
 
 def solve_covariance(
-    live: Matrix, spreads: Vector, with_rotation: int, config: FiducialConfig
+    live: Matrix, spreads: Vector, oriented_tags: int, config: FiducialConfig
 ) -> Matrix:
-    """Covariance of the solved pose: a turn about the live frame's origin, then a shift.
-
-    *with_rotation* is how many of the tags gave their own orientation.
-    """
+    """Covariance of the solved pose: a turn about the live frame's origin, then a shift."""
     information = np.zeros((6, 6))
     for (pos_x, pos_y, pos_z), spread in zip(live, spreads, strict=True):
         lever = [[0.0, pos_z, -pos_y], [-pos_z, 0.0, pos_x], [pos_y, -pos_x, 0.0]]
         rows = np.column_stack([np.eye(3), lever])
         information += rows.T @ rows / (config.position_sigma_m**2 + spread**2)
     information[3:, 3:] += (
-        np.eye(3) * with_rotation / math.radians(config.orientation_sigma_deg) ** 2
+        np.eye(3) * oriented_tags / math.radians(config.orientation_sigma_deg) ** 2
     )
     covariance: Matrix = np.linalg.inv(information).astype(np.float64)
     return covariance
@@ -323,8 +320,8 @@ class FiducialRelocalizer:
             child_frame_id=self.tag_map[used[0]].frame_id,
             ts=newest,
         )
-        with_rotation = sum(rotation is not None for rotation in rotations)
-        covariance = solve_covariance(live[keep], spreads, with_rotation, self.config)
+        oriented_tags = sum(rotation is not None for rotation in rotations)
+        covariance = solve_covariance(live[keep], spreads, oriented_tags, self.config)
         return SolvedPose(MapFix(live_to_map, covariance), used)
 
     def _rotation(self, tag_id: str, rotation: Rotation | None) -> Rotation | None:

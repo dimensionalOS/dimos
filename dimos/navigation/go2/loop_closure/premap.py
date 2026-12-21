@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.data import resolve_named_path, writable_data_path
+from dimos.utils.transform_utils import pose_adjoint
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -85,17 +86,8 @@ PRUNE_MIN_GAP_S = 20.0
 Edge = tuple[int, int, np.ndarray, np.ndarray]
 
 
-def _adjoint(m: NDArray[np.float64]) -> NDArray[np.float64]:
-    """The pose's adjoint for ROS-order [x, y, z, rx, ry, rz] tangent vectors."""
-    r, p = m[:3, :3], m[:3, 3]
-    skew = np.array([[0.0, -p[2], p[1]], [p[2], 0.0, -p[0]], [-p[1], p[0], 0.0]])
-    ad = np.zeros((6, 6))
-    ad[:3, :3], ad[:3, 3:], ad[3:, 3:] = r, skew @ r, r
-    return ad
-
-
 def _inverse(m: NDArray[np.float64], c: NDArray[np.float64]) -> tuple[np.ndarray, np.ndarray]:
-    ad = _adjoint(m)
+    ad = pose_adjoint(m)
     return np.linalg.inv(m), ad @ c @ ad.T
 
 
@@ -104,7 +96,7 @@ def _compose(
 ) -> tuple[np.ndarray, np.ndarray]:
     """a -> c from a -> b and b -> c, the first covariance carried into c's frame."""
     (m1, c1), (m2, c2) = ab, bc
-    ad = _adjoint(np.linalg.inv(m2))
+    ad = pose_adjoint(np.linalg.inv(m2))
     return m1 @ m2, ad @ c1 @ ad.T + c2
 
 

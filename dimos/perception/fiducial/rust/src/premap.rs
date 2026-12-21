@@ -201,4 +201,29 @@ pub(crate) mod tests {
         std::fs::set_permissions(dir.path(), writable).unwrap();
         assert_eq!(sizes.unwrap(), HashMap::from([("tag_25".into(), 0.1)]));
     }
+
+    #[test]
+    fn a_premap_with_changes_left_in_its_write_ahead_log_is_refused_where_it_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, path) = premap_with(&[("tag_25", 0.1)]);
+        // A connection held open keeps the newer tag map in the -wal when the writer's closes
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .query_row("SELECT count(*) FROM _streams", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        add_tag_map(&path, 20.0, &[("tag_25", 0.2)]);
+        let wal = std::fs::read(format!("{path}-wal")).unwrap();
+        drop(writer);
+        // What a writer that died before checkpointing leaves: the -wal, and no -shm a reader could use
+        std::fs::write(format!("{path}-wal"), wal).unwrap();
+        let _ = std::fs::remove_file(format!("{path}-shm"));
+        let writable = std::fs::metadata(dir.path()).unwrap().permissions();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let sizes = tag_sizes(&path);
+        std::fs::set_permissions(dir.path(), writable).unwrap();
+        assert!(sizes.unwrap_err().contains("not yet checkpointed"));
+    }
 }

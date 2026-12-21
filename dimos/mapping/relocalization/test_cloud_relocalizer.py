@@ -68,6 +68,8 @@ def test_the_covariance_is_wide_only_where_the_surroundings_do_not_hold_the_matc
     walled, open_ended = _sigmas(room, room), _sigmas(corridor, middle)
     # Walls on every side: about the error the points share, 5 cm
     assert np.all(walled[:3] < 0.10)
+    # and roll, pitch and yaw about the turn error the points share, 0.3 deg
+    assert np.all(np.degrees(walled[3:]) < 0.5)
     # Along the corridor the match is as loose as its start, across it still tight
     assert open_ended[0] > 0.15
     assert open_ended[1] < 0.10

@@ -326,6 +326,18 @@ def premap_fiducials(path: str) -> dict[str, Transform]:
     return load_fiducials(path, resolve_map(streams, None).fiducials_stream)
 
 
+def _body_sample(
+    tf: MultiTBuffer, frame: str, body_frame: str, ts: float, tolerance_s: float
+) -> tuple[Transform, float] | None:
+    """``frame -> body_frame`` nearest *ts*, and the stamp of the edge into body_frame, the odometry sample's."""
+    # get() fills a recording's cache, the chain search reads it
+    to_body = tf.get(frame, body_frame, ts, tolerance_s, warn=False)
+    chain = tf.get_transform_search(frame, body_frame, ts, tolerance_s)
+    if to_body is None or not chain:
+        return None
+    return to_body, chain[-1].ts
+
+
 def sightings_of(
     msg: Detection3DArray,
     tf: MultiTBuffer,
@@ -337,15 +349,15 @@ def sightings_of(
     """Each detected tag placed in *frame* through *body_frame* at the detections' stamp, None without that tf."""
     # The mount first: its window holds the other two, so a recording's tf is cached once for all three
     mount = tf.get(body_frame, msg.frame_id, msg.ts, mount_tf_tolerance_s, warn=False)
-    before = tf.get(frame, body_frame, msg.ts - _TURN_SPAN_S, tf_tolerance_s, warn=False)
-    to_body = tf.get(frame, body_frame, msg.ts, tf_tolerance_s, warn=False)
-    if mount is None or before is None or to_body is None:
+    before = _body_sample(tf, frame, body_frame, msg.ts - _TURN_SPAN_S, tf_tolerance_s)
+    now = _body_sample(tf, frame, body_frame, msg.ts, tf_tolerance_s)
+    if mount is None or before is None or now is None:
         return None
-    # Each lookup gives the nearest odometry sample, so the turn is timed by the samples' own stamps
-    turn_s = to_body.ts - before.ts
+    (before_body, before_ts), (to_body, now_ts) = before, now
+    turn_s = now_ts - before_ts
     if turn_s <= 0.0:
         return None
-    turn_rate = math.degrees(before.rotation.angle_to(to_body.rotation)) / turn_s
+    turn_rate = math.degrees(before_body.rotation.angle_to(to_body.rotation)) / turn_s
     to_frame = to_body + mount
     found = []
     for detection in msg.detections[: msg.detections_length]:

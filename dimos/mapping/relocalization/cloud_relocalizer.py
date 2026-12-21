@@ -115,8 +115,8 @@ class RelocalizeConfig(BaseConfig):
     # a shift (m) and a turn about the cloud's middle (deg)
     shared_error_m: float = 0.05
     shared_turn_error_deg: float = 0.3
-    # A refinement's covariance also takes the spread of ICP rerun from 12 starts across the start's own covariance,
-    # when those starts are further off than ICP's widest stage reaches
+    # A refinement's covariance also takes the spread of ICP rerun from a start each way along each axis of the
+    # start's own covariance, when those starts are further off than ICP's widest stage reaches
     spread_starts: bool = True
     # OpenMP threads one align may use (Open3D's RANSAC / ICP / FPFH); 0 keeps OpenMP's default, every core
     threads: int = 0

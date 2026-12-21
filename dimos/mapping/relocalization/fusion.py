@@ -43,6 +43,7 @@ from scipy.stats import chi2
 from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import PoseWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.protocol.service.spec import BaseConfig
+from dimos.utils.transform_utils import pose_adjoint
 
 Vector = NDArray[np.float64]
 Matrix = NDArray[np.float64]
@@ -124,12 +125,7 @@ def seen_from(covariance: Matrix, frame_in_other: Matrix) -> Matrix:
 
     *frame_in_other* is the first frame's pose in the other one, 4x4.
     """
-    rotation, (pos_x, pos_y, pos_z) = frame_in_other[:3, :3], frame_in_other[:3, 3]
-    adjoint = np.zeros((6, 6))
-    adjoint[:3, :3] = adjoint[3:, 3:] = rotation
-    adjoint[:3, 3:] = (
-        np.array([[0.0, -pos_z, pos_y], [pos_z, 0.0, -pos_x], [-pos_y, pos_x, 0.0]]) @ rotation
-    )
+    adjoint = pose_adjoint(frame_in_other)
     moved: Matrix = adjoint @ covariance @ adjoint.T
     return moved
 

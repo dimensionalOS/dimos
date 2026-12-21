@@ -17,7 +17,7 @@ path = "src/bin/fiducial_detector.rs"
 dimos-module = { workspace = true }
 locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
 nalgebra = { workspace = true }
-rusqlite = "0.40.2"
+rusqlite = { workspace = true }
 ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync"] }

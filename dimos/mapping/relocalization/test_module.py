@@ -24,6 +24,7 @@ from reactivex import Subject
 from reactivex.testing import TestScheduler
 from scipy.spatial.transform import Rotation
 
+from dimos.core.module import Module
 from dimos.mapping.relocalization import utils
 from dimos.mapping.relocalization.fusion import (
     MapFix,
@@ -374,3 +375,16 @@ def test_the_map_source_is_asked_for_until_it_arrives(monkeypatch):
     scheduler.advance_by(5 * utils.MAP_SOURCE_ASK_S)
     asking.dispose()
     assert len(asked) == 3
+
+
+def test_a_premap_frame_that_is_also_the_odometry_frame_is_refused(module, tmp_path, mocker):
+    # No streams are bound outside a blueprint
+    mocker.patch.object(Module, "start")
+    path = tmp_path / "premap.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+        )
+    m = module(map_file=str(path), map_frame="map", live_frame="map")
+    with pytest.raises(ValueError, match="also live_frame"):
+        m.start()

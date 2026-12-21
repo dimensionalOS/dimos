@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import asyncio
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,16 +21,20 @@ import pytest
 from reactivex import Subject
 
 from dimos.mapping.relocalization.fiducial_module import FiducialRelocalization
+from dimos.mapping.relocalization.fiducial_relocalizer import FiducialConfig, FiducialRelocalizer
 from dimos.mapping.relocalization.fusion import read_pose
 from dimos.mapping.relocalization.utils import MapTag, save_fiducials, sightings_of
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.tf import StreamTF
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.std_msgs.String import String
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.protocol.tf.tf import MultiTBuffer
@@ -82,10 +87,13 @@ def started(tmp_path):
         edges = {("odom", "base_link"): BODY, ("base_link", "camera"): MOUNT}
         m.relocalization_estimate = SimpleNamespace(publish=published.append)
         m.detections = SimpleNamespace(observable=lambda: detections)
+
+        def lookup(parent, child, ts, *_, **__):
+            return _at(edges[parent, child], ts) if (parent, child) in edges else None
+
         m._tf = SimpleNamespace(
-            get=lambda parent, child, ts, *_, **__: (
-                _at(edges[parent, child], ts) if (parent, child) in edges else None
-            ),
+            get=lookup,
+            get_transform_search=lambda *args: [edge] if (edge := lookup(*args)) else None,
             dispose=lambda: None,
         )
         asyncio.run(m.handle_map_source(String(str(path))))
@@ -159,3 +167,31 @@ def test_a_tag_is_placed_when_the_cameras_mount_is_published_once_a_second():
         (ODOM_TO_MAP + TAG).translation.to_numpy(),
         atol=1e-9,
     )
+
+
+@pytest.mark.parametrize("turn_deg_s, kept", [(5.0, True), (40.0, False)])
+def test_sightings_are_timed_by_odometry_under_a_static_edge_and_dropped_in_fast_turns(
+    tmp_path, turn_deg_s, kept
+):
+    with SqliteStore(path=str(tmp_path / "rec.db")) as store:
+        static = [Transform(frame_id="world", child_frame_id="odom", ts=90.0), MOUNT]
+        store.stream("tf_static", TFMessage).append(TFMessage(*static), ts=90.0)
+        # Odometry at 60 Hz, turning steadily
+        for i in range(240):
+            ts = 98.0 + i / 60.0
+            yaw = math.radians(turn_deg_s) * (ts - 98.0)
+            odom = Transform(
+                rotation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
+                frame_id="odom",
+                child_frame_id="base_link",
+                ts=ts,
+            )
+            store.stream("tf", TFMessage).append(TFMessage(odom), ts=ts)
+        tf = StreamTF.from_store(store)
+        found = sightings_of(_detections("25", SEEN, 100.0), tf, "world", "base_link", 0.05, 5.0)
+
+    assert found is not None
+    np.testing.assert_allclose(found[0].turn_rate_deg_s, turn_deg_s, rtol=1e-6)
+    relocalizer = FiducialRelocalizer({"tag_25": TAG}, FiducialConfig(max_turn_rate_deg_s=20.0))
+    relocalizer.add(found[0])
+    assert bool(relocalizer._sightings) is kept
