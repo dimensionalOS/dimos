@@ -152,7 +152,7 @@ def _is_production_module_file(file_path: Path, root: Path) -> bool:
 
     Excludes test helpers, deprecated code, and framework base classes in core/.
     """
-    relative_path = file_path.relative_to(root)
+    relative_path = file_path.relative_to(root if file_path.is_relative_to(root) else root.parent)
     rel = str(relative_path)
     stem = file_path.stem
     return not (
@@ -265,22 +265,23 @@ def _check_for_uncommitted_changes(file_path: Path) -> bool:
 
 
 def _get_all_python_files(root: Path) -> Generator[Path, None, None]:
-    for directory, children, filenames in os.walk(root):
-        parent = Path(directory)
-        # A nested project is skipped (its own runtime), except the distributions under dimos/packages, whose modules dimos runs.
-        children[:] = [
-            name
-            for name in children
-            if name not in ("__pycache__", "e2e_tests")
-            and (
-                not (parent / name / "pyproject.toml").is_file()
-                or (parent / name).is_relative_to(root / "packages")
-            )
-        ]
-        for name in filenames:
-            path = parent / name
-            if path.suffix == ".py" and str(path.relative_to(root.parent)) not in IGNORED_FILES:
-                yield path
+    for source_root in (root, root.parent / "packages"):
+        for directory, children, filenames in os.walk(source_root):
+            parent = Path(directory)
+            # Nested packages are runtime distributions; unrelated nested projects are skipped.
+            children[:] = [
+                name
+                for name in children
+                if name not in ("__pycache__", "e2e_tests")
+                and (
+                    not (parent / name / "pyproject.toml").is_file()
+                    or (parent / name).is_relative_to(root.parent / "packages")
+                )
+            ]
+            for name in filenames:
+                path = parent / name
+                if path.suffix == ".py" and str(path.relative_to(root.parent)) not in IGNORED_FILES:
+                    yield path
 
 
 def _path_to_module_name(path: Path, root: Path) -> str:
@@ -372,9 +373,9 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
 
 def test_packages_contribute_modules_and_blueprints(tmp_path: Path) -> None:
     root = tmp_path / "dimos"
-    sensor = root / "packages/robot/modules/sensor"
+    sensor = tmp_path / "packages/robot/modules/sensor"
     sensor.mkdir(parents=True)
-    (root / "packages/robot/pyproject.toml").write_text('[project]\nname = "robot"\n')
+    (tmp_path / "packages/robot/pyproject.toml").write_text('[project]\nname = "robot"\n')
     (sensor / "pyproject.toml").write_text('[project]\nname = "robot-sensor"\n')
     (sensor / "module.py").write_text(
         "class Sensor(Module): pass\nsensor_blueprint = Sensor.blueprint()\n"
@@ -383,9 +384,9 @@ def test_packages_contribute_modules_and_blueprints(tmp_path: Path) -> None:
     blueprints, modules = _scan_for_blueprints(root)
 
     assert blueprints == {
-        "sensor-blueprint": "dimos.packages.robot.modules.sensor.module:sensor_blueprint"
+        "sensor-blueprint": "packages.robot.modules.sensor.module:sensor_blueprint"
     }
-    assert modules == {"sensor": "dimos.packages.robot.modules.sensor.module.Sensor"}
+    assert modules == {"sensor": "packages.robot.modules.sensor.module.Sensor"}
 
 
 def test_e2e_tests_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:

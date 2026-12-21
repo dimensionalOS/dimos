@@ -18,9 +18,9 @@
 from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
-from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.data import get_data
+from packages.sim2.modules.body.module import SimBody, SimBodyConfig
 
 # Its root link: the prim the real Go2's base_link is.
 GO2_BODY = "go2/Geometry/base_link"

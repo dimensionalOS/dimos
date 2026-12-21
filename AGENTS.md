@@ -134,6 +134,7 @@ dimos/
 ├── visualization/rerun/     # Rerun bridge
 ├── msgs/                    # Message types (geometry_msgs, sensor_msgs, nav_msgs)
 └── utils/                   # Logging, data loading
+packages/                    # Independently packaged robots, simulators, sensors (imports: packages.*)
 docs/
 ├── usage/modules.md         # ← Module system deep dive
 ├── usage/blueprints.md      # Blueprint composition guide

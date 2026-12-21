@@ -225,7 +225,7 @@ class ScanStarted(Body):
 # every /catalog answer takes ?fields=, so none of their fields are required
 class BlueprintFields(Body, total=False):
     name: str
-    # other names it answers to (a dimos/packages blueprint's registry name: m20 for dimos-m20.m20)
+    # other names it answers to (a packages blueprint's registry name: m20 for dimos-m20.m20)
     aliases: list[str]
     kind: Literal["builtin", "external"]
     ref: str | None

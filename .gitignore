@@ -121,5 +121,5 @@ optuna.db
 /dimos/msgs/raw/
 
 # Python the old messages setup.py generated from each package's .lcm files; they now load at import time (lcm-loader).
-/dimos/packages/*/messages/*/*.py
-!/dimos/packages/*/messages/*/__init__.py
+/packages/*/messages/*/*.py
+!/packages/*/messages/*/__init__.py

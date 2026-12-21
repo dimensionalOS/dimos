@@ -24,10 +24,10 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.protocols import sim
-from dimos.packages.sim2.protocols.sim import wall_ticks
 from dimos.robot.unitree.g1.walker import G1Walker, GrootPolicy
 from dimos.utils.data import LfsPath
+from packages.sim2.protocols import sim
+from packages.sim2.protocols.sim import wall_ticks
 
 ROBOT = "office/g1"
 

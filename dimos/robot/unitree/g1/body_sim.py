@@ -21,10 +21,10 @@ from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
-from dimos.packages.sim2.modules.body.module import SimBody, SimBodyConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.data import get_data
+from packages.sim2.modules.body.module import SimBody, SimBodyConfig
 
 # Its root link, the pelvis; named here so building a blueprint needs no USD read.
 G1_BODY = "g1_29dof_rev_1_0/Geometry/pelvis"

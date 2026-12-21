@@ -753,7 +753,7 @@ def unregistered_external_names() -> list[str]:
 
 
 def blueprint_list() -> dict[str, Any]:
-    """Every blueprint once: a dimos/packages one, in the registry too, by its entry-point name with its registry name as an alias."""
+    """Every blueprint once: a packages one, in the registry too, by its entry-point name with its registry name as an alias."""
     from dimos.robot.all_blueprints import all_blueprints
 
     external = entry_point_names()
@@ -828,7 +828,7 @@ def scan(request: Any) -> dict[str, Any]:
         names = [entry["name"] for entry in blueprint_list()["blueprints"]]
         emit({"kind": "names", "blueprints": names, "modules": sorted(all_modules)})
     per_file = Counter(path.split(":")[0] for path in all_blueprints.values())
-    # a dimos/packages blueprint is read through its registry name (dimos-m20.m20 -> m20)
+    # a packages blueprint is read through its registry name (dimos-m20.m20 -> m20)
     registry_name = {name: aliases[0] for name, aliases in entry_point_names().items() if aliases}
 
     def seen(name: str, cls: Any) -> None:

@@ -56,6 +56,6 @@ prune .vscode
 
 global-exclude test_*.py
 global-exclude conftest.py
-# Each distribution of its own under dimos/packages, which uv's workspace finds by its pyproject.
-recursive-include dimos/packages pyproject.toml
-recursive-include dimos/packages *.lcm
+# Each distribution of its own under packages, which uv's workspace finds by its pyproject.
+recursive-include packages pyproject.toml
+recursive-include packages *.lcm

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A dimos/packages blueprint is listed once, by the entry-point name people run, and answers to its registry name too."""
+"""A packages blueprint is listed once, by the entry-point name people run, and answers to its registry name too."""
 
 import os
 from pathlib import Path

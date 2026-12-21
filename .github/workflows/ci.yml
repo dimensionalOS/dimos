@@ -772,7 +772,7 @@ jobs:
     continue-on-error: ${{ matrix.experimental }}
     env:
       # Arm faulthandler from interpreter start — before conftest is even
-      # imported — so import-time crashes are covered too. dimos/conftest.py
+      # imported — so import-time crashes are covered too. conftest.py
       # redirects it to a per-process file under $RUNNER_TEMP/pytest-crash,
       # which is what makes a crash legible under xdist (one file per worker).
       PYTHONFAULTHANDLER: "1"
@@ -861,7 +861,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
@@ -1166,7 +1166,7 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Run tests
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
+        run: uv run pytest --cov=dimos/ --cov=packages/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:

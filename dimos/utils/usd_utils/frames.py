@@ -33,7 +33,7 @@ from dimos.utils.usd_utils.pxr import (
 )
 from dimos.utils.usd_utils.read_cache import content_cached
 
-# A scene's spawn points (dimos/packages/sim2/protocols/schema): each is a tf frame, which robots and objects mount on.
+# A scene's spawn points (packages/sim2/protocols/schema): each is a tf frame, which robots and objects mount on.
 SPAWN_API = "DimosSpawnAPI"
 
 

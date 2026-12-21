@@ -34,16 +34,6 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.packages.sim2.modules.camera.module import SimCamera, SimCameraConfig
-from dimos.packages.sim2.protocols.drives import usd_drives
-from dimos.packages.sim2.protocols.sim import (
-    JointCommand,
-    SimSensor,
-    SimSensorConfig,
-    SimulatedRobot,
-    world_action,
-)
-from dimos.packages.sim2.protocols.world_msgs.WorldAction import WorldAction
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.go2.body_sim import GO2_BODY as BODY
 from dimos.robot.unitree.go2.connection import _camera_info_static
@@ -51,6 +41,16 @@ from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
+from packages.sim2.modules.camera.module import SimCamera, SimCameraConfig
+from packages.sim2.protocols.drives import usd_drives
+from packages.sim2.protocols.sim import (
+    JointCommand,
+    SimSensor,
+    SimSensorConfig,
+    SimulatedRobot,
+    world_action,
+)
+from packages.sim2.protocols.world_msgs.WorldAction import WorldAction
 
 logger = setup_logger()
 

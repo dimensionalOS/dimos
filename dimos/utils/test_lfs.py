@@ -30,7 +30,7 @@ import requests
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
 # Known fixture: a robot mesh. SHA + size match the LFS pointer file at
-# dimos/packages/m20/assets/meshes/fr_hipx.usdc.
+# packages/m20/assets/meshes/fr_hipx.usdc.
 KNOWN_OID = "1e12308f38e748b701608dc3ca2896975488df5b234bd1b1fbb59124251ee628"
 KNOWN_SIZE = 382077
 

@@ -21,14 +21,14 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
-from dimos.packages.sim2.modules.camera.module import SimCamera
-from dimos.packages.sim2.modules.livox.module import LivoxSim
-from dimos.packages.sim2.protocols.environments import OFFICE_555
-from dimos.packages.sim2.protocols.scene import Environment
-from dimos.packages.sim2.protocols.sim import on_mount
-from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
+from packages.sim2.modules.camera.module import SimCamera
+from packages.sim2.modules.livox.module import LivoxSim
+from packages.sim2.protocols.environments import OFFICE_555
+from packages.sim2.protocols.scene import Environment
+from packages.sim2.protocols.sim import on_mount
+from packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 
 # Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots.
 OFFICE_555_WATCHED = Environment(

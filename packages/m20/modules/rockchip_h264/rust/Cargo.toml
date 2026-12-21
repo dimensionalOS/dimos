@@ -1,0 +1,32 @@
+[package]
+name = "dimos-rockchip-h264-camera"
+version = "0.1.0"
+edition = "2021"
+description = "A V4L2 camera on a Rockchip RK3588 as a dimos hardware module (one camera per process, its device and lens configured), hardware-encoded to H.264 CompressedVideo, every frame"
+license = "Apache-2.0"
+
+[lib]
+name = "rockchip_h264_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rockchip_h264_camera"
+path = "src/bin/rockchip_h264_camera.rs"
+
+[package.metadata.dimos.module.rockchip_h264_camera]
+path = "rockchip_h264_camera::module::RockchipH264Camera"
+python = "packages.m20.modules.rockchip_h264.module:RockchipH264Camera"
+
+[package.metadata.dimos.module.rockchip_h264_camera.outputs]
+video = "foxglove_msgs.CompressedVideo"
+camera_info = "sensor_msgs.CameraInfo"
+
+[dependencies]
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+anyhow = { workspace = true }
+rockchip-h264 = "0.4.1"

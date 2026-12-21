@@ -1,0 +1,67 @@
+[package]
+name = "dimos-sim2-camera"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's simulated cameras as native modules: the world's USD drawn with wgpu (shadowed, textured, tone mapped) at a mount the world's observations pose, no MuJoCo of their own"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_camera"
+path = "src/bin/sim2_camera.rs"
+
+[[bin]]
+name = "sim2_h264_camera"
+path = "src/bin/sim2_h264_camera.rs"
+
+[[bin]]
+name = "sim2_camera_stills"
+path = "src/bin/sim2_camera_stills.rs"
+
+[package.metadata.dimos.module.sim2_camera]
+path = "sim2_camera::color::SimCamera"
+python = "packages.sim2.modules.camera.module:SimCamera"
+
+[package.metadata.dimos.module.sim2_camera.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_camera.outputs]
+color_image = "sensor_msgs.Image"
+camera_info = "sensor_msgs.CameraInfo"
+
+[package.metadata.dimos.module.sim2_h264_camera]
+path = "sim2_camera::h264::H264CameraSim"
+python = "packages.sim2.modules.camera.h264:H264CameraSim"
+
+[package.metadata.dimos.module.sim2_h264_camera.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_h264_camera.outputs]
+video = "foxglove_msgs.CompressedVideo"
+camera_info = "sensor_msgs.CameraInfo"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+ciborium = "0.2"
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+dimos-sim2-livox = { version = "=0.1.0", path = "../../livox/rust" }
+dimos-sim2 = { version = "=0.1.0", path = "../../.." }
+glam = "0.30"
+openh264 = "0.9"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+usdcam = { version = "0.2.1", default-features = false }
+validator = { workspace = true, features = ["derive"] }
+
+# macOS's hardware H.264 encoder.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFArray"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }

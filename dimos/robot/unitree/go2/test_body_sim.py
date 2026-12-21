@@ -28,15 +28,15 @@ pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.packages.sim2.protocols.environments import LOGISTICS
-from dimos.packages.sim2.protocols.sim import compose_usds, read_actions
-from dimos.packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
-from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
 from dimos.robot.unitree.go2.body_sim import GO2_BODY, GO2_JOINT_NAMES, Go2BodySim
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import applies_api
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+from packages.sim2.protocols.environments import LOGISTICS
+from packages.sim2.protocols.sim import compose_usds, read_actions
+from packages.sim2_mujoco.modules.mujoco.backend import MujocoBackend
+from packages.sim2_mujoco.modules.mujoco.module import MujocoSimConfig
 
 # The module's defaults, as a backend is built with them.
 PACING = {

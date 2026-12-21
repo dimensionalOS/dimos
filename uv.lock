@@ -3443,10 +3443,10 @@ tests = [
     { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"], editable = "." },
     { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
-    { name = "dimos-m20", editable = "dimos/packages/m20" },
-    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "dimos-sim2-dimsim", editable = "dimos/packages/sim2_dimsim" },
-    { name = "dimos-sim2-l1", editable = "dimos/packages/sim2/modules/l1" },
+    { name = "dimos-m20", editable = "packages/m20" },
+    { name = "dimos-sim2", editable = "packages/sim2" },
+    { name = "dimos-sim2-dimsim", editable = "packages/sim2_dimsim" },
+    { name = "dimos-sim2-l1", editable = "packages/sim2/modules/l1" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "googlemaps", specifier = ">=4.10.0" },
     { name = "hydra-core", specifier = ">=1.3.0" },
@@ -3508,10 +3508,10 @@ tests-self-hosted = [
     { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"], editable = "." },
     { name = "dimos", extras = ["web", "visualization", "webrtc"], editable = "." },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
-    { name = "dimos-m20", editable = "dimos/packages/m20" },
-    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "dimos-sim2-dimsim", editable = "dimos/packages/sim2_dimsim" },
-    { name = "dimos-sim2-l1", editable = "dimos/packages/sim2/modules/l1" },
+    { name = "dimos-m20", editable = "packages/m20" },
+    { name = "dimos-sim2", editable = "packages/sim2" },
+    { name = "dimos-sim2-dimsim", editable = "packages/sim2_dimsim" },
+    { name = "dimos-sim2-l1", editable = "packages/sim2/modules/l1" },
     { name = "einops", specifier = ">=0.8.1" },
     { name = "empy", specifier = ">=4" },
     { name = "googlemaps", specifier = ">=4.10.0" },
@@ -3586,7 +3586,7 @@ wheels = [
 [[package]]
 name = "dimos-m20"
 version = "0.0.17"
-source = { editable = "dimos/packages/m20" }
+source = { editable = "packages/m20" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-m20-airy" },
@@ -3611,17 +3611,17 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
-    { name = "dimos-m20-airy", editable = "dimos/packages/m20/modules/airy" },
-    { name = "dimos-m20-rockchip-h264", editable = "dimos/packages/m20/modules/rockchip_h264" },
-    { name = "dimos-m20-yesense", editable = "dimos/packages/m20/modules/yesense" },
-    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "dimos-sim2-body", editable = "dimos/packages/sim2/modules/body" },
-    { name = "dimos-sim2-camera", editable = "dimos/packages/sim2/modules/camera" },
-    { name = "dimos-sim2-imu", editable = "dimos/packages/sim2/modules/imu" },
-    { name = "dimos-sim2-livox", editable = "dimos/packages/sim2/modules/livox" },
-    { name = "dimos-sim2-mujoco", editable = "dimos/packages/sim2_mujoco" },
-    { name = "dimos-sim2-sim-slam", editable = "dimos/packages/sim2/modules/sim_slam" },
-    { name = "dimos-sim2-view-sensor", editable = "dimos/packages/sim2/modules/view_sensor" },
+    { name = "dimos-m20-airy", editable = "packages/m20/modules/airy" },
+    { name = "dimos-m20-rockchip-h264", editable = "packages/m20/modules/rockchip_h264" },
+    { name = "dimos-m20-yesense", editable = "packages/m20/modules/yesense" },
+    { name = "dimos-sim2", editable = "packages/sim2" },
+    { name = "dimos-sim2-body", editable = "packages/sim2/modules/body" },
+    { name = "dimos-sim2-camera", editable = "packages/sim2/modules/camera" },
+    { name = "dimos-sim2-imu", editable = "packages/sim2/modules/imu" },
+    { name = "dimos-sim2-livox", editable = "packages/sim2/modules/livox" },
+    { name = "dimos-sim2-mujoco", editable = "packages/sim2_mujoco" },
+    { name = "dimos-sim2-sim-slam", editable = "packages/sim2/modules/sim_slam" },
+    { name = "dimos-sim2-view-sensor", editable = "packages/sim2/modules/view_sensor" },
     { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
     { name = "onnxruntime", specifier = ">=1.21" },
     { name = "usd-core", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=23.11" },
@@ -3631,7 +3631,7 @@ requires-dist = [
 [[package]]
 name = "dimos-m20-airy"
 version = "0.0.17"
-source = { editable = "dimos/packages/m20/modules/airy" }
+source = { editable = "packages/m20/modules/airy" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2-livox" },
@@ -3646,7 +3646,7 @@ requires-dist = [
 [[package]]
 name = "dimos-m20-rockchip-h264"
 version = "0.0.17"
-source = { editable = "dimos/packages/m20/modules/rockchip_h264" }
+source = { editable = "packages/m20/modules/rockchip_h264" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2-camera" },
@@ -3661,7 +3661,7 @@ requires-dist = [
 [[package]]
 name = "dimos-m20-yesense"
 version = "0.0.17"
-source = { editable = "dimos/packages/m20/modules/yesense" }
+source = { editable = "packages/m20/modules/yesense" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2-imu" },
@@ -3676,7 +3676,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2" }
+source = { editable = "packages/sim2" }
 dependencies = [
     { name = "dimos" },
     { name = "lcm-loader" },
@@ -3694,7 +3694,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-body"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/body" }
+source = { editable = "packages/sim2/modules/body" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3709,7 +3709,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-camera"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/camera" }
+source = { editable = "packages/sim2/modules/camera" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2-view-sensor" },
@@ -3724,7 +3724,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-collisions"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/collisions" }
+source = { editable = "packages/sim2/modules/collisions" }
 dependencies = [
     { name = "dimos" },
 ]
@@ -3735,7 +3735,7 @@ requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
 [[package]]
 name = "dimos-sim2-dimsim"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2_dimsim" }
+source = { editable = "packages/sim2_dimsim" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3745,14 +3745,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
-    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "dimos-sim2-view-sensor", editable = "dimos/packages/sim2/modules/view_sensor" },
+    { name = "dimos-sim2", editable = "packages/sim2" },
+    { name = "dimos-sim2-view-sensor", editable = "packages/sim2/modules/view_sensor" },
 ]
 
 [[package]]
 name = "dimos-sim2-imu"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/imu" }
+source = { editable = "packages/sim2/modules/imu" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3767,7 +3767,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-l1"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/l1" }
+source = { editable = "packages/sim2/modules/l1" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3782,7 +3782,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-livox"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/livox" }
+source = { editable = "packages/sim2/modules/livox" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3797,7 +3797,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-mujoco"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2_mujoco" }
+source = { editable = "packages/sim2_mujoco" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3810,8 +3810,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dimos", editable = "." },
-    { name = "dimos-sim2", editable = "dimos/packages/sim2" },
-    { name = "dimos-sim2-view-sensor", editable = "dimos/packages/sim2/modules/view_sensor" },
+    { name = "dimos-sim2", editable = "packages/sim2" },
+    { name = "dimos-sim2-view-sensor", editable = "packages/sim2/modules/view_sensor" },
     { name = "mujoco", specifier = ">=3.3.4" },
     { name = "mujoco", marker = "python_full_version >= '3.11'", specifier = ">=4.0.0" },
     { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=4.0.0" },
@@ -3820,7 +3820,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-pedestrian"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/pedestrian" }
+source = { editable = "packages/sim2/modules/pedestrian" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3835,7 +3835,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-sim-slam"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/sim_slam" }
+source = { editable = "packages/sim2/modules/sim_slam" }
 dependencies = [
     { name = "dimos" },
 ]
@@ -3846,7 +3846,7 @@ requires-dist = [{ name = "dimos", specifier = "==0.0.17" }]
 [[package]]
 name = "dimos-sim2-traffic"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/traffic" }
+source = { editable = "packages/sim2/modules/traffic" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },
@@ -3861,7 +3861,7 @@ requires-dist = [
 [[package]]
 name = "dimos-sim2-view-sensor"
 version = "0.0.17"
-source = { editable = "dimos/packages/sim2/modules/view_sensor" }
+source = { editable = "packages/sim2/modules/view_sensor" }
 dependencies = [
     { name = "dimos" },
     { name = "dimos-sim2" },

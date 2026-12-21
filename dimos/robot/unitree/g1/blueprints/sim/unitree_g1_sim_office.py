@@ -16,13 +16,13 @@
 """A simulated G1 in office 555 on MuJoCo, walked by GR00T, with a Mid-360 and a head camera on its mounts: drive it with cmd_vel."""
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.packages.sim2.modules.camera.module import SimCamera
-from dimos.packages.sim2.modules.livox.module import LivoxSim
-from dimos.packages.sim2.protocols.environments import OFFICE_555
-from dimos.packages.sim2.protocols.sim import on_mount
-from dimos.packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 from dimos.robot.unitree.g1.body_sim import G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
+from packages.sim2.modules.camera.module import SimCamera
+from packages.sim2.modules.livox.module import LivoxSim
+from packages.sim2.protocols.environments import OFFICE_555
+from packages.sim2.protocols.sim import on_mount
+from packages.sim2_mujoco.modules.mujoco.module import MujocoSim
 
 unitree_g1_sim_office = autoconnect(
     MujocoSim.blueprint(env=OFFICE_555),

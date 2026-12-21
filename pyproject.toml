@@ -28,8 +28,8 @@ include = ["dimos*", "experimental.gateway*"]
 # .py modules out of the wheel too).
 exclude = [
     "experimental.gateway.tests*",
-    # Each folder under dimos/packages is its own distribution, with its own pyproject.toml.
-    "dimos.packages*",
+    # Each folder under packages is its own distribution, with its own pyproject.toml.
+    "packages*",
     "dimos.agents.node_modules*",
     "dimos.agents.dist*",
     "dimos.web.websocket_vis.node_modules*",
@@ -475,7 +475,7 @@ tests = [
     "requests-mock==1.12.1",
     "click>=8.3",  # click.testing in cli tests
     "pexpect>=4.9; sys_platform != 'win32'",
-    "tqdm>=4.67",  # dimos/conftest.py
+    "tqdm>=4.67",  # conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
 
     # Misc dev tools
@@ -617,14 +617,14 @@ override-dependencies = [
 # Distributions of their own that live in this tree: each package has one pyproject.toml, and a module folder in it may have its own.
 # uv workspaces do not nest, so every one is listed here, at any depth.
 members = [
-    "dimos/packages/m20",
-    "dimos/packages/m20/modules/airy",
-    "dimos/packages/m20/modules/yesense",
-    "dimos/packages/m20/modules/rockchip_h264",
-    "dimos/packages/sim2",
-    "dimos/packages/sim2/modules/*",
-    "dimos/packages/sim2_mujoco",
-    "dimos/packages/sim2_dimsim",
+    "packages/m20",
+    "packages/m20/modules/airy",
+    "packages/m20/modules/yesense",
+    "packages/m20/modules/rockchip_h264",
+    "packages/sim2",
+    "packages/sim2/modules/*",
+    "packages/sim2_mujoco",
+    "packages/sim2_dimsim",
 ]
 
 [tool.uv.sources]
@@ -809,7 +809,7 @@ ignore = [
 convention = "google"
 
 [tool.ruff.lint.isort]
-known-first-party = ["dimos"]
+known-first-party = ["dimos", "packages"]
 combine-as-imports = true
 force-sort-within-sections = true
 
@@ -820,7 +820,7 @@ ban-relative-imports = "all"
 runtime-evaluated-base-classes = ["dimos.core.module.Module"]
 
 [tool.mypy]
-files = ["dimos/", "experimental/gateway/"]
+files = ["dimos/", "packages/", "experimental/gateway/"]
 mypy_path = "stubs/"
 python_version = "3.12"
 incremental = true
@@ -915,12 +915,12 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # Untyped LCM classes: dimos.msgs.raw written by setup.py (dimos/messages/generate_python.py), sim2's world_msgs made at import time by lcm-loader; mypy types them as Any.
-module = ["dimos.msgs.raw.*", "dimos.packages.sim2.protocols.world_msgs.*"]
+module = ["dimos.msgs.raw.*", "packages.sim2.protocols.world_msgs.*"]
 follow_imports = "skip"
 
 [[tool.mypy.overrides]]
 # sim2's world_msgs type modules exist only at import time (lcm-loader), so mypy finds no file for them.
-module = ["dimos.packages.sim2.protocols.world_msgs.*"]
+module = ["packages.sim2.protocols.world_msgs.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -943,18 +943,18 @@ module = ["pyarrow", "pyarrow.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]
-testpaths = ["dimos", "experimental/gateway/tests"]
+testpaths = ["dimos", "packages", "experimental/gateway/tests"]
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
-addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p dimos.packages.sim2.utils.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
+addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p packages.sim2.utils.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 branch = true
 core = "ctrace"
-source = ["dimos"]
+source = ["dimos", "packages"]
 concurrency = ["multiprocessing", "thread"]
 # Outside the repo root "dimos" in source is a package name, not a directory.
 # A forked child never runs dimos/__init__.py again, so coverage would report
@@ -984,8 +984,8 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "dimos/robot/*/*/assets/*.usda",
-    "dimos/packages/*/assets/*.usda",
-    "dimos/packages/**/assets/*.usda",
+    "packages/*/assets/*.usda",
+    "packages/**/assets/*.usda",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
