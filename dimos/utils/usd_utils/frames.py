@@ -31,6 +31,7 @@ from dimos.utils.usd_utils.pxr import (
     load_pxr,
     read_stage,
 )
+from dimos.utils.usd_utils.read_cache import content_cached
 
 # A scene's spawn points (dimos/packages/sim2/protocols/schema): each is a tf frame, which robots and objects mount on.
 SPAWN_API = "DimosSpawnAPI"
@@ -72,6 +73,7 @@ def frame_prims(stage: Stage, named: Iterable[str] = ()) -> list[Prim]:
     return [prim for prim in stage.Traverse() if prim.GetPath() in framed]
 
 
+@content_cached
 def usd_frame_names(
     usd: str, root: Path | str | None = None, named: Iterable[str] = ()
 ) -> set[str]:
@@ -79,6 +81,7 @@ def usd_frame_names(
     return {frame_path(prim) for prim in frame_prims(stage, named)}
 
 
+@content_cached
 def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
     """The frame of the layer's default prim, the top of every frame in it."""
     # The stage is kept in a name: a prim of a stage already collected reads as absent.
@@ -89,6 +92,7 @@ def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
     return frame_path(default)
 
 
+@content_cached
 def usd_frame_edges(
     usd: str, root: Path | str | None = None, named: Iterable[str] = ()
 ) -> list[tuple[str, str, NDArray[np.float64]]]:

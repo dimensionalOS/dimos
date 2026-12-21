@@ -35,6 +35,7 @@ from dimos.utils.usd_utils.pxr import (
     read_stage,
     unused_name,
 )
+from dimos.utils.usd_utils.read_cache import content_cached
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -54,6 +55,7 @@ _OUT_OF_PLANE = ("transZ", "rotX", "rotY")
 _AXIS_TOKENS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 
 
+@content_cached
 def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescription, ...]:
     """Every joint of the layer, then a fixed joint for each nested body no joint holds."""
     pxr = load_pxr()
