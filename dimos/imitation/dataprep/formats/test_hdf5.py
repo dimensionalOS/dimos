@@ -305,6 +305,136 @@ def test_rebuild_with_access_acl(build_config: DataPrepConfig, name: str) -> Non
         assert inspect_dataset(dataset)["frames"] == 3
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS quarantine metadata")
+def test_rebuild_quarantined_pair(build_config: DataPrepConfig) -> None:
+    dataset = run_dataprep(build_config)
+    sidecar = dataset.with_suffix(".dimos_meta.json")
+    for path, mode in ((dataset, 0o640), (sidecar, 0o600)):
+        path.chmod(mode)
+        subprocess.run(
+            ["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;656c11ab;Synthetic;", path],
+            check=True,
+        )
+
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    run_dataprep(build_config)
+    assert inspect_dataset(dataset)["frames"] == 3
+    assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == 3
+    assert dataset.stat().st_mode & 0o777 == 0o640
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACL inheritance")
+def test_create_with_inherited_deny(build_config: DataPrepConfig) -> None:
+    parent = build_config.output.path.parent
+    parent.mkdir()
+    rule = "everyone deny chown,file_inherit,directory_inherit,only_inherit"
+    subprocess.run(["/bin/chmod", "+a", rule, parent], check=True)
+
+    dataset = run_dataprep(build_config)
+    assert inspect_dataset(dataset)["frames"] == 2
+    for path in (dataset, dataset.with_suffix(".dimos_meta.json")):
+        acl = subprocess.check_output(["/bin/ls", "-ledn", path], text=True)
+        assert "inherited deny chown" in acl
+
+    # A later allow entry can expose staging despite the preceding deny.
+    grant = "everyone allow list,directory_inherit,only_inherit"
+    subprocess.run(["/bin/chmod", "+a", grant, parent], check=True)
+    build_config.output.path = parent / "another"
+    with pytest.raises(PermissionError, match="ACL"):
+        run_dataprep(build_config)
+    assert set(parent.iterdir()) == {dataset, dataset.with_suffix(".dimos_meta.json")}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACL inheritance")
+@pytest.mark.parametrize("case", ["file_only", "late_sidecar", "late_standalone"])
+def test_create_cannot_bypass_inherited_deny(build_config: DataPrepConfig, case: str) -> None:
+    parent = build_config.output.path.parent
+    parent.mkdir()
+    if case == "late_sidecar":
+        write(_samples(1, 2), build_config.output)
+        build_config.recording_schema.episodes.ranges = [(1, 3)]
+    else:
+        rule = "everyone deny chown,file_inherit,only_inherit"
+        if case == "late_standalone":
+            # The staged file already has a deny, but it doesn't cover writes.
+            rule += ",directory_inherit"
+        subprocess.run(["/bin/chmod", "+a", rule, parent], check=True)
+    before = {path: path.read_bytes() for path in parent.iterdir()}
+
+    class RestrictWrites:
+        applied = False
+
+        def __float__(self) -> float:
+            # The writer converts fps after staging starts, before creating any sidecar.
+            assert not list(parent.rglob("*.json"))
+            rule = "everyone deny write,file_inherit,directory_inherit,only_inherit"
+            subprocess.run(["/bin/chmod", "+a", rule, parent], check=True)
+            self.applied = True
+            return 1.0
+
+    restriction = RestrictWrites()
+    build_config.output.metadata = {"fps": restriction}
+    with pytest.raises(PermissionError, match="ACL"):
+        if case == "late_standalone":
+            write(_samples(), build_config.output)
+        else:
+            run_dataprep(build_config)
+    assert restriction.applied == (case != "file_only")
+    assert {path: path.read_bytes() for path in parent.iterdir()} == before
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS directory ACLs and flags")
+@pytest.mark.parametrize(
+    ("restriction", "late"),
+    [
+        ("delete_child", False),
+        ("delete_child", True),
+        ("readattr,directory_inherit,only_inherit", False),
+        ("readsecurity,directory_inherit,only_inherit", False),
+        ("uappnd", False),
+        ("uappnd", True),
+    ],
+)
+def test_rebuild_rejects_directory_blocking_cleanup(
+    build_config: DataPrepConfig, restriction: str, late: bool
+) -> None:
+    # A standalone export has no old sidecar to restore if the dataset rename fails.
+    dataset = write(_samples(1, 2), build_config.output)
+    previous = dataset.read_bytes()
+    build_config.recording_schema.episodes.ranges = [(1, 3)]
+    if restriction == "uappnd":
+        restrict: list[str | Path] = ["/usr/bin/chflags", "uappnd", dataset.parent]
+        restore: list[str | Path] = ["/usr/bin/chflags", "nouappnd", dataset.parent]
+    else:
+        restrict = ["/bin/chmod", "+a", f"everyone deny {restriction}", dataset.parent]
+        restore = ["/bin/chmod", "-RN", dataset.parent]
+
+    class RestrictParent:
+        applied = False
+
+        def __str__(self) -> str:
+            subprocess.run(restrict, check=True)
+            self.applied = True
+            return restriction
+
+    late_restriction = RestrictParent()
+    try:
+        if late:
+            build_config.output.metadata = {"access": late_restriction}
+        else:
+            subprocess.run(restrict, check=True)
+        with pytest.raises(PermissionError):
+            run_dataprep(build_config)
+    finally:
+        subprocess.run(restore, check=True)
+    assert late_restriction.applied == late
+    assert not dataset.with_suffix(".dimos_meta.json").exists()
+    assert dataset.read_bytes() == previous
+    if not late:  # A late restriction also blocks removal of the staging directory.
+        assert list(dataset.parent.iterdir()) == [dataset]
+
+
 @pytest.mark.parametrize("name", ["pick.hdf5", "pick.dimos_meta.json"])
 def test_build_rejects_output_symlinks(build_config: DataPrepConfig, name: str) -> None:
     directory = build_config.output.path.parent

@@ -104,8 +104,8 @@ def _write_dimos_meta(
             {key: spec.dtype for key, spec in config.recording_schema.observation.items()},
             config.recording_schema.action.keys(),
         )
-    with open(_sidecar_path(dataset_path), "w") as f:
-        json.dump(meta, f, indent=2, default=str)
+    with open(_sidecar_path(dataset_path), "w") as meta_file:
+        json.dump(meta, meta_file, indent=2, default=str)
 
 
 def _publish_hdf5(staged: Path, destination: Path) -> None:
@@ -119,8 +119,9 @@ def _publish_hdf5(staged: Path, destination: Path) -> None:
     if not meta.is_symlink() and meta.is_file():
         shutil.copy2(meta, previous)
     # Either file's permissions can change while serializing or copying the sidecar.
-    hdf5.prepare_replacement(staged_meta, meta, backup=previous)
-    hdf5.prepare_replacement(staged, destination)
+    new_meta = hdf5.prepare_replacement(staged_meta, meta, backup=previous)
+    new_dataset = hdf5.prepare_replacement(staged, destination)
+    hdf5.check_output_directory(destination.parent, new_meta, new_dataset)
     try:
         staged_meta.replace(meta)
         staged.replace(destination)

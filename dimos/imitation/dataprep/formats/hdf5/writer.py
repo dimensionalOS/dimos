@@ -42,7 +42,7 @@ from pathlib import Path
 import stat
 import sys
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -63,8 +63,23 @@ if os.name == "posix":
 if sys.platform == "darwin":
     import ctypes
 
-    _COPYFILE_ACL = 1
-    _COPYFILE_CHECK = 1 << 16
+    # Darwin <sys/acl.h>
+    _ACL_LAST_ENTRY = -2
+    _ACL_EXTENDED_ALLOW = 1
+    _ACL_EXTENDED_DENY = 2
+    _ACL_ENTRY_FILE_INHERIT = 0x20
+    _ACL_ENTRY_DIRECTORY_INHERIT = 0x40
+    _ACL_ENTRY_LIMIT_INHERIT = 0x80
+    _ACL_ENTRY_ONLY_INHERIT = 0x100
+    _ACL_DELETE_CHILD = 0x40
+    # Cleaning the staging directory also needs list, search, delete, readattr and readsecurity.
+    _ACL_CLEANUP = _ACL_DELETE_CHILD | 0x02 | 0x08 | 0x10 | 0x80 | 0x800
+
+    _APPEND_ONLY_FLAGS = stat.UF_APPEND | stat.SF_APPEND
+
+    _libc = ctypes.CDLL(None, use_errno=True)
+    _libc.acl_get_fd.restype = ctypes.c_void_p
+    _libc.acl_get_qualifier.restype = ctypes.c_void_p
 
 _ACCESS_ACL = "system.posix_acl_access"
 
@@ -199,18 +214,117 @@ def _is_open_in_hdf5(fd: int) -> bool:
     return False
 
 
+if sys.platform == "darwin":
+
+    def _check_darwin_acl(
+        path: Path, role: Literal["file", "parent", "staging", "new"]
+    ) -> dict[bytes, int]:
+        """Check access and collect denied file permissions by principal UUID."""
+        # COPYFILE_CHECK also reports quarantine. Query the open object's ACL directly
+        # so ENOENT means no ACL and cannot mask a missing path.
+        fd = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
+        try:
+            if role == "staging" and os.fstat(fd).st_mode & 0o077:
+                raise PermissionError(f"Staging directory is not private: {path}")
+            if role == "parent" and os.fstat(fd).st_flags & _APPEND_ONLY_FLAGS:
+                raise PermissionError(
+                    f"Append-only directory {path} may prevent rollback or staging cleanup"
+                )
+            ctypes.set_errno(0)
+            acl = ctypes.c_void_p(_libc.acl_get_fd(fd))
+        finally:
+            os.close(fd)
+        if not acl:
+            error_number = ctypes.get_errno()
+            if error_number == errno.ENOENT:
+                return {}
+            raise OSError(error_number, os.strerror(error_number), path)
+
+        try:
+            if role == "file":
+                raise PermissionError(f"Cannot preserve the extended ACL on {path}")
+            # Darwin reports EINVAL both at the end and for invalid entries.
+            last = ctypes.c_void_p()
+            if _libc.acl_get_entry(acl, _ACL_LAST_ENTRY, ctypes.byref(last)) or not last:
+                raise PermissionError(f"Cannot read the ACL on {path}")
+            denied: dict[bytes, int] = {}
+            entry = ctypes.c_void_p()
+            tag = ctypes.c_int()
+            index = 0
+            while entry.value != last.value:
+                if (
+                    _libc.acl_get_entry(acl, index, ctypes.byref(entry))
+                    or not entry
+                    or _libc.acl_get_tag_type(entry, ctypes.byref(tag))
+                ):
+                    raise PermissionError(f"Cannot read the ACL on {path}")
+                index += 1
+                if role == "parent" and tag.value == _ACL_EXTENDED_ALLOW:
+                    continue
+                if tag.value != _ACL_EXTENDED_DENY:
+                    raise PermissionError(f"Cannot stage privately under the ACL on {path}")
+                if role == "staging":
+                    continue
+                mask = _file_deny_mask(path, entry, role)
+                if not mask:
+                    continue
+                qualifier = ctypes.c_void_p(_libc.acl_get_qualifier(entry))
+                if not qualifier:
+                    raise PermissionError(f"Cannot read the ACL on {path}")
+                try:
+                    principal = ctypes.string_at(qualifier, 16)
+                finally:
+                    _libc.acl_free(qualifier)
+                denied[principal] = denied.get(principal, 0) | mask
+            return denied
+        finally:
+            _libc.acl_free(acl)
+
+    def _file_deny_mask(path: Path, entry: ctypes.c_void_p, role: Literal["parent", "new"]) -> int:
+        """Return the rights denied to a new file, checking rollback and cleanup on its parent."""
+        flags = ctypes.c_void_p()
+        permissions = ctypes.c_uint64()
+        if (
+            _libc.acl_get_flagset_np(entry, ctypes.byref(flags))
+            or not flags
+            or _libc.acl_get_permset_mask_np(entry, ctypes.byref(permissions))
+        ):
+            raise PermissionError(f"Cannot read the ACL on {path}")
+        if role == "new":
+            if _libc.acl_get_flag_np(flags, _ACL_ENTRY_ONLY_INHERIT):
+                raise PermissionError(f"Cannot verify an active deny in the ACL on {path}")
+            return permissions.value
+
+        files = _libc.acl_get_flag_np(flags, _ACL_ENTRY_FILE_INHERIT)
+        directories = _libc.acl_get_flag_np(flags, _ACL_ENTRY_DIRECTORY_INHERIT)
+        if files < 0 or directories < 0:
+            raise PermissionError(f"Cannot read the ACL on {path}")
+        if files and (not directories or _libc.acl_get_flag_np(flags, _ACL_ENTRY_LIMIT_INHERIT)):
+            raise PermissionError(f"Staging would bypass a file ACL on {path}")
+        # Even a non-inheriting deny can prevent removing a new sidecar or staging directory.
+        required = _ACL_CLEANUP if directories else _ACL_DELETE_CHILD
+        if permissions.value & required:
+            raise PermissionError(f"ACL on {path} may prevent rollback or staging cleanup")
+        return permissions.value if files else 0
+
+
+def check_output_directory(parent: Path, *new_files: Path | None) -> None:
+    """Check before staging and again before the first rename, as caller code can change access."""
+    if sys.platform == "darwin":
+        required = _check_darwin_acl(parent, "parent")
+        for staged in new_files:
+            if staged is None:
+                continue
+            # Rename doesn't inherit rules added after the staging directory was created.
+            actual = _check_darwin_acl(staged, "new")
+            if any(mask & ~actual.get(principal, 0) for principal, mask in required.items()):
+                raise PermissionError(f"Staging would bypass a file ACL on {parent}")
+
+
 def _access_acl(path: Path) -> bytes | None:
     """Read Linux POSIX ACLs. Refuse ACLs we can't reproduce on replacement and rollback."""
     if sys.platform == "darwin":
-        # Darwin extended ACLs aren't POSIX xattrs. COPYFILE_CHECK only queries metadata.
-        copyfile = ctypes.CDLL(None, use_errno=True).copyfile
-        copyfile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
-        result = copyfile(os.fsencode(path), None, None, _COPYFILE_CHECK | _COPYFILE_ACL)
-        if result < 0:
-            error_number = ctypes.get_errno()
-            raise OSError(error_number, os.strerror(error_number), path)
-        if result:
-            raise PermissionError(f"Cannot preserve the extended ACL on {path}")
+        _check_darwin_acl(path, "file")
         return None
     if sys.platform != "linux" or not hasattr(os, "getxattr"):
         raise PermissionError(f"Cannot check access ACLs on {path}")
@@ -246,11 +360,13 @@ def _check_destination(destination: Path) -> tuple[os.stat_result, bytes | None]
         return metadata, _access_acl(destination)
 
 
-def prepare_replacement(staged: Path, destination: Path, *, backup: Path | None = None) -> None:
-    """Apply current destination access to the replacement and any rollback copy."""
+def prepare_replacement(
+    staged: Path, destination: Path, *, backup: Path | None = None
+) -> Path | None:
+    """Preserve access for replacements and backups, or return a new file to check inheritance."""
     access = _check_destination(destination)
     if access is None:
-        return
+        return staged
     metadata, acl = access
     for path in (staged, backup):
         if path is None:
@@ -272,6 +388,7 @@ def prepare_replacement(staged: Path, destination: Path, *, backup: Path | None 
             or _access_acl(path) != acl
         ):
             raise PermissionError(f"Cannot preserve access to {destination}")
+    return None
 
 
 @contextmanager
@@ -298,11 +415,12 @@ def staged_write(
         _check_destination(destination.with_suffix(sidecar_suffix))
 
     requested.parent.mkdir(parents=True, exist_ok=True)
+    check_output_directory(destination.parent)
     with TemporaryDirectory(prefix=".hdf5-", dir=destination.parent) as temporary:
         staged = Path(temporary) / destination.name
         if sys.platform == "darwin":
             # Inherited allow entries can override the staging directory's 0700 mode.
-            _access_acl(staged.parent)
+            _check_darwin_acl(staged.parent, "staging")
         with h5py.File(staged, "w") as h5:
             writer = _Hdf5Writer(output, h5)
             for sample in samples:
@@ -315,6 +433,7 @@ def staged_write(
 def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
     with staged_write(samples, output) as (staged, destination, requested):
-        prepare_replacement(staged, destination)
+        new_dataset = prepare_replacement(staged, destination)
+        check_output_directory(destination.parent, new_dataset)
         staged.replace(destination)
         return requested
