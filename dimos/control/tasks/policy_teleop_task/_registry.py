@@ -16,4 +16,4 @@ TASK_FACTORIES = {
     "policy_teleop": "dimos.control.tasks.policy_teleop_task.policy_teleop_task:create_task",
 }
 
-TASK_EXPOSES = {"policy_teleop": ["get_status"]}
+TASK_EXPOSES = {"policy_teleop": ["get_status", "reset_runtime_state"]}
