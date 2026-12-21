@@ -435,16 +435,24 @@ class SkillChunkExecutor:
             wz = 0.0
         self._current_drive = np.array([vx, vy, wz], dtype=np.float64)
 
+    def ticks_until_query(self, body_state: BodyState) -> int | None:
+        """Return 50 Hz ticks remaining until ``step()`` will invoke ``policy.act()``, or None."""
+        if (
+            not self.active
+            or self.execution_id is None
+            or body_state.generation != self.generation
+            or body_state.blocking_reason is not None
+        ):
+            return None
+        if (self._segment_goal is not None and self._segment_goal.done) or any(
+            a.done for a in self._queue
+        ):
+            return None
+        return self.stride * len(self._queue) + max(0, self.stride - self._substep)
+
     def needs_policy_query(self, body_state: BodyState) -> bool:
         """Return True if the next ``step(body_state, ...)`` call will invoke ``policy.act``."""
-        return (
-            self.active
-            and self.execution_id is not None
-            and body_state.generation == self.generation
-            and body_state.blocking_reason is None
-            and self._substep >= self.stride
-            and not self._queue
-        )
+        return self.ticks_until_query(body_state) == 0
 
     def step(
         self,

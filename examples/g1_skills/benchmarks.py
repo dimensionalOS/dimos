@@ -646,7 +646,9 @@ def generate_place_split(
         hand = idx % 2
         occupancy = occ_cycle[idx % len(occ_cycle)]
         slot_pool = left_slots if hand == 0 else right_slots
-        target_slot_idx = slot_pool[(idx // 2) % len(slot_pool)]
+        # Shift slot phase each occ_cycle so every (hand, occupancy, slot) pair is covered
+        # evenly across 32-case blocks (avoids period-8 aliasing that starved occ=5, slot=3).
+        target_slot_idx = slot_pool[((idx // 2) + (idx // len(occ_cycle))) % len(slot_pool)]
         other_slots = [s for s in range(6) if s != target_slot_idx]
         # Pick which `occupancy` of the other 5 slots are occupied (for occupancy=5, all 5!).
         rng.shuffle(other_slots)

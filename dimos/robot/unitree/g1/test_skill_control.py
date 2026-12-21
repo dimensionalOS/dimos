@@ -417,6 +417,88 @@ def test_skill_module_scene_reset_captures_and_restores_sim_objects() -> None:
         module.stop()
 
 
+def test_skill_module_prefetches_slow_policy_without_stalling_50hz_ticks() -> None:
+    import time
+
+    kin = KeypointKinematics()
+    state0 = _body_state(ts=1.0, generation=1, openings=(1.0, 1.0))
+    proprio0 = observe_proprioception(kin, state0)
+    a0 = SkillAction(
+        wrists=proprio0.wrists + np.array([[0.02, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+        wrist_quat=proprio0.wrist_quat,
+        openings=(0.5, 1.0),
+    )
+    a1 = SkillAction(
+        wrists=proprio0.wrists + np.array([[0.04, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+        wrist_quat=proprio0.wrist_quat,
+        openings=(0.2, 1.0),
+        done=True,
+    )
+
+    class _SlowInferPolicy:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
+            self.calls = 0
+
+        def will_infer(self) -> bool:
+            return True
+
+        def act(
+            self,
+            proprio: SkillProprioception,
+            *,
+            sensors: SkillSensorPacket | None = None,
+            privileged: object = None,
+        ) -> SkillAction:
+            self.calls += 1
+            if self.calls >= 2:
+                time.sleep(0.03)
+            return a0 if self.calls == 1 else a1
+
+    module = G1SkillModule(rpc_transport=_MemoryRPC, prefetch_ticks=4)
+    published: list[BodyTarget] = []
+    module.set_transport("body_target", LocalTransport())
+    module.body_target.subscribe(published.append)
+    policy = _SlowInferPolicy()
+    try:
+        module.set_policy_factory(lambda _v: policy)
+        module.set_offers(
+            (
+                ActionOffer(
+                    verb="place",
+                    target="slot_3",
+                    label="Place",
+                    object_name="Slot 3",
+                    requires=("idle",),
+                    produces="done",
+                ),
+            )
+        )
+
+        async def _drive() -> list[float]:
+            await module.handle_body_state(state0)
+            rev = module.action_context().revision
+            module.start_action(Action(verb="place", target="slot_3"), rev)
+            tick_durations_ms: list[float] = []
+            for i in range(10):
+                t0 = time.perf_counter()
+                await module.handle_body_state(_body_state(ts=1.02 + 0.02 * i, generation=1))
+                tick_durations_ms.append((time.perf_counter() - t0) * 1000.0)
+                await asyncio.sleep(0.02)
+            return tick_durations_ms
+
+        durations = asyncio.run(_drive())
+        assert policy.calls == 2
+        assert len(published) == 10
+        assert not published[-1].running
+        # Ticks 1..9 must NEVER block on the 30 ms second inference because prefetch ran in parallel!
+        assert max(durations[1:]) < 15.0
+    finally:
+        module.stop()
+
+
 def test_skill_module_loads_generic_manifest_on_build(tmp_path: Path) -> None:
     manifest = {
         "frame_id": "world",

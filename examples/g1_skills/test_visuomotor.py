@@ -646,3 +646,26 @@ def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path
             module.cancel_action(res.id)
     finally:
         module.stop()
+
+
+def test_place_split_covers_all_hand_occupancy_slot_combinations() -> None:
+    """Ensure occ=5, slot=3 (Office.usdz layout) is never aliased out of Place splits."""
+    from examples.g1_skills.benchmarks import generate_place_split
+    from examples.g1_skills.harness import load_reference_config
+
+    reset_json = Path(
+        "/Users/pimvandenbosch/.codex/visualizations/2026/12/17/"
+        "01a283aa-16a1-7741-904e-c717ed110c09/office20/capture/reset.json"
+    )
+    if not reset_json.exists():
+        pytest.skip("Office reset.json fixture not present on this host")
+    base_cfg = load_reference_config(reset_json)
+    cases = generate_place_split(base_cfg, "train", count=64, randomize_physics=False, randomize_delays=False)
+    combos = {(c.hand, c.occupancy, c.target_slot_idx) for c in cases}
+    # Left-hand crowded slot 3 (Office.usdz front-left empty slot with 5 bottles packed) MUST exist!
+    assert (0, 5, 3) in combos
+    assert (0, 5, 0) in combos
+    assert (0, 5, 1) in combos
+    assert (0, 5, 4) in combos
+    assert (1, 5, 2) in combos
+    assert (1, 5, 5) in combos

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import importlib
 import json
 from pathlib import Path
@@ -68,6 +68,9 @@ class G1SkillModuleConfig(ModuleConfig):
     candidate_name: str | None = None
     candidate_sha256: str | None = None
     skills_manifest: Path | None = None
+    # Lead time (50 Hz ticks) for overlapping neural-net chunk inference with active
+    # segment interpolation so BodyTarget streams at 50 Hz with zero dead-air freezes.
+    prefetch_ticks: int = 4
 
 
 def _resolve_factory(spec: str) -> Callable[[dict[str, Any]], PolicyFactory]:
@@ -141,7 +144,7 @@ class G1SkillModule(Module):
         # and avoids concurrent GPU/model calls while sensor callbacks stay responsive.
         self._infer_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-skill-infer")
         self._policy_lock = threading.Lock()
-        self._inferring = False
+        self._inferring_exec_id: str | None = None
 
     @rpc
     def stop(self) -> None:
@@ -286,12 +289,14 @@ class G1SkillModule(Module):
         return placed
 
     @rpc
-    def reset_scene(self) -> dict[str, Any]:
-        """Restore manifest-configured simulated objects to their initial poses."""
+    def reset_scene(self, target: str = "scene_objects") -> dict[str, Any]:
+        """Restore manifest-configured simulated objects to their initial (or target) poses."""
         with self._lock:
             bodies: list[str] = []
             explicit: dict[str, list[float]] = {}
-            for override in self._goal_overrides.values():
+            chosen = self._goal_overrides.get(("reset", target))
+            overrides = [chosen] if chosen is not None else list(self._goal_overrides.values())
+            for override in overrides:
                 for bid in override.get("scene_reset_bodies", ()):
                     name = str(bid)
                     if name not in bodies:
@@ -362,6 +367,97 @@ class G1SkillModule(Module):
             and self._wrist_rgb[1] is not None
         )
 
+    @staticmethod
+    def _policy_will_infer(policy: SkillPolicy) -> bool:
+        fn = getattr(policy, "will_infer", None)
+        return bool(fn()) if callable(fn) else False
+
+    @staticmethod
+    def _policy_is_fast_buffered(policy: SkillPolicy) -> bool:
+        fn = getattr(policy, "will_infer", None)
+        return callable(fn) and not bool(fn())
+
+    def _maybe_start_prefetch_locked(self, msg: BodyState, proprio: Any) -> None:
+        """Overlap slow neural-net policy queries with ongoing 50 Hz segment interpolation."""
+        if (
+            self.config.prefetch_ticks <= 0
+            or not self._executor.active
+            or self._policy is None
+            or self._inferring_exec_id is not None
+        ):
+            return
+        rem = self._executor.ticks_until_query(msg)
+        if rem is None or not (0 < rem <= self.config.prefetch_ticks):
+            return
+        if not self._policy_will_infer(self._policy):
+            return
+        exec_id = self._executor.execution_id
+        assert exec_id is not None
+        policy = self._policy
+        sensors = self._sensor_packet()
+        self._inferring_exec_id = exec_id
+
+        def _invoke_policy() -> Any:
+            with self._policy_lock:
+                return policy.act(proprio, sensors=sensors)
+
+        def _on_done(fut: Future[Any]) -> None:
+            publish_target: BodyTarget | None = None
+            if fut.cancelled():
+                with self._lock:
+                    if self._inferring_exec_id == exec_id:
+                        self._inferring_exec_id = None
+                return
+            error = fut.exception()
+            output = None if error is not None else fut.result()
+            with self._lock:
+                if self._inferring_exec_id == exec_id:
+                    self._inferring_exec_id = None
+                if not (
+                    self._executor.active
+                    and self._executor.execution_id == exec_id
+                    and self._policy is policy
+                ):
+                    return
+                if error is not None:
+                    publish_target = self._executor.cancel(f"Skill policy error: {error}")
+                    self._policy = None
+                    if self._current is not None:
+                        self._current = ActionResult(
+                            id=self._current.id,
+                            action=self._current.action,
+                            state="failed",
+                            phase="error",
+                            detail=f"Skill policy error: {error}",
+                        )
+                    self._state = "idle"
+                    self._detail = f"Skill policy error: {error}"
+                    self._bump_revision()
+                else:
+                    self._executor.enqueue(output)
+                    # If the 10 Hz boundary arrived right before prefetch finished,
+                    # step immediately rather than waiting for the next 50 Hz tick.
+                    if (
+                        self._body_state is not None
+                        and self._executor._substep >= self._executor.stride
+                    ):
+                        latest_proprio = observe_proprioception(
+                            self._kinematics,
+                            self._body_state,
+                            (self._hands[0], self._hands[1]),
+                        )
+                        publish_target = self._step_executor_locked(
+                            self._body_state, latest_proprio
+                        )
+            if publish_target is not None:
+                self.body_target.publish(publish_target)
+
+        try:
+            fut = self._infer_pool.submit(_invoke_policy)
+            fut.add_done_callback(_on_done)
+        except RuntimeError:
+            self._inferring_exec_id = None
+
     async def handle_body_state(self, msg: BodyState) -> None:
         target: BodyTarget | None = None
         infer_request: tuple[str, SkillPolicy, Any, SkillSensorPacket] | None = None
@@ -394,19 +490,32 @@ class G1SkillModule(Module):
                     self._detail = "Skill time limit reached"
                     self._bump_revision()
                 elif self._executor.needs_policy_query(msg):
-                    if not self._inferring:
+                    if self._inferring_exec_id is None:
                         exec_id = self._executor.execution_id
                         assert exec_id is not None
                         proprio = observe_proprioception(
                             self._kinematics, msg, (self._hands[0], self._hands[1])
                         )
-                        infer_request = (exec_id, self._policy, proprio, self._sensor_packet())
-                        self._inferring = True
-                elif not self._inferring:
+                        if self._policy_is_fast_buffered(self._policy):
+                            with self._policy_lock:
+                                output = self._policy.act(proprio, sensors=self._sensor_packet())
+                            self._executor.enqueue(output)
+                            target = self._step_executor_locked(msg, proprio)
+                            self._maybe_start_prefetch_locked(msg, proprio)
+                        else:
+                            infer_request = (
+                                exec_id,
+                                self._policy,
+                                proprio,
+                                self._sensor_packet(),
+                            )
+                            self._inferring_exec_id = exec_id
+                else:
                     proprio = observe_proprioception(
                         self._kinematics, msg, (self._hands[0], self._hands[1])
                     )
                     target = self._step_executor_locked(msg, proprio)
+                    self._maybe_start_prefetch_locked(msg, proprio)
             elif self._current is None or self._current.state != "running":
                 self._detail = msg.blocking_reason or "Ready"
 
@@ -422,7 +531,8 @@ class G1SkillModule(Module):
                 output = await loop.run_in_executor(self._infer_pool, _invoke_policy)
             except Exception as error:
                 with self._lock:
-                    self._inferring = False
+                    if self._inferring_exec_id == exec_id:
+                        self._inferring_exec_id = None
                     if self._executor.active and self._executor.execution_id == exec_id:
                         target = self._executor.cancel(f"Skill policy error: {error}")
                         self._policy = None
@@ -439,7 +549,8 @@ class G1SkillModule(Module):
                         self._bump_revision()
             else:
                 with self._lock:
-                    self._inferring = False
+                    if self._inferring_exec_id == exec_id:
+                        self._inferring_exec_id = None
                     if (
                         self._executor.active
                         and self._executor.execution_id == exec_id
@@ -452,6 +563,7 @@ class G1SkillModule(Module):
                             self._kinematics, latest_msg, (self._hands[0], self._hands[1])
                         )
                         target = self._step_executor_locked(latest_msg, latest_proprio)
+                        self._maybe_start_prefetch_locked(latest_msg, latest_proprio)
 
         if target is not None:
             self.body_target.publish(target)
@@ -581,6 +693,7 @@ class G1SkillModule(Module):
             execution_id = f"{typed_verb}-{uuid.uuid4().hex[:10]}"
             with self._policy_lock:
                 policy.reset(goal, proprio)
+            self._inferring_exec_id = None
             self._executor.start(execution_id, self._body_state, proprio)
             self._policy = policy
             self._state = f"running:{typed_verb}"
@@ -602,6 +715,7 @@ class G1SkillModule(Module):
                 raise ValueError(f"Unknown active action: {action_id}")
             target = self._executor.cancel("Operator cancelled skill")
             self._policy = None
+            self._inferring_exec_id = None
             self._active_max_ticks = None
             self._state = "idle"
             self._detail = "Cancelled"

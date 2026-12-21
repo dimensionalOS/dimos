@@ -544,6 +544,10 @@ class VisuomotorSkillPolicy:
         self._action_buffer.clear()
         self._proprio_ring.clear()
 
+    def will_infer(self) -> bool:
+        """Return True if the next ``act()`` call will execute a neural network forward pass."""
+        return self.temporal_ensemble_k > 0.0 or not self._action_buffer
+
     def _record_proprio(self, proprio: SkillProprioception) -> None:
         from examples.g1_skills.visuomotor_codec import encode_proprio
 
