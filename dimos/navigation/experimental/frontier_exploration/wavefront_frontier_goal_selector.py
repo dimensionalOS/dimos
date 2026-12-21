@@ -109,6 +109,8 @@ class WavefrontFrontierExplorer(Module):
     """
 
     config: WavefrontConfig
+    # While it explores, the frontier search holds the GIL a third of the time, up to 40 ms at once.
+    dedicated_worker = True
 
     # LCM inputs
     global_costmap: In[OccupancyGrid]

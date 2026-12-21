@@ -97,6 +97,7 @@ class VoxelGridMapper(StreamModule[PointCloud2, PointCloud2]):
     """Accumulate lidar point clouds into a global voxel map."""
 
     config: VoxelGridMapperConfig
+    cpu_request = 0.1
 
     def pipeline(self, stream: Stream[PointCloud2]) -> Stream[PointCloud2]:
         cfg = self.config.model_dump(

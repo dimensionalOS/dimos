@@ -85,6 +85,7 @@ class RerunWebSocketServer(Module):
     """This handles outputs from dimos-viewer (like keyboard controls)"""
 
     config: RerunWebSocketConfig
+    cpu_request = 0.05
 
     clicked_point: Out[PointStamped]
     tele_cmd_vel: Out[Twist]

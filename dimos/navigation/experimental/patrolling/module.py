@@ -43,6 +43,7 @@ class PatrollingConfig(ModuleConfig):
 
 class PatrollingModule(Module):
     config: PatrollingConfig
+    cpu_request = 0.05
     odom: In[PoseStamped]
     global_costmap: In[OccupancyGrid]
     goal_reached: In[Bool]

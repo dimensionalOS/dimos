@@ -148,6 +148,9 @@ class ControlCoordinator(Module):
 
     config: ControlCoordinatorConfig
 
+    # A neighbor that holds the GIL for 5 ms makes one tick in five more than 2 ms late.
+    dedicated_worker = True
+
     # Output: Aggregated joint state for external consumers
     coordinator_joint_state: Out[JointState]
     # Intended position-command updates for recording.

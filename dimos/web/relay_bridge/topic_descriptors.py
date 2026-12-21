@@ -184,6 +184,8 @@ class DescriptorPublisher:
 class TopicMetadataModule(Module):
     """Announce wired Zenoh descriptors without a Cockpit or relay connection."""
 
+    cpu_request = 0.05
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         name = self.config.rpc_name or self.config.instance_name or type(self).__name__

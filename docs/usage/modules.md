@@ -165,7 +165,7 @@ class PlannerModule(Module):
 
 A worker's load is the sum of its modules' requests. New modules are placed largest first, each on the least loaded shared worker.
 
-With `--dtop`, the [resource monitor](/docs/usage/cli.md) shows the total CPU request on each worker and its thread wake-up delays.
+With `--dtop`, the [resource monitor](/docs/usage/cli.md) shows the total CPU request on each worker and its thread wake-up delays. To choose a value, measure the module with `dimos profile` (see [Measuring CPU requests](/docs/development/profiling_dimos.md#measuring-cpu-requests)).
 
 With `n_workers=0`, a shared worker takes modules until their requests add up to `0.5`. A module that does not fit starts a new worker. The budget is below `1.0` because requests are averages, and waiting for the GIL gets long well before an interpreter is full. Placement respects CPU affinity and Linux cgroup quotas. At the CPU limit, remaining modules share existing workers and a warning is logged if placement exceeds the budget. Reloading source code needs a fresh interpreter and can take the pool above this limit until a worker empties.
 

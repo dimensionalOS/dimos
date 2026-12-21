@@ -60,6 +60,7 @@ class Go2Replay(ReplayModule):
     """
 
     config: Go2ReplayConfig
+    cpu_request = 0.25
     lidar: Out[PointCloud2]
     odom: Out[PoseStamped]
     color_image: Out[Image]
