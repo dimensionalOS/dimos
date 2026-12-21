@@ -88,9 +88,9 @@ def test_collection_import_skips_respect_error_for_skips(
     "paths, collected",
     [
         ((), {"packages/member/python"}),
-        (("packages", "native"), {"packages/member/python"}),
+        (("packages",), {"packages/member/python"}),
     ],
-    ids=["testpaths", "packages and native by hand"],
+    ids=["testpaths", "packages by hand"],
 )
 def test_collection_skips_nested_projects_but_not_workspace_members(
     tmp_path: Path, paths: tuple[str, ...], collected: set[str]

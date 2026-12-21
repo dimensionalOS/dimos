@@ -25,7 +25,7 @@ import pytest
 from dimos.codebase_checks.sources import read_toml
 from dimos.constants import DIMOS_PROJECT_ROOT
 
-FOLDERS = ("python", "crates", "msgs", "docs")
+FOLDERS = ("python", "crates", "native_python", "msgs", "docs")
 PRIVATE = "Private :: Do Not Upload"
 
 
@@ -59,6 +59,8 @@ def layout_errors(root: Path, files: list[Path]) -> list[str]:
             errors.append(
                 f"{file}: crates/ holds one folder per crate, a README.md and shared .nix files"
             )
+        elif folder == "native_python" and len(rest) < 2:
+            errors.append(f"{file}: native_python/ holds one folder per isolated Python project")
         elif folder == "msgs" and (len(rest) != 2 or file.suffix != ".lcm"):
             errors.append(f"{file}: msgs/ holds <lcm package>/<Type>.lcm")
     for package in sorted(projects):
@@ -113,7 +115,7 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
         pytest.param(
             {"packages/dimos-core/notes.md": ""},
             [
-                "packages/dimos-core/notes.md: a package folder holds only python, crates, msgs, docs"
+                "packages/dimos-core/notes.md: a package folder holds only python, crates, native_python, msgs, docs"
             ],
             id="a file directly in a package folder",
         ),
