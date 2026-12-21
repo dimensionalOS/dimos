@@ -348,7 +348,9 @@ def _head_rgbd(mount: str, *, hz: int = 30) -> Blueprint:
         attached_to=mount,
         usd=camera.usd,
         tf_frames_local=camera.tf_frames_local,
-        sensor=HEAD_RGBD if hz == HEAD_RGBD.hz else replace(HEAD_RGBD, hz=hz),
+        sensor=(
+            HEAD_RGBD if hz == HEAD_RGBD.hz else replace(HEAD_RGBD, hz=hz, stamp_tolerance=None)
+        ),
         renderer_name="main/camerarendermodule",
     )
 
@@ -702,9 +704,16 @@ def _robot(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
                 # Both paths advance the 50 Hz policy on complete joint/IMU
-                # pairs. Hardware reports at 100 Hz and Sim2 at 500 Hz.
+                # pairs. Hardware and Sim2 skills mode report at 100 Hz; legacy
+                # Sim2 manipulation reports at 500 Hz.
                 feedback_clock="g1" if onboard_drive or manipulating else None,
-                feedback_decimation=2 if onboard_drive else 10 if manipulating else 1,
+                feedback_decimation=(
+                    2
+                    if onboard_drive or (simulation and skills_mode)
+                    else 10
+                    if manipulating
+                    else 1
+                ),
                 reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
                 standby_tasks=[humanoid_gpt_standby()] if switching else [],
                 connections=[
@@ -858,7 +867,9 @@ def _robot(
             robot = autoconnect(
                 scene.blueprint(
                     **({"contact_profile": "logistics"} if manipulating else {}),
-                    object_pose_rate_hz=25 if manipulating or (kitchen_actions and not workspace) else 0,
+                    object_pose_rate_hz=25
+                    if manipulating or (kitchen_actions and not workspace)
+                    else 0,
                     **(
                         {
                             "main_spawn": "tote_approach",
@@ -874,6 +885,7 @@ def _robot(
                 # table retains one tote, so the selector still resolves there.
                 SimModule.blueprint(
                     backend=MujocoBackend,
+                    observation_hz=100 if skills_mode else 500,
                     object_contact_rates={"t*": 50.0} if kitchen_actions and not workspace else {},
                 ),
                 *(
@@ -901,7 +913,7 @@ def _robot(
         imu = ZenohTransport[Imu](
             "dimos/g1/imu",
             Imu,
-            queue_capacity=16 if estimated_root or workspace else 1,
+            queue_capacity=16 if estimated_root or workspace or manipulating else 1,
             qos=QOS_LATEST_WINS,
         )
         return robot.transports({(f"{prefix}imu", Imu): imu})

@@ -195,7 +195,9 @@ class SkillAction:
             openings=openings,
             pitch=pitch,
             yaw=yaw,
-            drive=np.zeros(3, dtype=np.float64) if drive is None else np.asarray(drive, dtype=float),
+            drive=np.zeros(3, dtype=np.float64)
+            if drive is None
+            else np.asarray(drive, dtype=float),
             height=height,
             gravity=gravity,
             continuity_m_per_rad=continuity_m_per_rad,
@@ -271,6 +273,8 @@ class ExecutorLimits:
     max_opening_rate_per_s: float = 4.0
     max_drive_xy_mps: float = 0.6
     max_drive_yaw_radps: float = 0.8
+    drive_xy_deadband_mps: float = 0.015
+    drive_yaw_deadband_radps: float = 0.015
 
 
 class SkillChunkExecutor:
@@ -365,6 +369,11 @@ class SkillChunkExecutor:
             cancelled_reason=reason,
         )
 
+    def enqueue(self, output: SkillAction | Sequence[SkillAction]) -> None:
+        """Append a precomputed policy action or chunk to the 10 Hz execution queue."""
+        self._enqueue(output)
+        self.decision_count += 1
+
     def _enqueue(self, output: SkillAction | Sequence[SkillAction]) -> None:
         if isinstance(output, SkillAction):
             self._queue.append(output)
@@ -379,7 +388,9 @@ class SkillChunkExecutor:
         dt = self.dt
 
         # Interpolate along the 10 Hz segment, then apply physical rate limits only.
-        raw_wrists = self._segment_start.wrists + alpha * (target.wrists - self._segment_start.wrists)
+        raw_wrists = self._segment_start.wrists + alpha * (
+            target.wrists - self._segment_start.wrists
+        )
         max_dp = lim.max_wrist_speed_mps * dt
         for side in (0, 1):
             dp = raw_wrists[side] - self._current_wrists[side]
@@ -390,8 +401,12 @@ class SkillChunkExecutor:
 
         max_da = lim.max_wrist_omega_radps * dt
         for side in (0, 1):
-            desired_q = _slerp_wxyz(self._segment_start.wrist_quat[side], target.wrist_quat[side], alpha)
-            self._current_quat[side] = _step_quat_limited(self._current_quat[side], desired_q, max_da)
+            desired_q = _slerp_wxyz(
+                self._segment_start.wrist_quat[side], target.wrist_quat[side], alpha
+            )
+            self._current_quat[side] = _step_quat_limited(
+                self._current_quat[side], desired_q, max_da
+            )
 
         max_do = lim.max_opening_rate_per_s * dt
         next_openings = []
@@ -405,17 +420,20 @@ class SkillChunkExecutor:
 
         raw_pitch = self._segment_start.pitch + alpha * (target.pitch - self._segment_start.pitch)
         max_dpitch = lim.max_pitch_rate_radps * dt
-        self._current_pitch += float(np.clip(raw_pitch - self._current_pitch, -max_dpitch, max_dpitch))
+        self._current_pitch += float(
+            np.clip(raw_pitch - self._current_pitch, -max_dpitch, max_dpitch)
+        )
 
         raw_drive = self._segment_start.drive + alpha * (target.drive - self._segment_start.drive)
-        self._current_drive = np.array(
-            [
-                np.clip(raw_drive[0], -lim.max_drive_xy_mps, lim.max_drive_xy_mps),
-                np.clip(raw_drive[1], -lim.max_drive_xy_mps, lim.max_drive_xy_mps),
-                np.clip(raw_drive[2], -lim.max_drive_yaw_radps, lim.max_drive_yaw_radps),
-            ],
-            dtype=np.float64,
-        )
+        vx = float(np.clip(raw_drive[0], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
+        vy = float(np.clip(raw_drive[1], -lim.max_drive_xy_mps, lim.max_drive_xy_mps))
+        wz = float(np.clip(raw_drive[2], -lim.max_drive_yaw_radps, lim.max_drive_yaw_radps))
+        if abs(vx) < lim.drive_xy_deadband_mps and abs(vy) < lim.drive_xy_deadband_mps:
+            vx = 0.0
+            vy = 0.0
+        if abs(wz) < lim.drive_yaw_deadband_radps:
+            wz = 0.0
+        self._current_drive = np.array([vx, vy, wz], dtype=np.float64)
 
     def needs_policy_query(self, body_state: BodyState) -> bool:
         """Return True if the next ``step(body_state, ...)`` call will invoke ``policy.act``."""

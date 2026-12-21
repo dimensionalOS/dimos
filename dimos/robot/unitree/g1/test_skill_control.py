@@ -33,6 +33,7 @@ from dimos.core.tf_module import TfModule
 from dimos.hardware.hardware_module import HardwareModule
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc import unitree_g1_sonic_wbc
 from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
@@ -190,6 +191,36 @@ def test_executor_respects_rate_limits_and_operator_preemption() -> None:
     assert not executor.active
     assert not executor.done
     assert executor.cancelled_reason is not None
+
+
+def test_executor_deadbands_subthreshold_drive_noise_while_preserving_real_drive() -> None:
+    kin = KeypointKinematics()
+    state = _body_state(generation=2, openings=(1.0, 1.0))
+    proprio = observe_proprioception(kin, state)
+    executor = SkillChunkExecutor(stride=1)
+    executor.start("exec-deadband", state, proprio)
+
+    tiny_noise = SkillAction(
+        wrists=proprio.wrists,
+        wrist_quat=proprio.wrist_quat,
+        openings=(1.0, 1.0),
+        drive=np.array([-2e-5, 4e-5, -3.5e-5]),
+    )
+    real_drive = SkillAction(
+        wrists=proprio.wrists,
+        wrist_quat=proprio.wrist_quat,
+        openings=(1.0, 1.0),
+        drive=np.array([0.25, -0.05, 0.30]),
+    )
+    policy = _ScriptedPolicy([tiny_noise, real_drive])
+
+    t0 = executor.step(state, proprio, policy)
+    assert t0 is not None
+    assert tuple(t0.drive.tolist()) == (0.0, 0.0, 0.0)
+
+    t1 = executor.step(_body_state(ts=1.02, generation=2), proprio, policy)
+    assert t1 is not None
+    assert np.allclose(t1.drive, [0.25, -0.05, 0.30])
 
 
 def test_skill_module_action_lifecycle_and_sensors() -> None:
@@ -358,7 +389,12 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
     # Head RGB-D + wrist cameras + coordinated Dex1 hands wired in both modes.
     if simulation:
         assert atoms["surveyedroom"].kwargs["object_pose_rate_hz"] == 25
+        assert atoms["simmodule"].kwargs["observation_hz"] == 100
+        assert control.kwargs["feedback_decimation"] == 2
+        assert bp.transport_map[prefix + "imu", Imu].cbor_encode()["queue_capacity"] == 16
         assert "camera/simcameramodule" in atoms
+        assert atoms["camera/simcameramodule"].kwargs["sensor"].hz == 10
+        assert atoms["camera/simcameramodule"].kwargs["sensor"].stamp_tolerance is None
         assert "lidar/livoxsim" not in atoms
         # Also verify recording=off solidifies cleanly without lidar stream.
         unitree_g1_sonic_wbc.solidify(

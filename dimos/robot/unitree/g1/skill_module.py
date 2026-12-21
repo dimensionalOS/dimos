@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 import json
 from pathlib import Path
@@ -122,6 +124,16 @@ class G1SkillModule(Module):
         self._last_cameras_ready: bool = False
         self._state = "idle"
         self._detail = "Waiting for body state"
+        # Single worker thread keeps PyTorch/MPS policy inference off the asyncio loop
+        # and avoids concurrent GPU/model calls while sensor callbacks stay responsive.
+        self._infer_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="g1-skill-infer")
+        self._policy_lock = threading.Lock()
+        self._inferring = False
+
+    @rpc
+    def stop(self) -> None:
+        self._infer_pool.shutdown(wait=False, cancel_futures=True)
+        super().stop()
 
     def _bump_revision(self) -> str:
         self._revision_seq += 1
@@ -240,6 +252,7 @@ class G1SkillModule(Module):
 
     async def handle_body_state(self, msg: BodyState) -> None:
         target: BodyTarget | None = None
+        infer_request: tuple[str, SkillPolicy, Any, SkillSensorPacket] | None = None
         with self._lock:
             self._body_state = msg
             cameras_ready = self._cameras_ready()
@@ -268,41 +281,97 @@ class G1SkillModule(Module):
                     self._state = "idle"
                     self._detail = "Skill time limit reached"
                     self._bump_revision()
-                else:
+                elif self._executor.needs_policy_query(msg):
+                    if not self._inferring:
+                        exec_id = self._executor.execution_id
+                        assert exec_id is not None
+                        proprio = observe_proprioception(
+                            self._kinematics, msg, (self._hands[0], self._hands[1])
+                        )
+                        infer_request = (exec_id, self._policy, proprio, self._sensor_packet())
+                        self._inferring = True
+                elif not self._inferring:
                     proprio = observe_proprioception(
                         self._kinematics, msg, (self._hands[0], self._hands[1])
                     )
-                    target = self._executor.step(
-                        msg, proprio, self._policy, sensors=self._sensor_packet()
-                    )
-                    if not self._executor.active and self._current is not None:
-                        self._policy = None
-                        if self._executor.done:
-                            self._current = ActionResult(
-                                id=self._current.id,
-                                action=self._current.action,
-                                state="succeeded",
-                                phase="done",
-                                detail="Skill completed",
-                            )
-                            self._state = self._active_produces
-                            self._detail = "Ready"
-                        else:
-                            reason = self._executor.cancelled_reason or "Stopped"
-                            self._current = ActionResult(
-                                id=self._current.id,
-                                action=self._current.action,
-                                state="cancelled",
-                                phase="cancelled",
-                                detail=reason,
-                            )
-                            self._state = "idle"
-                            self._detail = reason
-                        self._bump_revision()
+                    target = self._step_executor_locked(msg, proprio)
             elif self._current is None or self._current.state != "running":
                 self._detail = msg.blocking_reason or "Ready"
+
+        if infer_request is not None:
+            exec_id, policy, proprio, sensors = infer_request
+
+            def _invoke_policy() -> Any:
+                with self._policy_lock:
+                    return policy.act(proprio, sensors=sensors)
+
+            try:
+                loop = asyncio.get_running_loop()
+                output = await loop.run_in_executor(self._infer_pool, _invoke_policy)
+            except Exception as error:
+                with self._lock:
+                    self._inferring = False
+                    if self._executor.active and self._executor.execution_id == exec_id:
+                        target = self._executor.cancel(f"Skill policy error: {error}")
+                        self._policy = None
+                        if self._current is not None:
+                            self._current = ActionResult(
+                                id=self._current.id,
+                                action=self._current.action,
+                                state="failed",
+                                phase="error",
+                                detail=f"Skill policy error: {error}",
+                            )
+                        self._state = "idle"
+                        self._detail = f"Skill policy error: {error}"
+                        self._bump_revision()
+            else:
+                with self._lock:
+                    self._inferring = False
+                    if (
+                        self._executor.active
+                        and self._executor.execution_id == exec_id
+                        and self._policy is policy
+                        and self._body_state is not None
+                    ):
+                        self._executor.enqueue(output)
+                        latest_msg = self._body_state
+                        latest_proprio = observe_proprioception(
+                            self._kinematics, latest_msg, (self._hands[0], self._hands[1])
+                        )
+                        target = self._step_executor_locked(latest_msg, latest_proprio)
+
         if target is not None:
             self.body_target.publish(target)
+
+    def _step_executor_locked(self, msg: BodyState, proprio: Any) -> BodyTarget | None:
+        assert self._policy is not None
+        target = self._executor.step(msg, proprio, self._policy, sensors=self._sensor_packet())
+        if not self._executor.active and self._current is not None:
+            self._policy = None
+            if self._executor.done:
+                self._current = ActionResult(
+                    id=self._current.id,
+                    action=self._current.action,
+                    state="succeeded",
+                    phase="done",
+                    detail="Skill completed",
+                )
+                self._state = self._active_produces
+                self._detail = "Ready"
+            else:
+                reason = self._executor.cancelled_reason or "Stopped"
+                self._current = ActionResult(
+                    id=self._current.id,
+                    action=self._current.action,
+                    state="cancelled",
+                    phase="cancelled",
+                    detail=reason,
+                )
+                self._state = "idle"
+                self._detail = reason
+            self._bump_revision()
+        return target
 
     @rpc
     def action_context(self) -> ActionContext:
@@ -377,7 +446,8 @@ class G1SkillModule(Module):
                 metadata=meta,
             )
             execution_id = f"{typed_verb}-{uuid.uuid4().hex[:10]}"
-            policy.reset(goal, proprio)
+            with self._policy_lock:
+                policy.reset(goal, proprio)
             self._executor.start(execution_id, self._body_state, proprio)
             self._policy = policy
             self._state = f"running:{typed_verb}"

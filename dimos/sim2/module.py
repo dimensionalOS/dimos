@@ -374,11 +374,12 @@ class SimModule(Module):
                 if self.config.pace_to_wall_time:
                     deadline += step_s
                     delay = deadline - now
-                    if delay < -step_s:
+                    if delay < -max(step_s, 0.02):
                         with self._status_lock:
                             self._status["late_steps"] += 1
                         deadline = now
-                    self._done.wait(max(0, delay))
+                    elif delay >= 0.004:
+                        self._done.wait(delay)
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))

@@ -263,6 +263,61 @@ def make_act_policy_factory(bundle: ACTSkillBundle) -> Callable[[SkillVerb], Ski
     return _factory
 
 
+def _resolve_manifest_device(raw_device: str) -> str:
+    import torch
+
+    if raw_device == "auto":
+        # Prefer CUDA when available; avoid macOS MPS inside forkserver workers where
+        # Metal's MTLCompilerService XPC connection fails across fork().
+        if torch.cuda.is_available():
+            return "cuda"
+        return "cpu"
+    if raw_device == "mps" and not torch.backends.mps.is_available():
+        return "cpu"
+    if raw_device.startswith("cuda") and not torch.cuda.is_available():
+        return "cpu"
+    return raw_device
+
+
+def _warmup_act_policy(policy: VisuomotorSkillPolicy, verb: SkillVerb) -> None:
+    """Compile backend kernels (e.g. PyTorch MPS Metal shaders) before the first live tick."""
+    w, h = policy.config.image_size
+    dummy_proprio = SkillProprioception(
+        ts=0.0,
+        encoder_q=np.zeros(29, dtype=np.float64),
+        wrists=np.zeros((2, 3), dtype=np.float64),
+        wrist_quat=np.array([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]], dtype=np.float64),
+        grips=np.zeros((2, 3), dtype=np.float64),
+        openings=(1.0, 1.0),
+        finger_shaft_rad=(5.4, 5.4),
+        finger_effort=(0.0, 0.0),
+        torso_pitch=0.0,
+        pelvis_quat_wxyz=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
+        pelvis_pos=np.zeros(3, dtype=np.float64),
+    )
+    dummy_sensors = SkillSensorPacket(
+        head_rgb=np.zeros((h, w, 3), dtype=np.uint8),
+        head_depth=np.ones((h, w), dtype=np.float32),
+        head_ts=0.0,
+        left_wrist_rgb=np.zeros((h, w, 3), dtype=np.uint8),
+        left_wrist_ts=0.0,
+        right_wrist_rgb=np.zeros((h, w, 3), dtype=np.uint8),
+        right_wrist_ts=0.0,
+    )
+    dummy_goal = SkillGoal(
+        verb=verb,
+        target_id="warmup",
+        hand=0 if verb in ("pick", "place") else None,
+        metadata={"slot_idx": 0},
+    )
+    policy.reset(dummy_goal, dummy_proprio)
+    policy.act(dummy_proprio, sensors=dummy_sensors)
+    if policy.device.type == "mps":
+        import torch
+
+        torch.mps.synchronize()
+
+
 def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVerb], SkillPolicy]:
     """Build a frozen ACT + ReadyStance policy factory from a ``G1SkillModule`` JSON manifest."""
     import torch
@@ -270,18 +325,25 @@ def policy_factory_from_manifest(manifest: dict[str, Any]) -> Callable[[SkillVer
     num_threads = int(manifest.get("num_threads", 1))
     if num_threads >= 1:
         torch.set_num_threads(num_threads)
+    device = _resolve_manifest_device(str(manifest.get("device", "auto")))
     ckpts = dict(manifest.get("checkpoints", {}))
     bundle = ACTSkillBundle(
         pick_checkpoint=Path(str(ckpts["pick"])),
         place_checkpoint=Path(str(ckpts["place"])),
         carry_checkpoint=Path(str(ckpts["carry"])),
-        device=str(manifest.get("device", "cpu")),
+        device=device,
         pick_exec_horizon=int(manifest.get("pick_exec_horizon", 4)),
         place_exec_horizon=int(manifest.get("place_exec_horizon", 2)),
         carry_exec_horizon=int(manifest.get("carry_exec_horizon", 6)),
         temporal_ensemble_k=float(manifest.get("temporal_ensemble_k", 0.0)),
     )
-    return make_act_policy_factory(bundle)
+    factory = make_act_policy_factory(bundle)
+    if bool(manifest.get("warmup", True)):
+        for verb in ("pick", "place", "carry"):
+            pol = factory(verb)
+            if isinstance(pol, VisuomotorSkillPolicy):
+                _warmup_act_policy(pol, verb)
+    return factory
 
 
 def build_pack_and_deliver_offers(
