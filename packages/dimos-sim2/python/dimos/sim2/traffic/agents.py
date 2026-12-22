@@ -410,7 +410,10 @@ class Traffic:
             agent.heading = float(state[3])
             agent.velocity = state[4:6].copy()
             path = (self.walkways if agent.kind == "pedestrian" else self.lanes)[agent.path]
-            agent.s, agent.offset = path.project(agent.xy)
+            # A sidewalk may double back or cross itself. A late pose update is
+            # still on this leg, not a new trip from the globally nearest point.
+            near = agent.s if agent.kind == "pedestrian" else None
+            agent.s, agent.offset = path.project(agent.xy, near)
             if agent.kind == "car":
                 agent.v = float(np.linalg.norm(agent.velocity))
             if agent.manoeuvre is not None:

@@ -46,3 +46,7 @@ building a backlog of stale velocities.
 Crosswalk occupancy is evaluated in batches, scalar path queries use the uniform
 path sampling directly, and candidate velocity scoring uses a cached Numba kernel.
 The kernel is warmed during traffic setup so compilation does not delay a control tick.
+
+After a delayed observation, pedestrians retain their current leg when matching their
+pose to the walkway. A sidestep near a crossing or parallel return leg must not
+reset route progress and send them back along an earlier section.

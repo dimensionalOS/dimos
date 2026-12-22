@@ -688,3 +688,29 @@ def test_velocity_cost_avoids_contact_and_separates_when_touching(
         impatience,
     )
     assert actual == pytest.approx(expected)
+
+
+def test_late_observation_keeps_a_walkers_return_leg() -> None:
+    """An avoidance sidestep must not snap a returning walker onto the outbound leg."""
+    points = np.array([[0, 0, 0], [40, 0, 0], [40, 1, 0], [0, 1, 0]], dtype=float)
+    walk = Walkway("return", points, np.full(4, 2.0), 0.0)
+    traffic = Traffic(TrafficMap([], [walk]), people=0, cars=0)
+    walker = Agent(
+        "returning",
+        "pedestrian",
+        np.array([20.0, 1.0]),
+        0.0,
+        math.pi,
+        0.3,
+        path="return",
+        s=61.0,
+        speed=1.3,
+        next_stop=math.inf,
+    )
+    traffic.agents.append(walker)
+    observed = traffic.states()
+    observed[0, 1] = 0.4  # physically closer to the earlier, opposite-going leg
+    traffic.observe(observed)
+    traffic.step(0.1)
+    assert 60.0 < walker.s < 62.0
+    assert walker.velocity[0] < 0.0
