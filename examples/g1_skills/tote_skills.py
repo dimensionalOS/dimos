@@ -79,8 +79,8 @@ class WalkWithToteConfig:
     close_opening: float = 0.0
     # Canonical tucked carry pose in level pelvis frame.
     carry_tuck_x_m: float = 0.345
-    carry_grip_z_pelvis_m: float = 0.235
-    carry_grip_z_max_m: float = 0.295
+    carry_grip_z_pelvis_m: float = 0.250
+    carry_grip_z_max_m: float = 0.305
     carry_pitch_torso_rad: float = 0.06
     handoff_blend_s: float = 0.60
     handoff_hold_s: float = 0.55
@@ -92,15 +92,15 @@ class WalkWithToteConfig:
     nominal_pelvis_z_m: float = 0.775
     held_tote_offset_z_m: float = 0.092
     dest_clearance_z_m: float = 0.090
-    # Closed-loop SONIC velocity steering gains & deadband clearances (above loaded-carry deadband).
-    back_speed_mps: float = 0.28
-    min_back_step_mps: float = 0.24
-    max_turn_rate_radps: float = 0.42
-    min_turn_rate_radps: float = 0.28
-    max_walk_vx_mps: float = 0.30
-    max_walk_vy_mps: float = 0.16
-    min_walk_step_mps: float = 0.22
-    min_lat_step_mps: float = 0.14
+    # Closed-loop SONIC velocity steering gains & deadband clearances (smooth above loaded deadband).
+    back_speed_mps: float = 0.24
+    min_back_step_mps: float = 0.21
+    max_turn_rate_radps: float = 0.34
+    min_turn_rate_radps: float = 0.24
+    max_walk_vx_mps: float = 0.26
+    max_walk_vy_mps: float = 0.14
+    min_walk_step_mps: float = 0.21
+    min_lat_step_mps: float = 0.12
     transition_settle_s: float = 0.35
     final_settle_s: float = 0.50
     walk_kp_x: float = 1.25
