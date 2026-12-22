@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from functools import partial
 from io import StringIO
 import json
@@ -29,6 +30,7 @@ import math
 from pathlib import Path
 import random
 import shutil
+import sqlite3
 from typing import Any
 
 import cv2
@@ -379,9 +381,17 @@ def test_a_gone_recording_cannot_confirm_a_miss_or_a_fix(evaluate, record) -> No
     assert lines[1] == "passed, cause unknown: 1"
     assert f"Later run: its recording is gone: {passed}" in lines
 
+    def recorded_by_another_dimos() -> None:
+        with closing(sqlite3.connect(missed)) as store, store:
+            store.execute("UPDATE _streams SET config = replace(config, 'dimos.', 'old.')")
+
     says = "Before: not measured, it scored 0 and its recording"
-    for problem in ("cannot be read", "is gone"):
-        missed.unlink() if problem == "is gone" else missed.write_bytes(b"no recording" * 100)
+    for spoil, problem in (
+        (recorded_by_another_dimos, "cannot be read"),
+        (lambda: missed.write_bytes(b"no recording" * 100), "cannot be read"),
+        (missed.unlink, "is gone"),
+    ):
+        spoil()
         _edit(before, graded_bodies=["wrench"])
         assert f"{says} {problem}: {missed}" in told(before, after)
         _edit(before, graded_bodies=[])  # an unrelated scorer
