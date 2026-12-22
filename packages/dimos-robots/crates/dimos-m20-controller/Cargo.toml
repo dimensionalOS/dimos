@@ -55,7 +55,7 @@ anyhow = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-toml = "0.8"
+toml = "0.9"
 # pure Rust ONNX inference: no shared library to ship to the aarch64 board, cross-compiles with cargo zigbuild
 tract-onnx = "0.23"
 m20-ecan = { version = "0.3.3", optional = true }
