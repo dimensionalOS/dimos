@@ -452,23 +452,41 @@ def test_controller_three_point_uses_measured_fk_and_sonics_existing_api(task, m
     np.testing.assert_allclose(
         before, task._three_point_robot_reference()[:, :3].reshape(9), atol=1e-6
     )
-    clock.return_value = 10.02
+    # Advance past the entry ramp so subsequent frames reflect pure hand displacement.
+    for step in range(1, 35):
+        t = 10.0 + step * 0.02
+        clock.return_value = t
+        for name, xyz in (
+            ("left", (-0.2, 1.2, -0.3)),
+            ("right", (0.2, 1.2, -0.3)),
+            ("head", (0, 1.6, 0)),
+        ):
+            task.on_three_point_pose(PoseStamped(ts=t, frame_id=name, position=Vector3(*xyz)), t)
+        task.on_teleop_buttons(Buttons(), t)
+        _step(task, t)
+    settled = task._policy.set_vr_3point.call_args.args[0].copy()
+
+    t_partial = 10.70
+    clock.return_value = t_partial
     task.on_three_point_pose(
-        PoseStamped(ts=10.02, frame_id="left", position=Vector3(-0.2, 1.3, -0.3)), 10.02
+        PoseStamped(ts=t_partial, frame_id="left", position=Vector3(-0.2, 1.3, -0.3)), t_partial
     )
-    task.on_teleop_buttons(Buttons(), 10.02)
-    _step(task, 10.02)
+    task.on_teleop_buttons(Buttons(), t_partial)
+    _step(task, t_partial)
     # One point arriving early must not mix captures or end the mode.
-    np.testing.assert_array_equal(task._policy.set_vr_3point.call_args.args[0], before)
+    np.testing.assert_array_equal(task._policy.set_vr_3point.call_args.args[0], settled)
     assert task.status()["webxr"]["mode"] == "three_point"
-    clock.return_value = 10.04
+    t_complete = 10.72
+    clock.return_value = t_complete
     for name, xyz in (("right", (0.2, 1.2, -0.3)), ("head", (0, 1.6, 0))):
         task.on_three_point_pose(
-            PoseStamped(ts=10.02, frame_id=name, position=Vector3(*xyz)), 10.04
+            PoseStamped(ts=t_partial, frame_id=name, position=Vector3(*xyz)), t_complete
         )
-    _step(task, 10.04)
+    _step(task, t_complete)
     after = task._policy.set_vr_3point.call_args.args[0]
-    np.testing.assert_allclose(after - before, [0, 0, 0.1, 0, 0, 0, 0, 0, 0], atol=1e-6)
+    from dimos.teleop.webxr.three_point import HAND_SCALE
+
+    np.testing.assert_allclose(after - settled, [0, 0, 0.1 * HAND_SCALE, 0, 0, 0, 0, 0, 0], atol=1e-5)
     assert task.fault_reason is None
 
 
@@ -506,3 +524,90 @@ def test_body_tracking_handover_clears_prior_arm_references(task, mocker):
     assert _step(task, 11.28) == pytest.approx([0.1] * 29)
     task._policy.set_upper_body.assert_not_called()
     assert task.fault_reason is None
+
+
+@pytest.mark.parametrize("task", [{"walk_arm_guard": True}], indirect=True)
+def test_walk_arm_guard_ramps_arms_to_clearance_posture(task) -> None:
+    from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import WALK_ARM_GUARD_DDS_14
+
+    task.start()
+    task.arm(ramp_seconds=0.0)
+    _step(task, 0.0)  # completes ramp -> CONTROL
+    for i in range(1, 60):
+        _step(task, i * 0.02)
+    np.testing.assert_allclose(
+        task._policy.set_upper_body.call_args.args[0], WALK_ARM_GUARD_DDS_14, atol=1e-5
+    )
+
+
+def test_out_of_range_pd_target_preserves_torque_in_feedforward_effort(sonic_model) -> None:
+    from dimos.control.connection_source import ConnectionSource
+    from dimos.control.contract.limits import PD_INTERFACES
+    from dimos.control.sonic.sonic_pipeline import SONIC_KP
+    from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import (
+        G1SonicWBCTask,
+        G1SonicWBCTaskConfig,
+    )
+    from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+    from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
+        G1WholeBodyConnectionConfig,
+    )
+
+    cfg = G1WholeBodyConnectionConfig()
+    cfg.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    source = ConnectionSource(cfg, ["motor_command"], ["joint_state", "imu"], 60.0)
+    motor_task = G1SonicWBCTask(
+        "sonic",
+        G1SonicWBCTaskConfig(
+            encoder_onnx=sonic_model,
+            decoder_onnx=sonic_model,
+            planner_onnx=sonic_model,
+            simulation=True,
+            auto_dry_run=False,
+        ),
+        source,
+    )
+    try:
+        motor_task.start()
+        motor_task.arm(ramp_seconds=0.0)
+        _step(motor_task, 0.0)
+
+        def step_out(t_now: float):
+            source.on_message(
+                "joint_state",
+                JointState(
+                    name=list(motor_task.config.joint_names),
+                    position=[0.0] * 29,
+                    velocity=[0.0] * 29,
+                    effort=[0.0] * 29,
+                ),
+            )
+            source.on_message("imu", Imu(orientation=Quaternion(0, 0, 0, 1)))
+            return motor_task.compute(
+                CoordinatorState(
+                    joints=source.read_joints(),
+                    t_now=t_now,
+                    dt=0.02,
+                    sensors=SensorStateSnapshot(source.read_sensors()),
+                )
+            )
+
+        # In-range target: no feedforward effort needed.
+        motor_task._policy.step.return_value = DEFAULT_ANGLES_DDS.copy()
+        out_in = step_out(0.02)
+        assert out_in is not None and out_in.efforts is None
+
+        # Ankle pitch PD overshoot (+0.5 rad past +0.5236 upper travel limit):
+        # position stays at +0.5236 while excess torque kp*0.5 enters efforts.
+        hi_ankle = float(motor_task._position_upper[10])
+        overshoot = DEFAULT_ANGLES_DDS.copy()
+        overshoot[10] = hi_ankle + 0.5
+        motor_task._policy.step.return_value = overshoot
+        out_over = step_out(0.04)
+        assert out_over is not None and out_over.positions is not None and out_over.efforts is not None
+        assert out_over.positions[10] == pytest.approx(hi_ankle)
+        expected_tau = min(float(motor_task._effort_upper[10]), SONIC_KP[10] * 0.5)
+        assert out_over.efforts[10] == pytest.approx(expected_tau, rel=1e-4)
+        assert out_over.efforts[0] == pytest.approx(0.0)
+    finally:
+        motor_task.stop()

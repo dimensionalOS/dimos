@@ -31,6 +31,7 @@ from pydantic import Field
 
 from dimos.control.components import make_humanoid_joints
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import PD_INTERFACES
 from dimos.control.coordinator import TaskConfig
 from dimos.control.sonic.models import sonic_model_directory
@@ -75,6 +76,29 @@ logger = setup_logger()
 # Match the former coordinator's arm-reference limit, in radians per second.
 _ARM_REFERENCE_VELOCITY_LIMIT = 1.0
 
+# Raised, abducted arm guard posture (DDS joints 15..28) that keeps Dex1 hands
+# and 3D-printed USB wrist camera housings >21 cm from leg centers across
+# forward, backward, strafe, and turn locomotion.
+WALK_ARM_GUARD_DDS_14 = np.array(
+    [
+        -0.10,
+        0.42,
+        0.0,
+        1.05,
+        0.0,
+        0.0,
+        0.0,
+        -0.10,
+        -0.42,
+        0.0,
+        1.05,
+        0.0,
+        0.0,
+        0.0,
+    ],
+    dtype=np.float32,
+)
+
 # SONIC mode-1 virtual points from upstream GatherVR3PointPosition. These are
 # policy training landmarks, independent of the mounted gripper's tool frame.
 _VR_FRAMES = ("left_wrist_yaw_link", "right_wrist_yaw_link", "torso_link")
@@ -105,6 +129,7 @@ class G1SonicWBCTaskConfig(BaseConfig):
     auto_dry_run: bool = True
     default_ramp_seconds: float = Field(default=3.0, ge=0.0, allow_inf_nan=False)
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
+    walk_arm_guard: bool = False
 
 
 class SonicControlState(str, Enum):
@@ -145,8 +170,21 @@ class G1SonicWBCTask(BaseControlTask):
         )
         self._position_lower = np.asarray([b.lo if b.lo is not None else -np.inf for b in bounds])
         self._position_upper = np.asarray([b.hi if b.hi is not None else np.inf for b in bounds])
+        self._effort_lower: NDArray[np.float64] | None = None
+        self._effort_upper: NDArray[np.float64] | None = None
+        if self._motor_commands and callable(getattr(connection, "command_limit", None)):
+            eff_bounds = [
+                connection.command_limit(name, Interface.EFFORT) for name in self._joint_names_list
+            ]
+            self._effort_lower = np.asarray(
+                [b.lo if b.lo is not None else -np.inf for b in eff_bounds], dtype=np.float64
+            )
+            self._effort_upper = np.asarray(
+                [b.hi if b.hi is not None else np.inf for b in eff_bounds], dtype=np.float64
+            )
+        self._pd_efforts: list[float] | None = None
         self._default_29 = DEFAULT_ANGLES_DDS.copy()
-        self._arm_reference = self._default_29[15:].copy()
+        self._arm_reference = self._default_arm_reference()
         self._arm_reference_output: NDArray[np.float32] | None = None
         self._cached_q_29 = self._default_29.copy()
         self._cached_dq_29 = np.zeros(NUM_JOINTS, dtype=np.float32)
@@ -333,6 +371,13 @@ class G1SonicWBCTask(BaseControlTask):
                 return JointCommandOutput(
                     joint_names=self._joint_names_list,
                     positions=targets,
+                    efforts=(
+                        self._pd_efforts
+                        if self._motor_commands
+                        and self._control_state is SonicControlState.CONTROL
+                        and not self._dry_run
+                        else None
+                    ),
                     mode=ControlMode.MOTOR_COMMAND
                     if self._motor_commands
                     else ControlMode.POSITION,
@@ -413,6 +458,13 @@ class G1SonicWBCTask(BaseControlTask):
         q_29 = self._cached_q_29.copy()
         dq_29 = self._cached_dq_29.copy()
 
+        if (
+            self.config.walk_arm_guard
+            and self._arm_reference_output is None
+            and (self._webxr is None or self._webxr.mode == "planner")
+        ):
+            self._arm_reference_output = q_29[15:].copy()
+
         if self._arm_reference_output is not None:
             max_delta = (
                 _ARM_REFERENCE_VELOCITY_LIMIT * self.config.decimation / self.config.tick_rate
@@ -453,6 +505,7 @@ class G1SonicWBCTask(BaseControlTask):
                 )
             if self._webxr.mode != previous_mode:
                 self.set_velocity_command(0.0, 0.0, 0.0)
+                self._arm_reference = self._default_arm_reference()
                 self._arm_reference_output = None
                 self._policy.set_upper_body(self._default_29[15:].copy())
         self._policy.set_velocity(float(cmd[0]), float(cmd[1]), float(cmd[2]))
@@ -491,10 +544,32 @@ class G1SonicWBCTask(BaseControlTask):
         self._hold_targets = self._last_targets.copy()
         return self._last_targets
 
+    def _default_arm_reference(self) -> NDArray[np.float32]:
+        return (
+            WALK_ARM_GUARD_DDS_14.copy()
+            if self.config.walk_arm_guard
+            else self._default_29[15:].copy()
+        )
+
     def _policy_positions(self, targets: NDArray[Any], imu: dict[str, float]) -> NDArray[Any]:
-        # SONIC emits PD equilibrium targets, which can exceed joint travel.
-        # The coordinator's position interface requires bounded positions.
-        return np.clip(targets, self._position_lower, self._position_upper)
+        # SONIC emits PD equilibrium targets, which can exceed joint travel
+        # (especially ankle pitch during backward walking, strafing, and turns).
+        # Bound positions to travel limits and carry clipped stiffness torque
+        # kp*(q_target - q_clipped) into feedforward effort so balance torque
+        # is never silently chopped off.
+        clipped = np.clip(targets, self._position_lower, self._position_upper)
+        self._pd_efforts = None
+        if self._motor_commands and self._effort_lower is not None and self._effort_upper is not None:
+            excess = np.asarray(targets, dtype=np.float64) - np.asarray(clipped, dtype=np.float64)
+            if np.any(excess != 0.0):
+                tau = np.clip(
+                    np.asarray(SONIC_KP, dtype=np.float64) * excess,
+                    self._effort_lower,
+                    self._effort_upper,
+                )
+                if np.any(tau != 0.0):
+                    self._pd_efforts = tau.tolist()
+        return clipped
 
     def _hold_output(self) -> list[float]:
         if self._hold_targets is None:
@@ -629,7 +704,7 @@ class G1SonicWBCTask(BaseControlTask):
 
     def clear_upper_body(self) -> None:
         with self._control_lock:
-            self._arm_reference = self._default_29[15:].copy()
+            self._arm_reference = self._default_arm_reference()
             if self._arm_reference_output is None:
                 self._arm_reference_output = self._cached_q_29[15:].copy()
 
@@ -802,8 +877,9 @@ class G1SonicWBCTask(BaseControlTask):
         self._policy.reset()
         if self._webxr is not None:
             self._webxr.reset()
-        self._arm_reference = self._default_29[15:].copy()
+        self._arm_reference = self._default_arm_reference()
         self._arm_reference_output = None
+        self._pd_efforts = None
         self._tick_count = 0
         self._policy_durations_ms.clear()
         self._policy_intervals_ms.clear()

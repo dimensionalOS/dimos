@@ -33,7 +33,9 @@ optional capability, and A+X selects it when a complete body window exists.
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime
+import os
 from pathlib import Path
+import sys
 from typing import Any, Literal
 
 from pydantic import Field
@@ -708,15 +710,21 @@ def _robot(
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
-                # Both paths advance the 50 Hz policy on complete joint/IMU
-                # pairs. Hardware and Sim2 skills mode report at 100 Hz; legacy
-                # Sim2 manipulation reports at 500 Hz.
-                feedback_clock="g1" if onboard_drive or manipulating else None,
+                # Simulation and Holosoma operator commissioning advance on
+                # matched feedback pairs. Real SONIC runs on TickLoop's own
+                # 50 Hz clock so Zenoh LATEST_WINS drops during ONNX inference
+                # cannot starve the loop below 50 Hz or trip the 100 ms deadman.
+                feedback_clock=(
+                    "g1"
+                    if (simulation and (onboard_drive or manipulating))
+                    or commissioning == "operator"
+                    else None
+                ),
                 feedback_decimation=(
                     2
-                    if onboard_drive or (simulation and skills_mode)
+                    if (simulation and skills_mode) or commissioning == "operator"
                     else 10
-                    if manipulating
+                    if simulation and manipulating
                     else 1
                 ),
                 reading_timeout_s=(
@@ -809,6 +817,11 @@ def _robot(
                         else 100.0,
                         "release_sport_mode": commissioning in (None, "operator"),
                         "commissioning": commissioning,
+                        **(
+                            {"feedback_cpu": 6, "writer_cpu": 7}
+                            if sys.platform == "linux" and (os.cpu_count() or 0) >= 8
+                            else {}
+                        ),
                     }
                     if not simulation
                     else {}

@@ -447,8 +447,16 @@ def test_held_velocity_keeps_refreshing_planner(
         velocity_pipeline.set_velocity(forward, 0.0, yaw_rate)
         _step(velocity_pipeline)
 
-    assert planner_requests.call_count == (50 if yaw_rate else 5)
-    assert velocity_pipeline.snapshot()["desired_heading"] == pytest.approx(yaw_rate * 5.0)
+    from dimos.control.sonic.sonic_pipeline import (
+        REPLAN_INTERVAL_DEFAULT,
+        REPLAN_INTERVAL_TURNING,
+    )
+
+    interval = REPLAN_INTERVAL_TURNING if yaw_rate else REPLAN_INTERVAL_DEFAULT
+    expected_calls = int(round(5.0 / interval))
+    assert planner_requests.call_count == expected_calls
+    expected_heading = max(-0.85, min(0.85, yaw_rate * 5.0))
+    assert velocity_pipeline.snapshot()["desired_heading"] == pytest.approx(expected_heading)
     headings = np.unwrap(
         [
             np.arctan2(
@@ -457,7 +465,7 @@ def test_held_velocity_keeps_refreshing_planner(
             for call in planner_requests.call_args_list
         ]
     )
-    assert headings[-1] == pytest.approx(yaw_rate * 5.0, abs=abs(yaw_rate) * 0.1 + 1e-6)
+    assert headings[-1] == pytest.approx(expected_heading, abs=abs(yaw_rate) * 0.25 + 1e-6)
 
 
 @pytest.mark.parametrize("yaw_rate", [0.06, -0.06])
@@ -918,3 +926,185 @@ def test_live_pose_window_encodes_latest_ten_frames_without_backlog(velocity_pip
             joints[:, WRIST_ONNX_INDICES],
         )
         velocity_pipeline._streamed_frame += 1
+
+
+def test_releasing_sustained_turn_to_stop_snaps_leftover_heading_lead(
+    velocity_pipeline: SonicPipeline, planner_requests: Any
+) -> None:
+    velocity_pipeline.set_velocity(0.0, 0.0, 0.8)
+    for _ in range(80):
+        _step(velocity_pipeline)
+    assert velocity_pipeline.snapshot()["desired_heading"] == pytest.approx(0.85)
+
+    velocity_pipeline.set_velocity(0.0, 0.0, 0.0)
+    _step(velocity_pipeline)
+    assert velocity_pipeline.snapshot()["desired_heading"] == pytest.approx(0.0)
+    np.testing.assert_allclose(
+        planner_requests.call_args.args[2]["facing_direction"],
+        [[1.0, 0.0, 0.0]],
+        atol=1e-7,
+    )
+
+
+def test_backward_slow_walk_uses_minimum_clearance_velocity(
+    velocity_pipeline: SonicPipeline, planner_requests: Any
+) -> None:
+    velocity_pipeline.set_velocity(-0.30, 0.0, 0.0)
+    _step(velocity_pipeline)
+    inputs = planner_requests.call_args.args[2]
+    assert inputs["mode"].item() == 1
+    assert inputs["target_vel"].item() == pytest.approx(0.38)
+
+    velocity_pipeline.set_velocity(-0.50, 0.0, 0.0)
+    _step(velocity_pipeline)
+    assert planner_requests.call_args.args[2]["target_vel"].item() == pytest.approx(0.50)
+
+    velocity_pipeline.set_velocity(0.30, 0.0, 0.0)
+    _step(velocity_pipeline)
+    assert planner_requests.call_args.args[2]["target_vel"].item() == pytest.approx(0.30)
+
+
+def test_arm_only_upper_body_injection_preserves_planner_waist_motion(
+    velocity_pipeline: SonicPipeline,
+) -> None:
+    from dimos.control.sonic.sonic_pipeline import DDS_TO_ONNX
+
+    _step(velocity_pipeline)
+    _step(velocity_pipeline)
+    traj = velocity_pipeline._trajectory
+    assert traj is not None
+    # Give the planned trajectory distinct non-zero waist positions & velocities.
+    waist_onnx = [int(DDS_TO_ONNX[i]) for i in (12, 13, 14)]
+    for idx in waist_onnx:
+        traj.joint_pos[:, idx] = 0.25
+        traj.joint_vel[:, idx] = 0.75
+
+    arm_targets = np.full(14, 0.42, dtype=np.float32)
+    velocity_pipeline.set_upper_body(arm_targets)
+    enc = velocity_pipeline._build_encoder_obs(np.array([1.0, 0.0, 0.0, 0.0]))
+    for idx in waist_onnx:
+        assert enc[4 + idx] == pytest.approx(0.25)
+        assert enc[294 + idx] == pytest.approx(0.75)
+    for dds_i in range(15, 29):
+        idx = int(DDS_TO_ONNX[dds_i])
+        assert enc[4 + idx] == pytest.approx(0.42)
+        assert enc[294 + idx] == pytest.approx(0.0)
+
+    # Full 17-joint wire targets still override waist + arms.
+    wire17 = np.full(17, -0.33, dtype=np.float32)
+    velocity_pipeline.set_upper_body_wire17(wire17, np.full(17, 0.11, dtype=np.float32))
+    enc17 = velocity_pipeline._build_encoder_obs(np.array([1.0, 0.0, 0.0, 0.0]))
+    for idx in waist_onnx:
+        assert enc17[4 + idx] == pytest.approx(-0.33)
+        assert enc17[294 + idx] == pytest.approx(0.11)
+
+
+def test_planner_look_ahead_scales_with_measured_latency(
+    velocity_pipeline: SonicPipeline,
+) -> None:
+    assert velocity_pipeline._planner_look_ahead_frames() == 2
+    velocity_pipeline._planner_durations_ms.extend([10.0, 12.0, 15.0])
+    assert velocity_pipeline._planner_look_ahead_frames() == 2
+    velocity_pipeline._planner_durations_ms.extend([130.0, 145.0, 140.0, 150.0, 135.0])
+    assert velocity_pipeline._planner_look_ahead_frames() == 8
+    velocity_pipeline._planner_durations_ms.extend([350.0] * 8)
+    assert velocity_pipeline._planner_look_ahead_frames() == 10
+
+
+def test_heading_quat_matches_nvidia_world_z_twist() -> None:
+    from dimos.control.sonic.sonic_pipeline import heading_quat
+
+    # Rz(0) * Ry(30 deg) * Rx(30 deg) from gear_sonic_deploy unit_tests/test_heading.cpp
+    q = np.array([0.9330127018922194, 0.25, 0.25, -0.06698729810778066])
+    np.testing.assert_allclose(
+        heading_quat(q),
+        [0.9974325337111245, 0.0, 0.0, -0.07161243393857301],
+        atol=1e-12,
+    )
+
+
+def test_jetson_latency_replan_splice_keeps_encoder_horizon_live(
+    velocity_pipeline: SonicPipeline,
+    planner_requests: Any,
+    mocker: Any,
+) -> None:
+    """Freeze stock-walk Jetson replan invariants against future regressions.
+
+    Under ~160 ms (8-tick) Jetson ORT planner latency with a 70-frame (42 @ 30 Hz)
+    clip:
+    1. REPLAN_INTERVAL_DEFAULT must stay <= 0.5 s so the encoder's +45-frame
+       lookahead window is never starved into terminal-frame braking.
+    2. Adaptive lookahead must land steady-state replans at offset >= 0 (no late
+       context-discarding phase jumps).
+    """
+    from concurrent.futures import Future
+
+    from dimos.control.sonic.sonic_pipeline import (
+        ENCODER_FRAME_STRIDE,
+        ENCODER_REFERENCE_FRAMES,
+        POLICY_DT,
+        REPLAN_INTERVAL_DEFAULT,
+    )
+
+    assert REPLAN_INTERVAL_DEFAULT <= 0.5
+
+    latency_ticks = 8  # 160 ms Jetson ORT planner latency
+    num_30hz_frames = 42  # ~70 frames @ 50 Hz
+    qpos_30hz = np.zeros((1, 56, 36), dtype=np.float32)
+    qpos_30hz[0, :num_30hz_frames, 2] = 0.78
+    qpos_30hz[0, :num_30hz_frames, 3] = 1.0
+    fake_result = [qpos_30hz, np.array([[num_30hz_frames]], dtype=np.int64)]
+
+    pending: list[tuple[int, Future[Any]]] = []
+    now = [100.0]
+    mocker.patch("dimos.control.sonic.sonic_pipeline.time.perf_counter", side_effect=lambda: now[0])
+
+    def _submit_delayed(fn: Any, out: Any, inputs: Any) -> Future[Any]:
+        fut: Future[Any] = Future()
+        pending.append((tick_idx[0] + latency_ticks, fut))
+        return fut
+
+    planner_requests.side_effect = _submit_delayed
+
+    splice_offsets: list[int] = []
+    orig_apply = velocity_pipeline._apply_planner_result
+
+    def _spy_apply(result: list[Any]) -> None:
+        if (
+            velocity_pipeline._trajectory is not None
+            and velocity_pipeline._planner_generation_frame is not None
+        ):
+            splice_offsets.append(
+                velocity_pipeline._planner_generation_frame - velocity_pipeline._traj_frame
+            )
+        orig_apply(result)
+
+    mocker.patch.object(velocity_pipeline, "_apply_planner_result", side_effect=_spy_apply)
+
+    velocity_pipeline.set_velocity(-0.30, 0.0, 0.0)
+    min_live_encoder_frames = ENCODER_REFERENCE_FRAMES
+    tick_idx = [0]
+
+    for tick in range(150):  # 3.0 s continuous walk
+        tick_idx[0] = tick
+        now[0] = 100.0 + tick * POLICY_DT
+        for ready_tick, fut in list(pending):
+            if tick >= ready_tick and not fut.done():
+                fut.set_result(fake_result)
+                pending.remove((ready_tick, fut))
+        _step(velocity_pipeline)
+        traj = velocity_pipeline._trajectory
+        if tick >= 20 and traj is not None:
+            live = sum(
+                1
+                for k in range(ENCODER_REFERENCE_FRAMES)
+                if velocity_pipeline._traj_frame + k * ENCODER_FRAME_STRIDE < traj.num_frames - 1
+            )
+            min_live_encoder_frames = min(min_live_encoder_frames, live)
+
+    # First replan uses default LA=2 before latency history is populated; every
+    # subsequent replan must land at offset >= 0 (no late phase jumps).
+    assert len(splice_offsets) >= 4
+    assert all(off >= 0 for off in splice_offsets[1:]), f"Late splice offsets: {splice_offsets}"
+    # At least 8 of 10 encoder future frames must remain live (old RI=1.0 dropped to 3/10).
+    assert min_live_encoder_frames >= 8, f"Encoder horizon starved to {min_live_encoder_frames}/10"

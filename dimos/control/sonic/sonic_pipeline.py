@@ -305,6 +305,9 @@ LOWER_BODY_MJC_IN_ONNX = np.array([0, 3, 6, 9, 13, 17, 1, 4, 7, 10, 14, 18], dty
 VR_STALE_SEC = 0.5  # hold-last window; stale -> revert to planner obs (mode 0)
 
 
+# 14 arm joints (no waist) in ONNX-order indices, matching DDS indices 15..28.
+ARM_ONNX_INDICES = DDS_TO_ONNX[15:29]
+
 # 17 upper-body joints (waist + arms) in ONNX-order indices, matching the
 # C++ upper_body_joint_isaaclab_order_in_isaaclab_index.
 UPPER_BODY_ONNX_INDICES = np.array(
@@ -335,12 +338,23 @@ WRISTS_OFFSET = SMPL_ANCHOR_OFFSET + SMPL_REFERENCE_FRAMES * 6
 
 DEFAULT_HEIGHT = 0.788740
 POLICY_DT = 0.02
-REPLAN_INTERVAL_DEFAULT = 1.0
+# Encoder reads 10 future frames at stride 5 (+45 frames = 0.90 s) from a ~70-frame
+# planner trajectory. Replanning at 0.5 s (25 frames) keeps all 10 future frames
+# inside live motion instead of clamping flat at the terminal pose every second.
+REPLAN_INTERVAL_DEFAULT = 0.5
 REPLAN_INTERVAL_RUNNING = 0.1
-REPLAN_INTERVAL_TURNING = 0.1
+REPLAN_INTERVAL_TURNING = 0.25
 REPLAN_INTERVAL_CRAWLING = 0.2  # C++ replan_interval_crawling_
+# NVIDIA gamepad_manager.hpp uses 0.4 m/s fixed for SLOW_WALK. Reversing at 0.30 m/s
+# collapses foot clearance (~3 cm) and stalls under real floor friction; a 0.38 m/s
+# floor restores symmetric ~7.5 cm swing clearance without disturbing forward scaling.
+BACKWARD_SLOW_WALK_MIN_VEL = 0.38
+MAX_HEADING_LEAD_RAD = 0.85  # ~49 deg max lead ahead of measured pelvis yaw while turning
+HEADING_DRIFT_REANCHOR_RAD = 0.35  # re-sync planner frame when gantry/slip causes >20 deg drift
+HEADING_RELEASE_DEADBAND_RAD = 0.15  # snap leftover turn lead (>~9 deg) to actual yaw on release
 BLEND_FRAMES = 8
 LOOK_AHEAD_FRAMES = 2
+MAX_LOOK_AHEAD_FRAMES = 10
 
 _IDENTITY_6D = np.array([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], dtype=np.float32)
 
@@ -488,14 +502,15 @@ def _yaw_from_quat(q: NDArray[Any]) -> float:
 
 
 def heading_quat(q: NDArray[Any]) -> NDArray[np.float64]:
-    """Keep only world yaw from a WXYZ pelvis orientation."""
-    half = _yaw_from_quat(q) / 2.0
-    return np.array([math.cos(half), 0.0, 0.0, math.sin(half)], dtype=np.float64)
+    """Extract world-Z twist heading quaternion (matches C++ calc_heading_quat_d)."""
+    w, z = float(q[0]), float(q[3])
+    norm = max(math.hypot(w, z), 1e-9)
+    return np.array([w / norm, 0.0, 0.0, z / norm], dtype=np.float64)
 
 
 def _calc_heading_quat_inv(q: NDArray[Any]) -> NDArray[Any]:
-    half = -_yaw_from_quat(q) / 2.0
-    return np.array([math.cos(half), 0.0, 0.0, math.sin(half)], dtype=np.float64)
+    h = heading_quat(q)
+    return np.array([h[0], 0.0, 0.0, -h[3]], dtype=np.float64)
 
 
 class _Trajectory:
@@ -600,6 +615,7 @@ class SonicPipeline:
         self._vx = 0.0
         self._vy = 0.0
         self._yaw_rate = 0.0
+        self._was_turning = False
         self._desired_heading: float | None = None
         self._last_planned_velocity = (0.0, 0.0, 0.0)
         self._height_cmd = -1.0  # -1 = mode default
@@ -833,6 +849,7 @@ class SonicPipeline:
         self._heading_delta_quat = np.array([1, 0, 0, 0], dtype=np.float64)
         self._heading_initialized = False
         self._desired_heading = None
+        self._was_turning = False
 
     def apply_heading_increment(self, increment_rad: float) -> None:
         """Operator yaw adjustment (pose-topic heading_increment field, pico
@@ -998,15 +1015,34 @@ class SonicPipeline:
         return full[UPPER_BODY_ONNX_INDICES]
 
     def _inject_upper_body(self, enc_obs: NDArray[Any]) -> None:
-        """Encoder-observation injection (D3): positions replaced; velocities
-        replaced with provided upper-body velocities (zero when absent) for
-        the 17 upper-body joints across all 10 frames."""
-        upper_vals = self._upper_body_17_onnx()
-        upper_vels = self._upper_body_vel_17_onnx()
+        """Encoder-observation injection (D3): replace positions and velocities
+        across all 10 future reference frames.
+
+        Full 17-joint wire targets (waist + arms, used by manipulation skills)
+        replace all 17 upper-body joints; 14-joint arm-only targets (such as
+        walk_arm_guard) replace only the 14 arm joints so the planner's waist
+        pitch/roll/yaw dynamics stay intact during locomotion.
+        """
+        if self._ub17_pos is not None:
+            upper_vals = self._ub17_pos
+            upper_vels = (
+                self._ub17_vel
+                if self._ub17_vel is not None
+                else np.zeros(len(UPPER_BODY_ONNX_INDICES), dtype=np.float32)
+            )
+            indices = UPPER_BODY_ONNX_INDICES
+        else:
+            upper_vals = self._upper_targets_dds
+            upper_vels = (
+                self._upper_vel_dds
+                if self._upper_vel_dds is not None
+                else np.zeros(len(ARM_ONNX_INDICES), dtype=np.float32)
+            )
+            indices = ARM_ONNX_INDICES
         for i in range(ENCODER_REFERENCE_FRAMES):
             pos = 4 + i * NUM_JOINTS
             vel = 294 + i * NUM_JOINTS
-            for k, idx in enumerate(UPPER_BODY_ONNX_INDICES):
+            for k, idx in enumerate(indices):
                 enc_obs[pos + idx] = upper_vals[k]
                 enc_obs[vel + idx] = upper_vels[k]
 
@@ -1079,11 +1115,25 @@ class SonicPipeline:
             return 0
         return self._mode_override
 
-    def _build_planner_context(self) -> NDArray[Any]:
+    def _planner_look_ahead_frames(self) -> int:
+        """Choose context look-ahead frames to match recent async planner latency.
+
+        Fast TensorRT/desktop/mocked planners stay at LOOK_AHEAD_FRAMES (2 ticks =
+        40 ms, matching C++ motion_look_ahead_steps). Slower Jetson ORT planners
+        (~115-180 ms) look ahead 7-10 ticks so replans arrive at offset >= 0
+        instead of discarding the first 4-8 context-aligned frames.
+        """
+        if not self._planner_durations_ms:
+            return LOOK_AHEAD_FRAMES
+        recent_ms = float(np.median(list(self._planner_durations_ms)[-8:]))
+        needed = math.ceil(recent_ms / (POLICY_DT * 1000.0)) + 1
+        return max(LOOK_AHEAD_FRAMES, min(MAX_LOOK_AHEAD_FRAMES, needed))
+
+    def _build_planner_context(self, look_ahead_frames: int = LOOK_AHEAD_FRAMES) -> NDArray[Any]:
         context = np.zeros((4, 36), dtype=np.float32)
         if self._trajectory is not None and self._trajectory.num_frames > 4:
             traj = self._trajectory
-            start = min(self._traj_frame + LOOK_AHEAD_FRAMES, traj.num_frames - 1)
+            start = min(self._traj_frame + look_ahead_frames, traj.num_frames - 1)
             for n in range(4):
                 f = min(start + n * (50.0 / 30.0), traj.num_frames - 1)
                 f0, f1 = int(f), min(int(f) + 1, traj.num_frames - 1)
@@ -1101,12 +1151,19 @@ class SonicPipeline:
                 context[n, 7:36] = self._cur_q_dds
         return context
 
-    def _build_planner_inputs(self) -> dict[str, NDArray[Any]]:
+    def _build_planner_inputs(
+        self, look_ahead_frames: int = LOOK_AHEAD_FRAMES
+    ) -> dict[str, NDArray[Any]]:
         if self._planner_cmd is not None:
             # Direct planner command: mode/movement/facing given directly
             c = self._planner_cmd
             return self._planner_inputs_dict(
-                c["mode"], c["movement"], c["facing"], c["speed"], c["height"]
+                c["mode"],
+                c["movement"],
+                c["facing"],
+                c["speed"],
+                c["height"],
+                look_ahead_frames=look_ahead_frames,
             )
         speed = math.hypot(self._vx, self._vy)
         yaw = (
@@ -1134,7 +1191,8 @@ class SonicPipeline:
         face_dir = np.array([cos_h, sin_h, 0.0], dtype=np.float32)
 
         if mode == 1:
-            target_vel = max(0.1, min(speed, 0.6))
+            min_vel = BACKWARD_SLOW_WALK_MIN_VEL if self._vx < -0.05 else 0.1
+            target_vel = max(min_vel, min(speed, 0.6))
         elif mode == 3:
             target_vel = max(1.5, min(speed, 3.0))
         else:
@@ -1156,7 +1214,9 @@ class SonicPipeline:
         if mode in STATIC_FLOOR_MODES or (mode in CRAWLING_MODES and speed <= 0.05):
             target_vel = 0.0
 
-        return self._planner_inputs_dict(mode, move_dir, face_dir, target_vel, height)
+        return self._planner_inputs_dict(
+            mode, move_dir, face_dir, target_vel, height, look_ahead_frames=look_ahead_frames
+        )
 
     def _planner_inputs_dict(
         self,
@@ -1165,9 +1225,16 @@ class SonicPipeline:
         face_dir: NDArray[Any],
         target_vel: float,
         height: float,
+        *,
+        look_ahead_frames: int = LOOK_AHEAD_FRAMES,
     ) -> dict[str, NDArray[Any]]:
         return planner_inputs(
-            self._build_planner_context(), mode, move_dir, face_dir, target_vel, height
+            self._build_planner_context(look_ahead_frames=look_ahead_frames),
+            mode,
+            move_dir,
+            face_dir,
+            target_vel,
+            height,
         )
 
     def _warm_planner(self) -> None:
@@ -1186,9 +1253,10 @@ class SonicPipeline:
     def _submit_planner(self) -> bool:
         if self._planner_future is not None and not self._planner_future.done():
             return False
-        inputs = self._build_planner_inputs()
+        look_ahead = self._planner_look_ahead_frames()
+        inputs = self._build_planner_inputs(look_ahead_frames=look_ahead)
         self._planner_generation_frame = (
-            min(self._traj_frame + LOOK_AHEAD_FRAMES, self._trajectory.num_frames - 1)
+            min(self._traj_frame + look_ahead, self._trajectory.num_frames - 1)
             if self._trajectory is not None and self._trajectory.num_frames > 4
             else None
         )
@@ -1281,14 +1349,23 @@ class SonicPipeline:
         self._anchor_planner_heading()
 
     def _anchor_planner_heading(self) -> None:
-        if self._heading_initialized or self._trajectory is None:
-            return
-        if self._trajectory.num_frames <= 0:
+        if self._trajectory is None or self._trajectory.num_frames <= 0:
             return
         init_heading = heading_quat(self._cur_quat)
         init_ref_inv = _calc_heading_quat_inv(self._trajectory.root_quat[0])
-        self._heading_delta_quat = _quat_multiply(init_heading, init_ref_inv)
-        self._heading_initialized = True
+        if not self._heading_initialized:
+            self._heading_delta_quat = _quat_multiply(init_heading, init_ref_inv)
+            self._heading_initialized = True
+            return
+        # If gantry/slip caused open-loop planner root yaw to drift far from real pelvis yaw,
+        # re-sync _heading_delta_quat so the encoder never tracks a 90-180 deg phantom twist.
+        aligned = _quat_multiply(
+            self._heading_delta_quat, self._trajectory.root_quat[0].astype(np.float64)
+        )
+        drift = _yaw_from_quat(aligned) - _yaw_from_quat(self._cur_quat)
+        drift = math.atan2(math.sin(drift), math.cos(drift))
+        if abs(drift) > HEADING_DRIFT_REANCHOR_RAD:
+            self._heading_delta_quat = _quat_multiply(init_heading, init_ref_inv)
 
     def _resample_to_50hz(self, qpos_30hz: NDArray[Any], n30: int) -> _Trajectory:
         qpos = resample_qpos(qpos_30hz, n30)
@@ -1356,11 +1433,32 @@ class SonicPipeline:
         self._check_planner_result()
 
         if not self._use_stream and self._planner_cmd is None:
+            cur_yaw = _yaw_from_quat(self._cur_quat)
             if self._desired_heading is None:
-                self._desired_heading = _yaw_from_quat(self._cur_quat)
-            # Integrate once per policy step, independent of packet arrival and
-            # measured yaw lag. Releasing the stick retains the desired heading.
-            self._desired_heading += self._yaw_rate * POLICY_DT
+                self._desired_heading = cur_yaw
+            # Integrate once per policy step, bounded around actual pelvis yaw so
+            # sustained rotation can never wind past +/-pi and flip facing_direction.
+            if self._yaw_rate != 0.0:
+                self._was_turning = True
+                self._desired_heading += self._yaw_rate * POLICY_DT
+                lead = math.atan2(
+                    math.sin(self._desired_heading - cur_yaw),
+                    math.cos(self._desired_heading - cur_yaw),
+                )
+                if abs(lead) > MAX_HEADING_LEAD_RAD:
+                    self._desired_heading = cur_yaw + math.copysign(MAX_HEADING_LEAD_RAD, lead)
+            elif self._was_turning:
+                self._was_turning = False
+                if math.hypot(self._vx, self._vy) < 0.05:
+                    lead = math.atan2(
+                        math.sin(self._desired_heading - cur_yaw),
+                        math.cos(self._desired_heading - cur_yaw),
+                    )
+                    if abs(lead) > HEADING_RELEASE_DEADBAND_RAD:
+                        # Stop turning cleanly at actual pelvis yaw rather than chasing
+                        # leftover lead or walking off-axis along a stale heading.
+                        self._desired_heading = cur_yaw
+                        self._needs_replan = True
 
         # Staged floor transitions: hold each ladder rung for the dwell,
         # then advance (gamepad_manager.hpp transition timers).

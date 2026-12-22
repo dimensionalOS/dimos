@@ -37,5 +37,6 @@ def sonic_task(*, simulation: bool, coordinated_hands: bool) -> TaskConfig:
             "auto_dry_run": not simulation,
             "default_ramp_seconds": 0.0 if simulation else 3.0,
             "webxr_enabled": True,
+            "walk_arm_guard": not simulation,
         },
     )

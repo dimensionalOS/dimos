@@ -186,6 +186,8 @@ class SonicDex1Task(G1SonicWBCTask):
                 self._policy.set_base_height(-1.0)
                 self._reference_height = False
             self._policy.set_upper_body_wire17(None, None)
+            self._arm_reference = self._default_arm_reference()
+            self._arm_reference_output = None
 
     def stop_motion(self) -> None:
         with self._control_lock:
@@ -236,6 +238,7 @@ class SonicDex1Task(G1SonicWBCTask):
 
     def _policy_positions(self, targets: FloatArray, imu: dict[str, float]) -> FloatArray:
         self._motor_fields = None
+        self._pd_efforts = None
         if self._target is None and not self._hold_gravity:
             return super()._policy_positions(targets, imu)
         # Keep the torque requested by the frozen decoder. Clipping a PD
