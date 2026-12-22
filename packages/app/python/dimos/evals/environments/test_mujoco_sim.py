@@ -599,6 +599,9 @@ def test_joint_rest_releases_scan_cursor_on_decode_error(
             blob_store=SqliteBlobStore(path=str(blob_path)) if split_eager else None,
         )
         joints.append(JointState(ts=1000.0, name=["j"], velocity=[0.0]), ts=1000.0)
+        # Read the schema so control opens the recording's WAL before the checkpoint.
+        control.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        assert control.execute("PRAGMA journal_mode").fetchone() == ("wal",)
 
         def advance(seconds: float) -> None:
             nonlocal elapsed
