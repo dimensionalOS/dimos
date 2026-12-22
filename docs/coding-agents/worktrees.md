@@ -19,6 +19,6 @@ Run commands in a worktree from outside it (direnv isn't auto-loaded in a
 non-interactive shell):
 
 ```sh skip
-direnv exec ../dimos-foo python -m pytest dimos
-direnv exec ../dimos-foo python -m mypy dimos
+direnv exec ../dimos-foo python -m pytest
+direnv exec ../dimos-foo python -m mypy
 ```
