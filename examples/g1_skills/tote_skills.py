@@ -106,9 +106,9 @@ class WalkWithToteConfig:
     walk_kp_x: float = 1.25
     walk_kp_y: float = 1.15
     walk_kp_yaw: float = 1.15
-    walk_pos_tol_m: float = 0.038
-    standoff_fwd_band_m: tuple[float, float] = (-0.035, 0.035)
-    walk_yaw_tol_rad: float = 0.075
+    walk_pos_tol_m: float = 0.055
+    standoff_fwd_band_m: tuple[float, float] = (-0.055, 0.040)
+    walk_yaw_tol_rad: float = 0.095
     # Soft common-mode transport grip PI (no differential windup).
     kp_servo: float = 0.30 * 0.45
     ki_servo: float = 1.75 * 0.20
@@ -418,12 +418,17 @@ class WalkWithTotePolicy:
             lat_offset = float(np.dot(rel_dest, dest_left))
             in_fwd_band = cfg.standoff_fwd_band_m[0] <= fwd_offset <= cfg.standoff_fwd_band_m[1]
 
-            vx = float(np.clip(cfg.walk_kp_x * err_x_p, -cfg.max_walk_vx_mps, cfg.max_walk_vx_mps))
+            near_desk = dist_standoff < 0.25
+            vx_cap = 0.18 if near_desk else cfg.max_walk_vx_mps
+            min_vx = 0.16 if near_desk else cfg.min_walk_step_mps
+            vx = float(np.clip(cfg.walk_kp_x * err_x_p, -vx_cap, vx_cap))
             vy = float(np.clip(cfg.walk_kp_y * err_y_p, -cfg.max_walk_vy_mps, cfg.max_walk_vy_mps))
             wz = float(np.clip(cfg.walk_kp_yaw * yaw_err, -0.35, 0.35))
-            if abs(err_x_p) > cfg.walk_pos_tol_m and abs(vx) < cfg.min_walk_step_mps:
-                vx = math.copysign(cfg.min_walk_step_mps, err_x_p)
-            if abs(err_y_p) > cfg.walk_pos_tol_m and abs(vy) < cfg.min_lat_step_mps:
+            if abs(err_x_p) > cfg.walk_pos_tol_m and abs(vx) < min_vx:
+                vx = math.copysign(min_vx, err_x_p)
+            if abs(err_y_p) <= cfg.walk_pos_tol_m:
+                vy = 0.0
+            elif abs(vy) < cfg.min_lat_step_mps:
                 vy = math.copysign(cfg.min_lat_step_mps, err_y_p)
 
             # Never push further forward past the destination desk guard band when facing dest.
