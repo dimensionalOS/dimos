@@ -434,12 +434,12 @@ class McpServer(Module):
         per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
         # Keep every deployment in the inventory, but only advertise and route
         # skills that a bare tool name identifies unambiguously.
-        counts = Counter(s.func_name for skills in per_module for s in skills)
+        counts = Counter(skill.func_name for skills in per_module for skill in skills)
         module_skills = {}
         skills_by_name = {}
         rpc_calls = {}
         for module, skills in zip(modules, per_module, strict=True):
-            module_skills[module.instance_name] = [s.func_name for s in skills]
+            module_skills[module.instance_name] = [skill.func_name for skill in skills]
             for skill_info in skills:
                 name = skill_info.func_name
                 # Keep main's lifecycle lookup for skills already holding a capability.
