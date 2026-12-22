@@ -106,9 +106,9 @@ class WalkWithToteConfig:
     walk_kp_x: float = 1.25
     walk_kp_y: float = 1.15
     walk_kp_yaw: float = 1.15
-    walk_pos_tol_m: float = 0.055
-    standoff_fwd_band_m: tuple[float, float] = (-0.055, 0.040)
-    walk_yaw_tol_rad: float = 0.095
+    walk_pos_tol_m: float = 0.046
+    standoff_fwd_band_m: tuple[float, float] = (-0.048, 0.036)
+    walk_yaw_tol_rad: float = 0.085
     # Soft common-mode transport grip PI (no differential windup).
     kp_servo: float = 0.30 * 0.45
     ki_servo: float = 1.75 * 0.20

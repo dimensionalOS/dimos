@@ -332,20 +332,15 @@ def _collect_worker_batch(
                     from dimos.robot.unitree.g1.skill_control import SkillGoal
                     from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
 
-                    pref_pitch = float(rng_pref.uniform(-0.02, 0.22))
-                    pref_pol = ReadyStancePolicy(
-                        retract_s=0.25,
-                        lower_s=0.65,
-                        max_settle_s=0.35,
-                        target_pitch=pref_pitch,
-                    )
+                    pref_pitch = float(rng_pref.uniform(0.22, 0.38))
+                    pref_pol = ReadyStancePolicy(target_pitch=pref_pitch)
                     pref_goal = SkillGoal(
                         verb="reset", target_id="ready_stance", metadata={"transition": "ready_stance"}
                     )
                     stage_results = harness.run_chained_episode(
                         case.config,
                         [
-                            (pref_goal, pref_pol, 2.5),
+                            (pref_goal, pref_pol, 3.0),
                             (case.goal, policy, 18.0 if max_seconds is None else max_seconds),
                         ],
                         post_done_hold_ticks=25,

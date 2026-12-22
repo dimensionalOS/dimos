@@ -472,19 +472,17 @@ def _dagger_worker_batch(
                     ready_stance_prefix_fraction > 0.0
                     and float(rng_pref.random()) < ready_stance_prefix_fraction
                 )
-                pref_pitch = float(rng_pref.uniform(-0.02, 0.22)) if use_prefix else 0.16
+                pref_pitch = float(rng_pref.uniform(0.22, 0.38)) if use_prefix else 0.32
                 if use_prefix:
                     from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
 
-                    pref_pol = ReadyStancePolicy(
-                        retract_s=0.25, lower_s=0.65, max_settle_s=0.35, target_pitch=pref_pitch
-                    )
+                    pref_pol = ReadyStancePolicy(target_pitch=pref_pitch)
                     pref_goal = SkillGoal(
                         verb="reset", target_id="ready_stance", metadata={"transition": "ready_stance"}
                     )
                     probe_stages = harness.run_chained_episode(
                         case.config,
-                        [(pref_goal, pref_pol, 2.5), (case.goal, student, 16.0)],
+                        [(pref_goal, pref_pol, 3.0), (case.goal, student, 16.0)],
                         post_done_hold_ticks=25,
                         hide_privileged=(True, True),
                         render_stages=(False, True),
@@ -612,12 +610,7 @@ def _dagger_worker_batch(
                     if use_prefix:
                         from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
 
-                        pref_pol = ReadyStancePolicy(
-                            retract_s=0.25,
-                            lower_s=0.65,
-                            max_settle_s=0.35,
-                            target_pitch=pref_pitch,
-                        )
+                        pref_pol = ReadyStancePolicy(target_pitch=pref_pitch)
                         pref_goal = SkillGoal(
                             verb="reset",
                             target_id="ready_stance",
@@ -625,7 +618,7 @@ def _dagger_worker_batch(
                         )
                         stages_res = harness.run_chained_episode(
                             case.config,
-                            [(pref_goal, pref_pol, 2.5), (case.goal, dagger_pol, 18.0)],
+                            [(pref_goal, pref_pol, 3.0), (case.goal, dagger_pol, 18.0)],
                             post_done_hold_ticks=25,
                             hide_privileged=(True, False),
                             render_stages=(False, True),
