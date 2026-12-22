@@ -66,7 +66,7 @@ RIGHT_HOLD_UPPER_DDS = np.array(
 )
 ACTION_HALF_RANGE_DDS = np.array(
     [
-        0.0, 0.0, 0.40,
+        0.0, 0.0, 0.52,
         1.35, 0.75, 1.10, 1.20, 1.85, 1.55, 1.55,
         1.35, 0.75, 1.10, 1.20, 1.85, 1.55, 1.55,
     ],
@@ -128,8 +128,8 @@ class NablaRLTeacherPolicy(SkillPolicy):
         self.action_half_range_dds = np.asarray(
             self.env_cfg.get("action_half_range_dds", ACTION_HALF_RANGE_DDS), dtype=np.float64
         )
-        self.waist_pitch_min = float(self.env_cfg.get("waist_pitch_min", -0.35))
-        self.waist_pitch_max = float(self.env_cfg.get("waist_pitch_max", 0.38))
+        self.waist_pitch_min = float(self.env_cfg.get("waist_pitch_min", -0.45))
+        self.waist_pitch_max = float(self.env_cfg.get("waist_pitch_max", 0.52))
 
         obs_dim = int(payload["obs_dim"])
         act_dim = int(payload["act_dim"])

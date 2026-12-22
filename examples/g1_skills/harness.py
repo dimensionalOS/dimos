@@ -168,11 +168,11 @@ class SetDownStagingSpec:
     carry_x_m: float = 0.345
     carry_z_m: float = 0.225
     tote_yaw_jitter_rad: float = 0.0
-    tote_z_offset_m: float = 0.092
+    tote_z_offset_m: float = 0.096
     raise_start_tick: int = 35
-    pin_start_tick: int = 80
-    pin_engage_ticks: int = 18
-    pin_release_tick: int = 116
+    pin_start_tick: int = 100
+    pin_engage_ticks: int = 24
+    pin_release_tick: int = 136
 
 
 @dataclass(frozen=True)
@@ -760,10 +760,10 @@ class G1SkillHarness:
         raise_s = stage_set_down.raise_start_tick
         pin_s = stage_set_down.pin_start_tick
         pin_e = stage_set_down.pin_release_tick
-        raise_frac = float(np.clip((tick - raise_s) / max(1, pin_s - raise_s - 6), 0.0, 1.0))
-        close_frac = float(np.clip((tick - pin_s - 2) / max(1, pin_e - pin_s - 6), 0.0, 1.0))
-        hs = 0.143 + close_frac * (0.1385 - 0.143)
-        op = 0.48 * (1.0 - close_frac)
+        raise_frac = float(np.clip((tick - raise_s) / max(1, pin_s - raise_s - 12), 0.0, 1.0))
+        close_frac = float(np.clip((tick - pin_s - 4) / max(1, pin_e - pin_s - 10), 0.0, 1.0))
+        hs = 0.146 + close_frac * (0.135 - 0.146)
+        op = 0.62 * (1.0 - close_frac)
         pel_rot_s = Rotation.from_quat(pelvis_quat, scalar_first=True)
         fwd_s = pel_rot_s.apply(np.array([1.0, 0.0, 0.0], dtype=np.float64))
         pel_yaw_s = float(np.arctan2(float(fwd_s[1]), float(fwd_s[0])))
@@ -946,7 +946,7 @@ class G1SkillHarness:
             ]
             data.qvel[:] = 0
             mujoco.mj_forward(model, data)
-            settle_ticks = max(settle_ticks, 160)
+            settle_ticks = max(settle_ticks, 178)
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:

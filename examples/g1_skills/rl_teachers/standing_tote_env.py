@@ -61,7 +61,7 @@ ACTION_HALF_RANGE_DDS = np.array(
     [
         0.0,
         0.0,
-        0.40,  # waist_pitch in [-0.35, 0.45] (clamped to [-0.35, 0.38])
+        0.52,  # waist_pitch in [-0.47, 0.57] (clamped to [-0.45, 0.52] matching MotionWristRetargeter)
         1.35,
         0.75,
         1.10,
@@ -251,7 +251,7 @@ class StandingToteEnvConfig:
     substeps_per_50hz: int = 10  # 10 * 0.002 s = 0.02 s (50 Hz)
     ticks_per_decision: int = 5  # 5 * 0.02 s = 0.10 s (10 Hz)
     max_joint_step_rad: float = 0.22  # max joint target delta per 10 Hz tick
-    max_pitch_step_rad: float = 0.09  # matches ExecutorLimits 0.9 rad/s
+    max_pitch_step_rad: float = 0.14  # covers MotionWristRetargeter waist pitch speed
     max_opening_step: float = 0.40  # matches ExecutorLimits 4.0 /s
     grad_decay: float = 0.92
     friction_range: tuple[float, float] = (0.72, 1.32)
@@ -381,8 +381,8 @@ class NablaStandingToteEnv:
         for n in dds_names:
             j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
             ranges.append(m.jnt_range[j].copy())
-        # Allow backward counterbalance lean (-0.35 rad) when tucking loaded 6-bottle tote.
-        ranges[2] = np.array([-0.35, 0.38], dtype=np.float64)
+        # Allow full MotionWristRetargeter waist pitch range [-0.45, +0.52] rad.
+        ranges[2] = np.array([-0.45, 0.52], dtype=np.float64)
         self._upper_ranges = np.asarray(ranges, dtype=np.float32)
 
         self.lf1_q = _j_qpos("main__left_hand__finger_1_joint")

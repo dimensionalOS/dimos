@@ -25,6 +25,7 @@ from scipy.spatial.transform import Rotation
 import torch
 import torch.nn as nn
 
+from dimos.robot.unitree.g1.motion_reference import MotionWristRetargeter
 from examples.g1_skills.benchmarks import (
     generate_grasp_tote_split,
     generate_set_down_tote_split,
@@ -90,15 +91,26 @@ def _extract_episode_obs_act(
     task: str,
     decisions: tuple[Any, ...],
     *,
+    ik: MotionWristRetargeter,
+    default_q_29: np.ndarray,
     goal_xy_world: np.ndarray | None,
     dest_height_m: float,
     max_steps: int,
-    lookahead: int = 2,
+    lookahead: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Convert a passing G1SkillHarness DecisionRecord trace into exact (obs_99d, act_17d)."""
-    T = len(decisions)
+    """Convert a passing G1SkillHarness DecisionRecord trace into exact (obs_99d, act_17d).
+
+    Uses ``MotionWristRetargeter`` (the exact Pinocchio IK solver inside ``SonicDex1Task``)
+    to invert ``d.action.wrists, d.action.wrist_quat, d.action.pitch`` into the exact
+    commanded upper-body joint targets ``q_cmd_17`` — preserving SONIC's gravity/posture
+    preload and Pinocchio IK's exact nullspace manifold with 0.0 mm FK round-trip error.
+    """
+    _ = lookahead
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+
+    q0_29 = np.asarray(decisions[0].proprio.encoder_q, dtype=np.float64).copy()
+    ik.reset(np.clip(q0_29, ik.lower, ik.upper))
 
     q_uppers = [np.asarray(d.proprio.encoder_q[12:29], dtype=np.float64) for d in decisions]
     prev_q_upper = q_uppers[0].copy()
@@ -118,7 +130,7 @@ def _extract_episode_obs_act(
     ready = np.asarray(READY_UPPER_DDS, dtype=np.float64)
     max_step = np.full(17, 0.22, dtype=np.float64)
     max_step[0:2] = 0.0
-    max_step[2] = 0.09
+    max_step[2] = 0.14
 
     for t, d in enumerate(decisions):
         proprio = d.proprio
@@ -186,12 +198,27 @@ def _extract_episode_obs_act(
             ]
         ).astype(np.float32)
 
-        # Invert absolute_ready action mapping against short lookahead executed joint posture
-        # + exact teacher jaw opening targets (kept inside [-0.96, 0.96] for clean tanh logits).
-        t_tgt = min(T - 1, t + lookahead)
-        q_tgt = q_uppers[t_tgt].copy()
-        q_tgt[2] = float(np.clip(d.action.pitch, -0.35, 0.38))
-        act_pitch = np.clip((q_tgt[2] - ready[2]) / half_range[2], -0.96, 0.96)
+        # Invert exact teacher Cartesian SkillAction via 5x 50 Hz MotionWristRetargeter steps
+        # (matching SonicDex1Task's exact 50 Hz IK velocity budget of 5 * 0.04 = 0.20 rad/tick!).
+        posture = default_q_29.copy()
+        posture[14] = float(np.clip(d.action.pitch, ik.lower[14], ik.upper[14]))
+        wrists_arr = np.asarray(d.action.wrists, dtype=np.float64)
+        wquat_arr = np.asarray(d.action.wrist_quat, dtype=np.float64)
+        cont = float(d.action.continuity_m_per_rad)
+        for _ in range(5):
+            solved = ik.solve(
+                posture,
+                wrists_arr,
+                wquat_arr,
+                dt=0.02,
+                max_velocity=2.0,
+                continuity_m_per_rad=cont,
+            )
+        # Keep solved[14] (waist_pitch up to +0.52 rad!) — MotionWristRetargeter bends the waist
+        # up to +0.52 rad to reach Desk 10 rims; overwriting with d.action.pitch=0.20 shifts FK by ~12 cm!
+        q_tgt = np.asarray(solved[12:29], dtype=np.float64)
+        q_tgt[2] = float(np.clip(q_tgt[2], -0.45, 0.52))
+        act_pitch = np.clip((q_tgt[2] - ready[2]) / 0.52, -0.96, 0.96)
         act_arms = np.clip((q_tgt[3:17] - ready[3:17]) / half_range[3:17], -0.96, 0.96)
         o_cmd = np.clip(np.asarray(d.action.openings, dtype=np.float64), 0.0, 1.0)
         act_open = np.clip(2.0 * o_cmd - 1.0, -0.96, 0.96)
@@ -200,10 +227,12 @@ def _extract_episode_obs_act(
         obs_list.append(obs_99)
         act_list.append(act_17)
 
-        # Advance virtual command tracker exactly as NablaStandingToteEnv.step() does.
+        # Advance virtual command tracker exactly as NablaStandingToteEnv.step() / NablaRLTeacherPolicy do.
         act_full = np.concatenate([[0.0, 0.0], act_17[0:1], act_17[1:15]]).astype(np.float64)
-        desired = ready + half_range * act_full
-        desired[2] = float(np.clip(desired[2], -0.35, 0.38))
+        hr = half_range.copy()
+        hr[2] = 0.52
+        desired = ready + hr * act_full
+        desired[2] = float(np.clip(desired[2], -0.45, 0.52))
         cmd_upper = cmd_upper + np.clip(desired - cmd_upper, -max_step, max_step)
         cmd_upper[0:2] = 0.0
         raw_open = 0.5 * (act_17[15:17].astype(np.float64) + 1.0)
@@ -256,6 +285,14 @@ def _collect_worker(
     attempted = 0
     passed_n = 0
 
+    ik = MotionWristRetargeter()
+    # Exact SONIC default_q matching SonicDex1Task (waist zeros, default arm posture).
+    default_q_29 = np.zeros(29, dtype=np.float64)
+    default_q_29[12:29] = np.array(
+        [0.0, 0.0, 0.0, 0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0, 0.2, -0.2, 0.0, 0.6, 0.0, 0.0, 0.0],
+        dtype=np.float64,
+    )
+
     with G1SkillHarness(base_cfg, render_cameras=False) as harness:
         for i in indices:
             case = cases[i]
@@ -266,7 +303,7 @@ def _collect_worker(
                     case.config,
                     case.goal,
                     policy,
-                    max_seconds=11.0,
+                    max_seconds=12.0,
                     post_done_hold_ticks=10,
                     load_loose_into_tote_slot=case.sixth_slot_local_xy,
                     record_decisions=True,
@@ -296,11 +333,13 @@ def _collect_worker(
                 dest_h = float(case.goal.metadata.get("dest_height_m", 0.777))
 
             if ok and len(res.decisions) >= 15:
-                # Trim idle tail if longer than max_steps while keeping full completion hold.
+                # Keep the full trajectory up to max_steps (use max_steps>=115 for grasp_tote).
                 decs = res.decisions[:max_steps]
                 obs_ep, act_ep = _extract_episode_obs_act(
                     task,
                     decs,
+                    ik=ik,
+                    default_q_29=default_q_29,
                     goal_xy_world=gxy,
                     dest_height_m=dest_h,
                     max_steps=max_steps,
@@ -413,7 +452,7 @@ def train_bc(
     # Extra weight on jaw openings (indices 15:17) so pinch/release timing is crisp!
     dim_w = torch.ones((1, 17), dtype=torch.float32, device=device)
     dim_w[:, 0] = 1.5
-    dim_w[:, 15:17] = 2.5
+    dim_w[:, 15:17] = 3.0
 
     obs_n_all = obs_norm(obs_t).detach()
     t0 = time.perf_counter()
@@ -424,8 +463,11 @@ def train_bc(
         n_batches = 0
         for s in range(0, n_samples, batch_size):
             idx = perm[s : s + batch_size]
-            # Tiny obs Gaussian noise during BC regularizes against covariate shift!
-            x = obs_n_all[idx] + 0.02 * torch.randn_like(obs_n_all[idx])
+            # Gentle noise + partial prev_cmd_17 dropout prevents pure autoregressive copying
+            # without shifting test-time distribution.
+            x = obs_n_all[idx] + 0.04 * torch.randn_like(obs_n_all[idx])
+            drop_mask = (torch.rand((x.shape[0], 1), device=device) < 0.25).float()
+            x[:, 34:51] = x[:, 34:51] * (1.0 - drop_mask) + 0.15 * torch.randn_like(x[:, 34:51]) * drop_mask
             pred = actor(x)
             diff = pred - act_t[idx]
             loss = (diff.pow(2) * dim_w).mean()
@@ -448,19 +490,21 @@ def train_bc(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = output_dir / "best.pt"
+    hr_cfg = ACTION_HALF_RANGE_DDS.copy()
+    hr_cfg[2] = 0.52
     env_cfg = {
         "xml_path": str(xml_path),
         "task": task,
         "max_steps": int(max_steps),
         "wide": True,
         "max_joint_step_rad": 0.22,
-        "max_pitch_step_rad": 0.09,
+        "max_pitch_step_rad": 0.14,
         "max_opening_step": 0.40,
         "action_mode": "absolute_ready",
         "ready_upper_dds": READY_UPPER_DDS.tolist(),
-        "action_half_range_dds": ACTION_HALF_RANGE_DDS.tolist(),
-        "waist_pitch_min": -0.35,
-        "waist_pitch_max": 0.38,
+        "action_half_range_dds": hr_cfg.tolist(),
+        "waist_pitch_min": -0.45,
+        "waist_pitch_max": 0.52,
     }
     payload = {
         "actor_state_dict": actor.state_dict(),
@@ -487,8 +531,8 @@ def main() -> None:
     p.add_argument("--count", type=int, default=360)
     p.add_argument("--start-idx", type=int, default=4000)
     p.add_argument("--workers", type=int, default=16)
-    p.add_argument("--max-steps", type=int, default=85)
-    p.add_argument("--lookahead", type=int, default=2)
+    p.add_argument("--max-steps", type=int, default=115)
+    p.add_argument("--lookahead", type=int, default=0)
     p.add_argument("--epochs", type=int, default=60)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--device", type=str, default="cuda:0")

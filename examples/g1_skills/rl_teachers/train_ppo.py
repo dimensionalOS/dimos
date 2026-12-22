@@ -87,8 +87,8 @@ def _save_ppo_checkpoint(
         cfg_dict["action_mode"] = "absolute_ready"
     cfg_dict["ready_upper_dds"] = READY_UPPER_DDS.tolist()
     cfg_dict["action_half_range_dds"] = ACTION_HALF_RANGE_DDS.tolist()
-    cfg_dict["waist_pitch_min"] = -0.35
-    cfg_dict["waist_pitch_max"] = 0.38
+    cfg_dict["waist_pitch_min"] = -0.45
+    cfg_dict["waist_pitch_max"] = 0.52
     payload = {
         "actor_state_dict": ac.actor.state_dict(),
         "obs_norm_state_dict": obs_norm.state_dict(),
