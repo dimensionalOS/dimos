@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 import pytest_mock
 
-from dimos.autoresearch.mujoco.modules.module import AutoresearchModule
+from dimos.autoresearch.mujoco.modules.module import AutoresearchModule, bus_env
 from dimos.autoresearch.mujoco.prompt import RoundBudget
 from dimos.autoresearch.mujoco.status import AutoresearchStatus
 from dimos.autoresearch.mujoco.trial import ArmTrialRecord
@@ -41,6 +41,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
 )
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.global_config import GlobalConfig
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.episode_monitor import EpisodeCommand
@@ -269,6 +270,15 @@ def autoresearch(tmp_path: Path, mocker: pytest_mock.MockerFixture) -> Iterator[
     module.stop()
     stop.set()
     feeder.join()
+
+
+def test_a_program_joins_this_stack_over_an_inherited_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DIMOS_DOMAIN_ID", "another-stack")
+    monkeypatch.setenv("ZENOH_DOMAIN", "another-stack")
+    env = bus_env(GlobalConfig(domain_id="this-stack"))
+    assert env["DIMOS_DOMAIN_ID"] == "this-stack" and "ZENOH_DOMAIN" not in env
 
 
 def test_start_homes_the_arm_and_opens_the_session(autoresearch: Autoresearch) -> None:

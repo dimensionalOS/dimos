@@ -43,6 +43,7 @@ from dimos.autoresearch.mujoco.trial import ArmEvaluator, ArmTrialRecord
 from dimos.autoresearch.mujoco.world import MujocoWorld, PlacementBounds
 from dimos.autoresearch.session import Session, SessionInfo, Split
 from dimos.autoresearch.skill import USER_SKILLS_DIR
+from dimos.cli.environment import set_domain_env
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, DIMOS_PROJECT_ROOT
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
@@ -81,7 +82,6 @@ _ZENOH_FIELDS = (
     "zenoh_scout_addr",
     "zenoh_gossip",
     "zenoh_connect_timeout",
-    "zenoh_domain",
 )
 
 
@@ -89,6 +89,7 @@ def bus_env(g: GlobalConfig) -> dict[str, str]:
     """This process's environment plus the bus settings of ``g`` under their
     environment names, so a client process reaches the same stack."""
     env = dict(os.environ)
+    set_domain_env(env, g.domain_id)
     env["DIMOS_TRANSPORT"] = g.transport
     for name in _ZENOH_FIELDS:
         value = getattr(g, name)
