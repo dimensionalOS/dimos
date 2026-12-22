@@ -13,11 +13,13 @@
 # limitations under the License.
 
 from collections import Counter
+import os
 from pathlib import Path
 from typing import Any
 
 import mujoco
 import numpy as np
+from pxr import Sdf
 import pytest
 
 # Every scene here is a USD layer, which MuJoCo reads only with mujoco-usd (none on Python 3.10 or linux-aarch64).
@@ -344,3 +346,116 @@ def test_a_look_edit_fetched_into_a_new_hardware_folder_keeps_the_world_key(tmp_
     before = world_models._cache_key(fetched("aaaa", "-0.2"), [], True)
     after = world_models._cache_key(fetched("bbbb", "-0.19"), [], True)
     assert before is not None and before == after
+
+
+def test_physics_layer_cache_reuses_unchanged_layers_after_a_look_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path / "cache")
+    part = tmp_path / "part.usda"
+    part.write_text(SCENE.read_text())
+    look = tmp_path / "look.usda"
+    look.write_text('#usda 1.0\nover "scene" {\n custom float dimos:look:exposure = 0.5\n}\n')
+    root = tmp_path / "root.usda"
+    root.write_text('#usda 1.0\n(defaultPrim = "scene"\nsubLayers = [@look.usda@, @part.usda@])\n')
+    serialized: list[str] = []
+    serialize = world_models._without_looks
+
+    def tracked(file: str) -> bytes | None:
+        serialized.append(Path(file).name)
+        return serialize(file)
+
+    monkeypatch.setattr(world_models, "_without_looks", tracked)
+    first = world_models._cache_key(root, [], True)
+    assert first is not None
+    assert sorted(serialized) == ["look.usda", "part.usda", "root.usda"]
+    serialized.clear()
+    look.write_text(look.read_text().replace("0.5", "0.7"))
+    assert world_models._cache_key(root, [], True) == first
+    assert serialized == ["look.usda"]
+    serialized.clear()
+    part.write_text(part.read_text().replace("(2, 0, 1)", "(3, 0, 1)", 1))
+    assert world_models._cache_key(root, [], True) != first
+    assert serialized == ["part.usda"]
+
+
+def test_physics_layer_cache_recovers_from_corruption_and_ignores_partial_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path / "cache")
+    part = tmp_path / "part.usda"
+    part.write_text(SCENE.read_text())
+    expected = world_models._cached_without_looks(str(part))
+    assert expected is not None
+    (entry,) = (tmp_path / "cache" / "layers").glob("*.physics")
+    entry.write_bytes(b"broken")
+    entry.with_suffix(".partial").write_bytes(b"interrupted writer")
+    assert world_models._cached_without_looks(str(part)) == expected
+    assert entry.read_bytes() != b"broken"
+
+
+def test_physics_layer_cache_reuses_identical_content_in_another_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path / "cache")
+    original = tmp_path / "original.usda"
+    copied = tmp_path / "copied.usda"
+    original.write_text(SCENE.read_text())
+    copied.write_bytes(original.read_bytes())
+    expected = world_models._cached_without_looks(str(original))
+
+    def unexpected(file: str) -> bytes | None:
+        pytest.fail(f"unchanged copied layer was serialized: {file}")
+
+    monkeypatch.setattr(world_models, "_without_looks", unexpected)
+    assert world_models._cached_without_looks(str(copied)) == expected
+
+
+def test_physics_layer_cache_reads_disk_even_if_usd_holds_an_old_layer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path / "cache")
+    part = tmp_path / "part.usda"
+    part.write_text(SCENE.read_text())
+    held = Sdf.Layer.FindOrOpen(str(part))
+    before = world_models._cached_without_looks(str(part))
+    part.write_text(part.read_text().replace("(2, 0, 1)", "(3, 0, 1)", 1))
+    assert held is not None
+    assert world_models._cached_without_looks(str(part)) != before
+
+
+def test_physics_layer_cache_invalidates_when_serializer_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path / "cache")
+    part = tmp_path / "part.usda"
+    part.write_text(SCENE.read_text())
+    before = world_models._cached_without_looks(str(part))
+    source = tmp_path / "serializer.py"
+    source.write_text("changed serializer version")
+    monkeypatch.setattr(world_models, "__file__", str(source))
+    assert world_models._cached_without_looks(str(part)) == before
+    assert len(list((tmp_path / "cache" / "layers").glob("*.physics"))) == 2
+
+
+def test_physics_layer_cache_evicts_old_completed_entries_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(world_models, "CACHE", tmp_path)
+    monkeypatch.setattr(world_models, "LAYER_CACHE_MAX_BYTES", 4)
+    folder = tmp_path / "layers"
+    folder.mkdir()
+    old = folder / "old.physics"
+    new = folder / "new.physics"
+    partial = folder / "writing.partial"
+    old.write_bytes(b"old!")
+    new.write_bytes(b"new!")
+    partial.write_bytes(b"writer is still active")
+    old.touch()
+    # Explicit timestamps keep eviction deterministic even on coarse filesystems.
+    os.utime(old, ns=(1, 1))
+    os.utime(new, ns=(2, 2))
+    world_models._prune_layer_cache()
+    assert not old.exists()
+    assert new.read_bytes() == b"new!"
+    assert partial.read_bytes() == b"writer is still active"

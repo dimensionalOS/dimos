@@ -56,6 +56,7 @@ logger = setup_logger()
 
 # Under this user's cache, as the scene layers it is built from are.
 CACHE = CACHE_DIR / "sim2-mujoco"
+LAYER_CACHE_MAX_BYTES = 512 * 1024 * 1024
 TEXTURE_SUFFIXES = (
     ".png",
     ".jpg",
@@ -269,7 +270,7 @@ def _cache_key(
             ).encode()
         )
         data = (
-            _without_looks(file)
+            _cached_without_looks(file)
             if not looks and Path(file).suffix.lower() in USD_SUFFIXES
             else None
         )
@@ -282,6 +283,8 @@ def _cache_key(
                 "utf-8", "surrogateescape"
             )
         digest.update(data)
+    if not looks:
+        _prune_layer_cache()
     slot = hashlib.sha256(f"{root}{robots}".encode()).hexdigest()[:8]
     return f"{root}-{slot}", digest.hexdigest()[:24]
 
@@ -307,12 +310,77 @@ def _unbundled(text: str) -> str:
     return _BUNDLE.sub("hardware_files/<bundle>/", text)
 
 
+def _prune_layer_cache() -> None:
+    """Bound only completed layer entries, keeping the most recently used."""
+    entries = []
+    for path in (CACHE / "layers").glob("*.physics"):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            continue
+        entries.append((stat.st_mtime_ns, path, stat.st_size))
+    total = sum(size for _, _, size in entries)
+    for _, path, size in sorted(entries):
+        if total <= LAYER_CACHE_MAX_BYTES:
+            break
+        path.unlink(missing_ok=True)
+        total -= size
+
+
+def _cached_without_looks(file: str) -> bytes | None:
+    """Reuse each unchanged layer's physics serialization across whole-scene edits.
+
+    The entry depends on file content, serializer source and USD version, not
+    timestamps or its fetched bundle folder. Relative references remain authored
+    here; _cache_key still resolves and keys every dependency separately.
+    """
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    digest.update(repr(load_pxr().Usd.GetVersion()).encode())
+    with open(file, "rb") as source:
+        content = hashlib.file_digest(source, "sha256").digest()
+        digest.update(content)
+    path = CACHE / "layers" / f"{digest.hexdigest()}.physics"
+    try:
+        stored = path.read_bytes()
+    except FileNotFoundError:
+        stored = b""
+    checksum, separator, data = stored.partition(b"\n")
+    if separator and checksum == hashlib.sha256(data).hexdigest().encode():
+        try:
+            os.utime(path, None)
+        except FileNotFoundError:
+            pass  # Another cache user may have evicted the entry we already read.
+        return data
+    if stored:
+        logger.warning(f"sim2: rebuilding corrupt layer cache {path}")
+    data = _without_looks(file)
+    with open(file, "rb") as source:
+        if hashlib.file_digest(source, "sha256").digest() != content:
+            return None  # An edit during serialization must not poison this entry.
+    if data is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=path.name, suffix=".partial", delete=False
+            ) as output:
+                temporary = Path(output.name)
+                output.write(hashlib.sha256(data).hexdigest().encode() + b"\n" + data)
+            temporary.replace(path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    return data
+
+
 def _without_looks(file: str) -> bytes | None:
     """A layer as text of every spec in it but the properties only a look reads; None when it can't be read (then keyed by its bytes)."""
     from dimos.utils.usd_utils.pxr import load_pxr
 
     sdf = load_pxr().Sdf
-    layer = sdf.Layer.FindOrOpen(file)
+    layer = sdf.Layer.OpenAsAnonymous(file)
     if layer is None:
         return None
     paths: list[Any] = []
