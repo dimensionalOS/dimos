@@ -666,7 +666,7 @@ class ModuleCoordinator(Resource):
         candidate_config = _preview_global_config(self._global_config, global_values)
         _validate_zenoh_discovery(
             candidate_config,
-            has_modules=bool(blueprint.active_blueprints),
+            has_modules=bool(blueprint.active_blueprints or self._deployed_modules),
         )
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
@@ -846,6 +846,7 @@ class ModuleCoordinator(Resource):
             raise NotImplementedError(
                 f"restart_module only supports python deployment, got {module_class.deployment!r}"
             )
+        _validate_zenoh_discovery(self._global_config, has_modules=True)
 
         old_atom = self._deployed_atoms[name]
         kwargs = {**old_atom.kwargs, **(config or {})}

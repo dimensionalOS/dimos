@@ -1808,6 +1808,54 @@ def test_load_empty_blueprint_allows_multicast_off_with_negative_workers() -> No
         coordinator.stop()
 
 
+def test_empty_blueprint_rejects_unreachable_zenoh_when_modules_are_deployed() -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(n_workers=0, viewer="none", zenoh_multicast=True)
+    )
+    coordinator.start()
+    coordinator._deployed_modules["ModuleA"] = mocker_proxy = object()  # type: ignore[assignment]
+    empty_blueprint = autoconnect().global_config(
+        transport="zenoh",
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_connect="",
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        with pytest.raises(ValueError, match="zenoh_multicast=False"):
+            coordinator.load_blueprint(empty_blueprint)
+        assert coordinator._global_config.zenoh_multicast is True
+        assert coordinator._deployed_modules["ModuleA"] is mocker_proxy
+    finally:
+        coordinator._deployed_modules.clear()
+        coordinator.stop()
+
+
+def test_restart_module_rejects_unreachable_zenoh_before_unloading(mocker: MockerFixture) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            transport="zenoh",
+            n_workers=0,
+            zenoh_mode="peer",
+            zenoh_multicast=False,
+            zenoh_connect="",
+            robot_ip=None,
+            robot_ips=None,
+            viewer="none",
+        )
+    )
+    coordinator._deployed_modules["ModuleA"] = object()  # type: ignore[assignment]
+    coordinator._instance_classes["ModuleA"] = ModuleA
+    unload = mocker.patch.object(coordinator, "_unload_module")
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        coordinator.restart_module("ModuleA", reload_source=False)
+
+    unload.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("kwargs", "has_modules"),
     [
