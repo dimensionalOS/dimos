@@ -13,7 +13,7 @@
 # limitations under the License.
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import multiprocessing
 from multiprocessing.connection import Connection
@@ -388,6 +388,7 @@ class _WorkerState:
     instances: dict[int, Any]
     worker_id: int
     should_stop: bool = False
+    warm_up_threads: list[threading.Thread] = field(default_factory=list)
 
 
 def _worker_entrypoint(conn: Connection, worker_id: int) -> None:
@@ -435,14 +436,15 @@ def _worker_entrypoint(conn: Connection, worker_id: int) -> None:
             logger.error("Error during worker provider shutdown", exc_info=True)
 
 
-def _start_warm_up(instance: ModuleBase) -> None:
+def _start_warm_up(instance: ModuleBase) -> threading.Thread:
     """Pay the module's first-use imports on a daemon thread, overlapping the
     other workers' deploys and the wiring phase instead of landing in start().
 
     Subscribing calls ``<type>.lcm_warmup()`` (open3d, 2.5 s for PointCloud2)
-    and McpServer's first ``get_skills()`` imports langchain_core.tools. Either
-    one, if it arrives while this thread is still importing, just waits on the
-    module import lock.
+    and McpServer's first ``get_skills()`` imports langchain_core.tools. The
+    worker loop joins in-flight warm-up threads before decoding the next request
+    so concurrent imports cannot trigger CPython's ``_ModuleLock`` deadlock
+    (3.13.16+ / 3.14) while still overlapping work across other workers.
     """
     types: set[type] = set()
     if instance.warm_up_inputs:
@@ -466,7 +468,15 @@ def _start_warm_up(instance: ModuleBase) -> None:
         except Exception:
             logger.warning("Skill warm-up failed", module=type(instance).__name__, exc_info=True)
 
-    threading.Thread(target=warm_up, name=f"warmup-{type(instance).__name__}", daemon=True).start()
+    thread = threading.Thread(target=warm_up, name=f"warmup-{type(instance).__name__}", daemon=True)
+    thread.start()
+    return thread
+
+
+def _join_warm_ups(state: _WorkerState) -> None:
+    """Wait for any in-flight warm-up threads before the main loop imports again."""
+    while state.warm_up_threads:
+        state.warm_up_threads.pop(0).join()
 
 
 def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
@@ -478,7 +488,7 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
 
             instance = module_class(**kwargs)
             state.instances[module_id] = instance
-            _start_warm_up(instance)
+            state.warm_up_threads.append(_start_warm_up(instance))
 
             return WorkerResponse(result=module_id)
 
@@ -523,6 +533,9 @@ def _worker_loop(conn: Connection, state: _WorkerState) -> None:
 
         request: Any = None
         try:
+            # Join any running warm-up thread before decode() can trigger module
+            # imports, preventing CPython 3.13.16+/3.14 concurrent-import deadlocks.
+            _join_warm_ups(state)
             request = decode(payload)
             response = _handle_request(request, state)
         except Exception as e:
