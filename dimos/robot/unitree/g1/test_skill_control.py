@@ -554,7 +554,8 @@ def test_sonic_blueprint_skills_mode_wires_clean_seam_without_packing_legacy(
     (task,) = control.kwargs["tasks"]
     assert task.type == "g1_sonic_wbc_dex1"
     assert task.params["simulation"] is simulation
-    assert control.kwargs["feedback_clock"] == "g1"
+    assert task.params["walk_arm_guard"] is (not simulation)
+    assert control.kwargs["feedback_clock"] == ("g1" if simulation else None)
     assert control.kwargs["tick_rate"] == task.params["tick_rate"] == 50
 
     # ContextualSkills resolves _provider directly to G1SkillModule.
@@ -623,3 +624,48 @@ def test_executor_drive_hysteresis_suppresses_sonic_replan_chatter() -> None:
     assert per_step_drives[1] == pytest.approx([-0.18, 0.0, 0.0])
     assert per_step_drives[2] == pytest.approx([-0.050, 0.0, 0.0])
     assert per_step_drives[3] == [0.0, 0.0, 0.0]
+
+
+def test_skill_module_converts_realsense_depth16_mm_to_meters() -> None:
+    """RealSense 16UC1 (DEPTH16, mm) must scale to metric float32 meters; DEPTH stays meters."""
+    module = G1SkillModule(rpc_transport=_MemoryRPC)
+    try:
+        depth_mm = np.array([[0, 500], [909, 2500]], dtype=np.uint16)
+        asyncio.run(
+            module.handle_depth_image(
+                Image(
+                    data=depth_mm,
+                    format=ImageFormat.DEPTH16,
+                    frame_id="camera_color_optical_frame",
+                    ts=2.0,
+                )
+            )
+        )
+        pkt_real = module._sensor_packet()
+        assert pkt_real.head_depth is not None
+        assert pkt_real.head_depth.dtype == np.float32
+        np.testing.assert_allclose(
+            pkt_real.head_depth,
+            np.array([[0.0, 0.5], [0.909, 2.5]], dtype=np.float32),
+            atol=1e-6,
+        )
+
+        depth_m = np.array([[0.0, 0.75], [1.25, 2.0]], dtype=np.float32)
+        asyncio.run(
+            module.handle_depth_image(
+                Image(data=depth_m, format=ImageFormat.DEPTH, frame_id="camera_optical", ts=3.0)
+            )
+        )
+        pkt_sim = module._sensor_packet()
+        assert pkt_sim.head_depth is not None
+        assert pkt_sim.head_depth.dtype == np.float32
+        np.testing.assert_allclose(pkt_sim.head_depth, depth_m, atol=1e-6)
+
+        with pytest.raises(ValueError, match="metric depth"):
+            asyncio.run(
+                module.handle_depth_image(
+                    Image(data=np.zeros((2, 2, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=4.0)
+                )
+            )
+    finally:
+        module.stop()

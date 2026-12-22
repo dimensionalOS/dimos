@@ -84,10 +84,13 @@ def test_bottle_uses_the_same_skill_and_operator_paths_at_50_hz(simulation: bool
     assert task.params["auto_dry_run"] is not simulation
     assert not task.params["auto_arm"]
     assert task.params["webxr_enabled"]
-    assert control.kwargs["feedback_clock"] == "g1"
+    assert task.params["walk_arm_guard"] is (not simulation)
+    assert control.kwargs["feedback_clock"] == ("g1" if simulation else None)
     assert control.kwargs["tick_rate"] == task.params["tick_rate"] == 50
-    rate = 500 if simulation else atoms["g1body"].kwargs["feedback_rate_hz"]
-    assert rate / control.kwargs["feedback_decimation"] == 50
+    if simulation:
+        assert 500 / control.kwargs["feedback_decimation"] == 50
+    else:
+        assert control.kwargs["feedback_decimation"] == 1
     remap = bp.remapping_map
     assert remap[control.name, "twist_command"] == "cmd_vel"
     assert remap[control.name, "g1_odom"] == "odom"
@@ -203,6 +206,8 @@ def test_real_bottle_control_reaches_body_and_both_hand_writers(
     body.set_transport("imu", c.inputs["g1_imu"].transport)
     body.joint_state.subscribe(joints.append)
     c.g1_motor_command.subscribe(body._on_motor_command)
+    body_cmds: list[object] = []
+    c.g1_motor_command.subscribe(body_cmds.append)
     sample = G1LowStateSnapshot(
         positions=DEFAULT_ANGLES_DDS.tolist(),
         velocities=[0.0] * 29,
@@ -231,16 +236,23 @@ def test_real_bottle_control_reaches_body_and_both_hand_writers(
         publisher = _wire(body, soft_start_seconds=0.0)
         body._connected = True
         feedback()
+        deadline = time.monotonic() + 1.0
+        while c.get_tick_count() < 1 and time.monotonic() < deadline:
+            feedback()
+            time.sleep(0.01)
         assert list(joints[-1].name) == G1_JOINT_NAMES
-        assert c.get_tick_count() == 1
+        assert c.get_tick_count() >= 1
         assert not publisher.frames and not any(commands.values())
         assert c.task_invoke(task.name, "activate", {"ramp_seconds": 0.0})
         c.inputs["left_gripper_command"].transport.publish(Float32(0.0))
-        feedback()
-        feedback()
-        assert c.get_tick_count() == 3
-        assert len(publisher.frames) == 2
-        assert all(len(messages) == 2 for messages in commands.values())
+        deadline = time.monotonic() + 1.0
+        while (
+            len(publisher.frames) < 2 or not all(len(m) >= 2 for m in commands.values())
+        ) and time.monotonic() < deadline:
+            feedback()
+            time.sleep(0.01)
+        assert len(publisher.frames) >= 2
+        assert all(len(messages) >= 2 for messages in commands.values())
         q, _, kp, kd, _ = zip(*publisher.frames[-1], strict=True)
         assert q == pytest.approx(DEFAULT_ANGLES_DDS)
         assert kp == pytest.approx(SONIC_KP)
@@ -254,9 +266,14 @@ def test_real_bottle_control_reaches_body_and_both_hand_writers(
             stop = writers[side].Write.call_args.args[0].cmds[0]
             assert (stop.kp, stop.kd, stop.tau) == (0.0, 0.0, 0.0)
         c.set_estop(True)
+        time.sleep(0.03)
+        frozen_body = len(body_cmds)
+        frozen_hands = {side: len(messages) for side, messages in commands.items()}
+        time.sleep(0.06)
         feedback()
-        assert len(publisher.frames) == 2
-        assert all(len(messages) == 2 for messages in commands.values())
+        time.sleep(0.04)
+        assert len(body_cmds) == frozen_body
+        assert all(len(commands[side]) == frozen_hands[side] for side in sides)
     finally:
         c.stop()
         body._publisher = body._low_cmd = None

@@ -56,6 +56,7 @@ class Dex1Config(HardwareModuleConfig, ConnectionConfig):
     calibration: Dex1Calibration = Field(default_factory=Dex1Calibration)
     kp: float = Field(default=5.0, gt=0, le=5, allow_inf_nan=False)
     kd: float = Field(default=0.05, ge=0, le=0.05, allow_inf_nan=False)
+    max_grasp_torque_nm: float = Field(default=2.0, gt=0, le=8, allow_inf_nan=False)
     motor_velocity_limit: float = Field(default=3.0, gt=0, le=5, allow_inf_nan=False)
     deadman_timeout_s: float = Field(default=0.15, gt=0, le=1, allow_inf_nan=False)
     feedback_timeout_s: float = Field(default=0.15, gt=0, le=1, allow_inf_nan=False)
@@ -109,8 +110,17 @@ class Dex1Base(HardwareModule, ConnectionModule):
             if self._target is None
             else (self._target[0], min(now - self._target[1], self.config.deadman_timeout_s))
         )
+        # Reversing across the actual shaft angle starts immediately from measured q
+        # instead of unwinding stale windup error against an obstruction.
+        if (requested - reading[0]) * (previous - reading[0]) < 0.0:
+            previous = reading[0]
         step = self.config.motor_velocity_limit * elapsed
         target = previous + max(-step, min(step, requested - previous))
+        # Clamp PD tracking error so holding a rigid object stays within continuous
+        # torque limits instead of tripping the M4010 stall/overcurrent fault.
+        max_error = self.config.max_grasp_torque_nm / self.config.kp
+        target = max(reading[0] - max_error, min(reading[0] + max_error, target))
+        target = max(calibration.command_closed_rad, min(calibration.command_open_rad, target))
         self._send(target, self.config.kp, self.config.kd)
         self._target = (target, now)
 

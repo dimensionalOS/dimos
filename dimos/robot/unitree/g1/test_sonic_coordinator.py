@@ -585,3 +585,34 @@ def test_stationary_switch_choice_keeps_one_control_worker_and_all_cameras(monke
     ordinary = meta.solidify(choices={"backend": "mujoco", "policy": "sonic"})
     default_control = next(a for a in ordinary.active_blueprints if a.module is G1MotorCoordinator)
     assert default_control.kwargs["standby_tasks"] == []
+
+
+def test_teleop_control_command_handles_status_disarm_activate_and_estop(coordinator):
+    import json
+
+    from dimos.msgs.std_msgs.String import String
+
+    c, _, _ = coordinator
+    published: list[dict[str, object]] = []
+    c.set_transport("teleop_status", LocalTransport())
+    c.teleop_status.subscribe(lambda msg: published.append(json.loads(msg.data)))
+
+    c._on_teleop_control_command(String(data='{"action":"status"}'))
+    assert published and published[-1]["type"] == "teleop_status"
+    assert published[-1]["control_state"] == "initializing"
+    c._tick_loop._tick()
+    c._on_teleop_control_command(String(data='{"action":"status"}'))
+    assert published[-1]["control_state"] == "control"
+    assert published[-1]["dry_run"] is False
+
+    c._on_teleop_control_command(String(data='{"action":"disarm"}'))
+    assert published[-1]["control_state"] == "unarmed"
+
+    c._on_teleop_control_command(String(data='{"action":"activate"}'))
+    assert published[-1]["dry_run"] is False
+    assert published[-1]["control_state"] in ("initializing", "control")
+    assert published[-1]["action_error"] is None
+
+    c._on_teleop_control_command(String(data='{"action":"estop"}'))
+    assert c._estopped is True
+    assert published[-1]["estopped"] is True

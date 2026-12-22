@@ -256,3 +256,21 @@ def test_calibration_records_only_successful_slewed_shaft_writes(
     module.halt()
     stopped = record.call_args.args[0]
     assert stopped.kp == stopped.kd == [0.0]
+
+
+def test_write_limits_stalled_grasp_torque_and_opens_immediately_on_release(device):
+    module, publisher, _, clock = device
+    # Simulate jaws hitting a bottle at 1.86 rad while commanding full close (0.5 rad).
+    for i in range(50):
+        clock.return_value = 10.0 + i * 0.02
+        reading(module, 1.86)
+        module.write(target(module, 0.5))
+    stalled_q = publisher.Write.call_args.args[0].cmds[0].q
+    expected_floor = 1.86 - module.config.max_grasp_torque_nm / module.config.kp
+    assert stalled_q == pytest.approx(expected_floor)
+
+    # Releasing trigger immediately steps open from measured 1.86 rad (no unwind lag).
+    clock.return_value += 0.02
+    reading(module, 1.86)
+    module.write(target(module, 5.4))
+    assert publisher.Write.call_args.args[0].cmds[0].q == pytest.approx(1.92)

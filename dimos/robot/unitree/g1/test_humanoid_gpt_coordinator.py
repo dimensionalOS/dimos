@@ -37,6 +37,7 @@ from dimos.robot.unitree.g1.whole_body_coordinator import G1MotorCoordinator
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons, Hand
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
+from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT
 
 
 @pytest.fixture
@@ -113,7 +114,7 @@ def test_learned_drive_from_hold_needs_no_headset_and_expires_visibly(coordinato
     assert c.task_invoke("humanoid_gpt", "status")["reference_mode"] == "walk"
     assert learned_planner.generate.call_args.kwargs["mode"] == 1
     assert sent[-1].kp == pytest.approx(TRACK_KP)
-    clock.return_value += 0.16
+    clock.return_value += THREE_POINT_TIMEOUT + 0.05
     c.g1_joint_state.transport.publish(
         JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
     )
@@ -251,14 +252,14 @@ def test_controller_loss_holds_reference_until_explicit_reentry(coordinator):
     c._tick_loop._tick()
     reference = tracker.run.call_args.args[1]["obs"][0, -1, 93:122].copy()
     assert np.linalg.norm(reference) > 0.01
-    clock.return_value = 10.20
+    clock.return_value = 10.02 + THREE_POINT_TIMEOUT + 0.05
     c.g1_joint_state.transport.publish(
         JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
     )
     c.g1_imu.transport.publish(Imu())
     c._tick_loop._tick()
     assert c.task_invoke("humanoid_gpt", "status")["tracking_paused"]
-    clock.return_value = 10.22
+    clock.return_value += 0.02
     poses(c, 3.0, 0.25)
     c._tick_loop._tick()
     np.testing.assert_array_equal(tracker.run.call_args.args[1]["obs"][0, -1, 93:122], reference)
@@ -383,7 +384,7 @@ def test_drive_input_selects_walking_and_release_and_expiry_stop_velocity(coordi
     c._tick_loop._tick()
     assert walker.run.call_args.args[1]["obs"][0, 65:68] == pytest.approx([0, 0, 0])
     c.twist_command.transport.publish(Twist(linear=(0.3, 0.0, 0.0)))
-    clock.return_value += 0.16
+    clock.return_value += THREE_POINT_TIMEOUT + 0.05
     c.g1_joint_state.transport.publish(
         JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
     )
@@ -523,7 +524,7 @@ def test_learned_drive_keeps_three_point_tracker_gains_and_holds_wrists_on_expir
     assert learned_planner.generate.call_args.kwargs["mode"] == 1
     task = c._tasks["humanoid_gpt"]
     held = task.learned.wrist_targets[0].copy()
-    clock.return_value += 0.16
+    clock.return_value += THREE_POINT_TIMEOUT + 0.05
     c.g1_joint_state.transport.publish(
         JointState(name=G1_JOINT_NAMES, position=DEFAULT_QPOS[7:].tolist(), velocity=[0.0] * 29)
     )

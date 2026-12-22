@@ -33,7 +33,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.body_reference import BodyState, BodyTarget
 from dimos.robot.unitree.g1.keypoint_kinematics import KeypointKinematics
@@ -343,8 +343,15 @@ class G1SkillModule(Module):
             self._head_rgb = (msg.ts, msg.to_rgb().data)
 
     async def handle_depth_image(self, msg: Image) -> None:
+        raw = np.asarray(msg.data)
+        if msg.format == ImageFormat.DEPTH16:
+            depth_m = raw.astype(np.float32) * np.float32(0.001)
+        elif msg.format == ImageFormat.DEPTH:
+            depth_m = raw.astype(np.float32, copy=False)
+        else:
+            raise ValueError(f"Expected metric depth (DEPTH or DEPTH16), got {msg.format}")
         with self._lock:
-            self._head_depth = (msg.ts, np.asarray(msg.data, dtype=np.float32))
+            self._head_depth = (msg.ts, depth_m)
 
     async def handle_camera_info(self, msg: CameraInfo) -> None:
         with self._lock:

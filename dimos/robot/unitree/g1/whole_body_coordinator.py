@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import hashlib
+import json
 from pathlib import Path
 import threading
 import time
@@ -136,6 +137,8 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     teleop_buttons: In[Buttons]
     left_gripper_command: In[Float32]
     right_gripper_command: In[Float32]
+    teleop_control_command: In[String]
+    teleop_status: Out[String]
     _whole_body_task: WholeBodyPolicyTask | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -163,6 +166,8 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         self._support_reason: str | None = (
             "No measured simulator support; enable contact_rate_hz on the body"
         )
+        self._last_teleop_status_key: tuple[Any, ...] | None = None
+        self._last_teleop_status_at = 0.0
 
     @rpc
     def on_system_modules(self, modules: list[Any]) -> None:
@@ -187,6 +192,13 @@ class G1WholeBodyCoordinator(ControlCoordinator):
 
     def _connect_robots(self) -> None:
         super()._connect_robots()
+        if (
+            self.teleop_control_command.connection is not None
+            or self.teleop_control_command._transport is not None
+        ):
+            self.register_disposable(
+                Disposable(self.teleop_control_command.subscribe(self._on_teleop_control_command))
+            )
         if self.config.standby_tasks:
             self.register_disposable(
                 Disposable(self.g1_support_state.subscribe(self._observe_support))
@@ -443,6 +455,8 @@ class G1WholeBodyCoordinator(ControlCoordinator):
             if not neutral:
                 self._cancel_handover(f"Operator input on {stream}")
             super()._dispatch(stream, msg)
+            if stream == "teleop_buttons" and time.monotonic() - self._last_teleop_status_at >= 0.15:
+                self._publish_teleop_status()
 
     @rpc
     def task_invoke(self, task_name: str, method: str, kwargs: dict[str, Any] | None = None) -> Any:
@@ -456,12 +470,14 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         with self._intent_lock:
             self._cancel_handover("Operator activation changed")
             super().set_activated(engaged)
+            self._publish_teleop_status(force=True)
 
     @rpc
     def set_dry_run(self, enabled: bool) -> None:
         with self._intent_lock:
             self._cancel_handover("Operator dry-run changed")
             super().set_dry_run(enabled)
+            self._publish_teleop_status(force=True)
 
     @rpc
     def remove_task(self, task_name: str) -> bool:
@@ -683,6 +699,116 @@ class G1WholeBodyCoordinator(ControlCoordinator):
             # failed transfer or cause a second actuator command.
             self._record_failures += 1
             self._record_error = str(error)
+        self._publish_teleop_status()
+
+    def _publish_teleop_status(
+        self, *, force: bool = False, action_error: str | None = None
+    ) -> None:
+        try:
+            task = self._whole_body_task
+            now = time.monotonic()
+            if task is None:
+                payload = {
+                    "type": "teleop_status",
+                    "control_state": "stopped",
+                    "dry_run": True,
+                    "estopped": bool(self._estopped),
+                    "webxr_mode": "planner",
+                    "webxr_reason": "No whole-body task active",
+                    "fault_reason": None,
+                    "action_error": action_error,
+                }
+            else:
+                snap = task.status()
+                webxr = snap.get("webxr") or {}
+                control_state = str(snap.get("control_state", "unknown"))
+                if control_state == "unarmed" and snap.get("arm_pending"):
+                    control_state = "initializing"
+                payload = {
+                    "type": "teleop_status",
+                    "control_state": control_state,
+                    "dry_run": bool(snap.get("dry_run", True)),
+                    "estopped": bool(self._estopped),
+                    "webxr_mode": str(webxr.get("mode", "planner")),
+                    "webxr_reason": webxr.get("reason"),
+                    "fault_reason": snap.get("fault_reason"),
+                    "action_error": action_error,
+                }
+            key = (
+                payload["control_state"],
+                payload["dry_run"],
+                payload["estopped"],
+                payload["webxr_mode"],
+                payload["webxr_reason"],
+                payload["fault_reason"],
+                payload["action_error"],
+            )
+            if (
+                not force
+                and key == self._last_teleop_status_key
+                and now - self._last_teleop_status_at < 0.25
+            ):
+                return
+            self._last_teleop_status_key = key
+            self._last_teleop_status_at = now
+            self.teleop_status.publish(String(data=json.dumps(payload, separators=(",", ":"))))
+        except Exception:
+            pass
+
+    def _on_teleop_control_command(self, msg: String) -> None:
+        """Handle explicit UI lifecycle actions (Activate/Disarm/Stop/E-Stop) from native teleop."""
+        try:
+            parsed = json.loads(msg.data)
+            action = str(parsed.get("action", "")) if isinstance(parsed, dict) else ""
+        except ValueError:
+            return
+        if action == "status":
+            self._publish_teleop_status(force=True)
+            return
+        if action == "estop":
+            self.set_estop(True)
+            return
+        action_error: str | None = None
+        try:
+            with self._intent_lock:
+                task = self._whole_body_task
+                if task is None:
+                    raise RuntimeError("No whole-body policy task is active")
+                task_name = task.name
+                snap = task.status()
+                state = str(snap.get("control_state", ""))
+                dry_run = bool(snap.get("dry_run", True))
+                arm_pending = bool(snap.get("arm_pending", False))
+            if action == "activate":
+                if state == "unarmed" and not arm_pending:
+                    if "activate" in self._task_commands.get(task_name, frozenset()):
+                        accepted = self.task_invoke(task_name, "activate")
+                        if accepted is False:
+                            action_error = (
+                                str(task.status().get("fault_reason") or "")
+                                or "Activation rejected — check robot feedback or stand preview"
+                            )
+                    else:
+                        self.set_activated(True)
+                        self.set_dry_run(False)
+                elif (state in ("initializing", "control") or arm_pending) and dry_run:
+                    self.set_dry_run(False)
+            elif action == "arm_dry_run":
+                if not dry_run:
+                    self.set_dry_run(True)
+                self.set_activated(True)
+            elif action == "disarm":
+                self.set_activated(False)
+            elif action == "stop_motion":
+                if "stop_motion" in self._task_commands.get(task_name, frozenset()):
+                    self.task_invoke(task_name, "stop_motion")
+                else:
+                    stop_fn = getattr(task, "stop_motion", None)
+                    if callable(stop_fn):
+                        stop_fn()
+        except Exception as exc:
+            action_error = str(exc)
+        self._publish_teleop_status(force=True, action_error=action_error)
 
     @rpc
     def policy_recording_status(self) -> dict[str, int | str | None]:
@@ -702,6 +828,7 @@ class G1WholeBodyCoordinator(ControlCoordinator):
         if estopped:
             self._cancel_handover("Emergency stop")
             self.control_history.clear("Emergency stop")
+        self._publish_teleop_status(force=True)
         return result
 
     @rpc
