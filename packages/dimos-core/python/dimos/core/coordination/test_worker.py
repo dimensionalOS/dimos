@@ -33,12 +33,13 @@ from dimos.core.coordination.python_worker import (
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.coordination.worker_messages import (
     DeployModuleRequest,
+    SetRefRequest,
     ShutdownRequest,
     UndeployModuleRequest,
 )
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleBase
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
@@ -604,11 +605,16 @@ def test_actor_and_method_call_proxy_cross_processes_as_ids() -> None:
     assert inner._conn is None and inner._cls is None and inner._lock is None
 
 
-class _SlowWarmupModule(Module):
+class _SlowWarmupStub(ModuleBase):
+    """Resource-free stand-in for ModuleBase warm-up hooks (no asyncio/RPC threads)."""
+
     warm_up_inputs = False
     warmup_started: threading.Event | None = None
     release_warmup: threading.Event | None = None
     events: list[str] | None = None
+
+    def __init__(self, **_kwargs: object) -> None:
+        self.ref = None
 
     def get_skills(self):  # type: ignore[override]
         if self.warmup_started is not None:
@@ -623,52 +629,70 @@ class _SlowWarmupModule(Module):
 def test_worker_loop_joins_in_flight_warm_up_before_decoding_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #6082: next request decode() must wait for active warm-up imports to finish."""
+    """Issue #6082: next request decode() waits for warm-up without blocking deploy+set_ref."""
     import dimos.core.coordination.python_worker as pw
 
     warmup_started = threading.Event()
     release_warmup = threading.Event()
+    join_entered = threading.Event()
     events: list[str] = []
 
-    monkeypatch.setattr(_SlowWarmupModule, "warmup_started", warmup_started)
-    monkeypatch.setattr(_SlowWarmupModule, "release_warmup", release_warmup)
-    monkeypatch.setattr(_SlowWarmupModule, "events", events)
+    monkeypatch.setattr(_SlowWarmupStub, "warmup_started", warmup_started)
+    monkeypatch.setattr(_SlowWarmupStub, "release_warmup", release_warmup)
+    monkeypatch.setattr(_SlowWarmupStub, "events", events)
 
     original_decode = pw.decode
+    original_join = pw._join_warm_ups
     decode_calls = 0
 
     def tracked_decode(payload: bytes):
         nonlocal decode_calls
         decode_calls += 1
-        if decode_calls >= 2:
+        if decode_calls >= 3:
             events.append("decode-next")
         return original_decode(payload)
 
+    def tracked_join(worker_state: _WorkerState) -> None:
+        if worker_state.warm_up_threads:
+            join_entered.set()
+        original_join(worker_state)
+
     monkeypatch.setattr(pw, "decode", tracked_decode)
+    monkeypatch.setattr(pw, "_join_warm_ups", tracked_join)
 
     parent_conn, child_conn = multiprocessing.Pipe()
     state = _WorkerState(instances={}, worker_id=1)
     loop_thread = threading.Thread(target=_worker_loop, args=(child_conn, state), daemon=True)
     loop_thread.start()
 
+    def recv_reply():
+        assert parent_conn.poll(timeout=5), "Timed out waiting for worker reply"
+        return original_decode(parent_conn.recv_bytes())
+
     try:
-        # 1. Deploy returns immediately while warm-up runs on its background thread.
+        # 1. Deploy + SetRef handshake completes without waiting for warm-up.
         parent_conn.send_bytes(
-            encode(DeployModuleRequest(module_id=1, module_class=_SlowWarmupModule, kwargs={}))
+            encode(DeployModuleRequest(module_id=1, module_class=_SlowWarmupStub, kwargs={}))
         )
-        deploy_resp = original_decode(parent_conn.recv_bytes())
+        deploy_resp = recv_reply()
         assert deploy_resp.error is None
         assert deploy_resp.result == 1
+        assert state.warm_up_threads == []
+
+        parent_conn.send_bytes(encode(SetRefRequest(module_id=1, ref="stub-ref")))
+        set_ref_resp = recv_reply()
+        assert set_ref_resp.error is None
+        assert set_ref_resp.result == 1
         assert warmup_started.wait(timeout=5)
         assert len(state.warm_up_threads) == 1
 
-        # 2. Send the next request while warm-up is still blocked; decode() must wait for warm-up.
+        # 2. The next request must wait in _join_warm_ups before decode() runs.
         parent_conn.send_bytes(encode(ShutdownRequest()))
-        time.sleep(0.05)
+        assert join_entered.wait(timeout=5)
         assert events == []
 
         release_warmup.set()
-        shutdown_resp = original_decode(parent_conn.recv_bytes())
+        shutdown_resp = recv_reply()
         assert shutdown_resp.error is None
         assert shutdown_resp.result is True
 
@@ -680,3 +704,6 @@ def test_worker_loop_joins_in_flight_warm_up_before_decoding_next_request(
         release_warmup.set()
         parent_conn.close()
         child_conn.close()
+        for t in list(state.warm_up_threads):
+            t.join(timeout=5)
+        loop_thread.join(timeout=5)

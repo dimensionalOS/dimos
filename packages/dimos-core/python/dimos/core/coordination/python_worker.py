@@ -488,12 +488,18 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
 
             instance = module_class(**kwargs)
             state.instances[module_id] = instance
-            state.warm_up_threads.append(_start_warm_up(instance))
 
             return WorkerResponse(result=module_id)
 
         case SetRefRequest(module_id=module_id, ref=ref):
-            state.instances[module_id].ref = ref
+            instance = state.instances[module_id]
+            first_ref = getattr(instance, "ref", None) is None
+            instance.ref = ref
+            if first_ref:
+                # Start warm-up after the deploy+set_ref handshake completes so
+                # PythonWorker.deploy_module() returns immediately and warm-up
+                # overlaps with other workers' deploys.
+                state.warm_up_threads.append(_start_warm_up(instance))
             return WorkerResponse(result=state.worker_id)
 
         case GetAttrRequest(module_id=module_id, name=name):
