@@ -17,7 +17,7 @@
 Scores are floats in ``[0, 1]``. Msg types support arithmetic, so physical
 scorers stay one-liners::
 
-    lambda s: ramp((GOAL - s.streams.odom.last().data.position).length(), band=0.5)
+    lambda store: ramp((GOAL - last_body_transform(store, "cup").translation).length(), band=0.5)
 
 LLM-based scoring wraps ``openevals`` — a function library (nothing to
 subclass): factories return evaluators called with
@@ -93,27 +93,33 @@ def first_number(text: str) -> float:
     "≈ 3.1 m²", "Answer: 4"), else the first number anywhere ("about 12.5 meters")."""
     import re
 
-    plain = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)  # 20,834 -> 20834
+    plain = text.replace("\N{MINUS SIGN}", "-")
+    if not plain.isascii():  # Apply the same leading-zero rule to every decimal digit set.
+        plain = re.sub(r"\d", lambda digit: str(int(digit[0])), plain)
+    # Strip markup and quotes so that '**sink**.4' ends in 4 and '".5"' is a half.
+    plain = re.sub(r"""(?<!\d)[*_`"'\u201c\u2018$]+(?=\.\d)""", "", plain)
     on_last_line = re.findall(_NUMBER, _last_line(plain))
     if len(on_last_line) == 1:
-        return float(on_last_line[0])
+        return float(on_last_line[0].replace(",", ""))
     match = re.search(_NUMBER, plain)
     if match is None:
         raise ValueError(f"no number in reply: {text[:80]!r}")
-    return float(match.group())
+    return float(match.group().replace(",", ""))
 
 
 def yes_no(text: str) -> str:
     """Normalize a reply to "yes"/"no": the only yes/no on its last line, else its opening word."""
     import re
 
-    on_last_line = re.findall(r"\b(yes|no)\b", _last_line(text).lower())
-    if len(on_last_line) == 1:
-        return str(on_last_line[0])
-    t = text.strip().lower().lstrip("*_`#\"' ")
-    if t.startswith(("yes", "no")):
-        return "yes" if t.startswith("yes") else "no"
-    raise ValueError(f"not a yes/no reply: {text[:80]!r}")
+    # A bare "None." is a no, but "None of the cameras worked." is no answer.
+    last_line = re.sub(r"^[\W_]*none[\W_]*$", "no", _last_line(text).lower())
+    found = re.findall(r"\b_*(yes|no|nope)_*\b", last_line)
+    if len(found) != 1:
+        # The opening as a whole word: "Not sure." is no answer either.
+        found = re.findall(r"^[\W_]*(yes|no|nope)_*\b", text.lower())
+    if not found:
+        raise ValueError(f"not a yes/no reply: {text[:80]!r}")
+    return "yes" if found[0] == "yes" else "no"
 
 
 def choice(options: Sequence[str], *, case_sensitive: bool = False) -> Callable[[str], str]:
@@ -146,12 +152,15 @@ def choice(options: Sequence[str], *, case_sensitive: bool = False) -> Callable[
     return parse
 
 
-_NUMBER = r"-?\d+(?:\.\d+)?"
+# ".5" is a half, but adapters join text blocks, so "Seen from both sides.4" is a 4. So a number
+# only starts with a point after a space or what can stand before a number, as in "(.5" or "~.5".
+# "20,834" and "1,200mm" are one number, but "(0.5,120)" and "(5e-1,120)" are two.
+_WHOLE = r"(?:[1-9]\d{0,2}(?:,\d{3})+(?!\d)|\d+)"
+_NUMBER = rf"[+-]?(?:{_WHOLE}(?:\.\d*)?|(?<![^\s(\[{{=~≈±<>:|+-])\.\d+)(?:[eE][+-]?\d+)?"
 
 
 def _last_line(text: str) -> str:
-    lines = [line.strip("*_` .!\t") for line in text.splitlines() if line.strip()]
-    return lines[-1] if lines else ""
+    return next((line for line in reversed(text.splitlines()) if line.strip()), "")
 
 
 def within(band: float) -> Callable[[float, float], float]:
@@ -182,19 +191,25 @@ def lifted(body: str, *, by_m: float) -> Callable[[Outcome], float]:
 def stacked_on(
     top: str, base: str, *, rise_m: tuple[float, float], band_m: float
 ) -> Callable[[Outcome], float]:
-    """``top`` ended resting on ``base``: its centre ``rise_m`` above the base's, 1.0 centred and
-    0.0 at ``band_m`` off. A body held higher than the resting height scores 0.0."""
+    """The cube ``top`` ended resting on the cube ``base``: its centre ``rise_m`` above the base's,
+    1.0 centred and 0.0 at ``band_m`` off. A cube held higher than the resting height scores 0.0,
+    and so does one that leans."""
 
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:
             try:
-                t = last_body_transform(store, top).translation
-                b = last_body_transform(store, base).translation
+                upper = last_body_transform(store, top)
+                lower = last_body_transform(store, base)
             except LookupError:
                 return 0.0
-        if not rise_m[0] <= t.z - b.z <= rise_m[1]:
+        offset = upper.translation - lower.translation
+        if not rise_m[0] <= offset.z <= rise_m[1]:
             return 0.0
-        return ramp(math.hypot(t.x - b.x, t.y - b.y), band=band_m)
+        for cube in (upper, lower):
+            # Whichever face is up, one axis of a level cube is vertical.
+            if np.abs(cube.rotation.to_rotation_matrix()[2]).max() < 0.98:
+                return 0.0
+        return ramp(math.hypot(offset.x, offset.y), band=band_m)
 
     return grade
 
@@ -203,7 +218,8 @@ def inside(
     body: str, container: str, *, half_extents_m: tuple[float, float], rise_m: tuple[float, float]
 ) -> Callable[[Outcome], float]:
     """1.0 if ``body`` ended in ``container``: its centre over the floor, ``half_extents_m``
-    (x, y) in the container's frame, and ``rise_m`` above the container's origin; else 0.0."""
+    (x, y) in the container's frame, and ``rise_m`` above the container's origin; else 0.0.
+    A container that tipped over holds nothing."""
 
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:
@@ -213,6 +229,8 @@ def inside(
             except LookupError:
                 return 0.0
         rotation = c.rotation.to_rotation_matrix()
+        if rotation[2, 2] < 0.5:  # tilted by more than 60 degrees
+            return 0.0
         x, y, z = rotation.T @ np.array(
             [t.x - c.translation.x, t.y - c.translation.y, t.z - c.translation.z]
         )

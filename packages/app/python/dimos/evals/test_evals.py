@@ -64,8 +64,10 @@ from dimos.evals.scorers import (
     first_number,
     floor,
     inside,
+    lifted,
     mean,
     ramp,
+    stacked_on,
     within,
     yes_no,
 )
@@ -616,6 +618,29 @@ def test_runner_end_to_end_offline(dataset: str, tmp_path: Path) -> None:
     )
 
 
+def test_a_run_that_is_stopped_keeps_the_cases_it_finished(dataset: str, tmp_path: Path) -> None:
+    saved: list[dict[str, Any]] = []
+
+    def interrupt(outcome: Outcome) -> float:
+        saved.extend(map(json.loads, (runner.run_dir / "results.jsonl").read_text().splitlines()))
+        raise KeyboardInterrupt
+
+    # NumPy numbers are saved too.
+    miss, threshold = np.float32(0.0), np.float64(0.5)
+    grades = {"pass": lambda outcome: 1.0, "miss": lambda outcome: miss, "stopped": interrupt}
+    environment = FakeEnvironment(Path(dataset), [])
+    cases = [
+        EvalCase(id=name, inputs="?", environment=environment, grade=grade, threshold=threshold)
+        for name, grade in grades.items()
+    ]
+    runner = EvalRunner(out_dir=tmp_path / "evals")
+    with pytest.raises(KeyboardInterrupt):
+        runner.run(cases, FakeAgent())
+
+    assert [(row["case_id"], row["passed"]) for row in saved] == [("pass", True), ("miss", False)]
+    assert not (runner.run_dir / "summary.json").exists()
+
+
 def test_manifest_exists_when_strict_preflight_fails(dataset: str, tmp_path: Path) -> None:
     case = EvalCase(
         id="missing_stream",
@@ -854,6 +879,65 @@ def test_inside_scores_anywhere_on_the_container_floor(
     outcome = Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": db})
     assert grade(outcome) == score
     assert inside("ball", "bowl", half_extents_m=(1.0, 1.0), rise_m=(-1.0, 1.0))(outcome) == 0.0
+
+
+def _recorded(tmp_path: Path, *rows: tuple[float, Transform]) -> Outcome:
+    """An outcome whose recording holds these timestamps and poses, saved in this order."""
+    path = tmp_path / "poses.db"
+    with SqliteStore(path=str(path)) as store:
+        for stamp, body in rows:
+            store.stream("body_poses", TFMessage).append(TFMessage(body), ts=stamp)
+    return Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": path})
+
+
+@pytest.mark.parametrize("roll", [math.pi, math.pi / 2], ids=["upside-down", "on-its-side"])
+def test_a_bowl_that_tipped_over_holds_nothing(tmp_path: Path, roll: float) -> None:
+    turned = Quaternion.from_euler(Vector3(roll, 0.0, 0.0))
+    bowl = Transform(rotation=turned, child_frame_id="bowl")
+    # In the bowl's own frame, the cube is where it would lie on the floor.
+    cube = Transform(turned.rotate_vector(Vector3(0.0, 0.0, 0.028)), child_frame_id="cube")
+    grade = inside("cube", "bowl", half_extents_m=(0.052, 0.072), rise_m=(0.02, 0.04))
+    assert grade(_recorded(tmp_path, (1.0, cube), (1.0, bowl))) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("top_roll", "base_roll", "score"),
+    [(0.22, 0.0, 0.0), (0.0, 0.22, 0.0), (math.pi / 2, math.pi, 1.0)],
+    ids=["top-leans", "base-leans", "level-on-other-faces"],
+)
+def test_a_stack_needs_two_level_cubes(
+    tmp_path: Path, top_roll: float, base_roll: float, score: float
+) -> None:
+    def cube(name: str, height: float, roll: float) -> tuple[float, Transform]:
+        turned = Quaternion.from_euler(Vector3(roll, 0.0, 0.4))
+        return 1.0, Transform(Vector3(0.0, 0.0, height), turned, child_frame_id=name)
+
+    outcome = _recorded(tmp_path, cube("top", 0.87, top_roll), cube("base", 0.825, base_roll))
+    assert stacked_on("top", "base", rise_m=(0.041, 0.049), band_m=0.03)(outcome) == score
+
+
+@pytest.mark.parametrize(("end", "score"), [(0.1, 1.0), (0.0, 0.0)], ids=["lifted", "dropped"])
+def test_the_pose_saved_last_is_graded(tmp_path: Path, end: float, score: float) -> None:
+    """The clock was set back before the end, and the very last pose is not a number."""
+    heights = ((100.0, 0.0), (101.0, 0.1 - end), (100.5, end), (100.6, math.nan))
+    rows = [
+        (stamp, Transform(Vector3(0.0, 0.0, height), child_frame_id="cup"))
+        for stamp, height in heights
+    ]
+    assert lifted("cup", by_m=0.1)(_recorded(tmp_path, *rows)) == score
+
+
+@pytest.mark.parametrize("height", [0.0, math.nan])
+def test_navigation_grades_the_pose_saved_last(tmp_path: Path, height: float) -> None:
+    """The robot drove on past its goal, and the clock was set back on the way."""
+    path = tmp_path / "memory.db"
+    with SqliteStore(path=str(path)) as store:
+        for stamp, east in ((102.0, 5.0), (101.0, 0.0)):
+            pose = _pose(east, 0.0)
+            pose.position.z = height
+            store.stream("odom", PoseStamped).append(pose, ts=stamp)
+    outcome = Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": path})
+    assert dimsim_house._ended_near(Vector3(5.0, 0.0, 0.0))(outcome) == 0.0
 
 
 def test_suites_and_agents_importable() -> None:
@@ -1239,12 +1323,32 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
     assert first_number(rooms + "**.") == 4  # emphasis and punctuation together
     assert first_number("**3.4**") == 3.4
     assert first_number("There are 20,834 points in the frame.") == 20834  # thousands separator
+    assert first_number("(0.5,120mm)") == first_number("(0.5,120)") == 0.5  # two numbers
+    assert first_number("(5e-1,120)") == 0.5
+    assert first_number("(1E2,120mm)") == 100
     assert first_number("About 12.5 meters, give or take.") == 12.5  # single line: first number
     assert (
         first_number("I see 4 chairs and 1 table.") == 4
     )  # two numbers on the last line: first wins
-    assert first_number("-3") == -3.0
+    assert first_number("-3") == first_number("\N{MINUS SIGN}3") == -3.0
+    assert first_number(".5 m") == first_number("It is 1 m wide.\n\nRadius: 5e-1 m") == 0.5
+    assert first_number("1,200mm") == first_number("\u0661,\u0662\u0660\u0660") == 1200
+    assert first_number("(0,120)") == first_number("(\u0660,\u0661\u0662\u0660)") == 0
+    assert first_number("It is **.5** m") == first_number("(.5, 12)") == 0.5
+    assert first_number('".5"') == first_number("$.5$") == 0.5
+    # Two text blocks, joined by an adapter.
+    for place in (
+        "both sides",
+        "the **sink**",
+        "the caf\N{LATIN SMALL LETTER E WITH ACUTE}",
+        '"it"',
+    ):
+        assert first_number(f"Seen from {place}.4") == 4
+    assert first_number("Counted all the points.20,834") == 20834
     assert yes_no("Visible.\n\n**yes**.") == "yes"
+    assert yes_no("No shower, but I see a tub.\n\n_yes_.") == "yes"
+    assert yes_no("Nope.") == yes_no("I looked in every room.\n\n**None.**") == "no"
+    assert yes_no("Yes, one.\n\nThe other rooms have none.") == "yes"
     assert yes_no("**No.**") == "no"
     assert yes_no("Checked every room.\n\nAnswer: no") == "no"
     assert yes_no("Yes, there is one.") == "yes"
@@ -1258,5 +1362,6 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
         lettered("no idea")
     with pytest.raises(ValueError, match="no number"):
         first_number("none")
-    with pytest.raises(ValueError, match="not a yes/no"):
-        yes_no("maybe\n\nunclear")
+    for reply in ("maybe\n\nunclear", "Not sure.", "None of the cameras worked.", "Yesterday."):
+        with pytest.raises(ValueError, match="not a yes/no"):
+            yes_no(reply)

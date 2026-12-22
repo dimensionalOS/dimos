@@ -31,6 +31,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dimos.evals.environments.dimsim import DimSimEnvironment
+from dimos.evals.environments.lib.recorded_poses import last_pose
 from dimos.evals.scorers import ramp
 from dimos.evals.types import EvalCase, Outcome, Suite, recording
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -98,11 +99,11 @@ def _ended_near(target: Vector3) -> Callable[[Outcome], float]:
     def grade(o: Outcome) -> float:
         store = recording(o)
         try:
-            p = store.streams.odom.last().data.position
+            position = last_pose(store.streams.odom).position
         finally:
             store.stop()
-        d = Vector3(p.x - target.x, p.y - target.y, 0.0).length()
-        return ramp(max(0.0, d - 2.0), band=2.0)  # full credit inside the e2e 2m threshold
+        distance = Vector3(position.x - target.x, position.y - target.y, 0.0).length()
+        return ramp(max(0.0, distance - 2.0), band=2.0)  # full credit inside the e2e 2m threshold
 
     return grade
 

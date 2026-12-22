@@ -16,8 +16,8 @@ dimos evals run --docker dimos.evals.suites.dimsim_apartment_qa \
 ```
 
 `docker ps` lists the evals still running; `docker logs -f <name>` follows
-one; `docker stop <name>` abandons one, keeping what it wrote so far but no
-`results.jsonl`/`summary.json`. The container runs the stock `EvalRunner`,
+one; `docker stop <name>` abandons one, keeping the cases it finished in
+`results.jsonl` but no `summary.json`. The container runs the stock `EvalRunner`,
 which boots a dimos plus DimSim per case, runs the agent, records, and tears
 them down again.
 

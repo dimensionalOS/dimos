@@ -269,6 +269,8 @@ def test_readiness_and_pose_normalization():
             env.latest_pose(store)
         with pytest.raises(TimeoutError):
             env.wait_ready(store, deadline=time.monotonic())
+        # The clock was a minute ahead for this one, and was set back before the next.
+        store.stream("odometry", Odometry).append(Odometry(), ts=time.time() + 60)
         odom = Odometry(frame_id="world", pose=Pose(position=Vector3(1, 2, 3)))
         store.stream("odometry", Odometry).append(odom)
         store.stream("color_image", Image).append(Image(np.zeros((2, 2, 3), dtype=np.uint8)))
