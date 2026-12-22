@@ -501,7 +501,9 @@ function updateSendButton() {
   // The SDK retains the old manifest until the new connection confirms its watch.
   if (transport.phase !== "connected") previousManifest = manifest;
   send.disabled = transport.phase !== "connected" || manifest === previousManifest ||
-    !manifest?.channels.some((c) => c.ch === "human_input" && c.publish === "shared");
+    !manifest?.channels.some((channel) =>
+      channel.ch === "human_input" && channel.publish === "shared"
+    );
 }
 session.status.subscribe(updateSendButton);
 updateSendButton();
