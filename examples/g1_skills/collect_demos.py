@@ -49,7 +49,12 @@ from examples.g1_skills.benchmarks import (
 )
 from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
 from examples.g1_skills.demo_dataset import save_episode_h5
-from examples.g1_skills.harness import G1SkillHarness, PerturbationFn, load_reference_config
+from examples.g1_skills.harness import (
+    G1SkillHarness,
+    PerturbationFn,
+    load_reference_config,
+    sample_live_drift,
+)
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
 from examples.g1_skills.tote_skills import (
@@ -113,6 +118,8 @@ def _collect_worker_batch(
     wide: bool = False,
     max_carry_retries: int | None = None,
     teacher_checkpoint: str | None = None,
+    live_drift: bool = False,
+    ready_stance_prefix_fraction: float = 0.0,
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -315,17 +322,55 @@ def _collect_worker_batch(
                         else CarryTeacherConfig()
                     )
                     policy = PrivilegedGraspToteTeacher(carry_cfg)
-                res = harness.run_episode(
-                    case.config,
-                    case.goal,
-                    policy,
-                    max_seconds=18.0 if max_seconds is None else max_seconds,
-                    post_done_hold_ticks=25,
-                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
-                    record_decisions=True,
-                    record_privileged=True,
-                    deferred_render=True,
+                drift = sample_live_drift(int(case.config.seed)) if live_drift else None
+                rng_pref = np.random.default_rng([int(case.config.seed), 42_911])
+                use_prefix = (
+                    ready_stance_prefix_fraction > 0.0
+                    and float(rng_pref.random()) < ready_stance_prefix_fraction
                 )
+                if use_prefix:
+                    from dimos.robot.unitree.g1.skill_control import SkillGoal
+                    from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
+
+                    pref_pitch = float(rng_pref.uniform(-0.02, 0.22))
+                    pref_pol = ReadyStancePolicy(
+                        retract_s=0.25,
+                        lower_s=0.65,
+                        max_settle_s=0.35,
+                        target_pitch=pref_pitch,
+                    )
+                    pref_goal = SkillGoal(
+                        verb="reset", target_id="ready_stance", metadata={"transition": "ready_stance"}
+                    )
+                    stage_results = harness.run_chained_episode(
+                        case.config,
+                        [
+                            (pref_goal, pref_pol, 2.5),
+                            (case.goal, policy, 18.0 if max_seconds is None else max_seconds),
+                        ],
+                        post_done_hold_ticks=25,
+                        record_decisions=True,
+                        record_privileged=True,
+                        hide_privileged=(True, False),
+                        render_stages=(False, True),
+                        deferred_render=(False, True),
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                    )
+                    res = stage_results[-1]
+                else:
+                    res = harness.run_episode(
+                        case.config,
+                        case.goal,
+                        policy,
+                        max_seconds=18.0 if max_seconds is None else max_seconds,
+                        post_done_hold_ticks=25,
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                        record_decisions=True,
+                        record_privileged=True,
+                        deferred_render=True,
+                    )
                 grade = grade_grasp_tote(res, case_id=case.case_id)
                 rim_retries = int(getattr(policy, "_rim_retries", 0))
                 passed = grade.passed and (
@@ -336,6 +381,8 @@ def _collect_worker_batch(
                 extra = {
                     "final_phase": getattr(policy, "phase", "teacher"),
                     "rim_retries": rim_retries,
+                    "live_drift": live_drift,
+                    "ready_prefix": use_prefix,
                     "grade": grade.to_dict(),
                 }
             elif skill == "set_down_tote":
@@ -446,6 +493,8 @@ def collect_demos(
     wide: bool = False,
     max_carry_retries: int | None = None,
     teacher_checkpoint: Path | None = None,
+    live_drift: bool = False,
+    ready_stance_prefix_fraction: float = 0.0,
 ) -> dict[str, Any]:
     """Collect multi-camera teacher demonstrations across parallel worker processes."""
     t0 = time.perf_counter()
@@ -480,6 +529,8 @@ def collect_demos(
             wide=wide,
             max_carry_retries=max_carry_retries,
             teacher_checkpoint=teacher_ckpt_str,
+            live_drift=live_drift,
+            ready_stance_prefix_fraction=ready_stance_prefix_fraction,
         )
     else:
         with ProcessPoolExecutor(
@@ -508,6 +559,8 @@ def collect_demos(
                     wide=wide,
                     max_carry_retries=max_carry_retries,
                     teacher_checkpoint=teacher_ckpt_str,
+                    live_drift=live_drift,
+                    ready_stance_prefix_fraction=ready_stance_prefix_fraction,
                 )
                 for bucket in buckets
                 if bucket
@@ -568,6 +621,8 @@ def main() -> None:
     parser.add_argument("--wide", action="store_true")
     parser.add_argument("--max-carry-retries", type=int, default=None)
     parser.add_argument("--teacher-checkpoint", type=Path, default=None)
+    parser.add_argument("--live-drift", action="store_true")
+    parser.add_argument("--ready-stance-prefix-fraction", type=float, default=0.0)
     args = parser.parse_args()
 
     summary = collect_demos(
@@ -591,6 +646,8 @@ def main() -> None:
         wide=args.wide,
         max_carry_retries=args.max_carry_retries,
         teacher_checkpoint=args.teacher_checkpoint,
+        live_drift=args.live_drift,
+        ready_stance_prefix_fraction=args.ready_stance_prefix_fraction,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "episodes"}, indent=2))
 

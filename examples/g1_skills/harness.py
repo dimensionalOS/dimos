@@ -176,6 +176,103 @@ class SetDownStagingSpec:
 
 
 @dataclass(frozen=True)
+class ExtraDriftSpec:
+    """Optional extra post-staging base & tote drift for live-parity GraspTote training/DAgger."""
+
+    robot_dx_m: float = 0.0
+    robot_dy_m: float = 0.0
+    robot_dyaw_rad: float = 0.0
+    tote_dx_m: float = 0.0
+    tote_dy_m: float = 0.0
+    tote_dyaw_rad: float = 0.0
+
+
+def sample_live_drift(seed: int) -> ExtraDriftSpec:
+    """Deterministically sample live-Spatial-Desktop-scale stance yaw/XY & tote nudge drift."""
+    rng = np.random.default_rng([int(seed), 91_417])
+    return ExtraDriftSpec(
+        robot_dx_m=float(rng.uniform(-0.045, 0.035)),
+        robot_dy_m=float(rng.uniform(-0.045, 0.045)),
+        robot_dyaw_rad=float(rng.uniform(-0.11, 0.11)),
+        tote_dx_m=float(rng.uniform(-0.045, 0.025)),
+        tote_dy_m=float(rng.uniform(-0.040, 0.040)),
+        tote_dyaw_rad=float(rng.uniform(-0.10, 0.10)),
+    )
+
+
+def _apply_extra_drift(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    config: PackingConfig,
+    drift: ExtraDriftSpec,
+) -> None:
+    """Apply extra base & rigid tote+bottles XY/yaw perturbations safely inside Desk 10 bounds."""
+    pel_bid = model.body("main/pelvis").id
+    pel_j = int(model.body_jntadr[pel_bid])
+    pel_adr = int(model.jnt_qposadr[pel_j])
+    pel_pos = data.qpos[pel_adr : pel_adr + 3].copy()
+    pel_rot = Rotation.from_quat(data.qpos[pel_adr + 3 : pel_adr + 7], scalar_first=True)
+    new_pel_x = max(float(config.site.source.x[1]) + 0.245, float(pel_pos[0]) + drift.robot_dx_m)
+    new_pel_y = float(np.clip(float(pel_pos[1]) + drift.robot_dy_m, 0.42, 0.62))
+    new_pel_q = (Rotation.from_euler("z", drift.robot_dyaw_rad) * pel_rot).as_quat(
+        scalar_first=True
+    )
+    data.qpos[pel_adr : pel_adr + 7] = [
+        new_pel_x,
+        new_pel_y,
+        float(pel_pos[2]),
+        float(new_pel_q[0]),
+        float(new_pel_q[1]),
+        float(new_pel_q[2]),
+        float(new_pel_q[3]),
+    ]
+
+    tote_bid = model.body(config.bodies.tote).id
+    tote_j = int(model.body_jntadr[tote_bid])
+    tote_adr = int(model.jnt_qposadr[tote_j])
+    t0_pos = data.qpos[tote_adr : tote_adr + 3].copy()
+    t0_rot = Rotation.from_quat(data.qpos[tote_adr + 3 : tote_adr + 7], scalar_first=True)
+    drot = Rotation.from_euler("z", drift.tote_dyaw_rad)
+    t1_pos = np.array(
+        [
+            float(np.clip(float(t0_pos[0]) + drift.tote_dx_m, -0.75, -0.56)),
+            float(np.clip(float(t0_pos[1]) + drift.tote_dy_m, 0.42, 0.62)),
+            float(t0_pos[2]),
+        ],
+        dtype=np.float64,
+    )
+    t1_q = (drot * t0_rot).as_quat(scalar_first=True)
+    data.qpos[tote_adr : tote_adr + 7] = [
+        float(t1_pos[0]),
+        float(t1_pos[1]),
+        float(t1_pos[2]),
+        float(t1_q[0]),
+        float(t1_q[1]),
+        float(t1_q[2]),
+        float(t1_q[3]),
+    ]
+    for bname in (config.bodies.loose, *config.bodies.packed):
+        bbid = model.body(bname).id
+        bj = int(model.body_jntadr[bbid])
+        badr = int(model.jnt_qposadr[bj])
+        b0_pos = data.qpos[badr : badr + 3].copy()
+        b0_rot = Rotation.from_quat(data.qpos[badr + 3 : badr + 7], scalar_first=True)
+        b1_pos = t1_pos + drot.apply(b0_pos - t0_pos)
+        b1_q = (drot * b0_rot).as_quat(scalar_first=True)
+        data.qpos[badr : badr + 7] = [
+            float(b1_pos[0]),
+            float(b1_pos[1]),
+            float(b1_pos[2]),
+            float(b1_q[0]),
+            float(b1_q[1]),
+            float(b1_q[2]),
+            float(b1_q[3]),
+        ]
+    data.qvel[:] = 0
+    mujoco.mj_forward(model, data)
+
+
+@dataclass(frozen=True)
 class TickRecord:
     """One 50 Hz step of an episode for grading, diagnostics, and dataset export."""
 
@@ -870,6 +967,7 @@ class G1SkillHarness:
         perturbation_fn: PerturbationFn | None = None,
         load_loose_into_tote_slot: tuple[float, float] | None = None,
         stage_set_down: SetDownStagingSpec | None = None,
+        extra_drift: ExtraDriftSpec | None = None,
         record_decisions: bool = False,
         record_privileged: bool = False,
         hide_privileged: bool = False,
@@ -912,6 +1010,9 @@ class G1SkillHarness:
             ]
             data.qvel[:] = 0
             mujoco.mj_forward(model, data)
+
+        if extra_drift is not None and stage_set_down is None:
+            _apply_extra_drift(model, data, config, extra_drift)
 
         staged_bottle_locals: list[tuple[str, NDArray[np.float64], NDArray[np.float64]]] = []
         if stage_set_down is not None:
@@ -1210,6 +1311,8 @@ class G1SkillHarness:
         hide_privileged: bool | Sequence[bool] = False,
         render_stages: Sequence[bool] | None = None,
         deferred_render: bool | Sequence[bool] = False,
+        load_loose_into_tote_slot: tuple[float, float] | None = None,
+        extra_drift: ExtraDriftSpec | None = None,
     ) -> list[EpisodeResult]:
         """Run consecutive skill stages seamlessly on one continuous Sim2 + SONIC rollout.
 
@@ -1223,6 +1326,31 @@ class G1SkillHarness:
 
         self._nominal.restore(model, data)
         _stage(self.plant, config)
+        if load_loose_into_tote_slot is not None:
+            tote_bid = model.body(config.bodies.tote).id
+            tote_pos = data.xpos[tote_bid].copy()
+            tote_rot = Rotation.from_quat(data.xquat[tote_bid], scalar_first=True)
+            sx, sy = load_loose_into_tote_slot
+            base_geom = model.geom(config.bodies.bottom)
+            floor_z = float(base_geom.pos[2] + base_geom.size[2])
+            slot_world = tote_pos + tote_rot.apply(np.array([sx, sy, 0.0], dtype=np.float64))
+            loose_bid = model.body(config.bodies.loose).id
+            j = int(model.body_jntadr[loose_bid])
+            adr = int(model.jnt_qposadr[j])
+            q = Rotation.from_euler("z", config.bottle_yaw_rad).as_quat(scalar_first=True)
+            data.qpos[adr : adr + 7] = [
+                float(slot_world[0]),
+                float(slot_world[1]),
+                config.site.source.height + 0.001 + floor_z,
+                float(q[0]),
+                float(q[1]),
+                float(q[2]),
+                float(q[3]),
+            ]
+            data.qvel[:] = 0
+            mujoco.mj_forward(model, data)
+        if extra_drift is not None:
+            _apply_extra_drift(model, data, config, extra_drift)
 
         params = dict(self.plant.control.kwargs, feedback_clock=None, feedback_decimation=1)
         with ExitStack() as ep_stack:

@@ -144,6 +144,7 @@ class WalkWithTotePolicy:
         self._carry_grips: FloatArray = np.zeros((2, 3), dtype=np.float64)
         self._clamped_half_span_m: float = 0.140
         self._clamped_dz_asym_m: float = 0.0
+        self._handoff_yaw: float = 0.0
         self._common_integral_err: FloatArray = np.zeros(3, dtype=np.float64)
         self._level_cmd_deg: float = self.config.level_feedforward_deg
         self._start_pitch: float = self.config.carry_pitch_torso_rad
@@ -199,15 +200,18 @@ class WalkWithTotePolicy:
             self._dest_standoff_xy = self._goal_xy_world - standoff_m * dest_fwd
 
         self._back_clear_m = float(meta.get("back_clear_m", cfg.default_back_clear_m))
-        # Preserve rigid-body clamped grip span, wrist orientation, and height asymmetry at handoff.
+        # Preserve rigid-body clamped grip span, tote yaw, wrist orientation, and height asymmetry at handoff
+        # so WalkWithTote never twists or pries a jaw off a rotated wide-pose tote rim.
         self._start_grips = np.asarray(proprio.grips, dtype=np.float64).copy()
         self._start_quats = np.asarray(proprio.wrist_quat, dtype=np.float64).copy()
-        measured_half_span = 0.5 * float(
-            np.linalg.norm(self._start_grips[0, :2] - self._start_grips[1, :2])
+        diff_xy = self._start_grips[0, :2] - self._start_grips[1, :2]
+        measured_half_span = 0.5 * float(np.linalg.norm(diff_xy))
+        self._clamped_half_span_m = float(np.clip(measured_half_span, 0.134, 0.152))
+        self._handoff_yaw = float(
+            np.clip(math.atan2(-float(diff_xy[0]), max(0.10, float(diff_xy[1]))), -0.24, 0.24)
         )
-        self._clamped_half_span_m = float(np.clip(measured_half_span, 0.136, 0.146))
         self._clamped_dz_asym_m = float(
-            np.clip(0.5 * (self._start_grips[0, 2] - self._start_grips[1, 2]), -0.015, 0.015)
+            np.clip(0.5 * (self._start_grips[0, 2] - self._start_grips[1, 2]), -0.016, 0.016)
         )
         needed_z = float(
             np.clip(
@@ -217,10 +221,12 @@ class WalkWithTotePolicy:
                 cfg.carry_grip_z_max_m,
             )
         )
+        dx_half = -self._clamped_half_span_m * math.sin(self._handoff_yaw)
+        dy_half = self._clamped_half_span_m * math.cos(self._handoff_yaw)
         self._carry_grips = np.array(
             [
-                [cfg.carry_tuck_x_m, +self._clamped_half_span_m, needed_z + self._clamped_dz_asym_m],
-                [cfg.carry_tuck_x_m, -self._clamped_half_span_m, needed_z - self._clamped_dz_asym_m],
+                [cfg.carry_tuck_x_m + dx_half, +dy_half, needed_z + self._clamped_dz_asym_m],
+                [cfg.carry_tuck_x_m - dx_half, -dy_half, needed_z - self._clamped_dz_asym_m],
             ],
             dtype=np.float64,
         )
@@ -263,7 +269,7 @@ class WalkWithTotePolicy:
             )
             # Undo nominal yaw/roll of oblique rim grip to read pure world-level pitch angle.
             # Nominal local +X axis (finger pointing direction) has z = -sin(pinch_pitch_deg).
-            nom_base = Rotation.from_euler(
+            nom_base = Rotation.from_euler("z", self._handoff_yaw) * Rotation.from_euler(
                 "ZYX", [-s * cfg.pinch_yaw_deg, cfg.pinch_pitch_deg, s * cfg.pinch_roll_deg], degrees=True
             )
             delta = w_rot_level * nom_base.inv()
@@ -311,7 +317,7 @@ class WalkWithTotePolicy:
         cmd_grips = target_grips + self._apply_common_servo(target_grips, proprio.grips)
         lvl_deg = self._update_onboard_level_deg(proprio, pelvis_quat)
         target_quats = _rim_quats_pelvis(
-            0.0,
+            self._handoff_yaw,
             cfg.pinch_yaw_deg,
             cfg.pinch_pitch_deg,
             cfg.pinch_roll_deg,
@@ -607,12 +613,45 @@ class PrivilegedSetDownToteTeacher(PrivilegedCarryTeacher):
         return action
 
 
+def detect_tote_clamped_onboard(
+    proprio: SkillProprioception,
+    *,
+    min_shaft_rad: float = 0.80,
+    max_shaft_rad: float = 3.80,
+    max_closing_effort: float = -0.14,
+    min_grip_mid_z_m: float = 0.12,
+) -> bool:
+    """Purely onboard Dex1 bilateral rim-clamp & lift confirmation (zero simulator privilege).
+
+    On Unitree Dex1 closing empty travels to ~0.50-0.73 rad with ~0.0 effort, whereas
+    clamping both tote rims stalls both shafts in [0.85, 2.2] rad with ~-0.25..-0.31 closing effort.
+    """
+    grip_mid_z = 0.5 * (float(proprio.grips[0, 2]) + float(proprio.grips[1, 2]))
+    if grip_mid_z < min_grip_mid_z_m:
+        return False
+    shafts = proprio.finger_shaft_rad
+    efforts = proprio.finger_effort
+    if np.isfinite(shafts[0]) and np.isfinite(shafts[1]):
+        if not (
+            min_shaft_rad <= float(shafts[0]) <= max_shaft_rad
+            and min_shaft_rad <= float(shafts[1]) <= max_shaft_rad
+        ):
+            return False
+        if np.isfinite(efforts[0]) and np.isfinite(efforts[1]):
+            if float(efforts[0]) > max_closing_effort or float(efforts[1]) > max_closing_effort:
+                return False
+        return True
+    return float(proprio.openings[0]) <= 0.25 and float(proprio.openings[1]) <= 0.25
+
+
 class ComposedDeliverTotePolicy:
     """Zero-reset composed ``GraspTote -> WalkWithTote -> SetDownTote`` ``SkillPolicy``.
 
     Also supports executing any individual subskill when ``goal.metadata["subskill"]`` is
     set to ``"grasp_tote"``, ``"walk_with_tote"``, or ``"set_down_tote"``. Forwards
     ``will_infer()`` cleanly to the active stage so cameras are skipped during walking.
+    Includes purely onboard bilateral Dex1 rim-clamp confirmation and automatic hover/slip
+    retry (retracting cleanly via ReadyStance before re-attempting ``GraspTote``).
     """
 
     def __init__(
@@ -620,19 +659,33 @@ class ComposedDeliverTotePolicy:
         grasp_policy: SkillPolicy,
         walk_policy: SkillPolicy,
         set_down_policy: SkillPolicy,
+        *,
+        max_grasp_retries: int = 1,
+        grasp_timeout_s: float = 13.0,
+        verify_grasp_onboard: bool = True,
     ) -> None:
         self.grasp_policy = grasp_policy
         self.walk_policy = walk_policy
         self.set_down_policy = set_down_policy
+        self.max_grasp_retries = max(0, int(max_grasp_retries))
+        self.grasp_timeout_s = float(grasp_timeout_s)
+        self.verify_grasp_onboard = bool(verify_grasp_onboard)
         self._goal: SkillGoal | None = None
         self._stages: list[tuple[str, SkillPolicy]] = []
         self._stage_idx: int = 0
+        self._is_full_deliver: bool = False
+        self._grasp_steps: int = 0
+        self._grasp_retries: int = 0
 
     @property
     def active_stage(self) -> str:
         if 0 <= self._stage_idx < len(self._stages):
             return self._stages[self._stage_idx][0]
         return "done"
+
+    @property
+    def grasp_retry_count(self) -> int:
+        return self._grasp_retries
 
     def will_infer(self) -> bool:
         if 0 <= self._stage_idx < len(self._stages):
@@ -647,7 +700,7 @@ class ComposedDeliverTotePolicy:
         meta = dict(base_goal.metadata or {})
         meta["subskill"] = stage_name
         return SkillGoal(
-            verb=base_goal.verb,
+            verb="reset" if stage_name == "retry_ready" else base_goal.verb,
             target_id=base_goal.target_id,
             hand=base_goal.hand,
             target_pos_pelvis=base_goal.target_pos_pelvis,
@@ -658,6 +711,7 @@ class ComposedDeliverTotePolicy:
     def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
         self._goal = goal
         subskill = str((goal.metadata or {}).get("subskill", "deliver")).strip().lower()
+        self._is_full_deliver = subskill not in ("grasp_tote", "walk_with_tote", "set_down_tote")
         if subskill == "grasp_tote":
             self._stages = [("grasp_tote", self.grasp_policy)]
         elif subskill == "walk_with_tote":
@@ -671,8 +725,15 @@ class ComposedDeliverTotePolicy:
                 ("set_down_tote", self.set_down_policy),
             ]
         self._stage_idx = 0
+        self._grasp_steps = 0
+        self._grasp_retries = 0
         stage_name, pol = self._stages[0]
         pol.reset(self._stage_goal(stage_name, goal), proprio)
+
+    def _make_retry_ready_policy(self) -> SkillPolicy:
+        from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
+
+        return ReadyStancePolicy(retract_s=0.35, lower_s=0.75, max_settle_s=0.45)
 
     def act(
         self,
@@ -685,14 +746,75 @@ class ComposedDeliverTotePolicy:
             raise RuntimeError("ComposedDeliverTotePolicy.reset must be called before act")
 
         stage_name, pol = self._stages[self._stage_idx]
-        # Never forward simulator privileged state into WalkWithTotePolicy.
-        stage_priv = None if stage_name == "walk_with_tote" else privileged
+        # Never forward simulator privileged state into WalkWithTotePolicy or retry ReadyStance.
+        stage_priv = None if stage_name in ("walk_with_tote", "retry_ready") else privileged
         out = pol.act(proprio, sensors=sensors, privileged=stage_priv)
         action = out if isinstance(out, SkillAction) else out[0]
+
+        if stage_name == "grasp_tote" and self._is_full_deliver:
+            self._grasp_steps += 1
+            timed_out = (self._grasp_steps * 0.10) >= self.grasp_timeout_s
+            if action.done or timed_out:
+                clamped = (
+                    detect_tote_clamped_onboard(proprio)
+                    if self.verify_grasp_onboard
+                    else True
+                )
+                if not clamped:
+                    if self._grasp_retries < self.max_grasp_retries:
+                        self._grasp_retries += 1
+                        self._grasp_steps = 0
+                        ready_pol = self._make_retry_ready_policy()
+                        # Insert a clean retract/open recovery stage followed by a fresh GraspTote attempt.
+                        self._stages.insert(self._stage_idx + 1, ("retry_ready", ready_pol))
+                        self._stages.insert(self._stage_idx + 2, ("grasp_tote", self.grasp_policy))
+                        self._stage_idx += 1
+                        ready_pol.reset(self._stage_goal("retry_ready", self._goal), proprio)
+                        return SkillAction(
+                            wrists=action.wrists,
+                            wrist_quat=action.wrist_quat,
+                            openings=(1.0, 1.0),
+                            pitch=action.pitch,
+                            yaw=action.yaw,
+                            drive=np.zeros(3, dtype=np.float64),
+                            height=action.height,
+                            gravity=action.gravity,
+                            continuity_m_per_rad=action.continuity_m_per_rad,
+                            done=False,
+                        )
+                    # Exhausted retries without a secure bilateral clamp: stop safely at Desk 10.
+                    self._stage_idx = len(self._stages)
+                    return SkillAction(
+                        wrists=action.wrists,
+                        wrist_quat=action.wrist_quat,
+                        openings=(1.0, 1.0),
+                        pitch=action.pitch,
+                        yaw=action.yaw,
+                        drive=np.zeros(3, dtype=np.float64),
+                        height=action.height,
+                        gravity=action.gravity,
+                        continuity_m_per_rad=action.continuity_m_per_rad,
+                        done=True,
+                    )
+                if timed_out and clamped:
+                    action = SkillAction(
+                        wrists=action.wrists,
+                        wrist_quat=action.wrist_quat,
+                        openings=action.openings,
+                        pitch=action.pitch,
+                        yaw=action.yaw,
+                        drive=action.drive,
+                        height=action.height,
+                        gravity=action.gravity,
+                        continuity_m_per_rad=action.continuity_m_per_rad,
+                        done=True,
+                    )
 
         if action.done and self._stage_idx + 1 < len(self._stages):
             self._stage_idx += 1
             next_name, next_pol = self._stages[self._stage_idx]
+            if next_name == "grasp_tote":
+                self._grasp_steps = 0
             next_pol.reset(self._stage_goal(next_name, self._goal), proprio)
             return SkillAction(
                 wrists=action.wrists,

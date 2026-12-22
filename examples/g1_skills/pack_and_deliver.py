@@ -110,6 +110,7 @@ class ReadyStancePolicy:
         lower_s: float = 1.00,
         max_settle_s: float = 0.80,
         dt_decision_s: float = 0.10,
+        target_pitch: float = 0.16,
         ready_grips: np.ndarray[Any, Any] | None = None,
         ready_quats: np.ndarray[Any, Any] | None = None,
     ) -> None:
@@ -117,6 +118,7 @@ class ReadyStancePolicy:
         self.lower_s = float(lower_s)
         self.max_settle_s = float(max_settle_s)
         self.dt_decision_s = float(dt_decision_s)
+        self.target_pitch = float(target_pitch)
         self.ready_grips = (
             np.asarray(ready_grips, dtype=np.float64)
             if ready_grips is not None
@@ -163,25 +165,26 @@ class ReadyStancePolicy:
         self._elapsed += self.dt_decision_s
         ramp_s = self.retract_s + self.lower_s
         max_s = ramp_s + self.max_settle_s
+        mid_pitch = 0.5 * (self._start_pitch + self.target_pitch)
 
         if self._elapsed <= self.retract_s:
             frac = min(1.0, self._elapsed / max(self.retract_s, 1e-6))
             grips = self._start_grips + frac * (self._retract_grips - self._start_grips)
             quats = _neutral_wrist_quats()
-            pitch = self._start_pitch * (1.0 - 0.5 * frac)
+            pitch = self._start_pitch + frac * (mid_pitch - self._start_pitch)
             yaw = self._start_yaw * (1.0 - frac)
         else:
             frac = min(1.0, (self._elapsed - self.retract_s) / max(self.lower_s, 1e-6))
             grips = self._retract_grips + frac * (self.ready_grips - self._retract_grips)
             quats = self.ready_quats
-            pitch = 0.5 * self._start_pitch * (1.0 - frac)
+            pitch = mid_pitch + frac * (self.target_pitch - mid_pitch)
             yaw = 0.0
 
         measured = np.asarray(proprio.grips, dtype=np.float64)
         at_ready = (
             float(measured[:, 2].max()) <= -0.05
             and float(measured[:, 0].max()) <= 0.28
-            and abs(float(proprio.torso_pitch)) <= 0.18
+            and abs(float(proprio.torso_pitch)) <= 0.22
         )
         if self._elapsed + 1e-6 >= ramp_s and at_ready:
             self._settled_steps += 1

@@ -484,7 +484,12 @@ def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path
     assert not acts[7].done  # requires 2 settled ticks once ramp finishes
     assert acts[-1].done
     assert acts[-1].openings == (1.0, 1.0)
-    assert abs(float(acts[-1].pitch)) < 1e-6
+    assert abs(float(acts[-1].pitch) - 0.16) < 1e-6
+
+    ready_zero = ReadyStancePolicy(retract_s=0.2, lower_s=0.2, max_settle_s=0.2, target_pitch=0.0)
+    ready_zero.reset(SkillGoal(verb="place", target_id="ready_stance"), p_held)
+    acts_zero = [ready_zero.act(p_settled) for _ in range(6)]
+    assert acts_zero[-1].done and abs(float(acts_zero[-1].pitch)) < 1e-6
 
     # 3. Verify PackAndDeliverSequencer executes retry -> place -> ready -> carry sequence.
     plan = (
@@ -1023,10 +1028,14 @@ def test_policy_needs_render_respects_will_infer() -> None:
 
 def test_walk_with_tote_and_composed_deliver_policy_zero_privileged() -> None:
     """WalkWithTotePolicy is strictly onboard (will_infer=False) and ComposedDeliverTotePolicy sequences cleanly."""
+    from dataclasses import replace
+
+    from examples.g1_skills.harness import sample_live_drift
     from examples.g1_skills.tote_skills import (
         ComposedDeliverTotePolicy,
         WalkWithToteConfig,
         WalkWithTotePolicy,
+        detect_tote_clamped_onboard,
     )
 
     walk = WalkWithTotePolicy(WalkWithToteConfig())
@@ -1040,14 +1049,25 @@ def test_walk_with_tote_and_composed_deliver_policy_zero_privileged() -> None:
         encoder_q=p0.encoder_q,
         wrists=p0.wrists,
         wrist_quat=p0.wrist_quat,
-        grips=np.array([[0.345, 0.140, 0.220], [0.345, -0.140, 0.220]], dtype=np.float64),
+        grips=np.array([[0.365, 0.140, 0.220], [0.325, -0.140, 0.220]], dtype=np.float64),
         openings=(0.0, 0.0),
-        finger_shaft_rad=(2.0, 2.0),
-        finger_effort=(0.5, 0.5),
+        finger_shaft_rad=(1.25, 1.18),
+        finger_effort=(-0.28, -0.27),
         torso_pitch=0.06,
         pelvis_quat_wxyz=q_start,
         pelvis_pos=np.array([0.0, 0.0, 0.775], dtype=np.float64),
     )
+    # Onboard bilateral Dex1 clamp detector distinguishes clamped rim from empty jaws or unlifted grips.
+    assert detect_tote_clamped_onboard(p_start) is True
+    assert detect_tote_clamped_onboard(replace(p_start, finger_shaft_rad=(0.62, 1.25))) is False
+    assert detect_tote_clamped_onboard(replace(p_start, finger_effort=(-0.02, -0.28))) is False
+    assert (
+        detect_tote_clamped_onboard(
+            replace(p_start, grips=np.array([[0.34, 0.14, 0.05], [0.34, -0.14, 0.05]]))
+        )
+        is False
+    )
+
     goal = SkillGoal(
         verb="carry",
         target_id="/world/Handling/Tote",
@@ -1055,12 +1075,18 @@ def test_walk_with_tote_and_composed_deliver_policy_zero_privileged() -> None:
         metadata={"goal_xy_m": (1.5, -2.0), "dest_yaw_rad": -0.5 * np.pi, "dest_standoff_m": 0.425},
     )
     walk.reset(goal, p_start)
+    # Preserves nonzero tote yaw at handoff instead of wrenching wide-yaw totes square.
+    assert abs(walk._handoff_yaw) > 0.10
     act0 = walk.act(p_start, sensors=None, privileged=None)
     assert isinstance(act0, SkillAction)
-    # Backing up straight backward along -start_fwd -> negative vx, jaws stayed closed (0.0).
-    assert float(act0.drive[0]) < -0.10
-    assert act0.openings == (0.0, 0.0)
-    assert act0.done is False
+    # Initial handoff_hold_s keeps feet planted before backing up, then backs up along -start_fwd.
+    assert float(np.linalg.norm(act0.drive)) < 1e-9
+    act_walk = act0
+    for _ in range(7):
+        act_walk = walk.act(p_start, sensors=None, privileged=None)
+    assert float(act_walk.drive[0]) < -0.10
+    assert act_walk.openings == (0.0, 0.0)
+    assert act_walk.done is False
 
     # Verify ComposedDeliverTotePolicy transitions grasp -> walk (will_infer=False) -> set_down -> done.
     class _OneStepPolicy:
@@ -1096,6 +1122,36 @@ def test_walk_with_tote_and_composed_deliver_policy_zero_privileged() -> None:
     a3 = comp.act(p_start)
     assert a3.done is True
     assert g_pol.calls == 1 and w_pol.calls == 1 and s_pol.calls == 1
+
+    # Verify automatic retry via retry_ready when first grasp misses rim, and safe stop on exhausted retries.
+    p_empty = replace(p_start, finger_shaft_rad=(0.60, 0.60), finger_effort=(0.0, 0.0))
+    comp_retry = ComposedDeliverTotePolicy(
+        _OneStepPolicy(True), _OneStepPolicy(False), _OneStepPolicy(True), max_grasp_retries=1
+    )
+    comp_retry.reset(goal, p_empty)
+    a_miss = comp_retry.act(p_empty)
+    assert a_miss.done is False and comp_retry.active_stage == "retry_ready"
+    assert comp_retry.grasp_retry_count == 1
+    p_settled_ready = replace(
+        p_empty,
+        grips=np.array([[0.20, 0.23, -0.13], [0.20, -0.23, -0.13]], dtype=np.float64),
+        torso_pitch=0.16,
+    )
+    for _ in range(30):
+        comp_retry.act(p_settled_ready)
+        if comp_retry.active_stage == "grasp_tote":
+            break
+    assert comp_retry.active_stage == "grasp_tote"
+    # Second attempt still unclamped -> aborts safely at Desk 10 (never enters walk_with_tote).
+    a_abort = comp_retry.act(p_empty)
+    assert a_abort.done is True and comp_retry.active_stage == "done"
+
+    # Verify sample_live_drift is deterministic and within expected Desk-10 drift envelope.
+    d1 = sample_live_drift(12345)
+    d2 = sample_live_drift(12345)
+    assert d1 == d2
+    assert -0.045 <= d1.robot_dx_m <= 0.035 and -0.11 <= d1.robot_dyaw_rad <= 0.11
+    assert -0.045 <= d1.tote_dx_m <= 0.025 and -0.10 <= d1.tote_dyaw_rad <= 0.10
 
 
 def test_flow_matching_dinov2_and_spatial_goal_heatmap_end_to_end(tmp_path: Path) -> None:

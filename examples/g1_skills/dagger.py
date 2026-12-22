@@ -47,18 +47,30 @@ from dimos.robot.unitree.g1.skill_control import (
 from examples.g1_skills.act_policy import VisuomotorSkillPolicy
 from examples.g1_skills.benchmarks import (
     generate_carry_split,
+    generate_grasp_tote_split,
     generate_pick_split,
     generate_place_split,
+    generate_set_down_tote_split,
     grade_carry,
+    grade_grasp_tote,
     grade_pick,
     grade_place,
+    grade_set_down_tote,
 )
 from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
 from examples.g1_skills.demo_dataset import save_episode_h5
-from examples.g1_skills.harness import DecisionRecord, G1SkillHarness, load_reference_config
+from examples.g1_skills.harness import (
+    DecisionRecord,
+    G1SkillHarness,
+    load_reference_config,
+    sample_live_drift,
+)
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
-from examples.g1_skills.visuomotor_codec import DEFAULT_IMAGE_SIZE
+from examples.g1_skills.tote_skills import (
+    PrivilegedGraspToteTeacher,
+    PrivilegedSetDownToteTeacher,
+)
 
 
 class FailureGuidedSampler:
@@ -217,6 +229,7 @@ class InterventionDAggerPolicy:
                 proprio=proprio,
                 sensors=sensors if sensors is not None else SkillSensorPacket(),
                 action=expert_action,
+                privileged=privileged,
             )
         )
 
@@ -329,8 +342,11 @@ def _dagger_worker_batch(
     handback_ratio: float,
     always_takeover_after_intervene: bool,
     collect_on_pass: bool,
-    image_size: tuple[int, int],
+    image_size: tuple[int, int] | None,
     wide: bool = False,
+    live_drift: bool = False,
+    ready_stance_prefix_fraction: float = 0.0,
+    max_carry_retries: int | None = None,
 ) -> list[dict[str, Any]]:
     base_cfg = load_reference_config(Path(reset_json))
     ep_dir = Path(output_dir) / "episodes"
@@ -369,6 +385,28 @@ def _dagger_worker_batch(
             randomize_camera_noise=True,
             wide=wide,
         )
+    elif skill == "grasp_tote":
+        pool_cases = generate_grasp_tote_split(
+            base_cfg,
+            "train",
+            count=pool_size,
+            start_idx=start_idx,
+            randomize_physics=True,
+            randomize_delays=True,
+            randomize_camera_noise=True,
+            wide=wide,
+        )
+    elif skill == "set_down_tote":
+        pool_cases = generate_set_down_tote_split(
+            base_cfg,
+            "train",
+            count=pool_size,
+            start_idx=start_idx,
+            randomize_physics=True,
+            randomize_delays=True,
+            randomize_camera_noise=True,
+            wide=wide,
+        )
     else:
         raise ValueError(f"Unsupported skill: {skill}")
 
@@ -377,6 +415,9 @@ def _dagger_worker_batch(
         device=device,
         temporal_ensemble_k=temporal_ensemble_k,
         exec_horizon=exec_horizon,
+    )
+    eff_image_size = (
+        tuple(student.config.image_size) if image_size is None else tuple(image_size)
     )
     pick_student = (
         VisuomotorSkillPolicy.from_checkpoint(
@@ -424,6 +465,58 @@ def _dagger_worker_batch(
                         slot_local_xy=case.target_slot_local_xy,
                     ).passed
                 )
+            elif skill == "grasp_tote":
+                drift = sample_live_drift(int(case.config.seed)) if live_drift else None
+                rng_pref = np.random.default_rng([int(case.config.seed), 42_911])
+                use_prefix = (
+                    ready_stance_prefix_fraction > 0.0
+                    and float(rng_pref.random()) < ready_stance_prefix_fraction
+                )
+                pref_pitch = float(rng_pref.uniform(-0.02, 0.22)) if use_prefix else 0.16
+                if use_prefix:
+                    from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
+
+                    pref_pol = ReadyStancePolicy(
+                        retract_s=0.25, lower_s=0.65, max_settle_s=0.35, target_pitch=pref_pitch
+                    )
+                    pref_goal = SkillGoal(
+                        verb="reset", target_id="ready_stance", metadata={"transition": "ready_stance"}
+                    )
+                    probe_stages = harness.run_chained_episode(
+                        case.config,
+                        [(pref_goal, pref_pol, 2.5), (case.goal, student, 16.0)],
+                        post_done_hold_ticks=25,
+                        hide_privileged=(True, True),
+                        render_stages=(False, True),
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                    )
+                    probe_res = probe_stages[-1]
+                else:
+                    probe_res = harness.run_episode(
+                        case.config,
+                        case.goal,
+                        student,
+                        max_seconds=16.0,
+                        post_done_hold_ticks=25,
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                        hide_privileged=True,
+                    )
+                probe_passed = grade_grasp_tote(probe_res, case_id=case.case_id).passed
+            elif skill == "set_down_tote":
+                probe_res = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    student,
+                    max_seconds=9.0,
+                    post_done_hold_ticks=25,
+                    stage_set_down=case.staging,
+                    hide_privileged=True,
+                )
+                probe_passed = grade_set_down_tote(
+                    probe_res, case_id=case.case_id, goal_xy_m=case.goal_xy_m
+                ).passed
             else:
                 probe_res = harness.run_episode(
                     case.config,
@@ -498,6 +591,85 @@ def _dagger_worker_batch(
                         ).passed
                     )
                     goal_for_save = case.place_goal
+                elif skill == "grasp_tote":
+                    carry_cfg = (
+                        CarryTeacherConfig(max_rim_retries=max_carry_retries)
+                        if max_carry_retries is not None
+                        else CarryTeacherConfig(max_rim_retries=2)
+                    )
+                    teacher = PrivilegedGraspToteTeacher(carry_cfg)
+                    dagger_pol = InterventionDAggerPolicy(
+                        student,
+                        teacher,
+                        intervene_pos_m=intervene_pos_m,
+                        intervene_open=intervene_open,
+                        intervene_vel=intervene_vel,
+                        intervene_streak=intervene_streak,
+                        min_takeover_steps=min_takeover_steps,
+                        handback_ratio=handback_ratio,
+                        always_takeover_after_intervene=always_takeover_after_intervene,
+                    )
+                    if use_prefix:
+                        from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
+
+                        pref_pol = ReadyStancePolicy(
+                            retract_s=0.25,
+                            lower_s=0.65,
+                            max_settle_s=0.35,
+                            target_pitch=pref_pitch,
+                        )
+                        pref_goal = SkillGoal(
+                            verb="reset",
+                            target_id="ready_stance",
+                            metadata={"transition": "ready_stance"},
+                        )
+                        stages_res = harness.run_chained_episode(
+                            case.config,
+                            [(pref_goal, pref_pol, 2.5), (case.goal, dagger_pol, 18.0)],
+                            post_done_hold_ticks=25,
+                            hide_privileged=(True, False),
+                            render_stages=(False, True),
+                            load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                            extra_drift=drift,
+                        )
+                        res = stages_res[-1]
+                    else:
+                        res = harness.run_episode(
+                            case.config,
+                            case.goal,
+                            dagger_pol,
+                            max_seconds=18.0,
+                            post_done_hold_ticks=25,
+                            load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                            extra_drift=drift,
+                        )
+                    rescue_passed = grade_grasp_tote(res, case_id=case.case_id).passed
+                    goal_for_save = case.goal
+                elif skill == "set_down_tote":
+                    teacher = PrivilegedSetDownToteTeacher(CarryTeacherConfig())
+                    dagger_pol = InterventionDAggerPolicy(
+                        student,
+                        teacher,
+                        intervene_pos_m=intervene_pos_m,
+                        intervene_open=intervene_open,
+                        intervene_vel=intervene_vel,
+                        intervene_streak=intervene_streak,
+                        min_takeover_steps=min_takeover_steps,
+                        handback_ratio=handback_ratio,
+                        always_takeover_after_intervene=always_takeover_after_intervene,
+                    )
+                    res = harness.run_episode(
+                        case.config,
+                        case.goal,
+                        dagger_pol,
+                        max_seconds=9.0,
+                        post_done_hold_ticks=25,
+                        stage_set_down=case.staging,
+                    )
+                    rescue_passed = grade_set_down_tote(
+                        res, case_id=case.case_id, goal_xy_m=case.goal_xy_m
+                    ).passed
+                    goal_for_save = case.goal
                 else:
                     teacher = PrivilegedCarryTeacher(CarryTeacherConfig())
                     dagger_pol = InterventionDAggerPolicy(
@@ -538,7 +710,7 @@ def _dagger_worker_batch(
                         decisions=dagger_pol.labeled_records,
                         seed=int(case.config.seed),
                         source=f"dagger_r{round_idx:02d}",
-                        image_size=image_size,
+                        image_size=eff_image_size,
                         intervention_mask=mask,
                         extra_attrs={
                             "round": round_idx,
@@ -603,6 +775,9 @@ def run_dagger_round(
     collect_on_pass: bool = False,
     seed: int = 0,
     wide: bool = False,
+    live_drift: bool = False,
+    ready_stance_prefix_fraction: float = 0.0,
+    max_carry_retries: int | None = None,
 ) -> dict[str, Any]:
     """Run one failure-guided DAgger round, updating sampler state and saving rescue shards."""
     t0 = time.perf_counter()
@@ -642,8 +817,11 @@ def run_dagger_round(
             handback_ratio=handback_ratio,
             always_takeover_after_intervene=always_takeover_after_intervene,
             collect_on_pass=collect_on_pass,
-            image_size=DEFAULT_IMAGE_SIZE,
+            image_size=None,
             wide=wide,
+            live_drift=live_drift,
+            ready_stance_prefix_fraction=ready_stance_prefix_fraction,
+            max_carry_retries=max_carry_retries,
         )
     else:
         with ProcessPoolExecutor(
@@ -673,8 +851,11 @@ def run_dagger_round(
                     handback_ratio=handback_ratio,
                     always_takeover_after_intervene=always_takeover_after_intervene,
                     collect_on_pass=collect_on_pass,
-                    image_size=DEFAULT_IMAGE_SIZE,
+                    image_size=None,
                     wide=wide,
+                    live_drift=live_drift,
+                    ready_stance_prefix_fraction=ready_stance_prefix_fraction,
+                    max_carry_retries=max_carry_retries,
                 )
                 for bucket in buckets
                 if bucket
@@ -723,7 +904,11 @@ def run_dagger_round(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run SGS-guided Intervention-DAgger round")
-    parser.add_argument("--skill", choices=("pick", "place", "carry"), required=True)
+    parser.add_argument(
+        "--skill",
+        choices=("pick", "place", "carry", "grasp_tote", "set_down_tote"),
+        required=True,
+    )
     parser.add_argument("--reset-json", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--pick-checkpoint", type=Path, default=None)
@@ -747,6 +932,9 @@ def main() -> None:
     parser.add_argument("--collect-on-pass", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--wide", action="store_true")
+    parser.add_argument("--live-drift", action="store_true")
+    parser.add_argument("--ready-stance-prefix-fraction", type=float, default=0.0)
+    parser.add_argument("--max-carry-retries", type=int, default=None)
     args = parser.parse_args()
 
     summary = run_dagger_round(
@@ -774,6 +962,9 @@ def main() -> None:
         collect_on_pass=args.collect_on_pass,
         seed=args.seed,
         wide=args.wide,
+        live_drift=args.live_drift,
+        ready_stance_prefix_fraction=args.ready_stance_prefix_fraction,
+        max_carry_retries=args.max_carry_retries,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "trials"}, indent=2))
 

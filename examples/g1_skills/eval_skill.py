@@ -54,7 +54,8 @@ from examples.g1_skills.benchmarks import (
     grade_set_down_tote,
 )
 from examples.g1_skills.carry_teacher import CarryTeacherConfig, PrivilegedCarryTeacher
-from examples.g1_skills.harness import G1SkillHarness, load_reference_config
+from examples.g1_skills.harness import G1SkillHarness, load_reference_config, sample_live_drift
+from examples.g1_skills.pack_and_deliver import ReadyStancePolicy
 from examples.g1_skills.pick_teacher import PickTeacherConfig, PrivilegedPickTeacher
 from examples.g1_skills.place_teacher import PlaceTeacherConfig, PrivilegedPlaceTeacher
 from examples.g1_skills.tote_skills import (
@@ -559,6 +560,8 @@ def _run_carry_worker_batch(
     exec_horizon: int = 1,
     wide: bool = False,
     start_idx: int = 0,
+    live_drift: bool = False,
+    ready_stance_prefix: bool = False,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     all_cases = generate_carry_split(
@@ -604,8 +607,9 @@ def _run_carry_worker_batch(
         else None
     )
     render_cameras = (policy_kind == "act") or (grasp_act is not None) or (set_down_act is not None)
-    hide_priv = (policy_kind == "act") and (
-        not use_composed or (grasp_act is not None and set_down_act is not None)
+    hide_priv = (
+        (policy_kind == "act" and not use_composed)
+        or (use_composed and grasp_act is not None and set_down_act is not None)
     )
     rows: list[dict[str, Any]] = []
 
@@ -628,15 +632,38 @@ def _run_carry_worker_batch(
                 policy = (
                     act_policy if act_policy is not None else PrivilegedCarryTeacher(carry_cfg)
                 )
-            result = harness.run_episode(
-                case.config,
-                case.goal,
-                policy,
-                max_seconds=max_seconds,
-                post_done_hold_ticks=25,
-                load_loose_into_tote_slot=case.sixth_slot_local_xy,
-                hide_privileged=hide_priv,
-            )
+            drift = sample_live_drift(int(case.config.seed)) if live_drift else None
+            if ready_stance_prefix:
+                from dimos.robot.unitree.g1.skill_control import SkillGoal
+
+                pref_pol = ReadyStancePolicy()
+                pref_goal = SkillGoal(
+                    verb="reset", target_id="ready_stance", metadata={"transition": "ready_stance"}
+                )
+                stage_results = harness.run_chained_episode(
+                    case.config,
+                    [
+                        (pref_goal, pref_pol, 3.0),
+                        (case.goal, policy, max_seconds),
+                    ],
+                    post_done_hold_ticks=25,
+                    hide_privileged=(True, hide_priv),
+                    render_stages=(False, render_cameras),
+                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                    extra_drift=drift,
+                )
+                result = stage_results[-1]
+            else:
+                result = harness.run_episode(
+                    case.config,
+                    case.goal,
+                    policy,
+                    max_seconds=max_seconds,
+                    post_done_hold_ticks=25,
+                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                    extra_drift=drift,
+                    hide_privileged=hide_priv,
+                )
             grade: CarryGrade = grade_carry(result, case_id=case.case_id)
             row = grade.to_dict()
             row.update(
@@ -647,6 +674,11 @@ def _run_carry_worker_batch(
                     else (
                         policy.phase if isinstance(policy, PrivilegedCarryTeacher) else "act"
                     )
+                ),
+                grasp_retries=(
+                    policy.grasp_retry_count
+                    if isinstance(policy, ComposedDeliverTotePolicy)
+                    else 0
                 ),
                 completed_by_policy=result.completed_by_policy,
                 decisions=result.decision_count,
@@ -683,11 +715,16 @@ def evaluate_carry(
     exec_horizon: int = 1,
     wide: bool = False,
     start_idx: int = 0,
+    live_drift: bool = False,
+    ready_stance_prefix: bool = False,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized 6-bottle Carry episodes across ``workers`` processes."""
     t_start = time.perf_counter()
     kwargs = dict(carry_kwargs or {})
-    cam_noise = (policy_kind == "act") if randomize_camera_noise is None else randomize_camera_noise
+    has_visuomotor = (
+        policy_kind == "act" or grasp_checkpoint is not None or set_down_checkpoint is not None
+    )
+    cam_noise = has_visuomotor if randomize_camera_noise is None else randomize_camera_noise
     workers = max(1, min(workers, count))
 
     buckets: list[list[int]] = [[] for _ in range(workers)]
@@ -718,6 +755,8 @@ def evaluate_carry(
             exec_horizon=exec_horizon,
             wide=wide,
             start_idx=start_idx,
+            live_drift=live_drift,
+            ready_stance_prefix=ready_stance_prefix,
         )
     else:
         with ProcessPoolExecutor(
@@ -744,6 +783,8 @@ def evaluate_carry(
                     exec_horizon=exec_horizon,
                     wide=wide,
                     start_idx=start_idx,
+                    live_drift=live_drift,
+                    ready_stance_prefix=ready_stance_prefix,
                 )
                 for bucket in buckets
                 if bucket
@@ -796,6 +837,8 @@ def _run_tote_subskill_worker_batch(
     exec_horizon: int = 1,
     wide: bool = False,
     start_idx: int = 0,
+    live_drift: bool = False,
+    ready_stance_prefix: bool = False,
 ) -> list[dict[str, Any]]:
     base_config = load_reference_config(Path(reset_json))
     if skill == "grasp_tote":
@@ -853,15 +896,40 @@ def _run_tote_subskill_worker_batch(
                         else PrivilegedGraspToteTeacher(carry_cfg)
                     )
                 )
-                result = harness.run_episode(
-                    case.config,
-                    case.goal,
-                    policy,
-                    max_seconds=max_seconds,
-                    post_done_hold_ticks=25,
-                    load_loose_into_tote_slot=case.sixth_slot_local_xy,
-                    hide_privileged=render_cameras,
-                )
+                drift = sample_live_drift(int(case.config.seed)) if live_drift else None
+                if ready_stance_prefix:
+                    from dimos.robot.unitree.g1.skill_control import SkillGoal
+
+                    pref_pol = ReadyStancePolicy()
+                    pref_goal = SkillGoal(
+                        verb="reset",
+                        target_id="ready_stance",
+                        metadata={"transition": "ready_stance"},
+                    )
+                    stage_results = harness.run_chained_episode(
+                        case.config,
+                        [
+                            (pref_goal, pref_pol, 3.0),
+                            (case.goal, policy, max_seconds),
+                        ],
+                        post_done_hold_ticks=25,
+                        hide_privileged=(True, render_cameras),
+                        render_stages=(False, render_cameras),
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                    )
+                    result = stage_results[-1]
+                else:
+                    result = harness.run_episode(
+                        case.config,
+                        case.goal,
+                        policy,
+                        max_seconds=max_seconds,
+                        post_done_hold_ticks=25,
+                        load_loose_into_tote_slot=case.sixth_slot_local_xy,
+                        extra_drift=drift,
+                        hide_privileged=render_cameras,
+                    )
                 grade_g: GraspToteGrade = grade_grasp_tote(result, case_id=case.case_id)
                 row = grade_g.to_dict()
             else:
@@ -922,6 +990,8 @@ def evaluate_tote_subskill(
     exec_horizon: int = 1,
     wide: bool = False,
     start_idx: int = 0,
+    live_drift: bool = False,
+    ready_stance_prefix: bool = False,
 ) -> dict[str, Any]:
     """Run ``count`` single-pass randomized ``GraspTote`` or ``SetDownTote`` trials."""
     t_start = time.perf_counter()
@@ -955,6 +1025,8 @@ def evaluate_tote_subskill(
             exec_horizon=exec_horizon,
             wide=wide,
             start_idx=start_idx,
+            live_drift=live_drift,
+            ready_stance_prefix=ready_stance_prefix,
         )
     else:
         with ProcessPoolExecutor(
@@ -980,6 +1052,8 @@ def evaluate_tote_subskill(
                     exec_horizon=exec_horizon,
                     wide=wide,
                     start_idx=start_idx,
+                    live_drift=live_drift,
+                    ready_stance_prefix=ready_stance_prefix,
                 )
                 for bucket in buckets
                 if bucket
@@ -1037,6 +1111,8 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=8)
     parser.add_argument("--start-idx", type=int, default=0)
     parser.add_argument("--wide", action="store_true")
+    parser.add_argument("--live-drift", action="store_true")
+    parser.add_argument("--ready-stance-prefix", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-seconds", type=float, default=None)
     parser.add_argument("--no-physics-rand", action="store_true")
@@ -1107,6 +1183,8 @@ def main() -> None:
             exec_horizon=args.exec_horizon,
             wide=args.wide,
             start_idx=args.start_idx,
+            live_drift=args.live_drift,
+            ready_stance_prefix=args.ready_stance_prefix,
         )
     else:
         summary = evaluate_carry(
@@ -1127,6 +1205,8 @@ def main() -> None:
             exec_horizon=args.exec_horizon,
             wide=args.wide,
             start_idx=args.start_idx,
+            live_drift=args.live_drift,
+            ready_stance_prefix=args.ready_stance_prefix,
         )
     rendered = json.dumps(summary, indent=2)
     if args.output is not None:

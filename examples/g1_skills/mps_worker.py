@@ -80,7 +80,7 @@ def _recv_obj(sock: socket.socket) -> Any:
     return pickle.loads(payload)
 
 
-def _warmup_policy(policy: Any, verb: SkillVerb) -> None:
+def _warmup_policy(policy: Any, verb: SkillVerb, *, subskill: str | None = None) -> None:
     w, h = policy.config.image_size
     dummy_proprio = SkillProprioception(
         ts=0.0,
@@ -93,7 +93,7 @@ def _warmup_policy(policy: Any, verb: SkillVerb) -> None:
         finger_effort=(0.0, 0.0),
         torso_pitch=0.0,
         pelvis_quat_wxyz=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
-        pelvis_pos=np.zeros(3, dtype=np.float64),
+        pelvis_pos=np.array([0.828, 0.520, 0.775], dtype=np.float64),
     )
     dummy_sensors = SkillSensorPacket(
         head_rgb=np.zeros((h, w, 3), dtype=np.uint8),
@@ -104,11 +104,17 @@ def _warmup_policy(policy: Any, verb: SkillVerb) -> None:
         right_wrist_rgb=np.zeros((h, w, 3), dtype=np.uint8),
         right_wrist_ts=0.0,
     )
+    meta: dict[str, Any] = {"slot_idx": 0}
+    if subskill is not None:
+        meta["subskill"] = subskill
+        if subskill == "set_down_tote":
+            meta["goal_xy_m"] = [1.253, 0.520]
+            meta["dest_height_m"] = 0.777
     dummy_goal = SkillGoal(
         verb=verb,
         target_id="warmup",
         hand=0 if verb in ("pick", "place") else None,
-        metadata={"slot_idx": 0},
+        metadata=meta,
     )
     policy.reset(dummy_goal, dummy_proprio)
     policy.act(dummy_proprio, sensors=dummy_sensors)
@@ -175,7 +181,8 @@ def _worker_main(fd: int) -> None:
                             exec_horizon=eh,
                         )
                         if warmup:
-                            _warmup_policy(pol, warmup_verb)
+                            sub = key if key in ("grasp_tote", "set_down_tote") else None
+                            _warmup_policy(pol, warmup_verb, subskill=sub)
                         policies[key] = pol
                     _send_obj(sock, ("ok", {v: p.will_infer() for v, p in policies.items()}))
                 elif op == "reset":
