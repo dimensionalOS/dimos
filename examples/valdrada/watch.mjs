@@ -39,6 +39,7 @@ const support = live ? 'support' : 'windows';
 const { pose } = JSON.parse(await read(recording)).frames[0];
 const query = new URLSearchParams({
   shot: 1,
+  dp37: 0, // Keep the observer-defined near plane under trees in overhead view.
   hud: 0,
   lmwait: 150,
   near: 540,

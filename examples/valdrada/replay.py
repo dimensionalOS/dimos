@@ -35,6 +35,7 @@ class RecordingPlant(StreamingMujocoBackend):
     unsupported = 0
     peak_step = 0.0
     contact_steps = 0
+    _published = -1
     timeline: list[dict[str, Any]]
     windows: list[dict[str, Any]]
 
@@ -120,7 +121,7 @@ class RecordingPlant(StreamingMujocoBackend):
         last = self.timeline[count - 1]
         swap = last["swaps"]
         temp = out / "snapshot.tmp"
-        if getattr(self, "_published", -1) != swap:
+        if self._published != swap:
             patch = dict(swap=swap, **self.windows[swap])
             temp.write_text(
                 json.dumps(patch, default=lambda x: x.round(7).tolist(), allow_nan=False)
@@ -141,7 +142,7 @@ class RecordingPlant(StreamingMujocoBackend):
                 separators=(",", ":"),
             )
         )
-        with (out / "windows.json").open("w") as file:
+        with (out / "windows.tmp").open("w") as file:
             json.dump(
                 self.windows,
                 file,
@@ -149,6 +150,8 @@ class RecordingPlant(StreamingMujocoBackend):
                 allow_nan=False,
                 separators=(",", ":"),
             )
+        # The local viewer uses this rename to detect a completed recording.
+        (out / "windows.tmp").replace(out / "windows.json")
         report = dict(
             ticks=self.tick,
             elapsed_s=float(self.data.time),

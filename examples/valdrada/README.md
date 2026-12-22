@@ -75,10 +75,10 @@ fault, timeout, zero accepted commands or a final position error above 1 m.
   at 25 Hz for replay.
 - `windows.json` stores the collision geometry for each active window.
 
-[SimModule](../../dimos/sim2/module.py) steps MuJoCo at 500 Hz. At 50 Hz the
+[SimModule](../../dimos/sim2/module.py) steps MuJoCo at 500 Hz. At 250 Hz the
 [driver](demo_manhattan.py) receives simulated wheel encoder and body yaw rate
 samples projected from Sim2 state. It integrates odometry from a known start
-and follows surveyed waypoints by sending wheel velocity targets over an
+and follows surveyed waypoints by sending wheel velocity targets at 50 Hz over an
 in-process LCM bus. The driver also knows where to slow down in Harlem. The
 recorder uses simulator poses to evaluate and replay the run. The pilot has
 no live localization correction, perception or obstacle avoidance.
@@ -95,7 +95,8 @@ node examples/valdrada/watch.mjs "$VALDRADA" "$WORK/times-square" dusk
 
 Open the loopback URL printed by the server in a WebGL2 browser. Allow the
 client to load the city and warm its shaders. Press Play or drag the timeline.
-Overhead changes the camera. Collision shows the active triangles in mint
+Overhead looks below the tree canopy and cuts off tall objects.
+Collision shows the active triangles in mint
 and the obstacle hulls in amber, lifted by 18 mm for readability. Tire tread,
 rounded edges and labels are cosmetic. The viewer uses the pinned client's
 in-memory Vite module and leaves the checkout untouched.

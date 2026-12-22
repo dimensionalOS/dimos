@@ -54,7 +54,8 @@ class Driver:
         self.previous_yaw_rate = 0.0
         self.progress = 0.0
 
-    def control(self, t: float, encoders: float, gyro: float) -> tuple[float, ...]:
+    def observe(self, t: float, encoders: float, gyro: float) -> None:
+        """Integrate the gyro at the sensor rate, including between commands."""
         dt = t - self.last
         self.last = t
         angle = dt * (gyro + self.previous_yaw_rate) * 0.5
@@ -67,6 +68,8 @@ class Driver:
         )
         self.encoders = encoders
         self.yaw += angle
+
+    def control(self, t: float) -> tuple[float, ...]:
         if t < 0.6 or self.finished is not None:
             return (0.0,) * 4
         # The route is a local reference polyline. Project odometry to it.
@@ -133,7 +136,7 @@ def run(
         scene=rover.scene((0.0, 0.0, rover.RADIUS + 0.005), pilot.yaw),
         backend=lambda: plant,
         dt_ns=2_000_000,
-        observation_hz=50.0,
+        observation_hz=250.0,
         pace_to_wall_time=realtime,
     )
     commands = LCMTransport[ActionCommand]("actions", ActionCommand, url="memq://")
@@ -144,7 +147,10 @@ def run(
     errors: list[Exception] = []
     rng = np.random.default_rng(42)
 
+    next_action_ns = 0
+
     def sample(state: WorldState) -> None:
+        nonlocal next_action_ns
         try:
             h = state.header
             t = h.time_ns * 1e-9
@@ -154,8 +160,12 @@ def run(
             base = body_rows(state)[state.body_ids.index("world/chassis")]
             gyro = Rotation.from_quat(base[ORIENTATION]).inv().apply(base[ANGULAR_VELOCITY])
             encoder = float(np.mean(joints.position))
+            pilot.observe(t, encoder, float(gyro[2] + rng.normal(0, 0.0001)))
+            if h.time_ns < next_action_ns:
+                return
+            next_action_ns = h.time_ns + 20_000_000
             names = tuple("world/" + wheel for wheel in rover.WHEELS)
-            velocity = pilot.control(t, encoder, float(gyro[2] + rng.normal(0, 0.0001)))
+            velocity = pilot.control(t)
             zero = (0.0,) * 4
             rows = interfaces(
                 JointTargets(
@@ -218,6 +228,8 @@ def run(
         status = sim.status()
         status.update(elapsed_wall_s=elapsed, paced=realtime, speed_m_s=speed, slow_zone=slow_zone)
         if plant.tick:
+            if live:
+                plant.publish_latest(out)
             status.update(target_error_m=float(np.linalg.norm(plant.data.qpos[:2] - path[-1])))
         plant.save(out, status)
     print(status)

@@ -131,10 +131,15 @@ def test_simmodule_crosses_tile_seam_and_records_active_surfaces(tmp_path: Path)
         _write(tmp_path, tile, sidewalk=vertices.tobytes())
     points = City(tmp_path).route((501.0, -100.0), (523.0, -100.0))
     out = tmp_path / "run"
-    run(tmp_path, points, out, speed=1.5, realtime=False)
+    run(tmp_path, points, out, speed=1.5, realtime=False, live=True)
     report = json.loads((out / "report.json").read_text())
     windows = json.loads((out / "windows.json").read_text())
     recording = json.loads((out / "travel.json").read_text())
+    latest = json.loads((out / "latest.json").read_text())
+    support = json.loads((out / "support.json").read_text())
+    assert latest["frames"] == recording["frames"][-1:]
+    assert support["swap"] == len(windows) - 1
+    assert support["colliders"] == windows[-1]["colliders"]
     assert len(windows) == report["swaps"] + 1 > 2
     assert report["rejected"] == 0
     assert report["status"]["accepted_commands"] > 0
