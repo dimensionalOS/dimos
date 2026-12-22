@@ -178,7 +178,9 @@ def test_v4l2_sets_single_frame_buffer_before_mode_setup(mocker: pytest_mock.Moc
     capture.get.side_effect = [15.0, 640.0, 480.0]
     mocker.patch("sys.platform", "linux")
     mocker.patch("dimos.hardware.sensors.camera.webcam.threading.Thread")
-    webcam = Webcam(camera_index="/dev/v4l/by-id/usb-JR0001-video-index0", width=640, height=480, fps=15.0)
+    webcam = Webcam(
+        camera_index="/dev/v4l/by-id/usb-JR0001-video-index0", width=640, height=480, fps=15.0
+    )
 
     webcam.start()
 

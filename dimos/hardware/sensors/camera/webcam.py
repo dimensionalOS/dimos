@@ -111,14 +111,20 @@ class Webcam(CameraHardware):
 
         # Set camera properties
         self._v4l2_backend = backend == cv2.CAP_V4L2
-        if self._v4l2_backend and self.config.buffer_size is not None and self.config.buffer_size > 0:
+        if (
+            self._v4l2_backend
+            and self.config.buffer_size is not None
+            and self.config.buffer_size > 0
+        ):
             self._capture.set(cv2.CAP_PROP_BUFFERSIZE, self.config.buffer_size)  # type: ignore[attr-defined]
         self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)  # type: ignore[attr-defined]
         self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)  # type: ignore[attr-defined]
         if self.config.fps > 0:
             self._capture.set(cv2.CAP_PROP_FPS, self.config.fps)  # type: ignore[attr-defined]
         negotiated_fps = self._capture.get(cv2.CAP_PROP_FPS)  # type: ignore[attr-defined]
-        self._negotiated_fps = float(negotiated_fps) if isinstance(negotiated_fps, (int, float)) else 0.0
+        self._negotiated_fps = (
+            float(negotiated_fps) if isinstance(negotiated_fps, (int, float)) else 0.0
+        )
         logger.info(
             "Webcam %s requested %.1fHz %dx%d; negotiated %.1fHz %dx%d",
             self.config.camera_index,
