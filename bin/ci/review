@@ -99,14 +99,28 @@ CONTEXT_WINDOW = 872000  # tokens, the most Codex allows: compacting a conversat
 # What a cancelled job must not leave running.
 children: set[asyncio.subprocess.Process] = set()
 git_allowed = True
+pause = ""  # see command
 
 
 def log(message: str) -> None:
     print(message, flush=True)
 
 
+def command(text: str) -> None:
+    """Give the runner one workflow command, and have it take no other.
+
+    It takes them from the job's output: a line that starts with "::", or "##[" anywhere
+    in one. The pull request can word most of that output: its files' names in git's
+    messages, its setup's output, an agent's commands and findings.
+    """
+    global pause
+    resume = f"::{pause}::\n" if pause else ""
+    pause = secrets.token_hex(16)
+    log(f"{resume}{text}\n::stop-commands::{pause}")
+
+
 def annotate(level: str, message: str) -> None:
-    log(f"::{level}::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+    command(f"::{level}::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
 
 
 def take_token() -> str:
@@ -411,8 +425,8 @@ def box_env(job: Job, config: Config) -> dict[str, str]:
 
 
 def agent_env(job: Job, config: Config, renew: bool) -> dict[str, str]:
-    """The environment of a Codex agent. Its commands inherit it without the Git settings
-    (see codex_exec), and with the job's home as HOME: the runner's Codex policy sets that."""
+    """The environment of a Codex agent. Its commands inherit it without the Git settings,
+    and with the job's home as HOME (see codex_exec)."""
     env = own_env(job) | git_settings(GIT_HARDENING)
     # Codex's own git finds no global configuration in its home. Its commands' git
     # may read the one in theirs.
@@ -436,7 +450,8 @@ async def start(
 
 
 def stop(process: asyncio.subprocess.Process) -> None:
-    """Kill a process's group: the process, and what it started and left running."""
+    """Kill a process's group. What it ran in the sandbox ends with it, in whatever session:
+    a sandbox is a process namespace of its own, and dies with the Codex that made it."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -522,13 +537,9 @@ async def set_up(job: Job, config: Config) -> int | None:
     """Run the pull request's setup in the sandbox. Returns its exit status."""
     if not config.setup:
         return 0
-    log("::group::" + shlex.join(config.setup) + ", in the sandbox")
-    # The output below is the pull request's: the runner must not take commands from it.
-    pause = secrets.token_hex(16)
-    log(f"::stop-commands::{pause}")
+    command("::group::" + shlex.join(config.setup) + ", in the sandbox")
     status = await finished(await in_box(job, config, config.setup))
-    log(f"::{pause}::")
-    log("::endgroup::")
+    command("::endgroup::")
     return status
 
 
@@ -602,6 +613,9 @@ async def codex_exec(
     # GIT_HARDENING is for Codex's own git. Its commands would inherit all of it but the
     # GIT_CONFIG_KEY_* names, which Codex withholds like a credential's, and git stops there.
     argv += ["-c", 'shell_environment_policy.exclude=["GIT_CONFIG_*"]']
+    # Nor do they get Codex's HOME, which is this script's and hidden from the sandbox:
+    # theirs is the job's home, where the setup left its caches.
+    argv += ["-c", f"shell_environment_policy.set.HOME={json.dumps(str(job.job_home))}"]
     argv += ["-o", str(last)]
     if schema:
         argv += ["--output-schema", str(schema)]
@@ -1274,9 +1288,12 @@ def main() -> int:
     config = load_config(job)
     comment = Comment(job, token)
 
-    log(f"::group::Check out pull request #{job.number} at {job.merge}")
+    # One stream from here on. The runner reads standard error apart from standard output,
+    # and may take a line of git's there ahead of the command() written before it.
+    os.dup2(1, 2)
+    command(f"::group::Check out pull request #{job.number} at {job.merge}")
     change = check_out(job)
-    log("::endgroup::")
+    command("::endgroup::")
     log(
         f"{change.stat or 'No changes.'} Review agents on this runner: {'yes' if job.login else 'no'}."
     )
