@@ -243,6 +243,26 @@ def _run_in_docker(
     )
 
 
+@app.command("compare")
+def compare(
+    before: Path = typer.Argument(exists=True, file_okay=False, help="Run before the change"),
+    after: Path = typer.Argument(exists=True, file_okay=False, help="Run after the change"),
+) -> None:
+    """Compare two run folders: what broke, what was fixed, and what to check first."""
+    from dimos.evals.compare import compare_runs, save_answer
+
+    try:
+        report = compare_runs(before, after)
+    except (OSError, ValueError, KeyError) as error:
+        needs = "Each folder needs the results.jsonl of a run."
+        raise typer.BadParameter(f"{error}. {needs}") from error
+    typer.echo(report)
+    try:
+        save_answer(before, after, report)
+    except OSError as error:
+        typer.echo(f"The answer was not saved: {error}", err=True)
+
+
 @app.command("list")
 def list_() -> None:
     """List the eval suites."""

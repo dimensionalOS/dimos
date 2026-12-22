@@ -58,8 +58,8 @@ docker/evals/eval-runs/dimos/recordings/<run-id>/      one per dimos boot, i.e. 
 With a custom `COMPOSE_FILE`, relative `EVAL_RUNS_DIR` paths start in the
 directory containing the first Compose file.
 
-Each case's result names its recording folder, so its `memory.db` and
-`rerun.rrd` are one lookup away. Open a case's visualization with
+Each case's `recording` in `results.jsonl` is the path of its `memory.db` from the
+run dir, with `rerun.rrd` beside it. Open a case's visualization with
 `rerun docker/evals/eval-runs/dimos/recordings/<run-id>/rerun.rrd`.
 
 ## Rerun recording

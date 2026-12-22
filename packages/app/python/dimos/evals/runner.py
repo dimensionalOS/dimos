@@ -37,6 +37,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
+from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -96,6 +97,8 @@ class EvalRunner(Configurable):
     def __init__(self, **kwargs: Any) -> None:
         Configurable.__init__(self, **kwargs)
         self._run_dir: Path | None = None
+        self._recording: str | None = ""  # of the case being run
+        self._settled_s = 0.0  # the same case: see EvalResult
 
     def run(
         self,
@@ -171,9 +174,14 @@ class EvalRunner(Configurable):
         trajectory: Trajectory | None = None
         agent_duration_s = 0.0
         tools: list[str] = []
+        self._recording, self._settled_s = "", 0.0
         try:
             try:
                 env = case.environment.start(agent.config.modules, requires_mcp=agent.requires_mcp)
+                if not case.environment.has_robot:
+                    self._recording = None
+                elif path := env.artifacts.get("recording"):
+                    self._recording = os.path.relpath(path.resolve(), self.run_dir.resolve())
                 tools = list(
                     dict.fromkeys(agent.available_tools(tuple(_tools_exposed(env.mcp_url))))
                 )
@@ -193,6 +201,7 @@ class EvalRunner(Configurable):
                     agent_duration_s = time.monotonic() - started
                 _write_trajectory(case_dir, trajectory, tools)
                 case.environment.settle(max(0.0, case.timeout_s - agent_duration_s))
+                self._settled_s = time.monotonic() - started
             finally:
                 case.environment.stop()
             if violation := forbidden_call(
@@ -218,11 +227,17 @@ class EvalRunner(Configurable):
                     agent_duration_s=agent_duration_s,
                     error=f"missing artifacts: {missing}",
                 )
-            grade = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
+            graded_bodies: list[str] = []
+            asked = bodies_asked_for.set(graded_bodies)
+            try:
+                grade = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
+            finally:
+                bodies_asked_for.reset(asked)
             if not isinstance(grade, OperatorAnswer):
-                return self._result(
+                result = self._result(
                     case, t0, trajectory, agent_duration_s=agent_duration_s, score=grade
                 )
+                return replace(result, graded_bodies=tuple(dict.fromkeys(graded_bodies)))
             unknown = grade == OperatorAnswer.UNKNOWN
             result = self._result(
                 case,
@@ -259,7 +274,10 @@ class EvalRunner(Configurable):
             passed=bool(score >= case.threshold) and not error,
             duration_s=time.monotonic() - t0,
             agent_duration_s=agent_duration_s,
+            settled_s=self._settled_s,
             error=error,
+            recording=self._recording,
+            attached=getattr(case.environment.config, "attach", False),
         )
         if trajectory is None:
             return result

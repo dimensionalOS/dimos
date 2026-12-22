@@ -31,13 +31,90 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 | file | what |
 |---|---|
 | `manifest.json` | immutable, versioned run inputs: source, ordered selected case IDs, explicit agent arguments, runner settings, and Git state |
-| `results.jsonl` | one row per case, saved as the case ends: score, steps, tokens, seconds, `ended_by`, trajectory path |
+| `results.jsonl` | one row per case, saved as the case ends: score, steps, tokens, seconds, `ended_by`, trajectory path, `recording`, the path of its recording from this directory (null without a robot), and `attached`, whether that robot ran before the case |
 | `summary.json` | aggregate outcomes. A run that was stopped has none |
 | `<case_id>/trajectory.json` | the run in Harbor's [ATIF](https://www.harborframework.com/docs/agents/trajectory-format) format
 | `<case_id>/raw/NNN-request.json`, `NNN-response.json` | the exact payload sent to and received from the provider for every call |
 
 To generate deterministic image questions from recordings, see
 [Visual Question Answering](/packages/app/docs/usage/vqa.md).
+
+## Compare two runs
+
+After a change, run the suite again and compare the two run directories:
+
+```bash skip
+dimos evals compare ~/.local/state/dimos/evals/run-<before> ~/.local/state/dimos/evals/run-<after>
+```
+
+Two simulated runs of the same pick, the first with the part 24 mm out of place:
+
+```text
+Safe to keep the change? Cannot tell yet: 1 passed this time, but the setup changed.
+passed, cause unknown: 1
+Changed: suite A_try_x+24mm -> A2_pass_normal_place.
+PASSED, CAUSE UNKNOWN
+  xarm_pick_cylinder
+    SETUP CHANGED BETWEEN RUNS
+    Before: missed. orange_cylinder started 24.0 mm from where it started in the later run
+    After:  passed
+    Photos: the start, BEFORE on the left and AFTER on the right
+            ~/.local/state/dimos/evals/compare/<before>_<after>_<id>/001_xarm_pick_cylinder.png
+    Next:   find out what moved orange_cylinder. Leave the motion alone for now.
+            Do not credit your change for this pass: the start was different.
+```
+
+Whether a case passed is its own scorer's word, or the operator's. The recordings add what a score
+cannot say:
+
+- **Did the robot move at all?** If no joint did, the report says so first and does not credit the
+  robot.
+- **Did the setup move?** Each body tracked on `body_poses` is compared as it was just before the
+  robot first moved. A shift of more than 1 mm or 1 degree is a changed setup. If a case missed or
+  its result changed, and one of the runs has no such reading, the report says that it cannot tell.
+- **Did something move after the robot stopped?** An object has 1 second to settle. If it then moves
+  more than 4 mm or 10 degrees within a second, it may have dropped or been pushed, so a pass is not
+  credited. A slower push goes unnoticed, because a loosely held part creeps too.
+- **Does the score count?** If a scorer uses the position of an object, its case is not measured, so
+  neither broken nor fixed, when that object was lost before the robot stopped, when the clock jumped
+  back so that its last reading is uncertain, or when the recording is more than a second shorter
+  than the run. The same goes for a miss when the object was first seen after the robot had moved,
+  and for a pass when it had risen by more than 4 mm before.
+
+The report also shows what the two `manifest.json` files say was changed. If both runs of a case have
+pictures of the start, and its result changed or its setup has to be checked by eye, it gets one
+photo of both starts with a row for each camera. A picture from the first quarter second counts as
+the start.
+
+**Could it be luck?** One run of each cannot rule that out. If a case matters, run it three times
+before the change and three times after it. If all six runs have the same chance to pass, three
+misses and then three passes come up at most 2 times in 100. That only holds for a case you picked
+beforehand, and if one run does not affect the next.
+
+A run that was stopped after its first case can be compared too. The cases it did not get to are told
+as not run.
+
+The answer is also saved in `compare/` next to the AFTER run, for a viewer of the runs. The file
+`<before>_<after>_<id>.json` has `before` and `after` (lists of run directory names, or of whole paths
+if both have the same name), `folders` (both whole paths), `answer` (one line) and `report`. Comparing
+the same two runs again replaces it.
+
+Only compare runs from people you trust. Opening a dimOS recording can run code that was saved in it,
+as with a Python pickle.
+
+What it cannot see:
+
+- Whether the robot moved at all, if its recording has no `coordinator_joint_state`, as with a Go2.
+- What happened in a case with `attach=True`, because the recording covers more than that case. It
+  then compares the results and only checks that the object was tracked at all.
+- Whether a motion was the agent's. If an arm goes home at startup or shutdown while its joints are
+  recorded, the report takes that for the start or the end of its work.
+- Objects the suite does not track, where the robot itself started, and who moved a part while the
+  robot was moving. "Leave the setup alone for now" says what to check first, not what is ruled out.
+- When the robot let go, if its tool is not one of the joints in `coordinator_joint_state`. A part
+  released by a vacuum cup looks as if it moved by itself.
+- Anything about the setup in a question about an old recording, which has no robot. For those cases
+  it compares only the results.
 
 ## Baseline without dimOS versus dimcode + dimOS
 

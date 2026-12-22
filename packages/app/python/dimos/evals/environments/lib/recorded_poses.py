@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import math
 from typing import TYPE_CHECKING, Any, cast
 
@@ -25,6 +26,11 @@ if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion
     from dimos.msgs.geometry_msgs.Transform import Transform
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+
+# Every body a grader asks for, found or not. Scorers turn a missing one into a 0, the score of a
+# miss, so the runner keeps the names to tell the two apart.
+bodies_asked_for: ContextVar[list[str]] = ContextVar("bodies_asked_for")
 
 
 def is_finite_pose(position: Vector3, rotation: Quaternion) -> bool:
@@ -54,6 +60,7 @@ def first_body_transform(recording: Store, body: str) -> Transform:
 
 
 def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
+    bodies_asked_for.get([]).append(body)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
