@@ -825,16 +825,6 @@ numerics, above). tract needs no shared library on the board, runs the same grap
 every op these 15 models use; the transformer runners skip tract's graph optimizer (it mis-shapes their command Tile)
 and run the typed graph, at about 0.2-2 ms per step on an M-series Mac.
 
-## The controller as a board service (`rust/service`, `controller/service.py`)
-
-rl_deploy is a system service and basic_server / the blueprint are its clients, so a run that stops leaves the robot
-as it is. Ours does the same as `m20-controller.service` on AOS (the module binary, its stdin line from launch.json,
-streams under `dimos/m20_controller/`); a run reaches it through `M20ControllerClient` (the m20 blueprint runs the in-run module instead), whose stop only
-zeroes the velocity. Stopping the unit lies a standing robot down first (its SIGTERM path, at most
-`safety.shutdown_lie_down_max_s`), as does stopping the in-run module.
-Hazard, as with rl_deploy: a run restart no longer resets the controller, so a fault's blocked standing request, a
-usage mode and a gait persist into the next run until a different motion command or mode arrives.
-
 ## basic_server in front of the controller (`src/basic_server.rs`)
 
 basic_server (md5 538e34f2) sits between the app / navigation and rl_deploy; ours is the same layer in the controller:
