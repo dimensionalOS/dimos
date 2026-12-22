@@ -1,0 +1,13 @@
+# The modules of dimos-robots that do not import with only what dimos-robots declares, each
+# with the module it misses. Every other module of the wheel has to import. onnxruntime is in
+# the extra `onnx`: the tools that replay the walking policy of the M20 run on it, and all
+# but the runner import the runner.
+dimos.simulation.m20_policy_sim.controller onnxruntime
+dimos.simulation.m20_policy_sim.golden onnxruntime
+dimos.simulation.m20_policy_sim.replay onnxruntime
+dimos.simulation.m20_policy_sim.run_all onnxruntime
+dimos.simulation.m20_policy_sim.runner onnxruntime
+dimos.simulation.m20_policy_sim.sequences onnxruntime
+dimos.simulation.m20_policy_sim.server onnxruntime
+dimos.simulation.m20_policy_sim.shadow_summary onnxruntime
+dimos.simulation.m20_policy_sim.world onnxruntime

@@ -4,6 +4,8 @@ set -euo pipefail
 
 bin/build-test-natives
 bin/fetch-test-data
+# The DimSim tests fail on a frontend built from older sources.
+bin/dimsim-prepare
 
 . .venv/bin/activate
 export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/dimos-test-clis/node_modules/.bin:$PATH"
