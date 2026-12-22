@@ -111,21 +111,15 @@ def test_enrich_captions_reports_missing_key_without_calling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     index = _index_with_objects()
-    called = {"n": 0}
-
-    def boom(i: int, t: float, b64: str) -> tuple[str, str]:
-        called["n"] += 1
-        raise AssertionError("should not run")
-
     monkeypatch.setattr(
         "dimos.agents.graph.captions.openai_api_key",
         lambda: None,
     )
-    summary = enrich_captions(index, caption_fn=boom, require_api_key=True)
+    summary = enrich_captions(index, require_api_key=True)
     assert summary["hook"] == "caption_keyframe"
     assert summary["ran"] is False
     assert summary["reason"] == "missing_openai_api_key"
-    assert called["n"] == 0
+    assert index.frame_summary(0)["caption"] is None
 
 
 def test_enrich_relations_cleans_owned_temp_dir(
@@ -168,6 +162,26 @@ def test_enrich_rooms_stream_agnostic_no_tar() -> None:
     assert index.describe(0)["room"]["name"] == "room_0"
 
 
+def test_enrich_rooms_from_scannet_loads_places(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = tmp_path / "episode.tar"
+    scene.write_bytes(b"scene")
+    monkeypatch.setattr("dimos.agents.graph.enrich.default_scene_path", lambda episode: scene)
+    places = tmp_path / "moshi-places"
+    places.mkdir()
+    (places / "scene-both.json").write_text(
+        '{"rooms": [{"id": 2, "name": "kitchen", "objects": [0]}]}',
+        encoding="utf-8",
+    )
+    index = _index_with_objects()
+    summary = enrich_rooms_from_scannet(index, episode="episode", work_dir=tmp_path)
+    assert summary["ran"] is True
+    assert summary["backend"] == "scannet"
+    assert index.describe(0)["room"]["name"] == "kitchen"
+
+
 def test_enrich_rooms_from_scannet_missing_episode_scene(tmp_path: Path) -> None:
     index = _index_with_objects()
     summary = enrich_rooms_from_scannet(index, episode="missing-episode-xyz", work_dir=tmp_path)
@@ -175,7 +189,11 @@ def test_enrich_rooms_from_scannet_missing_episode_scene(tmp_path: Path) -> None
     assert "missing_scene" in str(summary.get("reason") or "")
 
 
-def test_enrich_index_stream_rooms_without_episode(tmp_path: Path) -> None:
+def test_enrich_index_stream_rooms_without_episode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dimos.agents.graph.captions.openai_api_key", lambda: None)
     index = _index_with_objects()
     summary = enrich_index(
         index,

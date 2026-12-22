@@ -73,13 +73,13 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
     builder: LiveGraphBuilder,
 ) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
-    builder._on_odom(_pose(0.0, 0.0))
-    builder._on_depth(_depth(0.0))
+    builder._on_odom(_pose(0.0, 1_700_000_000.0))
+    builder._on_depth(_depth(1_700_000_000.0))
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
-    builder._on_odom(_pose(5.0, 1.0))
-    builder._on_depth(_depth(1.0))
+    builder._on_odom(_pose(5.0, 1_700_000_001.0))
+    builder._on_depth(_depth(1_700_000_001.0))
 
     assert builder.process_pending() == 1
     first = builder._index.describe(0)
@@ -88,10 +88,36 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
     assert builder._index.labels() == {"oven": 1}
 
 
+def test_unmatched_pose_is_not_paired_with_a_later_color(builder: LiveGraphBuilder) -> None:
+    builder._on_odom(_pose(5.0, 0.0))
+    builder._on_depth(_depth(0.0))
+    builder._on_color(_color(1.0))
+    assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+
+
+def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+        sparse_stride=1,
+        pose_is_optical=False,
+    )
+    try:
+        body = _pose(0.0, 1.0)
+        optical = builder._optical_pose(body)
+        assert optical.z == pytest.approx(0.03738, abs=1e-4)
+        assert optical.x == pytest.approx(0.37646, abs=1e-4)
+    finally:
+        builder.stop()
+
+
 def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: Path) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
-    builder._on_odom(_pose(0.0, 0.0))
-    builder._on_depth(_depth(0.0))
+    builder._on_odom(_pose(0.0, 1_700_000_000.0))
+    builder._on_depth(_depth(1_700_000_000.0))
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
@@ -106,11 +132,11 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
     )
     restarted.set_segmenter(_BoxSegmenter())
     assert restarted.restore_memory() is True
-    restarted._on_odom(_pose(0.0, 0.0))
-    restarted._on_depth(_depth(0.0))
+    restarted._on_odom(_pose(0.0, 1_700_000_000.0))
+    restarted._on_depth(_depth(1_700_000_000.0))
     restarted._on_color_camera_info(info)
     restarted._on_depth_camera_info(info)
-    restarted._on_color(_color(1_700_000_100.0))
+    restarted._on_color(_color(1_700_000_000.0))
     restarted.process_pending()
     snapshot = restarted._index.snapshot()
     restarted.stop()

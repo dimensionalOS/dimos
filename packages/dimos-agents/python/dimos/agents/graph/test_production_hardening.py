@@ -107,7 +107,7 @@ def test_replay_source_requires_episode_config() -> None:
 
 def test_memory_dir_is_episode_scoped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
-        "dimos.agents.graph.memory_store.dimos_data",
+        "dimos.agents.graph.memory_store.dimos_write_data",
         lambda: tmp_path,
     )
     live = default_memory_dir()
@@ -378,4 +378,4 @@ def test_optional_scannet_second_episode_smoke() -> None:
     assert second_path.name == f"{second}.tar"
     assert default_memory_dir(scope=first) != default_memory_dir(scope=second)
     assert "002-scannet-scene0709_00" not in _BLUEPRINTS_PY.read_text(encoding="utf-8")
-    _ = dimos_data()
+    assert dimos_data().name

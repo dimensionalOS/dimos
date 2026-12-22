@@ -19,6 +19,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from dimos.utils.data import get_generated_data_dir
+
 
 def dimos_data() -> Path:
     """Data dir for recordings, memory JSON, and optional ScanNet tars."""
@@ -26,6 +28,19 @@ def dimos_data() -> Path:
     if env:
         return Path(env).expanduser()
     return Path.home() / "dimos-data"
+
+
+def dimos_write_data() -> Path:
+    """Writable root for graph memory and replay reports.
+
+    ``DIMOS_DATA`` stays writable on this layout. ``DIMOS_DATA_DIR`` is read-only,
+    so generated outputs go to the DimOS state directory instead.
+    """
+    if os.environ.get("DIMOS_DATA"):
+        return Path(os.environ["DIMOS_DATA"]).expanduser()
+    if os.environ.get("DIMOS_DATA_DIR"):
+        return get_generated_data_dir()
+    return dimos_data()
 
 
 def openeqa_tars() -> Path:

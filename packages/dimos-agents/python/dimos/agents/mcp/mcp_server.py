@@ -19,6 +19,7 @@ import concurrent.futures
 import errno
 import json
 import os
+import re
 import socket
 import time
 from typing import TYPE_CHECKING, Any
@@ -58,13 +59,33 @@ _SSE_KEEPALIVE_INTERVAL = 20.0  # seconds
 # `_can_wait` in `_handle_tools_call`).
 DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 
+_LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$", re.IGNORECASE)
+
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=_LOCAL_ORIGIN.pattern,
     allow_methods=["POST", "GET"],
     allow_headers=["*"],
 )
+
+
+def origin_allowed(origin: str | None) -> bool:
+    """Browser calls may read MCP only from a local page. Non-browser clients send no Origin."""
+    if origin is None or origin == "":
+        return True
+    return _LOCAL_ORIGIN.fullmatch(origin) is not None
+
+
+def _reject_foreign_origin(request: Request) -> JSONResponse | None:
+    if origin_allowed(request.headers.get("origin")):
+        return None
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": "Origin not allowed"}},
+        status_code=403,
+    )
+
+
 app.state.skills = []
 app.state.skills_by_name = {}
 app.state.rpc_calls = {}
@@ -276,6 +297,9 @@ async def handle_request(
 
 @app.post("/mcp")
 async def mcp_endpoint(request: Request) -> Response:
+    rejected = _reject_foreign_origin(request)
+    if rejected is not None:
+        return rejected
     raw = await request.body()
     try:
         body = json.loads(raw)
@@ -327,7 +351,7 @@ def _fan_out_to_sse_queues(msg: dict[str, Any]) -> None:
 
 
 @app.get("/mcp")
-async def mcp_sse_endpoint() -> StreamingResponse:
+async def mcp_sse_endpoint(request: Request) -> Response:
     """Persistent server-to-client SSE channel for MCP notifications.
 
     This is the Streamable-HTTP transport's out-of-band channel for
@@ -335,6 +359,9 @@ async def mcp_sse_endpoint() -> StreamingResponse:
     so the subscription is live for the full client session and independent
     of any particular ``tools/call`` request.
     """
+    rejected = _reject_foreign_origin(request)
+    if rejected is not None:
+        return rejected
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     # Remember the loop so the LCM subscriber (running on an LCM thread)
     # can schedule queue.put via run_coroutine_threadsafe.

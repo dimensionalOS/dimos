@@ -32,7 +32,9 @@ from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import load_memory, resolve_memory_dir, save_memory
 from dimos.agents.graph.observation import (
     GraphObservation,
+    compose_pose,
     intrinsic_from_camera_info,
+    optical_mount,
     pose_from_odom,
     sparsify_depth,
 )
@@ -49,6 +51,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -80,6 +83,12 @@ class LiveGraphBuilderConfig(ModuleConfig):
     # ScanNet replay room enrich (requires enrich_episode + tar).
     enrich_rooms_backend: str = "stream"
     enrich_episode: str | None = None
+    # Live M20 pose is the body. Replay ScanNet pose is already the depth camera.
+    pose_is_optical: bool = True
+    replay_memory: bool = False
+    camera_xyz: tuple[float, float, float] = (0.37646, 0.0, 0.03738)
+    camera_base_frame: str = "base_link"
+    camera_optical_frame: str = "front_camera_optical"
 
 
 class LiveGraphBuilder(Module):
@@ -101,6 +110,7 @@ class LiveGraphBuilder(Module):
     sparse_depth: In[Image]
     color_camera_info: In[CameraInfo]
     depth_camera_info: In[CameraInfo]
+    tf: In[TFMessage]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -134,11 +144,19 @@ class LiveGraphBuilder(Module):
         self._enriched = False
         self._enrich_lock = threading.Lock()
         self._last_enrich: dict[str, Any] = {}
+        self._ready = threading.Event()
+        self._camera_mount = optical_mount(self.config.camera_xyz)
 
     @rpc
     def start(self) -> None:
         super().start()
         self.restore_memory()
+        if self.config.segment and self._segmenter is None and self._labels() is None:
+            raise RuntimeError(
+                "graph segmenter "
+                f"{self.config.segmenter_backend!r} is unavailable; install the graph extra "
+                "(torch and transformers) or set segmenter_backend to none"
+            )
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color)))
         self.register_disposable(Disposable(self.odom.subscribe(self._on_odom)))
         self.register_disposable(Disposable(self.slam_odom.subscribe(self._on_slam_odom)))
@@ -176,24 +194,31 @@ class LiveGraphBuilder(Module):
                 daemon=True,
             )
             self._enrich_thread.start()
+        self._ready.set()
 
     @rpc
     def stop(self) -> None:
+        self._ready.clear()
         self._stop.set()
         self._work.set()
         thread = self._fallback_thread
         if thread is not None:
-            thread.join(timeout=2.0)
+            thread.join(timeout=30.0)
         idle = self._idle_thread
         if idle is not None:
             idle.join(timeout=2.0)
         ingest = self._ingest_thread
         if ingest is not None:
-            ingest.join(timeout=2.0)
+            ingest.join(timeout=30.0)
         enrich = self._enrich_thread
         if enrich is not None:
-            enrich.join(timeout=2.0)
-        if self.config.enrich and self._index.has_frames() and not self._enriched:
+            enrich.join(timeout=30.0)
+        if (
+            self.config.enrich
+            and self._index.has_frames()
+            and not self._enriched
+            and (enrich is None or not enrich.is_alive())
+        ):
             self.enrich_memory()
         self._persist()
         super().stop()
@@ -221,8 +246,8 @@ class LiveGraphBuilder(Module):
             self._frame_id = self._index.next_frame_id()
             logger.info("graph memory reloaded from %s", self._memory_dir)
             if self.config.enrich and self._index.needs_enrichment():
-                # Reload skips already-seen times, so fill empty fields in place.
-                self.enrich_memory()
+                # Fill empty fields after subscriptions are up, not during start.
+                logger.info("graph memory needs enrichment after reload")
         else:
             logger.info("graph memory empty or missing at %s", self._memory_dir)
         return loaded
@@ -270,6 +295,12 @@ class LiveGraphBuilder(Module):
         """Last enrich summary, or empty when enrich has not run."""
         return json_dumps(self._last_enrich)
 
+    @rpc
+    def ready(self) -> bool:
+        """True after subscriptions are registered and the builder can accept frames."""
+        return self._ready.is_set()
+
+    @rpc
     def ingest_observation(self, observation: GraphObservation) -> None:
         """Shared live/replay entry. Replay and stream callbacks both land here."""
         if self._index.has_time(observation.t):
@@ -353,6 +384,8 @@ class LiveGraphBuilder(Module):
 
     def process_pending(self) -> int:
         """Pair buffered stream samples and ingest ready keyframes."""
+        if self._stop.is_set():
+            return 0
         processed = 0
         while True:
             observation = self._pop_ready_observation()
@@ -377,12 +410,12 @@ class LiveGraphBuilder(Module):
 
     def _on_odom(self, pose: PoseStamped) -> None:
         with self._lock:
-            self._poses.append(pose)
+            self._poses.append(self._optical_pose(pose))
         self._work.set()
 
     def _on_slam_odom(self, odom: Odometry) -> None:
         with self._lock:
-            self._poses.append(pose_from_odom(odom))
+            self._poses.append(self._optical_pose(pose_from_odom(odom)))
         self._work.set()
 
     def _on_depth(self, depth: Image) -> None:
@@ -412,15 +445,22 @@ class LiveGraphBuilder(Module):
         with self._lock:
             if not self._colors or not self._poses or not self._depths:
                 return None
-            color = self._colors.popleft()
-            pose = _pop_match(self._poses, float(color.ts)) or self._poses.popleft()
-            depth = _pop_match(self._depths, float(pose.ts)) or self._depths.popleft()
+            color = self._colors[0]
+            pose = _match(self._poses, float(color.ts))
+            if pose is None:
+                _drop_older(self._poses, float(color.ts) - _PAIR_TOL_S)
+                if self._poses and float(self._poses[0].ts) > float(color.ts) + _PAIR_TOL_S:
+                    self._colors.popleft()
+                return None
+            depth = _match(self._depths, float(pose.ts))
+            if depth is None:
+                _drop_older(self._depths, float(pose.ts) - _PAIR_TOL_S)
+                return None
+            self._colors.popleft()
+            _pop_match(self._poses, float(color.ts))
+            _pop_match(self._depths, float(pose.ts))
             color_info = _pop_match(self._color_infos, float(pose.ts))
-            if color_info is None and self._color_infos:
-                color_info = self._color_infos.popleft()
             depth_info = _pop_match(self._depth_infos, float(pose.ts))
-            if depth_info is None and self._depth_infos:
-                depth_info = self._depth_infos.popleft()
             frame_id = self._frame_id
             self._frame_id += 1
         color_k = (
@@ -481,9 +521,33 @@ class LiveGraphBuilder(Module):
         )
 
     def _memory_scope(self) -> str | None:
-        return (
+        explicit = (
             self.config.memory_scope or self.config.enrich_episode or self.config.fallback_episode
         )
+        if explicit:
+            return explicit
+        if self.config.replay_memory:
+            return "replay"
+        return None
+
+    def _optical_pose(self, pose: PoseStamped) -> PoseStamped:
+        if self.config.pose_is_optical:
+            return pose
+        return compose_pose(pose, self._camera_mount_matrix())
+
+    def _camera_mount_matrix(self) -> Any:
+        port = getattr(self, "tf", None)
+        if port is not None and getattr(port, "_transport", None) is not None:
+            try:
+                found = self.tfbuffer.get_transform(
+                    self.config.camera_base_frame,
+                    self.config.camera_optical_frame,
+                )
+            except Exception:
+                found = None
+            if found is not None:
+                return found.to_matrix()
+        return self._camera_mount
 
     def _labels(self) -> GraphSegmenter | None:
         if not self.config.segment:
@@ -533,6 +597,22 @@ class LiveGraphBuilder(Module):
 
 def json_dumps(value: Any) -> str:
     return json.dumps(value)
+
+
+def _match(buf: deque[Any], ts: float) -> Any | None:
+    best: Any | None = None
+    best_dt = _PAIR_TOL_S
+    for item in buf:
+        dt = abs(float(getattr(item, "ts", 0.0)) - ts)
+        if dt <= best_dt:
+            best_dt = dt
+            best = item
+    return best
+
+
+def _drop_older(buf: deque[Any], cutoff: float) -> None:
+    while buf and float(getattr(buf[0], "ts", 0.0)) < cutoff:
+        buf.popleft()
 
 
 def _pop_match(buf: deque[Any], ts: float) -> Any | None:

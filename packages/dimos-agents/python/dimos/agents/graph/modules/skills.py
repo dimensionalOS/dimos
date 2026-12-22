@@ -16,14 +16,34 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 from typing import Any
 
 from dimos.agents.annotation import skill
 from dimos.agents.graph.index import LOOK_K, GraphIndex
 from dimos.agents.graph.protocols.graph_index_spec import GraphIndexSpec
+from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module
+
+
+@dataclass
+class LookFramesResult(SkillResult):
+    """Keyframe look result. Images travel as MCP image content, not JSON text."""
+
+    images: list[str] = field(default_factory=list)
+
+    def agent_encode(self) -> list[dict[str, Any]]:
+        content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(self.to_json())}]
+        for jpeg in self.images:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{jpeg}"},
+                }
+            )
+        return content
 
 
 class GraphSkillContainer(Module):
@@ -94,7 +114,7 @@ class GraphSkillContainer(Module):
         id: int | None = None,
         frame_ids: list[int] | None = None,
         k: int = LOOK_K,
-    ) -> str:
+    ) -> LookFramesResult:
         """Up to k RGB keyframes for an object or explicit frame ids.
 
         Args:
@@ -104,17 +124,29 @@ class GraphSkillContainer(Module):
         """
         memory = self._memory()
         rows = memory.look_frames(oid=id, frame_ids=frame_ids, k=k)
-        filled = []
+        frames: list[dict[str, Any]] = []
+        images: list[str] = []
         for row in rows:
             frame_id = row.get("frame_id")
-            if frame_id is not None and not row.get("image_b64"):
+            jpeg = row.get("image_b64")
+            if frame_id is not None and not jpeg:
                 jpeg = self._graph.frame_jpeg_b64(int(frame_id))
-                if jpeg:
-                    row = dict(row)
-                    row["image_b64"] = jpeg
-                    row.pop("error", None)
-            filled.append(row)
-        return _dump(filled)
+            summary = {
+                "frame_id": frame_id,
+                "t": row.get("t"),
+                "room": row.get("room"),
+                "objects": list(row.get("objects") or []),
+            }
+            if jpeg:
+                images.append(str(jpeg))
+            elif row.get("error"):
+                summary["error"] = row["error"]
+            frames.append(summary)
+        return LookFramesResult(
+            message=f"Loaded {len(images)} keyframe image(s)",
+            metadata={"frames": frames},
+            images=images,
+        )
 
     @rpc
     def index_snapshot(self) -> str:

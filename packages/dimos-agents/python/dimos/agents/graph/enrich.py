@@ -29,7 +29,7 @@ import shutil
 import tempfile
 from typing import Any, Literal
 
-from dimos.agents.graph.artifacts import default_scene_path
+from dimos.agents.graph.artifacts import default_episode_dir, default_scene_path, rooms_by_object
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.relations import build_relations
 from dimos.utils.logging_config import setup_logger
@@ -68,11 +68,11 @@ def enrich_rooms_from_scannet(
 ) -> dict[str, Any]:
     """Optional ScanNet room adapter. Live rooms stay on the stream backend.
 
-    The metric-map places pipeline is not part of this graph agent. When a
-    ScanNet tar is present, callers still get a structured skip rather than a
-    silent stream-room fill labeled as ScanNet geometry.
+    Loads ``moshi-places/scene-both.json`` from the episode artifact dir when
+    that file is already present. The metric-map places pipeline itself is not
+    rebuilt here. A missing places file is a structured skip, not a stream-room
+    fill labeled as ScanNet geometry.
     """
-    del work_dir
     records = [row for row in index.objects_records() if row.get("center")]
     if not records:
         return {"ran": False, "reason": "no_object_centers", "n_rooms": 0, "n_objects": 0}
@@ -86,13 +86,25 @@ def enrich_rooms_from_scannet(
             "n_rooms": 0,
             "n_objects": 0,
         }
-    logger.info("graph ScanNet room enrich skipped: places pipeline is not part of the graph agent")
+    episode_dir = work_dir or default_episode_dir(episode)
+    rooms = rooms_by_object(episode_dir)
+    if not rooms:
+        logger.info("graph ScanNet room enrich skipped: no scene-both.json under %s", episode_dir)
+        return {
+            "ran": False,
+            "backend": "scannet",
+            "reason": "missing_scannet_places",
+            "n_rooms": 0,
+            "n_objects": 0,
+            "scene": str(scene_path),
+        }
+    filled = index.apply_rooms(rooms)
+    names = {str(room.get("name") or "") for room in rooms.values() if room}
     return {
-        "ran": False,
+        "ran": True,
         "backend": "scannet",
-        "reason": "missing_scannet_places_adapter",
-        "n_rooms": 0,
-        "n_objects": 0,
+        "n_rooms": len({name for name in names if name}),
+        "n_objects": filled,
         "scene": str(scene_path),
     }
 
@@ -107,7 +119,8 @@ def enrich_captions(
     """Caption persisted keyframe JPEGs via a small live caption helper."""
     from dimos.agents.graph.captions import caption_keyframe, openai_api_key
 
-    if require_api_key and not openai_api_key():
+    # A caller-supplied caption_fn is a test/offline hook and does not need a key.
+    if caption_fn is None and require_api_key and not openai_api_key():
         logger.warning("graph caption enrich skipped: OPENAI_API_KEY missing")
         return {
             "ran": False,

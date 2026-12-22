@@ -65,6 +65,12 @@ whisper = [
     # application picks one of the two.
     "faster-whisper>=1.0.0",
 ]
+graph = [
+    # OneFormer object names for m20-graph-agent. Default install leaves search empty
+    # unless this extra is present; the live builder refuses to start without it.
+    "torch",
+    "transformers",
+]
 
 # dimos-agents is the command that an MCP client runs: `uvx dimos-agents run mcp-server`.
 # uvx only runs a command that is named like its package, and dimos belongs to dimos-core.

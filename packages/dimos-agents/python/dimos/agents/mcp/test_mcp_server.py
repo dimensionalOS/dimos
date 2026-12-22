@@ -24,7 +24,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
+from dimos.agents.mcp.mcp_server import McpServer, app, handle_request, origin_allowed
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
 
@@ -42,6 +42,13 @@ def _make_rpc_calls(
             mock_call.return_value = None
         rpc_calls[skill.func_name] = mock_call
     return rpc_calls
+
+
+def test_mcp_origin_allows_local_pages_and_clients_without_origin() -> None:
+    assert origin_allowed(None) is True
+    assert origin_allowed("http://127.0.0.1:9990") is True
+    assert origin_allowed("http://localhost:3000") is True
+    assert origin_allowed("https://example.com") is False
 
 
 def test_explicit_port_in_use_fails_without_fallback() -> None:

@@ -14,6 +14,7 @@
 
 from typing import Protocol
 
+from dimos.agents.graph.observation import GraphObservation
 from dimos.spec.utils import Spec
 
 
@@ -21,3 +22,7 @@ class GraphIndexSpec(Spec, Protocol):
     def index_snapshot(self) -> str: ...
 
     def frame_jpeg_b64(self, frame_id: int) -> str: ...
+
+    def ready(self) -> bool: ...
+
+    def ingest_observation(self, observation: GraphObservation) -> None: ...

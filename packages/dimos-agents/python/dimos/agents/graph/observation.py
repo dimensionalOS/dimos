@@ -104,6 +104,43 @@ def pose_from_odom(odom: Odometry) -> PoseStamped:
     return odom.to_pose_stamped()
 
 
+def compose_pose(base: PoseStamped, base_to_child: NDArray[np.float64]) -> PoseStamped:
+    """Apply a base-to-child 4x4 mount to a base pose. Result is the child pose."""
+    world = pose_matrix(base) @ np.asarray(base_to_child, dtype=np.float64)
+    return pose_stamped_from_matrix(world, float(base.ts), frame_id=base.frame_id or "map")
+
+
+def optical_mount(
+    xyz: tuple[float, float, float],
+    optical_xyzw: tuple[float, float, float, float] = (-0.5, 0.5, -0.5, 0.5),
+) -> NDArray[np.float64]:
+    """Base-to-optical transform: camera center, then the ROS optical rotation."""
+    mount = np.eye(4, dtype=np.float64)
+    mount[:3, :3] = Quaternion(*optical_xyzw).to_rotation_matrix()
+    mount[:3, 3] = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
+    return mount
+
+
+def scale_intrinsic(
+    intrinsic: NDArray[np.float64],
+    source_hw: tuple[int, int],
+    target_hw: tuple[int, int],
+) -> NDArray[np.float64]:
+    """Scale a color intrinsic onto a depth image of a different size."""
+    source_h, source_w = int(source_hw[0]), int(source_hw[1])
+    target_h, target_w = int(target_hw[0]), int(target_hw[1])
+    scaled = np.array(intrinsic, dtype=np.float64, copy=True)
+    if source_w <= 0 or source_h <= 0:
+        return scaled
+    sx = float(target_w) / float(source_w)
+    sy = float(target_h) / float(source_h)
+    scaled[0, 0] *= sx
+    scaled[0, 2] *= sx
+    scaled[1, 1] *= sy
+    scaled[1, 2] *= sy
+    return scaled
+
+
 def camera_info_from_intrinsic(
     intrinsic: NDArray[np.float64],
     *,

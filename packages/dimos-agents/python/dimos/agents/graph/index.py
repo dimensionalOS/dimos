@@ -30,6 +30,7 @@ from dimos.agents.graph.observation import (
     lift_bbox,
     lift_bbox_box,
     lift_uv,
+    scale_intrinsic,
 )
 
 SCHEMA = "dimos.retrieval_index.v1"
@@ -59,8 +60,10 @@ class GraphIndex:
         jpeg = _jpeg_b64(observation)
         with self._lock:
             visible: list[int] = []
+            claimed: set[int] = set()
             for det in detections:
-                oid = self._associate(det)
+                oid = self._associate(det, claimed)
+                claimed.add(oid)
                 visible.append(oid)
                 self._touch_object(oid, det, observation)
             room = _room_from_objects(self._objects, visible)
@@ -157,10 +160,15 @@ class GraphIndex:
         with self._lock:
             if not self._frames:
                 return False
-            has_room = any(obj.get("room") for obj in self._objects.values())
-            has_caption = any(frame.get("caption") for frame in self._frames.values())
-            has_relation = any(obj.get("relations") for obj in self._objects.values())
-            return not (has_room and has_caption and has_relation)
+            missing_caption = any(not frame.get("caption") for frame in self._frames.values())
+            missing_room = any(
+                obj.get("center") and not obj.get("room") for obj in self._objects.values()
+            )
+            has_box = any(obj.get("box") for obj in self._objects.values())
+            missing_relation = has_box and not any(
+                obj.get("relations") for obj in self._objects.values()
+            )
+            return missing_caption or missing_room or missing_relation
 
     def load_snapshot(self, index: dict[str, Any]) -> None:
         """Replace the live index with an already-built ``retrieval_index.v1``."""
@@ -402,8 +410,17 @@ class GraphIndex:
         if observation.sparse_depth is None or observation.pose is None:
             return det
         metric_k = observation.depth_intrinsic
-        if metric_k is None:
+        if metric_k is None and observation.color_intrinsic is not None:
             metric_k = observation.color_intrinsic
+            if observation.color is not None and observation.sparse_depth is not None:
+                color_hw = observation.color.data.shape[:2]
+                depth_hw = observation.sparse_depth.data.shape[:2]
+                if tuple(color_hw) != tuple(depth_hw):
+                    metric_k = scale_intrinsic(
+                        observation.color_intrinsic,
+                        (int(color_hw[0]), int(color_hw[1])),
+                        (int(depth_hw[0]), int(depth_hw[1])),
+                    )
         if metric_k is None:
             return det
         center = det.center
@@ -453,21 +470,29 @@ class GraphIndex:
             room=det.room,
         )
 
-    def _associate(self, det: GraphDetection) -> int:
+    def _associate(self, det: GraphDetection, claimed: set[int] | None = None) -> int:
+        taken = claimed or set()
         if det.object_id is not None:
             oid = int(det.object_id)
             self._next_id = max(self._next_id, oid + 1)
             return oid
         if det.center is not None:
+            best_oid: int | None = None
+            best_dist = _ASSOCIATE_M
             for oid, obj in self._objects.items():
+                if oid in taken:
+                    continue
                 if str(obj.get("label") or "") != det.label:
                     continue
                 center = obj.get("center")
                 if not center:
                     continue
                 dist = _distance(center, det.center)
-                if dist <= _ASSOCIATE_M:
-                    return oid
+                if dist <= best_dist:
+                    best_dist = dist
+                    best_oid = oid
+            if best_oid is not None:
+                return best_oid
         oid = self._next_id
         self._next_id += 1
         return oid

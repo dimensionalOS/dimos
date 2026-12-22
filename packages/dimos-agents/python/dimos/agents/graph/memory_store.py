@@ -19,13 +19,16 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import threading
+import uuid
 
 from dimos.agents.graph.index import GraphIndex
-from dimos.agents.graph.paths import dimos_data
+from dimos.agents.graph.paths import dimos_write_data
 
 INDEX_NAME = "retrieval_index.json"
 FRAMES_DIR = "frames"
 _BANK_ROOT = ("runs", "m20-graph-agent")
+_SAVE_LOCK = threading.Lock()
 
 
 def default_memory_dir(*, scope: str | None = None) -> Path:
@@ -35,7 +38,7 @@ def default_memory_dir(*, scope: str | None = None) -> Path:
     demo episode cannot poison a later live or other-episode run.
     """
     key = (scope or "live").strip() or "live"
-    return dimos_data().joinpath(*_BANK_ROOT, key, "memory")
+    return dimos_write_data().joinpath(*_BANK_ROOT, key, "memory")
 
 
 def resolve_memory_dir(
@@ -54,30 +57,32 @@ def index_path(directory: Path) -> Path:
 
 def save_memory(index: GraphIndex, directory: Path) -> Path:
     """Write the current index and keyframe JPEGs. Returns the index path."""
-    directory.mkdir(parents=True, exist_ok=True)
-    frames_dir = directory / FRAMES_DIR
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    snapshot = index.snapshot()
-    keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
-    for frame_id, payload in index.jpeg_items().items():
-        if int(frame_id) not in keep or not payload:
-            continue
-        target = frames_dir / f"{int(frame_id)}.jpg"
-        tmp = target.with_suffix(".jpg.tmp")
-        tmp.write_bytes(base64.b64decode(payload))
-        tmp.replace(target)
-    for stale in frames_dir.glob("*.jpg"):
-        try:
-            frame_id = int(stale.stem)
-        except ValueError:
-            continue
-        if frame_id not in keep:
-            stale.unlink(missing_ok=True)
-    path = index_path(directory)
-    tmp_index = path.with_suffix(".json.tmp")
-    tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
-    tmp_index.replace(path)
-    return path
+    with _SAVE_LOCK:
+        directory.mkdir(parents=True, exist_ok=True)
+        frames_dir = directory / FRAMES_DIR
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        snapshot = index.snapshot()
+        keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
+        token = uuid.uuid4().hex
+        for frame_id, payload in index.jpeg_items().items():
+            if int(frame_id) not in keep or not payload:
+                continue
+            target = frames_dir / f"{int(frame_id)}.jpg"
+            tmp = frames_dir / f"{int(frame_id)}.{token}.jpg.tmp"
+            tmp.write_bytes(base64.b64decode(payload))
+            tmp.replace(target)
+        for stale in frames_dir.glob("*.jpg"):
+            try:
+                frame_id = int(stale.stem)
+            except ValueError:
+                continue
+            if frame_id not in keep:
+                stale.unlink(missing_ok=True)
+        path = index_path(directory)
+        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
+        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+        tmp_index.replace(path)
+        return path
 
 
 def load_memory(index: GraphIndex, directory: Path) -> bool:

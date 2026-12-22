@@ -172,7 +172,10 @@ def _iter_scene(
             frame_id = int(frame.index)
             color = scene.color(frame)
             depth = sparsify_depth(scene.depth(frame), sparse_stride)
-            pose = pose_stamped_from_matrix(np.asarray(frame.pose, dtype=np.float64), frame.t)
+            pose_matrix = np.asarray(frame.pose, dtype=np.float64) @ np.asarray(
+                scene.depth_extrinsic, dtype=np.float64
+            )
+            pose = pose_stamped_from_matrix(pose_matrix, frame.t)
             yield GraphObservation(
                 frame_id=frame_id,
                 t=float(frame.t),

@@ -31,7 +31,7 @@ from typing import Any
 
 from dimos.agents.graph.artifacts import default_episode_dir, load_index
 from dimos.agents.graph.index import GraphIndex
-from dimos.agents.graph.paths import dimos_data
+from dimos.agents.graph.paths import dimos_write_data
 from dimos.agents.graph.replay_feed import iter_replay_observations
 from dimos.agents.graph.segment import (
     DEFAULT_SEGMENTER_BACKEND,
@@ -161,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
             index.load_snapshot(load_index(index_path))
 
     report = answer(index, search=args.search, describe_id=args.describe_id)
-    out = args.out or (dimos_data() / "runs" / "m20-graph-agent" / args.episode / "replay.json")
+    out = args.out or (
+        dimos_write_data() / "runs" / "m20-graph-agent" / args.episode / "replay.json"
+    )
     out.parent.mkdir(parents=True, exist_ok=True)
     snapshot_path = out.with_name("retrieval_index.json")
     snapshot_path.write_text(json.dumps(index.snapshot(), indent=2), encoding="utf-8")

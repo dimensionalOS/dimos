@@ -60,7 +60,9 @@ def test_search_skill_returns_json_hits(skills: GraphSkillContainer) -> None:
     assert described["label"] == "chair"
 
 
-def test_look_frames_skill_includes_jpeg(skills: GraphSkillContainer) -> None:
-    rows = json.loads(skills.look_frames(id=4, k=1))
-    assert rows[0]["frame_id"] == 0
-    assert rows[0]["image_b64"]
+def test_look_frames_skill_returns_image_content(skills: GraphSkillContainer) -> None:
+    result = skills.look_frames(id=4, k=1)
+    encoded = result.agent_encode()
+    assert result.metadata["frames"][0]["frame_id"] == 0
+    assert "image_b64" not in json.dumps(result.to_json())
+    assert any(item.get("type") == "image_url" for item in encoded)

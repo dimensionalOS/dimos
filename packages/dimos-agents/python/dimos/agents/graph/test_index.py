@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import numpy as np
+import pytest
 
 from dimos.agents.graph.index import SCHEMA, GraphIndex
 from dimos.agents.graph.observation import (
@@ -95,6 +96,47 @@ def test_load_snapshot_answers_from_built_index() -> None:
     index.load_snapshot(built)
     assert index.labels() == {"fridge": 1}
     assert index.describe(7)["room"]["name"] == "kitchen"
+
+
+def test_nearby_same_label_detections_keep_separate_ids() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="chair", center=[0.0, 0.0, 1.0]),
+                GraphDetection(label="chair", center=[0.2, 0.0, 1.0]),
+            ],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_lower_resolution_depth_uses_scaled_color_intrinsics() -> None:
+    index = GraphIndex()
+    color = np.zeros((8, 8, 3), dtype=np.uint8)
+    depth = np.full((4, 4), 1000, dtype=np.uint16)
+    color_k = np.array(
+        [[8.0, 0.0, 4.0, 0.0], [0.0, 8.0, 4.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=Image.from_numpy(color, format=ImageFormat.RGB, ts=1.0),
+            pose=pose,
+            sparse_depth=Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=1.0),
+            color_intrinsic=color_k,
+            detections=[GraphDetection(label="cup", bbox=(3, 3, 5, 5))],
+        )
+    )
+    center = index.describe(0)["center"]
+    assert center[0] == pytest.approx(0.0, abs=0.15)
+    assert center[1] == pytest.approx(0.0, abs=0.15)
 
 
 def test_sparsify_depth_keeps_strided_samples() -> None:
