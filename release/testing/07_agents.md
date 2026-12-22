@@ -1,6 +1,6 @@
 # 7. Agents, perception and evals
 
-Agent checks need the configured LLM credentials. Most run on replay data or in simulation. See the [agent docs](../../docs/capabilities/agents/index.md).
+Agent checks need the configured LLM credentials. Most run on replay data or in simulation. See the [agent docs](../../packages/dimos-agents/docs/capabilities/agents/index.md).
 
 ## 7.1 Local LLM backends and request tracing
 
@@ -115,7 +115,7 @@ Expected result: `state` goes from `not ready` to `ready`, and `localize` prints
 
 ## 7.7 Camera calibration and AprilTag markers
 
-Needs a webcam, a printed chessboard with 8 by 6 inner corners, and the tag from the first command printed at 100% scale. See [Camera calibration](../../docs/usage/camera_calibration.md).
+Needs a webcam, a printed chessboard with 8 by 6 inner corners, and the tag from the first command printed at 100% scale. See [Camera calibration](../../packages/dimos-perception/docs/usage/camera_calibration.md).
 
 ```bash
 uv run dimos apriltag --ids 0 --size-mm 100 --out apriltags.pdf
@@ -166,8 +166,8 @@ Expected result: `generate` prints "Generated N VQA case(s)" with the dataset di
 The `xarm6-worldbelief` hardware blueprint has a broken TF tree, so this check runs its `scan` and `recall` skills on a recorded xArm6 session. The first run downloads the detector and embedding models.
 
 ```bash
-uv sync --extra yolo --inexact
-uv run python -c "from dimos.utils.data import get_data; print(get_data('xarm6_worldbelief_realsense_d435i_stationery_calibrated/xarm6_worldbelief_20260729_203624_161992.db'))"
+uv sync --package dimos-models --extra yolo --inexact
+uv run python -c "from dimos.utils.data import get_data; print(get_data('05acc218484d7f2b8e4f1688962df90e/xarm6_worldbelief_realsense_d435i_stationery_calibrated/xarm6_worldbelief_20260729_203624_161992.db'))"
 uv run dimos --replay run world-belief-module mcp-server --daemon --worldbeliefmodule.db-path <printed-path>
 # The start prints "WorldBelief scan models warmed up" before it returns; no separate wait is needed.
 uv run dimos mcp call scan -j '{"prompt": ["book", "pen"]}' --timeout 300
