@@ -19,7 +19,7 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 | `dimos run unitree-go2-spatial` | Navigation + spatial memory |
 | `dimos run unitree-go2-detection` | Navigation + object detection |
 | `dimos --record run unitree-go2` | Navigation + record every stream to `recordings/<run-id>/memory.db` ([Recording](/packages/dimos-core/docs/usage/recording.md)) |
-| `dimos run unitree-go2-memory` | Navigation + record `lidar`/`odom`/`color_image` to `.db` |
+| `dimos run unitree-go2-memory` | Navigation + record `lidar`, `odom`, `color_image` and `camera_info` to SQLite (disabled during replay) |
 | `dimos --record run unitree-go2-joystick-record` | Teleop from the local keyboard window + record `joystick`, `cmd_vel` and every sensor; no mapper, viewer capped at 2 GB |
 | `dimos run unitree-go2 --map-file=<map>` | Navigation on a saved map (`<map>.map.db`) |
 | `dimos run unitree-go2-map` | Navigation on a map that every run extends and saves back (`map_go2`) |

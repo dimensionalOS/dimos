@@ -120,4 +120,4 @@ humancli
 > explore the space
 ```
 
-The agent subscribes to camera, LiDAR, and spatial memory streams. It sees what the robot sees.
+The agent can call the [`observe()` skill](/docs/capabilities/agents/vision.md) to request a camera frame. It does not receive a continuous video feed.

@@ -211,7 +211,6 @@ dimos run unitree-go2
 | Run command | What it does |
 |-------------|-------------|
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
-| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
 | `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
 | `dimos --replay run drone-basic` | Drone video + telemetry replay |
@@ -221,6 +220,8 @@ dimos run unitree-go2
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
 
 A checkout runs all of these. dimOS 0.0.16.post1 from PyPI needs its `drone` extra for the drone replays and its `manipulation` extra for the xArm7. There the xArm7 command takes no `--choice`. See [what to install](docs/installation/packages.md).
+
+To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](packages/dimos-core/docs/capabilities/memory/index.md).
 
 > Full blueprint docs: [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
 
@@ -263,6 +264,11 @@ dimos stop                                # Shut down
 | `teleop-hosted-go2-multicam` | Adds a second RealSense, operator-selectable, mux'd into one video track |
 
 > Full guide: [dimTELE](packages/dimos-teleop/docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](packages/dimos-teleop/python/dimos/teleop/hosted/README.md)
+
+For headset control and demonstration collection:
+
+- [Control a stationary Unitree G1 EDU’s arms with a Quest headset](packages/dimos-unitree/docs/platforms/humanoid/g1/index.md#4-start-g1-teleoperation) using local WebXR, not the hosted broker. This does not control walking.
+- [Collect OpenYAM arm demonstrations for imitation learning](packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md) with an existing Quest teleoperation setup, then export the episodes as a LeRobot dataset.
 
 # Usage
 
