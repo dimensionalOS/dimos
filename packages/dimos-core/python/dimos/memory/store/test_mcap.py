@@ -28,7 +28,7 @@ from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
-from dimos.memory.store.mcap import InvalidMcapError, McapStore
+from dimos.memory.store.mcap import InvalidMcapError, McapStore, _message_indexes
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
@@ -744,6 +744,19 @@ def _write_ticks(
                 channel_id=channel_id, log_time=log_time, publish_time=publish_time, data=b"tick"
             )
         writer.finish()
+
+
+def test_truncated_message_index(tmp_path: Path, mocker: Any) -> None:
+    path = tmp_path / "ticks.mcap"
+    _write_ticks(path, [(1, 1)], {})
+    with path.open("r+b") as source:
+        chunk = mcap_reader.make_reader(source).get_summary().chunk_indexes[0]
+        start = min(chunk.message_index_offsets.values())
+        source.truncate(start + chunk.message_index_length - 1)
+        read = mocker.spy(source, "read")
+        with pytest.raises(InvalidMcapError, match="message index"):
+            list(_message_indexes(source, chunk))
+        read.assert_not_called()
 
 
 @pytest.mark.parametrize("epoch", [100, 1_780_000_000])

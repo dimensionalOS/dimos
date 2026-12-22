@@ -784,7 +784,9 @@ def test_epoch_timestamps_order_ticks_that_share_one_float() -> None:
 
 def test_extracted_episode_copies_keep_exact_ticks_and_follow_new_bounds(tmp_path: Path) -> None:
     start_ts, start_ns = 1_780_000_000.25, 1_780_000_000_250_000_000
-    rows = [(start_ns + k * 10**9, start_ns + k * 10**9, float(k)) for k in range(4)]
+    rows = [
+        (start_ns + second * 10**9, start_ns + second * 10**9, float(second)) for second in range(4)
+    ]
     # One tick early, this row has the same public float as the episode start.
     early = (start_ns - 1, start_ns - 1, 9.0)
     source = tmp_path / "copies.mcap"

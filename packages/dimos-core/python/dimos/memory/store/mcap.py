@@ -37,13 +37,13 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
-import io
 from itertools import pairwise
 from math import inf, isfinite
 import os
 from pathlib import Path
 import re
 import shlex
+import struct
 from tempfile import SpooledTemporaryFile
 from typing import IO, TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
@@ -379,17 +379,35 @@ def _indexed_chunks(summary: Summary) -> list[ChunkIndex] | None:
 
 def _message_indexes(source: IO[bytes], chunk: ChunkIndex) -> Iterator[MessageIndex]:
     from mcap.data_stream import ReadDataStream
+    from mcap.exceptions import EndOfFile
     from mcap.opcode import Opcode
     from mcap.records import MessageIndex
 
-    source.seek(min(chunk.message_index_offsets.values()))
-    records = ReadDataStream(io.BytesIO(source.read(chunk.message_index_length)))
-    while records.count < chunk.message_index_length:
-        opcode, length = records.read1(), records.read8()
-        if opcode == Opcode.MESSAGE_INDEX:
-            yield MessageIndex.read(records)
-        else:
-            records.read(length)
+    start = min(chunk.message_index_offsets.values())
+    size = chunk.message_index_length
+    if start + size > os.fstat(source.fileno()).st_size:
+        raise InvalidMcapError(f"{source.name} has a truncated message index")
+    source.seek(start)
+    # MessageIndex reads fixed-width fields directly from the buffered file.
+    records = ReadDataStream(source)
+    try:
+        while records.count < size:
+            if size - records.count < _RECORD_PREFIX_BYTES:
+                raise InvalidMcapError(f"{source.name} has a truncated message index")
+            opcode, length = records.read1(), records.read8()
+            end = records.count + length
+            if end > size:
+                raise InvalidMcapError(f"{source.name} has a truncated message index")
+            if opcode == Opcode.MESSAGE_INDEX:
+                index = MessageIndex.read(records)
+                if records.count != end:
+                    raise InvalidMcapError(f"{source.name} has a damaged message index")
+                yield index
+            else:
+                while records.count < end:
+                    records.read(min(1024 * 1024, end - records.count))
+    except (EndOfFile, struct.error) as exc:
+        raise InvalidMcapError(f"{source.name} has a truncated message index") from exc
 
 
 def _payload_bytes(path: str, identity: os.stat_result) -> dict[str, int]:
