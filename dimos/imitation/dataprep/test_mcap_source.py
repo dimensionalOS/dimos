@@ -628,6 +628,45 @@ def test_fractional_fixed_rate_slots_preserve_sub_ns_distance_and_ties(
     assert info["quality"][0]["max_alignment_error_ms"] == pytest.approx(expected_error_ms)
 
 
+def test_explicit_range_includes_matching_decimal_endpoints(tmp_path: Path) -> None:
+    source = tmp_path / "decimal.mcap"
+    rows = [
+        (ns, ns, float(index)) for index, ns in enumerate((100_000_000, 200_000_000, 300_000_000))
+    ]
+    _write_command_recording(source, states=rows, commands=rows, statuses=[])
+    cfg = _command_config(source, tmp_path / "dataset.h5", rate_hz=10.0)
+    cfg.recording_schema.episodes = EpisodeExtractor(extractor="ranges", ranges=[(0.1, 0.3)])
+
+    with h5py.File(run_dataprep(cfg), "r") as dataset:
+        group = dataset["episodes/episode_000000"]
+        assert group["observation/state"][:, 0].tolist() == [0.0, 1.0, 2.0]
+        assert group["action/action"][:, 0].tolist() == [0.0, 1.0, 2.0]
+
+
+@pytest.mark.parametrize(("at_decimal", "expected"), [(True, 3.0), (False, 2.0)])
+def test_explicit_held_anchor_uses_observed_decimal_tick(
+    tmp_path: Path, at_decimal: bool, expected: float
+) -> None:
+    start, tick = 1_780_000_000.3, 1_780_000_000_300_000_000
+    # Adjacent ticks bracket the binary float but share its public timestamp.
+    prior = int(Fraction(start) * 1_000_000_000)
+    observed = tick if at_decimal else prior + 1
+    commands = [(prior, 2.0), (prior + 1, 9.0), (tick, 3.0), (tick + 1, 4.0)]
+    source = tmp_path / "held.mcap"
+    _write_command_recording(
+        source,
+        states=[(observed, observed, 3.0)],
+        commands=[(ns, ns, value) for ns, value in commands],
+        statuses=[],
+    )
+    cfg = _command_config(source, tmp_path / "dataset.h5")
+    cfg.recording_schema.episodes = EpisodeExtractor(extractor="ranges", ranges=[(start, start)])
+    cfg.recording_schema.sync.anchor = "action"
+
+    with h5py.File(run_dataprep(cfg), "r") as dataset:
+        assert dataset["episodes/episode_000000/action/action"][:, 0].tolist() == [expected]
+
+
 def test_explicit_sub_ns_ranges_preserve_fractional_origin_and_bounds(tmp_path: Path) -> None:
     one_s = 1_000_000_000
     frac_start = 1.00000000025

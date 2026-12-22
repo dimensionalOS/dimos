@@ -81,15 +81,22 @@ def _seconds_to_ns(timestamp: float) -> int:
 
 
 def _ns_ceil(timestamp: float) -> int:
-    """Smallest integer MCAP nanosecond at or after ``timestamp``."""
-    numerator, denominator = timestamp.as_integer_ratio()
-    return -((-numerator * _NS_PER_SECOND) // denominator)
+    """First MCAP tick whose public float timestamp is at least ``timestamp``."""
+    # Several uint64 ticks can share one float at epoch scale. Search in the
+    # same seconds representation as the stream so every tied tick is included.
+    lo, hi = 0, 1 << 64
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if mid / _NS_PER_SECOND < timestamp:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
 
 
 def _ns_floor(timestamp: float) -> int:
-    """Largest integer MCAP nanosecond at or before ``timestamp``."""
-    numerator, denominator = timestamp.as_integer_ratio()
-    return (numerator * _NS_PER_SECOND) // denominator
+    """Last MCAP tick before the next representable float timestamp."""
+    return _ns_ceil(math.nextafter(timestamp, math.inf)) - 1
 
 
 def _timestamp_ns_ratio(timestamp: float) -> tuple[int, int] | None:
@@ -618,7 +625,7 @@ def _source_messages(
                 or episode.end_ts == -math.inf
             ):
                 return
-            start_ns = _ns_ceil(start) if math.isfinite(start) else None
+            start_ns = _ns_ceil(float(start)) if math.isfinite(start) else None
             end_ns = _ns_floor(episode.end_ts) if math.isfinite(episode.end_ts) else None
         pending_ticks = deque(
             sorted(store._stream_with_ticks(stream, start_ns, end_ns), key=lambda item: item[0])
@@ -670,15 +677,32 @@ def _episode_features(
     store: Store,
     episode: Episode,
     streams: dict[str, FeatureSpec],
+    anchor: str,
     *,
     retain_values: bool,
 ) -> dict[str, _FeatureSeries]:
     validate_source_kinds(streams.values())
-    if isinstance(store, McapStore) and isinstance(episode, _McapEpisode):
-        episode = episode.model_copy(update={"start_ts": _TickTimestamp(episode._start_ns)})
+    decimal_start: _TickTimestamp | None = None
+    ordered = list(streams.items())
+    if isinstance(store, McapStore):
+        if isinstance(episode, _McapEpisode):
+            episode = episode.model_copy(update={"start_ts": _TickTimestamp(episode._start_ns)})
+        elif math.isfinite(episode.start_ts):
+            first, last = _ns_ceil(episode.start_ts), _ns_floor(episode.start_ts)
+            # A snapshot can anchor at the earliest tied tick.
+            if first == last or (first < last and streams[anchor].source_kind == "snapshot"):
+                episode = episode.model_copy(update={"start_ts": _TickTimestamp(first)})
+            elif first < last:
+                # Keep the fractional held origin unless a recorded snapshot
+                # confirms the exact decimal tick before we seed commands.
+                numerator, denominator = _decimal_ratio(episode.start_ts)
+                tick, remainder = divmod(numerator * _NS_PER_SECOND, denominator)
+                if not remainder:
+                    decimal_start = _TickTimestamp(tick)
+                    ordered.sort(key=lambda item: item[1].source_kind != "snapshot")
     projections: dict[str, dict[str, FeatureSpec]] = {}
     result = {key: _FeatureSeries(spec.source_kind, [], [], []) for key, spec in streams.items()}
-    for key, spec in streams.items():
+    for key, spec in ordered:
         projections.setdefault(spec.stream, {})[key] = spec
     for stream, specs in projections.items():
         source_kind = next(iter(specs.values())).source_kind
@@ -698,6 +722,12 @@ def _episode_features(
                 series.errors.append(error)
                 if retain_values and spec.dtype != "video":
                     series.values.append(value)
+        if decimal_start is not None and source_kind == "snapshot":
+            times = result[next(iter(specs))].timestamps
+            pos = bisect.bisect_left(times, decimal_start)
+            if pos < len(times) and times[pos] == decimal_start:
+                episode = episode.model_copy(update={"start_ts": decimal_start})
+                decimal_start = None
     return result
 
 
@@ -741,7 +771,7 @@ def iter_episode_samples(
     obs_keys = obs_keys if obs_keys is not None else set(streams)
     action_keys = action_keys if action_keys is not None else set()
 
-    features = _episode_features(store, episode, streams, retain_values=True)
+    features = _episode_features(store, episode, streams, sync.anchor, retain_values=True)
     plan = _alignment_plan(features, sync, quality)
     video_streams = {spec.stream for spec in streams.values() if spec.dtype == "video"}
     videos = {
@@ -818,7 +848,7 @@ def inspect_episode_quality(
         return report
 
     try:
-        features = _episode_features(store, episode, streams, retain_values=False)
+        features = _episode_features(store, episode, streams, sync.anchor, retain_values=False)
     except ValueError as error:
         report.rejection_reasons.append(str(error))
         report.valid = False
