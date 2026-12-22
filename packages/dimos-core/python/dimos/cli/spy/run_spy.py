@@ -223,6 +223,13 @@ class SpyApp(App[None]):
                 Text(total_str),
             )
 
+        def clamp_horizontal_target() -> None:
+            # Layout clamps scroll_x when columns shrink, but Left uses the live target.
+            if table.scroll_target_x > table.max_scroll_x:
+                table.scroll_target_x = table.max_scroll_x
+
+        table.call_after_refresh(clamp_horizontal_target)
+
 
 def start_spy(transports: list[str] | None = None) -> TransportSpy:
     """Build sources for the requested transports and start a TransportSpy.

@@ -325,6 +325,7 @@ async def test_spy_app_single_and_paired_cameras_with_scroll_at_width_80(request
         src.emit(right, frame)
 
     app = SpyApp(spy)
+    app.refresh_interval = 3600  # Only redraw when requested below.
     async with app.run_test(size=(80, 14)) as pilot:
         lines1 = await _refresh(app, pilot)
         assert _has_row(lines1, f"30.0 533ms 0.0s {pfx}right_wrist_image")
@@ -354,11 +355,20 @@ async def test_spy_app_single_and_paired_cameras_with_scroll_at_width_80(request
             vis = await _refresh(app, pilot)
             assert table.scroll_x == target_x and "Total" in vis[0]
 
+        # Quiet cameras narrow the table. The first Left must work before another redraw.
+        now[0] += 20
+        await _refresh(app, pilot)
+        edge = table.max_scroll_x
+        assert 0 < edge < target_x and table.scroll_x == edge
+        await pilot.press("left")
+        await pilot.wait_for_scheduled_animations()
+        assert table.scroll_x == edge - 1
+
 
 async def test_spy_app_keeps_scrolling_through_redraw(request: pytest.FixtureRequest) -> None:
     spy, src = _make_spy(request, "zenoh")
-    for i in range(30):
-        src.emit(f"dimos-domains/dimos-01234567/camera_{i}#sensor_msgs.Image", 100)
+    for camera_index in range(30):
+        src.emit(f"dimos-domains/dimos-01234567/camera_{camera_index}#sensor_msgs.Image", 100)
 
     app = SpyApp(spy)
     async with app.run_test(size=(80, 10)) as pilot:
