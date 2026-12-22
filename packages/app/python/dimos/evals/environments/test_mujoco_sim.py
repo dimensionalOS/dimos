@@ -32,6 +32,7 @@ from dimos.evals.environments.lib.recorded_poses import last_body_transform
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
 from dimos.evals.guide import PYTHON_API_GUIDE
 from dimos.manipulation.manipulation_module import ManipulationModuleConfig
+from dimos.memory.blobstore.sqlite import SqliteBlobStore
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
@@ -580,16 +581,23 @@ def test_joint_rest_stops_decoding_when_the_scan_exhausts_the_budget(
 
 
 @pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
+@pytest.mark.parametrize("split_eager", [False, True], ids=["default", "split-eager"])
 def test_joint_rest_releases_scan_cursor_on_decode_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, split_eager: bool
 ) -> None:
     db_path = tmp_path / "joints.db"
+    blob_path = tmp_path / "blobs.db" if split_eager else db_path
     elapsed = 0.0
     with (
         SqliteStore(path=db_path, page_size=1) as writer,
         closing(sqlite3.connect(db_path, timeout=0)) as control,
     ):
-        joints = writer.stream("coordinator_joint_state", JointState)
+        joints = writer.stream(
+            "coordinator_joint_state",
+            JointState,
+            eager_blobs=split_eager,
+            blob_store=SqliteBlobStore(path=str(blob_path)) if split_eager else None,
+        )
         joints.append(JointState(ts=1000.0, name=["j"], velocity=[0.0]), ts=1000.0)
 
         def advance(seconds: float) -> None:
@@ -599,8 +607,8 @@ def test_joint_rest_releases_scan_cursor_on_decode_error(
                 joints.append(JointState(ts=stamp, name=["j"], velocity=[0.0]), ts=stamp)
                 for stamp in (1000.5, 1001.5, 1002.0)
             ]
-            with control:
-                control.execute(
+            with closing(sqlite3.connect(blob_path)) as blobs, blobs:
+                blobs.execute(
                     "UPDATE coordinator_joint_state_blob SET data = ? WHERE id = ?",
                     (b"bad-lcm", rows[1].id),
                 )
