@@ -66,6 +66,7 @@ class ZenohRPC(RPCSpec, ZenohService):
         self.rpc_timeouts = dict(rpc_timeouts)
         self.default_rpc_timeout = default_rpc_timeout
         self._call_pool = CallPool(max_workers=50)
+        self._lifecycle_generation = 0
         self._queryables: list[zenoh.Queryable[None]] = []
         self._pending: dict[int, Callable[..., Any]] = {}
         self._call_counter = count(1)
@@ -199,12 +200,13 @@ class ZenohRPC(RPCSpec, ZenohService):
         with self._call_pool.lock:
             if self._call_pool.stopped:
                 return lambda: None
+            generation = self._lifecycle_generation
 
         queryable = self.session.declare_queryable(
             self.call_address(rpc_name)["key"], on_query, complete=True
         )
         with self._call_pool.lock:
-            if self._call_pool.stopped:
+            if self._call_pool.stopped or self._lifecycle_generation != generation:
                 undeclare_now = True
             else:
                 self._queryables.append(queryable)
@@ -238,6 +240,8 @@ class ZenohRPC(RPCSpec, ZenohService):
 
     def stop(self) -> None:
         with self._call_pool.stop_scope():
+            with self._call_pool.lock:
+                self._lifecycle_generation += 1
             self._call_pool.shutdown()
             with self._call_pool.lock:
                 queryables = self._queryables
