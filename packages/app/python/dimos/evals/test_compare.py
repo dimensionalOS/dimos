@@ -295,10 +295,10 @@ def test_the_same_start_points_at_the_motion_and_admits_chance(evaluate, record)
     before = evaluate(wrench=(hung_tool, record(_wrench(), drop_m=0.005)))
     lines = told(before, evaluate(wrench=(hung_tool, record(_wrench(0.0004, hung=False)))))
     assert lines[0] == f"Safe to keep the change? Not yet: 1 broke. {CHANCE}."
-    assert lines[5] == "SAME START BOTH TIMES"
+    assert lines[5] == "OBJECTS STARTED IN THE SAME PLACE"
     assert "within 1 mm and 1 degree" in lines[6]
     assert lines[7] == "Before: passed"
-    assert lines[-2] == "Next:   check the motion or policy first. Leave the setup alone for now."
+    assert lines[-2] == "Next:   check the motion or policy."
     assert "cannot rule out chance" in lines[-1]
     # Two millimetres are another start.
     moved = evaluate(wrench=(hung_tool, record(_wrench(0.002, hung=False))))
@@ -620,6 +620,8 @@ def test_photos_stay_in_their_folder(evaluate, record, photos, monkeypatch) -> N
     report = compare_runs(before, after)
     (photo,) = photos.rglob("*.png")
     assert photo.name == "003_.._.._C_second.png" and photo.parent.parent == photos
+    assert "Next:   see in the photos if the camera or the light changed." in report
+    assert "            If not, check the motion or policy.\n" in report
     assert (
         f"one for each case (../..\\C:second)\n            {photo.parent} (../..\\C:second)\n"
         in report
@@ -773,8 +775,12 @@ def test_results_find_the_recording_after_a_container_mount(pick, tmp_path: Path
 
 def test_a_pass_that_came_after_the_robot_stopped_is_not_credited(evaluate, record) -> None:
     """The robot leaves the wrench on the table and stops at 6 s. At 7.5 s it is on its hook."""
+
+    def jolted(now: float) -> list[float]:
+        return [_turns(now) + 0.004 * (7.5 <= now < 7.7)] * 2  # by whoever put it there
+
     missed = evaluate(wrench=(hung_tool, record(_wrench(hung=False))))
-    pushed = evaluate(wrench=(hung_tool, record(_wrench(), moves_at=7.5)))
+    pushed = evaluate(wrench=(hung_tool, record(_wrench(), moves_at=7.5, joints=jolted)))
     lines = told(missed, pushed)
     assert lines[0].endswith(
         "Cannot tell yet: 1 passed this time, but something moved after the robot stopped."
@@ -818,6 +824,11 @@ def test_a_pass_that_came_after_the_robot_stopped_is_not_credited(evaluate, reco
             "moves_at": 4.5,
             "seconds": 12,
             "joints": lambda now: [0.015 * now + 0.006 * (now >= 4.0)],
+        },
+        {  # as an arm creeps to where it holds the part
+            "seconds": 12,
+            "way": lambda now: (now >= 5.0) * min(1.0, 0.85 + 0.05 * max(0.0, now - 6.0)),
+            "joints": lambda now: [_turns(now) + 0.01 * min(3.0, max(0.0, now - 6.0))] * 2,
         },
     ],
 )
@@ -869,7 +880,8 @@ def test_a_part_that_slips_after_the_robot_stopped_is_told_with_the_miss(pick) -
     """The part swings in the grip as the arm stops, and slips out at 7.5 s. The gripper snaps."""
 
     def snaps_shut(now: float) -> list[float]:
-        return [2 * _turns(now), 0.8 * (now > 4.5) + 0.03 * (now >= 7.5)]
+        # Without the weight of the part, the arm springs up a little.
+        return [2 * _turns(now) + 0.004 * (now >= 7.5), 0.8 * (now > 4.5) + 0.03 * (now >= 7.5)]
 
     def swings(now: float) -> float:
         return float(now >= 7.5) or 0.05 * (round(10 * now) % 20 > 9) * (now > 6)
@@ -926,7 +938,7 @@ def test_without_a_reading_just_before_it_moved_no_start_is_known(pick, was, now
 
 def test_two_misses_from_the_same_start_cannot_show_why(pick) -> None:
     lines = told(pick(0.0, moves_at=7.5), pick(0.0, moves_at=7.5))
-    assert "SAME START BOTH TIMES" in lines
+    assert "OBJECTS STARTED IN THE SAME PLACE" in lines
     assert "Later run: cube moved 100.0 mm, seen 1.5 s after the robot stopped" in lines
     assert lines[-1].startswith("Next:   compare with a run that passed.")
 
@@ -1084,8 +1096,8 @@ def test_cases_with_the_same_explanation_share_it(evaluate, record) -> None:
     lines = told(before, after)
     assert lines[lines.index("FIXED") + 1] == "near, far"
     assert lines[1] == "fixed: 2"
-    assert "the motion or policy is the likely reason" in lines[-2]
-    assert lines.count("SAME START BOTH TIMES") == 1
+    assert "the motion or policy may be the reason" in lines[-2]
+    assert lines.count("OBJECTS STARTED IN THE SAME PLACE") == 1
     assert "Earlier run: cube moved 100.0 mm, seen 1.5 s after the robot stopped (far)" in lines
 
 

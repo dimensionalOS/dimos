@@ -74,7 +74,8 @@ cannot say:
   its result changed, and one of the runs has no such reading, the report says that it cannot tell.
 - **Did something move after the robot stopped?** An object has 1 second to settle. If it then moves
   more than 4 mm or 10 degrees within a second, it may have dropped or been pushed, so a pass is not
-  credited. A slower push goes unnoticed, because a loosely held part creeps too.
+  credited. A slower push goes unnoticed, because a loosely held part creeps too. An arm that still
+  creeps to its last pose has not stopped yet.
 - **Does the score count?** If a scorer uses the position of an object, its case is not measured, so
   neither broken nor fixed, when that object was lost before the robot stopped, when the clock jumped
   back so that its last reading is uncertain, or when the recording is more than a second shorter
@@ -106,8 +107,9 @@ What it cannot see:
   then compares the results and only checks that the object was tracked at all.
 - Whether a motion was the agent's. If an arm goes home at startup or shutdown while its joints are
   recorded, the report takes that for the start or the end of its work.
+- A moved camera or other light, except in the photos of the start.
 - Objects the suite does not track, where the robot itself started, and who moved a part while the
-  robot was moving. "Leave the setup alone for now" says what to check first, not what is ruled out.
+  robot was moving.
 - When the robot let go, if its tool is not one of the joints in `coordinator_joint_state`. A part
   released by a vacuum cup looks as if it moved by itself.
 - Anything about the setup in a question about an old recording, which has no robot. For those cases
