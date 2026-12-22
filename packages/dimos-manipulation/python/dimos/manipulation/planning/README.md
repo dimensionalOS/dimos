@@ -98,7 +98,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.common.mock import coordinator_mock
 from dimos.robot.manipulators.xarm.config import xarm_model
 
-joints = [f"arm/joint{i}" for i in range(1, 8)]
+joints = [f"arm/joint{joint_index}" for joint_index in range(1, 8)]
 config = RobotModelConfig(
     model=xarm_model("xarm7", gripper=None, robot="arm").with_default_joint_acceleration_limit(2.0),
     base_pose=PoseStamped(position=Vector3(), orientation=Quaternion()),

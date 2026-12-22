@@ -189,19 +189,19 @@ def yourarm_model(*, robot: str | None = None) -> RobotModel:
     ``.with_added_joints(...)``, with ``RobotModel.from_file(...)``.
     Keep the naming step.
     """
-    joints = [f"joint{i}" for i in range(1, 7)]
+    joints = [f"joint{joint_index}" for joint_index in range(1, 7)]
     model = RobotModel.from_root_link("base_link", name="yourarm").with_added_joints(
         *(
             JointDescription(
                 name=name,
                 type="revolute",
-                parent_link="base_link" if i == 0 else f"link{i}",
-                child_link=f"link{i + 1}",
+                parent_link="base_link" if joint_index == 0 else f"link{joint_index}",
+                child_link=f"link{joint_index + 1}",
                 lower=-3.14,
                 upper=3.14,
                 velocity=2.0,
             )
-            for i, name in enumerate(joints)
+            for joint_index, name in enumerate(joints)
         )
     )
     if not robot:
