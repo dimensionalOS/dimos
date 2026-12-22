@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 import concurrent.futures
 import errno
 import json
@@ -23,10 +23,10 @@ import re
 import socket
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from starlette.requests import Request
@@ -62,19 +62,67 @@ DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 _LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$", re.IGNORECASE)
 
 app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=_LOCAL_ORIGIN.pattern,
-    allow_methods=["POST", "GET"],
-    allow_headers=["*"],
-)
+app.state.trusted_origins = []
+
+
+def _cors_headers(origin: str) -> dict[str, str]:
+    return {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "POST, GET",
+        "access-control-allow-headers": "*",
+        "vary": "Origin",
+    }
+
+
+@app.middleware("http")
+async def _allow_local_cors(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    origin = request.headers.get("origin")
+    if request.method == "OPTIONS" and origin:
+        if origin_allowed(origin):
+            return Response(status_code=204, headers=_cors_headers(origin))
+        return Response(status_code=403)
+    response = await call_next(request)
+    if origin and origin_allowed(origin):
+        for key, value in _cors_headers(origin).items():
+            response.headers.setdefault(key, value)
+    return response
+
+
+def _local_host_names() -> set[str]:
+    names = {"localhost", "127.0.0.1", "::1"}
+    try:
+        hostname = socket.gethostname()
+        names.add(hostname.lower())
+        for info in socket.getaddrinfo(hostname, None):
+            address = str(info[4][0])
+            names.add(address.lower())
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 80))
+            names.add(str(probe.getsockname()[0]).lower())
+    except OSError:
+        pass
+    return names
 
 
 def origin_allowed(origin: str | None) -> bool:
-    """Browser calls may read MCP only from a local page. Non-browser clients send no Origin."""
+    """Browser calls may read MCP from a loopback page or this host. Clients may send no Origin."""
     if origin is None or origin == "":
         return True
-    return _LOCAL_ORIGIN.fullmatch(origin) is not None
+    if _LOCAL_ORIGIN.fullmatch(origin) is not None:
+        return True
+    trusted = {str(item).rstrip("/").lower() for item in getattr(app.state, "trusted_origins", [])}
+    if origin.rstrip("/").lower() in trusted:
+        return True
+    parsed = urlparse(origin)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    return parsed.hostname.lower() in _local_host_names()
 
 
 def _reject_foreign_origin(request: Request) -> JSONResponse | None:
@@ -400,6 +448,7 @@ async def mcp_sse_endpoint(request: Request) -> Response:
 class McpServerConfig(ModuleConfig):
     host: str = Field(default_factory=lambda m: m["g"].listen_host)
     port: int = Field(default=DEFAULT_MCP_PORT, ge=1, le=65535)
+    trusted_origins: list[str] = Field(default_factory=list)
 
 
 class McpServer(Module):
@@ -413,6 +462,7 @@ class McpServer(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        app.state.trusted_origins = list(self.config.trusted_origins)
         self._start_server()
         self._tool_stream_cleanup = tool_stream.subscribe(_fan_out_to_sse_queues)
 

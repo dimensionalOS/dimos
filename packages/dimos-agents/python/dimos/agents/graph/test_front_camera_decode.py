@@ -65,3 +65,17 @@ def test_h265_keyframe_publishes_color_image(decoder: FrontCameraDecoder) -> Non
     assert image.data.shape[1] == 64
     assert image.frame_id == "front_camera_optical"
     assert image.ts == pytest.approx(4.5)
+
+
+def test_decode_error_recovers_for_the_next_keyframe(decoder: FrontCameraDecoder) -> None:
+    published: list[Image] = []
+    decoder.color_image.subscribe(published.append)
+    decoder.decode_packet(
+        CompressedVideo(data=b"not-a-keyframe", format="h265", frame_id="", ts=1.0)
+    )
+    decoder.decode_packet(
+        CompressedVideo(data=_h265_keyframe(64, 48), format="h265", frame_id="", ts=2.0)
+    )
+    assert len(published) == 1
+    assert published[0].ts == pytest.approx(2.0)
+    assert published[0].frame_id == "front_camera_optical"

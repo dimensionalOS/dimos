@@ -182,6 +182,132 @@ def test_color_only_detection_without_overlap_starts_a_new_object() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
 
 
+def test_depth_return_associates_with_the_earlier_box() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=2.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5), center=[0.0, 0.0, 1.0])],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 1
+    assert index.describe(0)["center"] == [0.0, 0.0, 1.0]
+
+
+def test_stale_color_only_boxes_do_not_merge() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=4.5,
+            color=_color(4.5),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_color_only_boxes_do_not_merge_after_a_pose_jump() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    jumped = np.eye(4, dtype=np.float64)
+    jumped[0, 3] = 1.0
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(jumped, ts=2.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_restart_pose_shift_of_one_meter_does_not_merge_restored_objects() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[GraphDetection(label="oven", center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    shifted = np.eye(4, dtype=np.float64)
+    shifted[0, 3] = 1.0
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(shifted, ts=2.0),
+            detections=[GraphDetection(label="oven", center=[0.1, 0.0, 1.0])],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_trim_drops_relations_that_mention_deleted_objects() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0]),
+                GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0]),
+            ],
+        )
+    )
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    assert index.related(1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 1
+    assert index.related(1) == []
+    assert index.frame_summary(1)["relations"] == []
+
+
 def test_restore_pose_jump_does_not_merge_restored_objects() -> None:
     index = GraphIndex()
     pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)

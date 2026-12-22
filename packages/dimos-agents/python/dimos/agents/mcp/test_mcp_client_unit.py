@@ -28,7 +28,7 @@ from langchain_core.messages.base import BaseMessage
 import pytest
 import requests
 
-from dimos.agents.agent import Agent, _append_image_to_history
+from dimos.agents.agent import Agent, _append_image_to_history, _image_block_for_model
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.testing.mock_model import MockModel
 from dimos.utils.testing.waiting import wait_until
@@ -218,6 +218,24 @@ def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> N
         {"type": "text", "text": f"This is the artefact for the 'greet' tool with UUID:={uuid_}."},
         image,
     ]
+
+
+def test_mcp_image_block_becomes_an_image_url_for_the_model(mcp_client: Agent) -> None:
+    image = {"type": "image", "data": "AAAA", "mimeType": "image/jpeg"}
+
+    def image_payload(body: dict[str, object]) -> dict[str, object]:
+        if body["method"] != "tools/call":
+            return _mock_payload(body)
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [image]}}
+
+    mcp_client._http_client = _mock_session(image_payload)
+    greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
+    greet_tool.func(name="Alice")
+    msg: BaseMessage = mcp_client._artifacts.pop()
+    converted = _image_block_for_model(image)
+    assert isinstance(msg, HumanMessage)
+    assert msg.content[1] == converted
+    assert converted["type"] == "image_url"
 
 
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:

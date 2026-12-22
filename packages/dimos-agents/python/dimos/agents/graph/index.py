@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 from collections import defaultdict
 import json
+import re
 import threading
 from typing import Any
 
@@ -37,7 +38,9 @@ SCHEMA = "dimos.retrieval_index.v1"
 LOOK_K = 3
 _ASSOCIATE_M = 0.75
 _ASSOCIATE_IOU = 0.3
-_RESTORE_JUMP_M = 2.0
+_RESTORE_JUMP_M = 0.75
+_ASSOCIATE_RECENT_S = 2.0
+_ASSOCIATE_POSE_M = 0.75
 
 
 class GraphIndex:
@@ -70,7 +73,7 @@ class GraphIndex:
             kept: list[GraphDetection] = []
             claimed: set[int] = set()
             for det in detections:
-                oid = self._associate(det, claimed)
+                oid = self._associate(det, claimed, observation)
                 if oid is None:
                     continue
                 claimed.add(oid)
@@ -500,7 +503,12 @@ class GraphIndex:
             room=det.room,
         )
 
-    def _associate(self, det: GraphDetection, claimed: set[int] | None = None) -> int | None:
+    def _associate(
+        self,
+        det: GraphDetection,
+        claimed: set[int] | None = None,
+        observation: GraphObservation | None = None,
+    ) -> int | None:
         taken = claimed or set()
         if det.object_id is not None:
             oid = int(det.object_id)
@@ -523,17 +531,53 @@ class GraphIndex:
                     best_oid = oid
             if best_oid is not None:
                 return best_oid
+            recovered = self._associate_recent_box(
+                det,
+                taken,
+                observation_t=None if observation is None else float(observation.t),
+                pose=None if observation is None else _pose_xyz(observation.pose),
+                require_missing_center=True,
+            )
+            if recovered is not None:
+                return recovered
             oid = self._next_id
             self._next_id += 1
             return oid
+        recovered = self._associate_recent_box(
+            det,
+            taken,
+            observation_t=None if observation is None else float(observation.t),
+            pose=None if observation is None else _pose_xyz(observation.pose),
+        )
+        if recovered is not None:
+            return recovered
         if det.bbox is None:
             return None
-        best_oid = None
+        oid = self._next_id
+        self._next_id += 1
+        return oid
+
+    def _associate_recent_box(
+        self,
+        det: GraphDetection,
+        taken: set[int],
+        *,
+        observation_t: float | None,
+        pose: list[float] | None,
+        require_missing_center: bool = False,
+    ) -> int | None:
+        if det.bbox is None:
+            return None
+        best_oid: int | None = None
         best_iou = _ASSOCIATE_IOU
         for oid, obj in self._objects.items():
             if oid in taken or self._association_blocked(oid):
                 continue
             if str(obj.get("label") or "") != det.label:
+                continue
+            if require_missing_center and obj.get("center"):
+                continue
+            if not self._box_match_allowed(obj, observation_t, pose):
                 continue
             previous = obj.get("bbox") or self._object_bbox_locked(oid)
             if previous is None:
@@ -542,11 +586,23 @@ class GraphIndex:
             if iou >= best_iou:
                 best_iou = iou
                 best_oid = oid
-        if best_oid is not None:
-            return best_oid
-        oid = self._next_id
-        self._next_id += 1
-        return oid
+        return best_oid
+
+    def _box_match_allowed(
+        self,
+        obj: dict[str, Any],
+        observation_t: float | None,
+        pose: list[float] | None,
+    ) -> bool:
+        last_seen = obj.get("last_seen")
+        if observation_t is not None and last_seen is not None:
+            if abs(float(observation_t) - float(last_seen)) > _ASSOCIATE_RECENT_S:
+                return False
+        last_pose = obj.get("last_pose")
+        if pose is not None and last_pose:
+            if _distance(pose, [float(value) for value in last_pose]) > _ASSOCIATE_POSE_M:
+                return False
+        return True
 
     def _association_blocked(self, oid: int) -> bool:
         return self._freeze_restored and oid in self._restored_ids
@@ -572,6 +628,8 @@ class GraphIndex:
             return
         if _distance(self._restore_pose, pose) > _RESTORE_JUMP_M:
             self._freeze_restored = True
+            return
+        self._freeze_restored = False
 
     def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> None:
         obj = self._objects.get(oid)
@@ -587,6 +645,7 @@ class GraphIndex:
                 "relations": [],
                 "views": [],
                 "bbox": list(det.bbox) if det.bbox is not None else None,
+                "last_pose": _pose_xyz(observation.pose),
                 "first_seen": observation.t,
                 "last_seen": observation.t,
             }
@@ -597,6 +656,9 @@ class GraphIndex:
             frames.sort()
         obj["frames"] = frames
         obj["last_seen"] = observation.t
+        pose = _pose_xyz(observation.pose)
+        if pose is not None:
+            obj["last_pose"] = pose
         if obj.get("first_seen") is None:
             obj["first_seen"] = observation.t
         if det.center is not None:
@@ -623,9 +685,29 @@ class GraphIndex:
             obj["frames"] = [fid for fid in obj.get("frames") or [] if fid in keep]
             if not obj["frames"]:
                 empty.append(oid)
+        deleted = set(empty)
         for oid in empty:
             self._objects.pop(oid, None)
             self._restored_ids.discard(oid)
+        if deleted:
+            self._drop_relations_locked(deleted)
+
+    def _drop_relations_locked(self, deleted: set[int]) -> None:
+        for obj in self._objects.values():
+            obj["relations"] = [
+                snippet
+                for snippet in obj.get("relations") or []
+                if not _snippet_mentions(snippet, deleted)
+            ]
+        for frame in self._frames.values():
+            frame["relations"] = [
+                snippet
+                for snippet in frame.get("relations") or []
+                if not _snippet_mentions(snippet, deleted)
+            ]
+            frame["objects"] = [
+                int(oid) for oid in frame.get("objects") or [] if int(oid) not in deleted
+            ]
 
     def _snapshot_locked(self) -> dict[str, Any]:
         frames = [_copy_record(self._frames[fid]) for fid in sorted(self._frames)]
@@ -707,10 +789,10 @@ def _jpeg_b64(observation: GraphObservation) -> str | None:
     return base64.b64encode(encoded).decode("ascii")
 
 
-def _distance(a: list[float], b: list[float]) -> float:
-    dx = float(a[0]) - float(b[0])
-    dy = float(a[1]) - float(b[1])
-    dz = float(a[2]) - float(b[2])
+def _distance(left: list[float], right: list[float]) -> float:
+    dx = float(left[0]) - float(right[0])
+    dy = float(left[1]) - float(right[1])
+    dz = float(left[2]) - float(right[2])
     return float((dx * dx + dy * dy + dz * dz) ** 0.5)
 
 
@@ -745,13 +827,27 @@ def _merge_box(old: list[list[float]] | None, new: list[list[float]]) -> list[li
 
 
 def _edge_snippet(edge: dict[str, Any], labels: dict[int, str]) -> str:
-    a, b = edge.get("a"), edge.get("b")
-    la = edge.get("a_label") or (labels.get(int(a)) if a is not None else None) or "?"
-    lb = edge.get("b_label") or (labels.get(int(b)) if b is not None else "surface")
-    rel = edge.get("type") or "related"
-    a_s = f"{la}-{a}" if a is not None else str(la)
-    b_s = f"{lb}-{b}" if b is not None else str(lb)
-    return f"{a_s} {rel} {b_s}"
+    endpoint_a = edge.get("a")
+    endpoint_b = edge.get("b")
+    label_a = (
+        edge.get("a_label")
+        or (labels.get(int(endpoint_a)) if endpoint_a is not None else None)
+        or "?"
+    )
+    label_b = edge.get("b_label") or (
+        labels.get(int(endpoint_b)) if endpoint_b is not None else "surface"
+    )
+    relation = edge.get("type") or "related"
+    snippet_a = f"{label_a}-{endpoint_a}" if endpoint_a is not None else str(label_a)
+    snippet_b = f"{label_b}-{endpoint_b}" if endpoint_b is not None else str(label_b)
+    return f"{snippet_a} {relation} {snippet_b}"
+
+
+def _snippet_mentions(snippet: str, deleted: set[int]) -> bool:
+    for oid in deleted:
+        if re.search(rf"-{int(oid)}(?:\s|$)", snippet):
+            return True
+    return False
 
 
 def _room_from_objects(

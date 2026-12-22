@@ -50,7 +50,7 @@ def _depth(ts: float) -> Image:
     return Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=ts)
 
 
-def _pose(x: float, ts: float):
+def _pose_at(x: float, ts: float):
     matrix = np.eye(4, dtype=np.float64)
     matrix[0, 3] = x
     return pose_stamped_from_matrix(matrix, ts)
@@ -75,12 +75,12 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
     builder: LiveGraphBuilder,
 ) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
-    builder._on_odom(_pose(0.0, 1_700_000_000.0))
+    builder._on_odom(_pose_at(0.0, 1_700_000_000.0))
     builder._on_depth(_depth(1_700_000_000.0))
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
-    builder._on_odom(_pose(5.0, 1_700_000_001.0))
+    builder._on_odom(_pose_at(5.0, 1_700_000_001.0))
     builder._on_depth(_depth(1_700_000_001.0))
 
     assert builder.process_pending() == 1
@@ -91,7 +91,7 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
 
 
 def test_unmatched_pose_is_not_paired_with_a_later_color(builder: LiveGraphBuilder) -> None:
-    builder._on_odom(_pose(5.0, 0.0))
+    builder._on_odom(_pose_at(5.0, 0.0))
     builder._on_depth(_depth(0.0))
     builder._on_color(_color(1.0))
     assert builder.process_pending() == 0
@@ -108,7 +108,7 @@ def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
         pose_is_optical=False,
     )
     try:
-        body = _pose(0.0, 1.0)
+        body = _pose_at(0.0, 1.0)
         optical = builder._optical_pose(body)
         assert optical.z == pytest.approx(0.03738, abs=1e-4)
         assert optical.x == pytest.approx(0.37646, abs=1e-4)
@@ -119,9 +119,9 @@ def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
 def test_stale_color_is_dropped_when_depth_moves_past_the_window(
     builder: LiveGraphBuilder,
 ) -> None:
-    builder._on_odom(_pose(0.0, 1.0))
+    builder._on_odom(_pose_at(0.0, 1.0))
     builder._on_color(_color(1.0))
-    builder._on_odom(_pose(0.1, 1.2))
+    builder._on_odom(_pose_at(0.1, 1.2))
     builder._on_depth(_depth(1.2))
     builder._on_color(_color(1.2))
     assert builder.process_pending() == 1
@@ -130,10 +130,10 @@ def test_stale_color_is_dropped_when_depth_moves_past_the_window(
 
 def test_queue_drops_samples_older_than_two_seconds(builder: LiveGraphBuilder) -> None:
     builder._on_color(_color(1.0))
-    builder._on_odom(_pose(0.0, 1.0))
+    builder._on_odom(_pose_at(0.0, 1.0))
     builder._on_depth(_depth(1.0))
     builder._on_color(_color(4.0))
-    builder._on_odom(_pose(0.2, 4.0))
+    builder._on_odom(_pose_at(0.2, 4.0))
     builder._on_depth(_depth(4.0))
     assert builder.process_pending() == 1
     assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(4.0)
@@ -155,7 +155,7 @@ def test_stop_rejects_later_ingest(builder: LiveGraphBuilder) -> None:
 
 def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: Path) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
-    builder._on_odom(_pose(0.0, 1_700_000_000.0))
+    builder._on_odom(_pose_at(0.0, 1_700_000_000.0))
     builder._on_depth(_depth(1_700_000_000.0))
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
@@ -172,7 +172,7 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
     )
     restarted.set_segmenter(_BoxSegmenter())
     assert restarted.restore_memory() is True
-    restarted._on_odom(_pose(0.0, 1_700_000_000.0))
+    restarted._on_odom(_pose_at(0.0, 1_700_000_000.0))
     restarted._on_depth(_depth(1_700_000_000.0))
     restarted._on_color_camera_info(info)
     restarted._on_depth_camera_info(info)
@@ -227,7 +227,22 @@ def test_enrich_during_ingest_leaves_new_frames_unenriched(
         builder.stop()
 
 
-def test_enrich_watchdog_uses_last_ingest_time(
+def test_depth_pairs_to_the_color_timestamp_not_the_pose(
+    builder: LiveGraphBuilder,
+) -> None:
+    near = np.full((4, 4), 1000, dtype=np.uint16)
+    far = np.full((4, 4), 2000, dtype=np.uint16)
+    builder._on_color(_color(1.000))
+    builder._on_odom(_pose_at(0.0, 1.040))
+    builder._on_depth(Image.from_numpy(near, format=ImageFormat.DEPTH16, ts=1.000))
+    builder._on_depth(Image.from_numpy(far, format=ImageFormat.DEPTH16, ts=1.067))
+    builder._on_color_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.000))
+    builder._on_depth_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.000))
+    assert builder.process_pending() == 1
+    assert builder._index.describe(0)["center"][2] == pytest.approx(1.0, abs=0.05)
+
+
+def test_enrich_runs_while_live_frames_keep_arriving(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -238,7 +253,7 @@ def test_enrich_watchdog_uses_last_ingest_time(
         enrich=True,
         enrich_captions=False,
     )
-    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_STABLE_S", 0.0)
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_INTERVAL_S", 0.0)
     try:
         builder.ingest_observation(
             GraphObservation(
@@ -249,15 +264,17 @@ def test_enrich_watchdog_uses_last_ingest_time(
             )
         )
         builder._enrich_if_idle()
-        assert builder._enriched is True
+        assert builder._index.describe(0)["room"]["name"] == "room_0"
         builder.ingest_observation(
             GraphObservation(
                 frame_id=1,
-                t=2.0,
-                color=_color(2.0),
-                detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+                t=1.1,
+                color=_color(1.1),
+                detections=[GraphDetection(label="bowl", object_id=1, center=[8.0, 0.0, 1.0])],
             )
         )
         assert builder._enriched is False
+        builder._enrich_if_idle()
+        assert builder._index.describe(1)["room"]["name"] == "room_1"
     finally:
         builder.stop()

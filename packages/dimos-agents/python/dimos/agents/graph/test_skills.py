@@ -65,4 +65,7 @@ def test_look_frames_skill_returns_image_content(skills: GraphSkillContainer) ->
     encoded = result.agent_encode()
     assert result.metadata["frames"][0]["frame_id"] == 0
     assert "image_b64" not in json.dumps(result.to_json())
-    assert any(item.get("type") == "image_url" for item in encoded)
+    assert any(
+        item.get("type") == "image" and item.get("mimeType") == "image/jpeg" and item.get("data")
+        for item in encoded
+    )

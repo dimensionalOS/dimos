@@ -40,24 +40,34 @@ def build_relations(objects_dir: Path, places_dir: Path) -> dict[str, int]:
     objs = payload["records"] if isinstance(payload, dict) and "records" in payload else payload
     static = [row for row in objs if row.get("kind") != "agent" and "box" in row]
     edges: list[dict[str, object]] = []
-    for a in static:
-        ba = np.array(a["box"])
-        a_bottom = ba[0, 2]
-        for b in static:
-            if a["id"] == b["id"]:
+    for supported in static:
+        supported_box = np.array(supported["box"])
+        supported_bottom = supported_box[0, 2]
+        for support in static:
+            if supported["id"] == support["id"]:
                 continue
-            bb = np.array(b["box"])
-            xy_overlap = min(ba[1, 0], bb[1, 0]) > max(ba[0, 0], bb[0, 0]) and min(
-                ba[1, 1], bb[1, 1]
-            ) > max(ba[0, 1], bb[0, 1])
-            if xy_overlap and abs(a_bottom - bb[1, 2]) < 0.25 and a_bottom >= bb[1, 2] - 0.05:
-                edges.append({"type": "on", "a": a["id"], "b": b["id"]})
-            if b.get("label") in _CONTAINERS:
-                vol_b = float(np.prod(np.maximum(bb[1] - bb[0], 1e-6)))
-                vol_a = float(np.prod(np.maximum(ba[1] - ba[0], 1e-6)))
-                if vol_b <= 1.0 and vol_a < 0.5 * vol_b:
-                    if np.all(ba[0] >= bb[0] - 0.05) and np.all(ba[1] <= bb[1] + 0.05):
-                        edges.append({"type": "inside", "a": a["id"], "b": b["id"]})
+            support_box = np.array(support["box"])
+            xy_overlap = min(supported_box[1, 0], support_box[1, 0]) > max(
+                supported_box[0, 0], support_box[0, 0]
+            ) and min(supported_box[1, 1], support_box[1, 1]) > max(
+                supported_box[0, 1], support_box[0, 1]
+            )
+            if (
+                xy_overlap
+                and abs(supported_bottom - support_box[1, 2]) < 0.25
+                and supported_bottom >= support_box[1, 2] - 0.05
+            ):
+                edges.append({"type": "on", "a": supported["id"], "b": support["id"]})
+            if support.get("label") in _CONTAINERS:
+                support_volume = float(np.prod(np.maximum(support_box[1] - support_box[0], 1e-6)))
+                supported_volume = float(
+                    np.prod(np.maximum(supported_box[1] - supported_box[0], 1e-6))
+                )
+                if support_volume <= 1.0 and supported_volume < 0.5 * support_volume:
+                    if np.all(supported_box[0] >= support_box[0] - 0.05) and np.all(
+                        supported_box[1] <= support_box[1] + 0.05
+                    ):
+                        edges.append({"type": "inside", "a": supported["id"], "b": support["id"]})
     (objects_dir / "relations.json").write_text(
         json.dumps({"edges": edges}, indent=1),
         encoding="utf-8",

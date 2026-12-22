@@ -51,6 +51,19 @@ def test_mcp_origin_allows_local_pages_and_clients_without_origin() -> None:
     assert origin_allowed("https://example.com") is False
 
 
+def test_mcp_origin_allows_this_host_and_keeps_foreign_pages_out() -> None:
+    hostname = socket.gethostname()
+    assert origin_allowed(f"http://{hostname}:3000") is True
+    assert origin_allowed("https://example.com") is False
+    previous = list(getattr(app.state, "trusted_origins", []))
+    app.state.trusted_origins = ["https://cockpit.example"]
+    try:
+        assert origin_allowed("https://cockpit.example") is True
+        assert origin_allowed("https://other.example") is False
+    finally:
+        app.state.trusted_origins = previous
+
+
 def test_explicit_port_in_use_fails_without_fallback() -> None:
     with socket.create_server(("127.0.0.1", 0)) as occupied:
         host, port = occupied.getsockname()

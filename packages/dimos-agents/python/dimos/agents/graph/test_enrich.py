@@ -161,6 +161,24 @@ def test_enrich_rooms_stream_agnostic_no_tar() -> None:
     assert index.describe(0)["room"]["name"] == "room_0"
 
 
+def test_enrich_rooms_separates_distant_objects() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="cup", object_id=0, center=[0.0, 0.0, 1.0]),
+                GraphDetection(label="bowl", object_id=1, center=[8.0, 0.0, 1.0]),
+            ],
+        )
+    )
+    summary = enrich_rooms(index)
+    assert summary["n_rooms"] == 2
+    assert index.describe(0)["room"]["name"] != index.describe(1)["room"]["name"]
+
+
 def test_enrich_index_stream_rooms(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

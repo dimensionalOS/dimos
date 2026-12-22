@@ -27,6 +27,8 @@ import shutil
 import tempfile
 from typing import Any, Literal
 
+import numpy as np
+
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.relations import build_relations
 from dimos.utils.logging_config import setup_logger
@@ -37,20 +39,55 @@ CaptionFn = Callable[[int, float, str], tuple[str, str]]
 RoomsBackend = Literal["stream", "skip"]
 
 
+_ROOM_LINK_M = 3.0
+
+
 def enrich_rooms(index: GraphIndex) -> dict[str, Any]:
-    """Stream-agnostic places: label objects with centers as ``room_0``."""
+    """Cluster objects with centers into rooms by horizontal distance."""
     records = [row for row in index.objects_records() if row.get("center")]
     if not records:
         return {"ran": False, "reason": "no_object_centers", "n_rooms": 0, "n_objects": 0}
-    room = {"id": 0, "name": "room_0"}
-    object_to_room = {int(row["id"]): dict(room) for row in records if "id" in row}
+    object_to_room = _cluster_rooms(records)
     filled = index.apply_rooms(object_to_room)
+    room_ids = {int(room["id"]) for room in object_to_room.values()}
     return {
         "ran": True,
         "backend": "stream",
-        "n_rooms": 1,
+        "n_rooms": len(room_ids),
         "n_objects": filled,
     }
+
+
+def _cluster_rooms(records: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    parent = {int(row["id"]): int(row["id"]) for row in records if "id" in row}
+
+    def find(oid: int) -> int:
+        while parent[oid] != oid:
+            parent[oid] = parent[parent[oid]]
+            oid = parent[oid]
+        return oid
+
+    centers = {
+        int(row["id"]): np.asarray(row["center"], dtype=np.float64)
+        for row in records
+        if "id" in row and row.get("center")
+    }
+    ids = sorted(centers)
+    for index, left_id in enumerate(ids):
+        left = centers[left_id]
+        for right_id in ids[index + 1 :]:
+            right = centers[right_id]
+            delta = left[:2] - right[:2]
+            if float(np.linalg.norm(delta)) <= _ROOM_LINK_M:
+                root_left = find(left_id)
+                root_right = find(right_id)
+                if root_left != root_right:
+                    parent[root_right] = root_left
+    roots = sorted({find(oid) for oid in ids})
+    room_of_root = {
+        root: {"id": room_id, "name": f"room_{room_id}"} for room_id, root in enumerate(roots)
+    }
+    return {oid: dict(room_of_root[find(oid)]) for oid in ids}
 
 
 def enrich_captions(

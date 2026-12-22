@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Callable
 import threading
 import time
 from typing import Any
@@ -24,11 +26,12 @@ import numpy as np
 from numpy.typing import NDArray
 from reactivex.disposable import Disposable
 
-from dimos.agents.graph.observation import intrinsic_from_camera_info
+from dimos.agents.graph.observation import intrinsic_from_camera_info, pose_from_odom, pose_matrix
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -40,6 +43,8 @@ logger = setup_logger()
 FRONT_CAMERA_OPTICAL = "front_camera_optical"
 _CLOUD_MAX_AGE_S = 0.5
 _DEPTH_MM_PER_M = 1000.0
+_POSE_BUFFER = 64
+_BODY_FRAMES = frozenset({"body", "base_link"})
 
 
 class BodyCloudDepthConfig(ModuleConfig):
@@ -52,12 +57,14 @@ class BodyCloudDepth(Module):
 
     The depth image is stamped with the color timestamp so the live builder's
     50 ms pairing still works when the LIO clock and the camera clock differ.
-    Raw lidar is not an input.
+    Body-frame points are moved from the pose at cloud receipt to the pose at
+    color receipt before projection. Raw lidar is not an input.
     """
 
     config: BodyCloudDepthConfig
 
     slam_body_points: In[PointCloud2]
+    slam_odom: In[Odometry]
     front_camera_info: In[CameraInfo]
     color_image: In[Image]
     tf: In[TFMessage]
@@ -70,11 +77,14 @@ class BodyCloudDepth(Module):
         self._cloud_received_mono = 0.0
         self._info: CameraInfo | None = None
         self._tf_lookup: Any = None
+        self._poses: deque[tuple[float, NDArray[np.float64]]] = deque(maxlen=_POSE_BUFFER)
+        self._mono: Callable[[], float] = time.monotonic
 
     @rpc
     def start(self) -> None:
         super().start()
         self.register_disposable(Disposable(self.slam_body_points.subscribe(self._on_cloud)))
+        self.register_disposable(Disposable(self.slam_odom.subscribe(self._on_odom)))
         self.register_disposable(Disposable(self.front_camera_info.subscribe(self._on_info)))
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color)))
 
@@ -82,10 +92,19 @@ class BodyCloudDepth(Module):
         """Inject a TF lookup. Tests use this instead of a live tf port."""
         self._tf_lookup = lookup
 
+    def set_clock(self, clock: Callable[[], float]) -> None:
+        """Inject a monotonic clock. Tests use this instead of the process clock."""
+        self._mono = clock
+
     def _on_cloud(self, cloud: PointCloud2) -> None:
         with self._lock:
             self._cloud = cloud
-            self._cloud_received_mono = time.monotonic()
+            self._cloud_received_mono = self._mono()
+
+    def _on_odom(self, odom: Odometry) -> None:
+        pose = pose_matrix(pose_from_odom(odom))
+        with self._lock:
+            self._poses.append((self._mono(), pose))
 
     def _on_info(self, info: CameraInfo) -> None:
         with self._lock:
@@ -98,13 +117,15 @@ class BodyCloudDepth(Module):
 
     def project_for_color(self, color: Image) -> Image | None:
         """Return DEPTH16 millimetres for ``color``, or None when projection cannot run."""
+        now = self._mono()
         with self._lock:
             cloud = self._cloud
             info = self._info
             received = self._cloud_received_mono
+            poses = list(self._poses)
         if cloud is None or info is None:
             return None
-        if (time.monotonic() - received) > float(self.config.cloud_max_age_s):
+        if (now - received) > float(self.config.cloud_max_age_s):
             return None
         cloud_frame = str(cloud.frame_id or "")
         if not cloud_frame:
@@ -117,6 +138,7 @@ class BodyCloudDepth(Module):
         if width <= 0 or height <= 0:
             return None
         points = np.asarray(cloud.as_numpy()[0], dtype=np.float64)
+        points = _motion_align_points(points, cloud_frame, poses, received, now)
         depth = project_points_to_depth(
             points,
             transform.to_matrix(),
@@ -146,6 +168,45 @@ class BodyCloudDepth(Module):
         if isinstance(found, Transform):
             return found
         return None
+
+
+def _motion_align_points(
+    points: NDArray[np.float64],
+    cloud_frame: str,
+    poses: list[tuple[float, NDArray[np.float64]]],
+    cloud_mono: float,
+    color_mono: float,
+) -> NDArray[np.float64]:
+    """Move body-frame points from the cloud pose to the color pose."""
+    if cloud_frame not in _BODY_FRAMES or points.size == 0 or len(poses) < 2:
+        return points
+    pose_then = _nearest_pose(poses, cloud_mono)
+    pose_now = _nearest_pose(poses, color_mono)
+    if pose_then is None or pose_now is None:
+        return points
+    if np.allclose(pose_then, pose_now):
+        return points
+    xyz = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    ones = np.ones((xyz.shape[0], 1), dtype=np.float64)
+    world = (pose_then @ np.hstack((xyz, ones)).T).T
+    aligned = (np.linalg.inv(pose_now) @ world.T).T
+    return aligned[:, :3]
+
+
+def _nearest_pose(
+    poses: list[tuple[float, NDArray[np.float64]]],
+    stamp: float,
+) -> NDArray[np.float64] | None:
+    if not poses:
+        return None
+    best_pose = poses[0][1]
+    best_dt = abs(poses[0][0] - stamp)
+    for mono, pose in poses[1:]:
+        dt = abs(mono - stamp)
+        if dt < best_dt:
+            best_dt = dt
+            best_pose = pose
+    return best_pose
 
 
 def project_points_to_depth(

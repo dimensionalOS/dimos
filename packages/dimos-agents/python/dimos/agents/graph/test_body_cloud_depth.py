@@ -13,14 +13,15 @@
 # limitations under the License.
 
 from collections.abc import Iterator
-import time
 
 import numpy as np
 import pytest
 
 from dimos.agents.graph.modules.body_cloud_depth import BodyCloudDepth
 from dimos.agents.graph.observation import camera_info_from_intrinsic
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
@@ -50,10 +51,23 @@ def _color(ts: float) -> Image:
     return Image.from_numpy(rgb, format=ImageFormat.RGB, ts=ts)
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 10.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _odom(x: float) -> Odometry:
+    return Odometry(ts=1.0, frame_id="map", child_frame_id="body", pose=Pose(x, 0.0, 0.0))
+
+
 @pytest.fixture
 def projector() -> Iterator[BodyCloudDepth]:
     module = BodyCloudDepth()
     module.set_tf_lookup(_IdentityTf())
+    module.set_clock(_Clock())
     module._on_info(camera_info_from_intrinsic(_K, width=8, height=8, ts=1.0))
     yield module
     module.stop()
@@ -83,11 +97,31 @@ def test_projects_body_point_and_stamps_depth_with_color_time(
 def test_skips_depth_when_cloud_is_older_than_half_a_second(
     projector: BodyCloudDepth,
 ) -> None:
+    clock = _Clock()
+    projector.set_clock(clock)
     cloud = PointCloud2.from_numpy(
         np.array([[0.0, 0.0, 1.2]], dtype=np.float64),
         frame_id="body",
         timestamp=1.0,
     )
     projector._on_cloud(cloud)
-    projector._cloud_received_mono = time.monotonic() - 0.6
+    clock.now = 10.6
     assert projector.project_for_color(_color(2.0)) is None
+
+
+def test_motion_aligns_body_cloud_to_the_color_pose(projector: BodyCloudDepth) -> None:
+    clock = _Clock()
+    projector.set_clock(clock)
+    projector._on_odom(_odom(0.0))
+    cloud = PointCloud2.from_numpy(
+        np.array([[0.0, 0.0, 1.2]], dtype=np.float64),
+        frame_id="body",
+        timestamp=1.0,
+    )
+    projector._on_cloud(cloud)
+    clock.now = 10.2
+    projector._on_odom(_odom(0.5))
+    depth = projector.project_for_color(_color(2.0))
+    assert depth is not None
+    assert int(depth.data[4, 4]) == 0
+    assert int(depth.data[4, 1]) == 1200

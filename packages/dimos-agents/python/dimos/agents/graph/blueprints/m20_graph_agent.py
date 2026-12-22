@@ -41,6 +41,7 @@ m20_graph_agent = autoconnect(
         enrich_captions=True,
         enrich_rooms_backend="stream",
         pose_is_optical=False,
+        sparse_stride=1,
     ).remappings(
         [
             (LiveGraphBuilder, "color_camera_info", "front_camera_info"),
@@ -50,4 +51,4 @@ m20_graph_agent = autoconnect(
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
     Agent.blueprint(system_prompt=GRAPH_SYSTEM_PROMPT),
-).global_config(n_workers=8, domain_id="")
+).global_config(n_workers=8, domain_id="", serve_coordinator_rpc=False)

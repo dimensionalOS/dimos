@@ -39,8 +39,9 @@ class LookFramesResult(SkillResult):
         for jpeg in self.images:
             content.append(
                 {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{jpeg}"},
+                    "type": "image",
+                    "data": jpeg,
+                    "mimeType": "image/jpeg",
                 }
             )
         return content

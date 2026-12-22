@@ -113,6 +113,9 @@ def test_live_blueprint_joins_vendor_m20_streams() -> None:
     assert "GraphReplaySource" not in source
     solid = m20_graph_agent.solidify()
     assert solid.global_config_overrides.get("domain_id") == ""
+    assert solid.global_config_overrides.get("serve_coordinator_rpc") is False
+    assert "sparse_stride=1" in source
+    assert "serve_coordinator_rpc=False" in source
     builder = "livegraphbuilder"
     assert solid.remapping_map.get((builder, "color_camera_info"), "color_camera_info") == (
         "front_camera_info"
@@ -166,23 +169,23 @@ def test_memory_dir_defaults_to_live_bank(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 
 def test_builder_memory_scope_isolates_banks(tmp_path: Path) -> None:
-    a = LiveGraphBuilder(
+    first_builder = LiveGraphBuilder(
         persist=True,
         memory_scope="run-a",
-        memory_dir=str(tmp_path / "a"),
+        memory_dir=str(tmp_path / "run-a"),
         enrich=False,
         segment=False,
     )
-    b = LiveGraphBuilder(
+    second_builder = LiveGraphBuilder(
         persist=True,
         memory_scope="run-b",
-        memory_dir=str(tmp_path / "b"),
+        memory_dir=str(tmp_path / "run-b"),
         enrich=False,
         segment=False,
     )
     try:
-        assert a._memory_dir != b._memory_dir
-        a.ingest_observation(
+        assert first_builder._memory_dir != second_builder._memory_dir
+        first_builder.ingest_observation(
             GraphObservation(
                 frame_id=0,
                 t=1.0,
@@ -190,11 +193,11 @@ def test_builder_memory_scope_isolates_banks(tmp_path: Path) -> None:
                 detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 2.0, 0.5])],
             )
         )
-        assert a.restore_memory() is True
-        assert b.restore_memory() is False
+        assert first_builder.restore_memory() is True
+        assert second_builder.restore_memory() is False
     finally:
-        a.stop()
-        b.stop()
+        first_builder.stop()
+        second_builder.stop()
 
 
 def test_empty_streams_leave_index_empty(tmp_path: Path) -> None:

@@ -68,6 +68,8 @@ whisper = [
 graph = [
     # OneFormer object names for m20-graph-agent. Default install leaves search empty
     # unless this extra is present; the live builder refuses to start without it.
+    # From a checkout, `uv sync` already installs these through app and tests.
+    # For this package alone: `uv sync --package dimos-agents --extra graph --inexact`.
     "torch",
     "transformers",
 ]

@@ -60,7 +60,8 @@ logger = setup_logger()
 _PAIR_TOL_S = 0.05
 _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
-_ENRICH_STABLE_S = 3.0
+_ENRICH_INTERVAL_S = 2.0
+_ENRICH_CAPTION_BATCH = 4
 _SEGMENTER_OFF = frozenset({"", "none", "off", "disabled"})
 
 
@@ -140,6 +141,7 @@ class LiveGraphBuilder(Module):
         self._restore_failed = False
         self._ingest_generation = 0
         self._last_ingest_mono = 0.0
+        self._last_enrich_mono = 0.0
 
     @rpc
     def start(self) -> None:
@@ -238,7 +240,7 @@ class LiveGraphBuilder(Module):
 
     @rpc
     def enrich_memory(self) -> str:
-        """Fill rooms, captions, and relations. Live rooms stay stream-agnostic."""
+        """Fill rooms, captions, and relations from the current index snapshot."""
         if not self.config.enrich:
             return json_dumps({"ran": False, "reason": "enrich_disabled"})
         with self._enrich_lock:
@@ -250,10 +252,14 @@ class LiveGraphBuilder(Module):
                 self._index,
                 captions=self.config.enrich_captions,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
+                max_captions=_ENRICH_CAPTION_BATCH,
             )
             self._last_enrich = summary
-            if self._ingest_generation == generation:
+            self._last_enrich_mono = time.monotonic()
+            if self._ingest_generation == generation and not self._index.needs_enrichment():
                 self._enriched = True
+            else:
+                self._enriched = False
             self._persist()
             rooms = summary.get("rooms") or {}
             if rooms.get("ran") is False:
@@ -376,8 +382,10 @@ class LiveGraphBuilder(Module):
         if labels is None:
             raise RuntimeError(
                 "graph segmenter "
-                f"{self.config.segmenter_backend!r} is unavailable; install the graph extra "
-                "(torch and transformers) or set segmenter_backend to none"
+                f"{self.config.segmenter_backend!r} is unavailable; install torch and "
+                "transformers with `uv sync` in a checkout, or "
+                "`uv sync --package dimos-agents --extra graph --inexact`, "
+                "or set segmenter_backend to none"
             )
         if isinstance(labels, OneFormerSegmenter):
             labels.ensure_loaded()
@@ -457,17 +465,17 @@ class LiveGraphBuilder(Module):
                 if self._poses and float(self._poses[0].ts) > float(color.ts) + _PAIR_TOL_S:
                     self._colors.popleft()
                 return None
-            depth = _match(self._depths, float(pose.ts))
+            depth = _match(self._depths, float(color.ts))
             if depth is None:
-                _drop_older(self._depths, float(pose.ts) - _PAIR_TOL_S)
-                if self._depths and float(self._depths[0].ts) > float(pose.ts) + _PAIR_TOL_S:
+                _drop_older(self._depths, float(color.ts) - _PAIR_TOL_S)
+                if self._depths and float(self._depths[0].ts) > float(color.ts) + _PAIR_TOL_S:
                     self._colors.popleft()
                 return None
             self._colors.popleft()
             _pop_match(self._poses, float(color.ts))
-            _pop_match(self._depths, float(pose.ts))
-            color_info = _pop_match(self._color_infos, float(pose.ts))
-            depth_info = _pop_match(self._depth_infos, float(pose.ts))
+            _pop_match(self._depths, float(color.ts))
+            color_info = _pop_match(self._color_infos, float(color.ts))
+            depth_info = _pop_match(self._depth_infos, float(color.ts))
             frame_id = self._frame_id
             self._frame_id += 1
         color_k = (
@@ -567,7 +575,7 @@ class LiveGraphBuilder(Module):
         _drop_older(self._depth_infos, cutoff)
 
     def _enrich_watchdog(self) -> None:
-        """After stream ingest goes quiet, fill rooms/captions/relations once."""
+        """Fill rooms, captions, and relations on a bounded cadence while frames arrive."""
         while not self._stop.is_set():
             time.sleep(0.5)
             try:
@@ -576,11 +584,14 @@ class LiveGraphBuilder(Module):
                 logger.exception("graph enrich watchdog iteration failed")
 
     def _enrich_if_idle(self) -> None:
-        if self._enriched or not self._index.has_frames():
+        if not self._index.has_frames():
             return
         if self._last_ingest_mono <= 0.0:
             return
-        if (time.monotonic() - self._last_ingest_mono) < _ENRICH_STABLE_S:
+        if (
+            self._last_enrich_mono > 0.0
+            and (time.monotonic() - self._last_enrich_mono) < _ENRICH_INTERVAL_S
+        ):
             return
         if self._index.needs_enrichment():
             self.enrich_memory()
