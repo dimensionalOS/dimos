@@ -82,10 +82,11 @@ class WalkWithToteConfig:
     carry_grip_z_pelvis_m: float = 0.235
     carry_grip_z_max_m: float = 0.295
     carry_pitch_torso_rad: float = 0.06
-    handoff_blend_s: float = 0.40
+    handoff_blend_s: float = 0.60
+    handoff_hold_s: float = 0.55
     # General room-agnostic navigation geometry.
     default_back_clear_m: float = 0.38
-    default_dest_standoff_m: float = 0.415
+    default_dest_standoff_m: float = 0.425
     default_dest_yaw_rad: float = 0.0
     default_dest_height_m: float = 0.777
     nominal_pelvis_z_m: float = 0.775
@@ -105,9 +106,9 @@ class WalkWithToteConfig:
     walk_kp_x: float = 1.15
     walk_kp_y: float = 1.00
     walk_kp_yaw: float = 1.05
-    walk_pos_tol_m: float = 0.042
-    standoff_fwd_band_m: tuple[float, float] = (-0.035, 0.055)
-    walk_yaw_tol_rad: float = 0.085
+    walk_pos_tol_m: float = 0.030
+    standoff_fwd_band_m: tuple[float, float] = (-0.030, 0.030)
+    walk_yaw_tol_rad: float = 0.065
     # Soft common-mode transport grip PI (no differential windup).
     kp_servo: float = 0.30 * 0.45
     ki_servo: float = 1.75 * 0.20
@@ -139,6 +140,7 @@ class WalkWithTotePolicy:
         self._dest_standoff_xy: FloatArray = np.array([0.828, 0.520], dtype=np.float64)
         self._dest_height_m: float = self.config.default_dest_height_m
         self._start_grips: FloatArray = np.zeros((2, 3), dtype=np.float64)
+        self._start_quats: FloatArray = np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (2, 1))
         self._carry_grips: FloatArray = np.zeros((2, 3), dtype=np.float64)
         self._clamped_half_span_m: float = 0.140
         self._clamped_dz_asym_m: float = 0.0
@@ -197,8 +199,9 @@ class WalkWithTotePolicy:
             self._dest_standoff_xy = self._goal_xy_world - standoff_m * dest_fwd
 
         self._back_clear_m = float(meta.get("back_clear_m", cfg.default_back_clear_m))
-        # Preserve rigid-body clamped grip span and left/right height asymmetry at handoff.
+        # Preserve rigid-body clamped grip span, wrist orientation, and height asymmetry at handoff.
         self._start_grips = np.asarray(proprio.grips, dtype=np.float64).copy()
+        self._start_quats = np.asarray(proprio.wrist_quat, dtype=np.float64).copy()
         measured_half_span = 0.5 * float(
             np.linalg.norm(self._start_grips[0, :2] - self._start_grips[1, :2])
         )
@@ -301,13 +304,13 @@ class WalkWithTotePolicy:
         pelvis_quat = np.asarray(proprio.pelvis_quat_wxyz, dtype=np.float64)
         pelvis_yaw = _pelvis_yaw_world(pelvis_quat)
 
-        # Smoothly blend grips from GraspTote handoff posture into gimbal-leveled carry posture.
+        # Smoothly blend grips AND SLERP wrist orientations from GraspTote handoff into carry pose.
         blend = min(1.0, self._total_time / max(cfg.handoff_blend_s, 1e-6))
         carry_lvl = _level_grips_to_pelvis(self._carry_grips, pelvis_quat)
         target_grips = self._start_grips + blend * (carry_lvl - self._start_grips)
         cmd_grips = target_grips + self._apply_common_servo(target_grips, proprio.grips)
         lvl_deg = self._update_onboard_level_deg(proprio, pelvis_quat)
-        quats = _rim_quats_pelvis(
+        target_quats = _rim_quats_pelvis(
             0.0,
             cfg.pinch_yaw_deg,
             cfg.pinch_pitch_deg,
@@ -315,9 +318,30 @@ class WalkWithTotePolicy:
             level_deg=lvl_deg,
             pelvis_quat_wxyz=pelvis_quat,
         )
+        if blend < 1.0:
+            quats = np.zeros((2, 4), dtype=np.float64)
+            for idx_q in range(2):
+                r0 = Rotation.from_quat(self._start_quats[idx_q], scalar_first=True)
+                r1 = Rotation.from_quat(target_quats[idx_q], scalar_first=True)
+                rv = (r1 * r0.inv()).as_rotvec()
+                quats[idx_q] = (Rotation.from_rotvec(blend * rv) * r0).as_quat(scalar_first=True)
+        else:
+            quats = target_quats
         torso_pitch = self._start_pitch + blend * (cfg.carry_pitch_torso_rad - self._start_pitch)
         drive = np.zeros(3, dtype=np.float64)
         done = False
+
+        # Keep feet planted during initial handoff blend so the tote settles cleanly before walking.
+        if self._total_time < cfg.handoff_hold_s:
+            return SkillAction.from_grips(
+                grips=cmd_grips,
+                wrist_quat=quats,
+                openings=(cfg.close_opening, cfg.close_opening),
+                pitch=float(torso_pitch),
+                yaw=0.0,
+                drive=drive,
+                done=False,
+            )
 
         # Compute general 2D vector to destination standoff.
         to_standoff = self._dest_standoff_xy - pelvis_pos[:2]
