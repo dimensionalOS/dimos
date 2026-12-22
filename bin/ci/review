@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass, field
+import http.client
 import json
 import os
 from pathlib import Path
@@ -404,7 +405,8 @@ def box_env(job: Job, config: Config) -> dict[str, str]:
 
 
 def agent_env(job: Job, config: Config, renew: bool) -> dict[str, str]:
-    """The environment of a Codex agent. Its commands inherit it, with the job's home as HOME."""
+    """The environment of a Codex agent. Its commands inherit it, with the job's home as HOME
+    and without the Git settings (see codex_exec)."""
     env = own_env(job) | git_settings(GIT_HARDENING)
     # Codex's own git finds no global configuration in its home. Its commands' git
     # may read the one in theirs.
@@ -590,6 +592,9 @@ async def codex_exec(
     last.unlink(missing_ok=True)
     argv = [codex_binary(), "exec", "--json", "--ephemeral", "-c", "project_doc_max_bytes=0"]
     argv += ["-c", f"model_context_window={CONTEXT_WINDOW}"]
+    # GIT_HARDENING is for Codex's own git. Its commands would inherit all of it but the
+    # GIT_CONFIG_KEY_* names, which Codex withholds like a credential's, and git stops there.
+    argv += ["-c", 'shell_environment_policy.exclude=["GIT_CONFIG_*"]']
     argv += ["-o", str(last)]
     if schema:
         argv += ["--output-schema", str(schema)]
@@ -975,8 +980,11 @@ def duration(seconds: float) -> str:
     return f"{minutes}m {rest:02d}s" if minutes else f"{rest}s"
 
 
-def render(job: Job, change: Change | None, stage: str, reviews: list[Review]) -> str:
-    """The whole comment, for the state the review is in."""
+def render(
+    job: Job, change: Change | None, stage: str, reviews: list[Review], commands: bool = True
+) -> str:
+    """The whole comment, for the state the review is in. Too long with every reviewer's
+    list of commands, it leaves the lists out before it cuts findings: the job log has them."""
     out = [MARKER, "### Review agents", ""]
     out.append(
         f"Commit {code(job.head[:10])}, merged into {code(job.base_ref, 80)}. {stage}".rstrip()
@@ -1022,12 +1030,15 @@ def render(job: Job, change: Change | None, stage: str, reviews: list[Review]) -
             out += [f"And {len(item.findings) - 25} more findings, not shown.", ""]
         if item.commands:
             failed = sum(1 for _, status in item.commands if status not in (0, None))
-            out += [
-                f"<details><summary>Commands run: {len(item.commands)}, of which {failed} exited non-zero</summary>",
-                "",
-            ]
-            out += [f"- exit {status}: {code(command)}" for command, status in item.commands[:60]]
-            out += ["", "</details>"]
+            ran = f"Commands run: {len(item.commands)}, of which {failed} exited non-zero"
+            if commands:
+                out += [f"<details><summary>{ran}</summary>", ""]
+                out += [
+                    f"- exit {status}: {code(command)}" for command, status in item.commands[:60]
+                ]
+                out += ["", "</details>"]
+            else:
+                out.append(f"{ran}.")
     out += ["", "---", ""]
     rules_url = f"{job.server}/{job.repo}/tree/{MAIN.removeprefix('origin/')}/{RULES}"
     out.append(
@@ -1035,11 +1046,11 @@ def render(job: Job, change: Change | None, stage: str, reviews: list[Review]) -
         f"[Job log]({job.run_url}). What they look for: [{RULES}]({rules_url}).</sub>"
     )
     body = "\n".join(out)
-    if len(body) > COMMENT_LIMIT:
-        body = (
-            body[:COMMENT_LIMIT].rsplit("\n", 1)[0] + "\n\n(Cut short: too long for one comment.)"
-        )
-    return body
+    if len(body) <= COMMENT_LIMIT:
+        return body
+    if commands:
+        return render(job, change, stage, reviews, commands=False)
+    return body[:COMMENT_LIMIT].rsplit("\n", 1)[0] + "\n\n(Cut short: too long for one comment.)"
 
 
 class Comment:
@@ -1064,21 +1075,22 @@ class Comment:
                 "User-Agent": "dimos-review-agents",
             },
         )
-        for attempt in range(3):
+        # A POST that failed may have made its comment all the same: put() looks before the next.
+        attempts = 1 if method == "POST" else 3
+        for attempt in range(attempts):
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     return json.load(response)
             except urllib.error.HTTPError as error:
-                if error.code < 500 or attempt == 2:
+                if error.code < 500 or attempt == attempts - 1:
                     raise
-            except (urllib.error.URLError, TimeoutError):
-                if attempt == 2:
+            except (OSError, http.client.HTTPException):  # no answer, or one cut short
+                if attempt == attempts - 1:
                     raise
             time.sleep(2 * (attempt + 1))
         raise AssertionError("unreachable")
 
     def find(self) -> None:
-        self.looked = True
         issue = f"/repos/{self.job.repo}/issues/{self.job.number}/comments"
         for page in range(1, 11):
             comments = self.call("GET", f"{issue}?per_page=100&page={page}")
@@ -1101,19 +1113,22 @@ class Comment:
             try:
                 # urllib waits for its answer: off the event loop, one call at a time.
                 await asyncio.to_thread(self.put, body, only_if_there)
-            except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:
+            except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
                 annotate("warning", f"Could not write the review comment: {error}")
 
     def put(self, body: str, only_if_there: bool) -> None:
         if not self.looked:
             self.find()
+            self.looked = True
         if self.id is not None:
             self.call("PATCH", f"/repos/{self.job.repo}/issues/comments/{self.id}", {"body": body})
         elif not only_if_there:
+            self.looked = False  # until GitHub answers with the comment it made
             created = self.call(
                 "POST", f"/repos/{self.job.repo}/issues/{self.job.number}/comments", {"body": body}
             )
             self.id = int(created["id"])
+            self.looked = True
 
 
 def publish(comment: Comment) -> None:
