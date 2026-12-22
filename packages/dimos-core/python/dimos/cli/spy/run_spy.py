@@ -178,9 +178,13 @@ class SpyApp(App[None]):
             key=lambda kv: kv[1].total_bytes,
             reverse=True,
         )
-        scroll_x, scroll_y = table.scroll_x, table.scroll_y
         # Rebuild columns so widths track current rows instead of sticking at historical maxima.
+        # clear() resets both offsets and targets. Restore them without cancelling animations.
+        scroll_x, scroll_y = table.scroll_x, table.scroll_y
+        target_x, target_y = table.scroll_target_x, table.scroll_target_y
         table.clear(columns=True)
+        table.scroll_x, table.scroll_y = scroll_x, scroll_y
+        table.scroll_target_x, table.scroll_target_y = target_x, target_y
         for col in _COLUMNS:
             table.add_column(col)
 
@@ -217,12 +221,6 @@ class SpyApp(App[None]):
                 Text(msg_type or "", style=theme.BLUE),
                 Text(bw_str, style=gradient(BANDWIDTH_GRADIENT_MAX_BPS, bps)),
                 Text(total_str),
-            )
-
-        if scroll_x or scroll_y:
-            table.scroll_to(x=scroll_x, y=scroll_y, animate=False, immediate=True)
-            table.call_after_refresh(
-                table.scroll_to, x=scroll_x, y=scroll_y, animate=False, immediate=True
             )
 
 

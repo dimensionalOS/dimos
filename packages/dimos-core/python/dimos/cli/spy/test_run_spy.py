@@ -355,6 +355,30 @@ async def test_spy_app_single_and_paired_cameras_with_scroll_at_width_80(request
             assert table.scroll_x == target_x and "Total" in vis[0]
 
 
+async def test_spy_app_keeps_scrolling_through_redraw(request: pytest.FixtureRequest) -> None:
+    spy, src = _make_spy(request, "zenoh")
+    for i in range(30):
+        src.emit(f"dimos-domains/dimos-01234567/camera_{i}#sensor_msgs.Image", 100)
+
+    app = SpyApp(spy)
+    async with app.run_test(size=(80, 10)) as pilot:
+        app.animation_level = "full"
+        await _refresh(app, pilot)
+        table = app.query_one(DataTable)
+        table.scroll_to(y=1, animate=False, immediate=True)
+
+        # Run both key actions around a redraw before yielding to the next frame.
+        table.action_page_down()
+        target_y = table.scroll_target_y
+        assert table.scroll_y < target_y
+        app.refresh_table()
+        assert table.scroll_y == 1
+        table.action_cursor_right()
+        await pilot.wait_for_scheduled_animations()
+        assert table.scroll_y == target_y
+        assert table.scroll_x > 0
+
+
 async def test_spy_app_two_domains_same_basename_visible_at_width_80(request):
     now = [0.0]
     spy, src = _make_spy(request, "zenoh", clock=lambda: now[0])
