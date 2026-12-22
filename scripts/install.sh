@@ -9,7 +9,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --help
 #
 # Non-interactive:
-#   curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --non-interactive --mode library --extras base,unitree
+#   curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --non-interactive --mode dev
 #
 # Prompts read /dev/tty explicitly. Parse the entire script before main runs so
 # child processes cannot consume the script when invoked through curl | bash.
@@ -300,8 +300,12 @@ ${BOLD}USAGE${RESET}
     curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- [OPTIONS]
 
 ${BOLD}OPTIONS${RESET}
-    --mode library|dev     Install mode (default: interactive prompt)
-    --extras <list>        Comma-separated pip extras
+    --mode library|dev     dev: a source checkout, the current DimOS
+                           library: the last monolithic release from PyPI
+                           (default: interactive prompt)
+    --extras <list>        Comma-separated extras. library: extras of the release,
+                           such as base,unitree. dev: extras of the application
+                           (cuda, dds, scene, spot, yolo), all else is installed
     --branch <branch>      Git branch for dev mode (default: main)
     --project-dir <path>   Project directory
     --non-interactive      Accept defaults, no prompts
@@ -317,7 +321,7 @@ ${BOLD}OPTIONS${RESET}
 ${BOLD}EXAMPLES${RESET}
     curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
     curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --mode dev --no-cuda
-    curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --non-interactive --extras base,unitree
+    curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --non-interactive --mode library --extras base,unitree
     curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --dry-run
 EOF
     exit 0
@@ -677,15 +681,15 @@ prompt_install_mode() {
     [[ -n "$INSTALL_MODE" ]] && return
     local choice
     prompt_select "How do you want to use DimOS?" \
-        "Library — install the published package (recommended for most setups)" \
-        "Developer — install a source checkout for development or headless Unitree on Ubuntu 26.04"
+        "Library — install the last monolithic release from PyPI (the dimos package)" \
+        "Developer — install a source checkout, the current DimOS with every package"
     choice="$PROMPT_RESULT"
     case "$choice" in *Library*) INSTALL_MODE="library";; *) INSTALL_MODE="dev";; esac
 }
 
 prompt_extras() {
     [[ -n "$EXTRAS" ]] && return
-    if [[ "$INSTALL_MODE" == "dev" ]]; then EXTRAS="all"; info "developer mode: all extras (except dds)"; return; fi
+    if [[ "$INSTALL_MODE" == "dev" ]]; then EXTRAS="all"; info "developer mode: every package of the checkout"; return; fi
 
     local -a platform_sel=() feature_sel=()
     local _platforms _features
@@ -749,7 +753,9 @@ prompt_install_dir() {
 }
 
 # ─── installation ─────────────────────────────────────────────────────────────
-# Expand the aggregate so --no-cuda and platform restrictions also apply to all.
+# Expand the aggregate so --no-cuda and platform restrictions also apply to all. The names
+# are the extras of the frozen release. Library mode installs them as they are, and
+# checkout_extras says what each is in a checkout.
 resolve_extras() {
     local requested="$EXTRAS" extra
     local -a selected=() inputs=()
@@ -782,7 +788,17 @@ resolve_extras() {
             EXTRAS="${EXTRAS:+$EXTRAS,}cpu"
         fi
     fi
-    info "installing extras: $EXTRAS"
+    if [[ "$INSTALL_MODE" == library ]]; then info "installing extras: $EXTRAS"; fi
+}
+
+# Whether the install has what an extra of the frozen release stood for. A checkout with the
+# application has every package, whatever extras were named. In the release unitree-dds
+# includes unitree, and manipulation includes sim.
+has_feature() {
+    local includes="$1"
+    [[ "$INSTALL_MODE" == dev && -f "$INSTALL_DIR/packages/app/python/pyproject.toml" ]] && return 0
+    case "$1" in unitree) includes=unitree-dds ;; sim) includes=manipulation ;; esac
+    [[ ",$EXTRAS," == *",$1,"* || ",$EXTRAS," == *",$includes,"* ]]
 }
 
 do_install_library() {
@@ -798,6 +814,8 @@ do_install_library() {
     fi
     [[ "$USE_NIX" == 1 ]] || INSTALL_PYTHON="$library_python"
     info "library install → $dir"
+    info "library mode installs the last monolithic release of DimOS, the dimos package on PyPI"
+    dim "  the dimos-* packages that replace it are not on PyPI yet; --mode dev installs the current DimOS"
     run_cmd mkdir -p "$dir"
     if ! prompt_confirm "Install dependencies now?" yes; then
         INSTALL_DEPS=0
@@ -832,6 +850,39 @@ do_install_library() {
     ok "dimos installed in $dir"
 }
 
+# What an extra of the frozen release is in the target checkout, as words: the name of a
+# root extra, or `<package>:<extra>` for an extra of a package. A checkout that has the
+# package of an extra always installs it and has no root extra of that name. Then `unitree`
+# and `manipulation` are only `base`, which they also stood for, and the two SDKs that stayed
+# optional are extras of their package. A checkout from before the package still has the
+# extra. A checkout with the application, packages/app, has no root extra at all: a plain
+# sync installs everything, and the few choices left are extras of the application.
+checkout_extras() {
+    local dir="$1" extra="$2" package
+    if [[ -f "$dir/packages/app/python/pyproject.toml" ]]; then
+        case "$extra" in
+            unitree-dds) echo dimos-unitree:dds ;;
+            leader-teleop) echo dimos-arms:feetech ;;
+            agents|apriltag|base|control|drone|learning|manipulation|mapping|misc|oak|perception|planning|sim|unitree|visualization|web|webrtc) ;;
+            *) echo "app:$extra" ;;
+        esac
+        return
+    fi
+    case "$extra" in
+        agents|drone|web) package="dimos-$extra" ;;
+        unitree|unitree-dds|mapping) package=dimos-unitree ;;
+        control|planning|manipulation|leader-teleop) package=dimos-arms ;;
+        sim|learning) package=dimos-robots ;;
+        *) echo "$extra"; return ;;
+    esac
+    if [[ ! -f "$dir/packages/$package/python/pyproject.toml" ]]; then echo "$extra"; return; fi
+    case "$extra" in
+        unitree|manipulation) echo base ;;
+        unitree-dds) echo base dimos-unitree:dds ;;
+        leader-teleop) echo dimos-arms:feetech ;;
+    esac
+}
+
 do_install_dev() {
     local dir="${PROJECT_DIR:-}"
     if [[ -z "$dir" ]]; then dir=$(prompt_install_dir "$PWD/dimos" dev) || die "cancelled"; fi
@@ -854,14 +905,32 @@ do_install_dev() {
         return
     fi
     local -a sync_args=(--locked --python "$INSTALL_PYTHON" --group tests --group lint)
-    local -a extras=()
-    local extra
+    # An extra of a package is synced on its own, into the same environment: --inexact keeps
+    # what the first sync installed. --no-default-groups leaves out the tests group of the
+    # package, which can name another build of ONNX Runtime than the one chosen here.
+    local -a package_args=(--locked --python "$INSTALL_PYTHON" --inexact --no-default-groups)
+    local -a extras=() package_extras=()
+    local extra word
     IFS=',' read -r -a extras <<< "$EXTRAS"
-    for extra in "${extras[@]}"; do sync_args+=(--extra "$extra"); done
+    for extra in "${extras[@]}"; do
+        for word in $(checkout_extras "$dir" "$extra"); do
+            if [[ "$word" == *:* ]]; then package_extras+=("$word"); else sync_args+=(--extra "$word"); fi
+        done
+    done
+    if [[ -f "$dir/packages/app/python/pyproject.toml" ]]; then
+        info "this checkout installs every package; an extra only adds a library that is left out"
+    fi
     info "Developer installs use locked PyTorch builds; Linux x86_64 includes CUDA libraries even for CPU use."
     dim "will run: uv sync ${sync_args[*]}"
+    # Bash 3.2 treats empty arrays as unset under nounset.
+    for word in ${package_extras[@]+"${package_extras[@]}"}; do
+        dim "will run: uv sync ${package_args[*]} --package ${word%%:*} --extra ${word##*:}"
+    done
     if ! prompt_confirm "Install dependencies now?" yes; then INSTALL_DEPS=0; return; fi
     project_cmd uv sync "${sync_args[@]}"
+    for word in ${package_extras[@]+"${package_extras[@]}"}; do
+        project_cmd uv sync "${package_args[@]}" --package "${word%%:*}" --extra "${word##*:}"
+    done
     ok "developer environment ready in $dir"
 }
 
@@ -1009,7 +1078,7 @@ verify_install() {
 
 run_post_install_tests() {
     [[ "$INSTALL_DEPS" != 1 || "$SKIP_TESTS" == 1 || "$DRY_RUN" == 1 ]] && return 0
-    [[ ",$EXTRAS," == *,unitree,* ]] || return 0
+    has_feature unitree || return 0
     prompt_confirm "Run a quick smoke test? (starts unitree-go2 replay for 60s)" yes || return 0
     local exit_code=0
     run_bounded 60 "${ENV_BIN}dimos" --viewer none --replay run unitree-go2 || exit_code=$?
@@ -1034,15 +1103,15 @@ print_quickstart() {
         printf "    %s# activate the environment%s\n    cd %s && source .venv/bin/activate\n\n" "$DIM" "$RESET" "$dir"
     fi
 
-    if [[ "$EXTRAS" == *"unitree"* ]] || [[ "$EXTRAS" == "all" ]] || [[ "$EXTRAS" == *"base"* ]]; then
+    if has_feature unitree; then
         printf "    %s# replay a recorded session (no hardware needed)%s\n    dimos --replay run unitree-go2\n\n" "$DIM" "$RESET"
         printf "    %s# real hardware%s\n    ROBOT_IP=192.168.1.100 dimos run unitree-go2\n\n" "$DIM" "$RESET"
     fi
-    if [[ "$EXTRAS" == *"sim"* ]] || [[ "$EXTRAS" == "all" ]]; then
+    if has_feature sim; then
         printf "    %s# MuJoCo simulation%s\n    dimos --simulation run unitree-go2\n\n" "$DIM" "$RESET"
     fi
     if [[ "$INSTALL_MODE" == "dev" ]]; then
-        printf "    %s# tests%s\n    uv run --no-sync pytest dimos\n\n    %s# type check%s\n    uv run --no-sync mypy dimos\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
+        printf "    %s# tests%s\n    uv run --no-sync pytest\n\n    %s# type check%s\n    uv run --no-sync mypy\n\n" "$DIM" "$RESET" "$DIM" "$RESET"
     fi
     if [[ "$USE_NIX" == "1" ]]; then
         printf "  %s⚠%s open a %snew terminal%s first, then run 'nix develop' before working with DimOS\n" "$YELLOW" "$RESET" "$BOLD" "$RESET"
