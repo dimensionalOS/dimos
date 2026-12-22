@@ -83,6 +83,7 @@ def main(
     from rich.table import Table
 
     rows: list[tuple[str, int, float | None, float | None, int | None, str, int]] = []
+    skipped: list[str] = []
     with store, Progress(transient=True) as prog:
         names = store.list_streams()
         poses = store.pose_counts()
@@ -90,7 +91,13 @@ def main(
         task = prog.add_task("scanning", total=len(names))
         for name in names:
             prog.update(task, description=name)
-            stream: Stream[Any] = store.stream(name)
+            try:
+                stream: Stream[Any] = store.stream(name)
+            except (ImportError, AttributeError) as exc:
+                # A recording names its types by module, and their package may not be installed.
+                skipped.append(f"  skip {name}: payload type unavailable ({exc})")
+                prog.advance(task)
+                continue
             n = stream.count()
             t0, t1 = stream.get_time_range() if n else (None, None)
             type_name = (
@@ -149,6 +156,8 @@ def main(
     if not console.is_terminal:  # piped: don't squeeze the table into the 80-col default
         console = Console(width=250)
     console.print(table)
+    for line in skipped:
+        typer.echo(line)
 
 
 if __name__ == "__main__":

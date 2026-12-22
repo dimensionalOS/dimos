@@ -14,6 +14,8 @@
 
 from pathlib import Path
 import re
+import sys
+from types import ModuleType
 
 from mcap.writer import Writer
 import pytest
@@ -82,3 +84,24 @@ def test_summary_table(tmp_path, name, write, poses):
     assert row["Hz"] == "1.0"
     assert row["Poses"] == poses
     assert row["Size"] == human_bytes(2 * len(Imu(ts=1.0).lcm_encode()))
+
+
+def test_summary_skips_a_stream_whose_type_is_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A type of another package, as LatLon of dimos-contracts is for an install of core alone.
+    fix = type("Fix", (), {"__module__": "another_package"})
+    package = ModuleType("another_package")
+    package.__dict__["Fix"] = fix
+    monkeypatch.setitem(sys.modules, "another_package", package)
+    path = tmp_path / "memory.db"
+    _write_db(path)
+    with SqliteStore(path=str(path)) as store:
+        store.stream("gps", fix).append(fix(), ts=1.0)
+    monkeypatch.delitem(sys.modules, "another_package")
+
+    result = CliRunner().invoke(mem_app, ["summary", str(path)])
+
+    assert result.exit_code == 0, result.output
+    assert "sensor_msgs.Imu" in result.output
+    assert "skip gps: payload type unavailable (No module named 'another_package')" in result.output
