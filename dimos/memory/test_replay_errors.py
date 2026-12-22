@@ -96,6 +96,25 @@ def test_corrupt_payload_stops_the_replay(
     gc.collect()
 
 
+@pytest.mark.parametrize("eager", [False, True])
+def test_bad_final_tags_preserve_earlier_poses(
+    tmp_path: Path, mocker: MockerFixture, eager: bool
+) -> None:
+    path = str(tmp_path / "tags.db")
+    with SqliteStore(path=path) as store:
+        poses = store.stream("pose", PoseStamped, eager_blobs=eager)
+        for ts in (1.0, 2.0, 3.0):
+            poses.append(PoseStamped(ts=ts), ts=ts)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE pose SET tags = '!' WHERE ts = 3")
+
+    log = mocker.patch("dimos.memory.replay_module.logger")
+    module = replay_module(path)(dataset=path, speed=1000.0)
+    assert [pose.ts for pose in _play_to_the_end(module, "pose")] == [1.0, 2.0]
+    assert isinstance(module._error, sqlite3.OperationalError)
+    assert log.error.call_args.kwargs["stream"] == "pose"
+
+
 def test_repeat_decode_failure_stops_the_replay(tmp_path: Path, mocker: MockerFixture) -> None:
     path = str(tmp_path / "poses.db")
     with SqliteStore(path=path, page_size=1) as store:

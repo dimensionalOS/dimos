@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.memory.replay_module import replay_module
 from dimos.memory.store.base import Store
 from dimos.memory.store.mcap import McapStore
 from dimos.memory.store.memory import MemoryStore
@@ -95,3 +97,34 @@ def test_seek_uses_shared_recording_start(recording: Store) -> None:
 
 def test_duration_uses_earliest_source_timestamp(recording: Store) -> None:
     assert [o.ts for o in _window(recording, "odom", 0.0, 0.015)] == [10.0, 10.01]
+
+
+@pytest.mark.parametrize("publish", [False, True])
+def test_replay_merges_interleaved_chunks_at_exact_epoch_ticks(
+    tmp_path: Path, publish: bool
+) -> None:
+    writer_module = pytest.importorskip("mcap.writer")
+    path = tmp_path / "ticks.mcap"
+    origin = 1_766_000_000_123_456_789
+    metadata = {"dimos.observation_time": "publish_time"} if publish else {}
+    with path.open("wb") as output:
+        writer = writer_module.Writer(output, chunk_size=4096)
+        writer.start(profile="dimos")
+        channel = writer.register_channel(
+            "dimos/pose/geometry_msgs.PoseStamped", "lcm", 0, metadata
+        )
+        # More than one sort run. All five selected rows round to the same
+        # float epoch second, including the two distinct writes at +2 ns.
+        for index, delta in enumerate([*range(0, 8200, 2), 2, *range(1, 8200, 2)]):
+            tick = origin + delta
+            msg = PoseStamped(ts=1.0, frame_id="tie" if index == 4100 else str(delta))
+            writer.add_message(channel, origin + index if publish else tick, msg.lcm_encode(), tick)
+        writer.finish()
+    module = replay_module(str(path))(dataset=str(path), seek=1e-9, duration=4e-9, buffer_size=1)
+    seen: list[str] = []
+    module.outputs["pose"].subscribe(lambda msg: seen.append(msg.frame_id))
+    with module:
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    assert module._error is None
+    assert seen == ["1", "2", "tie", "3", "4"]

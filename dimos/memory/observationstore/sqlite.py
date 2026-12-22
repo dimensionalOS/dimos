@@ -49,6 +49,21 @@ T = TypeVar("T")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+class _UnreadableRow(Observation[T]):
+    """Keep the sort key usable even if replay replaces the blob loader for a loop."""
+
+    def __init__(self, row_id: int, ts: float, pose: PoseTuple | None, error: Exception) -> None:
+        super().__init__(id=row_id, ts=ts, pose_tuple=pose)
+        self._error = error
+
+    @property
+    def data(self) -> T:
+        raise self._error
+
+    def load(self) -> T:
+        raise self._error
+
+
 def _reconstruct_pose(
     x: float | None,
     y: float | None,
@@ -153,6 +168,7 @@ def _compile_query(
     table: str,
     *,
     join_blob: bool = False,
+    stable: bool = False,
 ) -> tuple[str, list[Any], list[Filter]]:
     """Compile a StreamQuery to SQL.
 
@@ -160,22 +176,29 @@ def _compile_query(
     applied as post-filters in Python.
     """
     prefix = "meta." if join_blob else ""
+    where, params, python_filters = _compile_where(query, table, prefix)
     if join_blob:
         source = f'"{table}" AS meta JOIN "{table}_blob" AS blob ON blob.id = meta.id'
         columns = "meta.id, meta.ts, meta.value, meta.pose_x, meta.pose_y, meta.pose_z, meta.pose_qx, meta.pose_qy, meta.pose_qz, meta.pose_qw, json(meta.tags), blob.data"
     else:
         source = f'"{table}"'
+        tags = "json(tags)"
+        if stable and not python_filters:
+            # Keep malformed JSON and invalid UTF-8 from aborting an entire fetchmany().
+            # Accept SQLite's JSON5 text (2) and strictly validated JSONB (8).
+            tags = "CASE WHEN json_valid(tags, 10) THEN CAST(json(tags) AS BLOB) END"
         columns = (
-            "id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, json(tags)"
+            f"id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, {tags}"
         )
     select = f"SELECT {columns} FROM {source}"
 
-    where, params, python_filters = _compile_where(query, table, prefix)
     if query.order_field:
         if not _IDENT_RE.match(query.order_field):
             raise ValueError(f"Invalid order_field: {query.order_field!r}")
         direction = "DESC" if query.order_desc else "ASC"
         order_by = f"{prefix}{query.order_field} {direction}"
+        if stable and query.order_field == "ts":
+            order_by += f", {prefix}id ASC"
     else:
         order_by = f"{prefix}id ASC"
 
@@ -352,6 +375,7 @@ class SqliteObservationStore(ObservationStore[T]):
         *,
         has_blob: bool = False,
         defer_decode: bool = False,
+        replay: bool = False,
     ) -> Observation[T]:
         if has_blob:
             row_id, ts, value, px, py, pz, qx, qy, qz, qw, tags_json, blob_data = row
@@ -360,7 +384,25 @@ class SqliteObservationStore(ObservationStore[T]):
             blob_data = None
 
         pose = _reconstruct_pose(px, py, pz, qx, qy, qz, qw)
-        tags = json.loads(tags_json) if tags_json else {}
+        try:
+            if replay:
+                try:
+                    tags_json = tags_json.decode() if tags_json is not None else None
+                except UnicodeDecodeError:
+                    tags_json = None
+                if tags_json is None:
+                    # Only a damaged row needs a separate read for SQLite's original error.
+                    with self._lock:
+                        tags_json = self._conn.execute(
+                            f'SELECT json(tags) FROM "{self._name}" WHERE id = ?', (row_id,)
+                        ).fetchone()[0]
+            tags = json.loads(tags_json) if tags_json else {}
+            if replay and (tags_json is None or not isinstance(tags, dict)):
+                raise sqlite3.OperationalError("Expected an object for observation tags")
+        except (sqlite3.OperationalError, ValueError, RecursionError) as error:
+            if not replay:
+                raise
+            return _UnreadableRow(row_id, ts, pose, error)
 
         # Scalar data stored inline in value column
         if value is not None:
@@ -465,8 +507,17 @@ class SqliteObservationStore(ObservationStore[T]):
         return getattr(self._tls, "query", None)
 
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
-        join = self._join_blobs
-        sql, params, python_filters = _compile_query(q, self._name, join_blob=join)
+        return self._query(q, metadata_only=False)
+
+    def _query_metadata(self, q: StreamQuery) -> Iterator[Observation[T]]:
+        """Keep rows with missing blobs so replay can report them at their timestamps."""
+        return self._query(q, metadata_only=True)
+
+    def _query(self, q: StreamQuery, *, metadata_only: bool) -> Iterator[Observation[T]]:
+        join = self._join_blobs and not metadata_only
+        sql, params, python_filters = _compile_query(
+            q, self._name, join_blob=join, stable=metadata_only
+        )
 
         # Every cursor step runs under the connection lock, so rows stream lazily
         # without two threads stepping the shared connection at once.
@@ -482,7 +533,12 @@ class SqliteObservationStore(ObservationStore[T]):
             # Close the cursor now, before a replay error handler stops the store.
             with closing(_locked_rows(self._lock, cur)) as rows:
                 for row in rows:
-                    yield self._row_to_obs(row, has_blob=join, defer_decode=defer)
+                    yield self._row_to_obs(
+                        row,
+                        has_blob=join,
+                        defer_decode=defer,
+                        replay=metadata_only and not python_filters,
+                    )
 
         # Don't apply python post-filters here — Backend._attach_loaders must
         # run first so that obs.data works for PredicateFilter etc.

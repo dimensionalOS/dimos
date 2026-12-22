@@ -503,6 +503,12 @@ class Stream(CompositeResource, Generic[T, O]):
             )
         return list(self)
 
+    def _iter_metadata(self) -> Iterator[Observation[T]]:
+        """Stored replay rows. Leave payload I/O to the consumer, even for eager streams."""
+        if not isinstance(self._source, Backend) or self.is_live():
+            raise TypeError("Metadata selection requires a stored snapshot")
+        return self._source._iterate_snapshot(self._query, metadata_only=True)
+
     def first(self) -> O:
         """Return the first matching observation."""
         it = iter(self.limit(1))
@@ -588,6 +594,10 @@ class Stream(CompositeResource, Generic[T, O]):
             if isinstance(obs._data, type(_UNLOADED)):
                 obs._loader = load_cached
             return load_cached
+        loader = obs._loader
+        repeat_loader = getattr(loader, "repeat_loader", None)
+        if repeat_loader is not None:
+            obs._loader = repeat_loader()
         return obs._loader
 
     def size_bytes(self) -> int | None:

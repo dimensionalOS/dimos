@@ -17,8 +17,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from math import inf
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from dimos.memory.backend import closing_rows
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
@@ -32,7 +35,12 @@ def recording_start(store: Store) -> float | None:
     starts: list[float] = []
     for name in store.list_streams():
         try:
-            starts.append(float(store.stream(name).order_by("ts").first().ts))
+            # Seeking needs only the timestamp, even on eager recordings.
+            view: Stream[Any] = store.stream(name).order_by("ts").limit(1)
+            with closing_rows(view._iter_metadata()) as rows:
+                first = next(rows, None)
+            if first is not None:
+                starts.append(first.ts)
         except (LookupError, ImportError, AttributeError):
             continue
     return min(starts, default=None)
@@ -53,8 +61,18 @@ class RecordingWindow:
         first_ts = recording_start(store)
         if first_ts is None:
             return cls()
-        start = first_ts + seek
-        return cls(start, inf if duration is None else start + duration)
+        # Replay can supply exact MCAP wire ticks for all three quantities.
+        if (
+            isinstance(first_ts, int)
+            and isinstance(seek, int)
+            and (duration is None or isinstance(duration, int))
+        ):
+            tick = first_ts + seek
+            return cls(tick, inf if duration is None else tick + duration)
+        # Add the requested decimal offsets before converting either endpoint
+        # to observation seconds. 0.1 + 0.2 must exclude the row at 0.3.
+        start = Decimal(str(first_ts)) + Decimal(str(seek))
+        return cls(float(start), inf if duration is None else float(start + Decimal(str(duration))))
 
     def apply(self, stream: Stream[T]) -> Stream[T]:
         if self == RecordingWindow():

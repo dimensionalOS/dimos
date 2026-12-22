@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
@@ -40,6 +40,17 @@ if TYPE_CHECKING:
     from dimos.memory.vectorstore.base import VectorStore
 
 T = TypeVar("T")
+
+
+@contextmanager
+def closing_rows(rows: Iterator[T]) -> Iterator[Iterator[T]]:
+    """Close cursors even when a retained decode exception keeps the iterator alive."""
+    try:
+        yield rows
+    finally:
+        close = getattr(rows, "close", None)
+        if close is not None:
+            close()
 
 
 def _materialize_payload(obs: Observation[T]) -> T:
@@ -176,13 +187,18 @@ class Backend(CompositeResource, Generic[T]):
                 obs._loader = self._make_loader(obs.id)
             yield obs
 
-    def _iterate_snapshot(self, query: StreamQuery) -> Iterator[Observation[T]]:
+    def _iterate_snapshot(
+        self, query: StreamQuery, *, metadata_only: bool = False
+    ) -> Iterator[Observation[T]]:
         self.metadata_store.warn_if_unposed(query)
         if query.search_vec is not None and self.vector_store is not None:
             yield from self._vector_search(query)
             return
 
-        it: Iterator[Observation[T]] = self._attach_loaders(self.metadata_store.query(query))
+        store = self.metadata_store
+        select = getattr(store, "_query_metadata", store.query) if metadata_only else store.query
+        rows = select(query)
+        it: Iterator[Observation[T]] = self._attach_loaders(rows)
 
         # Apply python post-filters after loaders are attached (so obs.data works)
         python_filters = getattr(self.metadata_store, "_pending_python_filters", None)
@@ -196,12 +212,18 @@ class Backend(CompositeResource, Generic[T]):
             if pending_query and pending_query.limit_val is not None:
                 it = _islice(it, pending_query.limit_val)
 
-        if self.eager_blobs and self.blob_store is not None and query.nearest is None:
-            for obs in it:
-                _materialize_payload(obs)
-                yield obs
-        else:
-            yield from it
+        with closing_rows(rows):
+            if (
+                not metadata_only
+                and self.eager_blobs
+                and self.blob_store is not None
+                and query.nearest is None
+            ):
+                for obs in it:
+                    _materialize_payload(obs)
+                    yield obs
+            else:
+                yield from it
 
     def materialize_nearest(self, obs: Observation[T], query: StreamQuery) -> None:
         """Materialize a stored observation whose eager blob load was deferred for nearest."""
