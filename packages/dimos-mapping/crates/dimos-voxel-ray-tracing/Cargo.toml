@@ -1,0 +1,25 @@
+[package]
+name = "dimos-voxel-ray-tracing"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust voxel-map module with raycast clearing for dimos"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_voxel_ray_tracing"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voxel_ray_tracing"
+path = "src/main.rs"
+
+[dependencies]
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+serde = { workspace = true, features = ["derive"] }
+ahash = { workspace = true }
+arrayvec = "0.7"
+rayon = { workspace = true }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+nalgebra = { workspace = true }
