@@ -1,0 +1,3 @@
+# The modules of dimos-models that do not import with only what it declares, each with the
+# module it misses. There are none: every module of the wheel has to import. The YOLO
+# detectors import Ultralytics when they are created, and name the extra `yolo` then.
