@@ -74,7 +74,7 @@ def test_gateway_explicit_run_log(tmp_path, redirect_log):
     assert found is not None
     run_id, file = found
     assert run_id == SELECTED
-    assert [r["event"] for r in logs.read(file, run_id, None, 10)["records"]] == ["old"]
+    assert [record["event"] for record in logs.read(file, run_id, None, 10)["records"]] == ["old"]
     redirect_log()
     assert logs.read(file, run_id, None, 10)["records"] == []
     assert logs.find(tmp_path, SELECTED) is None
