@@ -59,6 +59,9 @@ operations listed above. The backend owns the bus connection, keyframes and trac
 
 Linux requires `libseccomp.so.2`. macOS uses its system sandbox. The runner
 stops before executing the candidate if confinement cannot be installed.
+Before that, on submit and again in the candidate process, a program is refused when it
+uses a name starting with two underscores, a frame attribute, a class pattern in `match`,
+or a builtin such as `getattr`, `eval` or `open`.
 The `backend_factory` argument names a Python factory that accepts the trial directory.
 
 - `dimos.manipulation.code_policy._test_helpers:fake_backend` for tests:

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import ast
 import builtins
 import ctypes
 import errno
@@ -48,6 +49,16 @@ METHODS = (
     "log",
 )
 MAX_MESSAGE_BYTES = 64 * 1024
+# Builtins that run source, look up a name given as text, or use the protocol's stdin.
+REMOVED_BUILTINS = frozenset(
+    "breakpoint compile delattr eval exec getattr globals input locals open setattr vars".split()
+)
+# Attributes without a leading "__" that lead to a frame or a code object, and so to the
+# interpreter's own globals.
+FRAME_ATTRIBUTES = frozenset(
+    "ag_await ag_code ag_frame cr_await cr_code cr_frame cr_origin f_back f_builtins f_code "
+    "f_generator f_globals f_locals gi_code gi_frame gi_yieldfrom tb_frame tb_next".split()
+)
 
 
 class Pose(NamedTuple):
@@ -118,6 +129,30 @@ def _confine(seccomp_library: str = "libseccomp.so.2") -> None:
         lib.seccomp_release(context)
 
 
+def check_program(tree: ast.AST) -> None:
+    """Raise ``ValueError`` when a program names anything that leads out of its namespace.
+
+    Every Python function carries the globals of its module, so removing builtins is not
+    enough: the names that reach them are refused before the program runs.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.MatchClass):
+            # A class pattern reads attributes named by the class, not by the program text.
+            raise ValueError(f"line {node.lineno}: a program may not match on a class pattern")
+        if isinstance(node, ast.Name):
+            names = [node.id]
+        elif isinstance(node, ast.Attribute):
+            names = [node.attr]
+        elif isinstance(node, ast.alias):
+            names = [node.name, node.asname or ""]
+        else:
+            continue
+        for name in names:
+            removed = isinstance(node, ast.Name) and name in REMOVED_BUILTINS
+            if removed or name.startswith("__") or name in FRAME_ATTRIBUTES:
+                raise ValueError(f"line {node.lineno}: a program may not use {name!r}")
+
+
 def _import_math(name: str, *args: Any, **kwargs: Any) -> ModuleType:
     if name != "math":
         raise ImportError(f"program imports {name!r}; only math may be imported")
@@ -162,9 +197,7 @@ def main() -> None:
     for method in METHODS:
         group, _, name = method.rpartition(".")
         setattr(getattr(robot, group) if group else robot, name, partial(_call, method))
-    allowed = {
-        k: v for k, v in vars(builtins).items() if k not in ("open", "exec", "eval", "compile")
-    }
+    allowed = {k: v for k, v in vars(builtins).items() if k not in REMOVED_BUILTINS}
     allowed["__import__"] = _import_math
     namespace = {
         "__name__": "candidate",
@@ -173,7 +206,9 @@ def main() -> None:
         "RobotCallError": RobotCallError,
     }
     try:
-        exec(compile(request["source"], request["name"], "exec"), namespace)
+        tree = ast.parse(request["source"], request["name"])
+        check_program(tree)
+        exec(compile(tree, request["name"], "exec"), namespace)
         namespace["run"](robot, SimpleNamespace(text=request["task"]))
     except BaseException:
         _send({"error": traceback.format_exc()[-MAX_MESSAGE_BYTES // 8 :]})

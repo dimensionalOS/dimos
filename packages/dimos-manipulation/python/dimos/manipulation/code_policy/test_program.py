@@ -121,10 +121,44 @@ def test_a_raising_program_reports_its_traceback(tmp_path: Path) -> None:
     path.write_text("os = __import__('os')\n\n\ndef run(robot, task):\n    pass\n")
     outcome = run_program(path, tmp_path / "trial", "lift the cube", 60.0, FAKE_BACKEND)
     assert outcome.status == "raised"
-    assert outcome.error.rstrip().endswith(
-        "ImportError: program imports 'os'; only math may be imported"
-    )
+    assert outcome.error.rstrip().endswith("ValueError: line 1: a program may not use '__import__'")
     assert trace.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "escape",
+    [
+        "RobotCallError.__init__.__globals__",
+        "robot.arm.home.func.__globals__",
+        "getattr(robot.arm.home.func, '__glo' + 'bals__')",
+        "vars(robot)",
+        "().__class__.__base__.__subclasses__()",
+        "(step for step in [0]).gi_frame.f_back.f_globals",
+        "math.__loader__",
+        "__builtins__",
+        "eval('1')",
+    ],
+)
+def test_a_program_cannot_reach_the_interpreter(tmp_path: Path, escape: str) -> None:
+    program = f"import math\n\n\ndef run(robot, task):\n    robot.log(str({escape}))\n"
+    with pytest.raises(ValueError, match="may not use"):
+        runner.validate_program(program)
+    path = tmp_path / "program.py"
+    path.write_text(program)
+    outcome = run_program(path, tmp_path / "trial", "lift the cube", 60.0, FAKE_BACKEND)
+    assert outcome.status == "raised" and "may not use" in outcome.error
+    assert (tmp_path / "trial" / "trace.jsonl").read_text() == ""
+
+
+def test_a_program_cannot_read_attributes_through_a_class_pattern() -> None:
+    program = (
+        "def run(robot, task):\n"
+        "    match robot.arm.home.func:\n"
+        "        case object(__globals__=found):\n"
+        "            robot.log(str(found))\n"
+    )
+    with pytest.raises(ValueError, match="class pattern"):
+        runner.validate_program(program)
 
 
 def test_a_program_catches_a_failed_move_by_the_documented_error(tmp_path: Path) -> None:

@@ -13,9 +13,9 @@
 # limitations under the License.
 
 """Check and run a program: ``validate_program`` checks it imports only
-``math`` and defines ``run(robot, task)``; ``run_program`` runs it in a fresh
-``python -I`` process with a hard timeout. From a shell, on the stack running
-on this machine:
+``math``, stays inside its namespace and defines ``run(robot, task)``;
+``run_program`` runs it in a fresh ``python -I`` process with a hard timeout.
+From a shell, on the stack running on this machine:
 ``python -m dimos.manipulation.code_policy.runner program.py --task "..."``."""
 
 from __future__ import annotations
@@ -67,8 +67,8 @@ _STOP_POLL_S = 0.2
 
 
 def validate_program(text: str) -> None:
-    """Raise ``ValueError`` unless ``text`` parses, imports only ``math`` and
-    defines a top-level ``run`` taking two arguments."""
+    """Raise ``ValueError`` unless ``text`` parses, imports only ``math``, passes
+    ``candidate.check_program`` and defines a top-level ``run`` taking two arguments."""
     try:
         tree = ast.parse(text)
     except SyntaxError as error:
@@ -83,6 +83,7 @@ def validate_program(text: str) -> None:
         for name in imported:
             if name != "math":
                 raise ValueError(f"program imports {name!r}; only math may be imported")
+    candidate.check_program(tree)
     runs = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run"]
     if len(runs) != 1 or len(runs[0].args.args) != 2:
         raise ValueError("program must define run(robot, task) at the top level")
