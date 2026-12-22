@@ -1,6 +1,6 @@
 # 3. Manipulation
 
-These checks need the `manipulation` extra. Most run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../docs/capabilities/manipulation/index.md).
+Most of these checks run on mock arms or in MuJoCo without hardware. The first run of an arm blueprint clones the arm's description from GitHub. The planning viewer is Viser at http://127.0.0.1:8095. See the [manipulation docs](../../packages/dimos-manipulation/docs/capabilities/manipulation/index.md).
 
 ## 3.1 Motion planning in Viser
 
@@ -40,13 +40,13 @@ uv run dimos run keyboard-teleop-xarm7
 * Repeat the keyboard check with `keyboard-teleop-xarm6` and `keyboard-teleop-lite6`.
 * `keyboard-teleop-piper` has no mock; run it in MuJoCo as `uv run dimos --simulation run keyboard-teleop-piper` and repeat the keyboard check.
 * The OpenYAM and OpenArm blueprints are mocks only under `--simulation`. Run them as `uv run dimos --simulation run <blueprint>`. Do the keyboard check with `keyboard-teleop-openyam` and `keyboard-teleop-openyam-planner`, and the planner check with `openyam-planner-coordinator`, `dual-openyam-planner-coordinator` and `openarm-planner-coordinator`. Add `--visualization.backend viser` to `keyboard-teleop-openyam-planner` and the three planner blueprints. The OpenArm arms start stretched straight down, so drag the target up.
-* `keyboard-teleop-a750` has no mock. It needs the real A-750 and its `a750_control` binding, see the [A-750 guide](../../docs/capabilities/manipulation/a750.md). Run it as `uv run dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0` and repeat the keyboard check.
+* `keyboard-teleop-a750` has no mock. It needs the real A-750 and its `a750_control` binding, see the [A-750 guide](../../packages/dimos-arms/docs/capabilities/manipulation/a750.md). Run it as `uv run dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0` and repeat the keyboard check.
 
 Expected result: each blueprint starts without an arm and the model moves in Viser.
 
 ## 3.3 xArm pick and place in MuJoCo
 
-The first run pulls the scene and the detector weights. A scan on CPU takes a minute or two. See [xArm grasping](../../docs/capabilities/manipulation/xarm-grasp.md).
+The first run pulls the scene and the detector weights. A scan on CPU takes a minute or two. See [xArm grasping](../../packages/dimos-arms/docs/capabilities/manipulation/xarm-grasp.md).
 
 ```bash
 uv run dimos --simulation run xarm-grasp
@@ -88,7 +88,7 @@ Expected result: the scan includes a verified can, the pick returns "Pick comple
 
 ## 3.4 Agentic xArm in MuJoCo
 
-Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../docs/capabilities/manipulation/agentic.md).
+Needs the agent credentials and a CUDA or MPS GPU, see [Agentic xArm simulation](../../packages/dimos-arms/docs/capabilities/manipulation/agentic.md).
 
 ```bash
 uv run dimos run xarm-perception-sim-agent
@@ -119,7 +119,7 @@ Expected result: the end effector follows the controller while the grip is held,
 
 ## 3.6 Imitation learning data collection
 
-Needs the `learning` extra and a WebXR headset on the same network. The arm and its camera run in MuJoCo. `--recording` must name a new directory. The first `prepare` builds the isolated LeRobot environment, about 3 GB of downloads.
+Needs a WebXR headset on the same network. The arm and its camera run in MuJoCo. `--recording` must name a new directory. The first `prepare` builds the isolated LeRobot environment, about 3 GB of downloads.
 
 ```bash
 uv run dimos --simulation run learning-collect-webxr-xarm7 --recording recordings/collect --mujocosimmodule.fps 30
@@ -149,7 +149,7 @@ Expected result: each plan succeeds and the mock robot ends at each executed tar
 
 ## 3.8 Galaxea A1Z on hardware
 
-Needs the A1Z on the CAN interface `a1zcan` (`dimos hardware a1z configure-can`) and its SDK; see the [A1Z guide](../../docs/capabilities/manipulation/a1z.md). Support the arm and clear its workspace: it moves home after it starts and before it stops.
+Needs the A1Z on the CAN interface `a1zcan` (`dimos hardware a1z configure-can`) and its SDK; see the [A1Z guide](../../packages/dimos-arms/docs/capabilities/manipulation/a1z.md). Support the arm and clear its workspace: it moves home after it starts and before it stops.
 
 ```bash
 uv run dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan
@@ -164,7 +164,7 @@ Expected result: the arm moves home, follows each command, and moves home again 
 
 ## 3.9 xArm7 and xArm6 planning on hardware
 
-Needs the matching real xArm7 or xArm6 with an xArm Gripper and the `manipulation` extra, which includes the xArm Python SDK. On hardware these planner blueprints use `XArmConnection` and require `--xarmconnection.ip` or `XARMCONNECTION__IP`. To check either planner in its MuJoCo scene, put `--simulation` before `run` and omit the arm address.
+Needs the matching real xArm7 or xArm6 with an xArm Gripper. On hardware these planner blueprints use `XArmConnection` and require `--xarmconnection.ip` or `XARMCONNECTION__IP`. To check either planner in its MuJoCo scene, put `--simulation` before `run` and omit the arm address.
 
 Run each command separately with the matching arm connected, replacing the example IP with that arm's address. Clear its workspace and keep the emergency stop within reach.
 
