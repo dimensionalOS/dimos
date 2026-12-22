@@ -34,7 +34,7 @@ Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
@@ -42,7 +42,8 @@ from math import inf, isfinite
 import os
 import re
 import shlex
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+import struct
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -63,7 +64,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
 
 if TYPE_CHECKING:
-    from mcap.records import ChunkIndex, Statistics
+    from mcap.records import Channel, ChunkIndex, Message, Schema, Statistics
     from mcap.summary import Summary
 
 
@@ -234,8 +235,42 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
+def _stream_topics(
+    topics: Iterable[str], streams: Mapping[str, str] | None = None
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Map stream names to topics in declaration order and report unresolved collisions."""
+    name_of = {topic: name for name, topic in (streams or {}).items()}
+    unique_topics = dict.fromkeys(topics)
+    # ROS topics folding to one slug (`a/b_c`, `a_b/c`) keep their `/` as `__` instead.
+    folded = Counter(_slug(topic) for topic in unique_topics if _dimos_wire(topic) is None)
+    stream_topic: dict[str, str] = {}
+    ambiguous: dict[str, str] = {}
+    for topic in unique_topics:
+        name = name_of.get(topic) or _slug(topic)
+        if topic not in name_of and folded[name] > 1 and _dimos_wire(topic) is None:
+            name = topic.removeprefix("rt/").strip("/").replace("/", "__")
+        taken = stream_topic.get(name)
+        if taken is not None:
+            # One port carrying two types can be disambiguated by the type name.
+            wire, had = _dimos_wire(topic), _dimos_wire(taken)
+            if wire is not None and had is not None and wire[0] == had[0]:
+                name = f"{name}_{wire[1].__name__}"
+            if name in stream_topic:
+                ambiguous[name] = (
+                    f"stream {name!r} would name both {taken!r} and {topic!r};"
+                    " pass streams= to name them apart"
+                )
+                continue
+        stream_topic[name] = topic
+    return stream_topic, ambiguous
+
+
 class InvalidMcapError(InvalidDatasetError):
     """The file exists and cannot be opened as an mcap store."""
+
+
+class MissingMcapSummaryError(InvalidMcapError):
+    """A closed MCAP can omit its summary and still be scanned sequentially."""
 
 
 def read_summary(path: str) -> tuple[Summary, Statistics]:
@@ -271,10 +306,10 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
         # Damaged records fail as mcap errors, bad strings, bad lengths and bad seeks
         except Exception as exc:
             raise InvalidMcapError(f"{path} has a damaged index. To repair it, {recover}") from exc
-    if summary is None or summary.statistics is None:
-        raise InvalidMcapError(
-            f"{path} was written without an index (no summary section or no statistics)"
-        )
+    if summary is None:
+        raise MissingMcapSummaryError(f"{path} was written without an index (no summary section)")
+    if summary.statistics is None:
+        raise InvalidMcapError(f"{path} was written without an index (no statistics)")
     return summary, summary.statistics
 
 
@@ -282,6 +317,157 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
 _MESSAGE_FIELDS_BYTES = 2 + 4 + 8 + 8
 # opcode, record length
 _RECORD_PREFIX_BYTES = 1 + 8
+
+
+def _timing_records(source: BinaryIO) -> Iterator[Channel | Schema | Message]:
+    """Read data declarations and messages, enforcing record bounds inside each chunk."""
+    from mcap.opcode import Opcode
+    from mcap.records import Channel, Chunk, DataEnd, Message, Schema
+    from mcap.stream_reader import StreamReader, get_chunk_data_stream
+
+    for record in StreamReader(source, emit_chunks=True, validate_crcs=True).records:
+        if isinstance(record, DataEnd):
+            return
+        if isinstance(record, Channel | Schema | Message):
+            yield record
+        elif isinstance(record, Chunk):
+            records, size = get_chunk_data_stream(record, validate_crc=True)
+            if size != record.uncompressed_size:
+                raise ValueError("MCAP chunk size mismatch")
+            while records.count < size:
+                opcode, length = records.read1(), records.read8()
+                end = records.count + length
+                # ReadDataStream can return a nonempty prefix of the last payload.
+                if end > size:
+                    raise ValueError("MCAP record extends past the end of its chunk")
+                if opcode == Opcode.MESSAGE:
+                    if length < _MESSAGE_FIELDS_BYTES:
+                        raise ValueError("Short MCAP message header")
+                    yield Message.read(records, length)
+                elif opcode == Opcode.CHANNEL:
+                    yield Channel.read(records)
+                elif opcode == Opcode.SCHEMA:
+                    yield Schema.read(records)
+                else:
+                    records.read(length)
+                if records.count != end:
+                    raise ValueError("MCAP record length mismatch")
+    raise ValueError("Missing MCAP data end")
+
+
+def _check_topic_definition(
+    signatures: dict[str, tuple[Any, ...]], channel: Channel, schema: Schema | None
+) -> None:
+    """Different channel IDs can share a topic if their definitions agree."""
+    schema_signature = (schema.name, schema.encoding, schema.data) if schema else None
+    signature = (channel.message_encoding, schema_signature, channel.metadata)
+    if signatures.setdefault(channel.topic, signature) != signature:
+        raise ValueError(f"MCAP topic {channel.topic!r} has conflicting channel definitions")
+
+
+def _uses_publish_time(channel: Channel) -> bool:
+    return channel.metadata.get("dimos.observation_time") == "publish_time"
+
+
+def _scan_observation_times_ns(
+    path: str,
+    *,
+    indexed_channels: Mapping[int, Channel] | None = None,
+    indexed_schemas: Mapping[int, Schema] | None = None,
+    statistics: Statistics | None = None,
+) -> dict[str, tuple[str, list[int]]]:
+    """Check each channel against the index before merging timestamps by topic."""
+    from mcap import stream_reader
+    from mcap.exceptions import McapError
+    from mcap.records import Channel, Schema
+
+    zstd = getattr(stream_reader, "zstandard", None)
+    zstd_errors = (zstd.ZstdError,) if zstd is not None else ()
+    channels: dict[int, Channel] = {}
+    schemas: dict[int, Schema] = {}
+    signatures: dict[str, tuple[Any, ...]] = {}
+    by_channel: dict[int, tuple[str, list[int]]] = {}
+    try:
+        with open(path, "rb") as source:
+            for record in _timing_records(source):
+                if isinstance(record, Schema):
+                    if schemas.setdefault(record.id, record) != record:
+                        raise ValueError(f"Conflicting definitions for MCAP schema {record.id}")
+                elif isinstance(record, Channel):
+                    if indexed_channels is not None and indexed_channels.get(record.id) != record:
+                        raise ValueError(
+                            f"MCAP channel {record.id} ({record.topic!r}) disagrees with the index"
+                        )
+                    if channels.setdefault(record.id, record) != record:
+                        raise ValueError(f"Conflicting definitions for MCAP channel {record.id}")
+                    schema = schemas.get(record.schema_id)
+                    if record.schema_id and schema is None:
+                        raise ValueError(f"Missing schema for MCAP channel {record.id}")
+                    _check_topic_definition(signatures, record, schema)
+                    clock = "publish_time" if _uses_publish_time(record) else "log_time"
+                    by_channel.setdefault(record.id, (clock, []))
+                else:
+                    timing = by_channel.get(record.channel_id)
+                    if timing is None:
+                        raise ValueError(f"Undefined MCAP channel {record.channel_id}")
+                    clock, stamps = timing
+                    stamps.append(getattr(record, clock))
+        # Repeating schemas is optional. Check every supplied ID, even if no channel names it.
+        if indexed_schemas:
+            for schema_id, indexed_schema in indexed_schemas.items():
+                if schemas.get(schema_id) != indexed_schema:
+                    raise ValueError(f"MCAP schema {schema_id} disagrees with the index")
+        if statistics is not None:
+            # A skipped message changes the total. A changed channel ID can preserve it.
+            scanned = sum(len(stamps) for _, stamps in by_channel.values())
+            if scanned != statistics.message_count:
+                raise ValueError(
+                    "MCAP message count mismatch "
+                    f"(scanned {scanned}, expected {statistics.message_count})"
+                )
+            for channel_id, expected in statistics.channel_message_counts.items():
+                timing = by_channel.get(channel_id)
+                actual = len(timing[1]) if timing is not None else 0
+                if actual != expected:
+                    raise ValueError(
+                        f"MCAP channel {channel_id} message count mismatch "
+                        f"(scanned {actual}, expected {expected})"
+                    )
+    except (
+        McapError,
+        stream_reader.CRCValidationError,
+        OSError,
+        ValueError,
+        OverflowError,
+        MemoryError,
+        struct.error,
+        *zstd_errors,
+        RuntimeError,
+    ) as exc:
+        # lz4.frame reports frame failures as plain RuntimeError with the LZ4F function name.
+        if isinstance(exc, RuntimeError) and "LZ4F_" not in str(exc):
+            raise
+        detail = str(exc) or type(exc).__name__
+        raise InvalidMcapError(f"Cannot read timing from {path}: {detail}") from exc
+    times: dict[str, tuple[str, list[int]]] = {}
+    for channel_id, channel in channels.items():
+        timing = by_channel.pop(channel_id)
+        if channel.topic in times:
+            times[channel.topic][1].extend(timing[1])
+        else:
+            times[channel.topic] = timing
+    for _, stamps in times.values():
+        stamps.sort()
+    return times
+
+
+def unindexed_observation_times_ns(path: str) -> dict[str, tuple[str, list[int]]]:
+    """Name streams from their data channels when the file has no summary section."""
+    times = _scan_observation_times_ns(path)
+    stream_topic, ambiguous = _stream_topics(times)
+    if ambiguous:
+        raise InvalidMcapError(f"Cannot read timing from {path}: ambiguous MCAP stream names")
+    return {name: times[topic] for name, topic in sorted(stream_topic.items())}
 
 
 def _payload_bytes(path: str) -> dict[str, int]:
@@ -522,54 +708,28 @@ class McapStore(Store):
     ) -> None:
         super().__init__(**kwargs)
         self._codecs = dict(codecs or {})
-        name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
         summary, statistics = read_summary(self.config.path)
-        self._stream_topic: dict[str, str] = {}  # stream name -> topic
+        self._indexed_channels = summary.channels
+        self._indexed_schemas = summary.schemas
+        self._statistics = statistics
+        self._stream_topic, self._ambiguous = _stream_topics(
+            (channel.topic for channel in summary.channels.values()), streams
+        )
+        name_of = {topic: name for name, topic in self._stream_topic.items()}
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
+        self._metadata_indexes = summary.metadata_indexes
         # Channels with no registered codec are still exposed, as Stream[bytes] via
         # _BYTES_CODEC — reachable but undecoded. _raw maps their stream name to the
         # source schema so summary() can flag them [raw bytes: <schema>].
         self._raw: dict[str, str | None] = {}  # raw stream name -> source schema
-        self._ambiguous: dict[str, str] = {}  # stream name two topics fold to -> error
         signatures: dict[str, tuple[Any, ...]] = {}
-        # ROS topics folding to one slug (`a/b_c`, `a_b/c`) keep their `/` as `__` instead
-        folded = Counter(
-            _slug(t)
-            for t in {ch.topic for ch in summary.channels.values()}
-            if _dimos_wire(t) is None
-        )
         for cid, ch in summary.channels.items():
-            schema = summary.schemas.get(ch.schema_id)
-            schema_signature = (schema.name, schema.encoding, schema.data) if schema else None
-            signature = (
-                ch.message_encoding,
-                schema_signature,
-                tuple(sorted(ch.metadata.items())),
-            )
-            if ch.topic in signatures and signatures[ch.topic] != signature:
-                raise ValueError(f"MCAP topic {ch.topic!r} has conflicting channel definitions")
-            signatures[ch.topic] = signature
+            _check_topic_definition(signatures, ch, summary.schemas.get(ch.schema_id))
             count = statistics.channel_message_counts.get(cid, 0)
-            name = name_of.get(ch.topic) or _slug(ch.topic)
-            if ch.topic not in name_of and folded[name] > 1 and _dimos_wire(ch.topic) is None:
-                name = ch.topic.removeprefix("rt/").strip("/").replace("/", "__")
-            taken = self._stream_topic.get(name)
-            if taken is not None and taken != ch.topic:
-                # Two topics, one name. One port carrying two types is
-                # the type's to tell apart (`shared` -> `shared_Imu`); two
-                # ports folding to one slug is a naming decision for
-                # `streams=`, not something to guess at.
-                wire, had = _dimos_wire(ch.topic), _dimos_wire(taken)
-                if wire is not None and had is not None and wire[0] == had[0]:
-                    name = f"{name}_{wire[1].__name__}"
-                if self._stream_topic.get(name, ch.topic) != ch.topic:
-                    # Only an error for whoever reads that stream; the rest still opens
-                    self._ambiguous[name] = (
-                        f"stream {name!r} would name both {taken!r} and {ch.topic!r};"
-                        " pass streams= to name them apart"
-                    )
-                    continue
+            name = name_of.get(ch.topic)
+            if name is None:
+                continue
             payload_type = ch.metadata.get("dimos.payload_type")
             if (
                 decode_metadata
@@ -638,16 +798,32 @@ class McapStore(Store):
                 and (ros2 := _ros2_codec(sch)) is not None
             ):
                 self._codecs[ch.topic] = ros2
-            self._stream_topic[name] = ch.topic
             self._available[name] = self._available.get(name, 0) + count
-            self._observation_uses_publish_time[name] = (
-                ch.metadata.get("dimos.observation_time") == "publish_time"
-            )
+            self._observation_uses_publish_time[name] = _uses_publish_time(ch)
             if ch.topic not in self._codecs and _dimos_wire(ch.topic) is None:
                 self._raw[name] = sch.name if sch else None
 
     def list_streams(self) -> list[str]:
         return sorted((set(self._available) | set(self._streams)) - set(self._ambiguous))
+
+    def observation_times_ns(self) -> dict[str, tuple[str, list[int]]]:
+        """Observation clock and sorted nanoseconds per stream, in one pass over the file."""
+        times = _scan_observation_times_ns(
+            self.config.path,
+            indexed_channels=self._indexed_channels,
+            indexed_schemas=self._indexed_schemas,
+            statistics=self._statistics,
+        )
+        rows: dict[str, tuple[str, list[int]]] = {}
+        for name in self.list_streams():
+            clock = "publish_time" if self._observation_uses_publish_time[name] else "log_time"
+            rows[name] = times.pop(self._stream_topic[name], (clock, []))
+        if times:
+            raise InvalidMcapError(
+                f"Cannot report timing for all streams. MCAP topic {next(iter(times))!r} "
+                "does not map to a unique stream."
+            )
+        return rows
 
     def ambiguous_streams(self) -> dict[str, str]:
         """Stream names two topics fold to (name -> error), left out of :meth:`list_streams`."""
@@ -659,6 +835,42 @@ class McapStore(Store):
 
     def raw_schemas(self) -> dict[str, str | None]:
         return dict(self._raw)
+
+    @cached_property
+    def recorder_drops(self) -> int | None:
+        """Messages the recorder rejected, if the file has one valid indexed report."""
+        from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
+        from mcap.exceptions import McapError
+        from mcap.records import Metadata
+
+        reports = [
+            metadata_index
+            for metadata_index in self._metadata_indexes
+            if metadata_index.name == "dimos.recorder"
+        ]
+        # A single decimal count fits easily. Bound the read even for a damaged index.
+        if len(reports) != 1 or reports[0].length > 1024:
+            return None
+        index = reports[0]
+        try:
+            with open(self.config.path, "rb") as mcap_file:
+                mcap_file.seek(index.offset)
+                raw = mcap_file.read(index.length)
+            report = Metadata.read(ReadDataStream(io.BytesIO(raw[_RECORD_PREFIX_BYTES:])))
+        except (McapError, OSError, OverflowError, ValueError, struct.error):
+            return None
+        # Metadata.read accepts short strings and collapses duplicate keys. Check that
+        # the decoded record, including its opcode and lengths, matches the indexed bytes.
+        encoded = RecordBuilder()
+        report.write(encoded)
+        record_bytes: Callable[[], bytes] = encoded.end
+        if report.name != index.name or len(raw) != index.length or record_bytes() != raw:
+            return None
+        dropped = report.metadata.get("dropped", "")
+        if not re.fullmatch(r"[0-9]{1,20}", dropped):
+            return None
+        count = int(dropped)
+        return count if count < 2**64 else None
 
     @cached_property
     def _topic_bytes(self) -> dict[str, int]:

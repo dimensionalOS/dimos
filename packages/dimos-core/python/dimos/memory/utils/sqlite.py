@@ -61,13 +61,15 @@ def close_sqlite_connection(conn: sqlite3.Connection) -> None:
         _locks.pop(id(conn), None)
 
 
-def read_only_sqlite_uri(path: str | Path) -> str:
+def read_only_sqlite_uri(path: str | Path, *, immutable: bool = False) -> str:
     uri = Path(path).resolve().as_uri() + "?mode=ro"
-    if is_packaged_data(path):
+    if immutable or is_packaged_data(path):
         # Even mode=ro can create -shm and -wal files. An immutable snapshot
         # needs no sidecars, but SQLite ignores outstanding WAL transactions.
         wal = Path(f"{Path(path).resolve()}-wal")
         if wal.exists() and wal.stat().st_size:
+            if immutable:
+                raise sqlite3.OperationalError(f"Checkpoint the WAL for {path} before reading")
             raise sqlite3.OperationalError(
                 f"Checkpoint {path} before packaging it in DIMOS_DATA_DIR"
             )

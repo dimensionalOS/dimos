@@ -14,7 +14,9 @@
 
 from __future__ import annotations
 
+from math import isfinite
 import os
+from pathlib import Path
 import sqlite3
 from typing import Annotated, Any
 
@@ -29,6 +31,7 @@ from dimos.memory.codecs.base import (
     codec_id,
     resolve_payload_type,
 )
+from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.observationstore.sqlite import SqliteObservationStore
 from dimos.memory.registry import RegistryStore, deserialize_component, qual
 from dimos.memory.store.base import Store, StoreConfig
@@ -36,6 +39,7 @@ from dimos.memory.utils.sqlite import (
     close_sqlite_connection,
     conn_lock,
     open_disposable_sqlite_connection,
+    read_only_sqlite_uri,
 )
 from dimos.memory.utils.validation import validate_identifier
 from dimos.memory.vectorstore.base import VectorStore
@@ -231,6 +235,31 @@ class SqliteStore(Store):
     def list_streams(self) -> list[str]:
         db_names = set(self._registry.list_streams())
         return sorted(db_names | set(self._streams.keys()))
+
+    @staticmethod
+    def read_observation_times(path: Path) -> dict[str, list[float]]:
+        """Sorted seconds from a closed recording, without opening payload backends."""
+        try:
+            conn = sqlite3.connect(read_only_sqlite_uri(path, immutable=True), uri=True)
+            try:
+                registry = RegistryStore(conn=conn, read_only_path=str(path))
+                names = registry.list_streams()
+                if not all(isinstance(name, str) for name in names):
+                    raise InvalidDatasetError(f"Invalid stream name in {path}: expected text")
+                names.sort()
+                times: dict[str, list[float]] = {}
+                for name in names:
+                    validate_identifier(name)
+                    times[name] = []
+                    for (ts,) in conn.execute(f'SELECT ts FROM "{name}" ORDER BY ts'):
+                        if not isinstance(ts, (int, float)) or not isfinite(ts):
+                            raise InvalidDatasetError(f"Invalid timestamp in stream {name!r}")
+                        times[name].append(ts)
+                return times
+            finally:
+                close_sqlite_connection(conn)
+        except (sqlite3.Error, ValueError) as exc:
+            raise InvalidDatasetError(str(exc)) from exc
 
     def pose_counts(self) -> dict[str, int]:
         """Observations with an attached pose, per stream."""
