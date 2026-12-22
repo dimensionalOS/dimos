@@ -41,6 +41,7 @@ from dimos.agents.graph.observation import (
 from dimos.agents.graph.segment import (
     DEFAULT_SEGMENTER_BACKEND,
     GraphSegmenter,
+    OneFormerSegmenter,
     complete_detections,
     load_segmenter,
 )
@@ -58,34 +59,28 @@ logger = setup_logger()
 
 _PAIR_TOL_S = 0.05
 _BUFFER_LIMIT = 400
+_BUFFER_MAX_AGE_S = 2.0
 _ENRICH_STABLE_S = 3.0
+_SEGMENTER_OFF = frozenset({"", "none", "off", "disabled"})
 
 
 class LiveGraphBuilderConfig(ModuleConfig):
-    fallback_episode: str | None = None
-    fallback_stride: int = 10
     sparse_stride: int = 8
     live_wait_s: float = 2.0
     keyframe_min_dt: float = 0.0
     max_frames: int = 400
-    max_replay_frames: int = 0
     segment: bool = True
     # Pluggable backend name: "oneformer" (default), "none", or a registered id.
     segmenter_backend: str = DEFAULT_SEGMENTER_BACKEND
-    use_artifact_centers: bool = False
     persist: bool = True
     memory_dir: str | None = None
-    # Episode/run key for the default memory bank when memory_dir is unset.
+    # Run key for the default memory bank when memory_dir is unset.
     memory_scope: str | None = None
     enrich: bool = True
     enrich_captions: bool = True
-    # Live rooms use the stream-agnostic writer. Set "scannet" only for optional
-    # ScanNet replay room enrich (requires enrich_episode + tar).
     enrich_rooms_backend: str = "stream"
-    enrich_episode: str | None = None
-    # Live M20 pose is the body. Replay ScanNet pose is already the depth camera.
-    pose_is_optical: bool = True
-    replay_memory: bool = False
+    # Live M20 pose is the body. Optical pose is already in the camera frame.
+    pose_is_optical: bool = False
     camera_xyz: tuple[float, float, float] = (0.37646, 0.0, 0.03738)
     camera_base_frame: str = "base_link"
     camera_optical_frame: str = "front_camera_optical"
@@ -96,10 +91,7 @@ class LiveGraphBuilder(Module):
 
     Raw lidar is not an input. Compact geometry is a sparse depth ``Image``.
     RGB plus that depth cannot name objects, so a configurable offboard
-    segmenter (default OneFormer) labels each keyframe. Prebuilt artifact
-    centers are used only when ``use_artifact_centers`` is set. Optional
-    ScanNet replay runs only when ``fallback_episode`` is set explicitly.
-    Live room enrich never opens a ScanNet tar / SceneSync.
+    segmenter (default OneFormer) labels each keyframe.
     """
 
     config: LiveGraphBuilderConfig
@@ -131,7 +123,6 @@ class LiveGraphBuilder(Module):
         self._saw_live = threading.Event()
         self._stop = threading.Event()
         self._work = threading.Event()
-        self._fallback_thread: threading.Thread | None = None
         self._ingest_thread: threading.Thread | None = None
         self._segmenter: GraphSegmenter | None = None
         self._segmenter_ready = False
@@ -146,17 +137,15 @@ class LiveGraphBuilder(Module):
         self._last_enrich: dict[str, Any] = {}
         self._ready = threading.Event()
         self._camera_mount = optical_mount(self.config.camera_xyz)
+        self._restore_failed = False
+        self._ingest_generation = 0
+        self._last_ingest_mono = 0.0
 
     @rpc
     def start(self) -> None:
         super().start()
         self.restore_memory()
-        if self.config.segment and self._segmenter is None and self._labels() is None:
-            raise RuntimeError(
-                "graph segmenter "
-                f"{self.config.segmenter_backend!r} is unavailable; install the graph extra "
-                "(torch and transformers) or set segmenter_backend to none"
-            )
+        self._prepare_segmenter()
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color)))
         self.register_disposable(Disposable(self.odom.subscribe(self._on_odom)))
         self.register_disposable(Disposable(self.slam_odom.subscribe(self._on_slam_odom)))
@@ -173,20 +162,12 @@ class LiveGraphBuilder(Module):
             daemon=True,
         )
         self._ingest_thread.start()
-        if self.config.fallback_episode:
-            self._fallback_thread = threading.Thread(
-                target=self._fallback_if_idle,
-                name="graph-replay-fallback",
-                daemon=True,
-            )
-            self._fallback_thread.start()
-        else:
-            self._idle_thread = threading.Thread(
-                target=self._log_if_idle,
-                name="graph-idle-log",
-                daemon=True,
-            )
-            self._idle_thread.start()
+        self._idle_thread = threading.Thread(
+            target=self._log_if_idle,
+            name="graph-idle-log",
+            daemon=True,
+        )
+        self._idle_thread.start()
         if self.config.enrich:
             self._enrich_thread = threading.Thread(
                 target=self._enrich_watchdog,
@@ -201,9 +182,6 @@ class LiveGraphBuilder(Module):
         self._ready.clear()
         self._stop.set()
         self._work.set()
-        thread = self._fallback_thread
-        if thread is not None:
-            thread.join(timeout=30.0)
         idle = self._idle_thread
         if idle is not None:
             idle.join(timeout=2.0)
@@ -240,13 +218,15 @@ class LiveGraphBuilder(Module):
         try:
             loaded = load_memory(self._index, self._memory_dir)
         except Exception:
+            self._restore_failed = True
             logger.exception("graph memory reload failed from %s", self._memory_dir)
             return False
         if loaded:
             self._frame_id = self._index.next_frame_id()
+            self._index.mark_restored()
+            self._last_ingest_mono = time.monotonic()
             logger.info("graph memory reloaded from %s", self._memory_dir)
             if self.config.enrich and self._index.needs_enrichment():
-                # Fill empty fields after subscriptions are up, not during start.
                 logger.info("graph memory needs enrichment after reload")
         else:
             logger.info("graph memory empty or missing at %s", self._memory_dir)
@@ -262,19 +242,18 @@ class LiveGraphBuilder(Module):
         if not self.config.enrich:
             return json_dumps({"ran": False, "reason": "enrich_disabled"})
         with self._enrich_lock:
-            episode = self.config.enrich_episode or self.config.fallback_episode
             rooms_backend = (self.config.enrich_rooms_backend or "stream").strip().lower()
-            # Live path must never SceneSync unless explicitly opting into scannet.
-            if rooms_backend not in {"stream", "scannet", "skip"}:
+            if rooms_backend not in {"stream", "skip"}:
                 rooms_backend = "stream"
+            generation = self._ingest_generation
             summary = enrich_index(
                 self._index,
-                episode=episode,
                 captions=self.config.enrich_captions,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
             )
             self._last_enrich = summary
-            self._enriched = True
+            if self._ingest_generation == generation:
+                self._enriched = True
             self._persist()
             rooms = summary.get("rooms") or {}
             if rooms.get("ran") is False:
@@ -302,7 +281,9 @@ class LiveGraphBuilder(Module):
 
     @rpc
     def ingest_observation(self, observation: GraphObservation) -> None:
-        """Shared live/replay entry. Replay and stream callbacks both land here."""
+        """Add one live keyframe to the retrieval index."""
+        if self._stop.is_set():
+            return
         if self._index.has_time(observation.t):
             return
         has_centers = any(det.center is not None for det in observation.detections)
@@ -321,7 +302,6 @@ class LiveGraphBuilder(Module):
             and observation.color is not None
             and self.config.segment
         ):
-            # Color-only keyframes can still be labeled; depth-less centers stay None.
             logger.info(
                 "graph ingest frame %s without depth; centers may stay empty",
                 observation.frame_id,
@@ -346,6 +326,8 @@ class LiveGraphBuilder(Module):
             self._labels(),
         )
         self._index.ingest_observation(observation)
+        self._ingest_generation += 1
+        self._last_ingest_mono = time.monotonic()
         self._enriched = False
         self._persist()
 
@@ -354,42 +336,20 @@ class LiveGraphBuilder(Module):
         self._segmenter = segmenter
         self._segmenter_ready = True
 
-    def replay_episode(self, episode: str) -> int:
-        """Feed recorded frames through ``ingest_observation``. Returns frame count."""
-        from dimos.agents.graph.replay_feed import iter_replay_observations
-
-        self._index.set_source({"kind": "m20-graph-agent", "mode": "replay", "episode": episode})
-        count = 0
-        try:
-            observations = iter_replay_observations(
-                episode=episode,
-                stride=self.config.fallback_stride,
-                sparse_stride=1,
-                max_frames=self.config.max_replay_frames,
-                use_artifact_centers=self.config.use_artifact_centers,
-            )
-            for observation in observations:
-                if self._stop.is_set():
-                    break
-                self.ingest_observation(observation)
-                count += 1
-        except FileNotFoundError:
-            logger.exception("graph replay failed for episode %s", episode)
-            return count
-        if count and self.config.enrich:
-            if not self.config.enrich_episode:
-                self.config.enrich_episode = episode
-            self.enrich_memory()
-        return count
-
     def process_pending(self) -> int:
         """Pair buffered stream samples and ingest ready keyframes."""
         if self._stop.is_set():
             return 0
         processed = 0
-        while True:
+        while not self._stop.is_set():
+            with self._lock:
+                colors_before = len(self._colors)
             observation = self._pop_ready_observation()
             if observation is None:
+                with self._lock:
+                    dropped = len(self._colors) < colors_before
+                if dropped:
+                    continue
                 return processed
             min_dt = self.config.keyframe_min_dt
             if (
@@ -401,45 +361,90 @@ class LiveGraphBuilder(Module):
             self._last_keyframe_t = observation.t
             self.ingest_observation(observation)
             processed += 1
+        return processed
+
+    def _prepare_segmenter(self) -> None:
+        backend = (self.config.segmenter_backend or "").strip().lower()
+        if not self.config.segment or backend in _SEGMENTER_OFF:
+            self._segmenter = None
+            self._segmenter_ready = True
+            return
+        if self._segmenter is None:
+            labels = self._labels()
+        else:
+            labels = self._segmenter
+        if labels is None:
+            raise RuntimeError(
+                "graph segmenter "
+                f"{self.config.segmenter_backend!r} is unavailable; install the graph extra "
+                "(torch and transformers) or set segmenter_backend to none"
+            )
+        if isinstance(labels, OneFormerSegmenter):
+            labels.ensure_loaded()
 
     def _on_color(self, image: Image) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._colors.append(image)
+            self._drop_stale_locked()
         self._saw_live.set()
         self._work.set()
 
     def _on_odom(self, pose: PoseStamped) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._poses.append(self._optical_pose(pose))
+            self._drop_stale_locked()
         self._work.set()
 
     def _on_slam_odom(self, odom: Odometry) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._poses.append(self._optical_pose(pose_from_odom(odom)))
+            self._drop_stale_locked()
         self._work.set()
 
     def _on_depth(self, depth: Image) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._depths.append(depth)
+            self._drop_stale_locked()
         self._work.set()
 
     def _on_color_camera_info(self, info: CameraInfo) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._color_infos.append(info)
             self._latest_color_k = intrinsic_from_camera_info(info)
+            self._drop_stale_locked()
         self._work.set()
 
     def _on_depth_camera_info(self, info: CameraInfo) -> None:
+        if self._stop.is_set():
+            return
         with self._lock:
             self._depth_infos.append(info)
             self._latest_depth_k = intrinsic_from_camera_info(info)
+            self._drop_stale_locked()
         self._work.set()
 
     def _ingest_loop(self) -> None:
-        while not self._stop.is_set():
-            self._work.wait(timeout=0.1)
-            self._work.clear()
-            self.process_pending()
+        try:
+            while not self._stop.is_set():
+                self._work.wait(timeout=0.1)
+                self._work.clear()
+                try:
+                    self.process_pending()
+                except Exception:
+                    logger.exception("graph ingest iteration failed")
+        finally:
+            if not self._stop.is_set():
+                self._ready.clear()
 
     def _pop_ready_observation(self) -> GraphObservation | None:
         with self._lock:
@@ -455,6 +460,8 @@ class LiveGraphBuilder(Module):
             depth = _match(self._depths, float(pose.ts))
             if depth is None:
                 _drop_older(self._depths, float(pose.ts) - _PAIR_TOL_S)
+                if self._depths and float(self._depths[0].ts) > float(pose.ts) + _PAIR_TOL_S:
+                    self._colors.popleft()
                 return None
             self._colors.popleft()
             _pop_match(self._poses, float(color.ts))
@@ -483,30 +490,6 @@ class LiveGraphBuilder(Module):
             depth_intrinsic=depth_k,
         )
 
-    def _fallback_if_idle(self) -> None:
-        deadline = time.monotonic() + max(self.config.live_wait_s, 0.0)
-        while time.monotonic() < deadline and not self._stop.is_set():
-            if self._saw_live.wait(timeout=0.05):
-                return
-        if self._saw_live.is_set() or self._stop.is_set():
-            return
-        if self._index.has_frames():
-            logger.info("graph memory already loaded; skip replay fallback")
-            return
-        episode = self.config.fallback_episode
-        if not episode:
-            logger.info(
-                "no live graph streams after %.1fs; fallback disabled "
-                "(set fallback_episode to replay ScanNet)",
-                self.config.live_wait_s,
-            )
-            return
-        logger.info("no live graph streams; replaying episode %s", episode)
-        try:
-            self.replay_episode(episode)
-        except FileNotFoundError:
-            logger.exception("graph replay fallback failed for %s", episode)
-
     def _log_if_idle(self) -> None:
         """Surface empty streams without auto-falling back to a demo episode."""
         deadline = time.monotonic() + max(self.config.live_wait_s, 0.0)
@@ -516,19 +499,13 @@ class LiveGraphBuilder(Module):
         if self._saw_live.is_set() or self._stop.is_set() or self._index.has_frames():
             return
         logger.info(
-            "graph streams empty after %.1fs; index stays empty (no fallback_episode configured)",
+            "graph streams empty after %.1fs; index stays empty",
             self.config.live_wait_s,
         )
 
     def _memory_scope(self) -> str | None:
-        explicit = (
-            self.config.memory_scope or self.config.enrich_episode or self.config.fallback_episode
-        )
-        if explicit:
-            return explicit
-        if self.config.replay_memory:
-            return "replay"
-        return None
+        explicit = (self.config.memory_scope or "").strip()
+        return explicit or None
 
     def _optical_pose(self, pose: PoseStamped) -> PoseStamped:
         if self.config.pose_is_optical:
@@ -539,9 +516,10 @@ class LiveGraphBuilder(Module):
         port = getattr(self, "tf", None)
         if port is not None and getattr(port, "_transport", None) is not None:
             try:
-                found = self.tfbuffer.get_transform(
+                found = self.tfbuffer.get(
                     self.config.camera_base_frame,
                     self.config.camera_optical_frame,
+                    warn=False,
                 )
             except Exception:
                 found = None
@@ -551,6 +529,9 @@ class LiveGraphBuilder(Module):
 
     def _labels(self) -> GraphSegmenter | None:
         if not self.config.segment:
+            return None
+        backend = (self.config.segmenter_backend or "").strip().lower()
+        if backend in _SEGMENTER_OFF:
             return None
         if not self._segmenter_ready:
             self._segmenter = load_segmenter(self.config.segmenter_backend)
@@ -564,39 +545,62 @@ class LiveGraphBuilder(Module):
         return self._segmenter
 
     def _persist(self) -> Path | None:
-        if not self.config.persist:
+        if not self.config.persist or self._restore_failed:
             return None
         return save_memory(self._index, self._memory_dir)
 
+    def _drop_stale_locked(self) -> None:
+        newest = _newest_ts(
+            self._colors,
+            self._poses,
+            self._depths,
+            self._color_infos,
+            self._depth_infos,
+        )
+        if newest is None:
+            return
+        cutoff = newest - _BUFFER_MAX_AGE_S
+        _drop_older(self._colors, cutoff)
+        _drop_older(self._poses, cutoff)
+        _drop_older(self._depths, cutoff)
+        _drop_older(self._color_infos, cutoff)
+        _drop_older(self._depth_infos, cutoff)
+
     def _enrich_watchdog(self) -> None:
         """After stream ingest goes quiet, fill rooms/captions/relations once."""
-        last_n = 0
-        stable_since: float | None = None
         while not self._stop.is_set():
             time.sleep(0.5)
-            if self._enriched or not self._index.has_frames():
-                continue
-            n_frames = int(self._index.snapshot().get("stats", {}).get("n_frames") or 0)
-            if n_frames <= 0:
-                continue
-            now = time.monotonic()
-            if n_frames != last_n:
-                last_n = n_frames
-                stable_since = now
-                continue
-            if stable_since is None:
-                stable_since = now
-                continue
-            if (now - stable_since) < _ENRICH_STABLE_S:
-                continue
-            if self._index.needs_enrichment():
-                self.enrich_memory()
-            else:
-                self._enriched = True
+            try:
+                self._enrich_if_idle()
+            except Exception:
+                logger.exception("graph enrich watchdog iteration failed")
+
+    def _enrich_if_idle(self) -> None:
+        if self._enriched or not self._index.has_frames():
+            return
+        if self._last_ingest_mono <= 0.0:
+            return
+        if (time.monotonic() - self._last_ingest_mono) < _ENRICH_STABLE_S:
+            return
+        if self._index.needs_enrichment():
+            self.enrich_memory()
+        else:
+            self._enriched = True
 
 
 def json_dumps(value: Any) -> str:
     return json.dumps(value)
+
+
+def _newest_ts(*buffers: deque[Any]) -> float | None:
+    newest: float | None = None
+    for buf in buffers:
+        if not buf:
+            continue
+        ts = float(getattr(buf[-1], "ts", 0.0))
+        if newest is None or ts > newest:
+            newest = ts
+    return newest
 
 
 def _match(buf: deque[Any], ts: float) -> Any | None:

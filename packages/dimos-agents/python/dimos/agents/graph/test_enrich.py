@@ -22,7 +22,6 @@ from dimos.agents.graph.enrich import (
     enrich_index,
     enrich_relations,
     enrich_rooms,
-    enrich_rooms_from_scannet,
 )
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import load_memory, save_memory
@@ -162,34 +161,7 @@ def test_enrich_rooms_stream_agnostic_no_tar() -> None:
     assert index.describe(0)["room"]["name"] == "room_0"
 
 
-def test_enrich_rooms_from_scannet_loads_places(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scene = tmp_path / "episode.tar"
-    scene.write_bytes(b"scene")
-    monkeypatch.setattr("dimos.agents.graph.enrich.default_scene_path", lambda episode: scene)
-    places = tmp_path / "moshi-places"
-    places.mkdir()
-    (places / "scene-both.json").write_text(
-        '{"rooms": [{"id": 2, "name": "kitchen", "objects": [0]}]}',
-        encoding="utf-8",
-    )
-    index = _index_with_objects()
-    summary = enrich_rooms_from_scannet(index, episode="episode", work_dir=tmp_path)
-    assert summary["ran"] is True
-    assert summary["backend"] == "scannet"
-    assert index.describe(0)["room"]["name"] == "kitchen"
-
-
-def test_enrich_rooms_from_scannet_missing_episode_scene(tmp_path: Path) -> None:
-    index = _index_with_objects()
-    summary = enrich_rooms_from_scannet(index, episode="missing-episode-xyz", work_dir=tmp_path)
-    assert summary["ran"] is False
-    assert "missing_scene" in str(summary.get("reason") or "")
-
-
-def test_enrich_index_stream_rooms_without_episode(
+def test_enrich_index_stream_rooms(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -197,7 +169,6 @@ def test_enrich_index_stream_rooms_without_episode(
     index = _index_with_objects()
     summary = enrich_index(
         index,
-        episode=None,
         captions=True,
         rooms=True,
         rooms_backend="stream",
@@ -211,18 +182,3 @@ def test_enrich_index_stream_rooms_without_episode(
     assert summary["captions"]["ran"] is True
     assert index.frame_summary(0)["caption"] == "hello"
     assert index.describe(0)["room"]["name"] == "room_0"
-
-
-def test_enrich_index_scannet_backend_without_episode_skips(tmp_path: Path) -> None:
-    index = _index_with_objects()
-    summary = enrich_index(
-        index,
-        episode=None,
-        captions=False,
-        rooms=True,
-        rooms_backend="scannet",
-        relations=False,
-        work_dir=tmp_path,
-    )
-    assert summary["rooms"]["ran"] is False
-    assert summary["rooms"]["reason"] == "missing_episode"

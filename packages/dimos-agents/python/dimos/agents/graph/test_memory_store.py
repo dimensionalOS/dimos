@@ -83,6 +83,65 @@ def test_persist_reload_keeps_search_and_jpeg(tmp_path: Path) -> None:
     assert restored.snapshot()["frames"][0]["object_regions"]["0"] == [1, 1, 4, 4]
 
 
+def test_reload_advances_frame_id_when_jpeg_is_missing(tmp_path: Path) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(3))
+    save_memory(index, tmp_path)
+    (tmp_path / "frames" / "3.jpg").unlink()
+
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.next_frame_id() == 4
+    assert restored.look_frames(oid=0, k=1)[0]["error"] == "no RGB stored for this frame"
+
+
+def test_unchanged_jpeg_is_not_rewritten(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    writes: list[str] = []
+    original = Path.write_bytes
+
+    def _write(self: Path, data: bytes) -> int:
+        writes.append(self.name)
+        return original(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", _write)
+    save_memory(index, tmp_path)
+    assert writes == []
+
+
+def test_save_writes_index_before_deleting_stale_jpeg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    index.ingest_observation(_oven_observation(1))
+    order: list[str] = []
+    original_replace = Path.replace
+    original_unlink = Path.unlink
+
+    def _replace(self: Path, target: Path) -> Path:
+        order.append(f"replace:{Path(target).name}")
+        return original_replace(self, target)
+
+    def _unlink(self: Path, missing_ok: bool = False) -> None:
+        order.append(f"unlink:{self.name}")
+        original_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "replace", _replace)
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    save_memory(index, tmp_path)
+    assert "replace:retrieval_index.json" in order
+    assert "unlink:0.jpg" in order
+    assert order.index("replace:retrieval_index.json") < order.index("unlink:0.jpg")
+
+
 def test_builder_reload_keeps_updating_and_skills_read_disk(
     builder: LiveGraphBuilder,
     restarted: LiveGraphBuilder,

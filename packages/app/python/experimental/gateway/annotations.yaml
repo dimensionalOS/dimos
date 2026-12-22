@@ -595,10 +595,7 @@ robots:
                 'off': {label: No patrol}
         m20-graph-agent:
           title: 'M20: graph agent'
-          description: 'Live graph agent over M20 camera, pose, and sparse depth. Builds a retrieval index and answers search, describe, and look-at questions. Needs the graph extra for OneFormer object names.'
-        m20-graph-agent-replay:
-          title: 'M20: graph agent replay'
-          description: 'Replays a ScanNet episode onto the same graph streams the live M20 agent consumes. Set GraphReplaySource.episode before start.'
+          description: 'Live graph agent over vendor M20 front camera, pose, and LIO body points. Builds a retrieval index and answers search, describe, and look-at questions. Needs the graph extra for OneFormer object names.'
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

@@ -12,33 +12,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Hermetic checks for M20-stream-first graph-agent production contracts.
-
-Production path tests use synthetic streams only — no ScanNet tar required.
-"""
+"""Hermetic checks for the live M20 graph-agent production contracts."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from dimos.agents.graph.artifacts import default_scene_path, object_to_room_map
+from dimos.agents.graph.blueprints.m20_graph_agent import m20_graph_agent
 from dimos.agents.graph.enrich import enrich_captions, enrich_index, enrich_rooms
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import default_memory_dir, resolve_memory_dir
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder, LiveGraphBuilderConfig
-from dimos.agents.graph.modules.replay_source import GraphReplaySource, GraphReplaySourceConfig
-from dimos.agents.graph.observation import GraphDetection, GraphObservation
-from dimos.agents.graph.replay_feed import iter_synthetic_observations
-from dimos.agents.graph.segment import load_segmenter
+from dimos.agents.graph.observation import (
+    GraphDetection,
+    GraphObservation,
+    pose_stamped_from_matrix,
+    sparsify_depth,
+)
+from dimos.agents.graph.segment import OneFormerSegmenter, load_segmenter
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 _GRAPH_DIR = Path(__file__).resolve().parent
 _BLUEPRINTS_PY = _GRAPH_DIR / "blueprints" / "m20_graph_agent.py"
-_ENRICH_PY = _GRAPH_DIR / "enrich.py"
-_LIVE_PY = _GRAPH_DIR / "modules" / "live_graph.py"
 
 
 def _color(ts: float) -> Image:
@@ -46,41 +45,100 @@ def _color(ts: float) -> Image:
     return Image.from_numpy(rgb, format=ImageFormat.RGB, ts=ts)
 
 
-def test_live_blueprint_is_m20_stream_first() -> None:
+def iter_synthetic_observations(
+    *,
+    n_frames: int = 2,
+    height: int = 8,
+    width: int = 8,
+    sparse_stride: int = 1,
+    detections: Sequence[Sequence[GraphDetection]] | None = None,
+    depth_mm: int = 1200,
+) -> Iterator[GraphObservation]:
+    k = np.array(
+        [
+            [float(width), 0.0, float(width) / 2.0],
+            [0.0, float(height), float(height) / 2.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    for frame_id in range(n_frames):
+        t = float(frame_id) + 1.0
+        rgb = np.zeros((height, width, 3), dtype=np.uint8)
+        rgb[:, :] = (10 + frame_id * 5, 20, 30)
+        color = Image.from_numpy(rgb, format=ImageFormat.RGB, ts=t)
+        depth = Image.from_numpy(
+            np.full((height, width), int(depth_mm), dtype=np.uint16),
+            format=ImageFormat.DEPTH16,
+            ts=t,
+        )
+        if sparse_stride > 1:
+            depth = sparsify_depth(depth, sparse_stride)
+        matrix = np.eye(4, dtype=np.float64)
+        matrix[0, 3] = float(frame_id) * 0.1
+        pose = pose_stamped_from_matrix(matrix, ts=t)
+        dets: list[GraphDetection] = []
+        if detections is not None and frame_id < len(detections):
+            dets = list(detections[frame_id])
+        yield GraphObservation(
+            frame_id=frame_id,
+            t=t,
+            color=color,
+            pose=pose,
+            sparse_depth=depth,
+            detections=dets,
+            color_intrinsic=np.asarray(k, dtype=np.float64),
+            depth_intrinsic=np.asarray(k, dtype=np.float64),
+        )
+
+
+def _stub_inputs(module: LiveGraphBuilder, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _subscribe(_cb: object) -> object:
+        return lambda: None
+
+    for port in (
+        module.color_image,
+        module.odom,
+        module.slam_odom,
+        module.sparse_depth,
+        module.color_camera_info,
+        module.depth_camera_info,
+    ):
+        monkeypatch.setattr(port, "subscribe", _subscribe)
+
+
+def test_live_blueprint_joins_vendor_m20_streams() -> None:
     source = _BLUEPRINTS_PY.read_text(encoding="utf-8")
-    assert "002-scannet-scene0709_00" not in source
-    assert 'enrich_rooms_backend="stream"' in source or "enrich_rooms_backend='stream'" in source
+    assert "m20_graph_agent_replay" not in source
+    assert "GraphReplaySource" not in source
+    solid = m20_graph_agent.solidify()
+    assert solid.global_config_overrides.get("domain_id") == ""
+    builder = "livegraphbuilder"
+    assert solid.remapping_map.get((builder, "color_camera_info"), "color_camera_info") == (
+        "front_camera_info"
+    )
+    assert solid.remapping_map.get((builder, "depth_camera_info"), "depth_camera_info") == (
+        "front_camera_info"
+    )
+    names = {atom.name for atom in solid.active_blueprints}
+    assert "frontcameradecoder" in names
+    assert "bodyclouddepth" in names
+    defaults = LiveGraphBuilderConfig()
+    assert defaults.memory_scope is None
+    assert defaults.enrich_rooms_backend == "stream"
+    assert defaults.segmenter_backend == "oneformer"
+    assert defaults.pose_is_optical is False
     live_atom = LiveGraphBuilder.blueprint(
         live_wait_s=2.0,
         segment=True,
-        use_artifact_centers=False,
         enrich=True,
         enrich_captions=True,
         enrich_rooms_backend="stream",
     ).blueprints[0]
-    assert "fallback_episode" not in live_atom.kwargs
-    assert "enrich_episode" not in live_atom.kwargs
     assert live_atom.kwargs.get("enrich_rooms_backend") == "stream"
-    defaults = LiveGraphBuilderConfig()
-    assert defaults.fallback_episode is None
-    assert defaults.enrich_episode is None
-    assert defaults.memory_scope is None
-    assert defaults.enrich_rooms_backend == "stream"
-    assert defaults.segmenter_backend == "oneformer"
 
 
-def test_live_enrich_source_never_calls_scannet_by_default() -> None:
-    """Live enrich_memory uses stream rooms; SceneSync stays behind optional adapter."""
-    enrich_src = _ENRICH_PY.read_text(encoding="utf-8")
-    live_src = _LIVE_PY.read_text(encoding="utf-8")
-    assert "def enrich_rooms_from_scannet" in enrich_src
-    assert "rooms_backend" in live_src
-    assert "enrich_rooms_backend" in live_src
-    # Default enrich_rooms (stream) implementation must not import/call SceneSync.
-    stream_fn = enrich_src.split("def enrich_rooms_from_scannet", 1)[0]
-    assert "from dimos.agents.graph.scannet_sync import SceneSync" not in stream_fn
-    assert "SceneSync(" not in stream_fn
-    # Runtime: stream rooms work with no episode/tar.
+def test_live_enrich_uses_stream_rooms() -> None:
     index = GraphIndex()
     index.ingest_observation(
         GraphObservation(
@@ -93,32 +151,16 @@ def test_live_enrich_source_never_calls_scannet_by_default() -> None:
     assert enrich_rooms(index)["backend"] == "stream"
 
 
-def test_replay_source_requires_episode_config() -> None:
-    assert GraphReplaySourceConfig().episode is None
-    replay_atom = GraphReplaySource.blueprint(use_artifact_centers=False).blueprints[0]
-    assert "episode" not in replay_atom.kwargs
-    source = GraphReplaySource()
-    try:
-        source.start()
-        assert source._thread is None
-    finally:
-        source.stop()
-
-
-def test_memory_dir_is_episode_scoped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_memory_dir_defaults_to_live_bank(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         "dimos.agents.graph.memory_store.dimos_write_data",
         lambda: tmp_path,
     )
     live = default_memory_dir()
-    ep_a = default_memory_dir(scope="002-scannet-scene0709_00")
-    ep_b = default_memory_dir(scope="003-scannet-scene0762_00")
+    scoped = default_memory_dir(scope="run-a")
     assert live == tmp_path / "runs" / "m20-graph-agent" / "live" / "memory"
-    assert ep_a != ep_b
-    assert ep_a.name == "memory"
-    assert "002-scannet-scene0709_00" in ep_a.parts
-    assert "003-scannet-scene0762_00" in ep_b.parts
-    assert resolve_memory_dir(None, scope="003-scannet-scene0762_00") == ep_b
+    assert scoped == tmp_path / "runs" / "m20-graph-agent" / "run-a" / "memory"
+    assert resolve_memory_dir(None, scope="run-a") == scoped
     custom = resolve_memory_dir(tmp_path / "custom", scope="ignored")
     assert custom == tmp_path / "custom"
 
@@ -126,14 +168,14 @@ def test_memory_dir_is_episode_scoped(monkeypatch: pytest.MonkeyPatch, tmp_path:
 def test_builder_memory_scope_isolates_banks(tmp_path: Path) -> None:
     a = LiveGraphBuilder(
         persist=True,
-        memory_scope="episode-a",
+        memory_scope="run-a",
         memory_dir=str(tmp_path / "a"),
         enrich=False,
         segment=False,
     )
     b = LiveGraphBuilder(
         persist=True,
-        memory_scope="episode-b",
+        memory_scope="run-b",
         memory_dir=str(tmp_path / "b"),
         enrich=False,
         segment=False,
@@ -155,14 +197,13 @@ def test_builder_memory_scope_isolates_banks(tmp_path: Path) -> None:
         b.stop()
 
 
-def test_empty_streams_without_fallback_leave_index_empty(tmp_path: Path) -> None:
+def test_empty_streams_leave_index_empty(tmp_path: Path) -> None:
     builder = LiveGraphBuilder(
         persist=True,
         memory_dir=str(tmp_path),
         enrich=False,
         segment=False,
         live_wait_s=0.0,
-        fallback_episode=None,
     )
     try:
         builder._log_if_idle()
@@ -207,11 +248,20 @@ def test_corrupt_memory_reload_does_not_crash(tmp_path: Path) -> None:
     try:
         assert builder.restore_memory() is False
         assert builder._index.has_frames() is False
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 2.0, 0.5])],
+            )
+        )
+        assert bad.read_text(encoding="utf-8") == "{not-json"
     finally:
         builder.stop()
 
 
-def test_stream_rooms_enrich_without_scannet_tar(tmp_path: Path) -> None:
+def test_stream_rooms_enrich_without_tar(tmp_path: Path) -> None:
     index = GraphIndex()
     index.ingest_observation(
         GraphObservation(
@@ -226,7 +276,6 @@ def test_stream_rooms_enrich_without_scannet_tar(tmp_path: Path) -> None:
     assert summary["backend"] == "stream"
     assert summary["n_rooms"] == 1
     assert index.describe(0).get("room", {}).get("name") == "room_0"
-    # Full enrich_index default backend is stream — still no tar.
     again = GraphIndex()
     again.ingest_observation(
         GraphObservation(
@@ -238,7 +287,6 @@ def test_stream_rooms_enrich_without_scannet_tar(tmp_path: Path) -> None:
     )
     full = enrich_index(
         again,
-        episode=None,
         captions=False,
         rooms=True,
         rooms_backend="stream",
@@ -261,7 +309,6 @@ def test_rooms_skip_backend_leaves_rooms_unset(tmp_path: Path) -> None:
     )
     summary = enrich_index(
         index,
-        episode=None,
         captions=False,
         rooms=True,
         rooms_backend="skip",
@@ -272,20 +319,7 @@ def test_rooms_skip_backend_leaves_rooms_unset(tmp_path: Path) -> None:
     assert index.describe(0).get("room") in (None, {})
 
 
-def test_object_to_room_map_prefers_room_objects() -> None:
-    scene = {
-        "rooms": [
-            {"id": 0, "name": "kitchen", "place_ids": [7], "objects": [1]},
-            {"id": 1, "name": "bath", "place_ids": [8], "objects": []},
-        ],
-        "object_place": {"1": 8, "2": 7},
-    }
-    mapped = object_to_room_map(scene)
-    assert mapped[1]["name"] == "kitchen"
-    assert mapped[2]["name"] == "kitchen"
-
-
-def test_captions_use_live_hook_not_moshi555_pack(
+def test_captions_use_live_hook(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     index = GraphIndex()
@@ -315,12 +349,64 @@ def test_captions_use_live_hook_not_moshi555_pack(
 def test_segmenter_backend_is_pluggable() -> None:
     assert load_segmenter("none") is None
     assert load_segmenter("off") is None
-    # Unknown backends soft-fail instead of ScanNet coupling.
     assert load_segmenter("not-a-real-backend") is None
 
 
+def test_none_backend_can_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        enrich=False,
+        segment=True,
+        segmenter_backend="none",
+        live_wait_s=0.0,
+    )
+    _stub_inputs(builder, monkeypatch)
+    try:
+        builder.start()
+        assert builder.ready() is True
+    finally:
+        builder.stop()
+
+
+def test_start_loads_oneformer_weights(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    loaded = {"ok": False}
+
+    class _Ready(OneFormerSegmenter):
+        def ensure_loaded(self) -> None:
+            loaded["ok"] = True
+
+        def detect(self, image: Image) -> list[GraphDetection]:
+            del image
+            return []
+
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.load_segmenter",
+        lambda backend: _Ready(),
+    )
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        enrich=False,
+        segment=True,
+        segmenter_backend="oneformer",
+        live_wait_s=0.0,
+    )
+    _stub_inputs(builder, monkeypatch)
+    try:
+        builder.start()
+        assert loaded["ok"] is True
+    finally:
+        builder.stop()
+
+
 def test_synthetic_stream_ingest_and_stream_rooms(tmp_path: Path) -> None:
-    """Hermetic production path: fake streams → ingest → stream rooms. No tar."""
     builder = LiveGraphBuilder(
         persist=True,
         memory_dir=str(tmp_path),
@@ -361,21 +447,43 @@ def test_synthetic_stream_ingest_and_stream_rooms(tmp_path: Path) -> None:
         builder.stop()
 
 
-def test_optional_scannet_second_episode_smoke() -> None:
-    """Optional ScanNet adapter smoke when local tars exist. Not required for production."""
-    from dimos.agents.graph.paths import dimos_data, openeqa_tars
+def test_snapshot_returns_copies() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 1.0, 1.0])],
+        )
+    )
+    snapshot = index.snapshot()
+    snapshot["objects"][0]["label"] = "mutated"
+    snapshot["frames"][0]["objects"].append(99)
+    assert index.describe(0)["label"] == "cup"
+    assert index.frame_summary(0)["objects"] == [0]
 
-    tars = openeqa_tars()
-    first = "002-scannet-scene0709_00"
-    second = "003-scannet-scene0762_00"
-    first_path = default_scene_path(first)
-    second_path = default_scene_path(second)
-    if not first_path.is_file():
-        pytest.skip(f"optional ScanNet smoke: first episode tar missing under {tars}")
-    if not second_path.is_file():
-        pytest.skip(f"optional ScanNet smoke: second episode missing under {tars}")
-    assert first_path != second_path
-    assert second_path.name == f"{second}.tar"
-    assert default_memory_dir(scope=first) != default_memory_dir(scope=second)
-    assert "002-scannet-scene0709_00" not in _BLUEPRINTS_PY.read_text(encoding="utf-8")
-    assert dimos_data().name
+
+def test_numpy_color_intrinsic_is_kept_when_depth_intrinsic_missing() -> None:
+    index = GraphIndex()
+    color = np.zeros((8, 8, 3), dtype=np.uint8)
+    depth = np.full((8, 8), 1000, dtype=np.uint16)
+    color_k = np.array(
+        [[8.0, 0.0, 4.0, 0.0], [0.0, 8.0, 4.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=Image.from_numpy(color, format=ImageFormat.RGB, ts=1.0),
+            pose=pose,
+            sparse_depth=Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=1.0),
+            color_intrinsic=color_k,
+            detections=[GraphDetection(label="cup", uv=(4, 4))],
+        )
+    )
+    center = index.describe(0)["center"]
+    assert center is not None
+    assert center[2] == pytest.approx(1.0, abs=0.05)

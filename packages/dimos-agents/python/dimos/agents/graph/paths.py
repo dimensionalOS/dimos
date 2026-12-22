@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Data roots for optional ScanNet replay and persisted graph memory."""
+"""Data roots for persisted graph memory."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from dimos.utils.data import get_generated_data_dir
 
 
 def dimos_data() -> Path:
-    """Data dir for recordings, memory JSON, and optional ScanNet tars."""
+    """Data dir for recordings and graph memory JSON."""
     env = os.environ.get("DIMOS_DATA") or os.environ.get("DIMOS_DATA_DIR")
     if env:
         return Path(env).expanduser()
@@ -31,7 +31,7 @@ def dimos_data() -> Path:
 
 
 def dimos_write_data() -> Path:
-    """Writable root for graph memory and replay reports.
+    """Writable root for graph memory.
 
     ``DIMOS_DATA`` stays writable on this layout. ``DIMOS_DATA_DIR`` is read-only,
     so generated outputs go to the DimOS state directory instead.
@@ -41,13 +41,3 @@ def dimos_write_data() -> Path:
     if os.environ.get("DIMOS_DATA_DIR"):
         return get_generated_data_dir()
     return dimos_data()
-
-
-def openeqa_tars() -> Path:
-    """Optional ScanNet episode tars used only by the replay adapter."""
-    return dimos_data() / "downloads" / "openeqa" / "hf-mirror" / "scannet-v0"
-
-
-def openeqa_optimized_out() -> Path:
-    """Optional prebuilt artifact dirs for replay fallback centers."""
-    return dimos_data() / "runs" / "metric-map" / "openeqa-moshi-optimized"

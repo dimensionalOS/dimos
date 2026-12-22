@@ -139,6 +139,102 @@ def test_lower_resolution_depth_uses_scaled_color_intrinsics() -> None:
     assert center[1] == pytest.approx(0.0, abs=0.15)
 
 
+def test_color_only_detections_associate_by_bbox_iou() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="cup", bbox=(2, 2, 6, 6))],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 1
+    assert index.describe(0)["frames"] == [0, 1]
+
+
+def test_color_only_detection_without_overlap_starts_a_new_object() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", bbox=(0, 0, 2, 2))],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="cup", bbox=(6, 6, 8, 8))],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_restore_pose_jump_does_not_merge_restored_objects() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[GraphDetection(label="oven", center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    jumped = np.eye(4, dtype=np.float64)
+    jumped[0, 3] = 5.0
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(jumped, ts=2.0),
+            detections=[GraphDetection(label="oven", center=[0.1, 0.0, 1.0])],
+        )
+    )
+    assert index.search("oven")
+    assert index.snapshot()["stats"]["n_objects"] == 2
+    assert index.describe(0)["frames"] == [0]
+
+
+def test_trim_deletes_objects_with_no_remaining_frames() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+        )
+    )
+    snapshot = index.snapshot()
+    assert snapshot["stats"]["n_frames"] == 1
+    assert snapshot["stats"]["n_objects"] == 1
+    assert snapshot["objects"][0]["label"] == "bowl"
+
+
 def test_sparsify_depth_keeps_strided_samples() -> None:
     depth = np.arange(16, dtype=np.uint16).reshape(4, 4) + 1000
     image = Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=0.0)

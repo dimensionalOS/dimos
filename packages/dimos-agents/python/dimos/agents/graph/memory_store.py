@@ -22,7 +22,7 @@ from pathlib import Path
 import threading
 import uuid
 
-from dimos.agents.graph.index import GraphIndex
+from dimos.agents.graph.index import SCHEMA, GraphIndex
 from dimos.agents.graph.paths import dimos_write_data
 
 INDEX_NAME = "retrieval_index.json"
@@ -32,10 +32,9 @@ _SAVE_LOCK = threading.Lock()
 
 
 def default_memory_dir(*, scope: str | None = None) -> Path:
-    """Episode/run-scoped memory bank under the DimOS data root.
+    """Run-scoped memory bank under the DimOS data root.
 
-    Without an explicit ``scope``, banks land in ``…/live/memory`` so a prior
-    demo episode cannot poison a later live or other-episode run.
+    Without an explicit ``scope``, banks land in ``…/live/memory``.
     """
     key = (scope or "live").strip() or "live"
     return dimos_write_data().joinpath(*_BANK_ROOT, key, "memory")
@@ -68,9 +67,16 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
             if int(frame_id) not in keep or not payload:
                 continue
             target = frames_dir / f"{int(frame_id)}.jpg"
+            raw = base64.b64decode(payload)
+            if target.is_file() and target.read_bytes() == raw:
+                continue
             tmp = frames_dir / f"{int(frame_id)}.{token}.jpg.tmp"
-            tmp.write_bytes(base64.b64decode(payload))
+            tmp.write_bytes(raw)
             tmp.replace(target)
+        path = index_path(directory)
+        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
+        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+        tmp_index.replace(path)
         for stale in frames_dir.glob("*.jpg"):
             try:
                 frame_id = int(stale.stem)
@@ -78,10 +84,6 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
                 continue
             if frame_id not in keep:
                 stale.unlink(missing_ok=True)
-        path = index_path(directory)
-        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
-        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
-        tmp_index.replace(path)
         return path
 
 
@@ -91,7 +93,10 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
     if not path.is_file():
         return False
     payload = json.loads(path.read_text(encoding="utf-8"))
-    index.load_snapshot(payload)
+    if not isinstance(payload, dict):
+        raise ValueError("memory index is not an object")
+    if payload.get("schema") not in (None, SCHEMA):
+        raise ValueError(f"unsupported index schema {payload.get('schema')!r}")
     jpegs: dict[int, str] = {}
     frames_dir = directory / FRAMES_DIR
     if frames_dir.is_dir():
@@ -101,5 +106,6 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
             except ValueError:
                 continue
             jpegs[frame_id] = base64.b64encode(jpeg_path.read_bytes()).decode("ascii")
+    index.load_snapshot(payload)
     index.restore_jpegs(jpegs)
     return True

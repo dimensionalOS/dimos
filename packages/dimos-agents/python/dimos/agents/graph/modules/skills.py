@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Graph skills over the live or replayed retrieval_index.v1 snapshot."""
+"""Graph skills over the live retrieval_index.v1 snapshot."""
 
 from __future__ import annotations
 

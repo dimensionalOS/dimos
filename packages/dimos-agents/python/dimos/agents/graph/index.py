@@ -36,6 +36,8 @@ from dimos.agents.graph.observation import (
 SCHEMA = "dimos.retrieval_index.v1"
 LOOK_K = 3
 _ASSOCIATE_M = 0.75
+_ASSOCIATE_IOU = 0.3
+_RESTORE_JUMP_M = 2.0
 
 
 class GraphIndex:
@@ -49,26 +51,35 @@ class GraphIndex:
         self._objects: dict[int, dict[str, Any]] = {}
         self._jpegs: dict[int, str] = {}
         self._next_id = 0
+        self._restored_ids: set[int] = set()
+        self._restore_pose: list[float] | None = None
+        self._restore_pending = False
+        self._freeze_restored = False
 
     def set_source(self, source: dict[str, Any]) -> None:
         with self._lock:
             self._source = dict(source)
 
     def ingest_observation(self, observation: GraphObservation) -> None:
-        """Add one keyframe. Live callbacks and replay both call this."""
+        """Add one keyframe from a live stream sample."""
         detections = [self._resolve_center(observation, det) for det in observation.detections]
         jpeg = _jpeg_b64(observation)
         with self._lock:
+            self._note_restore_pose_locked(observation)
             visible: list[int] = []
+            kept: list[GraphDetection] = []
             claimed: set[int] = set()
             for det in detections:
                 oid = self._associate(det, claimed)
+                if oid is None:
+                    continue
                 claimed.add(oid)
                 visible.append(oid)
+                kept.append(det)
                 self._touch_object(oid, det, observation)
             room = _room_from_objects(self._objects, visible)
             regions: dict[str, list[int]] = {}
-            for det, oid in zip(detections, visible, strict=True):
+            for det, oid in zip(kept, visible, strict=True):
                 if det.bbox is not None:
                     regions[str(oid)] = [int(value) for value in det.bbox]
             self._frames[observation.frame_id] = {
@@ -79,6 +90,7 @@ class GraphIndex:
                 "room": room,
                 "relations": [],
                 "object_regions": regions,
+                "pose": _pose_xyz(observation.pose),
             }
             if jpeg is not None:
                 self._jpegs[observation.frame_id] = jpeg
@@ -187,6 +199,21 @@ class GraphIndex:
                 max_id = max(max_id, oid)
             self._next_id = max_id + 1
             self._jpegs = {}
+            self._restored_ids = set()
+            self._restore_pose = None
+            self._restore_pending = False
+            self._freeze_restored = False
+
+    def mark_restored(self) -> None:
+        """Remember restored objects so a later pose jump does not merge into them."""
+        with self._lock:
+            self._restored_ids = set(self._objects)
+            last_pose = None
+            if self._frames:
+                last_pose = self._frames[max(self._frames)].get("pose")
+            self._restore_pose = [float(value) for value in last_pose] if last_pose else None
+            self._restore_pending = True
+            self._freeze_restored = False
 
     def snapshot(self) -> dict[str, Any]:
         """Current ``retrieval_index.v1`` dict."""
@@ -455,7 +482,10 @@ class GraphIndex:
                 )
                 metric_for_point = metric_k
             else:
-                metric_for_point = observation.color_intrinsic or metric_k
+                color_k = observation.color_intrinsic
+                metric_for_point = color_k if color_k is not None else metric_k
+            if metric_for_point is None:
+                return det
             center = lift_uv(uv, observation.sparse_depth, observation.pose, metric_for_point)
         if center is None and box is None:
             return det
@@ -470,7 +500,7 @@ class GraphIndex:
             room=det.room,
         )
 
-    def _associate(self, det: GraphDetection, claimed: set[int] | None = None) -> int:
+    def _associate(self, det: GraphDetection, claimed: set[int] | None = None) -> int | None:
         taken = claimed or set()
         if det.object_id is not None:
             oid = int(det.object_id)
@@ -480,7 +510,7 @@ class GraphIndex:
             best_oid: int | None = None
             best_dist = _ASSOCIATE_M
             for oid, obj in self._objects.items():
-                if oid in taken:
+                if oid in taken or self._association_blocked(oid):
                     continue
                 if str(obj.get("label") or "") != det.label:
                     continue
@@ -493,9 +523,55 @@ class GraphIndex:
                     best_oid = oid
             if best_oid is not None:
                 return best_oid
+            oid = self._next_id
+            self._next_id += 1
+            return oid
+        if det.bbox is None:
+            return None
+        best_oid = None
+        best_iou = _ASSOCIATE_IOU
+        for oid, obj in self._objects.items():
+            if oid in taken or self._association_blocked(oid):
+                continue
+            if str(obj.get("label") or "") != det.label:
+                continue
+            previous = obj.get("bbox") or self._object_bbox_locked(oid)
+            if previous is None:
+                continue
+            iou = _bbox_iou(previous, det.bbox)
+            if iou >= best_iou:
+                best_iou = iou
+                best_oid = oid
+        if best_oid is not None:
+            return best_oid
         oid = self._next_id
         self._next_id += 1
         return oid
+
+    def _association_blocked(self, oid: int) -> bool:
+        return self._freeze_restored and oid in self._restored_ids
+
+    def _object_bbox_locked(self, oid: int) -> tuple[int, int, int, int] | None:
+        obj = self._objects.get(oid) or {}
+        frames = list(obj.get("frames") or [])
+        if not frames:
+            return None
+        frame = self._frames.get(int(frames[-1])) or {}
+        region = (frame.get("object_regions") or {}).get(str(oid))
+        if not region or len(region) < 4:
+            return None
+        return (int(region[0]), int(region[1]), int(region[2]), int(region[3]))
+
+    def _note_restore_pose_locked(self, observation: GraphObservation) -> None:
+        if not self._restore_pending:
+            return
+        self._restore_pending = False
+        pose = _pose_xyz(observation.pose)
+        if self._restore_pose is None or pose is None:
+            self._freeze_restored = True
+            return
+        if _distance(self._restore_pose, pose) > _RESTORE_JUMP_M:
+            self._freeze_restored = True
 
     def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> None:
         obj = self._objects.get(oid)
@@ -510,6 +586,7 @@ class GraphIndex:
                 "frames": [],
                 "relations": [],
                 "views": [],
+                "bbox": list(det.bbox) if det.bbox is not None else None,
                 "first_seen": observation.t,
                 "last_seen": observation.t,
             }
@@ -526,6 +603,8 @@ class GraphIndex:
             obj["center"] = _mean_center(obj.get("center"), det.center)
         if det.box is not None:
             obj["box"] = _merge_box(obj.get("box"), det.box)
+        if det.bbox is not None:
+            obj["bbox"] = [int(value) for value in det.bbox]
         if det.room is not None:
             obj["room"] = dict(det.room)
         if not obj.get("label"):
@@ -539,12 +618,18 @@ class GraphIndex:
             self._frames.pop(frame_id, None)
             self._jpegs.pop(frame_id, None)
         keep = set(self._frames)
-        for obj in self._objects.values():
+        empty: list[int] = []
+        for oid, obj in self._objects.items():
             obj["frames"] = [fid for fid in obj.get("frames") or [] if fid in keep]
+            if not obj["frames"]:
+                empty.append(oid)
+        for oid in empty:
+            self._objects.pop(oid, None)
+            self._restored_ids.discard(oid)
 
     def _snapshot_locked(self) -> dict[str, Any]:
-        frames = [self._frames[fid] for fid in sorted(self._frames)]
-        objects = [self._objects[oid] for oid in sorted(self._objects)]
+        frames = [_copy_record(self._frames[fid]) for fid in sorted(self._frames)]
+        objects = [_copy_record(self._objects[oid]) for oid in sorted(self._objects)]
         visibility = [
             [int(frame["frame_id"]), int(oid)]
             for frame in frames
@@ -568,6 +653,46 @@ class GraphIndex:
             "objects": objects,
             "visibility": visibility,
         }
+
+
+def _copy_record(record: dict[str, Any]) -> dict[str, Any]:
+    copied: dict[str, Any] = {}
+    for key, value in record.items():
+        copied[key] = _copy_value(value)
+    return copied
+
+
+def _copy_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _copy_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_value(item) for item in value]
+    return value
+
+
+def _pose_xyz(pose: Any) -> list[float] | None:
+    if pose is None:
+        return None
+    return [float(pose.x), float(pose.y), float(pose.z)]
+
+
+def _bbox_iou(
+    left: tuple[int, int, int, int] | list[int],
+    right: tuple[int, int, int, int] | list[int],
+) -> float:
+    ax1, ay1, ax2, ay2 = (int(left[0]), int(left[1]), int(left[2]), int(left[3]))
+    bx1, by1, bx2, by2 = (int(right[0]), int(right[1]), int(right[2]), int(right[3]))
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter <= 0:
+        return 0.0
+    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
+    union = area_a + area_b - inter
+    if union <= 0:
+        return 0.0
+    return float(inter) / float(union)
 
 
 def _jpeg_b64(observation: GraphObservation) -> str | None:

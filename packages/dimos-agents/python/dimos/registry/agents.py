@@ -23,21 +23,21 @@ all_blueprints: dict[str, str] = {
     "demo-mcp-stress-test": "dimos.agents.blueprints.demo_mcp_stress_test:demo_mcp_stress_test",
     "demo-skill": "dimos.agents.skills.demo_skill:demo_skill",
     "m20-graph-agent": "dimos.agents.graph.blueprints.m20_graph_agent:m20_graph_agent",
-    "m20-graph-agent-replay": "dimos.agents.graph.blueprints.m20_graph_agent:m20_graph_agent_replay",
 }
 
 
 all_modules: dict[str, str] = {
     "agent": "dimos.agents.agent.Agent",
     "b-box-navigation-module": "dimos.agents.skills.visual_servoing.bbox_navigation.BBoxNavigationModule",
+    "body-cloud-depth": "dimos.agents.graph.modules.body_cloud_depth.BodyCloudDepth",
     "demo-calculator-skill": "dimos.agents.skills.demo_calculator_skill.DemoCalculatorSkill",
     "demo-monitoring": "dimos.agents.demos.demo_capabilities.DemoMonitoring",
     "demo-robot": "dimos.agents.skills.demo_robot.DemoRobot",
     "demo-robot-actions": "dimos.agents.demos.demo_capabilities.DemoRobotActions",
     "demo-sensors": "dimos.agents.demos.demo_capabilities.DemoSensors",
+    "front-camera-decoder": "dimos.agents.graph.modules.front_camera_decode.FrontCameraDecoder",
     "google-maps-skill-container": "dimos.agents.skills.google_maps_skill_container.GoogleMapsSkillContainer",
     "gps-nav-skill-container": "dimos.agents.skills.gps_nav_skill.GpsNavSkillContainer",
-    "graph-replay-source": "dimos.agents.graph.modules.replay_source.GraphReplaySource",
     "graph-skill-container": "dimos.agents.graph.modules.skills.GraphSkillContainer",
     "harness-runtime": "dimos.agents.harness.runtime.harness_runtime.HarnessRuntime",
     "live-graph-builder": "dimos.agents.graph.modules.live_graph.LiveGraphBuilder",

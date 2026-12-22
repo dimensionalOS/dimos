@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Shared observation types for live graph ingest and replay."""
+"""Shared observation types for live graph ingest."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
-# DEPTH16 stores millimetres, matching ScanNet and RealSense depth images.
+# DEPTH16 stores millimetres, matching RealSense depth images.
 _DEPTH16_SCALE_M = 0.001
 _MIN_DEPTH_M = 0.4
 _MAX_DEPTH_M = 5.0
@@ -49,7 +49,7 @@ class GraphDetection:
 
 @dataclass
 class GraphObservation:
-    """One keyframe the graph builder accepts from live streams or replay."""
+    """One keyframe the graph builder accepts from live streams."""
 
     frame_id: int
     t: float

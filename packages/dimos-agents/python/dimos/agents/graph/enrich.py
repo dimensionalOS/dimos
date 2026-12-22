@@ -14,10 +14,8 @@
 
 """Fill rooms, captions, and relations on a live GraphIndex.
 
-Live / production path is stream-first: rooms use a stream-agnostic place writer
-(no ScanNet tar, never SceneSync). Captions call a small JPEG caption helper with
-``OPENAI_API_KEY``. ScanNet room geometry from the metric-map places pipeline is
-out of scope; the optional ScanNet backend reports a structured skip.
+Rooms use a stream-agnostic place writer. Captions call a small JPEG caption
+helper with ``OPENAI_API_KEY``.
 """
 
 from __future__ import annotations
@@ -29,7 +27,6 @@ import shutil
 import tempfile
 from typing import Any, Literal
 
-from dimos.agents.graph.artifacts import default_episode_dir, default_scene_path, rooms_by_object
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.relations import build_relations
 from dimos.utils.logging_config import setup_logger
@@ -37,15 +34,11 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 CaptionFn = Callable[[int, float, str], tuple[str, str]]
-RoomsBackend = Literal["stream", "scannet", "skip"]
+RoomsBackend = Literal["stream", "skip"]
 
 
 def enrich_rooms(index: GraphIndex) -> dict[str, Any]:
-    """Stream-agnostic places: label objects with centers as ``room_0``.
-
-    Does not open a ScanNet tar or call ``SceneSync``. Callers that need
-    ScanNet geometry should use :func:`enrich_rooms_from_scannet` on a replay path.
-    """
+    """Stream-agnostic places: label objects with centers as ``room_0``."""
     records = [row for row in index.objects_records() if row.get("center")]
     if not records:
         return {"ran": False, "reason": "no_object_centers", "n_rooms": 0, "n_objects": 0}
@@ -57,55 +50,6 @@ def enrich_rooms(index: GraphIndex) -> dict[str, Any]:
         "backend": "stream",
         "n_rooms": 1,
         "n_objects": filled,
-    }
-
-
-def enrich_rooms_from_scannet(
-    index: GraphIndex,
-    *,
-    episode: str,
-    work_dir: Path | None = None,
-) -> dict[str, Any]:
-    """Optional ScanNet room adapter. Live rooms stay on the stream backend.
-
-    Loads ``moshi-places/scene-both.json`` from the episode artifact dir when
-    that file is already present. The metric-map places pipeline itself is not
-    rebuilt here. A missing places file is a structured skip, not a stream-room
-    fill labeled as ScanNet geometry.
-    """
-    records = [row for row in index.objects_records() if row.get("center")]
-    if not records:
-        return {"ran": False, "reason": "no_object_centers", "n_rooms": 0, "n_objects": 0}
-    if not episode or not str(episode).strip():
-        return {"ran": False, "reason": "missing_episode", "n_rooms": 0, "n_objects": 0}
-    scene_path = default_scene_path(episode)
-    if not scene_path.is_file():
-        return {
-            "ran": False,
-            "reason": f"missing_scene:{scene_path}",
-            "n_rooms": 0,
-            "n_objects": 0,
-        }
-    episode_dir = work_dir or default_episode_dir(episode)
-    rooms = rooms_by_object(episode_dir)
-    if not rooms:
-        logger.info("graph ScanNet room enrich skipped: no scene-both.json under %s", episode_dir)
-        return {
-            "ran": False,
-            "backend": "scannet",
-            "reason": "missing_scannet_places",
-            "n_rooms": 0,
-            "n_objects": 0,
-            "scene": str(scene_path),
-        }
-    filled = index.apply_rooms(rooms)
-    names = {str(room.get("name") or "") for room in rooms.values() if room}
-    return {
-        "ran": True,
-        "backend": "scannet",
-        "n_rooms": len({name for name in names if name}),
-        "n_objects": filled,
-        "scene": str(scene_path),
     }
 
 
@@ -224,7 +168,6 @@ def enrich_relations(
 def enrich_index(
     index: GraphIndex,
     *,
-    episode: str | None = None,
     caption_fn: CaptionFn | None = None,
     captions: bool = True,
     rooms: bool = True,
@@ -234,7 +177,7 @@ def enrich_index(
     max_captions: int = 0,
 ) -> dict[str, Any]:
     """Fill rooms/captions/relations. Live default rooms backend is stream-agnostic."""
-    summary: dict[str, Any] = {"episode": episode, "rooms_backend": rooms_backend}
+    summary: dict[str, Any] = {"rooms_backend": rooms_backend}
     root = work_dir
     if root is not None:
         root.mkdir(parents=True, exist_ok=True)
@@ -242,12 +185,6 @@ def enrich_index(
         if rooms_backend == "skip":
             summary["rooms"] = {"ran": False, "reason": "rooms_skipped"}
             logger.info("graph room enrich skipped: rooms_backend=skip")
-        elif rooms_backend == "scannet":
-            if not episode:
-                summary["rooms"] = {"ran": False, "reason": "missing_episode"}
-                logger.info("graph ScanNet room enrich skipped: no episode configured")
-            else:
-                summary["rooms"] = enrich_rooms_from_scannet(index, episode=episode, work_dir=root)
         else:
             summary["rooms"] = enrich_rooms(index)
     if relations:

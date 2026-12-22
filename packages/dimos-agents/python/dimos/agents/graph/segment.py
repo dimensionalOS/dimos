@@ -123,6 +123,10 @@ class OneFormerSegmenter:
         self._bundle = (processor, model, id2label, things)
         return self._bundle
 
+    def ensure_loaded(self) -> None:
+        """Load OneFormer weights now so start fails before the first frame."""
+        self._load()
+
 
 def load_segmenter(backend: str = DEFAULT_SEGMENTER_BACKEND) -> GraphSegmenter | None:
     """Construct a segmenter by backend name. ``none`` / empty → no labeling."""

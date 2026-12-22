@@ -21,6 +21,7 @@ import pytest
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder
 from dimos.agents.graph.observation import (
     GraphDetection,
+    GraphObservation,
     camera_info_from_intrinsic,
     pose_stamped_from_matrix,
 )
@@ -63,6 +64,7 @@ def builder(tmp_path: Path) -> Iterator[LiveGraphBuilder]:
         segment=True,
         sparse_stride=1,
         enrich=False,
+        pose_is_optical=True,
     )
     module.set_segmenter(_BoxSegmenter())
     yield module
@@ -114,6 +116,43 @@ def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
         builder.stop()
 
 
+def test_stale_color_is_dropped_when_depth_moves_past_the_window(
+    builder: LiveGraphBuilder,
+) -> None:
+    builder._on_odom(_pose(0.0, 1.0))
+    builder._on_color(_color(1.0))
+    builder._on_odom(_pose(0.1, 1.2))
+    builder._on_depth(_depth(1.2))
+    builder._on_color(_color(1.2))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.2)
+
+
+def test_queue_drops_samples_older_than_two_seconds(builder: LiveGraphBuilder) -> None:
+    builder._on_color(_color(1.0))
+    builder._on_odom(_pose(0.0, 1.0))
+    builder._on_depth(_depth(1.0))
+    builder._on_color(_color(4.0))
+    builder._on_odom(_pose(0.2, 4.0))
+    builder._on_depth(_depth(4.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(4.0)
+
+
+def test_stop_rejects_later_ingest(builder: LiveGraphBuilder) -> None:
+    builder._stop.set()
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[],
+        )
+    )
+    assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+
+
 def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: Path) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
     builder._on_odom(_pose(0.0, 1_700_000_000.0))
@@ -129,6 +168,7 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
         segment=True,
         sparse_stride=1,
         enrich=False,
+        pose_is_optical=True,
     )
     restarted.set_segmenter(_BoxSegmenter())
     assert restarted.restore_memory() is True
@@ -144,3 +184,80 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
     assert snapshot["stats"]["n_frames"] == 1
     assert snapshot["stats"]["n_objects"] == 1
     assert snapshot["objects"][0]["label"] == "oven"
+
+
+def test_enrich_during_ingest_leaves_new_frames_unenriched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=False,
+    )
+
+    def _enrich(index: object, **kwargs: object) -> dict[str, object]:
+        del kwargs
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=1,
+                t=2.0,
+                color=_color(2.0),
+                detections=[GraphDetection(label="cup", object_id=1, center=[0.0, 0.0, 1.0])],
+            )
+        )
+        return {"rooms": {"ran": True, "n_objects": 1}}
+
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.enrich_index", _enrich)
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+        builder.enrich_memory()
+        assert builder._enriched is False
+        assert builder._index.snapshot()["stats"]["n_frames"] == 2
+    finally:
+        builder.stop()
+
+
+def test_enrich_watchdog_uses_last_ingest_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=False,
+    )
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_STABLE_S", 0.0)
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+        builder._enrich_if_idle()
+        assert builder._enriched is True
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=1,
+                t=2.0,
+                color=_color(2.0),
+                detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+            )
+        )
+        assert builder._enriched is False
+    finally:
+        builder.stop()
