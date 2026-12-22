@@ -43,6 +43,7 @@ from dimos.core.coordination.module_coordinator import (
     _check_requirements,
     _deploy_all_modules,
     _materialize_transports,
+    _validate_zenoh_discovery,
     _verify_no_conflicts_with_existing,
     check_module_dependencies,
     resolve_module_refs,
@@ -1693,3 +1694,134 @@ def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
     assert waits[0] == waits[1]
     assert proxy.get_stream_descriptors.calls == 1
     assert listings == [[slow._replace(module="slow")]] * 2
+
+
+@pytest.mark.parametrize(
+    ("n_workers", "zenoh_connect"),
+    [(2, ""), (2, " , "), (0, "")],
+    ids=["multi-worker", "blank-connect", "zero-workers-with-module"],
+)
+def test_build_rejects_unreachable_zenoh_peer_discovery_before_starting(
+    mocker: MockerFixture, n_workers: int, zenoh_connect: str
+) -> None:
+    start = mocker.patch.object(ModuleCoordinator, "start")
+    blueprint = autoconnect(ModuleA.blueprint()).global_config(
+        transport="zenoh",
+        n_workers=n_workers,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_gossip=True,
+        zenoh_connect=zenoh_connect,
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        ModuleCoordinator.build(blueprint)
+
+    start.assert_not_called()
+
+
+def test_start_rejects_unreachable_zenoh_peer_discovery(mocker: MockerFixture) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            transport="zenoh",
+            n_workers=1,
+            zenoh_mode="peer",
+            zenoh_multicast=False,
+            zenoh_gossip=True,
+            zenoh_connect="",
+            robot_ip=None,
+            robot_ips=None,
+            viewer="none",
+        )
+    )
+    manager_start = mocker.patch.object(coordinator._managers["python"], "start")
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        coordinator.start()
+
+    manager_start.assert_not_called()
+
+
+def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery(mocker: MockerFixture) -> None:
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=0, viewer="none"))
+    coordinator.start()
+    add_workers = mocker.patch.object(coordinator._managers["python"], "add_workers")
+    blueprint = autoconnect(ModuleA.blueprint()).global_config(
+        transport="zenoh",
+        n_workers=1,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_gossip=True,
+        zenoh_connect="",
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        with pytest.raises(ValueError, match="zenoh_multicast=False"):
+            coordinator.load_blueprint(blueprint)
+        add_workers.assert_not_called()
+    finally:
+        coordinator.stop()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "has_workers"),
+    [
+        ({"transport": "zenoh", "zenoh_multicast": True, "zenoh_connect": ""}, True),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "tcp/127.0.0.1:7447",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+                "robot_ip": "192.168.1.10",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+                "robot_ips": "192.168.1.10,192.168.1.11",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_mode": "client",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+            },
+            True,
+        ),
+        ({"transport": "lcm", "zenoh_multicast": False, "zenoh_connect": ""}, True),
+        ({"transport": "zenoh", "zenoh_multicast": False, "zenoh_connect": ""}, False),
+    ],
+    ids=[
+        "multicast-enabled",
+        "explicit-connect",
+        "robot-ip",
+        "robot-ips",
+        "client-mode",
+        "lcm-transport",
+        "no-workers",
+    ],
+)
+def test_validate_zenoh_discovery_allows_reachable_or_non_worker_configs(
+    kwargs: dict[str, Any], has_workers: bool
+) -> None:
+    defaults: dict[str, Any] = {"viewer": "none", "robot_ip": None, "robot_ips": None}
+    cfg = GlobalConfig(**(defaults | kwargs))
+    _validate_zenoh_discovery(cfg, has_workers=has_workers)

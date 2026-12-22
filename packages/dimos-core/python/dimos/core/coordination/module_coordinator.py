@@ -135,6 +135,10 @@ class ModuleCoordinator(Resource):
         self._shutdown_event = threading.Event()
 
     def start(self) -> None:
+        _validate_zenoh_discovery(
+            self._global_config,
+            has_workers=self._global_config.n_workers > 0,
+        )
         # A worker gets the coordinator's sys.path when it starts, so add this first.
         RUNTIME_MODULES_DIR.mkdir(parents=True, exist_ok=True)
         if str(RUNTIME_MODULES_DIR) not in sys.path:
@@ -559,6 +563,10 @@ class ModuleCoordinator(Resource):
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
             _validate_module_configs(blueprint, module_kwargs, global_config)
+        _validate_zenoh_discovery(
+            global_config,
+            has_workers=global_config.n_workers > 0 or bool(blueprint.active_blueprints),
+        )
         # The admission RPC itself needs the configured multicast route and OS limits.
         _run_configurators(blueprint)
         _check_requirements(blueprint)
@@ -659,11 +667,15 @@ class ModuleCoordinator(Resource):
         if "serve_coordinator_rpc" in global_values:
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
         _validate_module_configs(blueprint, module_kwargs, self._global_config)
+        n_extra = int(blueprint.global_config_overrides.get("n_workers", 0))
+        python_wm = cast("WorkerManagerPython", self._managers["python"])
+        _validate_zenoh_discovery(
+            self._global_config,
+            has_workers=bool(n_extra or python_wm.workers or blueprint.active_blueprints),
+        )
         transports = _materialize_transports(blueprint, transport_overrides)
 
         # Scale worker pool.
-        n_extra = int(blueprint.global_config_overrides.get("n_workers", 0))
-        python_wm = cast("WorkerManagerPython", self._managers["python"])
         if n_extra:
             python_wm.add_workers(n_extra)
         if not python_wm.workers and blueprint.active_blueprints:
@@ -1180,6 +1192,33 @@ def _validate_module_configs(
         config_fields = module_config_cls(atom).model_fields
         pinned = {key: value for key, value in atom.kwargs.items() if key in config_fields}
         validate_module_config(atom, {**pinned, **module_kwargs.get(atom.name, {})}, g)
+
+
+def _has_zenoh_connect_endpoints(g: GlobalConfig) -> bool:
+    """Return True when Zenoh sessions have at least one static connect endpoint."""
+    return any(
+        item.strip()
+        for raw in (g.zenoh_connect, g.robot_ip or "", g.robot_ips or "")
+        for item in raw.split(",")
+    )
+
+
+def _validate_zenoh_discovery(g: GlobalConfig, *, has_workers: bool) -> None:
+    """Reject multi-worker Zenoh peer configs where sibling processes cannot discover each other."""
+    if (
+        not has_workers
+        or g.transport != "zenoh"
+        or g.zenoh_mode != "peer"
+        or g.zenoh_multicast
+        or _has_zenoh_connect_endpoints(g)
+    ):
+        return
+    raise ValueError(
+        "Multi-worker Zenoh peer mode cannot discover sibling worker processes with "
+        "zenoh_multicast=False and no connect endpoints. Keep zenoh_multicast=True, "
+        "configure zenoh_connect (or robot_ip/robot_ips), or use zenoh_mode='client' "
+        "with a router."
+    )
 
 
 def _deploy_all_modules(
