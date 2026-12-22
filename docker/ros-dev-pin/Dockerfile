@@ -11,4 +11,4 @@
 # IMPORTANT: do NOT remove the `:latest` tag from the FROM line — Dependabot
 # uses it to anchor which channel to track. With digest-only, it has nothing
 # to follow and stops updating.
-FROM dimensional/ros-dev:latest@sha256:32a97895eea8929b10f5acd8bf6202864ab7f1bc5e890741ebc5f616bb529c9b
+FROM dimensional/ros-dev:latest@sha256:ec81ef27958b150c6abcbec4bbd0813fd77d4eca5dc69cc4894c2331b871452c

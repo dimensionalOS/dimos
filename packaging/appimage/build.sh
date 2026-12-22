@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the DimOS AppImage: one file with the Python interpreter, the locked Python
-# packages, the dimos wheel, the native modules, data, models and robot descriptions.
+# packages, the dimos wheels, the native modules, data, models and robot descriptions.
 #
 #   packaging/appimage/build.sh              run every stage
 #   packaging/appimage/build.sh deps image   run only the named stages
@@ -20,7 +20,7 @@ readonly WHEELS="$OUT/wheels"
 readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
-readonly PYTHON_VERSION="3.12.13"
+readonly PYTHON_VERSION="3.14.10"
 # Packages that the target must have. The library check installs exactly these.
 readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
 
@@ -29,12 +29,13 @@ readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/downloa
 
 ARCH="$(uname -m)"
 readonly ARCH
-# Both builds omit dds and unitree-dds (CycloneDDS C build dependency) and yolo (AGPL).
+# The extras of the application, packages/app. A plain install of it holds everything else.
+# Both builds omit dds and the SDK of Unitree for DDS (CycloneDDS C build dependency) and yolo (AGPL).
 # The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
     readonly TARGET_NAME="x86_64"
-    readonly EXTRAS="all learning"
+    readonly EXTRAS="cpu cuda scene"
     readonly TARGET_UBUNTU=26.04
     readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
@@ -50,13 +51,14 @@ case "$ARCH" in
   aarch64)
     # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
     readonly TARGET_NAME="thor"
-    # The all extra includes scene, whose usd-core dependency has no ARM wheel.
-    readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
+    # Without scene: its usd-core dependency has no ARM wheel.
+    readonly EXTRAS="cpu cuda"
     readonly TARGET_UBUNTU=24.04
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
-    # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
+    # The same for a Thor. PortAudio links libjack, Open3D loads libgfortran. libatomic was
+    # for the unofficial Open3D wheel; it stays until an ARM build shows nothing loads it.
     readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libatomic.so.1 libgfortran.so.5"
     readonly SKIP_PACKAGES=""
     ;;
@@ -68,20 +70,23 @@ esac
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
-project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1; }
+# The packages share one version, and the root of the workspace has none.
+project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/packages/dimos-core/python/pyproject.toml" | head -1; }
 site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
 # download <url> <file>: keeps no partial file.
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 # rows <file.tsv>: the rows below the header.
 rows() { tail -n +2 "$HERE/$1"; }
+# data_path <path>: a path in an unpacked archive of data.tsv, which is below the archive's hash.
+data_path() { echo "$APPDIR"/opt/data/*/"$1"; }
 
 # The pinned Deno goes into the image. It also builds the SDK and the cockpit, which
-# the wheel build copies. These are the commands of .github/actions/build-cockpit.
+# the wheel build of dimos-web copies. These are the commands of .github/actions/build-cockpit.
 stage_web() {
   log "web: Deno, SDK and cockpit builds"
   local version zip
-  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/dimos/utils/deno.py")"
-  [[ -n "$version" ]] || die "no DENO_VERSION in dimos/utils/deno.py"
+  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/deno.py")"
+  [[ -n "$version" ]] || die "no DENO_VERSION in packages/dimos-core/python/dimos/utils/deno.py"
   zip="$CACHE/deno-$version-$ARCH.zip"
   download "https://github.com/denoland/deno/releases/download/$version/deno-$ARCH-unknown-linux-gnu.zip" "$zip"
   mkdir -p "$APPDIR/usr/bin"
@@ -110,11 +115,15 @@ stage_python() {
 }
 
 stage_wheel() {
-  log "wheel: dimos and the PyO3 extensions"
+  log "wheel: the application, the packages and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
-  # CIBUILDWHEEL: setup.py drops -march=native, so the A* extension runs on every CPU.
-  CIBUILDWHEEL=1 uv build --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
+  # The wheel of dimos-robots holds the meshes of the M20, which are in Git LFS. The check
+  # stage refuses a pointer in the image.
+  git -C "$REPO" lfs pull --include="packages/*/python/**" --exclude=""
+  # CIBUILDWHEEL: the setup.py of dimos-astar drops -march=native, so the A* extension runs
+  # on every CPU.
+  CIBUILDWHEEL=1 uv build --all-packages --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
   # Found the same way as bin/pyo3-extensions, with its own target folder per module.
   "$PY" "$REPO/bin/pyo3-extensions" --list | while read -r manifest module; do
     MATURIN_PEP517_ARGS="--target-dir $CACHE/pyo3/$module" \
@@ -130,7 +139,7 @@ stage_deps() {
   for name in $SKIP_PACKAGES; do args+=(--no-install-package "$name"); done
   # copy: files in the image must not be hard links into uv's cache.
   UV_PROJECT_ENVIRONMENT="$APPDIR/opt/python" UV_LINK_MODE=copy \
-    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-project "${args[@]}"
+    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-workspace --package app "${args[@]}"
   UV_LINK_MODE=copy uv pip install --python "$PY" --no-deps "$WHEELS"/*.whl
   relocate_scripts
   "$PY" -P -c 'import dimos.navigation.go2.replanning_a_star.min_cost_astar_ext'
@@ -169,7 +178,7 @@ stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
   if [[ "$ARCH" == x86_64 ]]; then
-    (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L path:.#x86_64-cuda12)
+    (cd "$REPO/packages/dimos-mapping/crates/dim-slam-module" && nix build -L -f ../../../../native/rust dim-slam-module.x86_64-cuda12)
   fi
   bash "$HERE/native.sh" "$OUT"
   if [[ "$ARCH" == x86_64 ]]; then link_cuda; fi
@@ -211,33 +220,37 @@ stage_syslibs() {
   ls "$APPDIR/usr/lib"
 }
 
-# check_data.py stops the build while a row of data.tsv is not reviewed.
+# check_data.py stops the build while a row of data.tsv is not reviewed, or while the code
+# does not name its archive. Each archive is unpacked into opt/data/<hash>, the layout that
+# DIMOS_DATA_DIR reads. The hash is the first 32 digits of the archive's SHA-256.
 stage_data() {
-  log "data: the reviewed LFS archives"
-  local archives archive
-  git -C "$REPO" lfs pull --exclude="" \
-    --include="$(rows data.tsv | cut -f1 | sed 's|.*|data/.lfs/&.tar.gz|' | paste -sd,)"
-  archives="$("$PY" "$HERE/check_data.py" --build-inputs)"
+  log "data: the reviewed archives of the data bucket"
+  local url hashes sha256 archive
+  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/data.py")"
+  [[ -n "$url" ]] || die "no DATA_URL in packages/dimos-core/python/dimos/utils/data.py"
+  hashes="$("$PY" "$HERE/check_data.py" --build-inputs)"
   rm -rf "$APPDIR/opt/data"
-  mkdir -p "$APPDIR/opt/data"
-  while read -r archive; do
-    tar -xzf "$archive" -C "$APPDIR/opt/data" --warning=no-unknown-keyword
-  done <<<"$archives"
+  while read -r sha256; do
+    archive="$CACHE/data-$sha256.tar.gz"
+    download "$url/${sha256:0:32}.tar.gz" "$archive"
+    echo "$sha256  $archive" | sha256sum --check --quiet
+    mkdir -p "$APPDIR/opt/data/${sha256:0:32}"
+    tar -xzf "$archive" -C "$APPDIR/opt/data/${sha256:0:32}" --warning=no-unknown-keyword
+  done <<<"$hashes"
   add_data_notices
   /usr/bin/du -sh "$APPDIR/opt/data"
 }
 
 # Licence files for the archives that hold none. THIRD_PARTY.md lists them.
 add_data_notices() {
-  local data="$APPDIR/opt/data"
-  cp "$HERE/notices/groot.LICENSE" "$data/groot/LICENSE"
-  echo 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > "$data/groot/Notice.txt"
-  cp "$HERE/notices/piper.LICENSE" "$data/piper/LICENSE"
-  cp "$data/go2_sim/unitree_go2/LICENSE" "$data/g1_urdf/LICENSE"
-  cp "$data/xarm7/LICENSE" "$data/xarm6/LICENSE"
-  cp "$data/dual_openyam_abc_box_v2/I2RT_YAM_LICENSE" "$data/yam_description/i2rt/LICENSE"
-  cp /usr/share/common-licenses/Apache-2.0 "$data/yam_description/LICENSE"
-  cp "$(site_packages)"/edgetam_dimos-*.dist-info/licenses/LICENSE "$data/models_edgetam/LICENSE"
+  cp "$HERE/notices/groot.LICENSE" "$(data_path groot)/LICENSE"
+  echo 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > "$(data_path groot)/Notice.txt"
+  cp "$HERE/notices/piper.LICENSE" "$(data_path piper)/LICENSE"
+  cp "$(data_path go2_sim)/unitree_go2/LICENSE" "$(data_path g1_urdf)/LICENSE"
+  cp "$(data_path xarm7)/LICENSE" "$(data_path xarm6)/LICENSE"
+  cp "$(data_path dual_openyam_abc_box_v2)/I2RT_YAM_LICENSE" "$(data_path yam_description)/i2rt/LICENSE"
+  cp /usr/share/common-licenses/Apache-2.0 "$(data_path yam_description)/LICENSE"
+  cp "$(site_packages)"/edgetam_dimos-*.dist-info/licenses/LICENSE "$(data_path models_edgetam)/LICENSE"
 }
 
 # A Hugging Face cache with the models of models.tsv, each at its pinned commit.
@@ -319,7 +332,7 @@ stage_check() {
   local site found notice
   for notice in groot/LICENSE groot/Notice.txt piper/LICENSE g1_urdf/LICENSE xarm6/LICENSE \
     yam_description/i2rt/LICENSE yam_description/LICENSE models_edgetam/LICENSE; do
-    [[ -s "$APPDIR/opt/data/$notice" ]] || die "missing data notice: $notice"
+    [[ -s "$(data_path "$notice")" ]] || die "missing data notice: $notice"
   done
   site="$(site_packages)"
   if grep -rIl -e "$OUT" -e "$REPO" "$APPDIR/opt/python/bin" "$site"/*.pth; then
@@ -345,7 +358,8 @@ EOF
   # The navigation modules use Zenoh shared-memory pools.
   docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
     -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
-    -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" dimos-appimage-check \
+    -v "$REPO/packages/dimos-astar/python/smoke.py:/astar_smoke.py:ro" \
+    -v "$REPO/packages/dimos-web/python/smoke.py:/web_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }
 

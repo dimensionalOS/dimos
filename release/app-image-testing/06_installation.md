@@ -292,7 +292,7 @@ Known issues:
 - The MuJoCo process of a Go2 simulation that had a window crashes in about half of the stops. The checks with such a stop are 2.2 step 4, 5.8 steps 3 and 4 and 10.4 step 3, where two of them stop at once. The baseline is 0 to 4 lines in a run. The process is always `python3`, and the line has one of these forms:
 
   ```text
-  python3[<pid>]: segfault at 418170 ip 0000000000418170 sp ... error 15 in python3.12[...]
+  python3[<pid>]: segfault at 418170 ip 0000000000418170 sp ... error 15 in python3.14[...]
   python3[<pid>]: segfault at 7647d0ad19d0 ip 00007647d0ad19d0 sp ... error 15
   traps: python3[<pid>] general protection fault ip:... sp:... error:0 in libglfw.so[...]
   ```

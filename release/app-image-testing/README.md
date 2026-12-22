@@ -246,9 +246,8 @@ What the release plan has and this plan does not, by reason. The chapters have t
 | Depends on the wording of an LLM | 7.2 |
 | Too heavy for the VM (7 GB of data, 13 minutes) | 8.3 |
 | Another platform | 6.2 (macOS), 6.3 (Nix builds) |
-| The blueprint is gone | 10.1 (agent part): `unitree-g1-agentic-sim` is not in `dimos list` |
 
-Checks of this plan that the release plan does not have: 2.0, 4.1b, 5.0, 6.2 to 6.9 and 7.a.
+Checks of this plan that the release plan does not have: 2.0, 4.1b, 5.0, 6.2 to 6.9, 7.a and 10.1.
 
 ## Baseline
 
@@ -272,7 +271,6 @@ These are faults of DimOS or of the release plan that the conversion found. Each
 | [5.10](05_cli-and-api.md#510-host-daemon) | `dimos host doctor` on an image warns `not a commit: <version>` and speaks of "this checkout". |
 | [7.5](07_agents.md#75-object-detection-in-replay) | `/detected_pointcloud_0` stays empty on the VM, while `/detected_image_0` has messages. On a host with a GPU it has them. |
 | [8.5](08_navigation.md#85-mid-360-driver-and-point-lio) | `--viewer none` has no effect on `mid360-pointlio-replay`. |
-| [10.1](10_robots.md#101-g1-in-simulation) | The release plan and `AGENTS.md` name `unitree-g1-agentic-sim`, which does not exist. |
 | [10.2a](10_robots.md#102a-g1-whole-body-control-in-mujoco) | `--scene-package office` of the release plan does not work on the image: it ships no scene packages. Every G1 simulation logs 236 lines `Relative asset not found ... meshes/<name>.STL`. |
 | [10.2b](10_robots.md#102b-g1-arm-teleop-blueprint) | In `unitree-g1-teleop` the simulated G1 lies on the floor after most starts. |
 | [10.2b](10_robots.md#102b-g1-arm-teleop-blueprint) | Stopping `unitree-g1-teleop` can log `Unhandled error in async task on G1CollectionRecorder._loop: ProgrammingError: Cannot operate on a closed database.` |
