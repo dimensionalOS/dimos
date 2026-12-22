@@ -15,7 +15,6 @@
 """The python config and ports agree with the rust struct and registry."""
 
 import json
-from pathlib import Path
 import sys
 
 if sys.version_info >= (3, 11):
@@ -23,6 +22,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.native_module import NativeModuleConfig
 from packages.m20.modules.ctrlmcu.module import (
     VENDOR_REPLY_TIMEOUT_MS,
@@ -30,7 +30,7 @@ from packages.m20.modules.ctrlmcu.module import (
     M20CtrlMcuConfig,
 )
 
-_RUST = Path(__file__).parent / "rust"
+_RUST = DIMOS_PROJECT_ROOT / "packages/dimos-robots/crates/dimos-m20-ctrlmcu"
 
 
 def _config_fields() -> set[str]:

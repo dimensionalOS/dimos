@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The C++ LCM messages are generated from dimos/messages by the lcm Python
+# The C++ LCM messages are generated from packages/dimos-core/msgs by the lcm Python
 # package's lcm-gen, and they need only its lcm_coretypes.h: no liblcm link,
 # Zenoh is the carrier. Both come from the DimOS venv.
 find_program(LCM_GEN lcm-gen)
@@ -19,7 +19,7 @@ if(NOT LCM_GEN OR lcm_package_missing)
   message(FATAL_ERROR "lcm-gen and the lcm Python package were not found: activate the DimOS venv first")
 endif()
 
-set(DIMOS_MESSAGES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../messages)
+set(DIMOS_MESSAGES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../../../dimos-core/msgs)
 set(LCM_MSGS_DIR ${CMAKE_CURRENT_BINARY_DIR}/lcm_msgs)
 file(GLOB_RECURSE lcm_definitions CONFIGURE_DEPENDS ${DIMOS_MESSAGES_DIR}/*.lcm)
 execute_process(

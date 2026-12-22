@@ -21,6 +21,7 @@ import os
 import pathlib
 import platform
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -90,9 +91,13 @@ from dotenv import dotenv_values
 import pytest
 import tqdm
 
+from dimos.core import packages
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import spawn_watchdog
 from dimos.utils.testing.waiting import retry_until as _retry_until, wait_until as _wait_until
+
+# Fixtures that the tests of more than one package use.
+pytest_plugins = ["dimos.cli.run_test_support"]
 
 # The first tqdm bar constructed in the process spawns a TMonitor daemon thread that lives until
 # interpreter exit. If that first bar happens inside a test, monitor_threads flags it as a leak. The
@@ -163,12 +168,17 @@ def pytest_sessionstart(session):
     _arm_crash_dumps()
 
 
-def pytest_ignore_collect(collection_path: pathlib.Path) -> bool | None:
-    # Nested Python projects own their dependencies and test invocation, except the packages distributions, which this workspace installs.
+def pytest_ignore_collect(collection_path: pathlib.Path, config: pytest.Config) -> bool | None:
+    # Nested Python projects own their dependencies and test invocation. The workspace
+    # members, packages/<name>/python/, are not nested projects: their tests run from the root.
+    is_member = (
+        collection_path.name == "python"
+        and collection_path.parent.parent == config.rootpath / "packages"
+    )
     if (
         collection_path.is_dir()
         and (collection_path / "pyproject.toml").is_file()
-        and not collection_path.is_relative_to(pathlib.Path(__file__).parent / "packages")
+        and not is_member
     ):
         return True
     return None
@@ -310,6 +320,29 @@ def wait_until():
 def retry_until():
     """Retry an action until a threading.Event fires. See dimos.utils.testing.waiting."""
     return _retry_until
+
+
+@pytest.fixture
+def uninstall(monkeypatch):
+    """Hide a package's distribution metadata, registry file and named modules.
+
+    The environment then counts as an install from PyPI, which is where a package can be
+    missing: the hint for it is `pip install`.
+    """
+
+    def hide(package, *modules):
+        monkeypatch.setattr(packages, "IS_CHECKOUT", False)
+        installed_version = packages.installed_version
+        versions = {package: None, "dimos-core": "1.2.3"}
+        monkeypatch.setattr(
+            packages,
+            "installed_version",
+            lambda name: versions[name] if name in versions else installed_version(name),
+        )
+        for name in (f"dimos.registry.{package.removeprefix('dimos-')}", *modules):
+            monkeypatch.setitem(sys.modules, name, None)
+
+    return hide
 
 
 @pytest.hookimpl(tryfirst=True)

@@ -5,7 +5,7 @@ version: "0.0.14"
 install: |
   set -o pipefail; curl -fsSL "https://raw.githubusercontent.com/dimensionalOS/dimos/$REF/scripts/install.sh" | bash -s -- --mode dev --branch "$REF" --project-dir "$DIMOS_DIR" --skip-tests ${NON_INTERACTIVE:+--non-interactive}
 # What this gateway serves (Desktop prefixes /dimos-gateway/); an app's `uses: "@dimos-gateway"` is checked against it.
-# A test keeps it equal to the gateway's routes (experimental/gateway/tests/test_config.py).
+# A test keeps it equal to the gateway's routes (packages/app/python/experimental/gateway/tests/test_config.py).
 provides:
   openapi: 3.1.0
   info:
@@ -3550,10 +3550,11 @@ provides:
         - type
         title: ValidationError
 # Run in the copy of this tag Desktop keeps for itself (~/.dimos/desktop/dimos-gateway), apart from the user's checkout:
-# `setup:` makes the copy's own .venv with only what the gateway imports (dimos's base dependencies and the web extra,
-# not dimos itself nor the heavy extras), and `start:` serves DIMOS_DIR, the user's checkout, whose blueprints, venv and
-# runs it introspects and launches in child processes. A dev branch there can't break the gateway Desktop talks to.
+# `setup:` makes the copy's own .venv with what the gateway imports (the `gateway` group of pyproject.toml: dimos-core,
+# dimos-web and a few libraries, not the other packages), and `start:` serves DIMOS_DIR, the user's checkout, whose
+# blueprints, venv and runs it introspects and launches in child processes. The gateway is not installed: it runs from
+# its folder. A dev branch there can't break the gateway Desktop talks to.
 setup: |
-  uv sync --frozen --no-install-project --no-default-groups --extra web
+  uv sync --frozen --only-group gateway
 start: |
-  .venv/bin/python -m experimental.gateway --detach ${DIMOS_DIR:+--dimos-dir "$DIMOS_DIR"}
+  cd packages/app/python && "$OLDPWD/.venv/bin/python" -m experimental.gateway --detach ${DIMOS_DIR:+--dimos-dir "$DIMOS_DIR"}
