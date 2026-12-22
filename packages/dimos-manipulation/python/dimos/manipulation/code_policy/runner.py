@@ -42,7 +42,10 @@ from typing import Any, BinaryIO, Literal
 
 from pydantic import BaseModel
 
+from dimos.cli.environment import set_domain_env
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.core.global_config import global_config
+from dimos.core.run_registry import adopt_workspace_pinned_domain, list_runs
 from dimos.manipulation.code_policy import candidate
 from dimos.manipulation.code_policy.api import (
     TRACE_NAME,
@@ -298,6 +301,28 @@ def _run_candidate(
                         backend.restore()
 
 
+def _stack_env() -> dict[str, str]:
+    """This process's environment on the domain of the stack running on this machine.
+
+    The default domain follows the working directory, and an exported skill runs from its
+    own folder, so an unset domain falls back to the one stack that is running.
+    """
+    adopt_workspace_pinned_domain(global_config)
+    domain = global_config.domain_id
+    if "domain_id" not in global_config.model_fields_set:
+        running = {run.domain_id for run in list_runs() if run.domain_id is not None}
+        if running and domain not in running:
+            if len(running) > 1:
+                raise SystemExit(
+                    f"several DimOS stacks are running, on domains {sorted(running)}: "
+                    "set DIMOS_DOMAIN_ID to the one to use"
+                )
+            [domain] = running
+    env = dict(os.environ)
+    set_domain_env(env, domain)
+    return env
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a program once on the DimOS stack running on this machine and print
     how it ended and where its trace and keyframes are. Returns the exit code:
@@ -316,7 +341,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     program: Path = args.program.resolve()
     validate_program(program.read_text())
     out: Path = args.out or Path(tempfile.mkdtemp(prefix=f"{program.stem}-"))
-    outcome = run_program(program, out, args.task, args.timeout, LIVE_BACKEND)
+    outcome = run_program(program, out, args.task, args.timeout, LIVE_BACKEND, _stack_env())
     print(f"outcome: {outcome.status} after {outcome.duration_s:.1f} s")
     if outcome.error:
         print(outcome.error)

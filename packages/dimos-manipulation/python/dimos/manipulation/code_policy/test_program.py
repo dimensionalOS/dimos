@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, BinaryIO
 
 import pytest
@@ -27,7 +28,7 @@ from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
 from dimos.core.introspection.module.info import StreamInfo
-from dimos.manipulation.code_policy import backend, candidate
+from dimos.manipulation.code_policy import backend, candidate, runner
 from dimos.manipulation.code_policy._test_helpers import FAKE_BACKEND, FakeBackend
 from dimos.manipulation.code_policy.api import Robot, RobotCallError, TraceLine
 from dimos.manipulation.code_policy.backend import DimosBackend, MapStamps
@@ -145,6 +146,38 @@ def test_a_program_catches_a_failed_move_by_the_documented_error(tmp_path: Path)
         ("log", "OK"),
         ("arm.home", "OK"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("running", "explicit", "expected"),
+    [
+        (["stack"], None, "stack"),
+        (["stack"], "chosen", "chosen"),
+        (["folder", "stack"], None, "folder"),
+        ([], None, "folder"),
+    ],
+)
+def test_a_program_run_from_any_folder_joins_the_running_stack(mocker, running, explicit, expected):
+    config = SimpleNamespace(
+        domain_id=explicit or "folder", model_fields_set={"domain_id"} if explicit else set()
+    )
+    mocker.patch.object(runner, "global_config", config)
+    mocker.patch.object(runner, "adopt_workspace_pinned_domain")
+    mocker.patch.object(
+        runner, "list_runs", return_value=[mocker.Mock(domain_id=domain) for domain in running]
+    )
+    assert runner._stack_env()["DIMOS_DOMAIN_ID"] == expected
+
+
+def test_a_program_run_does_not_guess_between_stacks(mocker):
+    mocker.patch.object(runner, "adopt_workspace_pinned_domain")
+    config = SimpleNamespace(domain_id="folder", model_fields_set=set())
+    mocker.patch.object(runner, "global_config", config)
+    mocker.patch.object(
+        runner, "list_runs", return_value=[mocker.Mock(domain_id=name) for name in ("a", "b")]
+    )
+    with pytest.raises(SystemExit, match="DIMOS_DOMAIN_ID"):
+        runner._stack_env()
 
 
 def test_a_program_is_killed_at_the_timeout(tmp_path: Path) -> None:
