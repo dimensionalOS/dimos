@@ -1,0 +1,36 @@
+[package]
+name = "dimos-local-planner"
+version = "0.1.0"
+edition = "2021"
+description = "The SE(2) local planner: the search, the path dialect, and (feature module) the native module"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_local_planner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "local_planner"
+path = "src/bin/local_planner.rs"
+required-features = ["module"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
+validator = { workspace = true, features = ["derive"], optional = true }
+
+[features]
+# Nothing by default: `module` is the native module that runs on the robot.
+default = []
+module = ["dep:dimos-module", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
+# `Emb::fixture()`, a test body for this crate and its dependants.
+test-bodies = []
+
+# `cargo test --features module,test-bodies` runs everything; without them the module's and fixture tests skip.
+[[test]]
+name = "invariants"
+required-features = ["test-bodies"]
