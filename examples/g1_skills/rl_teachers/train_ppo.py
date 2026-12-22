@@ -247,7 +247,9 @@ def train_ppo(
                 done_buf[t] = (done | (~finite)).float()
                 obs = torch.where(finite.unsqueeze(-1), next_obs, obs)
 
-            obs_norm.update(obs_buf.reshape(-1, env.OBS_DIM))
+            # Keep BC/resumed obs_norm frozen so iter-1 exploration never scrambles a pretrained actor!
+            if resume_from is None:
+                obs_norm.update(obs_buf.reshape(-1, env.OBS_DIM))
 
             # GAE(lambda)
             adv = torch.zeros_like(rew_buf)
