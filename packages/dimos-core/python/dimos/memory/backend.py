@@ -16,12 +16,8 @@
 
 from __future__ import annotations
 
-from collections import deque
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import replace
-from functools import cache
-import heapq
-from itertools import islice
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from dimos.core.resource import CompositeResource
@@ -46,58 +42,6 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-@contextmanager
-def closing_rows(rows: Iterator[Observation[T]]) -> Iterator[Iterator[Observation[T]]]:
-    """Release a cursor even if an exception traceback keeps its filters alive."""
-    try:
-        yield rows
-    finally:
-        close = getattr(rows, "close", None)
-        if callable(close):
-            close()
-
-
-def timestamp_bounds(
-    rows: Iterator[Observation[Any]], order: StreamQuery | None = None
-) -> tuple[float, float]:
-    """Reduce a finite view, optionally applying a pending timestamp or ID sort and page."""
-    times = (row.ts for row in rows)
-    if order is not None and (order.offset_val or order.limit_val is not None):
-        # Keep only metadata, never the frames captured by each observation's loader.
-        # Earlier rows win ID ties in both directions, as in StreamQuery.apply.
-        offset = order.offset_val or 0
-        sign = 1 if order.order_desc else -1
-        by_id = order.order_field == "id"
-        ranks = (
-            (sign * ((row.id or 0) if by_id else row.ts), -index, row.ts)
-            for index, row in enumerate(rows)
-        )
-        if order.limit_val is None:
-            # Every row displaced from the skipped prefix belongs to the suffix.
-            try:
-                skipped = islice(ranks, offset)
-            except ValueError:
-                # A full sort evaluates its input before slicing validates the offset.
-                deque(ranks, maxlen=0)
-                raise
-            prefix = list(skipped)
-            heapq.heapify(prefix)
-            times = (heapq.heappushpop(prefix, rank)[2] for rank in ranks)
-        else:
-            page = heapq.nlargest(offset + order.limit_val, ranks)
-            times = (
-                timestamp for _, _, timestamp in islice(islice(page, offset, None), order.limit_val)
-            )
-    try:
-        low = high = next(times)
-    except StopIteration:
-        raise LookupError("No matching observation") from None
-    for timestamp in times:
-        low = min(low, timestamp)
-        high = max(high, timestamp)
-    return low, high
-
-
 class Backend(CompositeResource, Generic[T]):
     """Orchestrates metadata, blob, vector, and live stores for one stream.
     (encode → insert → store blob → index vector → notify) lives here,
@@ -118,9 +62,6 @@ class Backend(CompositeResource, Generic[T]):
         self.metadata_store = self.register_disposable(metadata_store)
         self.codec = codec
         self.data_type = data_type
-        if issubclass(data_type, (int, float)):
-            # As in append(), every payload of this type is stored inline.
-            metadata_store.inline_type = data_type
         self.blob_store = self.register_disposable(blob_store) if blob_store else None
         self.vector_store = self.register_disposable(vector_store) if vector_store else None
         self.notifier: Notifier[T] = self.register_disposable(notifier or SubjectNotifier())
@@ -168,9 +109,12 @@ class Backend(CompositeResource, Generic[T]):
             )
         obs.data_type = self.data_type
 
+        # Scalars are stored inline in the metadata value column — skip blob
+        is_scalar = isinstance(payload, (int, float))
+
         # Encode payload before any locking (avoids holding locks during IO)
         encoded: bytes | None = None
-        if self.blob_store is not None and self.metadata_store.inline_value(payload) is None:
+        if self.blob_store is not None and not is_scalar:
             encoded = self.codec.encode(payload)
 
         # One transaction per append: hold the store's lock from insert to commit/rollback.
@@ -180,6 +124,7 @@ class Backend(CompositeResource, Generic[T]):
                 row_id = self.metadata_store.insert(obs)
                 obs.id = row_id
 
+                # Store blob (non-scalar data only)
                 if encoded is not None:
                     assert self.blob_store is not None
                     self.blob_store.put(self.name, row_id, encoded)
@@ -213,9 +158,7 @@ class Backend(CompositeResource, Generic[T]):
             return self._iterate_live(query, buf, sub)
         return self._iterate_snapshot(query)
 
-    def _attach_loaders(
-        self, it: Iterator[Observation[T]], *, defer_blobs: bool = False
-    ) -> Iterator[Observation[T]]:
+    def _attach_loaders(self, it: Iterator[Observation[T]]) -> Iterator[Observation[T]]:
         """Attach lazy blob loaders and data_type to observations from the metadata store."""
         if self.blob_store is None:
             for obs in it:
@@ -226,45 +169,34 @@ class Backend(CompositeResource, Generic[T]):
             obs.data_type = self.data_type
             if obs._loader is None and isinstance(obs._data, type(_UNLOADED)):
                 obs._loader = self._make_loader(obs.id)
-            if defer_blobs and obs._loader is not None:
-                # An eager join normally returns a single decoded object for load() and data.
-                obs._loader = cache(obs._loader)
             yield obs
 
-    def _iterate_snapshot(
-        self, query: StreamQuery, *, defer_blobs: bool = False
-    ) -> Iterator[Observation[T]]:
+    def _iterate_snapshot(self, query: StreamQuery) -> Iterator[Observation[T]]:
         self.metadata_store.warn_if_unposed(query)
         if query.search_vec is not None and self.vector_store is not None:
             yield from self._vector_search(query)
             return
 
-        store = self.metadata_store
-        # Only a deferred join needs a cached loader. External predicates see lazy rows.
-        defer_join = defer_blobs and store.joins_blobs
-        rows = store.query_for_bounds(query) if defer_join else store.query(query)
-        with closing_rows(rows):
-            observations = self._attach_loaders(rows, defer_blobs=defer_join)
-            # Apply Python post-filters after loaders are attached (so obs.data works).
-            python_filters = getattr(store, "_pending_python_filters", None)
-            if python_filters:
-                pending_query = getattr(store, "_pending_query", None)
-                observations = (
-                    observation
-                    for observation in observations
-                    if all(post_filter.matches(observation) for post_filter in python_filters)
-                )
-                if pending_query and pending_query.offset_val:
-                    observations = islice(observations, pending_query.offset_val, None)
-                if pending_query and pending_query.limit_val is not None:
-                    observations = islice(observations, pending_query.limit_val)
+        it: Iterator[Observation[T]] = self._attach_loaders(self.metadata_store.query(query))
 
-            if self.eager_blobs and self.blob_store is not None and not defer_blobs:
-                for observation in observations:
-                    observation.data  # noqa: B018 -- eagerly trigger the lazy blob loader
-                    yield observation
-            else:
-                yield from observations
+        # Apply python post-filters after loaders are attached (so obs.data works)
+        python_filters = getattr(self.metadata_store, "_pending_python_filters", None)
+        pending_query = getattr(self.metadata_store, "_pending_query", None)
+        if python_filters:
+            from itertools import islice as _islice
+
+            it = (obs for obs in it if all(f.matches(obs) for f in python_filters))
+            if pending_query and pending_query.offset_val:
+                it = _islice(it, pending_query.offset_val, None)
+            if pending_query and pending_query.limit_val is not None:
+                it = _islice(it, pending_query.limit_val)
+
+        if self.eager_blobs and self.blob_store is not None:
+            for obs in it:
+                obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
+                yield obs
+        else:
+            yield from it
 
     def _vector_search(self, query: StreamQuery) -> Iterator[Observation[T]]:
         vs = self.vector_store
@@ -326,35 +258,20 @@ class Backend(CompositeResource, Generic[T]):
         finally:
             sub.dispose()
 
-    def query_time_range(self, query: StreamQuery) -> tuple[float, float]:
-        if query.search_vec is None:
-            # Only an unpaged selection has the same members in either order.
-            if (
-                query.limit_val is None
-                and not query.offset_val
-                and query.order_field in (None, "ts", "id")
-                and query.search_text is None
-                and any(isinstance(item, PredicateFilter) for item in query.filters)
-                and self.metadata_store.can_seek_time(query)
-            ):
-
-                def endpoint(descending: bool) -> float:
-                    ordered = replace(query, order_field="ts", order_desc=descending, limit_val=1)
-                    return timestamp_bounds(self._iterate_snapshot(ordered, defer_blobs=True))[0]
-
-                return endpoint(False), endpoint(True)
-
-            bounds = self.metadata_store.native_time_range(query)
-            if bounds is not None:
-                return bounds
-        return timestamp_bounds(self._iterate_snapshot(query, defer_blobs=True))
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        """Delegate only when metadata alone can determine the selection."""
+        if query.search_vec is not None or query.search_text is not None:
+            return None
+        if any(isinstance(item, PredicateFilter) for item in query.filters):
+            return None
+        return self.metadata_store.try_time_range(query)
 
     def count(self, query: StreamQuery) -> int:
         if query.search_vec:
             return sum(1 for _ in self.iterate(query))
         if any(isinstance(f, PredicateFilter) for f in query.filters):
-            # As for bounds, only the predicate needs access to payloads.
-            return sum(1 for _ in self._iterate_snapshot(query, defer_blobs=True))
+            # A predicate may read obs.data, so count what the snapshot yields.
+            return sum(1 for _ in self._iterate_snapshot(query))
         self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
 

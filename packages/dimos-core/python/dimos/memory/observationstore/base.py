@@ -42,8 +42,6 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
     """
 
     config: ObservationStoreConfig
-    # Backend can rule out a payload join even before the first append.
-    inline_type: type | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         Configurable.__init__(self, **kwargs)
@@ -52,10 +50,6 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
     @property
     @abstractmethod
     def name(self) -> str: ...
-
-    def inline_value(self, payload: object) -> int | float | None:
-        """Return the scalar stored in metadata, or None to use a configured blob store."""
-        return payload if isinstance(payload, (int, float)) else None
 
     @abstractmethod
     def insert(self, obs: Observation[T]) -> int:
@@ -69,22 +63,12 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
         """Total payload bytes held here rather than in a blob store, or None if not known."""
         return None
 
-    @property
-    def joins_blobs(self) -> bool:
-        """Whether a metadata query already excludes rows missing their payloads."""
-        return False
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        """Return selected timestamp bounds, or None to defer to stream iteration.
 
-    def native_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
-        """Return selected extrema, raise LookupError if empty, or defer to iteration."""
+        An empty selection raises LookupError.
+        """
         return None
-
-    def can_seek_time(self, query: StreamQuery) -> bool:
-        """Can query() read both timestamp orders without sorting payloads?"""
-        return False
-
-    def query_for_bounds(self, query: StreamQuery) -> Iterator[Observation[T]]:
-        """Preserve query order and membership, deferring joined payloads until needed."""
-        return self.query(query)
 
     @abstractmethod
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:

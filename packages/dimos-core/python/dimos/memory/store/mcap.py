@@ -38,16 +38,14 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
-from itertools import pairwise
 from math import inf, isfinite
 import os
 import re
 import shlex
-import sys
-from typing import IO, TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
-from dimos.memory.backend import Backend, closing_rows, timestamp_bounds
+from dimos.memory.backend import Backend
 from dimos.memory.codecs.base import codec_for, codec_from_id
 from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
@@ -249,7 +247,7 @@ class InvalidMcapError(InvalidDatasetError):
 
 def read_summary(path: str) -> tuple[Summary, Statistics]:
     """Read the index of the mcap at *path*, or raise :class:`InvalidMcapError`."""
-    from mcap.reader import FOOTER_SIZE, make_reader
+    from mcap.reader import FOOTER_SIZE, make_reader  # optional mcap dependency
     from mcap.writer import MCAP0_MAGIC
 
     recover = (
@@ -298,7 +296,7 @@ def _payload_bytes(path: str) -> dict[str, int]:
 
     The index sizes a message as the gap to the next one, which such a record would inflate.
     """
-    from mcap.data_stream import ReadDataStream, RecordBuilder
+    from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
     from mcap.opcode import Opcode
     from mcap.reader import make_reader
     from mcap.records import Chunk, Message, MessageIndex
@@ -382,85 +380,9 @@ def _payload_bytes(path: str) -> dict[str, int]:
     return dict(by_topic)
 
 
-def _in_log_window(chunk: ChunkIndex, query: StreamQuery) -> bool:
-    """Exclude chunks only when a time filter rules out their entire log interval."""
-    start = chunk.message_start_time / 1e9
-    end = chunk.message_end_time / 1e9
-    for bound in query.filters:
-        if isinstance(bound, AfterFilter) and end <= bound.t:
-            return False
-        if isinstance(bound, BeforeFilter) and start >= bound.t:
-            return False
-        if isinstance(bound, TimeRangeFilter) and (end < bound.t1 or start > bound.t2):
-            return False
-        if isinstance(bound, AtFilter):
-            # Subtract as in AtFilter.matches to preserve rounding at the boundary.
-            closest = min(max(bound.t, start), end)
-            if abs(closest - bound.t) > bound.tolerance:
-                return False
-    return True
-
-
-def _indexed_log_page(
-    source: IO[bytes], summary: Summary, topic: str, query: StreamQuery
-) -> tuple[float, float] | None:
-    """Locate a time-only page without expanding skipped chunks. IDs follow log order."""
-    from mcap.records import MessageIndex
-    from mcap.stream_reader import StreamReader
-
-    reverse = bool(query.order_field and query.order_desc)
-    channels = {
-        channel_id for channel_id, channel in summary.channels.items() if channel.topic == topic
-    }
-    chunks = []
-    for chunk in summary.chunk_indexes:
-        if query.filters and not _in_log_window(chunk, query):
-            continue
-        if not chunk.message_index_offsets:
-            return None
-        if not channels.isdisjoint(chunk.message_index_offsets):
-            chunks.append(chunk)
-    chunks.sort(key=lambda chunk: chunk.message_start_time)
-
-    def indexed_rows(descending: bool) -> Iterator[Observation[Any]]:
-        for chunk in reversed(chunks) if descending else chunks:
-            stamps: list[int] = []
-            for channel_id, position in chunk.message_index_offsets.items():
-                if channel_id not in channels:
-                    continue
-                source.seek(position)
-                index = next(StreamReader(source, skip_magic=True).records, None)
-                if not isinstance(index, MessageIndex) or index.channel_id != channel_id:
-                    raise InvalidMcapError(f"Invalid message index for {topic!r} at {position}")
-                stamps.extend(stamp for stamp, _ in index.records)
-            stamps.sort(reverse=descending)
-            for stamp in stamps:
-                yield Observation(ts=stamp / 1e9)
-
-    if all(
-        prev_chunk.message_end_time <= next_chunk.message_start_time
-        for prev_chunk, next_chunk in pairwise(chunks)
-    ):
-        page = replace(query, order_field=None).apply(indexed_rows(reverse))
-        if query.limit_val is not None or len(chunks) <= 1:
-            return timestamp_bounds(page)
-        # A nonempty suffix ends at the last match of the entire filtered stream.
-        # Seek from the other end without skipping the offset a second time.
-        first = next(page, None)
-        if first is None:
-            raise LookupError("No matching observation")
-        last = next(StreamQuery(filters=query.filters).apply(indexed_rows(not reverse)))
-        return (last.ts, first.ts) if reverse else (first.ts, last.ts)
-    # An overlapping chunk can contribute anywhere in the page.
-    matches = StreamQuery(filters=query.filters).apply(indexed_rows(reverse))
-    return timestamp_bounds(matches, replace(query, order_field="ts"))
-
-
 # The mcap reader cuts at whole nanoseconds and observation times are float seconds. Reading
 # this far past a time bound keeps rounding from dropping a match. The exact filters still run.
-_TIME_SLACK_NS = 1_000_000
-# Bound the number of skipped messages before switching to the message index.
-_MAX_DIRECT_TAIL_OFFSET = 4
+_END_SLACK_NS = 1_000_000
 
 
 class McapObservationStoreConfig(ObservationStoreConfig):
@@ -490,10 +412,10 @@ class McapObservationStore(ObservationStore[Any]):
         self._codec = codec
         self._count = count
         self._size_bytes = size_bytes
+        self._has_chunk_index = has_chunk_index
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
         self._observation_uses_publish_time = observation_uses_publish_time
-        self._has_chunk_index = has_chunk_index
 
     @property
     def name(self) -> str:
@@ -502,7 +424,7 @@ class McapObservationStore(ObservationStore[Any]):
     def _iter(
         self, reverse: bool = False, end_time: int | None = None
     ) -> Iterator[Observation[Any]]:
-        from mcap.reader import make_reader
+        from mcap.reader import make_reader  # optional mcap dependency
 
         decode, dtype, n = self._codec.decode, self._codec.payload_type, self._count
         with open(self._path, "rb") as f:
@@ -548,7 +470,7 @@ class McapObservationStore(ObservationStore[Any]):
             default=inf,
         )
         end = latest * 1e9
-        return int(end) + _TIME_SLACK_NS if isfinite(end) else None
+        return int(end) + _END_SLACK_NS if isfinite(end) else None
 
     def query(self, q: StreamQuery) -> Iterator[Observation[Any]]:
         end_time = self._end_time(q)
@@ -559,103 +481,35 @@ class McapObservationStore(ObservationStore[Any]):
             q.order_field == "ts" and not self._observation_uses_publish_time
         ):
             # A reversed read numbers ids back from the channel's last message: read it whole.
-            rows = self._iter(reverse=q.order_desc, end_time=None if q.order_desc else end_time)
+            it = self._iter(reverse=q.order_desc, end_time=None if q.order_desc else end_time)
             q = replace(q, order_field=None, order_desc=False)
-        else:
-            rows = self._iter(end_time=end_time)
-        with closing_rows(rows):
-            yield from q.apply(rows)
+            return q.apply(it)
+        return q.apply(self._iter(end_time=end_time))
 
-    def can_seek_time(self, query: StreamQuery) -> bool:
-        # Unchunked readers can ignore reverse. Reverse also loses the end-time
-        # cutoff, so retain the bounded forward pass for short windows.
-        return (
-            self._has_chunk_index
-            and not self._observation_uses_publish_time
-            and self._end_time(query) is None
-        )
-
-    def native_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
-        from mcap.reader import make_reader
-
-        if self._observation_uses_publish_time:
-            if query.order_field != "ts":
-                return None
-            # No publish-time index. Run predicates in log order and rank only metadata.
-            self.warn_if_unposed(query)
-            source = replace(query, order_field=None, offset_val=None, limit_val=None)
-            with closing_rows(self.query(source)) as rows:
-                return timestamp_bounds(rows, query)
-
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        # Reversing a log-time read preserves time filters, but can change a page
+        # or the input order seen by a predicate. Publish time has no index.
+        time_filters = (AfterFilter, AtFilter, BeforeFilter, TimeRangeFilter)
         if (
-            query.order_field not in (None, "id", "ts")
-            or query.search_text is not None
-            or query.limit_val == 0
-            or any(
-                type(query_filter) not in (AfterFilter, BeforeFilter, AtFilter, TimeRangeFilter)
-                for query_filter in query.filters
-            )
+            not self._has_chunk_index
+            or self._observation_uses_publish_time
+            or query.order_field not in (None, "id", "ts")
+            or query.limit_val is not None
+            or query.offset_val
+            or any(not isinstance(item, time_filters) for item in query.filters)
         ):
             return None
 
-        # The reverse reader can reach a nearby row even if earlier chunks overlap.
-        offset = query.offset_val or 0
-        short_tail = query.order_desc and offset <= _MAX_DIRECT_TAIL_OFFSET
-        if query.limit_val == 1 and not query.filters and (not offset or short_tail):
-            return None
-
-        with open(self._path, "rb") as source_file:
-            reader = make_reader(source_file)
-            summary = reader.get_summary()
-            if not summary or not summary.chunk_indexes:
-                # The unchunked reader can ignore reverse. Follow the actual iterator.
-                return None
-            bounds = None
-            if (
-                query.offset_val
-                or query.limit_val is not None
-                or any(isinstance(query_filter, AtFilter) for query_filter in query.filters)
-            ):
-                bounds = _indexed_log_page(source_file, summary, self._topic, query)
-                if bounds is None:
-                    return None
-                query = StreamQuery(filters=(TimeRangeFilter(*bounds),))
-            earliest = max(
-                (
-                    query_filter.t1 if isinstance(query_filter, TimeRangeFilter) else query_filter.t
-                    for query_filter in query.filters
-                    if isinstance(query_filter, (TimeRangeFilter, AfterFilter))
-                ),
-                default=-inf,
-            )
-            start = int(earliest * 1e9) - _TIME_SLACK_NS if isfinite(earliest * 1e9) else None
-            end = self._end_time(query)
-
-            def endpoint(reverse: bool) -> float:
-                for _, _, message in reader.iter_messages(
-                    topics=[self._topic], start_time=start, end_time=end, reverse=reverse
-                ):
-                    row: Observation[Any] = Observation(ts=message.log_time / 1e9)
-                    if all(query_filter.matches(row) for query_filter in query.filters):
-                        return row.ts
-                raise LookupError("No matching observation")
-
-            first = endpoint(False)
-            last = first if bounds and bounds[0] == bounds[1] else endpoint(True)
-            if bounds and (first, last) != bounds:
-                raise InvalidMcapError(f"{self._path}: message times disagree with the index")
-            return first, last
+        endpoint = replace(query, order_field="ts", order_desc=False, limit_val=1)
+        try:
+            earliest = next(self.query(endpoint))
+            latest = next(self.query(replace(endpoint, order_desc=True)))
+        except StopIteration:
+            raise LookupError("No matching observation") from None
+        return earliest.ts, latest.ts
 
     def count(self, q: StreamQuery) -> int:
-        # Invalid pages must raise the same islice error as iteration.
-        if (
-            not q.filters
-            and q.search_text is None
-            and q.search_vec is None
-            and all(
-                bound is None or 0 <= bound <= sys.maxsize for bound in (q.offset_val, q.limit_val)
-            )
-        ):
+        if not q.filters and q.search_text is None and q.search_vec is None:
             n = self._count
             if q.offset_val:
                 n = max(0, n - q.offset_val)

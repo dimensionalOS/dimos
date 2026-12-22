@@ -20,19 +20,15 @@ The end-to-end `dimos map pose-fill` path against a real recording lives in
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 import shlex
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main as cli_app
 from dimos.mapping.cli.pose_fill import pose_fill, pose_fill_db
-from dimos.mapping.cli.recording_copy import copy_recorded_stream
 from dimos.memory.blobstore.file import FileBlobStore
-from dimos.memory.codecs.pickle import PickleCodec
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -230,24 +226,3 @@ def test_pose_fill_preserves_mixed_payloads_at_new_ids(tmp_path: Path) -> None:
             (1, 0),
             (2, "copied"),
         ]
-
-
-def test_copy_eager_mixed_nan_at_new_id(tmp_path: Path) -> None:
-    destination = tmp_path / "copy.db"
-    codec = PickleCodec()
-    payloads = {codec.encode(value): value for value in (math.nan, b"frame")}
-    with (
-        patch.object(PickleCodec, "decode", side_effect=payloads.__getitem__),
-        SqliteStore(path=tmp_path / "source.db") as source,
-        SqliteStore(path=destination) as output,
-    ):
-        mixed = source.stream("mixed", object, eager_blobs=True, codec=codec)
-        for index, value in enumerate((1.5, 0, math.nan, b"frame")):
-            mixed.append(value, ts=float(index))
-        rows = mixed.order_by("ts").offset(1)
-        assert copy_recorded_stream(source, "mixed", output, "copied", rows, verify=True) == 3
-
-        with SqliteStore(path=destination, read_only=True) as reader:
-            zero, missing, frame = reader.stream("copied", object).order_by("ts")
-            assert (zero.data, missing.id, frame.data) == (0, 2, b"frame")
-            assert isinstance(missing.data, float) and math.isnan(missing.data)
