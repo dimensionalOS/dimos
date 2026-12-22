@@ -294,9 +294,16 @@ class MemoryReplayAdapter(Generic[T]):
                     loader = s.prepare_repeat(obs)
                     if loader is not None:
 
-                        def _reload(ld: Callable[[], Any] = loader, o: Any = obs) -> T:
+                        def _reload(
+                            load_data: Callable[[], Any] = loader, observation: Any = obs
+                        ) -> T:
                             return self._decode(
-                                Observation(id=o.id, ts=o.ts, data_type=o.data_type, _loader=ld)
+                                Observation(
+                                    id=observation.id,
+                                    ts=observation.ts,
+                                    data_type=observation.data_type,
+                                    _loader=load_data,
+                                )
                             )
 
                         reload = _reload

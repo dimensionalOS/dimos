@@ -164,6 +164,43 @@ def test_failing_subscriber_leaves_the_other_streams_playing(
     assert log.exception.call_count == len(_RECORDING["lidar"])
 
 
+@pytest.mark.parametrize("frames", [("first",), ("first", "second")])
+def test_overdue_passes_keep_their_gap(frames: tuple[str, ...], mocker: MockerFixture) -> None:
+    now = 0.0
+    arrivals: list[tuple[float, str]] = []
+    buffered: list[Any] = []
+
+    def put(item: Any) -> bool:
+        if len(buffered) == 3 * len(frames):
+            return False
+        buffered.append(item)
+        return True
+
+    def wait(delay: float) -> bool:
+        nonlocal now
+        now += delay
+        return False
+
+    def publish(frame: str) -> None:
+        nonlocal now
+        arrivals.append((now, frame))
+        if len(arrivals) == len(frames):
+            now += 0.2  # Block once, long enough for both repeats to be overdue.
+
+    mocker.patch("dimos.memory.replay_module.time", monotonic=lambda: now)
+    module = mocker.Mock()
+    module.config = mocker.Mock(loop=True, speed=2.0, loop_gap=0.0, lag_warning=0.5)
+    module._read_pass.side_effect = lambda: ((10.0, ("odom", frame), None) for frame in frames)
+    module._buffer.put.side_effect = put
+    module._stopped.wait.side_effect = wait
+    module.outputs = {"odom": mocker.Mock(publish=publish)}
+
+    ReplayModule._read_passes(module)
+    module._buffer.get.side_effect = [*buffered, None]
+    ReplayModule._publish(module, 0.0)
+    assert arrivals == [(when, frame) for when in (0.0, 0.2, 0.25) for frame in frames]
+
+
 def test_single_frame_loop_reuses_the_clip_and_spaces_its_deliveries(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
@@ -246,7 +283,7 @@ def test_single_frame_mcap_pointcloud_loop_preserves_fields(tmp_path: Path) -> N
 
     def fields_of(msg: PointCloud2) -> dict[str, Any]:
         pts = msg.pointcloud_tensor.point
-        return {k: pts[k].numpy().tolist() for k in sorted(pts)}
+        return {field: pts[field].numpy().tolist() for field in sorted(pts)}
 
     seen: list[dict[str, Any]] = []
     done = threading.Event()

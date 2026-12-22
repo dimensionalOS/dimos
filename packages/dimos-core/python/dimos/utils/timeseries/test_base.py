@@ -442,7 +442,8 @@ def test_in_memory_loop_accepts_memoryview_items() -> None:
     one = InMemoryStore[BufferedFrame]()
     one.save(BufferedFrame(10.0, b"z"))
     with closing(one.iterate_items(loop=True)) as rows:
-        assert [(ts, bytes(f.pixels).decode()) for ts, f in islice(rows, 3)] == [(10.0, "z")] * 3
+        got = [(ts, bytes(frame.pixels).decode()) for ts, frame in islice(rows, 3)]
+    assert got == [(10.0, "z")] * 3
 
 
 def test_realtime_iterator_waits_between_single_frame_passes(mocker: MockerFixture) -> None:

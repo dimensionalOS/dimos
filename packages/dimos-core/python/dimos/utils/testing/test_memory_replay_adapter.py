@@ -83,20 +83,20 @@ def test_single_frame_pointcloud_loop_preserves_fields(
 
     def fields_of(msg: PointCloud2) -> dict[str, list[list[float]]]:
         pts = msg.pointcloud_tensor.point
-        return {k: pts[k].numpy().tolist() for k in sorted(pts)}
+        return {field: pts[field].numpy().tolist() for field in sorted(pts)}
 
     path = tmp_path / "cloud.db"
     with SqliteStore(path=str(path)) as store:
         ch = store.stream("cloud", PointCloud2)
-        for t in (10.0, 11.0, 13.0):
+        for timestamp in (10.0, 11.0, 13.0):
             ch.append(
                 PointCloud2.from_numpy(
                     np.array([[1.0, 2.0, 3.0]], np.float32),
-                    timestamp=t,
+                    timestamp=timestamp,
                     frame_id="local",
-                    intensities=np.array([t + 0.25], np.float32),
+                    intensities=np.array([timestamp + 0.25], np.float32),
                 ),
-                ts=t,
+                ts=timestamp,
             )
     clock = TestScheduler()
     seen: list[tuple[float, dict[str, list[list[float]]]]] = []
@@ -107,7 +107,7 @@ def test_single_frame_pointcloud_loop_preserves_fields(
         with (
             adapter.stream(seek=1.0, duration=0.125, loop=True)
             .pipe(ops.take(3))
-            .subscribe(lambda m: seen.append((clock.clock, fields_of(m))), scheduler=clock)
+            .subscribe(lambda cloud: seen.append((clock.clock, fields_of(cloud))), scheduler=clock)
         ):
             clock.advance_to(1.0)
     with SqliteStore(path=str(path)) as store:

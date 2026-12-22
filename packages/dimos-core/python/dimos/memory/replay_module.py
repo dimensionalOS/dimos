@@ -248,31 +248,16 @@ class ReplayModule(Module):
     def _read(self) -> None:
         try:
             if self._read_passes():
-                self._buffer.put((inf, "", _END))
+                self._buffer.put((inf, "", _END, False))
         finally:
             self._read_done.set()
             self._buffer.wake()
 
     def _read_passes(self) -> bool:
         """Buffer every pass of the recording. False once stopped or failed."""
-        offset = 0.0
-        first: float | None = None
-        last = 0.0
         with closing(_playback_frames(self._read_pass, self.config.loop)) as frames:
             for ts, (name, value), wrapped in frames:
-                if value is _FAILED:
-                    self._buffer.put((ts, name, _FAILED))
-                    return False
-                if wrapped and first is not None:
-                    gap = self.config.loop_gap
-                    if last == first and gap == 0:
-                        # A zero-length recording otherwise schedules all passes at once.
-                        gap = LOOP_GAP * self.config.speed
-                    offset += last - first + gap
-                if first is None or wrapped:
-                    first = ts
-                last = ts
-                if not self._buffer.put(((ts - first) + offset, name, value)):
+                if not self._buffer.put((ts, name, value, wrapped)) or value is _FAILED:
                     return False
         return True
 
@@ -327,9 +312,12 @@ class ReplayModule(Module):
             yield -inf, name, _FAILED
 
     def _publish(self, wall_t0: float) -> None:
+        first_ts: float | None = None
+        offset = 0.0
+        last_published = wall_t0
         behind = False
         while (item := self._buffer.get()) is not None:
-            ts, name, value = item
+            ts, name, value, wrapped = item
             if value is _END:
                 logger.info("Replay finished", source=self.config.dataset)
                 self.replay_done.set()
@@ -343,7 +331,17 @@ class ReplayModule(Module):
                 )
                 self.replay_done.set()
                 return
-            early = wall_t0 + ts / self.config.speed - time.monotonic()
+            if wrapped:
+                gap = self.config.loop_gap / self.config.speed
+                if offset == 0 and gap == 0:
+                    gap = LOOP_GAP
+                # A slow subscriber can leave several passes overdue. Measure a gap
+                # from the last actual publication, keeping gapless playback on schedule.
+                wall_t0 = last_published + gap if gap else wall_t0 + offset
+            if first_ts is None or wrapped:
+                first_ts = ts
+            offset = (ts - first_ts) / self.config.speed
+            early = wall_t0 + offset - time.monotonic()
             if early > 0:
                 behind = False  # back on schedule
                 if self._stopped.wait(early):
@@ -352,7 +350,10 @@ class ReplayModule(Module):
                 behind = True
                 logger.warning("Replay is behind schedule", lag_s=round(-early, 3), stream=name)
             try:
-                self.outputs[name].publish(value)
+                port = self.outputs[name]
+                if self.config.loop:
+                    last_published = time.monotonic()
+                port.publish(value)
             except Exception:
                 # A subscriber's bug is logged, not allowed to stop the replay for the others.
                 logger.exception("Replay subscriber failed", stream=name)
@@ -371,8 +372,8 @@ class ReplayModule(Module):
             logger.error("Failed to request coordinator shutdown", exc_info=True)
 
 
-# A buffered item is (ts, port, value): ts is recording seconds from the first frame plus the loop passes before
-# it, and value is a decoded frame or one of these.
+# Recorded timestamp, port, decoded value (or sentinel), and whether a repeat starts here.
+_BufferedFrame = tuple[float, str, Any, bool]
 _END = object()  # the recording has no more frames
 _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error says why
 
@@ -382,11 +383,11 @@ class _Buffer:
 
     def __init__(self, size: int, stopped: Event) -> None:
         self._size = size
-        self._items: deque[tuple[float, str, Any]] = deque()
+        self._items: deque[_BufferedFrame] = deque()
         self._stopped = stopped
         self._changed = Condition()
 
-    def put(self, item: tuple[float, str, Any]) -> bool:
+    def put(self, item: _BufferedFrame) -> bool:
         """False once stopped, without adding *item*."""
         with self._changed:
             self._changed.wait_for(lambda: len(self._items) < self._size or self._stopped.is_set())
@@ -396,7 +397,7 @@ class _Buffer:
             self._changed.notify_all()
             return True
 
-    def get(self) -> tuple[float, str, Any] | None:
+    def get(self) -> _BufferedFrame | None:
         """None once stopped."""
         with self._changed:
             self._changed.wait_for(lambda: self._items or self._stopped.is_set())
