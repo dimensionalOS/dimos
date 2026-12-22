@@ -19,6 +19,8 @@
 <big><big>
 
 [Docs](https://docs.dimensional.org) •
+[Research](https://research.dimensional.org/) •
+[Demos](https://demos.dimensional.org/archive) •
 [Hardware](#hardware) •
 [Installation](#installation) •
 [Agent CLI & MCP](#agent-cli-and-mcp) •
@@ -37,37 +39,37 @@ Dimensional is the open-source operating system for general robotics. We are a r
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/capabilities/navigation/index.md"><img src="assets/readme/navigation.gif" alt="Navigation" width="100%"></a>
+      <a href="packages/dimos-navigation/docs/capabilities/navigation/index.md"><img src="assets/readme/navigation.gif" alt="Navigation" width="100%"></a>
     </td>
     <td align="center" width="50%">
-      <a href="docs/capabilities/manipulation/agentic.md"><img src="assets/readme/agentic_manipulation.gif" alt="Agentive Manipulation" width="100%"></a>
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/agentic.md"><img src="assets/readme/agentic_manipulation.gif" alt="Agentive Manipulation" width="100%"></a>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/navigation/index.md">Navigation and Mapping</a></h3>
+      <h3><a href="packages/dimos-navigation/docs/capabilities/navigation/index.md">Navigation and Mapping</a></h3>
       <a href="https://x.com/stash_pomichter/status/2010471593806545367">Watch video</a>
     </td>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/manipulation/agentic.md">Agentive Manipulation</a></h3>
+      <h3><a href="packages/dimos-arms/docs/capabilities/manipulation/agentic.md">Agentive Manipulation</a></h3>
       <a href="https://x.com/stash_pomichter/status/2036244936027414711">Watch video</a>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
+      <a href="packages/dimos-agents/docs/capabilities/agents/index.md"><img src="assets/readme/agentic_control.gif" alt="Agents" width="100%"></a>
     </td>
     <td align="center" width="50%">
-      <img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%">
+      <a href="packages/dimos-core/docs/capabilities/memory/index.md"><img src="assets/readme/spatial_memory.gif" alt="Spatial Memory" width="100%"></a>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <h3><a href="docs/capabilities/agents/index.md">Agentive Control, MCP</a></h3>
+      <h3><a href="packages/dimos-agents/docs/capabilities/agents/index.md">Agentive Control, MCP</a></h3>
       <a href="https://x.com/stash_pomichter/status/2015912688854200322">Watch video</a>
     </td>
     <td align="center" width="50%">
-      <h3>Spatial Memory</h3>
+      <h3><a href="packages/dimos-core/docs/capabilities/memory/index.md">Spatial Memory</a></h3>
       <a href="https://x.com/stash_pomichter/status/1980741077205414328">Watch video</a>
     </td>
   </tr>
@@ -97,43 +99,43 @@ Dimensional is the open-source operating system for general robotics. We are a r
   <tr>
     <td><b>Quadrupeds</b></td>
     <td>
-      <a href="docs/platforms/quadruped/go2/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;Unitree&nbsp;Go2&nbsp;pro/&#8288;air</a>&nbsp;·
-      <a href="dimos/robot/deeprobotics/m20/deploy/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Deep&nbsp;Robotics&nbsp;Lynx&nbsp;M20</a>&nbsp;·
-      <a href="docs/platforms/quadruped/spot/index.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Boston&nbsp;Dynamics&nbsp;Spot</a>
+      <a href="packages/dimos-unitree/docs/platforms/quadruped/go2/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;Unitree&nbsp;Go2&nbsp;pro/&#8288;air</a>&nbsp;·
+      <a href="packages/dimos-robots/python/dimos/robot/deeprobotics/m20/deploy/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Deep&nbsp;Robotics&nbsp;Lynx&nbsp;M20</a>&nbsp;·
+      <a href="packages/app/docs/platforms/quadruped/spot/index.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Boston&nbsp;Dynamics&nbsp;Spot</a>
     </td>
   </tr>
   <tr>
     <td><b>Humanoids</b></td>
     <td>
-      <a href="docs/platforms/humanoid/g1/index.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Unitree&nbsp;G1</a>&nbsp;·
-      <a href="dimos/robot/galaxea/r1pro/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;R1&nbsp;Pro</a>
+      <a href="packages/dimos-unitree/docs/platforms/humanoid/g1/index.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Unitree&nbsp;G1</a>&nbsp;·
+      <a href="packages/dimos-robots/python/dimos/robot/galaxea/r1pro/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;R1&nbsp;Pro</a>
     </td>
   </tr>
   <tr>
     <td><b>Arms</b></td>
     <td>
-      <a href="docs/capabilities/manipulation/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;UFactory&nbsp;xArm&nbsp;6/&#8288;7,&nbsp;Lite6</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/piper_integration.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;AgileX&nbsp;Piper</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/openyam_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenYAM</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/openarm_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenArm</a><br>
-      <a href="docs/capabilities/manipulation/a1z.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;A1Z</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/makermods_metal_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;MakerMods&nbsp;Metal</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/seeed_b601_dm_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Seeed&nbsp;reBot&nbsp;B601-&#8288;DM</a>&nbsp;·
-      <a href="docs/capabilities/manipulation/a750.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;A-&#8288;750</a>
+      <a href="packages/dimos-manipulation/docs/capabilities/manipulation/index.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;UFactory&nbsp;xArm&nbsp;6/&#8288;7,&nbsp;Lite6</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/piper_integration.md"><img src="assets/readme/tier-stable.svg" width="14" height="14" alt="stable">&nbsp;AgileX&nbsp;Piper</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenYAM</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/openarm_integration.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;OpenArm</a><br>
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/a1z.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Galaxea&nbsp;A1Z</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/makermods_metal_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;MakerMods&nbsp;Metal</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/seeed_b601_dm_integration.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;Seeed&nbsp;reBot&nbsp;B601-&#8288;DM</a>&nbsp;·
+      <a href="packages/dimos-arms/docs/capabilities/manipulation/a750.md"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;A-&#8288;750</a>
     </td>
   </tr>
   <tr>
     <td><b>Drones</b></td>
     <td>
-      <a href="dimos/robot/drone/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;DJI&nbsp;(via&nbsp;RosettaDrone&nbsp;/&nbsp;MAVLink)</a>
+      <a href="packages/dimos-drone/python/dimos/robot/drone/README.md"><img src="assets/readme/tier-alpha.svg" width="14" height="14" alt="alpha">&nbsp;DJI&nbsp;(via&nbsp;RosettaDrone&nbsp;/&nbsp;MAVLink)</a>
     </td>
   </tr>
   <tr>
     <td><b>Sensors&nbsp;&amp;&nbsp;teleop</b></td>
     <td>
-      <a href="dimos/hardware/sensors/lidar/livox"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
-      <a href="dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
-      <a href="dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
+      <a href="packages/dimos-navigation/docs/capabilities/navigation/ray_tracing.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Livox&nbsp;Mid-&#8288;360</a>&nbsp;·
+      <a href="packages/dimos-hardware/python/dimos/hardware/sensors/camera/realsense/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Intel&nbsp;RealSense</a>&nbsp;·
+      <a href="packages/dimos-teleop/python/dimos/teleop/README.md"><img src="assets/readme/tier-beta.svg" width="14" height="14" alt="beta">&nbsp;Meta&nbsp;Quest&nbsp;/&nbsp;PICO</a>&nbsp;·
       <a href="https://github.com/dimensionalOS/openFT-sensor"><img src="assets/readme/tier-experimental.svg" width="14" height="14" alt="experimental">&nbsp;Force&nbsp;Torque&nbsp;Sensor</a>
     </td>
   </tr>
@@ -156,13 +158,15 @@ Install DimOS from https://github.com/dimensionalOS/dimos and run the Go2 replay
 
 ## Guided installation (recommended)
 
-Use the official installer to set up system dependencies, Python 3.12, and dimOS:
+Use the official installer to set up system dependencies, Python, and dimOS:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
 ```
 
 > See [`scripts/install.sh --help`](scripts/install.sh) for non-interactive and advanced options.
+
+`dimos` on PyPI is 0.0.16.post1, the last release that was one package, and it gets no newer one. The whole system is now a checkout or the AppImage. The libraries are the `dimos-*` packages. [What to install](docs/installation/packages.md) says which one you need.
 
 See [installer options](docs/installation/index.md), or platform notes:
 
@@ -178,22 +182,23 @@ If you need to install without the script, follow the system-package and Python 
 
 ## Quickstart
 
+For the replay walkthrough and a first Python edit, follow the [laptop quickstart](docs/quickstart.md#run-your-first-replay).
+
 Activate the environment using the command printed by the installer, then run:
 
 ```bash
 # Replay a recorded quadruped session (no hardware needed)
-# NOTE: First run will show a black rerun window while ~75 MB downloads from LFS
+# NOTE: First run will show a black rerun window while ~75 MB of data downloads
 dimos --replay run unitree-go2
 ```
 
 ```bash
-# The installer's default extras include simulation support.
-# Run quadruped in MuJoCo simulation
+# Run Go2 mapping and navigation in MuJoCo without ROS
 dimos --simulation run unitree-go2
-
-# Run humanoid in simulation
-dimos --simulation run unitree-g1-sim
 ```
+
+For G1 simulation, run `dimos list`. If you see `unitree-g1-sim` (dimOS 0.0.16.post1), use `dimos --simulation run unitree-g1-sim`. On `main`, use `dimos --simulation run unitree-g1`.
+See [Viewer Backends](packages/dimos-visualization/docs/usage/visualization.md) to open Rerun in a browser or turn it off.
 
 ```bash
 # Control a real robot (Unitree quadruped over WebRTC)
@@ -206,18 +211,19 @@ dimos run unitree-go2
 | Run command | What it does |
 |-------------|-------------|
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
-| `dimos --replay --replay-db go2_bigoffice run unitree-go2-memory` | Quadruped temporal memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
-| `dimos --simulation run unitree-g1-sim` | Humanoid in MuJoCo simulation |
-| `dimos --replay run drone-basic` | Drone video + telemetry replay (requires `dimos[drone]` extra) |
-| `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay, requires `dimos[drone]` extra) |
+| `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
+| `dimos --replay run drone-basic` | Drone video + telemetry replay |
+| `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
-| `dimos run keyboard-teleop-xarm7` | Keyboard teleop with mock xArm7 (requires `dimos[manipulation]` extra) |
+| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |
 
-Drone replay needs the `drone` extra even without hardware. If it is missing, run `uv pip install 'dimos[drone]'` in your active environment.
+To search recorded frames by text and see where the camera was, follow the [Go2 recording search example](packages/dimos-core/docs/capabilities/memory/index.md).
 
-> Full blueprint docs: [docs/usage/blueprints.md](docs/usage/blueprints.md)
+A checkout runs all of these. dimOS 0.0.16.post1 from PyPI needs its `drone` extra for the drone replays and its `manipulation` extra for the xArm7. There the xArm7 command takes no `--choice`. See [what to install](docs/installation/packages.md).
+
+> Full blueprint docs: [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
 
 # Agent CLI and MCP
 
@@ -233,7 +239,9 @@ dimos mcp call move_to --arg x=0.5 --arg relative=true  # Call a skill directly
 dimos stop                                # Shut down
 ```
 
-> Full CLI reference: [docs/usage/cli.md](docs/usage/cli.md)
+> Full CLI reference: [CLI Reference](packages/dimos-core/docs/usage/cli.md)
+>
+> Connect a coding agent (Claude Code, Codex, Cursor, …): [MCP server README](packages/dimos-agents/python/dimos/agents/mcp/README.md)
 
 # dimTELE: Remote Teleop
 
@@ -255,7 +263,12 @@ dimos stop                                # Shut down
 | `teleop-hosted-go2-transport` | Browser teleop — drive + camera + minimap + click-to-nav (recommended) |
 | `teleop-hosted-go2-multicam` | Adds a second RealSense, operator-selectable, mux'd into one video track |
 
-> Full guide: [dimTELE](docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](dimos/teleop/hosted/README.md)
+> Full guide: [dimTELE](packages/dimos-teleop/docs/capabilities/teleoperation/hosted.md) • [WebRTC internals](packages/dimos-teleop/python/dimos/teleop/hosted/README.md)
+
+For headset control and demonstration collection:
+
+- [Control a stationary Unitree G1 EDU’s arms with a Quest headset](packages/dimos-unitree/docs/platforms/humanoid/g1/index.md#4-start-g1-teleoperation) using local WebXR, not the hosted broker. This does not control walking.
+- [Collect OpenYAM arm demonstrations for imitation learning](packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md) with an existing Quest teleoperation setup, then export the episodes as a LeRobot dataset.
 
 # Usage
 
@@ -338,16 +351,18 @@ if __name__ == "__main__":
     ModuleCoordinator.build(blueprint).loop()
 ```
 
+For a camera example with a local model, see [Visual questions on a Unitree Go2](packages/dimos-agents/docs/capabilities/agents/vision.md).
+
 ## Library API
 
-- [Modules](docs/usage/modules.md)
-- [LCM](docs/usage/lcm.md)
-- [Blueprints](docs/usage/blueprints.md)
-- [Transports](docs/usage/transports/index.md) — Zenoh, LCM, DDS, ROS 2
-- [Data Streams](docs/usage/data_streams/index.md)
-- [Configuration](docs/usage/configuration.md)
-- [Visualization](docs/usage/visualization.md)
-- [Web](docs/web/index.md): cockpit, web SDK, relay
+- [Modules](packages/dimos-core/docs/usage/modules.md)
+- [LCM](packages/dimos-core/docs/usage/lcm.md)
+- [Blueprints](packages/dimos-core/docs/usage/blueprints.md)
+- [Transports](packages/dimos-core/docs/usage/transports/index.md) — Zenoh, LCM, DDS, ROS 2
+- [Data Streams](packages/dimos-core/docs/usage/data_streams/index.md)
+- [Configuration](packages/dimos-core/docs/usage/configuration.md)
+- [Visualization](packages/dimos-visualization/docs/usage/visualization.md)
+- [Web](packages/dimos-web/docs/web/index.md): cockpit, web SDK, relay
 
 ## Demos
 
@@ -364,15 +379,10 @@ cd dimos
 
 # Run the default test suite (uv run syncs deps on demand; --all-groups
 # only needed for self-hosted tests / mypy — see docs/development/testing.md)
-uv run pytest --numprocesses=auto dimos
+uv run pytest --numprocesses=auto
 ```
 
 
 ## Multi Language Support
 
 Python is our glue and prototyping language, but we support many languages via LCM interop.
-
-Check our language interop examples:
-- [C++](examples/language-interop/cpp/)
-- [Lua](examples/language-interop/lua/)
-- [TypeScript](examples/language-interop/ts/)
