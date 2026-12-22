@@ -17,10 +17,13 @@
 import math
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("dimos.registry.simulation", reason="dimos-simulation is not installed")
+
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
-import pytest
 
 from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser

@@ -82,6 +82,14 @@ dimos/robot/manipulators/dual_openyam/blueprints/test_learning.py -> dimos.hardw
 dimos/robot/manipulators/dual_openyam/blueprints/test_learning.py -> dimos.imitation.dataprep.core
 dimos/robot/manipulators/fr5/blueprints/teleop.py -> dimos.teleop.keyboard.keyboard_teleop_module
 dimos/robot/manipulators/fr5/blueprints/test_teleop.py -> dimos.teleop.keyboard.keyboard_teleop_module
+dimos/robot/manipulators/makermods_metal/blueprints/sim.py -> dimos.simulation.engines.mujoco_arm_connection
+dimos/robot/manipulators/makermods_metal/blueprints/sim.py -> dimos.simulation.engines.mujoco_sim_module
+dimos/robot/manipulators/makermods_metal/mjcf.py -> dimos.simulation.engines.robot_sim_binding
+dimos/robot/manipulators/makermods_metal/test_sim.py -> dimos.simulation.engines.mujoco_arm_connection
+dimos/robot/manipulators/makermods_metal/test_sim.py -> dimos.simulation.engines.mujoco_engine
+dimos/robot/manipulators/makermods_metal/test_sim.py -> dimos.simulation.engines.mujoco_sim_module
+dimos/robot/manipulators/makermods_metal/test_sim.py -> dimos.simulation.engines.robot_sim_binding
+dimos/robot/manipulators/makermods_metal/test_sim.py -> dimos.simulation.utils.xml_parser
 dimos/robot/manipulators/openarm/blueprints/mini_collection.py -> dimos.hardware.sensors.camera.module
 dimos/robot/manipulators/openarm/blueprints/mini_collection.py -> dimos.hardware.sensors.camera.webcam
 dimos/robot/manipulators/openarm/blueprints/mini_collection.py -> dimos.imitation.collection.episode_monitor

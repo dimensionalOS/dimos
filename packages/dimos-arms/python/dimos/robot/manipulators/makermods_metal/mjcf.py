@@ -25,6 +25,10 @@ from pathlib import Path
 from typing import Any
 import xml.etree.ElementTree as ET
 
+# Before mujoco, which comes with dimos-simulation, so that a missing package is named.
+from dimos.simulation.engines.robot_sim_binding import RobotSimSpec
+
+# isort: split
 import mujoco
 import numpy as np
 
@@ -43,7 +47,6 @@ from dimos.robot.manipulators.makermods_metal.config import (
     METAL_URDF,
     metal_sim_joints,
 )
-from dimos.simulation.engines.robot_sim_binding import RobotSimSpec
 
 #: Motor rotor inertia felt at each arm joint, kg m^2: DM-J4340-class motors on
 #: the three big joints, DM-J4310-class on the wrist.
