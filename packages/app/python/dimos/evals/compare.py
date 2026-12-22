@@ -51,6 +51,7 @@ Times = NDArray[np.float64]
 SAME_PLACE = 1.0, 1.0  # two starts closer than this are the same, whatever the task
 SAME = "Every tracked object started within 1 mm and 1 degree of its place in the other run."
 TREMBLE = 4.0, 10.0  # in a second; a gripped part does up to 2.5 mm and 7.5 degrees in simulation
+CREEP_RAD = 0.002  # in a second; that moves the hand by a millimetre or two
 SETTLE_S = 1.0  # a part that drops as the robot stops lies still by then; older readings are old
 MOVE_WINDOW_S = 0.25  # long enough to tell a slow joint from a noisy one
 LABEL_PX = 32  # above each picture
@@ -446,6 +447,13 @@ def _robot(states: list[Any], clock: Times, both: list[float]) -> tuple[str, flo
     stopped = ended
     if len(moves) > 1 and (final > slow).sum() < 2 and (final <= span / 10).all():
         stopped = last_motion(moves[-2][-1])
+    # Below the rest speed, an arm can still creep on with the part in its hand. It has stopped once
+    # no two joints go further within a second. A gripper alone does that as a part slips out.
+    for now in range(int(clock.searchsorted(stopped)), len(clock)):
+        second = at[now : clock.searchsorted(clock[now] + SETTLE_S, "right")]
+        if (np.ptp(second, axis=0) > CREEP_RAD).sum() < 2:
+            stopped = float(clock[now])
+            break
     # NaN where the driver reports no speeds. The coordinator makes 0 of that.
     read = [dict(zip(state.data.name, state.data.velocity or (), strict=False)) for state in states]
     speeds = np.abs([[joints.get(name, math.nan) for name in names] for joints in read])
@@ -579,12 +587,17 @@ def _compare(earlier: _Side, later: _Side) -> tuple[Group, dict[str, list[str]]]
         then += [f"Do not credit the robot for {which} pass."] * bool(late_pass)
     else:
         part = "motion or policy" if both else "agent or its model"
-        look = f"the {part} is the likely reason" if now else f"check the {part} first"
-        then = [look + ".", f"{CHANCE}, so repeat both before you decide."]
+        look = f"the {part} may be the reason." if now else f"check the {part}."
+        then = [look, f"{CHANCE}, so repeat both before you decide."]
         if not both:
             return group, said | {"Next:": then}
-        head, notes = "SAME START BOTH TIMES", [SAME]
-        then[0] += " Leave the setup alone for now."
+        head, notes = "OBJECTS STARTED IN THE SAME PLACE", [SAME]
+        if earlier.views and later.views:
+            then[0] = f"If not, {look}"
+            then.insert(
+                0,
+                "see in the photos if the camera or the light changed. The objects do not show it.",
+            )
         if not was and not now:
             then = ["compare with a run that passed. These two started alike and cannot show why."]
     return group, said | {"": [head, *notes, *late], "Next:": then}
