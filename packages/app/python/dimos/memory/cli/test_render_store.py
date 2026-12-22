@@ -32,7 +32,7 @@ from typer.testing import CliRunner
 
 from dimos.memory.blobstore.file import FileBlobStore
 from dimos.memory.cli.app import mem_app
-from dimos.memory.cli.render import render_store
+from dimos.memory.cli.render import RenderError, render_store
 from dimos.memory.cli.test_render import _image, _info, _tf
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.memory import MemoryStore
@@ -236,6 +236,36 @@ def test_seek_matches_size_and_frame_before_choosing_calibration(tmp_path: Path)
         assert _times(out, "/raw", "Pinhole:parent_frame") == [0.0]
 
 
+def test_seek_skips_bad_calibration_while_pairing_cameras(tmp_path: Path) -> None:
+    source, out = tmp_path / "cameras.db", tmp_path / "clip.rrd"
+    with SqliteStore(path=source) as store:
+        infos = store.stream("info", CameraInfo, codec=LcmCodec(CameraInfo))
+        infos.append(_small_info("rear"), ts=10.0)
+        missing = infos.append(_small_info("rear"), ts=11.0)
+        infos.append(_small_info("front"), ts=11.5)
+        corrupt = infos.append(_small_info("front"), ts=12.0)
+        for name in ("front", "rear"):
+            store.stream(name, Image).append(_image(name), ts=12.0)
+            store.stream("tf", TFMessage).append(_tf(name, 12.0), ts=12.0)
+    with closing(sqlite3.connect(source)) as conn, conn:
+        # Preview hits the corrupt row. Looking past the front match hits the missing blob.
+        conn.execute("UPDATE info_blob SET data = ? WHERE id = ?", (b"bad", corrupt.id))
+        conn.execute("DELETE FROM info_blob WHERE id = ?", (missing.id,))
+
+    with SqliteStore(path=source, read_only=True) as store:
+        render_store(store, out=str(out), seek=2, no_gui=True)
+    for entity in ("/front", "/rear"):
+        assert _times(out, entity, "Pinhole:parent_frame") == [0.0]
+
+    before = out.read_bytes()
+    with closing(sqlite3.connect(source)) as conn, conn:
+        conn.execute("ALTER TABLE info_blob RENAME TO unavailable")
+    with SqliteStore(path=source, read_only=True) as store, pytest.raises(KeyError) as failure:
+        render_store(store, out=str(out), seek=2, no_gui=True)
+    assert isinstance(failure.value.__context__, sqlite3.Error)
+    assert out.read_bytes() == before
+
+
 def test_seek_skips_unencodable_color_frames(tmp_path: Path) -> None:
     out = tmp_path / "gaps.rrd"
     with SqliteStore(path=tmp_path / "camera.db") as store:
@@ -254,7 +284,40 @@ def test_empty_tf_still_anchors_full_export(tmp_path: Path) -> None:
         store.stream("tf", TFMessage).append(TFMessage(), ts=1.0)
         store.stream("image", Image).append(_image("eye"), ts=2.0)
         render_store(store, out=str(out), seconds=1, no_gui=True)
+        before = out.read_bytes()
+        with pytest.raises(RenderError, match="No renderable"):
+            render_store(store, out=str(out), seconds=0, no_gui=True)
+        assert out.read_bytes() == before
     assert _times(out, "/image", "EncodedImage:blob") == [1.0]
+
+
+def test_tf_only_export_requires_a_logged_transform(tmp_path: Path) -> None:
+    out = tmp_path / "tf.rrd"
+    out.write_bytes(b"previous export")
+    with SqliteStore(path=tmp_path / "tf.db") as store:
+        tf = store.stream("tf", TFMessage)
+        tf.append(TFMessage(), ts=1.0)
+        with pytest.raises(RenderError, match="No renderable"):
+            render_store(store, out=str(out), no_gui=True)
+        assert out.read_bytes() == b"previous export"
+
+        tf.append(_tf("eye", 2.0), ts=2.0)
+        render_store(store, out=str(out), no_gui=True)
+        assert _times(out, "/tf_links/eye", "Transform3D:translation") == [1.0]
+        render_store(store, out=str(out), seek=1, no_gui=True)
+        assert _times(out, "/tf_links/eye", "Transform3D:translation") == [0.0]
+
+
+def test_empty_conversion_cannot_publish_a_frame_attachment(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    out = tmp_path / "empty.rrd"
+    mocker.patch.object(Image, "to_rerun", return_value=[])
+    with MemoryStore() as store:
+        store.stream("image", Image).append(_image("eye"), ts=1.0)
+        with pytest.raises(RenderError, match="No renderable"):
+            render_store(store, out=str(out), no_gui=True)
+    assert not out.exists()
 
 
 def test_seek_carries_camera_state_without_backdating_transforms(

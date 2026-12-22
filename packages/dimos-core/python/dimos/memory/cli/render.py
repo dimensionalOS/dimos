@@ -30,7 +30,6 @@ from contextlib import closing, contextmanager, nullcontext
 from copy import copy
 from decimal import Decimal
 from functools import cache
-from itertools import chain
 from math import inf, isfinite, ulp
 import os
 from pathlib import Path
@@ -269,18 +268,33 @@ def _render_rows(
         for observation in _camera_rows(selected, window.start):
             yield observation, None
         return
-    if window is None or source.data_type not in (Image, CompressedImage, CompressedVideo):
+    if window is None or source.data_type not in (
+        Image,
+        CompressedImage,
+        CompressedVideo,
+        CameraInfo,
+    ):
         for observation in selected.limit(1) if preview else selected:
             yield observation, None
         return
+    yield from _clip_packets(selected)
 
-    rows = iter(selected)
+
+def _clip_packets(
+    stream: Stream[Any], *, first_info: Observation[CameraInfo] | None = None
+) -> Iterator[tuple[Observation[Any], Any]]:
+    """Read clip packets lazily. Calibration searches only need the decoded message."""
+    calibration = first_info is not None or stream.data_type is CameraInfo
+    rows = iter(stream)
     # A decode traceback can outlive the store. Release the cursor before it closes.
     with closing(rows) if isinstance(rows, Generator) else nullcontext():
         for obs in rows:
+            if first_info is not None and obs.id == first_info.id:
+                yield first_info, None
+                continue
             try:
                 payload = obs.data
-                if payload is None:
+                if payload is None or (calibration and not isinstance(payload, CameraInfo)):
                     continue
                 if isinstance(payload, Image) and not payload:
                     raise ValueError("empty image")
@@ -288,22 +302,29 @@ def _render_rows(
                     if not payload.data:
                         raise ValueError("empty image")
                     payload.decode()
-                converted = payload.to_rerun()
-            except KeyError:
-                # Confirm the blob itself is absent. A codec can also raise
-                # KeyError and SqliteBlobStore wraps a failed query in one.
-                backend = source._source
-                if not isinstance(backend, Backend) or backend.blob_store is None:
+                converted = None if calibration else payload.to_rerun()
+            except KeyError as error:
+                # SqliteBlobStore wraps failed queries in KeyError. Only a missing
+                # file is recoverable when a storage exception is chained.
+                cause = error.__cause__ or error.__context__
+                if cause is not None and not isinstance(cause, FileNotFoundError):
                     raise
-                try:
-                    backend.blob_store.get(backend.name, obs.id)
-                except KeyError as exc:
-                    if isinstance(exc.__context__, sqlite3.Error):
+                # A missing blob and a codec KeyError both disqualify calibration.
+                # For media, keep requiring confirmation that the blob is absent.
+                if not calibration:
+                    backend = stream._source
+                    if not isinstance(backend, Backend) or backend.blob_store is None:
                         raise
-                    print(f"  skip packet at {obs.ts}: {exc}")
-                    continue
-                raise
-            except (ValueError, struct.error) as exc:
+                    try:
+                        backend.blob_store.get(backend.name, obs.id)
+                    except KeyError as exc:
+                        if isinstance(exc.__context__, sqlite3.Error):
+                            raise
+                    else:
+                        raise
+                print(f"  skip packet at {obs.ts}: {error}")
+                continue
+            except (ValueError, struct.error, EOFError) as exc:
                 print(f"  skip packet at {obs.ts}: {exc}")
                 continue
             yield obs, converted
@@ -348,10 +369,14 @@ def _clip_tf(
     return window.apply(rows.transform(_observed_tf)), saw_edge
 
 
-def _camera_rows(stream: Stream[CameraInfo], start: float) -> Iterator[Observation[CameraInfo]]:
+def _camera_rows(
+    stream: Stream[CameraInfo], start: float, first: Observation[CameraInfo] | None = None
+) -> Iterator[Observation[CameraInfo]]:
     """Search the end-bounded stream backwards from the cut, then forwards."""
     previous = stream.time_range(-inf, start).order_by("ts", desc=True)
-    return chain(previous, stream.after(start).order_by("ts"))
+    for candidates in (previous, stream.after(start).order_by("ts")):
+        for observation, _ in _clip_packets(candidates, first_info=first):
+            yield observation
 
 
 def _pair_camera_infos(
@@ -395,10 +420,8 @@ def _pair_camera_infos(
             remaining = cameras.copy()
             # The stream already excludes the end. Stop as soon as each camera
             # has its latest compatible prior row or its first later one.
-            for observation in _camera_rows(stream, seek_start):
-                info = first.data if observation.id == first.id else observation.data
-                if not isinstance(info, CameraInfo):
-                    continue
+            for observation in _camera_rows(stream, seek_start, first):
+                info = observation.data
                 matches = remaining.pop((info.frame_id, info.width, info.height), None)
                 if not matches:
                     continue
@@ -651,10 +674,14 @@ def render_store(
 
         tf_tree = TfFrameTree()
         # Emit one winning pose per child, including updates exactly at the cut.
+        logged_pose = False
         if latest:
             rr.set_time("time", duration=0.0)
             for tf_path, arch in TFMessage(*latest.values()).to_rerun(tf_tree):
                 rr.log(tf_path, arch)
+                logged_pose = True
+        # Carried state alone cannot make an empty window drawable.
+        emitted = False
         # MeshColours tracks heights across chunks in this recording.
         get_mesh_colours = cache(_mesh_colours)
         path_colours: dict[str, tuple[int, int, int]] = {}
@@ -676,10 +703,12 @@ def render_store(
                     rr.set_time("time", duration=obs.ts - t0)
                     if isinstance(obs.data, TFMessage):  # absolute tf paths, like the bridge
                         if window and source.data_type is TFMessage and obs.ts == t0:
+                            emitted |= logged_pose
                             report(obs)
                             continue  # already ranked and logged above
                         for tf_path, arch in obs.data.to_rerun(tf_tree):
                             rr.log(tf_path, arch)
+                            emitted = True
                         report(obs)
                         continue
                     if isinstance(obs.data, TriangleMesh):
@@ -687,8 +716,10 @@ def render_store(
                         if mesh_colours is not None:  # the bridge's mesh theme
                             for entry in mesh_colours(obs.data):
                                 rr.log(entry.path, entry.archetype, static=entry.static)
+                                emitted = True
                         else:  # an entity per chunk, or each chunk would replace the one before
                             rr.log(mesh_chunk_path(obs.data.key), obs.data.to_rerun(), static=True)
+                            emitted = True
                         report(obs)
                         continue
                     if converted is not None:
@@ -709,17 +740,24 @@ def render_store(
                         data = obs.data.to_rerun(color=colour, z_offset=0.0, radii=0.015)
                     else:
                         data = obs.data.to_rerun()
+                    if data is None or (isinstance(data, list) and not data):
+                        report(obs)
+                        continue
                     if isinstance(data, list):  # RerunMulti: [(subpath, archetype), ...]
                         for sub, arch in data:
                             rr.log(f"{path}/{sub}", arch)
                     else:
                         rr.log(path, data)
+                    emitted = True
                     # Pin the entity to its message frame so tf places it, as the bridge does.
                     frame_id = getattr(obs.data, "frame_id", None)
                     if frame_id and frame_id != attached and not isinstance(data, rr.Transform3D):
                         rr.log(path, rr.Transform3D(parent_frame=f"tf#/{frame_id}"))
                         attached = frame_id
                     report(obs)
+
+        if not emitted:
+            raise RenderError("No renderable observations in the requested window")
 
     print(f"wrote {out}")
     if not no_gui:
