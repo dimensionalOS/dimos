@@ -389,7 +389,9 @@ def test_broker_credentials_required_for_selected_transport(transport: Transport
 def test_direct_cloudflare_credentials(field: str) -> None:
     values = {"app_id": "example-app", "app_secret": "example-secret"}
     with pytest.raises(ValidationError, match=field):
-        CloudflareConfig.model_validate({k: v for k, v in values.items() if k != field})
+        CloudflareConfig.model_validate(
+            {key: value for key, value in values.items() if key != field}
+        )
     with pytest.raises(ValidationError, match=field):
         CloudflareConfig.model_validate({**values, field: "  "})
 
