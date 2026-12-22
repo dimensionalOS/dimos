@@ -1,6 +1,8 @@
 # Installation
 
-The recommended way to install dimOS is the guided `install.sh` script. It installs system dependencies, uv, Python, and dimOS into a project virtual environment (or a source checkout for contributors). Run it from a terminal:
+The guided `install.sh` script sets up a machine for dimOS. [What to install](/docs/installation/packages.md) compares it with the AppImage and the `dimos-*` packages.
+
+It installs system dependencies, uv, Python, and dimOS into a project virtual environment (or a source checkout for contributors). Run it from a terminal:
 
 ```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -18,8 +20,8 @@ Linux ARM64 excludes `scene` because `usd-core` has no wheel. CUDA extras requir
 
 ## Choose a mode
 
-- **Library (recommended)** installs the published package in a project virtual environment.
-- **Developer** clones `main` and installs the checkout with test and lint dependencies. An existing checkout is reused without pulling or switching branches.
+- **Developer** clones `main` and installs the checkout with test and lint dependencies. This is the whole system as it is today. An existing checkout is reused without pulling or switching branches.
+- **Library** installs dimOS 0.0.16.post1 from PyPI in a project virtual environment. It is the last release that was one package, `dimos`. The `dimos-*` packages that replace it are not on PyPI yet.
 
 For a headless Unitree Go2 or G1 on Ubuntu 26.04, use **developer** mode until a fixed wheel ships. With dimOS 0.0.15 and `unitree-webrtc-connect` 2.2.0, importing the Unitree connection raises `PortAudioError` if no audio server is running. Follow the [headless Unitree installation instructions](/docs/installation/ubuntu.md#headless-unitree-on-ubuntu-2604).
 
@@ -34,7 +36,16 @@ source .venv/bin/activate
 uv run dimos --help
 ```
 
-Use `--mode dev --project-dir ./dimos` for a source checkout. Use `--extras base,unitree` to select capabilities (developer mode defaults to `all` with platform exclusions). See [dependency tiers](/docs/requirements.md#dependency-tiers).
+Use `--mode dev --project-dir ./dimos` for a source checkout.
+
+`--extras` means something else in each mode:
+
+| Mode | `--extras` selects | Default |
+| --- | --- | --- |
+| Library | Extras of the release, such as `base,unitree`. See [dependency tiers](/docs/requirements.md#dependency-tiers) | What you pick in the two menus. Without prompts, every item of both. `spot` and `unitree-dds` are in neither menu, so name them |
+| Developer | Extras of the application: `cuda`, `dds`, `scene`, `spot`, `yolo`. Everything else is always installed. See [the whole system](/docs/installation/packages.md#the-whole-system) | `cuda` with an NVIDIA GPU on Linux x86_64, and `scene` where it has a wheel |
+
+Developer mode still accepts the names of the release. Two of them add an SDK that stays optional in a checkout: `unitree-dds` installs `dimos-unitree[dds]`, and `leader-teleop` installs `dimos-arms[feetech]`. The others, such as `base,unitree`, add nothing there.
 
 `--skip-tests` skips replay only (installation verification still runs). `--no-sysctl` skips network tuning and the locked-memory limit. These commands can install system packages on your host.
 
