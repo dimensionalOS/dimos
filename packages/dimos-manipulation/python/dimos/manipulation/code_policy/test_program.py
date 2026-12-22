@@ -231,9 +231,9 @@ def test_a_program_runs_only_on_a_stack_of_its_blueprint(mocker) -> None:
 def test_a_program_is_killed_at_the_timeout(tmp_path: Path) -> None:
     path = tmp_path / "program.py"
     path.write_text("def run(robot, task):\n    while True:\n        pass\n")
-    outcome = run_program(path, tmp_path / "trial", "lift the cube", 1.0, FAKE_BACKEND)
+    outcome = run_program(path, tmp_path / "trial", "lift the cube", 5.0, FAKE_BACKEND)
     assert outcome.status == "timeout"
-    assert outcome.duration_s >= 1.0
+    assert outcome.duration_s >= 5.0
     assert not (tmp_path / "trial" / "outcome.json").exists()
 
 
