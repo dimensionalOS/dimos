@@ -73,19 +73,20 @@ PolicyMode = Literal["privileged", "act"]
 
 
 def _default_ready_grips() -> np.ndarray[Any, Any]:
-    """Exact pelvis-frame Dex1 grip midpoints of SONIC's natural standing ``default_q``."""
+    """Exact pelvis-frame Dex1 grip midpoints of SONIC's settled standing ``default_q``."""
     return np.array(
-        [[0.2046, 0.2382, -0.1322], [0.2046, -0.2382, -0.1322]],
+        [[0.1400, 0.1940, -0.2080], [0.1400, -0.1940, -0.2080]],
         dtype=np.float64,
     )
 
 
 def _default_ready_quats() -> np.ndarray[Any, Any]:
-    """Exact pelvis-frame WXYZ wrist orientations of SONIC's natural standing ``default_q``."""
-    return np.array(
-        [[0.9168, 0.0897, 0.3864, 0.0463], [0.9168, -0.0897, 0.3864, -0.0463]],
+    """Exact pelvis-frame WXYZ wrist orientations of SONIC's settled standing ``default_q``."""
+    raw = np.array(
+        [[0.8065, 0.2187, 0.5373, -0.1147], [0.8065, -0.2187, 0.5373, 0.1147]],
         dtype=np.float64,
     )
+    return raw / np.linalg.norm(raw, axis=-1, keepdims=True)
 
 
 def _neutral_wrist_quats() -> np.ndarray[Any, Any]:
@@ -110,7 +111,7 @@ class ReadyStancePolicy:
         lower_s: float = 1.00,
         max_settle_s: float = 0.80,
         dt_decision_s: float = 0.10,
-        target_pitch: float = 0.16,
+        target_pitch: float = 0.32,
         ready_grips: np.ndarray[Any, Any] | None = None,
         ready_quats: np.ndarray[Any, Any] | None = None,
     ) -> None:
@@ -184,7 +185,7 @@ class ReadyStancePolicy:
         at_ready = (
             float(measured[:, 2].max()) <= -0.05
             and float(measured[:, 0].max()) <= 0.28
-            and abs(float(proprio.torso_pitch)) <= 0.22
+            and abs(float(proprio.torso_pitch)) <= 0.28
         )
         if self._elapsed + 1e-6 >= ramp_s and at_ready:
             self._settled_steps += 1
