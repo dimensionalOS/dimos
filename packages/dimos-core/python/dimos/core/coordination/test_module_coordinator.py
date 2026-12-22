@@ -1704,7 +1704,10 @@ def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
 def test_build_rejects_unreachable_zenoh_peer_discovery_before_starting(
     mocker: MockerFixture, n_workers: int, zenoh_connect: str
 ) -> None:
+    from dimos.core.global_config import global_config
+
     start = mocker.patch.object(ModuleCoordinator, "start")
+    previous_multicast = global_config.zenoh_multicast
     blueprint = autoconnect(ModuleA.blueprint()).global_config(
         transport="zenoh",
         n_workers=n_workers,
@@ -1720,9 +1723,12 @@ def test_build_rejects_unreachable_zenoh_peer_discovery_before_starting(
         ModuleCoordinator.build(blueprint)
 
     start.assert_not_called()
+    assert global_config.zenoh_multicast is previous_multicast
 
 
-def test_start_rejects_unreachable_zenoh_peer_discovery(mocker: MockerFixture) -> None:
+def test_start_allows_idle_pool_and_deploy_rejects_unreachable_zenoh_peer_discovery(
+    mocker: MockerFixture,
+) -> None:
     coordinator = ModuleCoordinator(
         g=GlobalConfig(
             transport="zenoh",
@@ -1737,15 +1743,28 @@ def test_start_rejects_unreachable_zenoh_peer_discovery(mocker: MockerFixture) -
         )
     )
     manager_start = mocker.patch.object(coordinator._managers["python"], "start")
+    manager_deploy = mocker.patch.object(coordinator._managers["python"], "deploy")
+
+    coordinator.start()
+    manager_start.assert_called_once()
 
     with pytest.raises(ValueError, match="zenoh_multicast=False"):
-        coordinator.start()
+        coordinator.deploy(ModuleA, coordinator._global_config)
 
-    manager_start.assert_not_called()
+    manager_deploy.assert_not_called()
 
 
-def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery(mocker: MockerFixture) -> None:
-    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=0, viewer="none"))
+def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery_without_mutating_config(
+    mocker: MockerFixture,
+) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            n_workers=0,
+            viewer="none",
+            zenoh_multicast=True,
+            serve_coordinator_rpc=True,
+        )
+    )
     coordinator.start()
     add_workers = mocker.patch.object(coordinator._managers["python"], "add_workers")
     blueprint = autoconnect(ModuleA.blueprint()).global_config(
@@ -1755,6 +1774,7 @@ def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery(mocker: MockerF
         zenoh_multicast=False,
         zenoh_gossip=True,
         zenoh_connect="",
+        serve_coordinator_rpc=False,
         robot_ip=None,
         robot_ips=None,
     )
@@ -1763,12 +1783,33 @@ def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery(mocker: MockerF
         with pytest.raises(ValueError, match="zenoh_multicast=False"):
             coordinator.load_blueprint(blueprint)
         add_workers.assert_not_called()
+        assert coordinator._global_config.zenoh_multicast is True
+        assert coordinator._serve_coordinator_rpc is True
+    finally:
+        coordinator.stop()
+
+
+def test_load_empty_blueprint_allows_multicast_off_with_negative_workers() -> None:
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=0, viewer="none"))
+    coordinator.start()
+    empty_blueprint = autoconnect().global_config(
+        transport="zenoh",
+        n_workers=-1,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_connect="",
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        coordinator.load_blueprint(empty_blueprint)
     finally:
         coordinator.stop()
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "has_workers"),
+    ("kwargs", "has_modules"),
     [
         ({"transport": "zenoh", "zenoh_multicast": True, "zenoh_connect": ""}, True),
         (
@@ -1816,12 +1857,12 @@ def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery(mocker: MockerF
         "robot-ips",
         "client-mode",
         "lcm-transport",
-        "no-workers",
+        "no-modules",
     ],
 )
-def test_validate_zenoh_discovery_allows_reachable_or_non_worker_configs(
-    kwargs: dict[str, Any], has_workers: bool
+def test_validate_zenoh_discovery_allows_reachable_or_empty_configs(
+    kwargs: dict[str, Any], has_modules: bool
 ) -> None:
     defaults: dict[str, Any] = {"viewer": "none", "robot_ip": None, "robot_ips": None}
     cfg = GlobalConfig(**(defaults | kwargs))
-    _validate_zenoh_discovery(cfg, has_workers=has_workers)
+    _validate_zenoh_discovery(cfg, has_modules=has_modules)

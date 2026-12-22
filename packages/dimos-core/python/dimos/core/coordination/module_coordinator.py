@@ -135,10 +135,6 @@ class ModuleCoordinator(Resource):
         self._shutdown_event = threading.Event()
 
     def start(self) -> None:
-        _validate_zenoh_discovery(
-            self._global_config,
-            has_workers=self._global_config.n_workers > 0,
-        )
         # A worker gets the coordinator's sys.path when it starts, so add this first.
         RUNTIME_MODULES_DIR.mkdir(parents=True, exist_ok=True)
         if str(RUNTIME_MODULES_DIR) not in sys.path:
@@ -342,6 +338,7 @@ class ModuleCoordinator(Resource):
     ) -> ModuleProxy:
         if not self._managers:
             raise ValueError("Trying to dimos.deploy before the client has started")
+        _validate_zenoh_discovery(global_config, has_modules=True)
 
         deployed_module = self._managers[module_class.deployment].deploy(
             module_class, global_config, kwargs
@@ -355,6 +352,8 @@ class ModuleCoordinator(Resource):
     def deploy_parallel(self, module_specs: list[ModuleSpec]) -> list[ModuleProxy]:
         if not self._managers:
             raise ValueError("Not started")
+        for _, spec_config, _ in module_specs:
+            _validate_zenoh_discovery(spec_config, has_modules=True)
 
         # Group specs by deployment type, tracking original indices for reassembly
         indices_by_deployment: dict[str, list[int]] = {}
@@ -559,14 +558,15 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config
         )
+        candidate_config = _preview_global_config(global_config, global_values)
+        _validate_zenoh_discovery(
+            candidate_config,
+            has_modules=bool(blueprint.active_blueprints),
+        )
         global_config.update(**global_values)
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
             _validate_module_configs(blueprint, module_kwargs, global_config)
-        _validate_zenoh_discovery(
-            global_config,
-            has_workers=global_config.n_workers > 0 or bool(blueprint.active_blueprints),
-        )
         # The admission RPC itself needs the configured multicast route and OS limits.
         _run_configurators(blueprint)
         _check_requirements(blueprint)
@@ -663,19 +663,20 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config, sparse_globals=True
         )
+        candidate_config = _preview_global_config(self._global_config, global_values)
+        _validate_zenoh_discovery(
+            candidate_config,
+            has_modules=bool(blueprint.active_blueprints),
+        )
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
         _validate_module_configs(blueprint, module_kwargs, self._global_config)
-        n_extra = int(blueprint.global_config_overrides.get("n_workers", 0))
-        python_wm = cast("WorkerManagerPython", self._managers["python"])
-        _validate_zenoh_discovery(
-            self._global_config,
-            has_workers=bool(n_extra or python_wm.workers or blueprint.active_blueprints),
-        )
         transports = _materialize_transports(blueprint, transport_overrides)
 
         # Scale worker pool.
+        n_extra = int(blueprint.global_config_overrides.get("n_workers", 0))
+        python_wm = cast("WorkerManagerPython", self._managers["python"])
         if n_extra:
             python_wm.add_workers(n_extra)
         if not python_wm.workers and blueprint.active_blueprints:
@@ -1194,23 +1195,34 @@ def _validate_module_configs(
         validate_module_config(atom, {**pinned, **module_kwargs.get(atom.name, {})}, g)
 
 
-def _has_zenoh_connect_endpoints(g: GlobalConfig) -> bool:
+def _preview_global_config(current: GlobalConfig, global_values: Mapping[str, Any]) -> GlobalConfig:
+    """Return a copy of *current* with *global_values* applied without mutating *current*."""
+    candidate = current.model_copy(deep=True)
+    candidate.update(**global_values)
+    return candidate
+
+
+def _has_zenoh_connect_endpoints(global_config: GlobalConfig) -> bool:
     """Return True when Zenoh sessions have at least one static connect endpoint."""
     return any(
         item.strip()
-        for raw in (g.zenoh_connect, g.robot_ip or "", g.robot_ips or "")
+        for raw in (
+            global_config.zenoh_connect,
+            global_config.robot_ip or "",
+            global_config.robot_ips or "",
+        )
         for item in raw.split(",")
     )
 
 
-def _validate_zenoh_discovery(g: GlobalConfig, *, has_workers: bool) -> None:
+def _validate_zenoh_discovery(global_config: GlobalConfig, *, has_modules: bool) -> None:
     """Reject multi-worker Zenoh peer configs where sibling processes cannot discover each other."""
     if (
-        not has_workers
-        or g.transport != "zenoh"
-        or g.zenoh_mode != "peer"
-        or g.zenoh_multicast
-        or _has_zenoh_connect_endpoints(g)
+        not has_modules
+        or global_config.transport != "zenoh"
+        or global_config.zenoh_mode != "peer"
+        or global_config.zenoh_multicast
+        or _has_zenoh_connect_endpoints(global_config)
     ):
         return
     raise ValueError(
