@@ -126,6 +126,27 @@ def test_a_raising_program_reports_its_traceback(tmp_path: Path) -> None:
     assert trace.read_text() == ""
 
 
+def test_a_program_catches_a_failed_move_by_the_documented_error(tmp_path: Path) -> None:
+    path = tmp_path / "program.py"
+    path.write_text(
+        "def run(robot, task):\n"
+        "    try:\n"
+        "        robot.arm.move_pose([0.4, 0.0, -0.2])\n"
+        "    except RobotCallError as error:\n"
+        "        robot.log(error.status)\n"
+        "        robot.arm.home()\n"
+    )
+    outcome = run_program(path, tmp_path / "trial", "lift the cube", 60.0, FAKE_BACKEND)
+    assert outcome.status == "completed", outcome.error
+    trace = (tmp_path / "trial" / "trace.jsonl").read_text()
+    lines = [TraceLine.model_validate_json(line) for line in trace.splitlines()]
+    assert [(line.call, line.status) for line in lines] == [
+        ("arm.move_pose", "PLANNING_FAILED"),
+        ("log", "OK"),
+        ("arm.home", "OK"),
+    ]
+
+
 def test_a_program_is_killed_at_the_timeout(tmp_path: Path) -> None:
     path = tmp_path / "program.py"
     path.write_text("def run(robot, task):\n    while True:\n        pass\n")

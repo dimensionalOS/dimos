@@ -166,7 +166,12 @@ def main() -> None:
         k: v for k, v in vars(builtins).items() if k not in ("open", "exec", "eval", "compile")
     }
     allowed["__import__"] = _import_math
-    namespace = {"__name__": "candidate", "__file__": request["name"], "__builtins__": allowed}
+    namespace = {
+        "__name__": "candidate",
+        "__file__": request["name"],
+        "__builtins__": allowed,
+        "RobotCallError": RobotCallError,
+    }
     try:
         exec(compile(request["source"], request["name"], "exec"), namespace)
         namespace["run"](robot, SimpleNamespace(text=request["task"]))
