@@ -52,11 +52,21 @@ INSTALL_DEPS=1
 DEV_TOOLS=0
 CHILD_PID=""
 
-if [[ -t 1 ]] && command -v tput &>/dev/null && [[ $(tput colors 2>/dev/null || echo 0) -ge 8 ]]; then
+TERM_COLORS=0
+if [[ -t 1 ]] && [[ -z "${NO_COLOR:-}" ]] && command -v tput &>/dev/null; then
+    TERM_COLORS=$(tput colors 2>/dev/null || echo 0)
+fi
+if [[ "$TERM_COLORS" -ge 256 ]]; then
     CYAN=$'\033[38;5;44m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'
     BOLD=$'\033[1m'; DIM=$'\033[2m'; RESET=$'\033[0m'
+    GUM_ACCENT="44"; GUM_HEADER="255"
+elif [[ "$TERM_COLORS" -ge 8 ]]; then
+    CYAN=$'\033[36m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'
+    BOLD=$'\033[1m'; DIM=$'\033[2m'; RESET=$'\033[0m'
+    GUM_ACCENT="6"; GUM_HEADER="7"
 else
     CYAN="" GREEN="" YELLOW="" RED="" BOLD="" DIM="" RESET=""
+    GUM_ACCENT="" GUM_HEADER=""
 fi
 
 info()  { printf "%s▸%s %s\n" "$CYAN" "$RESET" "$*"; }
@@ -159,9 +169,9 @@ prompt_select() {
         local tmpf; tmpf=$(mktemp)
         local ec=0
         "$GUM" choose --header "$msg" \
-            --cursor "● " --cursor.foreground="44" \
-            --header.foreground="255" --header.bold \
-            --selected.foreground="44" \
+            --cursor "● " --cursor.foreground="$GUM_ACCENT" \
+            --header.foreground="$GUM_HEADER" --header.bold \
+            --selected.foreground="$GUM_ACCENT" \
             "${options[@]}" </dev/tty >"$tmpf" || ec=$?
         PROMPT_RESULT=$(<"$tmpf"); rm -f "$tmpf"
         if [[ $ec -ne 0 ]]; then die "cancelled"; fi
@@ -194,9 +204,9 @@ prompt_multi() {
         local tmpf; tmpf=$(mktemp)
         local ec=0
         "$GUM" choose --no-limit --header "$msg  (space to toggle, enter to confirm)" \
-            --cursor "❯ " --cursor.foreground="44" \
-            --header.foreground="255" --header.bold \
-            --selected.foreground="44" \
+            --cursor "❯ " --cursor.foreground="$GUM_ACCENT" \
+            --header.foreground="$GUM_HEADER" --header.bold \
+            --selected.foreground="$GUM_ACCENT" \
             "${options[@]}" </dev/tty >"$tmpf" || ec=$?
         PROMPT_RESULT=$(<"$tmpf"); rm -f "$tmpf"
         if [[ $ec -ne 0 ]]; then die "cancelled"; fi
@@ -231,9 +241,14 @@ prompt_multi() {
 prompt_confirm() {
     local msg="$1" default="${2:-yes}"
     if [[ "$NON_INTERACTIVE" == "1" ]]; then [[ "$default" == "yes" ]]; return; fi
-    if [[ -n "$GUM" ]]; then
+    if [[ -n "$GUM" ]] && [[ "$TERM_COLORS" -ge 8 ]]; then
         local flag; [[ "$default" == "yes" ]] && flag="--default=yes" || flag="--default=no"
-        "$GUM" confirm "$msg" $flag --prompt.foreground="44" --selected.background="44" </dev/tty
+        "$GUM" confirm "$msg" $flag \
+            --prompt.foreground="$GUM_ACCENT" \
+            --selected.background="$GUM_ACCENT" \
+            --selected.foreground="0" \
+            --selected.bold \
+            --selected.underline </dev/tty
         local ec=$?
         # gum confirm: 0=yes, 1=no, 130=ctrl+c
         [[ $ec -eq 130 ]] && { printf "\n" >/dev/tty; die "cancelled"; }
@@ -276,9 +291,9 @@ show_banner() {
         printf "\n  %s%sDimOS Installer%s v%s\n\n" "$CYAN" "$BOLD" "$RESET" "$INSTALLER_VERSION"
         return
     fi
-    if [[ -n "$GUM" ]]; then
+    if [[ -n "$GUM" ]] && [[ -n "$GUM_ACCENT" ]]; then
         printf "\n"
-        "$GUM" style --foreground 44 --bold "$banner"
+        "$GUM" style --foreground "$GUM_ACCENT" --bold "$banner"
         printf "\n"
         "$GUM" style --faint "   the agentive operating system for generalist robotics  ·  installer v${INSTALLER_VERSION}"
         printf "\n"
@@ -739,7 +754,7 @@ prompt_install_dir() {
 
     if [[ -n "$GUM" ]]; then
         local result
-        result=$("$GUM" input --header "Where should we install DimOS? (${hint})"             --placeholder "$default" --value "$default"             --header.foreground="255" --header.bold             --cursor.foreground="44" </dev/tty) || { printf "\n" >/dev/tty; exit $CANCELLED_EXIT; }
+        result=$("$GUM" input --header "Where should we install DimOS? (${hint})"             --placeholder "$default" --value "$default"             --header.foreground="$GUM_HEADER" --header.bold             --cursor.foreground="$GUM_ACCENT" </dev/tty) || { printf "\n" >/dev/tty; exit $CANCELLED_EXIT; }
         [[ -z "$result" ]] && result="$default"
         echo "$result"
     else
