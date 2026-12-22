@@ -23,11 +23,11 @@ readers/writers. Built-in workflows expose it through `dimos imitation`.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import ExitStack
 from itertools import chain
 import json
-import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from dimos.imitation.dataprep.core import (
     get_writer,
@@ -70,7 +70,7 @@ def _write_dimos_meta(
     episodes: list[Episode],
     quality_reports: list[EpisodeQualityReport],
     *,
-    mode: Literal["w", "x"] = "w",
+    meta_path: Path | None = None,
 ) -> None:
     """Sidecar describing how this dataset was built, recording the obs/action
     schema alongside the dataset."""
@@ -99,87 +99,15 @@ def _write_dimos_meta(
             {key: spec.dtype for key, spec in config.recording_schema.observation.items()},
             config.recording_schema.action.keys(),
         )
-    # Directory writers keep the sidecar inside the dataset. File writers put it beside it.
-    if dataset_path.is_dir():
-        meta_path = dataset_path / "dimos_meta.json"
-    else:
-        meta_path = dataset_path.with_suffix(hdf5.SIDECAR_SUFFIX)
-    with open(meta_path, mode) as meta_file:
-        json.dump(meta, meta_file, indent=2, default=str)
-
-
-def _installed(staged: Path, target: Path, expected: os.stat_result) -> bool:
-    """A missing staged file alone cannot prove that the rename succeeded."""
-    try:
-        staged.stat()
-    except FileNotFoundError:
-        try:
-            return os.path.samestat(target.lstat(), expected)
-        except FileNotFoundError:
-            return False
-    return False
-
-
-def _publish_hdf5(publication: hdf5.StagedWrite) -> None:
-    """Install JSON first. The dataset rename commits the pair, even on a late interrupt."""
-    data = publication.destination
-    meta = data.with_suffix(hdf5.SIDECAR_SUFFIX)
-    staged = publication.staged
-    staged_meta = staged.with_suffix(hdf5.SIDECAR_SUFFIX)
-    new_meta = staged_meta.lstat()
-    original = publication.originals[meta]
-    backup = staged.parent / "previous.json" if original else None
-    if backup is not None:
-        # Keep the original inode, including its exact access rules, until commit.
-        backup.hardlink_to(meta)
-        publication.check_unchanged(meta)
-
-    meta_moved = committed = restoring = False
-    try:
-        staged_meta.replace(meta)
-        meta_moved = True
-        publication.check_unchanged(data)
-        staged.replace(data)
-        committed = True
-    except BaseException:
-        if committed:
-            raise
-        try:
-            # A rename can finish before Python returns from replace().
-            rollback = (
-                not _installed(staged, data, publication.closed)
-                if meta_moved
-                else _installed(staged_meta, meta, new_meta)
-            )
-            if rollback:
-                if backup is None:
-                    meta.unlink()
-                else:
-                    restoring = True
-                    backup.replace(meta)
-        except BaseException as error:
-            publication.keep_backup = backup is not None
-            cause = error
-            action = "Could not verify rollback for"
-            location = f"previous metadata kept at {backup}" if backup else f"check {meta}"
-            if restoring and backup is not None and original is not None:
-                try:
-                    restored = _installed(backup, meta, original)
-                except BaseException as lookup:
-                    action = "Could not verify restoration of previous metadata"
-                    location = f"check {meta} and possible backup at {backup}"
-                    if isinstance(error, Exception) or not isinstance(lookup, Exception):
-                        cause = lookup
-                else:
-                    if restored:
-                        raise
-                    action = "Failed to restore previous metadata"
-            message = f"{action} {meta}. {data} and {meta} may no longer match, {location}"
-            if isinstance(cause, Exception):
-                raise OSError(message) from cause
-            logger.error("[dataprep] %s", message)
-            raise cause
-        raise
+    # Writers return a directory (lerobot) or a file (hdf5). Put the sidecar
+    # *inside* a directory, or *beside* a file (`<name>.dimos_meta.json`).
+    if meta_path is None:
+        if dataset_path.is_dir():
+            meta_path = dataset_path / "dimos_meta.json"
+        else:
+            meta_path = dataset_path.with_suffix(".dimos_meta.json")
+    with open(meta_path, "w") as f:
+        json.dump(meta, f, indent=2, default=str)
 
 
 def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Path:
@@ -302,7 +230,7 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
         samples_seen = 0
         episodes_done = 0
         total = len(valid_episodes)
-        produced: list[tuple[Episode, int]] = []  # episode and actual frame count
+        produced: list[Episode] = []  # episodes that yielded ≥1 sample
 
         def _all_samples() -> Iterator[Sample]:
             nonlocal samples_seen, episodes_done
@@ -328,59 +256,49 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                         )
                     yield sample
                 if samples_seen > before:
-                    produced.append((ep, samples_seen - before))
+                    produced.append(ep)
                 episodes_done += 1
 
-            if not samples_seen:
-                recorded_streams = sorted({ref.stream for ref in streams.values()})
-                counts = ", ".join(
-                    f"{stream_name}={store.stream(stream_name).count()}"
-                    for stream_name in recorded_streams
-                )
-                raise RuntimeError(
-                    f"No synchronized samples were produced from {total} successful episode(s). "
-                    f"Recorded stream counts: {counts}. Check that every configured stream records "
-                    "data during each episode before changing the synchronization contract."
-                )
-
-        builtin_hdf5 = output.format == "hdf5" and selected_writer is hdf5.write
-
-        def write_metadata(path: Path) -> None:
-            written = [
-                episode.model_copy(update={"id": f"ep_{index:06d}"})
-                for index, (episode, _) in enumerate(produced)
-            ]
-            _write_dimos_meta(
-                path, config, written, quality_reports, mode="x" if builtin_hdf5 else "w"
+        samples = _all_samples()
+        try:
+            first_sample = next(samples)
+        except StopIteration as error:
+            recorded_streams = sorted({ref.stream for ref in streams.values()})
+            counts = ", ".join(
+                f"{stream_name}={store.stream(stream_name).count()}"
+                for stream_name in recorded_streams
             )
+            raise RuntimeError(
+                f"No synchronized samples were produced from {total} successful episode(s). "
+                f"Recorded stream counts: {counts}. Check that every configured stream records "
+                "data during each episode before changing the synchronization contract."
+            ) from error
 
-        stream = _all_samples()
-        # Built-in HDF5 checks both destinations before pulling the first sample.
-        # Other writers still require a nonempty stream before they are called.
-        if not builtin_hdf5:
-            stream = chain((next(stream),), stream)
-        if output.format == "lerobot":
-            with staged_dataset(output.path) as staged_path:
-                staged_output = output.model_copy(update={"path": staged_path})
-                write_metadata(Path(selected_writer(stream, staged_output)))
-            dataset_path = output.path
-        elif builtin_hdf5:
-            with hdf5.staged_write(stream, output, source=Path(config.source)) as publication:
-                write_metadata(publication.staged)
-                publication.prepare()
-                expected = [report.emitted_frames for report in quality_reports if report.valid]
-                if [count for _, count in produced] != expected:
-                    raise RuntimeError("HDF5 frame count changed since dataset validation")
-                _publish_hdf5(publication)
-                dataset_path = publication.requested
-        else:
-            # Custom writers can return their own file or directory.
-            dataset_path = Path(selected_writer(stream, output))
-            write_metadata(dataset_path)
+        with ExitStack() as stack:
+            destination = None
+            meta_path = None
+            staged_path = output.path
+            if output.format == "lerobot":
+                destination = output.path
+                staged_path = stack.enter_context(staged_dataset(destination))
+            elif selected_writer is hdf5.write:
+                destination = hdf5.output_path(output.path)
+                # Exit in reverse order: only replace the JSON if the data replacement succeeds.
+                meta_path = stack.enter_context(
+                    hdf5.staged_file(destination.with_suffix(".dimos_meta.json"))
+                )
+                staged_path = stack.enter_context(hdf5.staged_file(destination))
+                selected_writer = hdf5.write_staged
+            staged_output = output.model_copy(update={"path": staged_path})
+            dataset_path = Path(selected_writer(chain((first_sample,), samples), staged_output))
+            written = [e.model_copy(update={"id": f"ep_{i:06d}"}) for i, e in enumerate(produced)]
+            _write_dimos_meta(dataset_path, config, written, quality_reports, meta_path=meta_path)
+        if destination is not None:
+            dataset_path = destination
         logger.info(
             "[dataprep] succeeded — wrote %d samples across %d episodes to %s",
             samples_seen,
-            len(produced),
+            len(written),
             dataset_path,
         )
         return dataset_path
