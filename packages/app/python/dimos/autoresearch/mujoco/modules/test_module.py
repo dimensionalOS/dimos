@@ -265,11 +265,15 @@ def autoresearch(tmp_path: Path, mocker: pytest_mock.MockerFixture) -> Iterator[
 
     feeder = threading.Thread(target=feed, daemon=True)
     feeder.start()
-    module.start()
-    yield autoresearch
-    module.stop()
-    stop.set()
-    feeder.join()
+    try:
+        module.start()
+        yield autoresearch
+    finally:
+        try:
+            module.stop()
+        finally:
+            stop.set()
+            feeder.join()
 
 
 def test_a_program_joins_this_stack_over_an_inherited_domain(
