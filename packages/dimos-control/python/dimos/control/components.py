@@ -1,0 +1,128 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Joint and task names used by the ControlCoordinator."""
+
+HardwareId = str
+JointName = str
+TaskName = str
+
+
+def split_joint_name(joint_name: str) -> tuple[str, str]:
+    """Split a coordinator joint name into (hardware_id, suffix).
+
+    Example: "left_arm/joint1" -> ("left_arm", "joint1")
+    """
+    parts = joint_name.split("/", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Joint name '{joint_name}' missing separator '/'")
+    return parts[0], parts[1]
+
+
+def make_joints(hardware_id: HardwareId, dof: int) -> list[JointName]:
+    """Create joint names for hardware.
+
+    Args:
+        hardware_id: The hardware identifier (e.g., "left_arm")
+        dof: Degrees of freedom
+
+    Returns:
+        List of joint names like ["left_arm/joint1", "left_arm/joint2", ...]
+    """
+    return [f"{hardware_id}/joint{i + 1}" for i in range(dof)]
+
+
+# Maps virtual joint suffix → (Twist group, Twist field)
+TWIST_SUFFIX_MAP: dict[str, tuple[str, str]] = {
+    "vx": ("linear", "x"),
+    "vy": ("linear", "y"),
+    "vz": ("linear", "z"),
+    "wx": ("angular", "x"),
+    "wy": ("angular", "y"),
+    "wz": ("angular", "z"),
+}
+
+_DEFAULT_TWIST_SUFFIXES = ["vx", "vy", "wz"]
+
+
+def make_twist_base_joints(
+    hardware_id: HardwareId,
+    suffixes: list[str] | None = None,
+) -> list[JointName]:
+    """Create virtual joint names for a twist base.
+
+    Args:
+        hardware_id: The hardware identifier (e.g., "base")
+        suffixes: Velocity DOF suffixes. Defaults to ["vx", "vy", "wz"] (holonomic).
+
+    Returns:
+        List of joint names like ["base/vx", "base/vy", "base/wz"]
+    """
+    suffixes = suffixes or _DEFAULT_TWIST_SUFFIXES
+    for s in suffixes:
+        if s not in TWIST_SUFFIX_MAP:
+            raise ValueError(f"Unknown twist suffix '{s}'. Valid: {list(TWIST_SUFFIX_MAP)}")
+    return [f"{hardware_id}/{s}" for s in suffixes]
+
+
+_HUMANOID_29DOF_JOINTS = [
+    # Left leg (0-5)
+    "left_hip_pitch",
+    "left_hip_roll",
+    "left_hip_yaw",
+    "left_knee",
+    "left_ankle_pitch",
+    "left_ankle_roll",
+    # Right leg (6-11)
+    "right_hip_pitch",
+    "right_hip_roll",
+    "right_hip_yaw",
+    "right_knee",
+    "right_ankle_pitch",
+    "right_ankle_roll",
+    # Waist (12-14)
+    "waist_yaw",
+    "waist_roll",
+    "waist_pitch",
+    # Left arm (15-21)
+    "left_shoulder_pitch",
+    "left_shoulder_roll",
+    "left_shoulder_yaw",
+    "left_elbow",
+    "left_wrist_roll",
+    "left_wrist_pitch",
+    "left_wrist_yaw",
+    # Right arm (22-28)
+    "right_shoulder_pitch",
+    "right_shoulder_roll",
+    "right_shoulder_yaw",
+    "right_elbow",
+    "right_wrist_roll",
+    "right_wrist_pitch",
+    "right_wrist_yaw",
+]
+
+
+def make_humanoid_joints(hardware_id: HardwareId) -> list[JointName]:
+    """Create joint names for a 29-DOF humanoid.
+
+    Covers 6-DOF legs, 3-DOF waist, and 7-DOF arms.
+
+    Args:
+        hardware_id: The hardware identifier (e.g., "g1")
+
+    Returns:
+        List of 29 joint names like ["g1/left_hip_pitch", ..., "g1/right_wrist_yaw"]
+    """
+    return [f"{hardware_id}/{j}" for j in _HUMANOID_29DOF_JOINTS]
