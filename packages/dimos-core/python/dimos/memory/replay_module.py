@@ -208,7 +208,7 @@ class ReplayModule(Module):
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
         streams: dict[str, Stream[Any]] = {
-            n: store.stream(src) for n, src in sources.items() if src in available
+            port_name: store.stream(src) for port_name, src in sources.items() if src in available
         }
         if self._require_sensor_data and sources:
             if not streams:
@@ -226,12 +226,14 @@ class ReplayModule(Module):
                         f"for port {name!r}, but the recording declares "
                         f"{recorded.__name__ if recorded else None}."
                     )
-        rows = {n: window.apply(stream).order_by("ts") for n, stream in streams.items()}
+        rows = {
+            port_name: window.apply(stream).order_by("ts") for port_name, stream in streams.items()
+        }
         bounds = {n: (r.first().ts, r.last().ts) for n, r in rows.items() if r.count()}
         if self._require_sensor_data and streams and not bounds:
             # An empty seek range is valid if a selected sensor has data elsewhere.
             if not any(stream.count() for stream in streams.values()):
-                names = ", ".join(sorted(sources[n] for n in streams))
+                names = ", ".join(sorted(sources[port_name] for port_name in streams))
                 raise ValueError(f"No recorded frames for the selected streams in {path}: {names}")
         # A stream whose rows all carry one timestamp (camera_info recorded from a
         # constant stamped at import, often long before the run) is republished at
