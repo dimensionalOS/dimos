@@ -22,6 +22,8 @@ all_blueprints: dict[str, str] = {
     "demo-gps-nav": "dimos.agents.skills.demo_gps_nav:demo_gps_nav",
     "demo-mcp-stress-test": "dimos.agents.blueprints.demo_mcp_stress_test:demo_mcp_stress_test",
     "demo-skill": "dimos.agents.skills.demo_skill:demo_skill",
+    "m20-graph-agent": "dimos.agents.graph.blueprints.m20_graph_agent:m20_graph_agent",
+    "m20-graph-agent-replay": "dimos.agents.graph.blueprints.m20_graph_agent:m20_graph_agent_replay",
 }
 
 
@@ -35,7 +37,10 @@ all_modules: dict[str, str] = {
     "demo-sensors": "dimos.agents.demos.demo_capabilities.DemoSensors",
     "google-maps-skill-container": "dimos.agents.skills.google_maps_skill_container.GoogleMapsSkillContainer",
     "gps-nav-skill-container": "dimos.agents.skills.gps_nav_skill.GpsNavSkillContainer",
+    "graph-replay-source": "dimos.agents.graph.modules.replay_source.GraphReplaySource",
+    "graph-skill-container": "dimos.agents.graph.modules.skills.GraphSkillContainer",
     "harness-runtime": "dimos.agents.harness.runtime.harness_runtime.HarnessRuntime",
+    "live-graph-builder": "dimos.agents.graph.modules.live_graph.LiveGraphBuilder",
     "mcp-server": "dimos.agents.mcp.mcp_server.McpServer",
     "navigation-skill-container": "dimos.agents.skills.navigation.NavigationSkillContainer",
     "observe-skill": "dimos.agents.skills.observe_skill.ObserveSkill",

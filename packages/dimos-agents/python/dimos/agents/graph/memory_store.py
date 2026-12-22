@@ -1,0 +1,100 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Persist ``retrieval_index.v1`` and keyframe JPEGs for the graph memory bank."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+from dimos.agents.graph.index import GraphIndex
+from dimos.agents.graph.paths import dimos_data
+
+INDEX_NAME = "retrieval_index.json"
+FRAMES_DIR = "frames"
+_BANK_ROOT = ("runs", "m20-graph-agent")
+
+
+def default_memory_dir(*, scope: str | None = None) -> Path:
+    """Episode/run-scoped memory bank under the DimOS data root.
+
+    Without an explicit ``scope``, banks land in ``…/live/memory`` so a prior
+    demo episode cannot poison a later live or other-episode run.
+    """
+    key = (scope or "live").strip() or "live"
+    return dimos_data().joinpath(*_BANK_ROOT, key, "memory")
+
+
+def resolve_memory_dir(
+    memory_dir: str | Path | None,
+    *,
+    scope: str | None = None,
+) -> Path:
+    if memory_dir is None or str(memory_dir).strip() == "":
+        return default_memory_dir(scope=scope)
+    return Path(memory_dir).expanduser()
+
+
+def index_path(directory: Path) -> Path:
+    return directory / INDEX_NAME
+
+
+def save_memory(index: GraphIndex, directory: Path) -> Path:
+    """Write the current index and keyframe JPEGs. Returns the index path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    frames_dir = directory / FRAMES_DIR
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    snapshot = index.snapshot()
+    keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
+    for frame_id, payload in index.jpeg_items().items():
+        if int(frame_id) not in keep or not payload:
+            continue
+        target = frames_dir / f"{int(frame_id)}.jpg"
+        tmp = target.with_suffix(".jpg.tmp")
+        tmp.write_bytes(base64.b64decode(payload))
+        tmp.replace(target)
+    for stale in frames_dir.glob("*.jpg"):
+        try:
+            frame_id = int(stale.stem)
+        except ValueError:
+            continue
+        if frame_id not in keep:
+            stale.unlink(missing_ok=True)
+    path = index_path(directory)
+    tmp_index = path.with_suffix(".json.tmp")
+    tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+    tmp_index.replace(path)
+    return path
+
+
+def load_memory(index: GraphIndex, directory: Path) -> bool:
+    """Reload a persisted index and JPEGs. Returns whether an index was found."""
+    path = index_path(directory)
+    if not path.is_file():
+        return False
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    index.load_snapshot(payload)
+    jpegs: dict[int, str] = {}
+    frames_dir = directory / FRAMES_DIR
+    if frames_dir.is_dir():
+        for jpeg_path in frames_dir.glob("*.jpg"):
+            try:
+                frame_id = int(jpeg_path.stem)
+            except ValueError:
+                continue
+            jpegs[frame_id] = base64.b64encode(jpeg_path.read_bytes()).decode("ascii")
+    index.restore_jpegs(jpegs)
+    return True

@@ -1,0 +1,639 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""In-memory ``dimos.retrieval_index.v1`` builder and graph query tools."""
+
+from __future__ import annotations
+
+import base64
+from collections import defaultdict
+import json
+import threading
+from typing import Any
+
+import numpy as np
+
+from dimos.agents.graph.observation import (
+    GraphDetection,
+    GraphObservation,
+    lift_bbox,
+    lift_bbox_box,
+    lift_uv,
+)
+
+SCHEMA = "dimos.retrieval_index.v1"
+LOOK_K = 3
+_ASSOCIATE_M = 0.75
+
+
+class GraphIndex:
+    """Builds and queries one retrieval index from Image, pose, and compact geometry."""
+
+    def __init__(self, *, max_frames: int = 400, source: dict[str, Any] | None = None) -> None:
+        self._lock = threading.Lock()
+        self._max_frames = max_frames
+        self._source = source or {"kind": "m20-graph-agent"}
+        self._frames: dict[int, dict[str, Any]] = {}
+        self._objects: dict[int, dict[str, Any]] = {}
+        self._jpegs: dict[int, str] = {}
+        self._next_id = 0
+
+    def set_source(self, source: dict[str, Any]) -> None:
+        with self._lock:
+            self._source = dict(source)
+
+    def ingest_observation(self, observation: GraphObservation) -> None:
+        """Add one keyframe. Live callbacks and replay both call this."""
+        detections = [self._resolve_center(observation, det) for det in observation.detections]
+        jpeg = _jpeg_b64(observation)
+        with self._lock:
+            visible: list[int] = []
+            for det in detections:
+                oid = self._associate(det)
+                visible.append(oid)
+                self._touch_object(oid, det, observation)
+            room = _room_from_objects(self._objects, visible)
+            regions: dict[str, list[int]] = {}
+            for det, oid in zip(detections, visible, strict=True):
+                if det.bbox is not None:
+                    regions[str(oid)] = [int(value) for value in det.bbox]
+            self._frames[observation.frame_id] = {
+                "frame_id": observation.frame_id,
+                "t": observation.t,
+                "caption": None,
+                "objects": sorted(set(visible)),
+                "room": room,
+                "relations": [],
+                "object_regions": regions,
+            }
+            if jpeg is not None:
+                self._jpegs[observation.frame_id] = jpeg
+            self._trim_locked()
+
+    def apply_rooms(self, rooms_by_oid: dict[int, dict[str, Any]]) -> int:
+        """Write room labels onto objects and refresh frame rooms. Returns filled count."""
+        with self._lock:
+            filled = 0
+            for oid, room in rooms_by_oid.items():
+                obj = self._objects.get(int(oid))
+                if obj is None or not room:
+                    continue
+                obj["room"] = dict(room)
+                filled += 1
+            for frame in self._frames.values():
+                frame["room"] = _room_from_objects(self._objects, list(frame.get("objects") or []))
+            return filled
+
+    def apply_captions(self, captions_by_frame: dict[int, str]) -> int:
+        """Write caption sentences onto keyframes. Returns filled count."""
+        with self._lock:
+            filled = 0
+            for frame_id, caption in captions_by_frame.items():
+                frame = self._frames.get(int(frame_id))
+                text = (caption or "").strip()
+                if frame is None or not text:
+                    continue
+                frame["caption"] = text
+                filled += 1
+            return filled
+
+    def apply_relations(self, edges: list[dict[str, Any]]) -> int:
+        """Write relation snippets onto objects and frames. Returns unique snippet count."""
+        with self._lock:
+            labels = {int(oid): str(obj.get("label") or "?") for oid, obj in self._objects.items()}
+            obj_rel: dict[int, list[str]] = defaultdict(list)
+            snippets: set[str] = set()
+            for edge in edges:
+                snippet = _edge_snippet(edge, labels)
+                snippets.add(snippet)
+                for key in ("a", "b"):
+                    value = edge.get(key)
+                    if value is None:
+                        continue
+                    obj_rel[int(value)].append(snippet)
+            for oid, obj in self._objects.items():
+                obj["relations"] = list(obj_rel.get(int(oid), []))[:32]
+            for frame in self._frames.values():
+                visible = {int(oid) for oid in frame.get("objects") or []}
+                rels: list[str] = []
+                for edge in edges:
+                    endpoints = [
+                        int(value) for value in (edge.get("a"), edge.get("b")) if value is not None
+                    ]
+                    if endpoints and all(oid in visible for oid in endpoints):
+                        rels.append(_edge_snippet(edge, labels))
+                frame["relations"] = rels[:32]
+            return len(snippets)
+
+    def objects_records(self) -> list[dict[str, Any]]:
+        """Compact object rows for the offline places/relations writers."""
+        with self._lock:
+            rows: list[dict[str, Any]] = []
+            for oid, obj in sorted(self._objects.items()):
+                row: dict[str, Any] = {
+                    "id": int(oid),
+                    "label": obj.get("label"),
+                    "kind": obj.get("kind") or "object",
+                    "center": obj.get("center"),
+                }
+                if obj.get("box") is not None:
+                    row["box"] = obj.get("box")
+                rows.append(row)
+            return rows
+
+    def needs_enrichment(self) -> bool:
+        """True when rooms, captions, or relations still look empty."""
+        with self._lock:
+            if not self._frames:
+                return False
+            has_room = any(obj.get("room") for obj in self._objects.values())
+            has_caption = any(frame.get("caption") for frame in self._frames.values())
+            has_relation = any(obj.get("relations") for obj in self._objects.values())
+            return not (has_room and has_caption and has_relation)
+
+    def load_snapshot(self, index: dict[str, Any]) -> None:
+        """Replace the live index with an already-built ``retrieval_index.v1``."""
+        if index.get("schema") not in (None, SCHEMA):
+            raise ValueError(f"unsupported index schema {index.get('schema')!r}")
+        with self._lock:
+            self._source = dict(index.get("source") or self._source)
+            self._frames = {
+                int(frame["frame_id"]): dict(frame) for frame in index.get("frames") or []
+            }
+            self._objects = {}
+            max_id = -1
+            for obj in index.get("objects") or []:
+                oid = int(obj["id"])
+                self._objects[oid] = dict(obj)
+                max_id = max(max_id, oid)
+            self._next_id = max_id + 1
+            self._jpegs = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        """Current ``retrieval_index.v1`` dict."""
+        with self._lock:
+            return self._snapshot_locked()
+
+    def snapshot_json(self) -> str:
+        return json.dumps(self.snapshot())
+
+    def frame_jpeg_b64(self, frame_id: int) -> str:
+        with self._lock:
+            return self._jpegs.get(int(frame_id), "")
+
+    def jpeg_items(self) -> dict[int, str]:
+        """Copy of stored keyframe JPEGs, keyed by frame id."""
+        with self._lock:
+            return dict(self._jpegs)
+
+    def restore_jpegs(self, jpegs: dict[int, str]) -> None:
+        """Replace the in-memory JPEG ring with frames loaded from disk."""
+        with self._lock:
+            self._jpegs = {int(frame_id): payload for frame_id, payload in jpegs.items()}
+
+    def next_frame_id(self) -> int:
+        """Next unused keyframe id after a reload or a live ingest."""
+        with self._lock:
+            if not self._frames:
+                return 0
+            return max(self._frames) + 1
+
+    def has_frames(self) -> bool:
+        with self._lock:
+            return bool(self._frames)
+
+    def has_time(self, t: float, tol: float = 1e-3) -> bool:
+        """Whether a keyframe with this timestamp is already stored."""
+        with self._lock:
+            return any(
+                abs(float(frame.get("t") or 0.0) - float(t)) <= tol
+                for frame in self._frames.values()
+            )
+
+    def labels(self) -> dict[str, int]:
+        counts: dict[str, int] = defaultdict(int)
+        with self._lock:
+            for obj in self._objects.values():
+                counts[str(obj.get("label") or "?")] += 1
+        return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+    def rooms(self) -> list[dict[str, Any]]:
+        grouped: dict[int, dict[str, Any]] = {}
+        with self._lock:
+            for obj in self._objects.values():
+                room = obj.get("room") or {}
+                if not room:
+                    continue
+                rid = int(room["id"])
+                entry = grouped.setdefault(
+                    rid,
+                    {
+                        "id": rid,
+                        "name": room.get("name") or f"room_{rid}",
+                        "n_objects": 0,
+                        "labels": {},
+                    },
+                )
+                entry["n_objects"] += 1
+                label = str(obj.get("label") or "?")
+                labels: dict[str, int] = entry["labels"]
+                labels[label] = labels.get(label, 0) + 1
+        return [grouped[key] for key in sorted(grouped)]
+
+    def objects(self, label: str | None = None, limit: int = 40) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        with self._lock:
+            for oid, obj in sorted(self._objects.items()):
+                if label and str(obj.get("label") or "") != label:
+                    continue
+                frames = list(obj.get("frames") or [])
+                rows.append(
+                    {
+                        "id": oid,
+                        "label": obj.get("label"),
+                        "room": obj.get("room"),
+                        "frames": frames[:12],
+                        "n_frames": len(frames),
+                        "relations": list(obj.get("relations") or [])[:8],
+                        "center": obj.get("center"),
+                    }
+                )
+                if len(rows) >= limit:
+                    break
+        return rows
+
+    def search(self, text: str, k: int = 12) -> list[dict[str, Any]]:
+        query = text.lower().strip()
+        hits: list[tuple[int, int, dict[str, Any]]] = []
+        with self._lock:
+            items = list(self._objects.items())
+        for oid, obj in items:
+            label = str(obj.get("label") or "").lower()
+            score = 0
+            if query and query in label:
+                score = 2
+            elif any(tok and tok in label for tok in query.replace("-", " ").split()):
+                score = 1
+            if score:
+                hits.append((score, oid, obj))
+        hits.sort(key=lambda item: (-item[0], item[1]))
+        return [
+            {
+                "id": oid,
+                "label": obj.get("label"),
+                "room": obj.get("room"),
+                "frames": list(obj.get("frames") or [])[:8],
+            }
+            for _score, oid, obj in hits[:k]
+        ]
+
+    def describe(self, oid: int) -> dict[str, Any]:
+        with self._lock:
+            obj = dict(self._objects.get(int(oid)) or {})
+        if not obj:
+            return {"error": f"unknown object id {oid}"}
+        return {
+            "id": int(oid),
+            "label": obj.get("label"),
+            "kind": obj.get("kind"),
+            "room": obj.get("room"),
+            "center": obj.get("center"),
+            "box": obj.get("box"),
+            "frames": list(obj.get("frames") or []),
+            "relations": list(obj.get("relations") or []),
+            "first_seen": obj.get("first_seen"),
+            "last_seen": obj.get("last_seen"),
+        }
+
+    def related(self, oid: int) -> list[str]:
+        with self._lock:
+            obj = self._objects.get(int(oid)) or {}
+            return list(obj.get("relations") or [])
+
+    def frame_summary(self, frame_id: int) -> dict[str, Any]:
+        with self._lock:
+            frame = self._frames.get(int(frame_id))
+            if frame is None:
+                return {"error": f"unknown frame_id {frame_id}"}
+            return {
+                "frame_id": frame["frame_id"],
+                "t": frame.get("t"),
+                "room": frame.get("room"),
+                "objects": list(frame.get("objects") or []),
+                "relations": list(frame.get("relations") or []),
+                "caption": frame.get("caption"),
+            }
+
+    def look_frames(
+        self,
+        oid: int | None = None,
+        frame_ids: list[int] | None = None,
+        k: int = LOOK_K,
+    ) -> list[dict[str, Any]]:
+        if frame_ids:
+            ids = [int(x) for x in frame_ids][:k]
+        elif oid is not None:
+            with self._lock:
+                obj = self._objects.get(int(oid)) or {}
+                visible = list(obj.get("frames") or [])
+            if not visible:
+                return [{"error": f"object {oid} has no visible frames"}]
+            ids = _pick_frames(visible, k)
+        else:
+            return [{"error": "provide id or frame_ids"}]
+        out: list[dict[str, Any]] = []
+        with self._lock:
+            for frame_id in ids:
+                frame = self._frames.get(frame_id) or {}
+                jpeg = self._jpegs.get(frame_id)
+                row: dict[str, Any] = {
+                    "frame_id": frame_id,
+                    "t": frame.get("t"),
+                    "room": frame.get("room"),
+                    "objects": list(frame.get("objects") or []),
+                }
+                if jpeg:
+                    row["image_b64"] = jpeg
+                else:
+                    row["error"] = "no RGB stored for this frame"
+                out.append(row)
+        return out
+
+    def call_tool(self, name: str, args: dict[str, Any] | None = None) -> Any:
+        """Dispatch one graph tool by the offline EpisodeMemory names."""
+        payload = args or {}
+        if name == "labels":
+            return self.labels()
+        if name == "rooms":
+            return self.rooms()
+        if name == "objects":
+            return self.objects(label=payload.get("label"), limit=int(payload.get("limit") or 40))
+        if name == "search":
+            return self.search(str(payload["text"]), k=int(payload.get("k") or 12))
+        if name == "describe":
+            return self.describe(int(payload["id"]))
+        if name == "related":
+            return self.related(int(payload["id"]))
+        if name == "frame_summary":
+            return self.frame_summary(int(payload["frame_id"]))
+        if name == "look_frames":
+            oid = payload.get("id")
+            return self.look_frames(
+                oid=int(oid) if oid is not None else None,
+                frame_ids=payload.get("frame_ids"),
+                k=int(payload.get("k") or LOOK_K),
+            )
+        raise KeyError(name)
+
+    def _resolve_center(self, observation: GraphObservation, det: GraphDetection) -> GraphDetection:
+        if det.center is not None and det.box is not None:
+            return det
+        if observation.sparse_depth is None or observation.pose is None:
+            return det
+        metric_k = observation.depth_intrinsic
+        if metric_k is None:
+            metric_k = observation.color_intrinsic
+        if metric_k is None:
+            return det
+        center = det.center
+        box = det.box
+        if det.bbox is not None and observation.color is not None:
+            height = int(observation.color.data.shape[0])
+            width = int(observation.color.data.shape[1])
+            shape = (height, width)
+            if center is None:
+                center = lift_bbox(
+                    det.bbox,
+                    shape,
+                    observation.sparse_depth,
+                    observation.pose,
+                    metric_k,
+                )
+            if box is None:
+                box = lift_bbox_box(
+                    det.bbox,
+                    shape,
+                    observation.sparse_depth,
+                    observation.pose,
+                    metric_k,
+                )
+        elif det.uv is not None and center is None:
+            uv = det.uv
+            if observation.color is not None:
+                uv = _scale_uv(
+                    det.uv,
+                    observation.color.data.shape[:2],
+                    observation.sparse_depth.data.shape[:2],
+                )
+                metric_for_point = metric_k
+            else:
+                metric_for_point = observation.color_intrinsic or metric_k
+            center = lift_uv(uv, observation.sparse_depth, observation.pose, metric_for_point)
+        if center is None and box is None:
+            return det
+        return GraphDetection(
+            label=det.label,
+            object_id=det.object_id,
+            center=center,
+            kind=det.kind,
+            uv=det.uv,
+            bbox=det.bbox,
+            box=box,
+            room=det.room,
+        )
+
+    def _associate(self, det: GraphDetection) -> int:
+        if det.object_id is not None:
+            oid = int(det.object_id)
+            self._next_id = max(self._next_id, oid + 1)
+            return oid
+        if det.center is not None:
+            for oid, obj in self._objects.items():
+                if str(obj.get("label") or "") != det.label:
+                    continue
+                center = obj.get("center")
+                if not center:
+                    continue
+                dist = _distance(center, det.center)
+                if dist <= _ASSOCIATE_M:
+                    return oid
+        oid = self._next_id
+        self._next_id += 1
+        return oid
+
+    def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> None:
+        obj = self._objects.get(oid)
+        if obj is None:
+            obj = {
+                "id": oid,
+                "label": det.label,
+                "kind": det.kind,
+                "center": det.center,
+                "box": det.box,
+                "room": None,
+                "frames": [],
+                "relations": [],
+                "views": [],
+                "first_seen": observation.t,
+                "last_seen": observation.t,
+            }
+            self._objects[oid] = obj
+        frames: list[int] = list(obj.get("frames") or [])
+        if observation.frame_id not in frames:
+            frames.append(observation.frame_id)
+            frames.sort()
+        obj["frames"] = frames
+        obj["last_seen"] = observation.t
+        if obj.get("first_seen") is None:
+            obj["first_seen"] = observation.t
+        if det.center is not None:
+            obj["center"] = _mean_center(obj.get("center"), det.center)
+        if det.box is not None:
+            obj["box"] = _merge_box(obj.get("box"), det.box)
+        if det.room is not None:
+            obj["room"] = dict(det.room)
+        if not obj.get("label"):
+            obj["label"] = det.label
+
+    def _trim_locked(self) -> None:
+        if len(self._frames) <= self._max_frames:
+            return
+        drop = sorted(self._frames)[: len(self._frames) - self._max_frames]
+        for frame_id in drop:
+            self._frames.pop(frame_id, None)
+            self._jpegs.pop(frame_id, None)
+        keep = set(self._frames)
+        for obj in self._objects.values():
+            obj["frames"] = [fid for fid in obj.get("frames") or [] if fid in keep]
+
+    def _snapshot_locked(self) -> dict[str, Any]:
+        frames = [self._frames[fid] for fid in sorted(self._frames)]
+        objects = [self._objects[oid] for oid in sorted(self._objects)]
+        visibility = [
+            [int(frame["frame_id"]), int(oid)]
+            for frame in frames
+            for oid in frame.get("objects") or []
+        ]
+        n_caption = sum(1 for frame in frames if frame.get("caption"))
+        relation_edges = {
+            snippet for obj in objects for snippet in obj.get("relations") or [] if snippet
+        }
+        return {
+            "schema": SCHEMA,
+            "source": dict(self._source),
+            "stats": {
+                "n_frames": len(frames),
+                "n_objects": len(objects),
+                "n_visibility": len(visibility),
+                "n_relation_edges": len(relation_edges),
+                "n_frames_with_caption": n_caption,
+            },
+            "frames": frames,
+            "objects": objects,
+            "visibility": visibility,
+        }
+
+
+def _jpeg_b64(observation: GraphObservation) -> str | None:
+    if observation.color is None:
+        return None
+    try:
+        encoded = observation.color.to_jpeg_bytes(quality=80)
+    except Exception:
+        return None
+    if not encoded:
+        return None
+    return base64.b64encode(encoded).decode("ascii")
+
+
+def _distance(a: list[float], b: list[float]) -> float:
+    dx = float(a[0]) - float(b[0])
+    dy = float(a[1]) - float(b[1])
+    dz = float(a[2]) - float(b[2])
+    return float((dx * dx + dy * dy + dz * dz) ** 0.5)
+
+
+def _mean_center(old: list[float] | None, new: list[float]) -> list[float]:
+    if not old:
+        return [float(new[0]), float(new[1]), float(new[2])]
+    return [
+        (float(old[0]) + float(new[0])) / 2.0,
+        (float(old[1]) + float(new[1])) / 2.0,
+        (float(old[2]) + float(new[2])) / 2.0,
+    ]
+
+
+def _merge_box(old: list[list[float]] | None, new: list[list[float]]) -> list[list[float]]:
+    if not old:
+        return [
+            [float(new[0][0]), float(new[0][1]), float(new[0][2])],
+            [float(new[1][0]), float(new[1][1]), float(new[1][2])],
+        ]
+    return [
+        [
+            min(float(old[0][0]), float(new[0][0])),
+            min(float(old[0][1]), float(new[0][1])),
+            min(float(old[0][2]), float(new[0][2])),
+        ],
+        [
+            max(float(old[1][0]), float(new[1][0])),
+            max(float(old[1][1]), float(new[1][1])),
+            max(float(old[1][2]), float(new[1][2])),
+        ],
+    ]
+
+
+def _edge_snippet(edge: dict[str, Any], labels: dict[int, str]) -> str:
+    a, b = edge.get("a"), edge.get("b")
+    la = edge.get("a_label") or (labels.get(int(a)) if a is not None else None) or "?"
+    lb = edge.get("b_label") or (labels.get(int(b)) if b is not None else "surface")
+    rel = edge.get("type") or "related"
+    a_s = f"{la}-{a}" if a is not None else str(la)
+    b_s = f"{lb}-{b}" if b is not None else str(lb)
+    return f"{a_s} {rel} {b_s}"
+
+
+def _room_from_objects(
+    objects: dict[int, dict[str, Any]], visible: list[int]
+) -> dict[str, Any] | None:
+    for oid in visible:
+        room = (objects.get(oid) or {}).get("room")
+        if room:
+            return dict(room)
+    return None
+
+
+def _scale_uv(
+    uv: tuple[int, int],
+    color_hw: tuple[int, ...],
+    depth_hw: tuple[int, ...],
+) -> tuple[int, int]:
+    color_h, color_w = int(color_hw[0]), int(color_hw[1])
+    depth_h, depth_w = int(depth_hw[0]), int(depth_hw[1])
+    if color_w <= 0 or color_h <= 0:
+        return uv
+    u = int(np.clip(round(uv[0] * depth_w / color_w), 0, max(depth_w - 1, 0)))
+    v = int(np.clip(round(uv[1] * depth_h / color_h), 0, max(depth_h - 1, 0)))
+    return u, v
+
+
+def _pick_frames(ids: list[int], k: int) -> list[int]:
+    if len(ids) <= k:
+        return ids
+    pick = {ids[0], ids[len(ids) // 2], ids[-1]}
+    for frame_id in ids:
+        if len(pick) >= k:
+            break
+        pick.add(frame_id)
+    return sorted(pick)[:k]

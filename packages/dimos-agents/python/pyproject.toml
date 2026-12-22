@@ -112,8 +112,10 @@ DEP002 = [
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - whisper is the other backend of speech to text. No package requires it.
-DEP001 = ["pytest", "pytest_mock", "whisper"]
-DEP003 = ["pytest", "pytest_mock", "whisper"]
+# OneFormer is an optional graph segmenter. It loads torch and transformers
+# only when those packages are installed; otherwise the backend soft-fails.
+DEP001 = ["pytest", "pytest_mock", "whisper", "torch", "transformers"]
+DEP003 = ["pytest", "pytest_mock", "whisper", "torch", "transformers"]
 
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
