@@ -1,0 +1,205 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""One Dex1-1 on the official service's DDS interface; no serial ownership.
+
+An opening is 0..1. Joint feedback is the vendor finger model in meters;
+motor_state preserves the actual output-shaft radians and torque. The service
+does not expose motor faults or serial feedback age, so neither is inferred.
+"""
+
+from abc import abstractmethod
+import asyncio
+from collections.abc import AsyncIterator
+import math
+import threading
+import time
+from typing import Any, ClassVar, Literal
+
+from pydantic import Field
+
+from dimos.control.connection.connection_module import ConnectionConfig, ConnectionModule, Values
+from dimos.control.contract.keys import Interface
+from dimos.core.core import rpc
+from dimos.core.stream import In, Out
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
+from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_MODEL, DEX1_USD, FINGER_NAMES
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.assets.model import RobotModel, UsdModel
+
+
+class Dex1Config(HardwareModuleConfig, ConnectionConfig):
+    usd: UsdModel = DEX1_USD
+    model: RobotModel | None = DEX1_MODEL
+    source: str = "dex1"
+    side: Literal["left", "right"]
+    network_interface: str = "eth0"
+    domain_id: int = Field(default=0, ge=0)
+    joint_commands: dict[str, tuple[Interface, ...]] = {"finger_1": (Interface.POSITION,)}
+    calibration: Dex1Calibration = Field(default_factory=Dex1Calibration)
+    kp: float = Field(default=5.0, gt=0, le=5, allow_inf_nan=False)
+    kd: float = Field(default=0.05, ge=0, le=0.05, allow_inf_nan=False)
+    motor_velocity_limit: float = Field(default=3.0, gt=0, le=5, allow_inf_nan=False)
+    deadman_timeout_s: float = Field(default=0.15, gt=0, le=1, allow_inf_nan=False)
+    feedback_timeout_s: float = Field(default=0.15, gt=0, le=1, allow_inf_nan=False)
+    tf_frames_local: dict[str, str] = {"base_link": "dex1/base"}
+
+
+class Dex1Base(HardwareModule, ConnectionModule):
+    config: Dex1Config
+    feedback_source: ClassVar[str] = "dds"
+    position_command: In[JointState]
+    gripper_command: In[Float32]
+    joint_state: Out[JointState]
+    motor_state: Out[JointState]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._reading_lock = threading.Lock()
+        self._reading: tuple[float, float, float, float] | None = None
+        self._target: tuple[float, float] | None = None
+        self._estopped = False
+
+    def receive_motor(self, q: float, dq: float, tau: float) -> None:
+        if not all(math.isfinite(value) for value in (q, dq, tau)):
+            return
+        with self._reading_lock:
+            self._reading = (q, dq, tau, time.monotonic())
+
+    def write(self, values: Values) -> None:
+        if self._estopped:
+            raise RuntimeError("Dex1 emergency stop is latched; restart the stack")
+        now = time.monotonic()
+        with self._reading_lock:
+            reading = self._reading
+        if reading is None or now - reading[3] > self.config.feedback_timeout_s:
+            raise RuntimeError("Dex1 feedback is absent or stale")
+        requested = self.config.calibration.motor_position(
+            values[f"{self.config.source}/finger_1/position"]
+        )
+        calibration = self.config.calibration
+        if not calibration.command_closed_rad <= requested <= calibration.command_open_rad:
+            raise ValueError("Dex1 target is outside the configured output-shaft limits")
+        previous, elapsed = (
+            (reading[0], 0.02)
+            if self._target is None
+            else (self._target[0], min(now - self._target[1], self.config.deadman_timeout_s))
+        )
+        step = self.config.motor_velocity_limit * elapsed
+        target = previous + max(-step, min(step, requested - previous))
+        self._send(target, self.config.kp, self.config.kd)
+        self._target = (target, now)
+
+    @abstractmethod
+    def _send(self, q: float, kp: float, kd: float) -> None:
+        """Send an output-shaft target and gains; zero gains remove effort."""
+
+    def halt(self) -> None:
+        self._target = None
+        # The vendor service ignores DDS mode. Zero every effort term now;
+        # its own 1 s subscriber timeout subsequently switches to BRAKE.
+        self._send(0.0, 0.0, 0.0)
+
+    @rpc
+    def set_estop(self, estopped: bool) -> bool:
+        """Latch zero effort and reject further targets until the stack restarts."""
+        with self._hardware_lock:
+            if not estopped:
+                if self._estopped:
+                    raise RuntimeError("Dex1 emergency stop is latched; restart the stack")
+                return True
+            self._estopped = True
+            self.halt()
+        return True
+
+    async def handle_gripper_command(self, message: Float32) -> None:
+        motor = self.config.calibration.opening_position(message.data)
+        self.command(
+            {
+                f"{self.config.source}/finger_1/position": self.config.calibration.finger_position(
+                    motor
+                )
+            }
+        )
+
+    async def handle_position_command(self, message: JointState) -> None:
+        expected = f"{self.config.source}/finger_1"
+        if list(message.name) != [expected] or len(message.position) != 1:
+            raise ValueError(f"Dex1 commands need exactly one position for {expected}")
+        self.command({f"{expected}/position": float(message.position[0])})
+
+    async def main(self) -> AsyncIterator[None]:
+        publishing = asyncio.create_task(self._publish_readings())
+        try:
+            yield
+        finally:
+            publishing.cancel()
+            await asyncio.gather(publishing, return_exceptions=True)
+
+    async def _publish_readings(self) -> None:
+        previous = 0.0
+        while True:
+            with self._reading_lock:
+                reading = self._reading
+            if reading is not None and reading[3] > previous:
+                q, dq, tau, previous = reading
+                stamp = time.time() - (time.monotonic() - previous)
+                source = self.config.source
+                calibration = self.config.calibration
+                self.motor_state.publish(
+                    JointState(
+                        ts=stamp,
+                        name=[f"{source}/motor"],
+                        position=[q],
+                        velocity=[dq],
+                        effort=[tau],
+                    )
+                )
+                positions = dict.fromkeys(FINGER_NAMES, calibration.finger_position(q))
+                self.joint_state.publish(
+                    JointState(
+                        ts=stamp,
+                        name=[f"{source}/{name}" for name in FINGER_NAMES],
+                        position=list(positions.values()),
+                        velocity=[dq * calibration.meters_per_radian] * 2,
+                    )
+                )
+                edges = self.tf_usd.moving_transforms(
+                    {f"{name}_joint": position for name, position in positions.items()}
+                )
+                self.tf.publish(TFMessage(*self._usd_edges_as_namespaced_transforms(edges, stamp)))
+            if reading is None or time.monotonic() - reading[3] > self.config.feedback_timeout_s:
+                with self._hardware_lock:
+                    if self._target is not None:
+                        self.halt()
+            await asyncio.sleep(0.02)
+
+    @rpc
+    def dex1_status(self) -> dict[str, Any]:
+        with self._reading_lock:
+            reading = self._reading
+        age = None if reading is None else time.monotonic() - reading[3]
+        return {
+            "side": self.config.side,
+            "estopped": self._estopped,
+            "feedback_source": self.feedback_source,
+            "feedback_age_s": age,
+            "feedback_fresh": age is not None and age <= self.config.feedback_timeout_s,
+            "motor_fault": None,
+            "serial_feedback_age_s": None,
+            "motor_position_rad": None if reading is None else reading[0],
+        }

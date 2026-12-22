@@ -22,6 +22,7 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 
 from contextlib import ExitStack
 from pathlib import Path
+import sys
 import uuid
 
 import pytest
@@ -196,3 +197,18 @@ def command(motor_commands):
         )
 
     return make
+
+
+@pytest.fixture(scope="session")
+def renders() -> None:
+    """Skip a test that renders where no GL backend renders, as GitHub-hosted runners and a headless Mac."""
+    mujoco = pytest.importorskip("mujoco")
+    gl_errors: tuple[type[Exception], ...] = (mujoco.FatalError,)
+    if sys.platform == "darwin":
+        from mujoco.cgl.cgl import CGLError
+
+        gl_errors = (*gl_errors, CGLError)
+    try:
+        mujoco.Renderer(mujoco.MjModel.from_xml_string("<mujoco/>"), 8, 8).close()
+    except gl_errors as error:
+        pytest.skip(f"no GL backend renders here: {error}")

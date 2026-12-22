@@ -257,23 +257,14 @@ def blueprint_source(name: str) -> dict[str, Any]:
 
 
 def params(function: Any) -> list[dict[str, Any]]:
+    # This module also runs in the standalone gateway without DimOS installed.
+    # Parameter reflection happens only inside its DimOS interpreter child.
+    from dimos.core.introspection.module.info import describe_parameters
+
     try:
-        signature = inspect.signature(function)
+        return describe_parameters(function)
     except (TypeError, ValueError):
         return []
-    return [
-        {
-            "name": name,
-            "type": None
-            if param.annotation is inspect.Parameter.empty
-            else getattr(param.annotation, "__name__", str(param.annotation)),
-            "default": None if param.default is inspect.Parameter.empty else repr(param.default),
-            "required": param.default is inspect.Parameter.empty,
-            "choices": choices(param.annotation),
-        }
-        for name, param in signature.parameters.items()
-        if name not in ("self", "cls")
-    ]
 
 
 def return_type(function: Any) -> str | None:

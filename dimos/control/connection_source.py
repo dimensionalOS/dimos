@@ -220,7 +220,7 @@ class ConnectionSource:
                 self._readers[port] = _read_joint_state
                 groups = [tuple(joint.state_keys.values()) for joint in self._joints]
             elif port == IMU:
-                self._readers[port] = _reader(imu_to_values, imu, robot)
+                self._readers[port] = _reader(imu_to_values, imu, robot, config.imu_frame)
                 groups = [(sensor.key,) for sensor in self._sensors]
             else:
                 raise ValueError(
@@ -362,6 +362,12 @@ class ConnectionSource:
             return len(self._reported) == len(self._needed) and all(
                 now - self._port_receipts[port] <= self._timeout for port in self._needed
             )
+
+    def reading_ages(self) -> dict[str, float]:
+        """Seconds since each port's latest accepted reading, on the receiver clock."""
+        now = time.monotonic()
+        with self._lock:
+            return {port: now - received for port, received in self._port_receipts.items()}
 
     def unreported(self) -> list[str]:
         """The reading ports nothing has ever arrived on, e.g. ["joint_state"]. A
@@ -528,7 +534,7 @@ def _within(value: float, limit: Limits) -> bool:
 
 
 def _reader(
-    convert: Callable[[Any, Any], Values], part: Any, robot: str
+    convert: Callable[[Any, Any], Values], part: Any, robot: str, expected_frame: str | None = None
 ) -> Callable[[Any], Values]:
     """``convert(msg, part)`` for a message in one of this robot's frames.
 
@@ -540,7 +546,10 @@ def _reader(
 
     def read(msg: Any) -> Values:
         frame = getattr(msg, "frame_id", "")
-        if SEPARATOR in frame and not frame.startswith(f"{robot}{SEPARATOR}"):
+        if expected_frame is not None:
+            if frame != expected_frame:
+                raise ValueError(f"expected IMU frame {expected_frame!r}, got {frame!r}")
+        elif SEPARATOR in frame and not frame.startswith(f"{robot}{SEPARATOR}"):
             raise ValueError(f"frame {frame!r} is another robot's")
         return convert(msg, part)
 

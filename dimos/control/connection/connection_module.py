@@ -61,6 +61,9 @@ class ConnectionConfig(ModuleConfig):
     model: RobotModel | None = None
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     deadman_timeout_s: float = 0.1
+    # An explicitly mounted IMU can live under a different TF namespace than
+    # this connection's logical joint source. None retains the source-prefix rule.
+    imu_frame: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +265,7 @@ class ConnectionModule(Module, ABC):
             seq = self._command_seq
         self._on_loop(lambda: self._arm_deadman(seq))
 
-    def frame(self, name: str) -> str:
+    def reading_frame(self, name: str) -> str:
         """The frame to stamp a reading with: ``name`` behind ``frame_id_prefix``,
         e.g. "go2b/odom", or just "odom" without one."""
         return f"{self.frame_id_prefix}/{name}" if self.frame_id_prefix else name

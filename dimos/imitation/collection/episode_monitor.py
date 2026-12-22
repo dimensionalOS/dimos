@@ -61,7 +61,23 @@ def _default_button_map() -> dict[EpisodeCommand, str]:
 
 class EpisodeMonitorModuleConfig(ModuleConfig):
     button_map: dict[EpisodeCommand, str] = Field(default_factory=_default_button_map)
+    # Chord-aware bindings fire on release so staggered chord presses cannot
+    # accidentally save or discard before the remaining buttons arrive.
+    reserved_button_chords: list[list[str]] = Field(default_factory=list)
     task: str
+
+    @field_validator("reserved_button_chords")
+    @classmethod
+    def _validate_chords(cls, value: list[list[str]]) -> list[list[str]]:
+        for chord in value:
+            resolved = [BUTTON_ALIASES.get(button, button) for button in chord]
+            if (
+                len(set(resolved)) < 2
+                or len(resolved) != len(set(resolved))
+                or any(button not in Buttons.BITS for button in resolved)
+            ):
+                raise ValueError("reserved chords need at least two distinct WebXR buttons")
+        return value
 
     @field_validator("task")
     @classmethod
@@ -105,6 +121,7 @@ class EpisodeMonitorModule(Module):
         self._transition_lock = threading.Lock()
         self._stopping = False
         self._last_buttons = 0
+        self._chord_buttons = 0
         self._input_subscriptions: list[DisposableBase] = []
 
     @rpc
@@ -135,7 +152,7 @@ class EpisodeMonitorModule(Module):
     # ── port handlers ────────────────────────────────────────────────────────
 
     def _on_buttons(self, msg: Buttons) -> None:
-        """Detect raw rising edges, preserving short taps without held repeats."""
+        """Detect taps; reserved chords suppress their constituent actions."""
         ts = time.time()
         fired: list[EpisodeCommand] = []
         with self._lock:
@@ -143,10 +160,22 @@ class EpisodeMonitorModule(Module):
                 return
             observed = msg.data & Buttons.DIGITAL_MASK
             pressed = observed & ~self._last_buttons
+            released = self._last_buttons & ~observed
             self._last_buttons = observed
+            for chord in self.config.reserved_button_chords:
+                mask = sum(
+                    1 << Buttons.BITS[BUTTON_ALIASES.get(button, button)] for button in set(chord)
+                )
+                if observed & mask == mask:
+                    self._chord_buttons |= mask
+            edges = (
+                released & ~self._chord_buttons if self.config.reserved_button_chords else pressed
+            )
+            if not (self._chord_buttons & observed):
+                self._chord_buttons = 0
             for event_name, alias_or_attr in self.config.button_map.items():
                 attr = BUTTON_ALIASES.get(alias_or_attr, alias_or_attr)
-                if pressed & (1 << Buttons.BITS[attr]):
+                if edges & (1 << Buttons.BITS[attr]):
                     fired.append(event_name)
         for event_name in fired:
             self._transition(event_name, ts)

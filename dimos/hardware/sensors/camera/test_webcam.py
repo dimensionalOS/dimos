@@ -38,6 +38,12 @@ def test_camera_config_parses_nested_webcam_settings() -> None:
     assert config.hardware.camera_index == 2
 
 
+@pytest.mark.parametrize("device", ["", "   "])
+def test_empty_device_binding_is_rejected_before_camera_start(device: str) -> None:
+    with pytest.raises(ValueError, match="non-empty device path"):
+        WebcamConfig(camera_index=device)
+
+
 def test_camera_can_stop_before_start() -> None:
     camera = WebcamModule()
 
@@ -164,3 +170,86 @@ def test_module_uses_configured_webcam_and_stops_it_once(camera_module, mocker):
     publish.assert_called_once()
     assert isinstance(publish.call_args.args[0], CameraInfo)
     webcam.stop.assert_called_once_with()
+
+
+def test_v4l2_sets_single_frame_buffer_before_mode_setup(mocker: pytest_mock.MockerFixture) -> None:
+    capture = mocker.patch("cv2.VideoCapture").return_value
+    capture.isOpened.return_value = True
+    capture.get.side_effect = [15.0, 640.0, 480.0]
+    mocker.patch("sys.platform", "linux")
+    mocker.patch("dimos.hardware.sensors.camera.webcam.threading.Thread")
+    webcam = Webcam(
+        camera_index="/dev/v4l/by-id/usb-JR0001-video-index0", width=640, height=480, fps=15.0
+    )
+
+    webcam.start()
+
+    assert capture.set.call_args_list == [
+        call(cv2.CAP_PROP_BUFFERSIZE, 1),
+        call(cv2.CAP_PROP_FRAME_WIDTH, 640),
+        call(cv2.CAP_PROP_FRAME_HEIGHT, 480),
+        call(cv2.CAP_PROP_FPS, 15.0),
+    ]
+    assert webcam._v4l2_backend is True
+    assert webcam._negotiated_fps == 15.0
+
+
+def test_v4l2_vsync_paced_loop_skips_software_sleep(mocker: pytest_mock.MockerFixture) -> None:
+    webcam = Webcam(camera_index="/dev/video0", width=640, height=480, fps=15.0)
+    webcam._capture = mocker.MagicMock()
+    webcam._v4l2_backend = True
+    webcam._negotiated_fps = 15.0
+    wait_spy = mocker.spy(webcam._stop_event, "wait")
+
+    reads = 0
+
+    def fake_capture():
+        nonlocal reads
+        reads += 1
+        if reads >= 2:
+            webcam._stop_event.set()
+        return mocker.MagicMock()
+
+    mocker.patch.object(webcam, "capture_frame", side_effect=fake_capture)
+    webcam._capture_loop()
+
+    assert reads == 2
+    wait_spy.assert_not_called()
+
+
+def test_v4l2_faster_camera_drains_with_grab_instead_of_sleeping(
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    webcam = Webcam(camera_index="/dev/video0", width=640, height=480, fps=15.0)
+    capture = mocker.MagicMock()
+    webcam._capture = capture
+    webcam._v4l2_backend = True
+    webcam._negotiated_fps = 30.0
+    wait_spy = mocker.spy(webcam._stop_event, "wait")
+
+    now = [100.0]
+
+    def fake_time():
+        return now[0]
+
+    def fake_grab():
+        now[0] += 0.04
+        return True
+
+    reads = 0
+
+    def fake_capture():
+        nonlocal reads
+        reads += 1
+        if reads >= 2:
+            webcam._stop_event.set()
+        return mocker.MagicMock()
+
+    capture.grab.side_effect = fake_grab
+    mocker.patch("dimos.hardware.sensors.camera.webcam.time.time", side_effect=fake_time)
+    mocker.patch.object(webcam, "capture_frame", side_effect=fake_capture)
+    webcam._capture_loop()
+
+    assert reads == 2
+    assert capture.grab.call_count >= 1
+    wait_spy.assert_not_called()

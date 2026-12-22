@@ -33,6 +33,8 @@ logger = setup_logger()
 
 def _parse_camera_device(value: Any) -> Any:
     if isinstance(value, str):
+        if not value.strip():
+            raise ValueError("camera_index requires a device index or a non-empty device path")
         try:
             return int(value)
         except ValueError:
@@ -48,6 +50,7 @@ class WebcamConfig(CameraConfig):
     width: int = 640
     height: int = 480
     fps: float = 15.0
+    buffer_size: int | None = 1  # Minimal V4L2 ring buffer to avoid multi-frame stale lag
     camera_info: CameraInfo = Field(default_factory=CameraInfo)
     frame_id_prefix: str | None = None
     stereo_slice: Literal["left", "right"] | None = None  # For stereo cameras
@@ -63,6 +66,8 @@ class Webcam(CameraHardware):
         self._stop_event = threading.Event()
         self._observer = None
         self._emitted_size: tuple[int, int] | None = None
+        self._v4l2_backend = False
+        self._negotiated_fps = 0.0
 
     @cache
     def image_stream(self) -> Observable[Image]:
@@ -105,17 +110,28 @@ class Webcam(CameraHardware):
             raise RuntimeError(f"Failed to open camera {self.config.camera_index}")
 
         # Set camera properties
+        self._v4l2_backend = backend == cv2.CAP_V4L2
+        if (
+            self._v4l2_backend
+            and self.config.buffer_size is not None
+            and self.config.buffer_size > 0
+        ):
+            self._capture.set(cv2.CAP_PROP_BUFFERSIZE, self.config.buffer_size)  # type: ignore[attr-defined]
         self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.width)  # type: ignore[attr-defined]
         self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.height)  # type: ignore[attr-defined]
         if self.config.fps > 0:
             self._capture.set(cv2.CAP_PROP_FPS, self.config.fps)  # type: ignore[attr-defined]
+        negotiated_fps = self._capture.get(cv2.CAP_PROP_FPS)  # type: ignore[attr-defined]
+        self._negotiated_fps = (
+            float(negotiated_fps) if isinstance(negotiated_fps, (int, float)) else 0.0
+        )
         logger.info(
             "Webcam %s requested %.1fHz %dx%d; negotiated %.1fHz %dx%d",
             self.config.camera_index,
             self.config.fps,
             self.config.width,
             self.config.height,
-            self._capture.get(cv2.CAP_PROP_FPS),  # type: ignore[attr-defined]
+            negotiated_fps,
             round(self._capture.get(cv2.CAP_PROP_FRAME_WIDTH)),  # type: ignore[attr-defined]
             round(self._capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),  # type: ignore[attr-defined]
         )
@@ -179,8 +195,15 @@ class Webcam(CameraHardware):
         return image
 
     def _capture_loop(self) -> None:
-        """Capture frames at the configured frequency"""
+        """Capture frames at the configured frequency without building a stale V4L2 queue."""
         frame_interval = 0.0 if self.config.fps <= 0 else 1.0 / self.config.fps
+        # When V4L2 hardware VSYNC already runs at (or below) the requested fps, sleeping on top of
+        # capture.read() drifts behind hardware VSYNC and permanently fills the driver ring buffer.
+        vsync_paced = (
+            self._v4l2_backend
+            and self.config.fps > 0
+            and 0.0 < self._negotiated_fps <= self.config.fps * 1.05
+        )
         next_frame_time = time.time()
 
         while self._capture and not self._stop_event.is_set():
@@ -191,9 +214,18 @@ class Webcam(CameraHardware):
                 self._observer.on_next(image)
 
             # Wait for next frame time or until stopped
-            if frame_interval <= 0:
+            if frame_interval <= 0 or vsync_paced:
                 continue
             next_frame_time += frame_interval
+            if self._v4l2_backend:
+                # Hardware runs faster than target fps: drain intermediate frames with grab()
+                # rather than sleeping so the next read() returns the freshest frame, not a queued one.
+                while not self._stop_event.is_set() and time.time() < next_frame_time:
+                    if not self._capture.grab():  # type: ignore[attr-defined]
+                        break
+                if time.time() - next_frame_time > frame_interval:
+                    next_frame_time = time.time()
+                continue
             sleep_time = next_frame_time - time.time()
             if sleep_time > 0:
                 # Use event.wait so we can be interrupted by stop

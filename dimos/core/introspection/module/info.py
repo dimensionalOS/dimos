@@ -18,8 +18,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import Enum
 import inspect
-from typing import TYPE_CHECKING, Any, NamedTuple, get_type_hints
+import types
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 if TYPE_CHECKING:
     from dimos.core.stream import StreamDirection, TransportSpec
@@ -70,6 +82,17 @@ class StreamInfo:
     channel: str | None = None
 
 
+@dataclass(frozen=True)
+class ChoicesFrom:
+    """A read-only, zero-argument method supplying a parameter's finite choices.
+
+    Use in ``Annotated``. The provider returns a list of values or a label-to-value
+    mapping. Introspection reports its name; it never invokes the provider itself.
+    """
+
+    method: str
+
+
 @dataclass
 class ParamInfo:
     """Information about an RPC parameter."""
@@ -80,6 +103,8 @@ class ParamInfo:
     kind: str | None = None
     # The type itself for a plain type or a message class, else object.
     annotation: type[Any] | None = object
+    choices: list[Any] | None = None
+    choices_from: str | None = None
 
     def __repr__(self) -> str:
         value = self.name
@@ -140,10 +165,10 @@ class ModuleInfo:
         return f"<Module {instance_name} ({class_name}), rpcs={len(self.rpcs)}>"
 
 
-def _resolved_hints(fn: Callable) -> dict[str, object]:  # type: ignore[type-arg]
+def _resolved_hints(fn: Callable) -> dict[str, Any]:  # type: ignore[type-arg]
     """The type hints of a callable, without any that cannot be resolved."""
     try:
-        return get_type_hints(fn)
+        return get_type_hints(fn, include_extras=True)
     except Exception:
         pass
     # One hint failed, so resolve each alone.
@@ -179,9 +204,20 @@ def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
     for pname, p in sig.parameters.items():
         if pname == "self":
             continue
+        annotation = hints.get(pname, p.annotation)
+        choice_source = None
+        if get_origin(annotation) is Annotated:
+            annotation, *metadata = get_args(annotation)
+            choice_source = next(
+                (item.method for item in metadata if isinstance(item, ChoicesFrom)), None
+            )
         type_name = None
-        if p.annotation != inspect.Parameter.empty:
-            type_name = getattr(p.annotation, "__name__", str(p.annotation))
+        if annotation != inspect.Parameter.empty:
+            type_name = (
+                str(annotation).removeprefix("typing.")
+                if get_origin(annotation) is not None
+                else getattr(annotation, "__name__", str(annotation))
+            )
         default = None
         if p.default != inspect.Parameter.empty:
             default = str(p.default)
@@ -191,7 +227,9 @@ def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
                 type_name=type_name,
                 default=default,
                 kind=p.kind.name,
-                annotation=_portable(hints.get(pname, object)),
+                annotation=_portable(annotation),
+                choices=finite_choices(annotation),
+                choices_from=choice_source,
             )
         )
 
@@ -207,6 +245,46 @@ def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
         signature=str(sig),
         return_annotation=_portable(hints.get("return", object)),
     )
+
+
+def finite_choices(annotation: Any) -> list[Any] | None:
+    """Literal/Enum values, including nullable unions only when every branch is finite."""
+    if get_origin(annotation) is Annotated:
+        return finite_choices(get_args(annotation)[0])
+    if get_origin(annotation) is Literal:
+        return [value.value if isinstance(value, Enum) else value for value in get_args(annotation)]
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return [member.value for member in annotation]
+    if annotation is type(None):
+        return [None]
+    if get_origin(annotation) in (Union, types.UnionType):
+        groups = [
+            [True, False] if arg is bool else finite_choices(arg) for arg in get_args(annotation)
+        ]
+        if all(group is not None for group in groups):
+            return list(
+                dict.fromkeys(value for group in groups if group is not None for value in group)
+            )
+    return None
+
+
+def describe_parameters(fn: Callable) -> list[dict[str, Any]]:  # type: ignore[type-arg]
+    """JSON-compatible parameter metadata shared by RPC and task form renderers."""
+    sig = inspect.signature(fn)
+    return [
+        {
+            "name": p.name,
+            "type": p.type_name,
+            "default": None
+            if sig.parameters[p.name].default is inspect.Parameter.empty
+            else repr(sig.parameters[p.name].default),
+            "required": sig.parameters[p.name].default is inspect.Parameter.empty,
+            "choices": p.choices,
+            **({"choices_from": p.choices_from} if p.choices_from else {}),
+        }
+        for p in extract_rpc_info(fn).params
+        if p.name != "cls"
+    ]
 
 
 def extract_skill_info(fn: Callable) -> SkillInfo:  # type: ignore[type-arg]
