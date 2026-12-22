@@ -24,9 +24,9 @@ component_management:
     - component_id: tests
       name: Tests
       paths:
-        - "dimos/**/test_*.py"
-        - "dimos/**/conftest.py"
-        - "dimos/e2e_tests/**"
+        - "packages/**/test_*.py"
+        - "packages/**/conftest.py"
+        - "packages/app/python/dimos/e2e_tests/**"
 
 comment:
   layout: "newheader, diff, components, flags, files"
