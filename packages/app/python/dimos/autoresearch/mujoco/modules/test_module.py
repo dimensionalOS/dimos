@@ -208,7 +208,8 @@ class Autoresearch:
         return Session(self.dir)
 
     def done(self) -> bool:
-        return not self.module.status().busy
+        # The trial thread clears this last, after its final status and stop_tool.
+        return self.module._thread is None
 
 
 @pytest.fixture
@@ -390,6 +391,7 @@ def test_start_actor_runs_it_on_a_thread_and_reports_how_it_ended(
     autoresearch: Autoresearch, mocker: pytest_mock.MockerFixture
 ) -> None:
     seen: dict[str, object] = {}
+    finish = threading.Event()
 
     def fake(
         mcp_url: str,
@@ -403,6 +405,7 @@ def test_start_actor_runs_it_on_a_thread_and_reports_how_it_ended(
         stop: threading.Event,
     ) -> object:
         seen.update(mcp_url=mcp_url, model=model, provider=provider, run_dir=run_dir)
+        assert finish.wait(10.0)
         return TrajectoryBuilder("go", name="t", model=model).build("answer")
 
     mocker.patch("dimos.autoresearch.mujoco.modules.module.run_actor", fake)
@@ -412,7 +415,8 @@ def test_start_actor_runs_it_on_a_thread_and_reports_how_it_ended(
         "claude-sonnet-4-5",
         "anthropic",
     )
-    wait_until(lambda: autoresearch.module.status().actor == "done", timeout=5.0)
+    finish.set()
+    wait_until(lambda: autoresearch.statuses[-1].actor == "done", timeout=5.0)
     assert seen == {
         "mcp_url": "http://autoresearch/mcp",
         "model": "claude-sonnet-4-5",
