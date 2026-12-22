@@ -350,8 +350,9 @@ From release check 5.6. Time: 4 minutes.
    cd ~/work
    script -qfec "timeout -s INT 12 dimos spy --transport zenoh" spy_raw.txt < /dev/null > /dev/null 2>&1; echo "exit=$?"
    sed 's/\x1b\[[0-9;?<>=]*[a-zA-Z]//g' spy_raw.txt | tr '\r' '\n' > spy.txt
-   grep -aE "zenoh +dimos/(odom|color_image|lidar) " spy.txt | tail -3
-   for t in odom color_image lidar; do echo "$t=$(grep -acE "zenoh +dimos/$t +[a-z_]+\.[A-Za-z0-9]+ +[0-9]" spy.txt)"; done
+   row='(^| )zenoh +[0-9]+[.][0-9] +(-|[0-9]+ms|[0-9]+[.][0-9]s) +[0-9]+([.][0-9])?s +dimos(-domains/[A-Za-z0-9_.-]+)?/'
+   grep -aE "$row(odom|color_image|lidar)( |$)" spy.txt | tail -3
+   for topic in odom color_image lidar; do echo "$topic=$(grep -acE "$row$topic( |$)" spy.txt)"; done
    ```
 
 5. Stop it. Start the simulation on LCM.
@@ -386,8 +387,9 @@ From release check 5.6. Time: 4 minutes.
    cd ~/work
    script -qfec "timeout -s INT 12 dimos spy --transport lcm" spy_lcm_raw.txt < /dev/null > /dev/null 2>&1; echo "exit=$?"
    sed 's/\x1b\[[0-9;?<>=]*[a-zA-Z]//g' spy_lcm_raw.txt | tr '\r' '\n' > spy_lcm.txt
-   grep -aE "lcm +/(odom|color_image|lidar) " spy_lcm.txt | tail -3
-   for t in odom color_image lidar; do echo "$t=$(grep -acE "lcm +/$t +[a-z_]+\.[A-Za-z0-9]+ +[0-9]" spy_lcm.txt)"; done
+   row='(^| )lcm +[0-9]+[.][0-9] +(-|[0-9]+ms|[0-9]+[.][0-9]s) +[0-9]+([.][0-9])?s +/'
+   grep -aE "$row(odom|color_image|lidar)( |$)" spy_lcm.txt | tail -3
+   for topic in odom color_image lidar; do echo "$topic=$(grep -acE "$row$topic( |$)" spy_lcm.txt)"; done
    ```
 
 Pass:
@@ -395,10 +397,10 @@ Pass:
 - Step 1 prints `exit=0`.
 - Step 2 prints `exit=124`, then a number of 5 or more (measured 19 to 28).
 - Step 3 prints no line with `failed`. It prints `Sent to /cmd_vel: Twist:`. It prints `received=` with a number from 1 to 20. See the known issue.
-- Step 4 prints `exit=124`, then up to three table lines with `zenoh`, a topic such as `dimos/odom`, its type such as `geometry_msgs.PoseStamped` and two numbers, then `odom=`, `color_image=` and `lidar=` each with a number of 1 or more (measured 20 to 22).
+- Step 4 prints `exit=124`, then up to three rows with `zenoh`, `Hz`, `Max Gap` (in ms or s, or `-`), `Age` and a topic such as `dimos-domains/work-1a2b3c4d/odom` or the legacy `dimos/odom`. The counts for `odom=`, `color_image=` and `lidar=` are each at least 1.
 - Step 5 prints `stop exit=0`, `exit=0`, then `1`, then `1`, then `67108864` twice.
 - Step 6 prints `exit=124`, a number of 5 or more (measured 28 to 30), `exit=124` and `0`.
-- Step 7 prints `exit=124`, then `odom=`, `color_image=` and `lidar=` each with a number of 1 or more (measured 20 to 22).
+- Step 7 prints `exit=124`, then up to three rows with `lcm`, `Hz`, `Max Gap`, `Age` and a topic such as `/odom`. The counts for `odom=`, `color_image=` and `lidar=` are each at least 1.
 
 Known issues:
 

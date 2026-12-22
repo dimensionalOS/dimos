@@ -6,7 +6,7 @@ When you are ready for more, the same install works with physics simulation, a r
 
 ## Before you begin
 
-You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
+You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer on Apple Silicon**, with about **10 GB of free disk**, and **16 GB of RAM**. A GPU is only required later for perception and AI features, so any reasonably modern laptop can run this quickstart.
 
 The full hardware matrix, including tested configurations and Jetson boards, is on the [system requirements](/docs/requirements.md) page.
 
@@ -14,7 +14,7 @@ If you use a coding agent such as Claude Code or OpenClaw, point it at the repos
 
 ## Install dimOS
 
-The installer script walks you through the whole setup interactively. It installs the system packages dimOS needs (such as git-lfs and portaudio), installs the [uv](https://docs.astral.sh/uv/) Python package manager if you don't have it, creates a virtual environment, and installs dimOS into it with the extras you choose.
+The installer script walks you through the whole setup interactively. It installs the system packages dimOS needs (such as git-lfs and portaudio), installs the [uv](https://docs.astral.sh/uv/) Python package manager if you don't have it, creates a virtual environment, and installs dimOS into it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash
@@ -24,7 +24,7 @@ If you prefer to read the script before running it, it lives at [scripts/install
 
 When the installer finishes, follow its activation command and continue to [Run your first replay](#run-your-first-replay). Python is installed automatically if needed.
 
-See [installation](/docs/installation/index.md) for library/developer modes, platform support, and extras.
+See [installation](/docs/installation/index.md) for library and developer modes and platform support. [What to install](/docs/installation/packages.md) says what the AppImage, a checkout and the `dimos-*` packages each give you.
 
 ## Run your first replay
 
@@ -56,13 +56,15 @@ finally:
     app.stop()
 ```
 
-This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
+This prints information about one recorded camera frame. Change `color_image` to `odom` and run it again to print a pose from the odometry stream. If you see `None`, no frame or pose arrived within five seconds. Try again while the recording is playing. Press Ctrl+C in the replay terminal when you're done. See the [Python API](/packages/dimos-core/docs/usage/python-api.md#peeking-streams) for more ways to inspect streams.
 
 ## Next steps
 
+[Search a Go2 recording by text](/packages/dimos-core/docs/capabilities/memory/index.md) in Python and plot where the camera was for each match.
+
 ### Simulation (MuJoCo)
 
-The installer's default extras include `sim`. To try the Go2 in MuJoCo:
+A checkout includes the simulation. So does library mode with the installer's default extras. To try the Go2 in MuJoCo:
 
 ```bash
 dimos --simulation run unitree-go2
@@ -89,12 +91,12 @@ dimos run unitree-go2
 
 !!! warning
 
-    Before driving real hardware, read the [Unitree Go2 platform guide](/docs/platforms/quadruped/go2/index.md). It covers network setup, latency, time sync, and the safety habits that keep you and the robot out of trouble. Do not skip it.
+    Before driving real hardware, read the [Unitree Go2 platform guide](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md). It covers network setup, latency, time sync, and the safety habits that keep you and the robot out of trouble. Do not skip it.
 
 
 ### LLM agent
 
-The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/docs/capabilities/agents/index.md#mcp) instead.
+The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/packages/dimos-agents/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/packages/dimos-agents/docs/capabilities/agents/index.md#mcp) instead.
 
 ```bash
 export OPENAI_API_KEY=<YOUR_KEY>
@@ -109,55 +111,57 @@ dimos mcp list-tools
 dimos mcp call move_to --arg x=0.5 --arg relative=true
 ```
 
-To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/dimos/agents/mcp/README.md).
+To connect a coding agent such as Claude Code, Codex, or Cursor to those skills, see the [MCP server README](/packages/dimos-agents/python/dimos/agents/mcp/README.md).
 
-Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/docs/usage/cli.md).
+Manage the background run with `dimos status`, `dimos log -f`, and `dimos stop`. The full command reference is in the [CLI guide](/packages/dimos-core/docs/usage/cli.md).
 
 ### Cockpit in the browser
 
-Add `--local-relay` to view the replay in your browser. This needs the `web` extra.
+Add `--local-relay` to view the replay in your browser.
 
 ```bash
-uv pip install 'dimos[base,unitree,web]'
 dimos --replay run unitree-go2 --local-relay
 ```
 
-The page opens at `http://127.0.0.1:7780/`. The [web guide](/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
+A checkout has what this needs. dimOS 0.0.16.post1 needs its `web` extra: `uv pip install 'dimos[base,unitree,web]'`.
+
+The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/docs/web/index.md) covers the cockpit, the web SDK for pages of your own, and hosting a relay so a robot can be reached from anywhere.
 
 ## More blueprints to try
 
 | Command | What it does |
 | --- | --- |
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
-| `dimos --replay --replay-db e66f5472e72f370446d8dcd802f70f3c/go2_bigoffice run unitree-go2-memory` | Quadruped spatial memory replay |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
 | `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
 | `dimos --replay run drone-basic` | Drone video and telemetry replay |
 | `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
-| `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun (needs the `oak` extra) |
-| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 (needs the `manipulation` extra) |
+| `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun |
+| `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
 
-To learn how blueprints are composed, or to write your own, see the [blueprints guide](/docs/usage/blueprints.md).
+A checkout runs all of these. dimOS 0.0.16.post1 has no `oak-camera-vis`. It needs its `drone` extra for the drone replays. For the xArm7 it needs its `manipulation` extra, and the command takes no `--choice`.
+
+To learn how blueprints are composed, or to write your own, see the [blueprints guide](/packages/dimos-core/docs/usage/blueprints.md).
 
 ## What next?
 
 <div class="grid cards" markdown>
 
--   [**Add an LLM agent**](/docs/capabilities/agents/index.md)
+-   [**Add an LLM agent**](/packages/dimos-agents/docs/capabilities/agents/index.md)
 
     Natural language control, agent configuration, and MCP-exposed skills.
 
--   [**Pick your platform**](/docs/platforms/quadruped/go2/index.md)
+-   [**Pick your platform**](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md)
 
     Hardware support and bring-up guides for the Go2 quadruped and G1 humanoid.
 
--   [**Core concepts**](/docs/usage/index.md)
+-   [**Core concepts**](/packages/dimos-core/docs/usage/index.md)
 
     Modules, streams, and blueprints, the building blocks behind every workflow.
 
--   [**Capabilities**](/docs/capabilities/navigation/index.md)
+-   [**Capabilities**](/packages/dimos-navigation/docs/capabilities/navigation/index.md)
 
     Navigation, perception, spatial memory, and manipulation in depth.
 
