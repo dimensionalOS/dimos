@@ -169,6 +169,8 @@ NativeModule pipes subprocess stdout and stderr through structlog:
 `log_format` defaults to `LogFormat.JSON`, for binaries that output structured JSON lines. Set `LogFormat.TEXT` for plain-text output:
 
 ```python skip
+from dimos.core.native_module import LogFormat, NativeModuleConfig
+
 class MyConfig(NativeModuleConfig):
     executable: str = "./build/my_module"
     log_format: LogFormat = LogFormat.TEXT

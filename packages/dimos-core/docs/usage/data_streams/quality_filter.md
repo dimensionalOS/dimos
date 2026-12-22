@@ -210,7 +210,7 @@ As we can see the system is trying to strike a balance between requested frequen
 
 ### Usage in Camera Module
 
-In `WebcamModule` ([`camera/module.py`](/packages/dimos-hardware/python/dimos/hardware/sensors/camera/module.py#L45)), `start()` filters the camera stream when `frequency` is positive:
+In `WebcamModule` ([`camera/module.py`](/packages/dimos-hardware/python/dimos/hardware/sensors/camera/module.py#L61)), `start()` filters the camera stream when `frequency` is positive:
 
 ```python skip
 stream = camera.image_stream()
