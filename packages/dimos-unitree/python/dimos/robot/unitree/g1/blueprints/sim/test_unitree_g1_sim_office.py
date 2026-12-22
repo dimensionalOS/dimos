@@ -48,7 +48,7 @@ def test_one_g1_stands_on_office_555s_main_spot_with_its_walker_and_sensors_on_i
     shared = {s.name for s in walker.streams if (walker.name, s.name) not in solid.remapping_map}
     assert "cmd_vel" in shared
     # Its body puts its odometry on tf itself, under the odom frame its mount holds.
-    from dimos.robot.unitree.g1.body_sim import G1BodySim
+    from dimos.robot.unitree.g1.modules.body_sim import G1BodySim
 
     body = next(atom for atom in atoms if atom.name == "main/g1bodysim")
     assert {("main", "main/odom"), ("main/odom", "main/base_link")} <= G1BodySim.edge_ids_of(body)

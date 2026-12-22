@@ -30,8 +30,7 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 
 LFS_URL = "https://lfs.dimensionalos.com/dimensionalOS/dimos"
 
-# Known fixture: a robot mesh. SHA + size match the LFS pointer file at
-# packages/dimos-robots/python/dimos/robot/deeprobotics/m20/assets/meshes/fr_hipx.usdc.
+# Known fixture: a robot mesh in LFS (fr_hipx.usdc of the M20), by its SHA and size.
 KNOWN_OID = "1e12308f38e748b701608dc3ca2896975488df5b234bd1b1fbb59124251ee628"
 KNOWN_SIZE = 382077
 

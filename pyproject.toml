@@ -210,6 +210,7 @@ dimos-core = { workspace = true }
 dimos-drone = { workspace = true }
 dimos-hardware = { workspace = true }
 dimos-imitation = { workspace = true }
+dimos-m20 = { workspace = true }
 dimos-manipulation = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-models = { workspace = true }
@@ -217,6 +218,7 @@ dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
 dimos-robots = { workspace = true }
+dimos-sim2 = { workspace = true }
 dimos-simulation = { workspace = true }
 dimos-teleop = { workspace = true }
 dimos-unitree = { workspace = true }
@@ -291,7 +293,7 @@ ignore = [
 convention = "google"
 
 [tool.ruff.lint.isort]
-known-first-party = ["dimos", "experimental", "packages"]
+known-first-party = ["dimos", "experimental"]
 combine-as-imports = true
 force-sort-within-sections = true
 
@@ -424,7 +426,7 @@ follow_imports = "skip"
 
 [[tool.mypy.overrides]]
 # sim2's world_msgs type modules exist only at import time (lcm-loader), so mypy finds no file for them.
-module = ["packages.sim2.protocols.world_msgs.*"]
+module = ["dimos.sim2.protocols.world_msgs.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -452,7 +454,7 @@ consider_namespace_packages = true
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
-addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p packages.sim2.utils.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
+addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -490,7 +492,7 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "packages/dimos-robots/python/dimos/robot/*/*/assets/*.usda",
-    "packages/m20/assets/*.usda",
+    "packages/dimos-m20/python/dimos/m20/assets/*.usda",
     "packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py",
     "packages/dimos-manipulation/python/dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

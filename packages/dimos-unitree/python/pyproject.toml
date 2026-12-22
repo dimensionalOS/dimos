@@ -31,6 +31,7 @@ dependencies = [
     # starts.
     "dimos-navigation[pgo]==0.1.0",
     "dimos-perception==0.1.0",
+    "dimos-sim2==0.1.0", # the Go2 and G1 twins on sim2 (go2/body_sim.py, g1/body_sim.py)
     "dimos-simulation==0.1.0",
     # The audio and video tracks of the Go2 (connection.py). unitree-webrtc-connect brings
     # aiortc and with it PyAV. The ranges are the ones dimOS needs.
@@ -113,6 +114,7 @@ DEP002 = [
     "dimos-mapping",
     "dimos-navigation",
     "dimos-perception",
+    "dimos-sim2",
     "dimos-simulation",
     # No file imports it: unitree_sdk2py talks DDS with it, and the range is the one the
     # messages of the robots need.

@@ -1,0 +1,37 @@
+[package]
+name = "dimos-sim2-livox"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's simulated scanning lidars (Mid-360, Airy) as a native module: the world's shapes posed from its observations, each sweep cast in Rust, no MuJoCo of its own"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_livox"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_lidar"
+path = "src/bin/sim2_lidar.rs"
+
+[package.metadata.dimos.module.sim2_lidar]
+path = "sim2_livox::lidar::LidarSim"
+python = "dimos.sim2.modules.livox.module:LivoxSim"
+
+[package.metadata.dimos.module.sim2_lidar.inputs]
+world_observations = "world_msgs.WorldObservations"
+
+[package.metadata.dimos.module.sim2_lidar.outputs]
+lidar = "sensor_msgs.PointCloud2"
+imu = "sensor_msgs.Imu"
+
+[dependencies]
+ciborium = "0.2"
+dimos-hardware-loader = { workspace = true }
+dimos-module = { workspace = true }
+dimos-sim2-ray-scene = { version = "=0.1.0", path = "../dimos-sim2-ray-scene" }
+dimos-sim2 = { version = "=0.1.0", path = "../dimos-sim2" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
