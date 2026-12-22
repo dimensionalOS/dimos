@@ -33,6 +33,11 @@ class CallPool:
         self._stop_calls = 0
         self._stopped = False
 
+    @property
+    def stopped(self) -> bool:
+        with self.lock:
+            return self._stopped
+
     def start(self) -> None:
         with self.lock:
             if self._stop_calls:

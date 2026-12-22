@@ -191,15 +191,33 @@ class ZenohRPC(RPCSpec, ZenohService):
         rpc_name = name or f.__name__
 
         def on_query(query: zenoh.Query) -> None:
-            self._get_call_thread_pool().submit(self._execute_rpc, f, rpc_name, query)
+            try:
+                self._get_call_thread_pool().submit(self._execute_rpc, f, rpc_name, query)
+            except RuntimeError:
+                query.drop()
+
+        with self._call_pool.lock:
+            if self._call_pool.stopped:
+                return lambda: None
 
         queryable = self.session.declare_queryable(
             self.call_address(rpc_name)["key"], on_query, complete=True
         )
-        self._queryables.append(queryable)
+        with self._call_pool.lock:
+            if self._call_pool.stopped:
+                undeclare_now = True
+            else:
+                self._queryables.append(queryable)
+                undeclare_now = False
+        if undeclare_now:
+            queryable.undeclare()
+            return lambda: None
 
         def unsubscribe() -> None:
-            self._queryables.remove(queryable)
+            with self._call_pool.lock:
+                if queryable not in self._queryables:
+                    return
+                self._queryables.remove(queryable)
             queryable.undeclare()
 
         return unsubscribe
