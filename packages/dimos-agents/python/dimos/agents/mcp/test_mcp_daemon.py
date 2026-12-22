@@ -99,14 +99,16 @@ def test_daemons_in_sibling_worktrees_isolate_registry_mcp_and_restart(tmp_path:
             [
                 sys.executable,
                 "-c",
-                "import json\n"
-                "from dimos.porcelain.dimos import Dimos\n"
-                "app = Dimos.connect(timeout=10.0)\n"
-                "try:\n"
-                "    info = app.get_module('StressTestModule').info()\n"
-                "    print('PROBE_JSON:' + json.dumps({'info': info}))\n"
-                "finally:\n"
-                "    app.stop()\n",
+                (
+                    "import json\n"
+                    "from dimos.porcelain.dimos import Dimos\n"
+                    "app = Dimos.connect(timeout=10.0)\n"
+                    "try:\n"
+                    "    info = app.get_module('StressTestModule').info()\n"
+                    "    print('PROBE_JSON:' + json.dumps({'info': info}))\n"
+                    "finally:\n"
+                    "    app.stop()\n"
+                ),
             ],
             cwd=cwd,
             env=base_env,
@@ -176,18 +178,20 @@ def test_daemons_in_sibling_worktrees_isolate_registry_mcp_and_restart(tmp_path:
             [
                 sys.executable,
                 "-c",
-                "import json\n"
-                "from dimos.agents.harness.runtime.load import _reaches, mcp_server_url\n"
-                "from dimos.agents.mcp.spec import McpServerSpec\n"
-                "from dimos.porcelain.dimos import Dimos\n"
-                "app = Dimos.connect(timeout=10.0)\n"
-                "try:\n"
-                "    served = app.find_module_by_spec(McpServerSpec).mcp_url()\n"
-                "    dialed = mcp_server_url()\n"
-                "    result = {'served': served, 'dialed': dialed, 'reaches': _reaches(dialed, served)}\n"
-                "    print('PROBE_JSON:' + json.dumps(result))\n"
-                "finally:\n"
-                "    app.stop()\n",
+                (
+                    "import json\n"
+                    "from dimos.agents.harness.runtime.load import _reaches, mcp_server_url\n"
+                    "from dimos.agents.mcp.spec import McpServerSpec\n"
+                    "from dimos.porcelain.dimos import Dimos\n"
+                    "app = Dimos.connect(timeout=10.0)\n"
+                    "try:\n"
+                    "    served = app.find_module_by_spec(McpServerSpec).mcp_url()\n"
+                    "    dialed = mcp_server_url()\n"
+                    "    result = {'served': served, 'dialed': dialed, 'reaches': _reaches(dialed, served)}\n"
+                    "    print('PROBE_JSON:' + json.dumps(result))\n"
+                    "finally:\n"
+                    "    app.stop()\n"
+                ),
             ],
             cwd=worktree_b,
             env=base_env,

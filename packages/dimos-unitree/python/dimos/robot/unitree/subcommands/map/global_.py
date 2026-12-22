@@ -13,5 +13,3 @@
 # limitations under the License.
 
 """`dimos map global`. The command is in dimos.robot.unitree.go2.cli.map_global."""
-
-from dimos.robot.unitree.go2.cli.map_global import main as main

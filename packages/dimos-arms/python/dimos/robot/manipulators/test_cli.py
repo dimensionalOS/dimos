@@ -16,7 +16,7 @@
 import pytest
 from typer.testing import CliRunner
 
-import dimos.cli.commands.lifecycle as lifecycle
+from dimos.cli.commands import lifecycle
 from dimos.cli.dimos import main
 from dimos.cli.run_test_support import RunModuleA
 from dimos.robot.manipulators.a1z.connection import A1ZConnection

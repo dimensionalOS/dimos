@@ -181,10 +181,13 @@ perception failure even though fewer than six results is valid.
 ```python skip
 # The can sits at roughly (0.57, 0.00). Require a unique verified target there.
 can_candidates = [
-    obj for obj in objects
+    obj
+    for obj in objects
     if abs(obj["position"][0] - 0.57) < 0.05 and abs(obj["position"][1]) < 0.05
 ]
-assert len(can_candidates) == 1, "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
+assert len(can_candidates) == 1, (
+    "Expected one verified can near (0.57, 0.00); inspect the scan before picking"
+)
 pick = app.PickAndPlaceModule.pick_object(can_candidates[0]["id"])
 print(pick)
 
@@ -215,13 +218,13 @@ While it is held, the planner carries the object as a box on the tool tip, so a 
 would sweep it through the map or a surface is refused:
 
 ```python skip
-box = localize.object_box("<object_id>")    # its box, down to the surface it stands on
-app.ManipulationModule.ignore_object(box)   # before the approach
+box = localize.object_box("<object_id>")  # its box, down to the surface it stands on
+app.ManipulationModule.ignore_object(box)  # before the approach
 # ... plan to the grasp, close the gripper ...
-app.ManipulationModule.hold_object(box)     # it rides on link_tcp: out of the map, in the planner
-localize.forget("<object_id>")              # it is no longer where it was seen
+app.ManipulationModule.hold_object(box)  # it rides on link_tcp: out of the map, in the planner
+localize.forget("<object_id>")  # it is no longer where it was seen
 # ... move, place, open the gripper, move up off it ...
-app.ManipulationModule.release_object()     # the camera maps it where it now is
+app.ManipulationModule.release_object()  # the camera maps it where it now is
 ```
 
 Release after moving up off the object. The held box starts 1 cm above the surface, so
@@ -238,7 +241,7 @@ on the provider directly:
 
 ```python skip
 cloud = localize.get_pointcloud("<object_id>")
-candidates = app.GraspGenXModule.propose_grasps(cloud)   # HeuristicGraspModule in the base blueprint
+candidates = app.GraspGenXModule.propose_grasps(cloud)  # HeuristicGraspModule in the base blueprint
 print(len(candidates.candidates), [c.score for c in candidates.candidates[:5]])
 ```
 

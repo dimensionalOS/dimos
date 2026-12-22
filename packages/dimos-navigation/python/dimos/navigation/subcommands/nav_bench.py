@@ -13,5 +13,3 @@
 # limitations under the License.
 
 """`dimos nav-bench`. Its commands are in dimos.navigation.bench.cli."""
-
-from dimos.navigation.bench.cli import app as app

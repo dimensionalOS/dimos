@@ -197,9 +197,7 @@ def _is_production_module_file(file_path: Path, root: Path) -> bool:
     return not (
         is_test_file(file_path)
         or "_test_" in stem
-        or stem.startswith("tool_")
-        or stem.startswith("fake_")
-        or stem.startswith("mock_")
+        or stem.startswith(("tool_", "fake_", "mock_"))
         or "deprecated" in rel
         or "/testing/" in rel
         or "example" in relative_path.parts

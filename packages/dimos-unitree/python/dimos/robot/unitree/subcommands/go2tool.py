@@ -13,5 +13,3 @@
 # limitations under the License.
 
 """`dimos go2tool`. Its commands are in dimos.robot.unitree.go2.cli.go2tool."""
-
-from dimos.robot.unitree.go2.cli.go2tool import app as app

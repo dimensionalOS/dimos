@@ -27,29 +27,27 @@ import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
-import dimos.cli.commands.info as info
-import dimos.cli.commands.lifecycle as lifecycle
+from dimos.cli.commands import info, lifecycle
 from dimos.cli.commands.lifecycle import _with_relay_bridge
 from dimos.cli.dimos import main, normalize_argv
 from dimos.cli.run_test_support import RunModuleA, RunModuleB
-import dimos.cli.spy.run_spy as run_spy
+from dimos.cli.spy import run_spy
+from dimos.core import run_registry
+from dimos.core.coordination import module_coordinator
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
-import dimos.core.coordination.module_coordinator as module_coordinator
 import dimos.core.daemon as core_daemon
 from dimos.core.daemon import install_signal_handlers
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-import dimos.core.run_registry as run_registry
 from dimos.core.run_registry import RunEntry
 from dimos.core.stream import Out
 from dimos.core.transport import LCMTransport
 from dimos.core.transport_factory import zenoh_prefix
-import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
+from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
 from dimos.hosted.machine import HostRecord
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.robot import external_blueprints as external
-import dimos.robot.get_all_blueprints as get_all_blueprints
+from dimos.robot import external_blueprints as external, get_all_blueprints
 from dimos.robot.get_all_blueprints import get_by_name_or_exit
 from dimos.utils.testing.install import link_dimos
 
@@ -236,7 +234,7 @@ def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyP
 
 
 def test_list_blueprints_without_external_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(external, "list_external_blueprint_names", lambda: [])
+    monkeypatch.setattr(external, "list_external_blueprint_names", list)
 
     result = CliRunner().invoke(main, ["list"])
 

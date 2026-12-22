@@ -135,8 +135,10 @@ CASES = [
         "dimos/mapping/foo.py",
         MODULE,
         [
-            "dimos/mapping/foo.py defines the module Foo outside a modules/ folder. "
-            "New modules go in dimos/mapping/modules/."
+            (
+                "dimos/mapping/foo.py defines the module Foo outside a modules/ folder. "
+                "New modules go in dimos/mapping/modules/."
+            )
         ],
         id="a module next to the other files",
     ),
@@ -145,8 +147,10 @@ CASES = [
         "dimos/mapping/demo_x.py",
         BLUEPRINT,
         [
-            "dimos/mapping/demo_x.py defines the blueprint x outside a blueprints/ folder. "
-            "New blueprints go in dimos/mapping/blueprints/."
+            (
+                "dimos/mapping/demo_x.py defines the blueprint x outside a blueprints/ folder. "
+                "New blueprints go in dimos/mapping/blueprints/."
+            )
         ],
         id="a blueprint next to the other files",
     ),
@@ -155,8 +159,10 @@ CASES = [
         "dimos/mapping/foo_spec.py",
         SPEC,
         [
-            "dimos/mapping/foo_spec.py defines the Spec protocol FooSpec outside a protocols/ "
-            "folder. New Spec protocols go in dimos/mapping/protocols/."
+            (
+                "dimos/mapping/foo_spec.py defines the Spec protocol FooSpec outside a protocols/ "
+                "folder. New Spec protocols go in dimos/mapping/protocols/."
+            )
         ],
         id="a Spec protocol next to the other files",
     ),
@@ -171,8 +177,10 @@ CASES = [
         "dimos/mapping/blueprints/x.py",
         MODULE + "x = Foo.blueprint()\n",
         [
-            "dimos/mapping/blueprints/x.py defines the module Foo outside a modules/ folder. "
-            "New modules go in dimos/mapping/modules/."
+            (
+                "dimos/mapping/blueprints/x.py defines the module Foo outside a modules/ folder. "
+                "New modules go in dimos/mapping/modules/."
+            )
         ],
         id="a module in blueprints/",
     ),
@@ -191,8 +199,10 @@ CASES = [
         "dimos/mapping/test_foo.py",
         BLUEPRINT,
         [
-            "dimos/mapping/test_foo.py defines the blueprint x outside a blueprints/ folder. "
-            "New blueprints go in dimos/mapping/blueprints/."
+            (
+                "dimos/mapping/test_foo.py defines the blueprint x outside a blueprints/ folder. "
+                "New blueprints go in dimos/mapping/blueprints/."
+            )
         ],
         id="a blueprint that a test file adds to the registry",
     ),
@@ -222,22 +232,30 @@ def test_a_file_with_the_name_of_a_role_folder_hides_it(tmp_path: Path) -> None:
 
     assert misplaced([tmp_path / "dimos", tmp_path / "core/dimos"]) == {
         "dimos/teleop/webxr/blueprints.py": [
-            "dimos/teleop/webxr/blueprints.py defines the blueprint x outside a blueprints/ "
-            "folder. New blueprints go in dimos/teleop/webxr/blueprints/."
+            (
+                "dimos/teleop/webxr/blueprints.py defines the blueprint x outside a blueprints/ "
+                "folder. New blueprints go in dimos/teleop/webxr/blueprints/."
+            )
         ],
         "dimos/teleop/webxr/new.py": [
-            "dimos/teleop/webxr/new.py defines the blueprint x outside a blueprints/ folder. "
-            "New blueprints go in dimos/teleop/blueprints/webxr/."
+            (
+                "dimos/teleop/webxr/new.py defines the blueprint x outside a blueprints/ folder. "
+                "New blueprints go in dimos/teleop/blueprints/webxr/."
+            )
         ],
         "dimos/teleop/webxr/blueprints/new.py": [
-            "dimos/teleop/webxr/blueprints/new.py defines the blueprint x in a folder that "
-            "Python cannot import, because dimos/teleop/webxr/blueprints.py has its name. "
-            "New blueprints go in dimos/teleop/blueprints/webxr/."
+            (
+                "dimos/teleop/webxr/blueprints/new.py defines the blueprint x in a folder that "
+                "Python cannot import, because dimos/teleop/webxr/blueprints.py has its name. "
+                "New blueprints go in dimos/teleop/blueprints/webxr/."
+            )
         ],
         "dimos/memory/new.py": [
-            "dimos/memory/new.py defines the blueprint x outside a blueprints/ folder. "
-            "New blueprints go in dimos/memory/blueprints/, once dimos/memory/blueprints.py "
-            "has moved into it."
+            (
+                "dimos/memory/new.py defines the blueprint x outside a blueprints/ folder. "
+                "New blueprints go in dimos/memory/blueprints/, once dimos/memory/blueprints.py "
+                "has moved into it."
+            )
         ],
     }
 
@@ -247,8 +265,10 @@ def test_the_list_of_exceptions_is_exact_both_ways() -> None:
     assert errors(found, {"dimos/mapping/costmapper.py"}) == []
     assert errors(found, set()) == ["a message"]
     assert errors({}, {"dimos/mapping/costmapper.py"}) == [
-        "dimos/mapping/costmapper.py is in role_folders_exceptions.txt, but it defines nothing "
-        "outside a role folder. Remove its line."
+        (
+            "dimos/mapping/costmapper.py is in role_folders_exceptions.txt, but it defines nothing "
+            "outside a role folder. Remove its line."
+        )
     ]
 
 

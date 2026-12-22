@@ -134,16 +134,20 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
         pytest.param(
             {"packages/dimos-core/python/dimos/rust/Cargo.toml": ""},
             [
-                "packages/dimos-core/python/dimos/rust/Cargo.toml: "
-                "a crate goes into crates/, a message into msgs/"
+                (
+                    "packages/dimos-core/python/dimos/rust/Cargo.toml: "
+                    "a crate goes into crates/, a message into msgs/"
+                )
             ],
             id="a crate below python",
         ),
         pytest.param(
             {"packages/dimos-core/python/dimos/msgs/Vector3.lcm": ""},
             [
-                "packages/dimos-core/python/dimos/msgs/Vector3.lcm: "
-                "a crate goes into crates/, a message into msgs/"
+                (
+                    "packages/dimos-core/python/dimos/msgs/Vector3.lcm: "
+                    "a crate goes into crates/, a message into msgs/"
+                )
             ],
             id="a message below python",
         ),
@@ -174,8 +178,10 @@ def requirements(config: dict[str, Any]) -> list[Requirement]:
         pytest.param(
             {"packages/dimos-core/crates/notes.md": ""},
             [
-                "packages/dimos-core/crates/notes.md: "
-                "crates/ holds one folder per crate, a README.md and shared .nix files"
+                (
+                    "packages/dimos-core/crates/notes.md: "
+                    "crates/ holds one folder per crate, a README.md and shared .nix files"
+                )
             ],
             id="another file directly in crates",
         ),

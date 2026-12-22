@@ -22,7 +22,7 @@ import torch
 from dimos.core.resource import Resource
 
 # Core owns the type, so that its vector stores need no torch. This path keeps working.
-from dimos.memory.type.embedding import Embedding as Embedding
+from dimos.memory.type.embedding import Embedding
 from dimos.models.base import HuggingFaceModelConfig
 
 if TYPE_CHECKING:
@@ -113,5 +113,3 @@ class EmbeddingModel(Resource, ABC):
         similarities = self.compare_one_to_many(query_emb, candidates)
         top_values, top_indices = similarities.topk(k=min(top_k, len(candidates)))
         return [(idx.item(), val.item()) for idx, val in zip(top_indices, top_values, strict=False)]
-
-        ...
