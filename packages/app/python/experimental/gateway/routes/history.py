@@ -19,6 +19,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Path as PathParam
 
+from dimos.core.log_viewer import resolved_log_dir
 from experimental.gateway import constants, logs, responses, store
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -55,8 +56,11 @@ async def read_log(
         level or None,
     )
     # events.watch_logs watches these roots only
-    watched = [root.resolve() for root in logs.logs_dirs(state.dimos_dir)]
-    return {**page, "watched": file.resolve().parent.parent in watched}
+    log_root = resolved_log_dir(file.parent.parent)
+    watched = log_root is not None and any(
+        resolved_log_dir(root) == log_root for root in logs.logs_dirs(state.dimos_dir)
+    )
+    return {**page, "watched": watched}
 
 
 @router.get("", response_model=responses.History)

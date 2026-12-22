@@ -28,6 +28,8 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.coordination import process_lifecycle
+from dimos.core.coordination.process_lifecycle import process_start_id
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
@@ -75,6 +77,7 @@ def sleeper():
 
 def _entry(run_id: str, pid: int, blueprint: str = "test", **kwargs) -> RunEntry:
     defaults = dict(
+        process_start_id=process_start_id(pid),
         started_at=datetime.now(timezone.utc).isoformat(),
         log_dir="/tmp/dimos-test",
         cli_args=[blueprint],
@@ -225,6 +228,72 @@ class TestLogCLI:
 
 class TestStopCLI:
     """Tests for `dimos stop` command."""
+
+    def test_invalid_start_id_never_redirects_a_command_to_an_older_run(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
+        mocker.patch.object(
+            process_lifecycle, "process_start_id", side_effect=lambda pid: f"boot:{pid}:10"
+        )
+        stop = mocker.patch("dimos.cli.commands.lifecycle.stop_entry")
+        _entry("older", 22, domain_id="lab", process_start_id="boot:22:10")
+        recent = _entry("recent", 11, domain_id="lab", process_start_id="boot:11:bad")
+        assert run_registry.is_live_run(recent) is None
+        for command in ("status", "stop", "restart"):
+            result = CliRunner().invoke(main, ["--domain-id", "lab", command])
+            assert result.exit_code == 1
+            assert "Cannot verify registration recent" in result.output
+        stop.assert_not_called()
+
+    def test_legacy_entry_cannot_authorize_a_forced_stop(self, mocker: MockerFixture) -> None:
+        signals = mocker.Mock(spec=["getpid", "kill"], getpid=lambda: 77)
+        mocker.patch.object(run_registry, "os", signals)
+        mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
+        entry = _entry("legacy", 11, process_start_id=None)
+        assert not run_registry.stop_entry(entry, force=True)[1]
+        signals.kill.assert_not_called()
+        assert entry.still_registered()
+
+    def test_timeout_after_run_unregisters_rechecks_the_original_identity(
+        self, mocker: MockerFixture
+    ) -> None:
+        signals = mocker.Mock(spec=["getpid", "kill"], getpid=lambda: 77)
+        mocker.patch.object(run_registry, "os", signals)
+        mocker.patch.object(run_registry, "RUN_SHUTDOWN_TIMEOUT", 0)
+        mocker.patch.object(
+            run_registry, "is_pid_alive", side_effect=lambda pid: signals.kill.call_count < 2
+        )
+        identity = mocker.patch.object(
+            process_lifecycle, "process_start_id", return_value="boot:11:10"
+        )
+        entry = _entry("demo", 11, process_start_id="boot:11:10")
+        signals.kill.side_effect = lambda pid, sig: entry.remove()
+
+        assert run_registry.stop_entry(entry)[1]
+        assert signals.kill.call_args_list == [
+            mocker.call(11, signal.SIGTERM),
+            mocker.call(11, signal.SIGKILL),
+        ]
+
+        entry.save()
+        signals.kill.reset_mock()
+        identity.side_effect = ["boot:11:10", "boot:11:11"]
+        assert not run_registry.stop_entry(entry)[1]
+        signals.kill.assert_called_once_with(11, signal.SIGTERM)
+
+    def test_stop_cleanup_preserves_a_replacement_registration(self, mocker: MockerFixture) -> None:
+        signals = mocker.Mock(spec=["getpid", "kill"], getpid=lambda: 77)
+        mocker.patch.object(run_registry, "os", signals)
+        mocker.patch.object(
+            run_registry, "is_pid_alive", side_effect=lambda pid: not signals.kill.called
+        )
+        mocker.patch.object(process_lifecycle, "process_start_id", return_value="boot:11:10")
+        entry = _entry("demo", 11, process_start_id="boot:11:10")
+        replacement = RunEntry("demo", 22, "new", "T1", "/tmp/new", process_start_id="boot:22:20")
+        signals.kill.side_effect = lambda pid, sig: replacement.save()
+        assert run_registry.stop_entry(entry)[1]
+        assert replacement.still_registered()
 
     def test_grouped_domain_stops_only_the_requested_run(
         self,

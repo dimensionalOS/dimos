@@ -30,6 +30,7 @@ import psutil
 import pytest
 
 from dimos.core import run_registry
+from dimos.core.coordination import process_lifecycle
 from dimos.core.coordination.process_lifecycle import kill_run_processes
 from dimos.core.run_registry import (
     RunEntry,
@@ -140,7 +141,7 @@ class TestRunEntryCRUD:
         finally:
             done.set()
             reader.join(timeout=10)
-        # list_runs deletes an entry it can't parse, so one read half written would be gone for good
+        # A partially written entry would disappear from at least one listing.
         assert set(listed) == {1}
         assert [path.name for path in tmp_registry.iterdir()] == [entry.registry_path.name]
 
@@ -184,6 +185,47 @@ class TestRunEntryCRUD:
         loaded = RunEntry.load(entry.registry_path)
         assert loaded.config_overrides == {"viewer": "none"}
         assert loaded.original_argv == ["dimos", "run", "unitree-go2", "--viewer", "none"]
+
+
+@pytest.mark.parametrize("boot_known", [True, False])
+def test_live_run_survives_clock_step_but_not_pid_reuse(
+    tmp_registry: Path, monkeypatch: pytest.MonkeyPatch, boot_known: bool
+) -> None:
+    proc = tmp_registry / "proc"
+    boot_id = proc / "sys/kernel/random/boot_id"
+    boot_id.parent.mkdir(parents=True)
+    if boot_known:
+        boot_id.write_text("first-boot\n")
+    stat = proc / "11/stat"
+    stat.parent.mkdir()
+    monkeypatch.setattr(process_lifecycle, "_PROC_ROOT", proc)
+    monkeypatch.setattr(run_registry, "os", mock.Mock(getpid=lambda: 11))
+    monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: pid == 11)
+
+    def start_process(ticks: int) -> None:
+        stat.write_text("11 (worker ) name) S " + "0 " * 18 + f"{ticks} 0\n")
+        monkeypatch.setattr(process_lifecycle, "started_time", lambda pid: boot_epoch + ticks / 100)
+
+    start_process(9000)
+    entry = _make_entry(pid=11)
+    entry.save()
+    boot_epoch = entry.registry_path.stat().st_mtime - 100
+    assert run_registry.get_most_recent() == entry
+    boot_epoch += 3600
+    assert run_registry.get_most_recent() == entry
+    boot_id.write_text("first-boot\n")
+    assert run_registry.get_most_recent() == entry
+
+    boot_epoch -= 3600
+    start_process(9001)
+    assert run_registry.get_most_recent() is None
+    if boot_known:
+        start_process(9000)
+        boot_id.write_text("second-boot\n")
+        assert run_registry.get_most_recent() is None
+        boot_id.unlink()
+        assert run_registry.get_most_recent() is None
+    assert list_runs(alive_only=False) == [entry]
 
 
 class TestGenerateRunId:
@@ -473,6 +515,14 @@ class TestStopCommand:
     """Tests for `dimos stop` CLI command."""
 
     @pytest.fixture
+    def verified_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            run_registry, "os", mock.Mock(spec=["getpid", "kill"], getpid=lambda: 12345)
+        )
+        monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: pid == 12345)
+        monkeypatch.setattr(process_lifecycle, "process_start_id", lambda pid: f"boot:{pid}:100")
+
+    @pytest.fixture
     def clock(self, mocker):
         clock = mocker.Mock(spec=time)
         clock.monotonic.return_value = 0.0
@@ -485,14 +535,16 @@ class TestStopCommand:
         return clock
 
     @pytest.mark.parametrize("cleanup_seconds", [0.0, 6.5, 22.0])
-    def test_stop_waits_for_cleanup(self, tmp_registry, mocker, clock, cleanup_seconds):
+    def test_stop_waits_for_cleanup(
+        self, tmp_registry, mocker, clock, cleanup_seconds, verified_process
+    ):
         entry = _make_entry(pid=12345)
         entry.save()
         kill = mocker.patch.object(run_registry.os, "kill")
         mocker.patch.object(
             run_registry,
             "is_pid_alive",
-            side_effect=lambda pid: clock.monotonic() < cleanup_seconds,
+            side_effect=lambda pid: not kill.called or clock.monotonic() < cleanup_seconds,
         )
 
         assert stop_entry(entry) == ("Stopped with SIGTERM", True)
@@ -500,7 +552,7 @@ class TestStopCommand:
         kill.assert_called_once_with(entry.pid, signal.SIGTERM)
         assert not entry.registry_path.exists()
 
-    def test_force_stop_skips_cleanup_wait(self, tmp_registry, mocker, clock):
+    def test_force_stop_skips_cleanup_wait(self, tmp_registry, mocker, clock, verified_process):
         entry = _make_entry(pid=12345)
         entry.save()
         kill = mocker.patch.object(run_registry.os, "kill")
@@ -524,12 +576,12 @@ class TestStopCommand:
                 side_effect=AssertionError("An exited process must not delay shutdown"),
             )
 
-            assert stop_entry(entry) == ("Stopped with SIGTERM", True)
+            assert stop_entry(entry) == ("Process already dead, cleaning registry", True)
             assert not entry.registry_path.exists()
             # The status still belongs to Popen, not the liveness check.
             assert child.wait(timeout=1) == 23
 
-    def test_stop_sends_sigterm(self, tmp_path, monkeypatch):
+    def test_stop_sends_sigterm(self, tmp_path, monkeypatch, verified_process):
         """Verify stop sends SIGTERM to the correct PID."""
         reg_dir = tmp_path / "runs"
         monkeypatch.setattr(run_registry, "REGISTRY_DIR", reg_dir)
@@ -542,7 +594,7 @@ class TestStopCommand:
             killed_signals.append(sig)
             raise ProcessLookupError  # pretend it died immediately
 
-        monkeypatch.setattr(os, "kill", mock_kill)
+        monkeypatch.setattr(run_registry.os, "kill", mock_kill)
 
         entry = RunEntry(
             run_id="20260306-120000-test",
@@ -568,7 +620,7 @@ class TestStopCommand:
         # Registry entry should be removed
         assert not entry.registry_path.exists()
 
-    def test_stop_force_sends_sigkill(self, tmp_path, monkeypatch):
+    def test_stop_force_sends_sigkill(self, tmp_path, monkeypatch, verified_process):
         """Verify --force sends SIGKILL."""
         reg_dir = tmp_path / "runs"
         monkeypatch.setattr(run_registry, "REGISTRY_DIR", reg_dir)
@@ -579,7 +631,7 @@ class TestStopCommand:
             killed_signals.append(sig)
             raise ProcessLookupError
 
-        monkeypatch.setattr(os, "kill", mock_kill)
+        monkeypatch.setattr(run_registry.os, "kill", mock_kill)
 
         entry = RunEntry(
             run_id="20260306-120000-test",
@@ -628,7 +680,9 @@ class TestStopCommand:
         stop_entry(entry, force=False)
         assert not entry.registry_path.exists()
 
-    def test_stop_escalates_to_sigkill_after_timeout(self, tmp_registry, mocker, clock):
+    def test_stop_escalates_to_sigkill_after_timeout(
+        self, tmp_registry, mocker, clock, verified_process
+    ):
         """A stuck process is killed after the graceful shutdown budget."""
         entry = _make_entry(pid=12345)
         entry.save()
@@ -647,6 +701,28 @@ class TestStopCommand:
             (entry.pid, signal.SIGKILL, pytest.approx(30.0)),
         ]
         assert not entry.registry_path.exists()
+
+    def test_stop_refuses_replacement_before_escalation(
+        self,
+        tmp_registry: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        clock: mock.Mock,
+        verified_process: None,
+    ) -> None:
+        entry = _make_entry(pid=12345)
+        entry.save()
+        sent: list[int] = []
+
+        def replace_process(pid: int, sig: int) -> None:
+            sent.append(sig)
+            monkeypatch.setattr(
+                process_lifecycle, "process_start_id", lambda pid: f"boot:{pid}:101"
+            )
+
+        monkeypatch.setattr(run_registry.os, "kill", replace_process)
+        assert not stop_entry(entry)[1]
+        assert not stop_entry(entry, force=True)[1]
+        assert sent == [signal.SIGTERM]
 
     def test_get_most_recent_returns_latest(self, tmp_path, monkeypatch):
         """Verify get_most_recent returns the most recently created entry."""

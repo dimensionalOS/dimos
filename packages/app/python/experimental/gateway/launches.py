@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import inspect
 from itertools import pairwise
@@ -35,8 +34,20 @@ import psutil
 from pydantic import ValidationError
 
 from dimos.constants import LOG_DIR
-from dimos.core.coordination.process_lifecycle import is_pid_alive
-from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
+from dimos.core.coordination.process_lifecycle import (
+    is_pid_alive,
+    matches_start_id,
+    process_start_id,
+    started_time as started_time,
+)
+from dimos.core.run_registry import (
+    RunEntry,
+    UnverifiedRunError,
+    get_most_recent,
+    is_live_run,
+    list_runs,
+    stop_entry,
+)
 from dimos.visualization.rerun.constants import RERUN_BRIDGE_NAME
 from experimental.gateway import constants, introspect, shared_config, store
 from experimental.gateway.errors import ApiError, StatusError
@@ -475,21 +486,26 @@ def run_source(run_id: str) -> RunSource | None:
     return None
 
 
-def started_time(pid: int) -> float | None:
-    """When `pid` started: with the pid, names one process even after the OS reuses the number."""
-    try:
-        return float(psutil.Process(pid).create_time())
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return None
-
-
-def is_launched_process(record: dict[str, Any]) -> bool:
+def is_launched_process(record: dict[str, Any], *, for_stop: bool = False) -> bool:
     """The recorded launch is still the process at its pid (not a later one the pid was reused for)."""
     pid = int(record["pid"])
-    if (reaped := _reaped.get(pid)) is not None:
-        return not reaped.is_set()
-    # an earlier gateway's launch, not this one's child: an exited one is a zombie only until its parent reaps it
-    return is_pid_alive(pid) and started_time(pid) == record.get("pid_started")
+    if pid <= 0 or record.get("exited"):
+        return False
+    reaped = _reaped.get(pid)
+    if reaped is not None and not reaped.is_set() and not for_stop:
+        return True
+    if (reaped is not None and reaped.is_set()) or not is_pid_alive(pid):
+        with _lock:
+            if _record() == record:
+                _save({**record, "exited": True})
+        return False
+    if (start_id := record.get("process_start_id")) is not None:
+        match = matches_start_id(start_id, process_start_id(pid), pid=pid, for_stop=for_stop)
+        if match is None and not for_stop:
+            raise ApiError(409, f"Cannot verify the launch at PID {pid}")
+        return match is True
+    started = record.get("pid_started")
+    return not for_stop and started is not None and started_time(pid) == started
 
 
 def alive(pid: int, group: bool = True) -> bool:
@@ -518,6 +534,36 @@ def _record() -> dict[str, Any] | None:
         key in record for key in ("pid", "blueprint", "started_at")
     )
     return record if ok else None
+
+
+def _matches_registration(
+    record: dict[str, Any], entry: RunEntry, runs: list[RunEntry] | None = None
+) -> bool:
+    if int(record["pid"]) != entry.pid or record.get("run_id") not in (None, entry.run_id):
+        return False
+    if entry.process_start_id is not None:
+        match = matches_start_id(
+            entry.process_start_id, record.get("process_start_id"), pid=entry.pid
+        )
+        return match is True
+    # Older checkouts register no start ID. Require our unreaped child or
+    # the exact association already saved by the gateway before a restart.
+    child = _reaped.get(entry.pid)
+    return (
+        (record.get("run_id") == entry.run_id or (child is not None and not child.is_set()))
+        and record.get("blueprint") == entry.blueprint
+        and is_launched_process(record, for_stop=True)
+        and [run for run in (runs if runs is not None else list_runs()) if run.pid == entry.pid]
+        == [entry]
+    )
+
+
+def launch_for_run(entry: RunEntry) -> dict[str, Any] | None:
+    """Only associate saved launch settings with the process the gateway launched."""
+    record = _record()
+    if record and _matches_registration(record, entry) and is_launched_process(record):
+        return record
+    return None
 
 
 def _save(record: dict[str, Any]) -> None:
@@ -583,12 +629,19 @@ def current_launch() -> dict[str, Any] | None:
     if record is None:
         return None
     pid = int(record["pid"])
-    entry = next((run for run in registry_runs() if int(run["pid"]) == pid), None)
+    running = is_launched_process(record)
+    entry = None
+    if running:
+        runs = list_runs(alive_only=True)
+        entry = next(
+            (run for run in reversed(runs) if _matches_registration(record, run, runs)), None
+        )
     if entry and not record.get("run_id"):
         # where the run logs is its own dimos's to say: the served checkout's logs/, not this gateway's
-        record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
-        _save(record)
-    running = is_launched_process(record)
+        with _lock:
+            if _record() == record:
+                record.update(run_id=entry.run_id, log_dir=entry.log_dir, ever_ran=True)
+                _save(record)
     stopping = bool(record.get("stopping"))
     if running and (stopping or (record.get("ever_ran") and not entry)):
         phase = "stopping"
@@ -688,11 +741,19 @@ def _remember(blueprint: str, pid: int, request: dict[str, Any], shown: dict[str
             "blueprint": blueprint,
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "pid": pid,
+            "process_start_id": process_start_id(pid),
             "pid_started": started_time(pid),
             "ever_ran": False,
             **shown,
         }
     )
+
+
+def _stop_target(*, for_stop: bool = True) -> RunEntry | None:
+    try:
+        return get_most_recent(for_stop=for_stop, report_unknown=True)
+    except UnverifiedRunError as error:
+        raise ApiError(409, str(error)) from error
 
 
 def check_idle() -> None:
@@ -701,9 +762,9 @@ def check_idle() -> None:
         raise StillRunningError(
             f"{previous['blueprint']} is still {previous['phase']}; stop it first"
         )
-    if other := next(iter(registry_runs()), None):
+    if other := _stop_target(for_stop=False):
         raise StillRunningError(
-            f"{other['blueprint']} (run {other['run_id']}, pid {other['pid']}) is running; stop it first"
+            f"{other.blueprint} (run {other.run_id}, pid {other.pid}) is running; stop it first"
         )
 
 
@@ -790,8 +851,10 @@ def _prepare(
     return spawn
 
 
-def copy_of(entry: Any) -> dict[str, Any]:
+def copy_of(entry: RunEntry) -> dict[str, Any]:
     """The command line, working directory and environment that started a run the gateway didn't launch."""
+    if not entry.still_registered() or not is_live_run(entry, for_stop=True):
+        raise ApiError(409, f"Cannot verify registration {entry.run_id}")
     # from psutil, since the run registry doesn't record the working directory or environment
     try:
         process = psutil.Process(entry.pid)
@@ -813,11 +876,16 @@ def start_copy(blueprint: str, copy: dict[str, Any]) -> dict[str, Any]:
         return started
 
 
-def kill_starting(launch: dict[str, Any]) -> str:
+def kill_starting(record: dict[str, Any]) -> str:
     """SIGKILL a launch that hasn't registered yet: its whole process group, as it may have spawned workers."""
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(launch["pid"], signal.SIGKILL)
-    return f"Killed {launch['blueprint']} (PID {launch['pid']}) while it was starting"
+    pid = int(record["pid"])
+    if record != _record() or not is_launched_process(record, for_stop=True):
+        raise ApiError(409, "cannot verify the starting launch")
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError as error:
+        raise ApiError(409, f"cannot stop the starting launch: {error}") from error
+    return f"Killed {record['blueprint']} (PID {pid}) while it was starting"
 
 
 def _wait_reaped(pid: int) -> None:
@@ -828,38 +896,77 @@ def _wait_reaped(pid: int) -> None:
         raise StillRunningError(f"pid {pid} was killed but hasn't exited yet")
 
 
-def stop() -> str:
-    """Exactly `dimos stop`: SIGTERM the newest run, SIGKILL after 5 s. A launch that hasn't registered yet is killed."""
+@dataclass(frozen=True)
+class _Target:
+    entry: RunEntry | None
+    record: dict[str, Any] | None
+    pid: int
+    start_id: str | float | None
+
+    def matches(self, current: _Target | None) -> bool:
+        if current is None or not isinstance(self.start_id, str):
+            return False
+        if self.pid != current.pid or self.start_id != current.start_id:
+            return False
+        if self.entry is not None:
+            return self.entry == current.entry
+        # A starting child may have registered while validation was in flight.
+        return (
+            current.record is not None
+            and self.record is not None
+            and current.record.get("blueprint") == self.record.get("blueprint")
+            and (current.entry is None or current.entry.blueprint == self.record["blueprint"])
+        )
+
+
+def _running() -> _Target | None:
+    """Capture the stop target before reading its request or checking replacement settings."""
+    entry = _stop_target()
+    if entry is not None:
+        record = launch_for_run(entry)
+        start_id: str | float | None = entry.process_start_id
+        if start_id is None:
+            start_id = record.get("process_start_id") if record else started_time(entry.pid)
+        return _Target(entry, record, entry.pid, start_id)
+    record = _record()
+    if (
+        record
+        and not record.get("ever_ran")
+        and not record.get("stopping")
+        and is_launched_process(record)
+    ):
+        return _Target(None, record, int(record["pid"]), record.get("process_start_id"))
+    return None
+
+
+def stop(*, expected: _Target | None = None) -> str:
+    """Stop the newest verified run, or a launch that hasn't registered yet."""
     with _lock:
-        entry = get_most_recent(alive_only=True)
-        record = _record()
+        target = _running()
+        if expected is not None and not expected.matches(target):
+            raise ApiError(409, "not started: what runs changed during the launch's check")
+        if target is None:
+            raise ApiError(409, "nothing running")
+        entry, record = target.entry, target.record
         if entry is None:
-            launch = current_launch()
-            if launch is None or launch["phase"] != "starting":
-                raise ApiError(409, "nothing running")
             assert record is not None
-            # asked for, so its exit is a stop: without this the dead launch reads as failed
+            message = kill_starting(record)
+            # Do not put a disk write between the identity check and the signal.
             _save({**record, "stopping": True})
-            message = kill_starting(launch)
-            _wait_reaped(int(launch["pid"]))
+            _wait_reaped(target.pid)
             return message
-        if record is not None and int(record["pid"]) == entry.pid:
+        if record is not None:
             _save({**record, "stopping": True})
-        message, _ = stop_entry(entry)
+        message, stopped = stop_entry(
+            entry, child_start_id=record.get("process_start_id") if record else None
+        )
+        if not stopped:
+            if record is not None and _record() == {**record, "stopping": True}:
+                _save(record)
+            raise ApiError(409, message)
         # stop_entry returns once it has exited; it still counts as running until reaped
         _wait_reaped(entry.pid)
         return f"Stopping {entry.run_id} (PID {entry.pid}) with SIGTERM...\n  {message}"
-
-
-def _running() -> tuple[int, float | None] | None:
-    """The process a stop would end, by pid and start time: the newest run, else a launch yet to register."""
-    entry = get_most_recent(alive_only=True)
-    if entry is not None:
-        return entry.pid, started_time(entry.pid)
-    launch = current_launch()
-    if launch is not None and launch["phase"] == "starting":
-        return launch["pid"], started_time(launch["pid"])
-    return None
 
 
 def relaunch(
@@ -869,10 +976,16 @@ def relaunch(
 ) -> dict[str, Any]:
     """Replace with a submitted launch, or repeat the saved launch or external command."""
     with _lock:
+        running = _running()
+        if running is not None and not isinstance(running.start_id, str):
+            raise ApiError(
+                409,
+                "Cannot verify the current run without a saved process start ID. "
+                "Stop it from its original launch environment, then retry.",
+            )
         if replacement is None:
-            entry = get_most_recent(alive_only=True)
-            record = _record()
-            ours = entry is not None and record is not None and int(record["pid"]) == entry.pid
+            entry = running.entry if running else None
+            ours = running is not None and running.record is not None
             request = store.read_json(request_file()) if entry is None or ours else None
             if entry is not None and request is None:
                 request = {"blueprint": entry.blueprint, "copy": copy_of(entry)}
@@ -883,26 +996,22 @@ def relaunch(
             blueprint = check_name(request.get("blueprint"))
             if "copy" in request:
                 # An externally started process can belong to a different checkout.
-                if _running() is not None:
-                    stop()
+                if running is not None:
+                    stop(expected=running)
                 return start_copy(blueprint, request["copy"])
             config = LaunchConfig.from_json(request)
         else:
             blueprint, config = replacement
         check_known(blueprint)
-        running = _running()
         if running is None:
             # nothing to keep alive, so this is an ordinary start
             check_idle()
-            return _prepare(dimos_dir, blueprint, config.normalized())()
+            spawn = _prepare(dimos_dir, blueprint, config.normalized())
+            check_idle()
+            return spawn()
     # outside the lock: the run being replaced keeps running, and a stop mustn't wait minutes behind this check
     spawn = _prepare(dimos_dir, blueprint, config.normalized(), validate=True)
     with _lock:
-        if _running() != running:
-            raise ApiError(
-                409,
-                "not started: what runs changed (a stop, another launch) during the launch's check",
-            )
-        stop()
+        stop(expected=running)
         check_idle()
         return spawn()

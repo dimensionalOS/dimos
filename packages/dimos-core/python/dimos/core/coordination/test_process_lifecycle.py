@@ -28,6 +28,7 @@ from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
     kill_run_processes,
+    matches_start_id,
     spawn_watchdog,
     wait_for_pid_exit,
 )
@@ -184,6 +185,15 @@ def test_is_pid_alive_treats_inaccessible_process_as_alive(mocker):
     mocker.patch("psutil.Process", side_effect=psutil.AccessDenied(pid=123))
 
     assert is_pid_alive(123)
+
+
+def test_invalid_start_readings_cannot_prove_a_match_or_pid_reuse() -> None:
+    assert matches_start_id("time:11:10.0", "time:11:10.0", pid=11, for_stop=True)
+    assert matches_start_id("time:11:10.0", "time:11:11.0", pid=11) is False
+    assert matches_start_id("time:11:nan", "time:11:11.0", pid=11) is None
+    assert matches_start_id("boot:11:10", "boot:11:bad", pid=11) is None
+    assert matches_start_id("boot:11:bad", "boot:11:bad", pid=11, for_stop=True) is None
+    assert matches_start_id(":11:10", "boot:11:10", pid=11, for_stop=True) is None
 
 
 def test_spawn_watchdog_sweeps_on_parent_death(spawn_tagged, run_id):

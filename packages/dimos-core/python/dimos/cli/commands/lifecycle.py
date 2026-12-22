@@ -42,7 +42,14 @@ from dimos.core.daemon import (
 )
 from dimos.core.global_config import global_config
 from dimos.core.packages import install_command, missing_package
-from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
+from dimos.core.run_registry import (
+    UnverifiedRunError,
+    get_most_recent,
+    is_pid_alive,
+    list_runs,
+    run_states,
+    stop_entry,
+)
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 
@@ -619,22 +626,22 @@ def status(
 ) -> None:
     """Show the running DimOS instance for the active domain, or all running instances."""
     if all_runs:
-        entries = list_runs(alive_only=True)
+        registered = list_runs(alive_only=False)
+        states = run_states(registered)
+        entries = [run for run in registered if states[run.run_id] is not False]
         if not entries:
             typer.echo("No running DimOS instance")
             return
         for idx, run_entry in enumerate(entries):
             if idx:
                 typer.echo("")
-            _print_run_status(run_entry)
+            if states[run_entry.run_id] is None:
+                typer.echo(f"Cannot verify registration {run_entry.run_id}")
+            else:
+                _print_run_status(run_entry)
         return
 
-    include_legacy = "domain_id" not in global_config.model_fields_set
-    entry = get_most_recent(
-        alive_only=True,
-        domain_id=global_config.domain_id,
-        include_legacy=include_legacy,
-    )
+    entry = _selected_run(for_stop=False)
     if not entry:
         others = list_runs(alive_only=True)
         if others:
@@ -648,17 +655,25 @@ def status(
     _print_run_status(entry)
 
 
+def _selected_run(*, for_stop: bool = True) -> RunEntry | None:
+    try:
+        return get_most_recent(
+            domain_id=global_config.domain_id,
+            include_legacy="domain_id" not in global_config.model_fields_set,
+            for_stop=for_stop,
+            report_unknown=True,
+        )
+    except UnverifiedRunError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
 def stop(
     force: bool = typer.Option(False, "--force", "-f", help="Force kill (SIGKILL)"),
 ) -> None:
     """Stop the running DimOS instance for the active domain."""
 
-    include_legacy = "domain_id" not in global_config.model_fields_set
-    entry = get_most_recent(
-        alive_only=True,
-        domain_id=global_config.domain_id,
-        include_legacy=include_legacy,
-    )
+    entry = _selected_run()
     if not entry:
         others = list_runs(alive_only=True)
         if others:
@@ -674,8 +689,10 @@ def stop(
 
     sig_name = "SIGKILL" if force else "SIGTERM"
     typer.echo(f"Stopping {entry.run_id} (PID {entry.pid}) with {sig_name}...")
-    msg, _ok = stop_entry(entry, force=force)
+    msg, stopped = stop_entry(entry, force=force)
     typer.echo(f"  {msg}")
+    if not stopped:
+        raise typer.Exit(1)
     stop_recorders(entry, force=force)
 
 
@@ -722,12 +739,7 @@ def restart(
     force: bool = typer.Option(False, "--force", "-f", help="Force kill before restarting"),
 ) -> None:
     """Restart the running DimOS instance for the active domain with the same arguments."""
-    include_legacy = "domain_id" not in global_config.model_fields_set
-    entry = get_most_recent(
-        alive_only=True,
-        domain_id=global_config.domain_id,
-        include_legacy=include_legacy,
-    )
+    entry = _selected_run()
     if not entry:
         others = list_runs(alive_only=True)
         if others:
@@ -760,8 +772,10 @@ def restart(
     old_pid = entry.pid
 
     typer.echo(f"Restarting {entry.run_id} ({entry.blueprint})...")
-    msg, _ok = stop_entry(entry, force=force)
+    msg, stopped = stop_entry(entry, force=force)
     typer.echo(f"  {msg}")
+    if not stopped:
+        raise typer.Exit(1)
 
     # Wait for the old process to fully exit so ports are released.
     for _ in range(20):  # up to 2s
