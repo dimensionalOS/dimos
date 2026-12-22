@@ -289,7 +289,8 @@ def _side(row: dict[str, Any]) -> _Side:
             needed = False
     except FileNotFoundError:
         problem = f"its recording is gone: {path}"
-    except sqlite3.DatabaseError:
+    except (sqlite3.DatabaseError, ImportError, AttributeError, ValueError):
+        # Damaged, or recorded by a dimOS with message types that this one does not have.
         problem = f"its recording cannot be read: {path}"
     # A pass or a part score had its readings; a 0 is also what a lost reading scores.
     if needed and not (row["passed"] or row["score"]):
