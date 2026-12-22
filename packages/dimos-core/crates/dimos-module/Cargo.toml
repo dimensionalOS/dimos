@@ -1,0 +1,31 @@
+[package]
+name = "dimos-module"
+version = "0.1.0"
+edition = "2021"
+description = "Rust native module SDK for dimos NativeModule framework"
+license = "Apache-2.0"
+[dependencies]
+async-channel = "2"
+byteorder = "1"
+ciborium = "0.2"
+dimos-module-macros = { workspace = true }
+nalgebra = { workspace = true }
+rayon = { workspace = true }
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util", "net"] }
+serde = { workspace = true, features = ["derive"] }
+# Without preserve_order a Value::Object is a BTreeMap, so parsing the stdin line
+# alphabetises every key before the config struct ever sees it.
+serde_json = { workspace = true, features = ["preserve_order"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["json", "env-filter"] }
+url = "2"
+validator = { workspace = true, features = ["derive"] }
+zenoh = { workspace = true, features = ["transport_tcp", "unstable", "shared-memory"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tracing-test = "0.2"
+
+[[example]]
+name = "transport_bench"
