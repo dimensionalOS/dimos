@@ -13,11 +13,16 @@
 # limitations under the License.
 
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 import typer
+from typer.testing import CliRunner
 
 from dimos.cli.commands import lifecycle as cli
+from dimos.cli.dimos import main
+from dimos.core.packages import MissingPackageError, install_command
 
 
 @pytest.fixture
@@ -48,8 +53,8 @@ def test_no_legacy_file_passes(config_dir: Path) -> None:
     ("run_args", "file_config", "expected_exit", "expected_speed"),
     [
         (["replay", "--replay.speed", "inf"], {}, 2, None),
-        (["replay", "coordinator-basic", "--speed=inf"], {}, 2, None),
-        (["replay", "coordinator-basic", "--speed", "0.375"], {"replay": {"speed": 0}}, 0, 0.375),
+        (["replay", "memory-module", "--speed=inf"], {}, 2, None),
+        (["replay", "memory-module", "--speed", "0.375"], {"replay": {"speed": 0}}, 0, 0.375),
     ],
 )
 def test_bad_replay_speed_precedes_recording_discovery(
@@ -63,9 +68,6 @@ def test_bad_replay_speed_precedes_recording_discovery(
     import json
     from unittest.mock import patch
 
-    from typer.testing import CliRunner
-
-    from dimos.cli.dimos import main
     from dimos.core.global_config import global_config
     from dimos.memory import replay_module
     from dimos.memory.store.sqlite import SqliteStore
@@ -119,3 +121,21 @@ def test_bad_replay_speed_precedes_recording_discovery(
         assert open_spy.call_count == 1 and ports == ["words"]
         assert Path(parsed.module_kwargs("replay")["dataset"]).resolve() == recording.resolve()
         assert parsed.module_kwargs("replay")["speed"] == expected_speed
+
+
+def test_replay_reports_missing_recording_package(
+    stubbed_run: dict[str, Any], mocker: MockerFixture, tmp_path: Path
+) -> None:
+    recording = tmp_path / "legacy.mcap"
+    recording.touch()
+    hint = f"a legacy Go2 DDS recording needs dimos-unitree: {install_command('dimos-unitree')}"
+    mocker.patch("dimos.memory.replay_module.open_store", side_effect=MissingPackageError(hint))
+
+    result = CliRunner().invoke(
+        main, ["--viewer", "none", "run", "replay", "--replay.dataset", str(recording)]
+    )
+
+    assert result.exit_code == 1
+    assert f"Error: {hint}" in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert stubbed_run == {}

@@ -41,7 +41,7 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
-from dimos.core.packages import install_command, missing_package
+from dimos.core.packages import MissingPackageError, install_command, missing_package
 from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
@@ -426,7 +426,10 @@ def run(
                 environ=run_environ,
                 global_overrides=global_option_overrides,
             )
-    except (BlueprintConfigError, ValueError) as error:
+    except MissingPackageError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    except (BlueprintConfigError, ValueError, FileNotFoundError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
 

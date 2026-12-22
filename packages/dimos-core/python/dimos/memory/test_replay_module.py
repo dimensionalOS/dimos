@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -29,7 +30,14 @@ from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.stream import Out
-from dimos.memory.replay_module import ReplayModule, recorded_rerun_config, replay_module
+from dimos.memory import replay
+from dimos.memory.replay_module import (
+    ReplayModule,
+    dataset_path,
+    recorded_rerun_config,
+    recording_path,
+    replay_module,
+)
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
@@ -57,9 +65,21 @@ def test_ports_come_from_the_recording(recording: str) -> None:
     assert cls.__annotations__ == {"goal": Out[PoseStamped], "odom": Out[PoseStamped]}
     assert replay_module(recording, topics="odom").__annotations__ == {"odom": Out[PoseStamped]}
     assert cls.stream_types == {"goal": PoseStamped, "odom": PoseStamped}
+    directory = Path(recording).parent
+    (directory / "nested.db").mkdir()
+    assert replay_module(str(directory)).stream_types == cls.stream_types
     assert replay_module("").__annotations__ == {}
     with pytest.raises(ValueError, match="matched none of: goal, odom"):
         replay_module(recording, topics="nope")
+
+
+def test_reload_rebuilds_replay_ports_from_config(recording: str) -> None:
+    with mock.patch.object(replay, "Replay"), mock.patch.object(replay, "REPLAY_DB"):
+        replay.configure_replay(recording, "odom", export_env=False)
+        for topic in ("odom", "goal"):
+            cls = importlib.reload(replay).Replay
+            atom = cls.blueprint(dataset=recording, topics=topic).active_blueprints[0]
+            assert [s.name for s in atom.streams] == [topic]
 
 
 def test_module_publishes_recorded_messages(recording: str) -> None:
@@ -301,10 +321,14 @@ def test_headless_replay_runs_without_the_recording_blueprint(
 
 
 def test_dataset_path_resolves_names_and_skips_the_default(recording: str) -> None:
-    from dimos.memory.replay_module import dataset_path
-
     assert dataset_path(recording) == recording
     assert dataset_path(recording, explicit=False) == recording  # a real file always counts
+    home = Path(recording).parent
+    with mock.patch.dict(os.environ, HOME=str(home)):
+        assert dataset_path("~/memory.db") == str(recording_path("~/memory.db")) == recording
+        assert dataset_path("~/") == str(home)
+    with mock.patch.object(Path, "expanduser", side_effect=RuntimeError):
+        assert dataset_path("~unknown/memory.db") == ""
     assert (
         dataset_path("8a19846a0adf5755815fd039492c0255/go2_short", explicit=False) == ""
     )  # registry import: no download
@@ -449,9 +473,7 @@ def test_public_registry_replay_discovers_ports_and_delivers_messages(
     saved_fields_set = set(global_config.model_fields_set)
     try:
         monkeypatch.delenv("REPLAY_DB", raising=False)
-        help_res = CliRunner().invoke(
-            main, ["--viewer", "none", "run", "coordinator-basic", "--help"]
-        )
+        help_res = CliRunner().invoke(main, ["--viewer", "none", "run", "memory-module", "--help"])
         assert help_res.exit_code == 0
 
         monkeypatch.setenv("REPLAY_DB", str(env_db))

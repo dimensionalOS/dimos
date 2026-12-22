@@ -240,8 +240,9 @@ def find_definitions(roots: list[Path]) -> Iterator[tuple[str, Path, Path, list[
     )
     module_classes = _build_module_class_set([path for _, path, _ in files])
     for module_name, file_path, root in files:
-        blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
-        blueprint_vars.extend(_LAZY_BLUEPRINT_EXPORTS.get(module_name, ()))
+        blueprint_vars, module_vars = _find_blueprints_in_file(
+            file_path, module_classes, _LAZY_BLUEPRINT_EXPORTS.get(module_name, ())
+        )
         # Only register modules from production files (skip test, deprecated, core)
         if not _is_production_module_file(file_path, root):
             module_vars = []
@@ -458,7 +459,7 @@ def _path_to_module_name(path: Path, root: Path) -> str:
 
 
 def _find_blueprints_in_file(
-    file_path: Path, module_classes: set[str] | None = None
+    file_path: Path, module_classes: set[str] | None = None, lazy_exports: tuple[str, ...] = ()
 ) -> tuple[list[str], list[str]]:
     blueprint_vars: list[str] = []
     module_vars: list[str] = []
@@ -484,6 +485,9 @@ def _find_blueprints_in_file(
                 # Check if it's a blueprint
                 if _is_autoconnect_call(node.value) or _ends_with_blueprint_method(node.value):
                     blueprint_vars.append(var_name)
+
+        elif isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
+            blueprint_vars.extend(lazy_exports)
 
         # Detect Module subclasses by checking base classes against the known set
         elif isinstance(node, ast.ClassDef) and module_classes:

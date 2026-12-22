@@ -14,19 +14,37 @@
 
 """The Replay class workers import without composing the viewer blueprint."""
 
+from functools import partial
 import os
+from typing import Any
 
-from dimos.memory.replay_module import replay_module
+from dimos.core.coordination.blueprints import Blueprint
+from dimos.memory.replay_module import ReplayModule, replay_module
+from dimos.utils.timeseries.base import validate_replay_speed
 
-# Workers add ports from the validated dataset and topics in the blueprint kwargs.
-REPLAY_DB = ""
-Replay = replay_module(REPLAY_DB)
+REPLAY_DB: str
+Replay: type[ReplayModule]
+
+
+def _blueprint(*, dataset: str, topics: str, **kwargs: Any) -> Blueprint:
+    # A restart supplies the deployed kwargs, including any configuration changes.
+    if "speed" in kwargs:
+        validate_replay_speed(kwargs["speed"])
+    if dataset != REPLAY_DB or topics != Replay.topics:
+        configure_replay(dataset, topics, export_env=False)
+    return Blueprint.create(Replay, dataset=dataset, topics=topics, **kwargs)
 
 
 def configure_replay(dataset: str, topics: str, *, export_env: bool) -> None:
     """Bind the discovered class at the same import path that workers use."""
     global REPLAY_DB, Replay
+    blueprint = partial(_blueprint, dataset=dataset, topics=topics)
+    Replay = replay_module(dataset, topics=topics, blueprint=blueprint)
     REPLAY_DB = dataset
     if dataset and export_env:
         os.environ["REPLAY_DB"] = dataset
-    Replay = replay_module(dataset, topics=topics)
+
+
+# importlib.reload retains the last binding. A fresh worker discovers ports from its config.
+if "Replay" not in globals():
+    configure_replay("", "*", export_env=False)
