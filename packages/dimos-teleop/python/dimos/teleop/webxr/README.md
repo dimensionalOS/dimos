@@ -26,7 +26,7 @@ dimos run teleop-webxr-hand-xarm7  # XArm7 hand tracking; pinch to toggle
 dimos run teleop-webxr-piper   # Piper
 dimos run teleop-webxr-a1z --a1zconnection.can-port a1zcan  # A1Z, real arm only
 dimos run teleop-webxr-dual    # Mixed XArm6 + Piper, one task per arm
-dimos run teleop-webxr-openarm # OpenArm, bimanual IK + planner/Viser + mock hardware
+dimos --simulation run teleop-webxr-openarm # OpenArm, bimanual IK + planner/Viser + mock hardware
 ```
 
 Open `https://<host-ip>:8443/teleop` in a WebXR-capable headset browser. Accept
@@ -38,15 +38,15 @@ again to disengage. Pinch the thumb and middle finger to close the gripper;
 release it to open the gripper. Hand tracking must be enabled in the headset
 browser.
 
-`teleop-webxr-openarm` drives the OpenArm through `OpenArmConnection`. The
+By default, `teleop-webxr-openarm` uses `OpenArmConnection` for real hardware.
+With `--simulation`, it uses `MockJointConnection` instead. The
 bimanual model starts at the canonical all-zero pose. Since that pose places both joint-4
 coordinates at their lower limits, the OpenArm planner and teleoperation task
 share a Pink joint-limit posture margin that supplies a deterministic inward
 direction without changing the measured seed. No random retry runs in the
 control loop.
 
-Specify both CAN interfaces to select real OpenArm hardware. Supplying only one
-is rejected:
+For real OpenArm hardware, specify a different CAN interface for each arm.
 
 ```bash
 dimos run teleop-webxr-openarm --left-can-port can1 --right-can-port can0
