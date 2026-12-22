@@ -13,7 +13,8 @@
 # limitations under the License.
 
 """The coding agent run by the autoresearch module itself: Pi (``dimos.evals.agents.pi``) driving
-the module's tools over MCP with the autoresearch prompt."""
+the module's tools over MCP with the autoresearch prompt. It has no shell and cannot write files,
+so those tools are its only way to the stack."""
 
 from __future__ import annotations
 
@@ -22,14 +23,13 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sys
 import threading
+from typing import ClassVar
 
-from dimos.autoresearch.mujoco.prompt import EXCLUDED_KEYWORDS, RoundBudget, actor_prompt
+from dimos.agents.mcp.mcp_adapter import McpAdapter
+from dimos.autoresearch.mujoco.prompt import RoundBudget, actor_prompt
 from dimos.autoresearch.session import Session
-from dimos.cli.environment import set_domain_env
 from dimos.core.coordination.process_lifecycle import kill_run_processes
-from dimos.core.global_config import global_config
 from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.constants import PROVIDERS
@@ -39,25 +39,31 @@ from dimos.evals.types import RunningEnvironment, Trajectory
 RUN_ID_ENV = "DIMOS_EVAL_RUN_ID"
 # How often the stop watcher looks at the stop event, seconds.
 STOP_POLL_S = 0.5
-# Where the dimos CLI lives: this interpreter's bin directory, which a stack
-# launched by Desktop (a service environment) does not have on its PATH.
-INTERPRETER_BIN = Path(sys.executable).parent
-
-
-def _pi_path() -> str:
-    """The PATH the Pi process gets: the interpreter's bin directory first, so ``dimos`` resolves."""
-    return os.pathsep.join([str(INTERPRETER_BIN), os.environ.get("PATH", "")])
+# The autoresearch module's skills. Any other tool the stack serves stays out of reach.
+MODULE_TOOLS = (
+    "task", "scene", "submit", "run", "stop_run", "results", "leaderboard", "freeze", "note",
+)  # fmt: skip
+# What the coding agent may call: Pi's file readers, the module's skills, and mcp_tools.js's wait.
+ACTOR_TOOLS = ("read", "grep", "ls", *MODULE_TOOLS, "wait")
 
 
 class Actor(PiAdapter):
-    """Pi whose process finds the dimos CLI beside this interpreter, and this stack through it."""
+    """Pi with the module's skills as its own tools, through the extension mcp_tools.js."""
 
-    def _build_process_env(self, paths: RunPaths) -> dict[str, str]:
-        env = super()._build_process_env(paths)
-        env["PATH"] = _pi_path()
-        # Pi runs in the session folder, whose default domain is not this stack's.
-        set_domain_env(env, global_config.domain_id)
-        return env
+    tool_names: ClassVar[tuple[str, ...] | None] = ACTOR_TOOLS
+    robot_via_bash: ClassVar[bool] = False
+
+    def _configure(self, env: RunningEnvironment, paths: RunPaths, proxy_url: str) -> None:
+        super()._configure(env, paths, proxy_url)
+        served = McpAdapter(env.mcp_url).list_tools()
+        tools = [tool for tool in served if tool["name"] in MODULE_TOOLS]
+        extensions = paths.config / "extensions"
+        shutil.copyfile(Path(__file__).with_name("mcp_tools.js"), extensions / "mcp_tools.js")
+        (extensions / "mcp-tools.json").write_text(json.dumps({"url": env.mcp_url, "tools": tools}))
+
+    def _build_pi_command(self, inputs: str, system_prompt: str, paths: RunPaths) -> list[str]:
+        cli, *arguments = super()._build_pi_command(inputs, system_prompt, paths)
+        return [cli, "--extension", str(paths.config / "extensions/mcp_tools.js"), *arguments]
 
 
 def provider_key(provider: str) -> str:
@@ -85,21 +91,20 @@ def run_actor(
     trajectory, also written to ``run_dir/trajectory.json``. Setting ``stop``
     kills the Pi process, and the run returns what it has. Raises before
     launching anything when the provider's key is not in the environment or
-    the ``pi`` command is not on PATH or ``dimos`` is on neither PATH nor
-    this interpreter's bin directory."""
+    the ``pi`` command is not on PATH."""
     key = provider_key(provider)
     if not os.environ.get(key):
         raise RuntimeError(f"{key} is not set: put it in the .env of the dimos directory")
     agent = Actor(
-        provider=provider, model=model, max_steps=max_steps, excluded_keywords=EXCLUDED_KEYWORDS
+        provider=provider,
+        model=model,
+        max_steps=max_steps,
+        allowed_tools=ACTOR_TOOLS,
+        builtin_guidance=False,
     )
     if shutil.which(agent.config.cli) is None:
         raise RuntimeError(
             f"{agent.config.cli!r} is not on PATH (npm install -g @earendil-works/pi-coding-agent)"
-        )
-    if shutil.which("dimos", path=_pi_path()) is None:
-        raise RuntimeError(
-            f"Pi reaches the autoresearch module through the dimos CLI, which is on neither PATH nor {INTERPRETER_BIN}"
         )
     info = session.info()
     env = RunningEnvironment(mcp_url=mcp_url, streams=(), artifacts={"session": session.dir})

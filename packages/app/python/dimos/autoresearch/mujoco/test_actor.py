@@ -14,6 +14,7 @@
 
 """The actor runner refuses to launch Pi without the provider's key."""
 
+import json
 import os
 from pathlib import Path
 import threading
@@ -21,9 +22,10 @@ import threading
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.autoresearch.mujoco.actor import Actor, run_actor
+from dimos.autoresearch.mujoco.actor import ACTOR_TOOLS, MODULE_TOOLS, Actor, run_actor
 from dimos.autoresearch.session import Budget, Session, SessionInfo
 from dimos.evals.agents.lib.pi_config import RunPaths
+from dimos.evals.types import RunningEnvironment
 
 
 def test_run_actor_names_the_missing_key_before_launching_anything(
@@ -58,13 +60,23 @@ def test_run_actor_names_the_missing_key_before_launching_anything(
     assert not (tmp_path / "actor").exists()
 
 
-def test_pi_gets_the_domain_of_the_stack_that_starts_it(
+def test_the_coding_agent_gets_the_modules_tools_and_no_shell(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    mocker.patch("dimos.autoresearch.mujoco.actor.global_config").domain_id = "this-stack"
-    mocker.patch.dict(os.environ, {"DIMOS_DOMAIN_ID": "another-stack"})
-    actor = Actor(provider="anthropic", model="m")
+    mocker.patch("dimos.evals.agents.lib.pi_config.CONFIG_DIR", tmp_path / "config")
+    served = [{"name": name, "inputSchema": {}} for name in (*MODULE_TOOLS, "move_to")]
+    mocker.patch(
+        "dimos.autoresearch.mujoco.actor.McpAdapter"
+    ).return_value.list_tools.return_value = served
+    actor = Actor(provider="anthropic", model="m", allowed_tools=ACTOR_TOOLS)
+    paths = RunPaths.for_run(tmp_path)
 
-    env = actor._build_process_env(RunPaths.for_run(tmp_path))
+    env = RunningEnvironment(mcp_url="http://stack/mcp", streams=(), artifacts={})
+    actor._configure(env, paths, "http://proxy")
+    command = actor._build_pi_command("go", "prompt", paths)
 
-    assert env["DIMOS_DOMAIN_ID"] == "this-stack"
+    assert command[command.index("--tools") + 1] == ",".join(ACTOR_TOOLS)
+    assert not {"bash", "edit", "write"} & set(ACTOR_TOOLS)
+    bridge = json.loads((paths.config / "extensions/mcp-tools.json").read_text())
+    assert [tool["name"] for tool in bridge["tools"]] == list(MODULE_TOOLS)
+    assert (paths.config / "extensions/mcp_tools.js").is_file()

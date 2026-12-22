@@ -133,11 +133,10 @@ pointed at this stack's MCP server, on the config's `model` and
 `actor_timeout_s` bound the run. The provider's key must be in the autoresearch module's
 environment: put it in the `.env` of the dimos directory, which `dimos run`
 loads. `anthropic` reads `ANTHROPIC_API_KEY`, `openai` reads
-`OPENAI_API_KEY`, `google` reads `GEMINI_API_KEY`. The Pi process gets the
-autoresearch module interpreter's `bin` directory first on its PATH, so a stack launched by
-Desktop, whose service environment has no venv on PATH, still lets Pi run
-`dimos mcp call`. Without the key, without `pi` on PATH, or without `dimos`
-there or on PATH, the coding agent fails at once and the status says why.
+`OPENAI_API_KEY`, `google` reads `GEMINI_API_KEY`. Pi gets the module's skills as its own
+tools, plus `read`, `grep`, `ls` and `wait`. It has no shell and cannot write files, so it
+cannot move the arm outside a trial. Without the key or without `pi` on PATH, the coding
+agent fails at once and the status says why.
 `stop_actor()` kills the Pi process; the session stays as it is, so a
 trial loop the coding agent started runs on. In the status document `actor` goes
 idle, running, then done (the coding agent returned; freeze from the app if it did

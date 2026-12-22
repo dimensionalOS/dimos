@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""What the coding agent is told: the ASPIRE loop over the autoresearch module's tools, the program
-API, and the words that mark a way around the tools."""
+"""What the coding agent is told: the ASPIRE loop over the autoresearch module's tools and the
+program API."""
 
 from __future__ import annotations
 
@@ -22,12 +22,10 @@ from pydantic import BaseModel, Field
 from dimos.autoresearch.session import Budget
 from dimos.manipulation.code_policy.api import API_REFERENCE
 
-# Tool calls mentioning these are denied: the ways past the autoresearch module's tools into the stack.
-EXCLUDED_KEYWORDS = ("shell", "porcelain", "sdk", "topic", "select", "pick_object", "place_at")
-
 PROGRAM_API = f"""\
-{API_REFERENCE}Each candidate is such a program: the import rule is checked on submit and enforced
-when it runs, and the program never sees the judge or any score.
+{API_REFERENCE}Each candidate is such a program. Submit refuses other imports, names that start with
+two underscores, getattr, eval, open and similar builtins, and class patterns in match. The
+program never sees the judge or any score.
 """
 
 
@@ -56,16 +54,15 @@ simulation "{task}", and improve it from evidence until one version is good enou
 
 The autoresearch module's tools: task(), scene(), submit(program, hypothesis), run(candidate, split),
 stop_run(), results(candidate), leaderboard(), freeze(candidate), note(title, text).
-Nothing else may move the robot: no shell into the stack, no topics, no SDK, no other skills.
-From a shell, write the program to a file and build the submit call's JSON with Python's json
-module, so newlines and quotes survive.
+You also have read, grep and ls for the session's files, and wait(seconds). You have no shell:
+pass the whole program as submit's program argument.
 
 The loop:
 1. Call task() first, then scene() for the layout and its keyframe image, before writing code.
 2. Write run(robot, task) with a docstring stating your hypothesis (why this will work) and the
    failure you expect. submit(program, hypothesis) stores it as immutable candidate NN;
    run(NN, "dev") starts its {budget.dev_trials} dev trials and returns at once ("started").
-   Poll results(NN) every few seconds until every trial has a record.
+   Poll results(NN), with wait(20) between polls, until every trial has a record.
 3. Before changing anything, read the trial's trace (trace.jsonl: every robot call with its
    arguments, status, result and duration) and its keyframes (PNG before and after each motion
    call); their paths are in the results, under the session directory. Repair by failure mode:
