@@ -27,6 +27,8 @@ else:
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# The folders whose files are imported as dimos.*, as in packages/app/python/dimos/codebase_checks/sources.py.
+PACKAGE_DIRS = [":(glob)packages/*/python/dimos/**"]
 
 
 def _tracked(pattern: str) -> list[str]:
@@ -61,7 +63,8 @@ def tests_importing(modules: list[str]) -> list[str]:
     naming = re.compile(r"\b(" + "|".join(re.escape(m) for m in modules) + r")\b")
     return sorted(
         path
-        for path in _tracked("dimos")
+        for directory in PACKAGE_DIRS
+        for path in _tracked(directory)
         if Path(path).name.startswith("test_")
         and path.endswith(".py")
         and naming.search((REPO_ROOT / path).read_text())
@@ -72,7 +75,7 @@ def _maturin(command: str, manifest: Path, module: str, *extra: str) -> None:
     # Own target dir: a crate another extension depends on is built there without its
     # python feature, under the same output name, and maturin would install that copy.
     target = REPO_ROOT / "target" / "pyo3" / module
-    # cargo reads .cargo/config.toml from its cwd (a crate's macOS link flags live there)
+    # cargo reads .cargo/config.toml from its cwd up (the macOS link flags are in the root one)
     subprocess.run(
         ["maturin", command, "-m", str(manifest), "--target-dir", str(target), *extra],
         cwd=manifest.parent,

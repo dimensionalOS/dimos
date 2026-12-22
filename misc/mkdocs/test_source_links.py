@@ -31,13 +31,18 @@ class TestSourceLinks(unittest.TestCase):
             readme = root / "README.md"
             readme.write_text(
                 '[guide](new-source/guide.md#use) <a href="new-source/guide.md#use">guide</a>'
+                ' <a href="new-source">source</a>'
             )
             with patch.object(hooks, "REPO_ROOT", root), patch.object(hooks, "README", readme):
                 link = "[guide](/new-source/guide.md#use)"
                 expected = f"{hooks.GITHUB_BLOB}/new-source/guide.md#use"
                 rewritten = hooks._LINK.sub(lambda m: hooks._rewrite_link(m, "guide.md"), link)
                 self.assertEqual(rewritten, f"[guide]({expected})")
-                self.assertEqual(hooks._readme_as_home().count(expected), 2)
+                home = hooks._readme_as_home()
+                self.assertEqual(home.count(expected), 2)
+                folder_url = "https://github.com/dimensionalOS/dimos/tree/main/new-source"
+                self.assertIn(f'href="{folder_url}"', home)
+                self.assertEqual(hooks._source_url("/new-source/#use"), f"{folder_url}/#use")
 
     def test_readme_assets_stay_on_the_site(self) -> None:
         with TemporaryDirectory() as folder:

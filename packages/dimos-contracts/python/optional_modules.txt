@@ -1,0 +1,2 @@
+# The modules of dimos-contracts that do not import with only what it declares, each
+# with the module it misses. There are none: every module of the wheel has to import.
