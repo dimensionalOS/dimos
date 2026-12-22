@@ -3,14 +3,20 @@
 
 #include <doctest/doctest.h>
 
+#include <arpa/inet.h>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <mutex>
+#include <netinet/in.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 #include <unordered_set>
 #include <vector>
 
@@ -97,21 +103,16 @@ TEST_CASE("the session settings become a zenoh config") {
 
 TEST_CASE("publisher qos is read per channel, and unset fields keep defaults") {
     auto qos = parse_channel_qos(nlohmann::json::parse(R"({
-      "/a": {"congestion_control": "block", "locality": "session_local",
-             "reliability": "reliable"},
-      "/b": {"congestion_control": "drop", "locality": "remote",
-             "reliability": "best_effort"},
+      "/a": {"congestion_control": "block", "reliability": "reliable"},
+      "/b": {"congestion_control": "drop", "reliability": "best_effort"},
       "/c": {}
     })"));
     REQUIRE(qos.count("/a") == 1);
     CHECK(qos.at("/a").congestion_control == Z_CONGESTION_CONTROL_BLOCK);
-    CHECK(qos.at("/a").locality == Z_LOCALITY_SESSION_LOCAL);
     CHECK(qos.at("/a").reliability == Z_RELIABILITY_RELIABLE);
     CHECK(qos.at("/b").congestion_control == Z_CONGESTION_CONTROL_DROP);
-    CHECK(qos.at("/b").locality == Z_LOCALITY_REMOTE);
     CHECK(qos.at("/b").reliability == Z_RELIABILITY_BEST_EFFORT);
     CHECK_FALSE(qos.at("/c").congestion_control.has_value());
-    CHECK_FALSE(qos.at("/c").locality.has_value());
     CHECK_FALSE(qos.at("/c").reliability.has_value());
 }
 
@@ -119,11 +120,10 @@ TEST_CASE("a qos field of the wrong type keeps the default rather than throwing"
     // Rust reads these with as_str, so a wrong type is ignored there. Thrown
     // here it would kill the module before a single subscriber was wired.
     auto qos = parse_channel_qos(nlohmann::json::parse(R"({
-      "/a": {"reliability": null, "congestion_control": 7, "locality": ["any"]}
+      "/a": {"reliability": null, "congestion_control": 7}
     })"));
     REQUIRE(qos.count("/a") == 1);
     CHECK_FALSE(qos.at("/a").congestion_control.has_value());
-    CHECK_FALSE(qos.at("/a").locality.has_value());
     CHECK_FALSE(qos.at("/a").reliability.has_value());
 }
 
@@ -164,7 +164,8 @@ constexpr const char* ISOLATED_LAUNCH = R"({
     "scout_addr": "",
     "gossip": false,
     "interface": "lo",
-    "connect_timeout_ms": 0
+    "connect_timeout_ms": 0,
+    "shm": true
   }
 })";
 
@@ -177,6 +178,52 @@ TEST_CASE("an empty setting leaves zenoh's own default in place") {
     CHECK(config.get("scouting/multicast/address") == "null");
     CHECK(config.get("connect/timeout_ms") == "null");
 }
+
+#if defined(Z_FEATURE_SHARED_MEMORY)
+TEST_CASE("the shm switch decides whether a link uses shared memory") {
+    for (bool shm : {true, false}) {
+        // Bind port 0 to learn a free port, then free it for the router.
+        const int probe = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t length = sizeof(address);
+        REQUIRE(::bind(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+        REQUIRE(::getsockname(probe, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+        ::close(probe);
+        const std::string endpoint = "tcp/127.0.0.1:" + std::to_string(ntohs(address.sin_port));
+
+        auto open = [&](const char* mode, nlohmann::json connect, nlohmann::json listen) {
+            auto launch = nlohmann::json::parse(ISOLATED_LAUNCH);
+            launch["session"]["mode"] = mode;
+            launch["session"]["connect"] = connect;
+            launch["session"]["listen"] = listen;
+            launch["session"]["shm"] = shm;
+            return ::zenoh::Session::open(
+                zenoh_detail::zenoh_config(*settings_from_launch(launch)));
+        };
+        ::zenoh::Session router = open("router", nlohmann::json::array(), {endpoint});
+        ::zenoh::Session peer = open("peer", {endpoint}, nlohmann::json::array());
+        std::mutex linked_mu;
+        std::condition_variable linked_cv;
+        std::optional<bool> linked_shm;
+        ::zenoh::Session::TransportEventsListenerOptions options;
+        options.history = true;
+        auto listener = peer.declare_transport_events_listener(
+            [&](const ::zenoh::TransportEvent& event) {
+                if (event.get_kind() == Z_SAMPLE_KIND_PUT) {
+                    std::lock_guard<std::mutex> lock(linked_mu);
+                    linked_shm = event.get_transport().is_shm();
+                    linked_cv.notify_all();
+                }
+            },
+            ::zenoh::closures::none, std::move(options));
+        std::unique_lock<std::mutex> lock(linked_mu);
+        linked_cv.wait(lock, [&] { return linked_shm.has_value(); });
+        CHECK(*linked_shm == shm);
+    }
+}
+#endif
 
 TEST_CASE("waiting on an endpoint that never links gives up at the timeout") {
     // Nothing listens there, so the wait can only end at the deadline.

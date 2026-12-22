@@ -25,7 +25,6 @@ services:
       - XDG_RUNTIME_DIR=/tmp/xdg-runtime
 
     ports:
-      - "5555:5555"
       - "3000:3000"
     stdin_open: true
     tty: true
