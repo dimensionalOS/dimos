@@ -499,6 +499,23 @@ def check_output_directory(parent: Path, *new_files: Path | None) -> None:
             actual = _check_darwin_acl(staged, "new")
             if any(mask & ~actual.get(principal, 0) for principal, mask in required.items()):
                 raise PermissionError(f"Staging would bypass a file ACL on {parent}")
+    staged_files = [staged for staged in new_files if staged is not None]
+    if not staged_files:
+        return
+    # Rename keeps the staged group. Setgid, mount options and later changes decide which group a
+    # new file gets here, so create an entry to see.
+    probe = Path(mkdtemp(prefix=".hdf5-", dir=parent))
+    try:
+        expected_gid = probe.lstat().st_gid
+    finally:
+        probe.rmdir()
+    for staged in staged_files:
+        actual_gid = staged.lstat().st_gid
+        if actual_gid != expected_gid:
+            raise PermissionError(
+                f"Cannot preserve expected group {expected_gid} "
+                f"for new file {parent / staged.name} (got {actual_gid})"
+            )
 
 
 def _access_acl(path: Path) -> bytes | None:
@@ -517,13 +534,15 @@ def _access_acl(path: Path) -> bytes | None:
 
 
 def _check_destination(
-    destination: Path, *, xattr_support: _DarwinXattrSupport
+    destination: Path, *, xattr_support: _DarwinXattrSupport, new_only: bool = False
 ) -> tuple[os.stat_result, bytes | None, bytes | _XattrState | None] | None:
     """Return the access metadata of a writable regular file, or None for a new output."""
     try:
         metadata = destination.lstat()
     except FileNotFoundError:
         return None
+    if new_only:
+        raise FileExistsError(f"Refusing to replace {destination}: path appeared during export")
     mode = metadata.st_mode
     if not stat.S_ISREG(mode):
         raise FileExistsError(f"Refusing to replace {destination}: expected a regular file")
@@ -560,6 +579,7 @@ class StagedWrite:
     requested: Path
     _xattr_support: _DarwinXattrSupport
     _retained: list[Path] = field(default_factory=list)
+    shared_staging: bool = False
 
     def retain(self, path: Path) -> None:
         """Keep one file inside the private staging directory after a failed rollback."""
@@ -572,7 +592,9 @@ class StagedWrite:
         self, staged: Path, destination: Path, *, backup: Path | None = None
     ) -> Path | None:
         """Preserve access for replacements and backups, or return a new file to check inheritance."""
-        access = _check_destination(destination, xattr_support=self._xattr_support)
+        access = _check_destination(
+            destination, xattr_support=self._xattr_support, new_only=self.shared_staging
+        )
         if access is None:
             if sys.platform == "darwin" and self._xattr_support.supported is False:
                 observed = _darwin_quarantine(staged, allow_unsupported=True)
@@ -609,6 +631,15 @@ class StagedWrite:
             ):
                 raise PermissionError(f"Cannot preserve access to {destination}")
         return None
+
+    def check_before_publish(self, *new_files: Path | None) -> None:
+        """Check inheritance, then reject outputs that appeared during the group probe."""
+        parent = self.destination.parent
+        check_output_directory(parent, *new_files)
+        for staged in new_files:
+            if staged is not None:
+                target = parent / staged.name
+                _check_destination(target, xattr_support=self._xattr_support, new_only=True)
 
 
 def _cleanup_staging(staging: Path, retained: list[Path]) -> None:
@@ -663,9 +694,10 @@ def staged_write(
     destination = requested.parent.resolve() / requested.name
     # The stream may close its input on exhaustion. Check before consuming it.
     xattr_support = _DarwinXattrSupport()
-    _check_destination(destination, xattr_support=xattr_support)
+    outputs = {destination: _check_destination(destination, xattr_support=xattr_support)}
     if sidecar_suffix is not None:
-        _check_destination(destination.with_suffix(sidecar_suffix), xattr_support=xattr_support)
+        sidecar = destination.with_suffix(sidecar_suffix)
+        outputs[sidecar] = _check_destination(sidecar, xattr_support=xattr_support)
 
     requested.parent.mkdir(parents=True, exist_ok=True)
     check_output_directory(destination.parent)
@@ -674,12 +706,16 @@ def staged_write(
     temporary = Path(mkdtemp(prefix=".hdf5-", dir=destination.parent))
     try:
         mode = stat.S_IMODE(temporary.lstat().st_mode)
+        shared = bool(mode & 0o077)
+        if shared and (sys.platform != "linux" or any(outputs.values())):
+            raise PermissionError(f"Staging directory is not private: {temporary}")
         if mode & stat.S_IRWXU != stat.S_IRWXU:
             # A restrictive umask or default ACL can leave a private staging dir unlistable.
             expected_mode = mode | stat.S_IRWXU
             temporary.chmod(expected_mode)
             actual_mode = stat.S_IMODE(temporary.lstat().st_mode)
-            if actual_mode != expected_mode:
+            # Linux clears a foreign group's setgid here. Each output's group is checked below.
+            if actual_mode | (mode & stat.S_ISGID) != expected_mode:
                 raise PermissionError(
                     f"Cannot set staging directory mode to {expected_mode:#o} "
                     f"(got {actual_mode:#o}): {temporary}"
@@ -695,6 +731,26 @@ def staged_write(
         raise
     retained: list[Path] = []
     try:
+        # Samples may only be readable once, so first try each output's group on an empty file.
+        for target, access in outputs.items():
+            trial = temporary / target.name
+            # A fixed-mode mount overrides both mkdir(0700) and file creation modes. Request
+            # no permissions on the empty trial to distinguish it from ordinary shared staging.
+            trial.touch(mode=0 if shared else 0o666, exist_ok=False)
+            if shared:
+                trial_mode = trial.lstat().st_mode
+                if not stat.S_ISREG(trial_mode) or not stat.S_IMODE(trial_mode):
+                    raise PermissionError(f"Staging directory is not private: {temporary}")
+            if access is None:
+                check_output_directory(target.parent, trial)
+            elif trial.lstat().st_gid != access[0].st_gid:
+                try:
+                    os.chown(trial, -1, access[0].st_gid)
+                except OSError as error:
+                    raise PermissionError(
+                        f"Cannot preserve expected group {access[0].st_gid} for {target}"
+                    ) from error
+            trial.unlink()
         staged = temporary / destination.name
         with h5py.File(staged, "w") as h5:
             writer = _Hdf5Writer(output, h5)
@@ -708,6 +764,7 @@ def staged_write(
             requested=requested,
             _xattr_support=xattr_support,
             _retained=retained,
+            shared_staging=shared,
         )
     finally:
         _cleanup_staging(temporary, retained)
@@ -717,6 +774,6 @@ def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
     with staged_write(samples, output) as publication:
         new_dataset = publication.prepare_replacement(publication.staged, publication.destination)
-        check_output_directory(publication.destination.parent, new_dataset)
+        publication.check_before_publish(new_dataset)
         publication.staged.replace(publication.destination)
         return publication.requested

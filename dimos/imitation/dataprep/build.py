@@ -159,7 +159,7 @@ def _publish_hdf5(publication: hdf5.StagedWrite) -> None:
     meta = destination.parent / staged_meta.name
     previous = staged.parent / "previous.json"
     backup: Path | None = None
-    if not meta.is_symlink() and meta.is_file():
+    if not publication.shared_staging and not meta.is_symlink() and meta.is_file():
         shutil.copy2(meta, previous)
         backup = previous
     # Either file's permissions can change while serializing or copying the sidecar.
@@ -167,7 +167,7 @@ def _publish_hdf5(publication: hdf5.StagedWrite) -> None:
     if new_meta is not None:
         backup = None
     new_dataset = publication.prepare_replacement(staged, destination)
-    hdf5.check_output_directory(destination.parent, new_meta, new_dataset)
+    publication.check_before_publish(new_meta, new_dataset)
     meta_moved = False
     dataset_moved = False
     try:

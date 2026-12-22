@@ -20,10 +20,12 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import closing
 import ctypes
 import errno
-from itertools import chain
+from functools import partial
+from itertools import chain, product
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
 import subprocess
@@ -317,26 +319,38 @@ def test_rebuild_recovers_unreadable_staging_directory(
 ) -> None:
     dataset = run_dataprep(build_config)
     sidecar = dataset.with_suffix(".dimos_meta.json")
+    dataset.chmod(0o640)
+    sidecar.chmod(0o600)
     previous = dataset.read_bytes(), sidecar.read_bytes()
+    owner_gid = dataset.stat().st_gid
+    foreign_gid = owner_gid + 1000
     build_config.recording_schema.episodes.ranges = [(1, 3)]
 
     real_chmod = Path.chmod
+    real_stat = Path.stat
     real_append = hdf5_writer._Hdf5Writer.append
-    created: list[Path] = []
+    created: dict[Path, int] = {}  # Each directory keeps the group it was created with.
     seen_modes: list[int] = []
     initial_mode = 0o300
     chmod_mode = "normal"
+    # The group Linux gives new entries in the output directory and in staging, or one by name.
+    gids = {"output": owner_gid, "staging": owner_gid}
     fail_write = False
+    on_sample: Callable[[], None] | None = None
+    late_output: Path | None = None
 
     def restricted_mkdtemp(*, prefix: str, dir: Path) -> str:
+        if late_output is not None and seen_modes:
+            # The group probe after streaming runs just before publication.
+            late_output.write_bytes(b"other export")
         staging = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
-        created.append(staging)
+        created[staging] = gids["output"]
         real_chmod(staging, initial_mode)
         assert stat.S_IMODE(staging.lstat().st_mode) == initial_mode
         return str(staging)
 
     def intercept_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
-        if created and path == created[-1] and chmod_mode != "normal":
+        if path in created and chmod_mode != "normal":
             if chmod_mode == "raise":
                 raise PermissionError(errno.EPERM, "chmod blocked")
             if chmod_mode == "noop":
@@ -344,21 +358,40 @@ def test_rebuild_recovers_unreadable_staging_directory(
             mode &= ~stat.S_ISGID
         real_chmod(path, mode, follow_symlinks=follow_symlinks)
 
+    def intercept_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        result = real_stat(path, follow_symlinks=follow_symlinks)
+        if path not in created and path.parent not in created:
+            return result
+        fields = list(result)
+        if chmod_mode == "fixed" and path.parent in created:
+            fields[0] = stat.S_IFMT(result.st_mode) | initial_mode
+        fields[5] = created.get(path, gids.get(path.name, gids["staging"]))
+        return os.stat_result(fields)
+
     def track_append(writer_self: hdf5_writer._Hdf5Writer, sample: Sample) -> None:
-        seen_modes.append(stat.S_IMODE(created[-1].lstat().st_mode))
+        nonlocal on_sample
+        staging = Path(writer_self._h5.filename).parent
+        seen_modes.append(stat.S_IMODE(staging.lstat().st_mode))
+        if on_sample is not None:
+            callback, on_sample = on_sample, None
+            callback()
         if fail_write:
             raise RuntimeError("forced sample failure")
         real_append(writer_self, sample)
 
     monkeypatch.setattr(hdf5_writer, "mkdtemp", restricted_mkdtemp)
     monkeypatch.setattr(Path, "chmod", intercept_chmod)
+    monkeypatch.setattr(Path, "stat", intercept_stat)
+    # Python 3.14 no longer routes lstat through stat.
+    monkeypatch.setattr(Path, "lstat", lambda path: path.stat(follow_symlinks=False))
     monkeypatch.setattr(hdf5_writer._Hdf5Writer, "append", track_append)
     samples = mocker.spy(build, "iter_episode_samples")
     try:
         for start_mode, mode, match in (
             (0o300, "raise", "chmod blocked"),
-            (0o2600, "strip_sgid", "0o2700"),
             (0o300, "noop", "0o700"),
+            (0o2600, "noop", "0o2700"),
+            (0o750, "normal", "private"),
         ):
             initial_mode, chmod_mode = start_mode, mode
             with pytest.raises(PermissionError, match=match):
@@ -367,12 +400,13 @@ def test_rebuild_recovers_unreadable_staging_directory(
             assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
             assert set(dataset.parent.iterdir()) == {dataset, sidecar}
 
-        chmod_mode = "normal"
-        for initial_mode, fail_write, end_ts in (
-            (0o300, True, 3),
-            (0o300, False, 3),
-            (0o2600, False, 2),
+        for start_mode, mode, gid, fail_write, end_ts, expected_mode in (
+            (0o300, "normal", owner_gid, True, 3, 0o700),
+            (0o300, "normal", owner_gid, False, 3, 0o700),
+            (0o2600, "normal", owner_gid, False, 2, 0o2700),
+            (0o2600, "strip_sgid", foreign_gid, False, 3, 0o700),
         ):
+            initial_mode, chmod_mode, gids["output"] = start_mode, mode, gid
             seen_modes.clear()
             build_config.recording_schema.episodes.ranges = [(1, end_ts)]
             if fail_write:
@@ -383,10 +417,108 @@ def test_rebuild_recovers_unreadable_staging_directory(
             else:
                 assert run_dataprep(build_config) == dataset
                 frames = end_ts
-            assert seen_modes == [initial_mode | stat.S_IRWXU] * (1 if fail_write else frames)
+            assert seen_modes == [expected_mode] * (1 if fail_write else frames)
             assert inspect_dataset(dataset)["frames"] == frames
             assert json.loads(sidecar.read_text())["quality_reports"][0]["emitted_frames"] == frames
+            assert (dataset.stat().st_gid, sidecar.stat().st_gid) == (owner_gid, owner_gid)
+            assert (stat.S_IMODE(dataset.stat().st_mode), stat.S_IMODE(sidecar.stat().st_mode)) == (
+                0o640,
+                0o600,
+            )
             assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+        # Files staged after that repair miss the directory's group. Lose either output while
+        # reading, then start without it.
+        replace = mocker.spy(Path, "replace")
+        for missing, kept in ((sidecar, dataset), (dataset, sidecar)):
+            missing_bytes, kept_bytes = missing.read_bytes(), kept.read_bytes()
+            for change, read in ((missing.unlink, True), (None, False)):
+                on_sample = change
+                samples.reset_mock()
+                with pytest.raises(PermissionError, match="expected group") as caught:
+                    run_dataprep(build_config)
+                assert missing.name in str(caught.value)
+                assert samples.called is read
+                assert kept.read_bytes() == kept_bytes
+                assert list(dataset.parent.iterdir()) == [kept]
+            missing.write_bytes(missing_bytes)
+
+        dataset.unlink()
+        sidecar.unlink()
+        stream = _samples(1, 2)
+        with pytest.raises(PermissionError, match="expected group"):
+            write(stream, build_config.output)
+        assert len(list(stream)) == 2
+
+        # While reading, the directory can gain or lose setgid, or either staged file be regrouped.
+        initial_mode, chmod_mode = 0o2700, "normal"
+        for before, after, expected_gid, name in (
+            (owner_gid, {"output": foreign_gid}, foreign_gid, sidecar.name),
+            (foreign_gid, {"output": owner_gid}, owner_gid, sidecar.name),
+            (owner_gid, {dataset.name: foreign_gid}, owner_gid, dataset.name),
+            (owner_gid, {sidecar.name: foreign_gid}, owner_gid, sidecar.name),
+        ):
+            gids = {"output": before, "staging": before}
+            on_sample = partial(gids.update, after)
+            with pytest.raises(PermissionError, match=f"expected group {expected_gid} .*{name}"):
+                run_dataprep(build_config)
+        replace.assert_not_called()
+        assert not list(dataset.parent.iterdir())
+
+        # A fixed-mode Linux volume can stage a first export, but never a metadata backup.
+        with monkeypatch.context() as linux:
+            linux.setattr(hdf5_writer, "sys", mocker.Mock(platform="linux"))
+            gids = {"output": owner_gid, "staging": owner_gid}
+            initial_mode = 0o755
+            samples.reset_mock()
+            with pytest.raises(PermissionError, match="private"):
+                run_dataprep(build_config)
+            samples.assert_not_called()
+            chmod_mode = "fixed"
+            on_sample = sidecar.touch
+            backup = mocker.spy(shutil, "copy2")
+            with pytest.raises(FileExistsError):
+                run_dataprep(build_config)
+            backup.assert_not_called()
+            replace.assert_not_called()
+            assert list(dataset.parent.iterdir()) == [sidecar]
+            sidecar.unlink()
+
+            for start_mode, (late_output, paired) in product(
+                (0o700, 0o755), ((dataset, True), (sidecar, True), (dataset, False))
+            ):
+                initial_mode = start_mode
+                seen_modes.clear()
+                with pytest.raises(FileExistsError, match=late_output.name):
+                    if paired:
+                        run_dataprep(build_config)
+                    else:
+                        write(_samples(1, 2), build_config.output)
+                backup.assert_not_called()
+                replace.assert_not_called()
+                assert list(dataset.parent.iterdir()) == [late_output]
+                assert late_output.read_bytes() == b"other export"
+                late_output.unlink()
+            late_output = None
+            assert inspect_dataset(run_dataprep(build_config))["frames"] == 3
+            dataset.unlink()
+            sidecar.unlink()
+
+        # A grpid mount gives new files the directory's group without setgid.
+        initial_mode, chmod_mode = 0o700, "normal"
+        gids = {"output": foreign_gid, "staging": foreign_gid}
+        assert run_dataprep(build_config) == dataset
+        assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+        # Rebuilding a pair in another group then needs a chown that can fail.
+        previous = dataset.read_bytes(), sidecar.read_bytes()
+        mocker.patch.object(os, "chown", side_effect=PermissionError(errno.EPERM, "chown blocked"))
+        samples.reset_mock()
+        with pytest.raises(PermissionError, match="expected group"):
+            run_dataprep(build_config)
+        samples.assert_not_called()
+        assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+        assert set(dataset.parent.iterdir()) == {dataset, sidecar}
     finally:
         for staging in created:
             if staging.exists():
