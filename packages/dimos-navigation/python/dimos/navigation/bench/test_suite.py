@@ -79,7 +79,7 @@ def test_freeze_bins_routable_cases_that_round_trip(tmp_path: Path) -> None:
     loaded = Manifest.load(tmp_path / "suite.json")
     assert loaded == manifest
     replace(
-        loaded, cases=[replace(c, scene_digest="other-host") for c in loaded.cases]
+        loaded, cases=[replace(case, scene_digest="other-host") for case in loaded.cases]
     ).check_drift()
     stale = replace(loaded.cases[0], seed=loaded.cases[0].seed + 1)
     with pytest.raises(RuntimeError, match=stale.id):
@@ -93,7 +93,11 @@ def test_frozen_probe_tolerates_last_bit_differences_but_detects_changed_geometr
     atan2 = math.atan2
     probe = replace(HIDDEN_POLE, seeds=(3,), levels=(0.02,), control=None)
     with monkeypatch.context() as patch:
-        patch.setattr(math, "atan2", lambda y, x: math.nextafter(atan2(y, x), math.inf))
+        patch.setattr(
+            math,
+            "atan2",
+            lambda vertical, horizontal: math.nextafter(atan2(vertical, horizontal), math.inf),
+        )
         freeze_probe(probe).save(tmp_path / "suite.json")
 
     frozen = Manifest.load(tmp_path / "suite.json")

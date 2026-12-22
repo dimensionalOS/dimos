@@ -171,10 +171,12 @@ class Manifest:
 
     def check_drift(self) -> None:
         """Fail if any case's scene no longer generates the geometry it was frozen with."""
-        drifted = sorted({c.id for c in self.cases if not c.matches_scene(c.scene())})
+        drifted = sorted({case.id for case in self.cases if not case.matches_scene(case.scene())})
         if drifted:
             message = f"scene generator drifted for cases: {', '.join(drifted)}"
-            if any(c.id in drifted and c.portable_scene_digest is None for c in self.cases):
+            if any(
+                case.id in drifted and case.portable_scene_digest is None for case in self.cases
+            ):
                 message += ". For older suites, freeze again on the original host to compare across platforms."
             raise RuntimeError(message)
 
