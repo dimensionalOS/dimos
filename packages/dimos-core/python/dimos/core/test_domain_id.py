@@ -744,12 +744,14 @@ def test_blueprint_pinning_empty_domain_auto_binds_same_checkout_tools(tmp_path:
             [
                 sys.executable,
                 "-c",
-                "from dimos.core.coordination.coordinator_rpc import CoordinatorRPC\n"
-                "client = CoordinatorRPC.connect(timeout=8.0)\n"
-                "try:\n"
-                "    print(client.call('ping'))\n"
-                "finally:\n"
-                "    client.stop()\n",
+                (
+                    "from dimos.core.coordination.coordinator_rpc import CoordinatorRPC\n"
+                    "client = CoordinatorRPC.connect(timeout=8.0)\n"
+                    "try:\n"
+                    "    print(client.call('ping'))\n"
+                    "finally:\n"
+                    "    client.stop()\n"
+                ),
             ],
             cwd=sub_a,
             env=base_env,

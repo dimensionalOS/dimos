@@ -224,10 +224,8 @@ def test_tag_location_round_trips_heading(container: Any, yaw_deg: float) -> Non
         position=make_vector3(1.5, -0.5, 0.3), orientation=orientation, frame_id="world"
     )
     saved: dict[str, RobotLocation] = {}
-    container._spatial_memory.tag_location.side_effect = (
-        lambda loc: saved.setdefault(
-            loc.name, RobotLocation.from_vector_metadata(loc.to_vector_metadata())
-        )
+    container._spatial_memory.tag_location.side_effect = lambda loc: (
+        saved.setdefault(loc.name, RobotLocation.from_vector_metadata(loc.to_vector_metadata()))
         is not None
     )
     container._spatial_memory.query_tagged_location.side_effect = saved.get

@@ -28,7 +28,7 @@ import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
-import dimos.cli.commands.lifecycle as lifecycle
+from dimos.cli.commands import lifecycle
 from dimos.cli.dimos import main
 from dimos.cli.run_test_support import RunModuleA
 from dimos.control.coordinator import ControlCoordinator

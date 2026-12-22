@@ -13,5 +13,3 @@
 # limitations under the License.
 
 """`dimos map replay`. The command is in dimos.robot.unitree.go2.cli.map_replay."""
-
-from dimos.robot.unitree.go2.cli.map_replay import main as main

@@ -35,6 +35,7 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 import typer
+from typing_extensions import Self
 
 from dimos.core.packages import MissingPackageError, install_command, name_missing_package
 from dimos.robot.all_blueprints import all_blueprints
@@ -361,7 +362,7 @@ class _Bar:
         )
         self._task = self._bar.add_task(name, total=None, status="")
 
-    def __enter__(self) -> _Bar:
+    def __enter__(self) -> Self:
         self._bar.start()
         return self
 

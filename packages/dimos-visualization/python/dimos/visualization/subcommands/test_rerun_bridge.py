@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core.global_config import global_config
-import dimos.visualization.rerun.bridge as bridge
+from dimos.visualization.rerun import bridge
 
 
 def test_rerun_bridge_resolves_its_settings_like_a_blueprint_module(

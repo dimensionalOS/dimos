@@ -39,7 +39,7 @@ def list_blueprints(json_output: Annotated[bool, typer.Option("--json")] = False
         list_external_blueprint_names,
     )
 
-    blueprints = [name for name in all_blueprints.keys() if not name.startswith("demo-")]
+    blueprints = [name for name in all_blueprints if not name.startswith("demo-")]
 
     try:
         external_blueprints = list_external_blueprint_names()

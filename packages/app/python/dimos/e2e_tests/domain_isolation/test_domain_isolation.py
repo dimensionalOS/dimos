@@ -189,18 +189,20 @@ class ExplicitPair(DomainLab):
 
     def check_frontend(self, command: list[str], marker: str, method: str) -> None:
         seen = []
-        with self.router.declare_queryable(
-            "**/rpc/**", lambda query: seen.append(str(query.key_expr))
-        ):
-            with terminal(
+        with (
+            self.router.declare_queryable(
+                "**/rpc/**", lambda query: seen.append(str(query.key_expr))
+            ),
+            terminal(
                 [CLI, "--zenoh-domain", ROBOT_B, *command],
                 self.root,
                 self.env | {"TERM": "xterm-256color"},
-            ) as app:
-                app.expect_exact(marker)
-                if command[0] == "imitation":
-                    app.send("q")
-                app.expect(pexpect.EOF)
+            ) as app,
+        ):
+            app.expect_exact(marker)
+            if command[0] == "imitation":
+                app.send("q")
+            app.expect(pexpect.EOF)
         expected = f"dimos-domains/{ROBOT_B}/rpc/"
         self.assertIn(expected + "Coordinator/list_modules", seen)
         self.assertTrue(any(key.endswith(method) for key in seen), seen)
@@ -348,9 +350,11 @@ class IsolatedTests(DomainLab):
             [
                 PYTHON,
                 "-c",
-                "from dimos.experimental.isolated_python.module import isolated_python_environment\n"
-                "from dimos.utils.data import get_project_root\n"
-                "print(isolated_python_environment(get_project_root())['UV_PROJECT_ENVIRONMENT'])",
+                (
+                    "from dimos.experimental.isolated_python.module import isolated_python_environment\n"
+                    "from dimos.utils.data import get_project_root\n"
+                    "print(isolated_python_environment(get_project_root())['UV_PROJECT_ENVIRONMENT'])"
+                ),
             ]
         )
         interpreter = Path(location.stdout.strip().splitlines()[-1])

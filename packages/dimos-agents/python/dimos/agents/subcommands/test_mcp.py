@@ -22,9 +22,9 @@ from pytest_mock import MockerFixture
 import requests
 from typer.testing import CliRunner
 
-import dimos.agents.subcommands.mcp as mcp
+from dimos.agents.subcommands import mcp
 from dimos.cli.dimos import main
-import dimos.core.run_registry as run_registry
+from dimos.core import run_registry
 from dimos.core.run_registry import RunEntry
 
 

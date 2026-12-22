@@ -121,7 +121,7 @@ class EvalSubject(Configurable, ABC):
 
     def preflight(self, environment: Environment) -> None:
         """Raise if this agent cannot use the environment, before it starts."""
-        return None
+        return
 
     def module_env(self) -> Mapping[str, str]:
         """``MODULE__FIELD`` settings for ``config.modules``. A live environment applies them

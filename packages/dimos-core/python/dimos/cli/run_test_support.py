@@ -27,16 +27,15 @@ from typing import Any
 
 import pytest
 
-import dimos.cli.commands.lifecycle as lifecycle
-import dimos.core.coordination.module_coordinator as module_coordinator
-import dimos.core.coordination.process_lifecycle as process_lifecycle
+from dimos.cli.commands import lifecycle
+from dimos.core import run_registry
+from dimos.core.coordination import module_coordinator, process_lifecycle
 import dimos.core.daemon as core_daemon
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-import dimos.core.run_registry as run_registry
-import dimos.robot.get_all_blueprints as get_all_blueprints
+from dimos.robot import get_all_blueprints
+from dimos.utils import logging_config
 import dimos.utils.cache as cache_utils
-import dimos.utils.logging_config as logging_config
 
 # Importing the CLI must load none of these.
 CLI_MUST_NOT_IMPORT = (
