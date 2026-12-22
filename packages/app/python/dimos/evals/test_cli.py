@@ -30,6 +30,7 @@ from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.cli import run_provenance
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
+from dimos.evals.scorers import human
 from dimos.evals.suites import examples
 from dimos.evals.types import EvalCase, RunningEnvironment, Trajectory
 
@@ -316,6 +317,53 @@ def test_run_cli_exit_status(
     assert lines[-1].endswith(str(run_dir)), "the summary is printed before the exit status"
     assert json.loads((run_dir / "summary.json").read_text())["n"] == len(statuses)
     assert len((run_dir / "results.jsonl").read_text().splitlines()) == len(statuses)
+
+
+def test_only_a_run_without_help_is_a_pass(
+    monkeypatch: pytest.MonkeyPatch, cli_out_dir: Path
+) -> None:
+    environment, grade = StaticEnvironment(), human("pick the cup")
+    # Any score would reach this threshold.
+    cases = [
+        EvalCase(id=name, inputs="?", environment=environment, grade=grade, threshold=0.0)
+        for name in ("alone", "helped", "missed", "unsure")
+    ]
+    monkeypatch.setattr(cli, "agent_class", lambda _: StaticAgent)
+    monkeypatch.setattr(examples, "SUITE", cases)
+    command = ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE]
+    result = CliRunner().invoke(app, command, input="a\nh\nn\nu\n")
+
+    assert result.exit_code == 1, result.output  # one case was not measured
+    run_dir = next(cli_out_dir.glob("run-*"))
+    rows = [json.loads(line) for line in (run_dir / "results.jsonl").read_text().splitlines()]
+    assert [(row["operator_answer"], row["passed"], bool(row["error"])) for row in rows] == [
+        ("yes_without_help", True, False),
+        ("yes_with_help", False, False),
+        ("no", False, False),
+        ("couldnt_tell", False, True),
+    ]
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert (summary["pass_rate"], summary["helped"], summary["unknown"]) == (1 / 3, 1, 1)
+    assert "helped 1 | couldn't tell 1" in result.output
+
+
+@pytest.mark.parametrize(
+    "combine",
+    [lambda answer: answer and 1.0, lambda answer: answer or 1.0],
+    ids=["and", "or"],
+)
+def test_a_score_cannot_outvote_the_operator(
+    combine: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda question: "n")
+    case = EvalCase(
+        id="cup",
+        inputs="?",
+        environment=StaticEnvironment(),
+        grade=lambda outcome: combine(human("pick the cup")(outcome)),
+    )
+    result = EvalRunner(out_dir=tmp_path).run([case], StaticAgent())[0]
+    assert "whole grade" in result.error and not result.passed
 
 
 def test_docker_says_it_needs_a_checkout_and_writes_nothing(

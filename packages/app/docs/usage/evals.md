@@ -538,14 +538,18 @@ package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 run <blueprint> <modules>` without `--simulation`. It needs an operator at an interactive terminal; preflight refuses to start without one.
 
 - Before each case, it shows the task and asks whether the scene is reset and the
-  robot is ready. Anything but `y` fails the case without starting the robot. The code
+  robot is ready. Anything but `y` or `yes` fails the case without starting the robot. The code
   never moves the robot to reset it.
 - When the case ends, `stop_tool` (for example the arm's `cancel` skill) halts motion
   in place. There is no move back to home. dimos then stops the way `dimos stop` does
   (`graceful_stop`, on by default for hardware), so every module's `stop()` runs: the Go2
   lies down, and drivers disconnect.
-- `human(task)` grades the run after the robot has stopped: the operator answers
-  whether it succeeded by the end of the agent's run.
+- `human(task)` grades the run once dimos has stopped: the operator answers `a` (yes,
+  alone), `h` (yes, with help), `n` (no) or `u` (couldn't tell). Any touch of the robot, the
+  part or the table while the robot is working counts as help. Only `a` is a pass, whatever the
+  case's `threshold`. `u` is saved
+  as an `error`, because the run then says nothing about the robot. The answer is saved as
+  `operator_answer`, and `summary.json` counts `helped` and `unknown`.
 
 `dimos.evals.suites.hardware_xarm7` (pick up a cup, at speed scale 0.3) and
 `dimos.evals.suites.hardware_go2` (walk forward and turn around) hold one case each,

@@ -29,6 +29,7 @@ from pydantic import Field, field_validator
 
 from dimos.evals.environments.live import LiveEnvironment, LiveEnvironmentConfig
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.prompt import ask
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -72,11 +73,11 @@ class HardwareEnvironment(LiveEnvironment):
         super().preflight(agent)
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
-        answer = input(
+        answer = ask(
             f"\nNext eval task: {self.config.task}\n"
             "Is the scene reset and the robot ready, with the area clear? [y/N] "
         )
-        if not answer.strip().lower().startswith("y"):
+        if answer.strip().lower() not in ("y", "yes"):
             raise RuntimeError("operator did not confirm the robot is ready")
         return super().start(modules, requires_mcp=requires_mcp)
 
