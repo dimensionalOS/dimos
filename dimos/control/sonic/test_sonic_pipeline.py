@@ -1108,3 +1108,46 @@ def test_jetson_latency_replan_splice_keeps_encoder_horizon_live(
     assert all(off >= 0 for off in splice_offsets[1:]), f"Late splice offsets: {splice_offsets}"
     # At least 8 of 10 encoder future frames must remain live (old RI=1.0 dropped to 3/10).
     assert min_live_encoder_frames >= 8, f"Encoder horizon starved to {min_live_encoder_frames}/10"
+
+
+def test_slow_planner_debounces_gradual_stick_modulation_without_delaying_stop_or_reversal(
+    velocity_pipeline: SonicPipeline, planner_requests: Any
+) -> None:
+    """Under Jetson-speed planner latency (~120 ms), smooth 50 Hz stick wiggles
+    must be debounced instead of firing back-to-back replans, while releasing
+    the stick or reversing direction still replans immediately."""
+    for _ in range(8):
+        velocity_pipeline._planner_durations_ms.append(120.0)
+    assert velocity_pipeline._velocity_replan_cooldown() == pytest.approx(0.18)
+
+    velocity_pipeline.set_mode("SLOW_WALK")
+    velocity_pipeline.set_velocity(0.20, 0.0, 0.0)
+    _step(velocity_pipeline)
+    count_after_start = planner_requests.call_count
+
+    # Continuous gradual speed modulation for 4 ticks (80 ms < 180 ms cooldown)
+    # must NOT re-trigger the planner on every 0.05 m/s crossing.
+    for speed in (0.26, 0.30, 0.34, 0.38):
+        velocity_pipeline.set_velocity(speed, 0.0, 0.0)
+        _step(velocity_pipeline)
+    assert planner_requests.call_count == count_after_start
+
+    # Once cooldown elapses (>= 180 ms = 9 ticks), the pending refinement fires.
+    for _ in range(6):
+        velocity_pipeline.set_velocity(0.38, 0.0, 0.0)
+        _step(velocity_pipeline)
+    assert planner_requests.call_count == count_after_start + 1
+    assert planner_requests.call_args.args[2]["target_vel"].item() == pytest.approx(0.38)
+
+    # Reversing direction immediately bypasses the cooldown.
+    count_before_reverse = planner_requests.call_count
+    velocity_pipeline.set_velocity(-0.15, 0.0, 0.0)
+    _step(velocity_pipeline)
+    assert planner_requests.call_count == count_before_reverse + 1
+
+    # Releasing the stick to stop immediately bypasses the cooldown.
+    count_before_stop = planner_requests.call_count
+    velocity_pipeline.set_velocity(0.0, 0.0, 0.0)
+    _step(velocity_pipeline)
+    assert planner_requests.call_count == count_before_stop + 1
+    assert planner_requests.call_args.args[2]["mode"].item() == 0

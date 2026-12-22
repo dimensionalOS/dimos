@@ -34,7 +34,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     G1WholeBodyConnection,
     G1WholeBodyConnectionConfig,
 )
-from dimos.utils.generic import high_rate_worker_gc, pin_worker
+from dimos.utils.generic import high_rate_worker_gc, pin_worker, set_worker_nice
 
 
 class G1BodyConfig(HardwareModuleConfig, G1WholeBodyConnectionConfig):
@@ -82,6 +82,7 @@ class G1Body(HardwareModule, G1WholeBodyConnection):
     def connect(self) -> None:
         if self.config.feedback_cpu is not None:
             pin_worker(self.config.feedback_cpu)
+            set_worker_nice(-10)
         super().connect()
         if self.config.writer_cpu is not None and self._command_thread is not None:
             tid = self._command_thread.native_id

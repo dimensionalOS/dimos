@@ -56,6 +56,10 @@ use tokio::runtime::Handle;
 const MOTION_MODULE_NAME: &str = "Motion Module";
 const IMU_CLOCK_WINDOW_SECONDS: i64 = 30;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(1);
+// Consecutive 1s frame timeouts indicate a wedged/reset USB-3 link where
+// librealsense2's internal UVC/libusb threads can busy-spin at ~200% CPU.
+// Exit cleanly rather than starving real-time control loops on the host.
+const MAX_CONSECUTIVE_FRAME_TIMEOUTS: u32 = 5;
 // Body (REP-103) from optical axes, x y z w.
 const OPTICAL_ROTATION: [f64; 4] = [-0.5, 0.5, -0.5, 0.5];
 // lcm-gen fingerprint of sensor_msgs.ImuInfo; it has no generated bindings.
@@ -789,11 +793,24 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
         cfg.depth_optical_frame()
     };
     let mut fresh = Freshness::default();
+    let mut consecutive_timeouts: u32 = 0;
 
     while !shared.stopped() {
         let Some(frames) = wait_frames(&mut pipeline, shared) else {
+            consecutive_timeouts += 1;
+            if consecutive_timeouts >= MAX_CONSECUTIVE_FRAME_TIMEOUTS {
+                tracing::error!(
+                    "RealSense: no frames for {consecutive_timeouts}s - exiting to release wedged USB capture"
+                );
+                shared.stop.store(true, Ordering::Relaxed);
+                // Exit immediately rather than blocking in pipeline.stop() on a
+                // dead USB device so stuck librealsense2 threads cannot keep
+                // spinning on host CPU cores.
+                std::process::exit(3);
+            }
             continue;
         };
+        consecutive_timeouts = 0;
 
         // Grab the infrared stereo pair from the raw frameset before align()
         // (align rebuilds the frameset around depth+color and drops IR).

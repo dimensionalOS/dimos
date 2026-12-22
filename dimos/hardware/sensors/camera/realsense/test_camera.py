@@ -44,3 +44,39 @@ def test_rust_struct_has_every_config_key() -> None:
     struct = src.split("struct Config {", 1)[1].split("}", 1)[0]
     declared = {line.split(":")[0].strip() for line in struct.splitlines() if ": " in line}
     assert declared == _camera_fields()
+
+
+def test_realsense_stall_watchdog_reaps_wedged_subprocess(monkeypatch) -> None:
+    import threading
+    from dimos.hardware.sensors.camera.realsense import camera as rs_mod
+
+    cam = rs_mod.RealSenseCamera.__new__(rs_mod.RealSenseCamera)
+    cam._timeout_timestamps = rs_mod.deque()
+    cam._stall_triggered = False
+    cam._module_label = "RealSenseCamera(realsense_native)"
+    called = threading.Event()
+    force_flags: list[bool] = []
+
+    def fake_end_process(*, force: bool = False) -> bool:
+        force_flags.append(force)
+        called.set()
+        return True
+
+    cam._end_process = fake_end_process  # type: ignore[method-assign]
+
+    # Sparse transient timeouts spread >8s apart must not trigger termination.
+    t = 100.0
+    monkeypatch.setattr(rs_mod.time, "monotonic", lambda: t)
+    for _ in range(4):
+        cam._on_native_log("warning", "RealSense: no frames within 1s - retrying", {})
+        t += 10.0
+    assert not cam._stall_triggered
+    assert not called.is_set()
+
+    # 5 consecutive 1s timeouts within the window must force-terminate the wedged binary.
+    for _ in range(rs_mod._MAX_CONSECUTIVE_FRAME_TIMEOUTS):
+        cam._on_native_log("warning", "RealSense: no frames within 1s - retrying", {})
+        t += 1.0
+    assert cam._stall_triggered
+    assert called.wait(timeout=2.0)
+    assert force_flags == [True]

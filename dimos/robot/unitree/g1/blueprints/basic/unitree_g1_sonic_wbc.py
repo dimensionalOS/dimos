@@ -135,7 +135,7 @@ from dimos.simulation.scenes.surveyed_room import SurveyedRoom
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.teleop.webxr.humanoid import HumanoidWebXRTeleopModule
-from dimos.utils.generic import high_rate_worker_gc
+from dimos.utils.generic import high_rate_worker_gc, pin_worker, set_worker_nice
 
 
 class G1SonicRecorderConfig(RecorderConfig):
@@ -202,6 +202,11 @@ class G1SonicRecorder(Recorder):
     action_menu: In[String]
 
     async def main(self) -> AsyncIterator[None]:
+        # Keep multi-GB SQLite recording strictly off the dedicated real-time
+        # control (CPUs 4-5) and DDS body (CPUs 6-7) cores on 8+-core hosts.
+        if sys.platform == "linux" and (os.cpu_count() or 0) >= 8:
+            pin_worker((0, 1, 2, 3))
+            set_worker_nice(5)
         # A full collection in this dedicated recorder can hide several
         # successive commands even while the control process stays healthy.
         with high_rate_worker_gc():
@@ -710,6 +715,11 @@ def _robot(
             coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=50.0,
+                **(
+                    {"control_cpu": (4, 5)}
+                    if not simulation and sys.platform == "linux" and (os.cpu_count() or 0) >= 8
+                    else {}
+                ),
                 # Simulation and Holosoma operator commissioning advance on
                 # matched feedback pairs. Real SONIC runs on TickLoop's own
                 # 50 Hz clock so Zenoh LATEST_WINS drops during ONNX inference

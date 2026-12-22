@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager, suppress
 import gc
 import hashlib
@@ -28,11 +28,22 @@ import uuid
 import psutil
 
 
-def pin_worker(cpu: int) -> None:
+def pin_worker(cpu: int | Collection[int]) -> None:
     """Bind this dedicated Linux worker, including already running threads."""
+    cpus = {cpu} if isinstance(cpu, int) else set(cpu)
+    if not cpus or not hasattr(os, "sched_setaffinity"):
+        return
     for thread in psutil.Process().threads():
         with suppress(ProcessLookupError):  # A short-lived executor thread may have exited.
-            os.sched_setaffinity(thread.id, {cpu})  # type: ignore[attr-defined]  # Linux
+            os.sched_setaffinity(thread.id, cpus)  # type: ignore[attr-defined]  # Linux
+
+
+def set_worker_nice(nice: int) -> None:
+    """Best-effort Linux scheduling priority adjustment for a dedicated worker."""
+    if not hasattr(os, "setpriority"):
+        return
+    with suppress(PermissionError, OSError):
+        os.setpriority(os.PRIO_PROCESS, 0, nice)
 
 
 @contextmanager

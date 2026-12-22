@@ -353,6 +353,15 @@ MAX_HEADING_LEAD_RAD = 0.85  # ~49 deg max lead ahead of measured pelvis yaw whi
 HEADING_DRIFT_REANCHOR_RAD = 0.35  # re-sync planner frame when gantry/slip causes >20 deg drift
 HEADING_RELEASE_DEADBAND_RAD = 0.15  # snap leftover turn lead (>~9 deg) to actual yaw on release
 BLEND_FRAMES = 8
+# On slow embedded planners (e.g. Jetson ORT ~100-170 ms), rate-limit non-urgent
+# analog-stick velocity refinements so continuous 50 Hz joystick modulation does
+# not saturate the planner worker at 100% duty cycle or stack overlapping blends.
+# Mode transitions, start/stop, reversals, and large velocity jumps still replan
+# immediately with zero cooldown.
+SLOW_PLANNER_THRESHOLD_MS = 40.0
+MAX_VELOCITY_REPLAN_COOLDOWN_S = 0.30
+URGENT_LINEAR_VELOCITY_DELTA = 0.25
+URGENT_YAW_RATE_DELTA = 0.40
 LOOK_AHEAD_FRAMES = 2
 MAX_LOOK_AHEAD_FRAMES = 10
 
@@ -609,6 +618,7 @@ class SonicPipeline:
         self._planner_started_at: float | None = None
         self._replan_timer = 0.0
         self._needs_replan = True
+        self._velocity_replan_pending = False
         self._step_count = 0
 
         # Commands
@@ -679,15 +689,27 @@ class SonicPipeline:
         yaw_started_or_stopped = (wz == 0.0) != (self._yaw_rate == 0.0)
         self._vx, self._vy, self._yaw_rate = vx, vy, wz
         planned_vx, planned_vy, planned_wz = self._last_planned_velocity
+        dvx = abs(vx - planned_vx)
+        dvy = abs(vy - planned_vy)
+        dwz = abs(wz - planned_wz)
+        reversed_axis = (
+            (vx * planned_vx < 0.0 and max(abs(vx), abs(planned_vx)) > 0.05)
+            or (vy * planned_vy < 0.0 and max(abs(vy), abs(planned_vy)) > 0.05)
+            or (wz * planned_wz < 0.0 and max(abs(wz), abs(planned_wz)) > 0.1)
+        )
         if (
-            abs(vx - planned_vx) > 0.05
-            or abs(vy - planned_vy) > 0.05
-            or abs(wz - planned_wz) > 0.1
-            or yaw_started_or_stopped
+            yaw_started_or_stopped
             or crawl_started_or_stopped
             or previous_mode != mode
+            or reversed_axis
+            or dvx > URGENT_LINEAR_VELOCITY_DELTA
+            or dvy > URGENT_LINEAR_VELOCITY_DELTA
+            or dwz > URGENT_YAW_RATE_DELTA
         ):
             self._needs_replan = True
+            self._velocity_replan_pending = False
+        elif dvx > 0.05 or dvy > 0.05 or dwz > 0.1:
+            self._velocity_replan_pending = True
 
     def set_mode(self, mode: int | str | None) -> int:
         """Select a LocomotionMode (int or name); None restores SLOW_WALK.
@@ -952,6 +974,7 @@ class SonicPipeline:
         self._replan_timer = 0.0
         self._step_count = 0
         self._needs_replan = True
+        self._velocity_replan_pending = False
         self._reset_heading_alignment()
         self._vx = self._vy = self._yaw_rate = 0.0
         self._last_planned_velocity = (0.0, 0.0, 0.0)
@@ -1114,6 +1137,18 @@ class SonicPipeline:
         if self._mode_override in (1, 2, 3) and speed < 0.05:
             return 0
         return self._mode_override
+
+    def _velocity_replan_cooldown(self) -> float:
+        """Minimum spacing between non-urgent analog-stick velocity replans."""
+        if not self._planner_durations_ms:
+            return 0.0
+        recent_ms = float(np.median(list(self._planner_durations_ms)[-8:]))
+        if recent_ms < SLOW_PLANNER_THRESHOLD_MS:
+            return 0.0
+        return min(
+            MAX_VELOCITY_REPLAN_COOLDOWN_S,
+            max(BLEND_FRAMES * POLICY_DT, 1.5 * recent_ms / 1000.0),
+        )
 
     def _planner_look_ahead_frames(self) -> int:
         """Choose context look-ahead frames to match recent async planner latency.
@@ -1489,13 +1524,21 @@ class SonicPipeline:
             and self._traj_frame > self._trajectory.num_frames - 20
             and moving
         )
+        velocity_replan_due = (
+            self._velocity_replan_pending
+            and self._replan_timer >= self._velocity_replan_cooldown()
+        )
         if (not self._use_stream or self._planner_return_seconds is not None) and (
-            self._needs_replan or (self._replan_timer >= interval and moving) or traj_low
+            self._needs_replan
+            or velocity_replan_due
+            or (self._replan_timer >= interval and moving)
+            or traj_low
         ):
             # Preserve command changes, including a stop, while the worker is busy.
             if self._submit_planner():
                 self._replan_timer = 0.0
                 self._needs_replan = False
+                self._velocity_replan_pending = False
 
         # Encoder token
         if self._use_stream and self._streamed is not None and self._streamed.timesteps > 0:

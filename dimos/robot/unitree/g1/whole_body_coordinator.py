@@ -64,7 +64,7 @@ from dimos.simulation.scenes.kitchen_living.observations import KitchenFrame
 from dimos.spec.actions import Action, ActionContext, ActionProvider, ActionResult
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
-from dimos.utils.generic import high_rate_worker_gc, pin_worker
+from dimos.utils.generic import high_rate_worker_gc, pin_worker, set_worker_nice
 
 
 @runtime_checkable
@@ -89,7 +89,7 @@ class WholeBodyPolicyTask(ControlTask, Protocol):
 
 
 class G1WholeBodyCoordinatorConfig(ControlCoordinatorConfig):
-    control_cpu: int | None = None
+    control_cpu: int | tuple[int, ...] | None = None
     # Opt-in simulation qualification only. No models are loaded by default.
     # Candidates are preloaded before the tick starts, never registered as tasks.
     standby_tasks: list[TaskConfig] = field(default_factory=list)
@@ -183,9 +183,20 @@ class G1WholeBodyCoordinator(ControlCoordinator):
     def _sensor_time(self) -> float:
         return self._sensor_clock.now() if self._sensor_clock else time.time()
 
+    @rpc
+    def start(self) -> None:
+        if self.config.control_cpu is not None:
+            pin_worker(self.config.control_cpu)
+            set_worker_nice(-10)
+        super().start()
+        if self.config.control_cpu is not None:
+            # Re-apply after TickLoop and policy worker threads start.
+            pin_worker(self.config.control_cpu)
+
     async def main(self) -> AsyncIterator[None]:
         if self.config.control_cpu is not None:
             pin_worker(self.config.control_cpu)
+            set_worker_nice(-10)
         # A full collection in this dedicated worker can span a 50 Hz tick.
         with high_rate_worker_gc():
             yield

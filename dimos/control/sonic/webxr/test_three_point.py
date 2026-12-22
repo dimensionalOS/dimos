@@ -329,3 +329,60 @@ def test_a_x_switches_three_point_to_full_body_only_with_complete_body_data(mock
     assert reference.mode == "pose"
     policy.clear_vr_3point.assert_called_once()
     policy.begin_pose_transition.assert_called_once_with(1.0)
+
+
+def test_operator_walking_and_sitting_down_leashes_and_recenters_anchor():
+    """Walking ~5 m across the room and sitting down after calibrating must
+    never pin hands/torso to clip rails; head_origin leashes immediately and
+    smoothly recenters to the operator's new seated head position."""
+    tracker = ThreePointReference()
+    sample(tracker, now=10.0)
+    tracker.calibrate(ROBOT, 10.0)
+
+    # Walk 5 m back/left and sit 0.55 m lower (reproducing the real G1 session).
+    room_shift = np.array([-3.0, -0.55, 4.5], dtype=np.float64)
+    now = 11.0
+    for step in range(200):  # 4.0 s at 50 Hz
+        now = 11.0 + step * 0.02
+        for name, base_pos in POSITIONS.items():
+            tracker.pose(
+                PoseStamped(
+                    ts=now,
+                    frame_id=name,
+                    position=Vector3(*(np.asarray(base_pos) + room_shift)),
+                    orientation=Quaternion(0, 0, 0, 1),
+                ),
+                now,
+            )
+        positions, _ = tracker.targets(now)
+        pts = positions.reshape(3, 3)
+        # Hands must stay comfortably inside workspace bounds, never rail-pinned.
+        assert np.all(pts[0] > np.array([-0.14, -0.54, -0.24]))
+        assert np.all(pts[0] < np.array([0.57, 0.54, 0.57]))
+        assert np.all(pts[1] > np.array([-0.14, -0.54, -0.24]))
+        assert np.all(pts[1] < np.array([0.57, 0.54, 0.57]))
+
+    # After settling seated, torso head target returns to neutral entry FK and
+    # both hands return to their canonical neutral anatomical offsets.
+    np.testing.assert_allclose(pts[2], ROBOT[2, :3], atol=0.02)
+    np.testing.assert_allclose(pts[0], _expected_hand(POSITIONS["left"]), atol=0.02)
+    np.testing.assert_allclose(pts[1], _expected_hand(POSITIONS["right"]), atol=0.02)
+
+    # Once recentered, leaning 10 cm forward from the new chair moves torso
+    # without pulling stationary hands backward.
+    lean_now = now + 0.02
+    for name, base_pos in POSITIONS.items():
+        offset = np.array([0.0, 0.0, -0.10]) if name == "head" else np.zeros(3)
+        tracker.pose(
+            PoseStamped(
+                ts=lean_now,
+                frame_id=name,
+                position=Vector3(*(np.asarray(base_pos) + room_shift + offset)),
+                orientation=Quaternion(0, 0, 0, 1),
+            ),
+            lean_now,
+        )
+    lean_pts = tracker.targets(lean_now)[0].reshape(3, 3)
+    np.testing.assert_allclose(lean_pts[0], pts[0], atol=1e-6)
+    np.testing.assert_allclose(lean_pts[1], pts[1], atol=1e-6)
+    assert lean_pts[2, 0] - pts[2, 0] == pytest.approx(HAND_SCALE * 0.10, abs=1e-4)

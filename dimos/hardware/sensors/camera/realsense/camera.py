@@ -17,10 +17,14 @@
 
 from __future__ import annotations
 
+from collections import deque
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 
+from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
 from dimos.hardware.sensors.camera.spec import DepthCameraConfig
@@ -31,6 +35,13 @@ from dimos.msgs.sensor_msgs.ImuInfo import ImuInfo
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+_FRAME_TIMEOUT_MARKER = "no frames within 1s"
+_MAX_CONSECUTIVE_FRAME_TIMEOUTS = 5
+_FRAME_TIMEOUT_WINDOW_S = 8.0
 
 
 class RealSenseCameraConfig(NativeModuleConfig, DepthCameraConfig):
@@ -113,6 +124,42 @@ class RealSenseCamera(NativeModule, perception.DepthCamera):
     infrared_left_camera_info: Out[CameraInfo]
     infrared_right_camera_info: Out[CameraInfo]
     tf: Out[TFMessage]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._timeout_timestamps: deque[float] = deque()
+        self._stall_triggered = False
+
+    @rpc
+    def start(self) -> None:
+        self._timeout_timestamps.clear()
+        self._stall_triggered = False
+        super().start()
+
+    def _on_native_log(self, level: str, message: str, data: dict[str, Any]) -> None:
+        if self._stall_triggered or _FRAME_TIMEOUT_MARKER not in message:
+            return
+        now = time.monotonic()
+        self._timeout_timestamps.append(now)
+        cutoff = now - _FRAME_TIMEOUT_WINDOW_S
+        while self._timeout_timestamps and self._timeout_timestamps[0] < cutoff:
+            self._timeout_timestamps.popleft()
+        if len(self._timeout_timestamps) < _MAX_CONSECUTIVE_FRAME_TIMEOUTS:
+            return
+        self._stall_triggered = True
+        logger.error(
+            "RealSense stream stalled after USB timeout; terminating realsense_native to protect CPU",
+            module=self._module_label,
+            timeouts=len(self._timeout_timestamps),
+            window_s=_FRAME_TIMEOUT_WINDOW_S,
+        )
+        # Terminate from a separate thread so we never join the reader thread from itself.
+        threading.Thread(
+            target=self._end_process,
+            kwargs={"force": True},
+            daemon=True,
+            name=f"realsense-stall-reaper-{self._module_label}",
+        ).start()
 
 
 if TYPE_CHECKING:

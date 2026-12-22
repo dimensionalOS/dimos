@@ -43,6 +43,12 @@ _HAND_MIN = np.array([-0.15, -0.55, -0.25], dtype=np.float64)
 _HAND_MAX = np.array([0.58, 0.55, 0.58], dtype=np.float64)
 _HEAD_DELTA_MIN = np.array([-0.12, -0.15, -0.24], dtype=np.float64)
 _HEAD_DELTA_MAX = np.array([0.22, 0.15, 0.08], dtype=np.float64)
+# If the operator walks or sits far enough to drag the room anchor past this
+# displacement outside the lean/crouch box, smoothly recenter the anchor to
+# their new head position so hands and torso never stay pinned to clip rails.
+_RELOCATE_THRESHOLD_M = 0.15
+_RECENTER_TAU_S = 0.8
+_RECENTER_DONE_M = 0.015
 
 PoseSample = tuple[NDArray[np.float64], Rotation, float, float]
 
@@ -81,6 +87,9 @@ class ThreePointReference:
         self._calibration: (
             tuple[NDArray[np.float64], NDArray[np.float64], Rotation, Rotation, float] | None
         ) = None
+        self._anchor_home: NDArray[np.float64] | None = None
+        self._recentering = False
+        self._last_target_now: float | None = None
         self._last_positions: NDArray[np.float64] | None = None
         self._last_orientations: Rotation | None = None
         self._exit_start: tuple[NDArray[np.float64], Rotation, float] | None = None
@@ -167,6 +176,9 @@ class ThreePointReference:
         heading = Rotation.from_euler("z", -math.atan2(forward[1], forward[0])) * basis
         head_origin = self._poses["head"][0].copy()
         self._calibration = (head_origin, robot_points.copy(), heading, basis.inv(), now)
+        self._anchor_home = head_origin.copy()
+        self._recentering = False
+        self._last_target_now = now
         self._last_positions = robot_points[:, :3].copy()
         self._last_orientations = Rotation.from_quat(robot_points[:, 3:])
         self._exit_start = None
@@ -179,6 +191,34 @@ class ThreePointReference:
         positions = np.stack([self._poses[name][0] for name in POINT_NAMES])
         rotations = Rotation.concatenate([self._poses[name][1] for name in POINT_NAMES[:2]])
         robot_head_0 = robot_entry[2, :3]
+
+        # Keep head_origin fixed inside the normal lean/crouch box so leaning
+        # forward moves the torso without pulling stationary hands backward.
+        # If the operator walks or sits outside the box, leash head_origin along
+        # the boundary immediately (preventing rail-pinning) and smoothly
+        # recenter once relocation exceeds _RELOCATE_THRESHOLD_M.
+        rel_head_raw = heading.apply(positions[2] - head_origin)
+        scaled_head = self.hand_scale * rel_head_raw
+        clamped_head = np.clip(scaled_head, _HEAD_DELTA_MIN, _HEAD_DELTA_MAX)
+        overflow_robot = (scaled_head - clamped_head) / self.hand_scale
+        if np.any(overflow_robot != 0.0):
+            head_origin = head_origin + heading.inv().apply(overflow_robot)
+            if (
+                self._anchor_home is not None
+                and float(np.linalg.norm(head_origin - self._anchor_home)) >= _RELOCATE_THRESHOLD_M
+            ):
+                self._recentering = True
+        if self._recentering and now is not None and self._last_target_now is not None:
+            dt = max(0.0, min(0.25, now - self._last_target_now))
+            if dt > 0.0:
+                blend = 1.0 - math.exp(-dt / _RECENTER_TAU_S)
+                head_origin = head_origin + blend * (positions[2] - head_origin)
+            if float(np.linalg.norm(positions[2] - head_origin)) <= _RECENTER_DONE_M:
+                self._anchor_home = head_origin.copy()
+                self._recentering = False
+        self._calibration = (head_origin, robot_entry, heading, basis_inv, calibrated_at)
+        if now is not None:
+            self._last_target_now = now
 
         rel_hands = heading.apply(positions[:2] - head_origin)
         hand_targets = np.clip(

@@ -611,7 +611,7 @@ class NativeModule(Module):
         if self._end_process():
             super().stop()
 
-    def _end_process(self) -> bool:
+    def _end_process(self, *, force: bool = False) -> bool:
         """Stop the process; False when another stop is already doing it."""
         # Capture refs under lock, but signal/wait/join outside it to avoid
         # deadlocking with the watchdog's own stop() call.
@@ -623,7 +623,7 @@ class NativeModule(Module):
             watchdog = self._watchdog
 
         # Only a process that registered serves its stop rpc; any other gets SIGTERM at once.
-        if proc is not None and proc.poll() is None and self._registered:
+        if not force and proc is not None and proc.poll() is None and self._registered:
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
             try:
                 self.rpc.call_sync(
@@ -756,11 +756,20 @@ class NativeModule(Module):
                     ):
                         method = "info"
                     getattr(logger, method)(message, module=self._module_label, pid=pid, **data)
+                    on_log = getattr(self, "_on_native_log", None)
+                    if on_log is not None:
+                        on_log(method, message, data)
                     continue
                 except (json.JSONDecodeError, TypeError, AttributeError):
                     pass
             default_log_fn(line, module=self._module_label, pid=pid)
+            on_log = getattr(self, "_on_native_log", None)
+            if on_log is not None:
+                on_log(level, line, {})
         stream.close()
+
+    def _on_native_log(self, level: str, message: str, data: dict[str, Any]) -> None:
+        """Hook for subclasses to inspect structured native log lines."""
 
     def _maybe_build(self) -> None:
         # An install runs the binary it ships. resolve_paths() checked that it is there.
