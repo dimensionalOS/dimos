@@ -18,7 +18,7 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * No lambdas -- they can't be sent to worker processes (functions travel by import path). Use module-level named functions.
 * Do no work at import time: no subprocesses, viewers, model parsing, or network. In particular don't call `get_data(...)` (it blocks import until the download finishes) -- use `LfsPath` (resolved at access time) or build the config in `start`/`build`. Any process you start must be managed (shut down when not needed).
 * Blueprint files define blueprints, not modules/classes.
-* Helper blueprints not meant to run alone must start with `_` (the in-repo `all_blueprints.py` generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `all_blueprints.py`; expose them with `dimos.blueprints` Python package entry points.
+* Helper blueprints not meant to run alone must start with `_` (the in-repo blueprint registry generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `dimos/registry/`; expose them with `dimos.blueprints` Python package entry points.
 
 ## Concurrency and thread safety
 
@@ -113,9 +113,9 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * `dimos/` is for source code only; non-code files don't belong there.
 * Dependencies:
   - Don't ship deps that block PyPI publishing (git-URL deps, unpublished packages).
-  - Put deps in the right extra group, and include new groups in `all` where expected.
+  - Put a dep in the `pyproject.toml` of the package whose files import it. An extra is only for an optional third-party backend of one package. See [packages](/docs/development/packages.md).
   - Comment non-obvious deps (e.g. why `bitsandbytes` is needed).
-* Don't write state/output files to the repo root or `data/` (that's for static LFS data). Use a state dir (`STATE_DIR`, `~/.local/state/dimos`, XDG). Runtime files that must live in the tree use the `.ignore.*` convention so they're git-ignored.
+* Don't write state/output files to the repo root or `data/` (that's for local datasets). Use a state dir (`STATE_DIR`, `~/.local/state/dimos`, XDG). Runtime files that must live in the tree use the `.ignore.*` convention so they're git-ignored.
 * Never write under `DIMOS_PROJECT_ROOT`: an installed package cannot write next to its code. Resolve a relative output path from a user against `WRITE_ROOT` (the checkout, or `STATE_DIR` for an install).
 * Put project scripts in `pyproject.toml` `[project.scripts]` instead of adding to `bin/`.
 
