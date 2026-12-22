@@ -94,7 +94,6 @@ class Mounts:
                     raise ValueError(f"Overlapping contact rate selectors for {name!r}")
                 self._contact_rates[name] = rate
         self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
-        self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
         self._body_names = (
             [self.model.body(i).name for i in range(self.model.nbody)] if self._contact_next else []
         )
@@ -112,14 +111,19 @@ class Mounts:
             else {}
         )
 
+        self.rebind(model)
+        self.reset()
+
+    def rebind(self, model: mujoco.MjModel) -> None:
+        """Refresh geometry indices after a static-only recompile, preserving device clocks."""
+        self.model = model
+        self._contact_data = mujoco.MjData(model) if self._contact_next else None
         # Select requested contacts in bulk. A kitchen can contain hundreds
         # of solver contacts unrelated to the requested hands and props.
         self._watched_geom = np.array(
             [bool(self._contact_owner.get(int(body))) for body in model.geom_bodyid],
             dtype=bool,
         )
-
-        self.reset()
 
     def reset(self) -> None:
         self.held = {

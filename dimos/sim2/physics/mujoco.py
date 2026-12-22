@@ -36,7 +36,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.geometry.mujoco import compile_scene
+from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import Mounts
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
@@ -93,6 +93,9 @@ class MujocoBackend:
     def timestep(self) -> float:
         return float(self.model.opt.timestep)
 
+    def _compile_model(self, spec: mujoco.MjSpec) -> mujoco.MjModel:
+        return spec.compile()
+
     def load(
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
     ) -> None:
@@ -101,12 +104,14 @@ class MujocoBackend:
         mounted = bool(self._devices or self._object_rates or self._offline)
         if mounted:
             layer = usd_layer(scene, transform=usd_with_mjc_servos)
-            self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
+            self.model = self._compile_model(
+                compile_world(layer, self._devices, body_frames=body_frames)
+            )
             if not self._offline:
                 self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
-            self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
+            self.model = self._compile_model(build_scene(scene, dt_ns, gravity_world=gravity_world))
         self.data = mujoco.MjData(self.model)
         root = scene.source_path.parent if scene.source_path else None
 
@@ -274,12 +279,15 @@ class MujocoBackend:
 
         mujoco.mj_forward(self.model, self.data)
 
+    def _integrate(self) -> None:
+        mujoco.mj_step(self.model, self.data)
+
     def step(self) -> None:
         if self._mounted is not None and self._mounted.held:
             # Policy-driven free bases need fresh initial IMU + encoders before the first write.
             self.data.time += self.timestep
             return
-        mujoco.mj_step(self.model, self.data)
+        self._integrate()
         # mj_step leaves derived positions/sensors at the previous integration boundary.
         # Refresh for coherent pose, joint and accelerometer samples at the new time.
         mujoco.mj_forward(self.model, self.data)
@@ -377,7 +385,7 @@ class MujocoBackend:
             self.apply_action(interfaces(target, names), [])
         for _ in range(steps):
             start = float(self.data.time)
-            mujoco.mj_step(self.model, self.data)
+            self._integrate()
             if on_substep is not None:
                 on_substep(start, self.data)
         mujoco.mj_forward(self.model, self.data)
