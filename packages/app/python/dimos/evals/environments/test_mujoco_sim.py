@@ -388,8 +388,8 @@ def test_joint_rest_restarts_after_a_full_dwell_without_samples(
         ([(0.49, [0.0])], 2.5),
         ([(0.49, None)], 4.5),
         ([(0.49, [-0.1])], 4.5),
-        ([(0.48, [-0.1]), (0.49, [0.0])], 2.5),
-        ([(0.49, [-0.1]), (0.50, [0.0])], 2.5),
+        ([(0.48, [-0.1]), (0.49, [0.0])], 4.5),
+        ([(0.49, [-0.1]), (0.50, [0.0])], 4.5),
     ],
 )
 def test_joint_rest_checks_the_predecessor_of_a_sparse_window(
@@ -397,7 +397,8 @@ def test_joint_rest_checks_the_predecessor_of_a_sparse_window(
     delayed: list[tuple[float, list[float] | None]],
     expected_s: float,
 ) -> None:
-    # At the 2.5 s poll, the window starts at 0.5 s. Older rows arrive with the first burst.
+    # The recording window starts at 0.5 s, but elapsed time still counts from the
+    # 0 s poll. After any motion in the burst the first fresh quiet poll is at 2.5 s.
     samples = [(0.0, JointState(ts=1000.0, name=["j"], velocity=[0.0]))]
     for elapsed_s, velocity in delayed:
         samples.append((2.48, JointState(ts=1000 + elapsed_s, name=["j"], velocity=velocity)))
@@ -432,6 +433,20 @@ def test_joint_rest_checks_the_predecessor_across_polls(
     assert _settle_elapsed(monkeypatch, samples) == expected_s
 
 
+def test_joint_rest_checks_motion_in_the_deciding_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    samples = [
+        (elapsed_s, JointState(ts=1000 + elapsed_s, name=["j"], velocity=[0.0]))
+        for elapsed_s in (0.0, 0.5, 1.0, 1.5)
+    ]
+    # The 2 s poll sees motion followed by two full seconds of recorded quiet.
+    samples.append((2.0, JointState(ts=1001.75, name=["j"], velocity=[0.1])))
+    for stamp_s in range(2, 9):
+        arrival_s = max(2.0, stamp_s / 2)
+        samples.append((arrival_s, JointState(ts=1000 + stamp_s, name=["j"], velocity=[0.0])))
+
+    assert _settle_elapsed(monkeypatch, samples) == 4.0
+
+
 @pytest.mark.parametrize("arrival_s", [0.499, 0.501])
 @pytest.mark.parametrize(
     ("stamp_s", "rate"),
@@ -445,9 +460,12 @@ def test_joint_rest_ignores_when_motion_arrives(
 ) -> None:
     # The 0.5 s poll sees a newer quiet row either way, so the dwell counts from there.
     samples = [
-        (i / 4, JointState(ts=1000 + rate * i / 4, name=["j"], velocity=[0.0]))
-        for i in range(17)
-        if i != 1
+        (
+            sample_index / 4,
+            JointState(ts=1000 + rate * sample_index / 4, name=["j"], velocity=[0.0]),
+        )
+        for sample_index in range(17)
+        if sample_index != 1
     ]
     samples.append((arrival_s, JointState(ts=1000 + stamp_s, name=["j"], velocity=[0.1])))
     samples.sort(key=lambda item: item[0])

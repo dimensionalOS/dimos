@@ -143,7 +143,7 @@ class MujocoEnvironment(Sim):
                 if (
                     now - since >= dwell
                     and first_ts <= latest.ts - dwell
-                    and self._joint_window_at_rest(joints, start, previous.ts, latest, deadline)
+                    and self._joint_window_at_rest(joints, start, latest, deadline)
                 ):
                     return
             previous = latest
@@ -168,7 +168,6 @@ class MujocoEnvironment(Sim):
         self,
         joints: Stream[JointState],
         start: float,
-        previous_ts: float,
         latest: Observation[JointState],
         deadline: float,
     ) -> bool:
@@ -186,6 +185,8 @@ class MujocoEnvironment(Sim):
                 if time.monotonic() >= deadline:
                     return False
                 if sample is None:
+                    # A batch can cover the recorded dwell while motion in that same
+                    # batch still invalidates the poll that started the elapsed dwell.
                     if last_ts <= min(start, cutoff):
                         return True
                     # Quiet so far. Go back at most one dwell at a time, because an eager
@@ -211,14 +212,7 @@ class MujocoEnvironment(Sim):
                     continue
                 if last_ts - sample.ts >= dwell:
                     return False
-                # If no row lands at the cutoff, the nearest earlier timestamp
-                # sustains the interval. Check every row at that timestamp too.
-                if sample.ts < cutoff < last_ts:
-                    cutoff = sample.ts
                 last_ts = sample.ts
-                # If the whole window arrived since the last poll, ignore motion before it.
-                if previous_ts < sample.ts < cutoff:
-                    continue
                 if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
                     return False
             return False
