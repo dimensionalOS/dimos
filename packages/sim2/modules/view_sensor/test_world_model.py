@@ -324,3 +324,23 @@ def test_only_a_look_edit_keeps_the_world_key(
     before = write()
     after = write(**edit)
     assert before is not None and (after != before) == rebuilds
+
+
+def test_a_look_edit_fetched_into_a_new_hardware_folder_keeps_the_world_key(tmp_path: Path) -> None:
+    # A fetched hardware's files land in a folder named by their content, so a look edit moves every file; a layer outside it (the live scene) puts the folder inside every relative path.
+    shared = tmp_path / "shared.usda"
+    shared.write_text('#usda 1.0\ndef Xform "w"\n{\n}\n')
+
+    def fetched(folder: str, exposure: str) -> Path:
+        files = tmp_path / "hardware_files" / folder / "files"
+        files.mkdir(parents=True)
+        (files / "geo.usda").write_text(GEO.format(x="0"))
+        (files / "scene.usda").write_text(
+            f'#usda 1.0\n(\n    defaultPrim = "w"\n    subLayers = [@{files / "geo.usda"}@, @{shared}@]\n)\n'
+            f'over "w"\n{{\n    custom float dimos:look:exposure = {exposure}\n}}\n'
+        )
+        return files / "scene.usda"
+
+    before = world_models._cache_key(fetched("aaaa", "-0.2"), [], True)
+    after = world_models._cache_key(fetched("bbbb", "-0.19"), [], True)
+    assert before is not None and before == after

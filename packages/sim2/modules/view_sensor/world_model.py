@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 from typing import TYPE_CHECKING, Any
@@ -257,10 +258,12 @@ def _cache_key(
     others = [str(Path(f).parent) for f in files if Path(f).resolve() != scene.resolve()]
     base = os.path.commonpath(others) if others else ""
     # A texture can't change the compiled world (it keeps no visuals) or what rays see (opacity is read only as a value), so editing one rebuilds nothing.
+    # each fetched hardware's folder named the same first, so a path is relative to the same base in every run
+    portable = _unbundled(base)
     for file in (f for f in files if not f.lower().endswith(TEXTURE_SUFFIXES)):
         digest.update(
             (
-                os.path.relpath(file, base)
+                os.path.relpath(_unbundled(file), portable)
                 if Path(file).resolve() != scene.resolve()
                 else "<scene>"
             ).encode()
@@ -270,12 +273,14 @@ def _cache_key(
             if not looks and Path(file).suffix.lower() in USD_SUFFIXES
             else None
         )
+        textual = data is not None or file.lower().endswith((".usda", ".usd"))
         if data is None:
             data = Path(file).read_bytes()
-            if base and file.lower().endswith((".usda", ".usd")):
-                data = data.replace(base.encode(), b"<base>")
-        elif base:
-            data = data.replace(base.encode(), b"<base>")
+        if textual:
+            text = _unbundled(data.decode("utf-8", "surrogateescape"))
+            data = (text.replace(portable, "<base>") if base else text).encode(
+                "utf-8", "surrogateescape"
+            )
         digest.update(data)
     slot = hashlib.sha256(f"{root}{robots}".encode()).hexdigest()[:8]
     return f"{root}-{slot}", digest.hexdigest()[:24]
@@ -291,6 +296,15 @@ LOOK_PREFIXES = (
     "dimos:look:",
 )
 SEEN_INPUTS = ("inputs:opacity", "inputs:opacityThreshold")
+
+
+# A fetched hardware's files sit in a folder named by a hash of their content, which the key already reads.
+_BUNDLE = re.compile(r"hardware_files/[0-9a-f]+/")
+
+
+def _unbundled(text: str) -> str:
+    """``text`` with each fetched hardware's folder named the same, so the key reads content, not where it was fetched to."""
+    return _BUNDLE.sub("hardware_files/<bundle>/", text)
 
 
 def _without_looks(file: str) -> bytes | None:
