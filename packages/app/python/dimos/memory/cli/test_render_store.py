@@ -21,6 +21,7 @@ The tests use those two packages together, so the file belongs to the applicatio
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import stat
 
 import numpy as np
 import pytest
@@ -183,6 +184,10 @@ def _times(out: Path, entity: str, component: str) -> list[float]:
     )
 
 
+def _small_info(frame_id: str) -> CameraInfo:
+    return CameraInfo.from_fov(60, 4, 4, frame_id=frame_id)
+
+
 @pytest.mark.parametrize("seek,info_frame", [(None, "eye"), (None, "link"), (2.0, "eye")])
 def test_compressed_copies_preserve_camera_pairing_and_time(
     tmp_path: Path, seek: float | None, info_frame: str
@@ -206,15 +211,66 @@ def test_compressed_copies_preserve_camera_pairing_and_time(
     assert _times(out, "/jpeg", "Pinhole:parent_frame") == ([] if seek is None else [0.0])
 
 
-def test_seek_carries_camera_state_without_backdating_transforms(tmp_path: Path) -> None:
+def test_seek_matches_size_and_frame_before_choosing_calibration(tmp_path: Path) -> None:
+    out = tmp_path / "camera.rrd"
+    with SqliteStore(path=tmp_path / "camera.db") as store:
+        infos = store.stream("info", CameraInfo)
+        infos.append(_info("eye"), ts=10.0)
+        infos.append(_small_info("other"), ts=11.0)
+        infos.append(_small_info("eye"), ts=12.75)
+        infos.append(_small_info("eye"), ts=12.25)
+        store.stream("tf", TFMessage).append(_tf("eye", 12.0), ts=12.0)
+        store.stream("jpeg", CompressedImage).append(
+            CompressedImage.from_image(_image("eye")), ts=12.0
+        )
+        store.stream("raw", Image).append(_image("eye"), ts=12.0)
+        preview = Image(data=np.zeros((2, 2, 3), np.uint8), frame_id="eye")
+        store.stream("preview", Image).append(preview, ts=12.0)
+        render_store(store, out=str(out), seek=2, seconds=1, no_gui=True)
+        for entity in ("/raw", "/jpeg"):
+            assert _times(out, entity, "Pinhole:parent_frame") == [0.25]
+        assert not _times(out, "/preview", "Pinhole:parent_frame")
+
+        infos.append(_small_info("eye"), ts=10.5)
+        render_store(store, out=str(out), seek=2, seconds=1, no_gui=True)
+        assert _times(out, "/raw", "Pinhole:parent_frame") == [0.0]
+
+
+def test_seek_skips_unencodable_color_frames(tmp_path: Path) -> None:
+    out = tmp_path / "gaps.rrd"
+    with SqliteStore(path=tmp_path / "camera.db") as store:
+        images = store.stream("image", Image, codec="pickle")
+        images.append(Image(data=np.empty((0, 4, 3), np.uint8)), ts=10.0)
+        images.append(_image("eye"), ts=10.25)
+        images.append(Image(data=np.zeros((4, 4, 3), np.float32)), ts=10.5)
+        images.append(_image("eye"), ts=10.75)
+        render_store(store, out=str(out), seek=0, no_gui=True)
+    assert _times(out, "/image", "EncodedImage:blob") == [0.25, 0.75]
+
+
+def test_empty_tf_still_anchors_full_export(tmp_path: Path) -> None:
+    out = tmp_path / "full.rrd"
+    with MemoryStore() as store:
+        store.stream("tf", TFMessage).append(TFMessage(), ts=1.0)
+        store.stream("image", Image).append(_image("eye"), ts=2.0)
+        render_store(store, out=str(out), seconds=1, no_gui=True)
+    assert _times(out, "/image", "EncodedImage:blob") == [1.0]
+
+
+def test_seek_carries_camera_state_without_backdating_transforms(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
     source, out = tmp_path / "cameras.db", tmp_path / "clip.rrd"
+    log = mocker.spy(rr, "log")
     with SqliteStore(path=source) as store:
         for name in ("front", "rear"):
-            store.stream(f"{name}_info", CameraInfo).append(_info(name), ts=10.0)
+            store.stream(f"{name}_info", CameraInfo).append(_small_info(name), ts=10.0)
             store.stream(name, Image).append(_image(name), ts=12.5)
         store.stream("front", Image).append(_image("front"), ts=12.0)
         tf = store.stream("tf", TFMessage)
-        tf.append(_tf("front", 1.0), ts=11.0)
+        older = _tf("front", 9.0)[0]
+        older.translation.x = 9.0
+        tf.append(TFMessage(_tf("front", 10.0)[0], older), ts=11.0)
         tf.append(_tf("rear", 12.75), ts=12.75)
         tf.append(TFMessage(_tf("rear", 13.0)[0], _tf("rear", 12.25)[0]), ts=11.875)
 
@@ -223,6 +279,10 @@ def test_seek_carries_camera_state_without_backdating_transforms(tmp_path: Path)
         assert _times(out, "/front", "Transform3D:parent_frame") == [0.0]
         assert _times(out, "/front", "Pinhole:parent_frame") == [0.0]
         assert _times(out, "/tf_links/front", "Transform3D:translation") == [0.0]
+        front = next(
+            call.args[1] for call in log.call_args_list if call.args[0] == "tf_links/front"
+        )
+        assert front.translation.as_arrow_array().to_pylist() == [[1.0, 0.0, 0.0]]
         assert _times(out, "/rear", "Pinhole:parent_frame") == [0.25]
         assert _times(out, "/tf_links/rear", "Transform3D:translation") == [0.25, 0.75]
         before = out.read_bytes()
@@ -235,7 +295,7 @@ def test_seek_carries_camera_state_without_backdating_transforms(tmp_path: Path)
 def test_seek_static_pinhole_requires_no_tf(tmp_path: Path, has_pose: bool) -> None:
     source, out = tmp_path / "camera.db", tmp_path / "clip.rrd"
     with SqliteStore(path=source) as store:
-        store.stream("info", CameraInfo).append(_info("eye"), ts=10.0)
+        store.stream("info", CameraInfo).append(_small_info("eye"), ts=10.0)
         store.stream("image", Image).append(_image("eye"), ts=12.125)
         # The message arrives inside [12, 13), but the pose is usable only at 13.
         message = _tf("eye", 13.0) if has_pose else TFMessage()
@@ -256,7 +316,7 @@ def test_seek_missing_first_image_keeps_clock_and_matching_calibration(tmp_path:
         images = store.stream("image", Image, eager_blobs=True)
         first = images.append(_image("eye"), ts=10.0)
         images.append(_image("eye"), ts=11.0)
-        store.stream("info", CameraInfo).append(_info("eye"), ts=10.5)
+        store.stream("info", CameraInfo).append(_small_info("eye"), ts=10.5)
     with closing(sqlite3.connect(source)) as conn, conn:
         conn.execute("DELETE FROM image_blob WHERE id = ?", (first.id,))
 
@@ -265,6 +325,29 @@ def test_seek_missing_first_image_keeps_clock_and_matching_calibration(tmp_path:
         assert _times(out, "/image", "EncodedImage:blob") == [1.0]
         assert _times(out, "/image", "Pinhole:parent_frame") == [0.5]
         assert store.stream("image").first().ts == 11.0
+
+
+def test_dangling_payload_protects_only_its_destination(tmp_path: Path) -> None:
+    out, missing = tmp_path / "private.rrd", tmp_path / "missing.rrd"
+    out.touch(mode=0o600)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    with (
+        FileBlobStore(root=str(tmp_path / "blobs")) as blobs,
+        SqliteStore(path=tmp_path / "camera.db") as store,
+    ):
+        images = store.stream("image", Image, blob_store=blobs)
+        images.append(_image("eye"), ts=10.0)
+        lost = images.append(_image("eye"), ts=11.0)
+        slot = blobs._path("image", lost.id)
+        slot.unlink()
+        slot.symlink_to(alias / missing.name)
+        with pytest.raises(ValueError, match="source"):
+            render_store(store, out=str(missing), seek=0, seconds=1, no_gui=True)
+        assert not missing.exists()
+        render_store(store, out=str(out), seek=0, seconds=1, no_gui=True)
+    assert _times(out, "/image", "EncodedImage:blob") == [0.0]
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
 
 
 def test_export_refuses_source_aliases_before_save(tmp_path: Path, mocker: MockerFixture) -> None:

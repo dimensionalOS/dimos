@@ -29,7 +29,8 @@ from collections.abc import Generator
 from contextlib import closing, contextmanager, nullcontext
 from copy import copy
 from decimal import Decimal
-from functools import cache, partial
+from functools import cache
+from itertools import chain
 from math import inf, isfinite, ulp
 import os
 from pathlib import Path
@@ -38,6 +39,7 @@ import stat
 import struct
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
+from unicodedata import normalize
 
 from dimos.core.packages import missing_package
 from dimos.memory.backend import Backend
@@ -118,26 +120,40 @@ def _clip_window(store: Store, seek: float, seconds: float | None) -> RecordingW
 _COLLISION = "--out must differ from the source recording and its payloads"
 
 
+def _check_missing(path: Path, target: Path) -> None:
+    """A dangling payload may point through another name for the output directory."""
+    destination = path.resolve()
+    # On macOS an absent name may have aliases differing in case or Unicode form.
+    if normalize("NFC", destination.name.casefold()) != normalize("NFC", target.name.casefold()):
+        return
+    try:
+        if destination.parent.samefile(target.parent):
+            raise RenderError(_COLLISION)
+    except FileNotFoundError:
+        # The output directory exists, but this payload's parent does not.
+        return
+
+
 def _check_payloads(folder: Path, target: Path, existing: os.stat_result | None) -> None:
     """Protect file-backed streams, including links out of the payload directory."""
     try:
-        folder.lstat()
+        folder.stat()
     except FileNotFoundError:
-        if folder.name.casefold() == target.name.casefold() and folder.parent.samefile(
-            target.parent
-        ):
-            raise RenderError(_COLLISION) from None
+        _check_missing(folder, target)
         return
     if target.name.lower().endswith(".bin") and folder.samefile(target.parent):
         raise RenderError(_COLLISION)
-    # Stat links even if the output is absent. If a link is dangling or
-    # disappears during the scan, we cannot rule out filling a missing slot.
+    # Check links even when the output does not exist yet.
     with os.scandir(folder) as entries:
         for entry in entries:
             if not entry.name.lower().endswith(".bin") or not entry.name[:-4].isdigit():
                 continue
             if entry.is_symlink() or (existing is not None and existing.st_nlink > 1):
-                payload = entry.stat()
+                try:
+                    payload = entry.stat()
+                except FileNotFoundError:
+                    _check_missing(Path(entry.path), target)
+                    continue
                 if existing is not None and os.path.samestat(existing, payload):
                     raise RenderError(_COLLISION)
 
@@ -195,10 +211,7 @@ def _export_target(store: Store, out: str) -> Path:
             except FileNotFoundError:
                 if not suffix:
                     raise
-                if source.name.casefold() == leaf.casefold() and source.parent.samefile(
-                    target.parent
-                ):
-                    raise RenderError(_COLLISION) from None
+                _check_missing(source, target)
                 continue
             if existing is not None and os.path.samestat(existing, identity):
                 raise RenderError(_COLLISION)
@@ -215,6 +228,9 @@ def _rrd_export(target: Path) -> Iterator[None]:
 
     with TemporaryDirectory(dir=target.parent, prefix=".rerun-") as scratch:
         staged = Path(scratch) / "clip.rrd"
+        # Keep replacements private even if the writer normally creates shared files.
+        if target.exists():
+            staged.touch(mode=0o600, exist_ok=False)
         rerun_init("dimos mem rerun")
         try:
             if not rr.is_enabled():
@@ -227,13 +243,38 @@ def _rrd_export(target: Path) -> Iterator[None]:
             RrdReader(staged).store()
         except (OSError, RuntimeError, ValueError) as exc:
             raise RenderError(f"Rerun did not finish writing {target}") from exc
+        try:
+            previous = target.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(previous.st_mode) or previous.st_uid != staged.stat().st_uid:
+                raise RenderError(
+                    f"Cannot replace {target}: expected a regular file with the same owner"
+                )
+            # A rename can change the group. Never transfer group or other access.
+            staged.chmod(previous.st_mode & 0o600)
         staged.replace(target)
 
 
-def _valid_media(
-    stream: Stream[Any], rows: Iterator[Observation[Any]]
-) -> Iterator[Observation[Any]]:
-    """A bad image or unsupported packet leaves a gap, never a new clip origin."""
+def _render_rows(
+    source: Stream[Any],
+    selected: Stream[Any],
+    window: RecordingWindow | None,
+    *,
+    preview: bool = False,
+) -> Iterator[tuple[Observation[Any], Any]]:
+    """Convert clip media once per pass, skipping bad packets before preview or logging."""
+    if preview and window and source.data_type is CameraInfo:
+        for observation in _camera_rows(selected, window.start):
+            yield observation, None
+        return
+    if window is None or source.data_type not in (Image, CompressedImage, CompressedVideo):
+        for observation in selected.limit(1) if preview else selected:
+            yield observation, None
+        return
+
+    rows = iter(selected)
     # A decode traceback can outlive the store. Release the cursor before it closes.
     with closing(rows) if isinstance(rows, Generator) else nullcontext():
         for obs in rows:
@@ -241,16 +282,17 @@ def _valid_media(
                 payload = obs.data
                 if payload is None:
                     continue
+                if isinstance(payload, Image) and not payload:
+                    raise ValueError("empty image")
                 if isinstance(payload, CompressedImage):
                     if not payload.data:
                         raise ValueError("empty image")
                     payload.decode()
-                if isinstance(payload, CompressedVideo):
-                    payload.to_rerun()
+                converted = payload.to_rerun()
             except KeyError:
                 # Confirm the blob itself is absent. A codec can also raise
                 # KeyError and SqliteBlobStore wraps a failed query in one.
-                backend = stream._source
+                backend = source._source
                 if not isinstance(backend, Backend) or backend.blob_store is None:
                     raise
                 try:
@@ -264,7 +306,7 @@ def _valid_media(
             except (ValueError, struct.error) as exc:
                 print(f"  skip packet at {obs.ts}: {exc}")
                 continue
-            yield obs
+            yield obs, converted
 
 
 def _tf_edges(obs: Observation[TFMessage]) -> Iterator[tuple[float, Transform]]:
@@ -288,7 +330,7 @@ def _observed_tf(rows: Iterator[Observation[TFMessage]]) -> Iterator[Observation
 def _clip_tf(
     stream: Stream[TFMessage],
     window: RecordingWindow,
-    latest: dict[str, tuple[float, Transform]],
+    latest: dict[str, Transform],
 ) -> tuple[Stream[TFMessage], bool]:
     """Retain one prior pose per child. A bundle may straddle either boundary."""
     first_row = window.start
@@ -299,10 +341,17 @@ def _clip_tf(
             if window.start <= ts < window.end:
                 first_row = min(first_row, obs.ts)
             child = transform.child_frame_id
-            if ts <= window.start and (child not in latest or ts >= latest[child][0]):
-                latest[child] = (ts, transform)
+            # Availability gates the cut. Rank by pose stamp, last arrival wins ties.
+            if ts <= window.start and (child not in latest or transform.ts >= latest[child].ts):
+                latest[child] = transform
     rows = RecordingWindow(first_row, window.end).apply(stream)
     return window.apply(rows.transform(_observed_tf)), saw_edge
+
+
+def _camera_rows(stream: Stream[CameraInfo], start: float) -> Iterator[Observation[CameraInfo]]:
+    """Search the end-bounded stream backwards from the cut, then forwards."""
+    previous = stream.time_range(-inf, start).order_by("ts", desc=True)
+    return chain(previous, stream.after(start).order_by("ts"))
 
 
 def _pair_camera_infos(
@@ -313,34 +362,67 @@ def _pair_camera_infos(
     """Match each CameraInfo stream to the Image stream(s) it calibrates.
 
     Without seek, only raw images participate in pairing and the lone-pair
-    fallback. Clips also accept compressed images with matching dimensions,
-    but cannot assume a lone image is the right camera after a seek.
+    fallback. Clips require the same frame and dimensions for either format.
     Returns (image stream -> (CameraInfo, parent frame), paired stream names).
     """
-    infos = [(n, f) for n, _, f in renderable if isinstance(f.data, CameraInfo)]
+    infos = [
+        (name, stream, first)
+        for name, stream, first in renderable
+        if isinstance(first.data, CameraInfo)
+    ]
     images = [
-        (n, f.data)
-        for n, _, f in renderable
-        if isinstance(f.data, Image)
-        or (seek_start is not None and isinstance(f.data, CompressedImage))
+        (name, first.data)
+        for name, _, first in renderable
+        if isinstance(first.data, Image)
+        or (seek_start is not None and isinstance(first.data, CompressedImage))
     ]
 
     pinholes: dict[str, tuple[CameraInfo, str]] = {}
     paired: set[str] = set()
-    for info_name, obs in infos:
-        info = obs.data.with_ts(obs.ts) if seek_start is not None else obs.data
-        # A compressed preview can keep the source frame_id after resizing.
+    if not infos or not images:
+        return pinholes, paired
+    if seek_start is not None:
+        # A resized preview can retain its source frame ID. Decode its size once,
+        # independent of the number of calibration rows or streams.
+        cameras: dict[tuple[str, int, int], list[str]] = {}
+        for name, image in images:
+            if image.frame_id:
+                pixels = image.decode() if isinstance(image, CompressedImage) else image
+                cameras.setdefault((image.frame_id, pixels.width, pixels.height), []).append(name)
+        if not cameras:
+            return pinholes, paired
+        for info_name, stream, first in infos:
+            remaining = cameras.copy()
+            # The stream already excludes the end. Stop as soon as each camera
+            # has its latest compatible prior row or its first later one.
+            for observation in _camera_rows(stream, seek_start):
+                info = first.data if observation.id == first.id else observation.data
+                if not isinstance(info, CameraInfo):
+                    continue
+                matches = remaining.pop((info.frame_id, info.width, info.height), None)
+                if not matches:
+                    continue
+                paired.add(info_name)
+                for target in matches:
+                    if target in pinholes:
+                        current = pinholes[target][0].ts
+                        if observation.ts < current <= seek_start or (
+                            observation.ts > seek_start and observation.ts > current
+                        ):
+                            continue
+                    pinholes[target] = (info.with_ts(observation.ts), info.frame_id)
+                if not remaining:
+                    break
+        return pinholes, paired
+
+    for info_name, _, first in infos:
+        info = first.data
         targets = [
-            (n, img)
-            for n, img in images
-            if img.frame_id
-            and img.frame_id == info.frame_id
-            and (
-                not isinstance(img, CompressedImage)
-                or img.decode().shape[:2] == (info.height, info.width)
-            )
+            (name, image)
+            for name, image in images
+            if image.frame_id and image.frame_id == info.frame_id
         ]
-        if seek_start is None and not targets and len(infos) == 1 and len(images) == 1:
+        if not targets and len(infos) == 1 and len(images) == 1:
             targets = [images[0]]
             print(
                 f"  {info_name}: frame_id {info.frame_id!r} matches no image stream, "
@@ -349,13 +431,8 @@ def _pair_camera_infos(
         if not targets:
             print(f"  {info_name}: no compatible image stream for frame_id {info.frame_id!r}")
             continue
-        for target, img in targets:
-            if seek_start is not None and target in pinholes:
-                # Prefer the latest known calibration, otherwise the first in the clip.
-                current = pinholes[target][0].ts
-                if info.ts < current <= seek_start or (info.ts > seek_start and info.ts > current):
-                    continue
-            pinholes[target] = (info, img.frame_id or info.frame_id)
+        for target, image in targets:
+            pinholes[target] = (info, image.frame_id or info.frame_id)
         paired.add(info_name)
     return pinholes, paired
 
@@ -462,35 +539,27 @@ def render_store(
 
     # Discover renderable streams (payload has a working to_rerun) + shared anchor.
     renderable: list[tuple[str, Stream[Any], Observation[Any]]] = []
-    latest: dict[str, tuple[float, Transform]] = {}
+    latest: dict[str, Transform] = {}
     has_tf = False
     unchecked_tf: list[Stream[TFMessage]] = []
     for name, stream in store.streams.items():
         selected = stream
-        prior = None
-        if window is None:
-            if stream.data_type is TFMessage:
-                selected = stream.filter(lambda row: bool(row.data))
-        elif stream.data_type is TFMessage:
+        if window and stream.data_type is TFMessage:
             selected, saw_edge = _clip_tf(stream, window, latest)
             has_tf |= saw_edge
             if not saw_edge:
                 unchecked_tf.append(stream)
-        else:
+        elif window:
             selected = window.apply(stream)
             if stream.data_type is CameraInfo:
-                previous = stream.time_range(-inf, window.start).order_by("ts", desc=True)
-                prior = next(iter(previous.limit(1)), None)
+                # Retain history only for pairing. Unpaired streams are cut below.
+                selected = stream.before(window.end)
+            elif stream.data_type in (Image, CompressedImage):
+                # Pin the image to its earliest valid frame. Video keeps packet order.
                 selected = selected.order_by("ts")
-            elif stream.data_type in (Image, CompressedImage, CompressedVideo):
-                # Pin an image to its frame from its earliest sample. Video
-                # codecs instead require packets in their original order.
-                if stream.data_type is not CompressedVideo:
-                    selected = selected.order_by("ts")
-                selected = selected.transform(partial(_valid_media, stream))
             elif stream.data_type is not object and not hasattr(stream.data_type, "to_rerun"):
                 continue
-        first = prior or next(iter(selected.limit(1)), None)
+        first, preview = next(_render_rows(stream, selected, window, preview=True), (None, None))
         if first is None:
             continue
         data = first.data
@@ -498,11 +567,12 @@ def render_store(
             print(f"  skip {name}: {type(data).__name__} has no to_rerun()")
             continue
         try:
-            preview = data.to_rerun()
-        except Exception as e:
+            if preview is None:
+                preview = data.to_rerun()
+        except Exception as error:
             if window is not None:
                 raise
-            print(f"  skip {name}: to_rerun() failed ({e})")
+            print(f"  skip {name}: to_rerun() failed ({error})")
             continue
         if (
             window
@@ -514,16 +584,24 @@ def render_store(
                 f"  {name}: video may start at the next keyframe. Reduce --seek to include earlier packets."
             )
         if isinstance(data, TFMessage):
-            has_tf = True
+            # An empty first arrival still anchors a full export.
+            has_tf |= bool(data)
+            if window is None and not data:
+                unchecked_tf.append(stream)
         renderable.append((name, selected, first))
 
     # Paired camera_info streams are logged once below; keep their stale ts out of t0.
     pinholes, paired = _pair_camera_infos(renderable, seek_start=window.start if window else None)
-    renderable = [
-        (name, selected, first)
-        for name, selected, first in renderable
-        if name not in paired and (window is None or first.ts >= window.start or selected.exists())
-    ]
+    unpaired = []
+    for name, selected, first in renderable:
+        if name in paired:
+            continue
+        if window and selected.data_type is CameraInfo:
+            selected = window.apply(selected).order_by("ts")
+            if not selected.exists():
+                continue
+        unpaired.append((name, selected, first))
+    renderable = unpaired
 
     if not renderable:
         if window:
@@ -535,6 +613,8 @@ def render_store(
     # Log each pinhole when its own parent frame first appears in tf: before
     # that the frame is undefined and the pinhole would sit at the origin.
     # Static only when the store has no tf at all.
+    if not window and pinholes and not has_tf:
+        has_tf = any(obs.data for stream in unchecked_tf for obs in stream)
     if window and pinholes and not has_tf and isfinite(window.end):
         # _clip_tf checked arrivals through the start. A later arrival inside
         # the clip can still carry a transform stamped at or beyond the end.
@@ -570,11 +650,10 @@ def render_store(
                 )
 
         tf_tree = TfFrameTree()
-        # A real update at zero supersedes the previous pose for that child.
-        carried = [transform for ts, transform in latest.values() if ts < t0]
-        if carried:
+        # Emit one winning pose per child, including updates exactly at the cut.
+        if latest:
             rr.set_time("time", duration=0.0)
-            for tf_path, arch in TFMessage(*carried).to_rerun(tf_tree):
+            for tf_path, arch in TFMessage(*latest.values()).to_rerun(tf_tree):
                 rr.log(tf_path, arch)
         # MeshColours tracks heights across chunks in this recording.
         get_mesh_colours = cache(_mesh_colours)
@@ -590,12 +669,15 @@ def render_store(
             source: Stream[Any] = store.stream(name)
             total = window.apply(source).count() if window else source.count()
             with progress(total, label=name) as report:
-                for obs in stream:
+                for obs, converted in _render_rows(source, stream, window):
                     if obs.data is None:  # e.g. a truncated/corrupt frame that failed to decode
                         report(obs)
                         continue
                     rr.set_time("time", duration=obs.ts - t0)
                     if isinstance(obs.data, TFMessage):  # absolute tf paths, like the bridge
+                        if window and source.data_type is TFMessage and obs.ts == t0:
+                            report(obs)
+                            continue  # already ranked and logged above
                         for tf_path, arch in obs.data.to_rerun(tf_tree):
                             rr.log(tf_path, arch)
                         report(obs)
@@ -609,7 +691,11 @@ def render_store(
                             rr.log(mesh_chunk_path(obs.data.key), obs.data.to_rerun(), static=True)
                         report(obs)
                         continue
-                    if isinstance(obs.data, NavPath):  # thin, at true height, one colour per stream
+                    if converted is not None:
+                        data = converted
+                    elif isinstance(
+                        obs.data, NavPath
+                    ):  # thin, at true height, one colour per stream
                         # The blueprint graph palette, assigned in stream order so paths stay distinct.
                         hex_colour = GROUP_COLORS[len(path_colours) % len(GROUP_COLORS)]
                         colour = path_colours.setdefault(
