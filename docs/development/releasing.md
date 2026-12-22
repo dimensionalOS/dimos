@@ -2,13 +2,21 @@
 
 How to cut a dimos release.
 
-Throughout this document, replace `X.Y.Z` with the version you are releasing (e.g. `0.0.13`).
+A release publishes the public packages to PyPI: `dimos-core` and the other folders
+`packages/dimos-*/`. They share one version. The application in `packages/app/` is never
+published. The whole system ships as a checkout or as the AppImage. The `dimos` project on
+PyPI stays at 0.0.16.post1, its last release. Never publish a `dimos` that requires the new
+packages: `pip install -U dimos` would then install `dimos-core` and delete its files with
+the uninstall of the old `dimos`.
+
+Throughout this document, replace `X.Y.Z` with the version you are releasing (e.g. `0.1.1`).
 
 ## 1. Preparing for a release
 
 1. Check for an existing `release/*` branch on the remote (`git ls-remote --heads origin 'release/*'`, or the Branches page). If one is still around from a previous release, complete section 3 for that branch before continuing.
-2. Bump the version on `main`. `uv version --bump patch` (or `minor` / `major`). Open a PR, squash-merge.
-3. Create the temporary release branch from the version-bump commit (need CI to complete on main before push will succeed):
+2. Set the version on `main` with `bin/set-version X.Y.Z`. It writes the version and the pins between the packages into every `pyproject.toml` below `packages/`, into `server.json` and into `uv.lock`. It takes only the normal form of a version, such as `0.2.0rc1` and not `0.2.0-rc.1`. Open a PR, squash-merge.
+3. Check that every public package has its [publisher](#a-new-package-needs-a-publisher). A package that was never released has none.
+4. Create the temporary release branch from the version-bump commit (need CI to complete on main before push will succeed):
 
    ```bash
    git fetch origin
@@ -16,17 +24,69 @@ Throughout this document, replace `X.Y.Z` with the version you are releasing (e.
    git push -u origin release/X.Y.Z
    ```
 
-4. Create a backport label for this release. Repo → Issues → Labels (in left sidebar) → New label, named `backport release/X.Y.Z`. (Or `gh label create "backport release/X.Y.Z" --repo dimensionalOS/dimos`.) The backport bot only runs when this label exists.
-5. To backport a fix from `main`: add the `backport release/X.Y.Z` label to a PR targeting `main` (before or after merging). The backport bot will open a cherry-pick PR onto the release branch; review it and squash-merge.
+5. Create a backport label for this release. Repo → Issues → Labels (in left sidebar) → New label, named `backport release/X.Y.Z`. (Or `gh label create "backport release/X.Y.Z" --repo dimensionalOS/dimos`.) The backport bot only runs when this label exists.
+6. To backport a fix from `main`: add the `backport release/X.Y.Z` label to a PR targeting `main` (before or after merging). The backport bot will open a cherry-pick PR onto the release branch; review it and squash-merge.
 
 ## 2. Creating the release
 
 1. Run the [release testing plan](/release/testing/README.md) on `release/X.Y.Z`. Fix the bugs it finds, or file tickets for the ones that can wait.
 
 2. [Run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow#running-a-workflow) the `release` workflow on the `release/X.Y.Z` branch.
-3. Monitor the CI run. When it reaches the publish-pypi step, you'll need other team members to approve the release.
-4. After completion, the bot will have pushed a signed merge-back commit directly to `main`. Confirm with `git log --first-parent main -1`. The tip should be `Merge release/X.Y.Z back to main`. Then verify `vX.Y.Z` shows on https://github.com/dimensionalOS/dimos/releases and on https://pypi.org/project/dimos/.
+3. Monitor the CI run. When it reaches the publish job, you'll need other team members to approve the release.
+4. After completion, the bot will have pushed a signed merge-back commit directly to `main`. Confirm with `git log --first-parent main -1`. The tip should be `Merge release/X.Y.Z back to main`. Then verify `vX.Y.Z` shows on https://github.com/dimensionalOS/dimos/releases and on https://pypi.org/project/dimos-core/.
 5. The bot also force-pushes the `latest` branch to the release commit. Pre-releases (`a`, `b`, `rc` or `dev` versions) leave it unchanged.
+6. Publishing the release starts the `appimage` workflow on the `vX.Y.Z` tag. It builds the [AppImage](/packaging/appimage/README.md) and keeps it as an artifact of its run for 14 days. A failure there does not affect the release. The workflow can be started again by hand, on the tag or on the release branch.
+
+### What the workflow does
+
+1. `validate` reads the version from `dimos-core` and checks that every package has it. No package of that version may be on PyPI, and the tag `vX.Y.Z` may not exist.
+2. `build-packages` runs [`bin/check-packages`](/bin/check-packages). It builds the sdist and the wheel of every public package and installs each one with pip as a user does, see [what a pip user gets](/docs/development/packages.md#what-a-pip-user-gets). It also compares the wheels with the file lists of the last release, as CI does.
+3. `build-astar-wheels` builds the wheels of `dimos-astar` with cibuildwheel, the only package with compiled code. One wheel per Python version for Linux x86_64, Linux aarch64 and macOS arm64. Any other platform installs from the sdist and needs a C++ compiler.
+4. `publish` uploads to PyPI, one project after the other. A package comes after the packages it requires, so what is on PyPI can be installed when the upload stops half way. A test fails on another order.
+5. `tag-and-release` creates the signed tag and the GitHub release. The release holds the files that are on PyPI and `wheel-files.json`, the files of each wheel. The `packages` job of CI compares the wheels of a pull request with that list.
+
+The workflow has three options:
+
+- `dry-run` publishes to TestPyPI and stops there. It tests the workflow. Do not install from TestPyPI. `validate` then asks TestPyPI, which keeps the files of an earlier rehearsal of the same version. A second rehearsal of that version needs `resume` and uploads only the files that are missing there.
+- `build-only` builds and checks the files and publishes nothing. It runs on any branch, so it also tests a change to the build jobs.
+- `resume` is for an upload that stopped half way, see below.
+
+### When the upload stops half way
+
+The projects are uploaded one after the other, so a failure can leave some of them on PyPI. PyPI never takes the same file twice, and a published version cannot be replaced.
+
+- If the commit is still right, use "Re-run failed jobs" on the same run. The publish job uploads the same files and skips the ones that PyPI holds.
+- If that run cannot be used again, start a new run on the same commit with `resume`. Without it `validate` stops, because packages of the version are on PyPI. The new run builds every file again, and a second build of a commit does not give the same bytes. So for a file that PyPI holds, the run takes the one from PyPI, and the GitHub release gets that one.
+- If the code has to change, do not resume. The packages that are on PyPI came from the old commit. Set the next patch version and release that one.
+
+### A new package needs a publisher
+
+The upload uses [trusted publishing](https://docs.pypi.org/trusted-publishers/), and PyPI grants it per project. The publisher of one project gives no right to upload another. So before the first release of a package, add a publisher for its name, on PyPI and on TestPyPI:
+
+| Field | PyPI | TestPyPI |
+|---|---|---|
+| Owner | `dimensionalOS` | `dimensionalOS` |
+| Repository | `dimos` | `dimos` |
+| Workflow | `release.yml` | `release.yml` |
+| Environment | `pypi` | `testpypi` |
+
+For a name that is not on the index yet, this is a [pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/). It does not reserve the name, so add it shortly before the release. A package without a publisher fails at its upload step, after the packages before it went out.
+
+### What a pip user does not get
+
+The workspace resolves with settings that a wheel cannot carry. `[tool.uv]` in the root `pyproject.toml` holds them, and `uv.lock` holds the result. A pip user gets neither:
+
+- No lock and no `exclude-newer`. pip takes the newest versions that the ranges of the packages allow.
+- No `override-dependencies`. The SDK that `dimos-unitree` requires asks for `opencv-python`, which writes the same `cv2` folder as the `opencv-contrib-python` of `dimos-core`. When the plain build lands on top, the contrib modules are gone. Put them back with `pip install --force-reinstall --no-deps 'opencv-contrib-python>=4.8,<5'`. The README of a package names the repair that its users may need.
+- No torch index. pip takes the default build of PyTorch from PyPI, which is a CUDA build on Linux. For another build, install torch from the index of PyTorch first.
+
+`bin/check-packages` installs every package with pip and without these settings, so a package that cannot be installed that way fails there.
+
+### After the upload
+
+- An installed dimos that needs the repository, for a native module or a robot package, clones the tag `vX.Y.Z`. The tag is created after the upload. Until then such an install falls back to a clone of `main`.
+- Datasets need no release step. The code names each archive by its hash, and the bucket never replaces one.
+- dimOS Desktop shows the version of `dimos-core` of the checkout it serves.
 
 ## 3. Cleanup
 
@@ -34,15 +94,10 @@ At this point, you can leave the branch around for potential patch releases, or 
 
 When ready to cleanup the branch, follow these steps:
 
-1. Rename the release branch out of the protected `release/*` namespace, then delete it. The `release/*` ruleset blocks direct deletion; renaming takes the branch out of scope.
-
-   Web UI: Repo → Branches → find `release/X.Y.Z` → ⋯ → **Rename branch** → e.g. `archived/X.Y.Z`. Then delete it from the same Branches page.
-
-   Or via `gh`:
+1. Delete the release branch (only release-approvers can delete):
 
    ```bash
-   gh api -X POST "repos/dimensionalOS/dimos/branches/release/X.Y.Z/rename" -f new_name=archived/X.Y.Z
-   git push origin --delete archived/X.Y.Z
+   git push origin --delete release/X.Y.Z
    ```
 
 2. Delete the `backport release/X.Y.Z` label from the Labels page (or `gh label delete "backport release/X.Y.Z"`).
@@ -51,7 +106,7 @@ When ready to cleanup the branch, follow these steps:
 
 When you need to ship a patch fix:
 
-1. If the release branch has already been deleted, re-cut from the tag and recreate the label (step 1.4):
+1. If the release branch has already been deleted, re-cut from the tag and recreate the label (step 1.5):
 
    ```bash
    git fetch --no-tags origin refs/tags/vX.Y.Z
@@ -59,7 +114,7 @@ When you need to ship a patch fix:
    git push -u origin release/X.Y.Z
    ```
 
-2. Apply a patch version bump: `uv version --bump patch`
+2. Set the patch version: `bin/set-version X.Y.Z`
 3. Apply any fixes and follow sections 2 and 3 as before.
 
 ### Verifying a release tag

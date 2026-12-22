@@ -123,7 +123,6 @@ if __name__ == "__main__":
     print("  Publishing: /odom (PoseStamped)")
     print("  Subscribing: /cmd_vel (Twist)")
     print("  Run 'lcmspy' in another terminal to see LCM messages")
-    print("  Check /examples/language-interop for sending commands from LUA, C++, TS etc.")
     print("  Ctrl+C to exit")
 
     try:
