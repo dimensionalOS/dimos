@@ -468,7 +468,7 @@ CI also runs these checks on every PR; run the row for the code you changed befo
 
 | Changed area | Local check |
 |--------------|-------------|
-| `web/` relay, `web/sdk/`, `web/cockpit/` | `deno lint` in `web/`, then `deno task check` and `deno task test` in each workspace you changed |
+| `web/` | In `web/`, run `deno fmt --check`, `deno lint` and `deno install --frozen`. Run `deno task check` and `deno task test` in `web/` (relay and shared), `web/sdk/` and `web/cockpit/`. Then run `deno task build` in both `web/sdk/` and `web/cockpit/`. |
 | TypeScript agent in `packages/dimos-agents/python/dimos/agents/` | Run `npm ci`, then `npm run check` (typecheck, tests, build) in that directory |
 | Rust crates | `cargo fmt --all -- --check` from the repository root |
 
