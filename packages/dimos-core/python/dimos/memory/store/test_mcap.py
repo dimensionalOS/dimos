@@ -152,10 +152,6 @@ def test_recorder_channels_decode_from_their_metadata(tmp_path: Path) -> None:
         assert store.stream("outside").first().data == imu.lcm_encode()
 
 
-CLOUD_TOPIC = "dimos/status/sensor_msgs.PointCloud2"
-CLOUD = PointCloud2.from_numpy(np.ones((1, 3), np.float32), timestamp=12.5)
-
-
 @pytest.mark.parametrize(
     ("topic", "encoding", "package", "decode_metadata", "expected"),
     [
@@ -165,8 +161,8 @@ CLOUD = PointCloud2.from_numpy(np.ones((1, 3), np.float32), timestamp=12.5)
         ("status", "lcm", "dimos_lcm", True, LcmString("ready")),
         ("status", "lz4+lcm", "dimos_lcm", False, LcmTime(42, 7)),
         # The topic names dimOS's own class, which has methods the generated struct lacks.
-        (CLOUD_TOPIC, "lcm", "lcm_msgs", False, CLOUD),
-        (CLOUD_TOPIC, "lz4+lcm", "dimos_lcm", True, CLOUD),
+        ("dimos/status/geometry_msgs.Vector3", "lcm", "lcm_msgs", False, Vector3(1, 2, 3)),
+        ("dimos/status/geometry_msgs.Vector3", "lz4+lcm", "dimos_lcm", True, Vector3(1, 2, 3)),
     ],
 )
 def test_generated_lcm_channel_decodes_from_native_metadata(
