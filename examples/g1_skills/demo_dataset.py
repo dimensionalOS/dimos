@@ -26,6 +26,7 @@ import h5py
 import numpy as np
 from numpy.typing import NDArray
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from dimos.robot.unitree.g1.skill_control import SkillGoal
@@ -256,6 +257,28 @@ def compute_normalizer(episodes: list[EpisodeMeta]) -> NormalizerStats:
     )
 
 
+def _resize_rgb_hwc(arr: NDArray[np.uint8], target_hw: tuple[int, int]) -> NDArray[np.uint8]:
+    """Resize a (..., H, W, 3) uint8 array to ``target_hw`` via bilinear interpolation."""
+    if arr.shape[-3:-1] == target_hw:
+        return arr
+    is_3d = arr.ndim == 3
+    x = torch.from_numpy(arr[None] if is_3d else arr).permute(0, 3, 1, 2).float()
+    y = F.interpolate(x, size=target_hw, mode="bilinear", align_corners=False)
+    out = y.clamp_(0.0, 255.0).round_().to(torch.uint8).permute(0, 2, 3, 1).numpy()
+    return out[0] if is_3d else out
+
+
+def _resize_depth_hw(arr: NDArray[np.uint16], target_hw: tuple[int, int]) -> NDArray[np.uint16]:
+    """Resize a (..., H, W) uint16 depth array to ``target_hw`` via nearest-neighbor (preserves holes)."""
+    if arr.shape[-2:] == target_hw:
+        return arr
+    is_2d = arr.ndim == 2
+    x = torch.from_numpy((arr[None] if is_2d else arr).astype(np.float32))[:, None]
+    y = F.interpolate(x, size=target_hw, mode="nearest")[:, 0]
+    out = y.clamp_(0.0, 65535.0).to(torch.int32).numpy().astype(np.uint16)
+    return out[0] if is_2d else out
+
+
 class _LoadedEpisode:
     """In-RAM arrays for one episode when ``preload_ram=True``."""
 
@@ -271,12 +294,21 @@ class _LoadedEpisode:
         "right_wrist_rgb",
     )
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, target_hw: tuple[int, int] | None = None) -> None:
         with h5py.File(path, "r") as f:
-            self.head_rgb = np.asarray(f["head_rgb"][:], dtype=np.uint8)
-            self.head_depth_mm = np.asarray(f["head_depth_mm"][:], dtype=np.uint16)
-            self.left_wrist_rgb = np.asarray(f["left_wrist_rgb"][:], dtype=np.uint8)
-            self.right_wrist_rgb = np.asarray(f["right_wrist_rgb"][:], dtype=np.uint8)
+            head_rgb = np.asarray(f["head_rgb"][:], dtype=np.uint8)
+            head_depth_mm = np.asarray(f["head_depth_mm"][:], dtype=np.uint16)
+            left_wrist_rgb = np.asarray(f["left_wrist_rgb"][:], dtype=np.uint8)
+            right_wrist_rgb = np.asarray(f["right_wrist_rgb"][:], dtype=np.uint8)
+            if target_hw is not None:
+                head_rgb = _resize_rgb_hwc(head_rgb, target_hw)
+                head_depth_mm = _resize_depth_hw(head_depth_mm, target_hw)
+                left_wrist_rgb = _resize_rgb_hwc(left_wrist_rgb, target_hw)
+                right_wrist_rgb = _resize_rgb_hwc(right_wrist_rgb, target_hw)
+            self.head_rgb = head_rgb
+            self.head_depth_mm = head_depth_mm
+            self.left_wrist_rgb = left_wrist_rgb
+            self.right_wrist_rgb = right_wrist_rgb
             self.proprio = np.asarray(f["proprio"][:], dtype=np.float32)
             self.goal = np.asarray(f["goal"][:], dtype=np.float32)
             self.actions = np.asarray(f["actions"][:], dtype=np.float32)
@@ -528,14 +560,30 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
         self.raw_tensors = bool(raw_tensors)
         self.use_spatial_goal = bool(use_spatial_goal)
 
+        # Detect mixed image resolutions across datasets and harmonize to the largest (H, W).
+        seen_dirs: set[Path] = set()
+        max_h, max_w = 0, 0
+        distinct_hws: set[tuple[int, int]] = set()
+        for meta in self.episodes:
+            parent = meta.path.parent
+            if parent in seen_dirs:
+                continue
+            seen_dirs.add(parent)
+            with h5py.File(meta.path, "r") as f:
+                h, w = int(f["head_rgb"].shape[1]), int(f["head_rgb"].shape[2])
+            distinct_hws.add((h, w))
+            if h * w > max_h * max_w:
+                max_h, max_w = h, w
+        self._target_hw: tuple[int, int] | None = (max_h, max_w) if len(distinct_hws) > 1 else None
+
         if preload_ram:
             if len(self.episodes) >= 16:
                 with ThreadPoolExecutor(max_workers=12) as pool:
                     self._ram_cache: list[_LoadedEpisode] | None = list(
-                        pool.map(lambda m: _LoadedEpisode(m.path), self.episodes)
+                        pool.map(lambda m: _LoadedEpisode(m.path, self._target_hw), self.episodes)
                     )
             else:
-                self._ram_cache = [_LoadedEpisode(meta.path) for meta in self.episodes]
+                self._ram_cache = [_LoadedEpisode(meta.path, self._target_hw) for meta in self.episodes]
         else:
             self._ram_cache = None
         # Build flat index table (ep_idx, step_t) plus per-sample sampling weights.
@@ -683,6 +731,11 @@ class SkillChunkDataset(Dataset[dict[str, torch.Tensor]]):
             head_depth_np = np.asarray(f["head_depth_mm"][t], dtype=np.uint16)
             left_rgb_np = np.asarray(f["left_wrist_rgb"][t], dtype=np.uint8)
             right_rgb_np = np.asarray(f["right_wrist_rgb"][t], dtype=np.uint8)
+            if self._target_hw is not None:
+                head_rgb_np = _resize_rgb_hwc(head_rgb_np, self._target_hw)
+                head_depth_np = _resize_depth_hw(head_depth_np, self._target_hw)
+                left_rgb_np = _resize_rgb_hwc(left_rgb_np, self._target_hw)
+                right_rgb_np = _resize_rgb_hwc(right_rgb_np, self._target_hw)
             if hist_steps == 1:
                 proprio_np = np.asarray(f["proprio"][t], dtype=np.float32)
             else:
