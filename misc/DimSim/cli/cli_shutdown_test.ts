@@ -13,7 +13,6 @@ for (const readyLine of ["[headless] Launching:", "Press Ctrl+C to stop."]) {
           args: [
             "run",
             "--allow-all",
-            "--unstable-net",
             new URL("./cli.ts", import.meta.url).pathname,
             "dev",
             "--scene",
