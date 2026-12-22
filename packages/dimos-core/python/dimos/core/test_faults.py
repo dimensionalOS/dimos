@@ -18,22 +18,15 @@ import os
 from pathlib import Path
 import signal
 
-from dimos.core.modules.faults import (
-    START_BEGINS,
-    STOP_BEGINS,
-    STOP_ENDS,
-    TICK_RECEIVED,
-)
+from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
 from dimos.utils.testing.daemon_run import daemon_run
 
-# A stop() that is cut off by the sweep of the watchdog does not get this far.
-SLOW_STOP = ("--slowstop.stop-seconds", "3")
 # The watchdog looks for a dead coordinator twice a second, then waits, then sweeps.
 SWEEP_TIMEOUT_S = 10.0
 
 
 def test_sigterm_lets_a_slow_stop_finish(tmp_path: Path) -> None:
-    with daemon_run(tmp_path, "demo-faults", *SLOW_STOP) as run:
+    with daemon_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "3") as run:
         os.kill(run.coordinator_pid, signal.SIGTERM)
         run.wait_until_gone(timeout=20)
 

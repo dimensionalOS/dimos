@@ -60,7 +60,7 @@ class DaemonRun:
                 "HOME": str(folder / "home"),
                 "XDG_STATE_HOME": str(folder / "state"),
                 "XDG_CONFIG_HOME": str(folder / "config"),
-                # The checkout is the project root no more, so the logs go to the state folder.
+                # Not run from the checkout, so the logs go to the state folder.
                 "PYTHONPATH": os.pathsep.join([link_dimos(folder), *sys.path]),
             }
         )

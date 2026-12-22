@@ -24,6 +24,7 @@ import os
 import sys
 import threading
 import time
+from typing import Any
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -68,13 +69,14 @@ class Ticker(LoggedModule):
 
     tick: Out[str]
 
-    _stopping: threading.Event
-    _thread: threading.Thread
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._stopping = threading.Event()
+        self._thread: threading.Thread | None = None
 
     @rpc
     def start(self) -> None:
         super().start()
-        self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._publish_ticks, daemon=True, name="ticker")
         self._thread.start()
 
@@ -86,7 +88,8 @@ class Ticker(LoggedModule):
 
     def _before_stop(self) -> None:
         self._stopping.set()
-        self._thread.join()
+        if self._thread is not None:
+            self._thread.join()
 
 
 class FaultyConfig(ModuleConfig):
