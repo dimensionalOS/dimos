@@ -484,9 +484,11 @@ def test_controller_three_point_uses_measured_fk_and_sonics_existing_api(task, m
         )
     _step(task, t_complete)
     after = task._policy.set_vr_3point.call_args.args[0]
-    from dimos.teleop.webxr.three_point import HAND_SCALE
+    from dimos.control.sonic.webxr.reference import SONIC_HAND_SCALE
 
-    np.testing.assert_allclose(after - settled, [0, 0, 0.1 * HAND_SCALE, 0, 0, 0, 0, 0, 0], atol=1e-5)
+    np.testing.assert_allclose(
+        after - settled, [0, 0, 0.1 * SONIC_HAND_SCALE, 0, 0, 0, 0, 0, 0], atol=1e-5
+    )
     assert task.fault_reason is None
 
 

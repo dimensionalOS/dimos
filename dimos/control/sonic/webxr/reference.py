@@ -27,6 +27,17 @@ from dimos.teleop.webxr.three_point import THREE_POINT_TIMEOUT, ThreePointRefere
 
 TRACKING_TIMEOUT = 1.0
 TRANSITION_SECONDS = 1.0
+# SONIC mode-1 virtual hand landmarks sit 18 cm forward of wrist_yaw_link
+# (matching upstream GatherVR3PointPosition VR_3POINT_OFFSETS). Projecting
+# operator hand targets by this rotated offset puts the physical G1 wrist
+# where the operator's hand is instead of 18 cm short behind the chest.
+SONIC_VR_WRIST_OFFSETS: tuple[tuple[float, float, float], tuple[float, float, float]] = (
+    (0.18, -0.025, 0.0),
+    (0.18, 0.025, 0.0),
+)
+SONIC_HAND_SCALE = 0.80
+# Compensate for human eye-to-shoulder drop (~24 cm) vs G1 neck-to-shoulder (~10 cm).
+SONIC_HAND_Z_OFFSET = 0.06
 
 
 class WebXRReference:
@@ -34,7 +45,11 @@ class WebXRReference:
 
     def __init__(self) -> None:
         self.stream = WebXRSonicPoseStream()
-        self.three_point = ThreePointReference()
+        self.three_point = ThreePointReference(
+            hand_scale=SONIC_HAND_SCALE,
+            wrist_offsets=SONIC_VR_WRIST_OFFSETS,
+            hand_z_offset=SONIC_HAND_Z_OFFSET,
+        )
         self.reset()
 
     def reset(self) -> None:

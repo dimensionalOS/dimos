@@ -39,10 +39,11 @@ HAND_SCALE = 0.78
 ENTRY_RAMP_SECONDS = 0.6
 EXIT_RAMP_SECONDS = 0.6
 
-_HAND_MIN = np.array([-0.15, -0.55, -0.25], dtype=np.float64)
-_HAND_MAX = np.array([0.58, 0.55, 0.58], dtype=np.float64)
+_HAND_MIN = np.array([-0.25, -0.72, -0.35], dtype=np.float64)
+_HAND_MAX = np.array([0.75, 0.72, 0.80], dtype=np.float64)
 _HEAD_DELTA_MIN = np.array([-0.12, -0.15, -0.24], dtype=np.float64)
 _HEAD_DELTA_MAX = np.array([0.22, 0.15, 0.08], dtype=np.float64)
+_NECK_LINK_LENGTH_M = 0.35
 # If the operator walks or sits far enough to drag the room anchor past this
 # displacement outside the lean/crouch box, smoothly recenter the anchor to
 # their new head position so hands and torso never stay pinned to clip rails.
@@ -74,10 +75,17 @@ class ThreePointReference:
         hand_scale: float = HAND_SCALE,
         entry_ramp_seconds: float = ENTRY_RAMP_SECONDS,
         exit_ramp_seconds: float = EXIT_RAMP_SECONDS,
+        wrist_offsets: tuple[tuple[float, float, float], tuple[float, float, float]] = (
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+        ),
+        hand_z_offset: float = 0.0,
     ) -> None:
         self.hand_scale = float(hand_scale)
         self.entry_ramp_seconds = float(entry_ramp_seconds)
         self.exit_ramp_seconds = float(exit_ramp_seconds)
+        self.wrist_offsets = np.asarray(wrist_offsets, dtype=np.float64).reshape(2, 3)
+        self.hand_z_offset = float(hand_z_offset)
         self.reset()
 
     def reset(self) -> None:
@@ -220,22 +228,37 @@ class ThreePointReference:
         if now is not None:
             self._last_target_now = now
 
+        # Canonical 1:1 wrist orientation in robot pelvis frame via similarity
+        # transform (heading * R_grip * basis^-1): controller held upright pointing
+        # forward maps to robot wrist identity (+X forward, +Y left, +Z up).
+        hand_rotations = heading * rotations * basis_inv
+
         rel_hands = heading.apply(positions[:2] - head_origin)
-        hand_targets = np.clip(
-            robot_head_0 + self.hand_scale * rel_hands,
-            _HAND_MIN,
-            _HAND_MAX,
-        )
+        wrist_origin = robot_head_0 + np.array([0.0, 0.0, self.hand_z_offset], dtype=np.float64)
+        wrist_positions = wrist_origin + self.hand_scale * rel_hands
+        # Project each physical wrist target into the policy's virtual landmark
+        # frame (e.g. SONIC's +0.18 m forward offset along wrist +X).
+        if np.any(self.wrist_offsets != 0.0):
+            wrist_positions = wrist_positions + np.vstack(
+                [hand_rotations[i].apply(self.wrist_offsets[i]) for i in range(2)]
+            )
+        hand_targets = np.clip(wrist_positions, _HAND_MIN, _HAND_MAX)
+
         rel_head = heading.apply(positions[2] - head_origin)
         head_delta = np.clip(self.hand_scale * rel_head, _HEAD_DELTA_MIN, _HEAD_DELTA_MAX)
         target_positions = np.vstack([hand_targets, (robot_head_0 + head_delta)[None, :]])
 
-        # Canonical 1:1 wrist orientation in robot pelvis frame via similarity
-        # transform (heading * R_grip * basis^-1): controller held upright pointing
-        # forward maps to robot wrist identity (+X forward, +Y left, +Z up).
-        target_orientations = Rotation.concatenate(
-            [heading * rotations * basis_inv, Rotation.from_quat(robot_entry[2, 3:])]
-        )
+        # Match torso lean orientation to head_delta over the 0.35 m neck chain
+        # so leaning forward/sideways engages waist pitch/roll without fighting
+        # an upright torso quaternion constraint.
+        torso_entry = Rotation.from_quat(robot_entry[2, 3:])
+        if abs(head_delta[0]) > 1e-6 or abs(head_delta[1]) > 1e-6:
+            torso_pitch = math.atan2(float(head_delta[0]), _NECK_LINK_LENGTH_M)
+            torso_roll = math.atan2(float(-head_delta[1]), _NECK_LINK_LENGTH_M)
+            torso_rot = Rotation.from_euler("xy", [torso_roll, torso_pitch]) * torso_entry
+        else:
+            torso_rot = torso_entry
+        target_orientations = Rotation.concatenate([hand_rotations, torso_rot])
 
         if now is None or self.entry_ramp_seconds <= 0.0:
             alpha = 1.0

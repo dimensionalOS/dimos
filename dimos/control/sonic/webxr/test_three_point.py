@@ -270,7 +270,19 @@ def test_three_point_tracks_without_grips_and_ramps_out_cleanly_on_timeout(mocke
         reference.buttons(Buttons(), t, enabled=True)
         reference.tick(policy, command, t)
     assert reference.mode == "three_point"
-    expected_left = _expected_hand(POSITIONS["left"]) + HAND_SCALE * np.array([0.0, 0.0, 0.1])
+    from dimos.control.sonic.webxr.reference import (
+        SONIC_HAND_SCALE,
+        SONIC_HAND_Z_OFFSET,
+        SONIC_VR_WRIST_OFFSETS,
+    )
+
+    dx, dy, dz = np.asarray(POSITIONS["left"]) - np.asarray(POSITIONS["head"])
+    expected_left = (
+        ROBOT[2, :3]
+        + np.array([0.0, 0.0, SONIC_HAND_Z_OFFSET])
+        + SONIC_HAND_SCALE * (np.array([-dz, -dx, dy]) + np.array([0.0, 0.0, 0.1]))
+        + np.asarray(SONIC_VR_WRIST_OFFSETS[0])
+    )
     np.testing.assert_allclose(
         policy.set_vr_3point.call_args.args[0][:3], expected_left, atol=1e-5
     )
@@ -386,3 +398,72 @@ def test_operator_walking_and_sitting_down_leashes_and_recenters_anchor():
     np.testing.assert_allclose(lean_pts[0], pts[0], atol=1e-6)
     np.testing.assert_allclose(lean_pts[1], pts[1], atol=1e-6)
     assert lean_pts[2, 0] - pts[2, 0] == pytest.approx(HAND_SCALE * 0.10, abs=1e-4)
+
+
+def test_sonic_webxr_three_point_projects_vr_wrist_offsets_and_full_reach():
+    """SONIC mode-1 virtual landmarks sit 18 cm forward of wrist_yaw_link;
+    projecting by R_wrist @ [0.18, -/+0.025, 0] puts the physical wrist at the
+    operator's full reach and pivots cleanly during top-down grasps."""
+    from dimos.control.sonic.webxr.reference import (
+        SONIC_HAND_SCALE,
+        SONIC_HAND_Z_OFFSET,
+        SONIC_VR_WRIST_OFFSETS,
+    )
+
+    ref = WebXRReference()
+    tracker = ref.three_point
+    sample(tracker, now=10.0)
+    tracker.calibrate(ROBOT, 10.0)
+
+    # Operator stretches both arms fully forward (+0.55 m in front of headset = WebXR -Z).
+    t_reach = 11.0
+    for name, pos in (
+        ("head", [0.0, 1.60, 0.0]),
+        ("left", [-0.22, 1.42, -0.55]),
+        ("right", [0.22, 1.42, -0.55]),
+    ):
+        tracker.pose(PoseStamped(ts=t_reach, frame_id=name, position=Vector3(*pos)), t_reach)
+    pts = tracker.targets(t_reach)[0].reshape(3, 3)
+    # Physical wrist target X = 0.80 * 0.55 = 0.44 m; SONIC VR landmark = 0.44 + 0.18 = 0.62 m
+    # (must NOT be clipped at the old 0.58 m rail!).
+    expected_x = ROBOT[2, 0] + SONIC_HAND_SCALE * 0.55 + SONIC_VR_WRIST_OFFSETS[0][0]
+    expected_z = ROBOT[2, 2] + SONIC_HAND_Z_OFFSET + SONIC_HAND_SCALE * (-0.18)
+    assert pts[0, 0] == pytest.approx(expected_x, abs=1e-5)
+    assert pts[1, 0] == pytest.approx(expected_x, abs=1e-5)
+    assert pts[0, 2] == pytest.approx(expected_z, abs=1e-5)
+
+    # Pitching the left controller down 70 deg (WebXR -X pitch) rotates the +18 cm
+    # offset downward along wrist +X rather than leaving it horizontal.
+    t_pitch = 11.02
+    pitch_down_webxr = Rotation.from_euler("x", -70, degrees=True).as_quat()
+    tracker.pose(
+        PoseStamped(
+            ts=t_pitch,
+            frame_id="left",
+            position=Vector3(-0.22, 1.42, -0.55),
+            orientation=Quaternion(*pitch_down_webxr),
+        ),
+        t_pitch,
+    )
+    for name, pos in (("right", [0.22, 1.42, -0.55]), ("head", [0.0, 1.60, 0.0])):
+        tracker.pose(PoseStamped(ts=t_pitch, frame_id=name, position=Vector3(*pos)), t_pitch)
+    pts_down = tracker.targets(t_pitch)[0].reshape(3, 3)
+    # Virtual point drops by ~0.18 * sin(70 deg) ~= 0.169 m relative to horizontal.
+    assert pts_down[0, 2] - pts[0, 2] == pytest.approx(-0.18 * np.sin(np.radians(70)), abs=1e-4)
+    assert pts_down[0, 0] - pts[0, 0] == pytest.approx(
+        0.18 * (np.cos(np.radians(70)) - 1.0), abs=1e-4
+    )
+
+
+def test_leaning_head_forward_tilts_torso_orientation_consistently():
+    tracker = ThreePointReference()
+    sample(tracker, now=10.0)
+    tracker.calibrate(ROBOT, 10.0)
+    sample(tracker, now=11.0, head_delta=[0.0, -0.05, -0.20])
+    _, orn = tracker.targets(11.0)
+    torso_rot = Rotation.from_quat(orn.reshape(3, 4)[2], scalar_first=True)
+    roll, pitch, yaw = torso_rot.as_euler("xyz", degrees=True)
+    assert abs(roll) < 1e-4
+    assert abs(yaw) < 1e-4
+    expected_pitch_deg = np.degrees(np.arctan2(HAND_SCALE * 0.20, 0.35))
+    assert pitch == pytest.approx(expected_pitch_deg, abs=1e-3)
