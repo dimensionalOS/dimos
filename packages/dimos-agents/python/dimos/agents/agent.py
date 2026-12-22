@@ -395,8 +395,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
         try:
             tool_args = require_tool_arguments(continuation.get("args", {})).copy()
-        except ValueError as e:
-            self._message_queue.put(HumanMessage(f"Continuation '{tool_name}' failed: {e}"))
+        except ValueError as error:
+            self._message_queue.put(HumanMessage(f"Continuation '{tool_name}' failed: {error}"))
             return
 
         # Substitute $-prefixed template variables from continuation_context

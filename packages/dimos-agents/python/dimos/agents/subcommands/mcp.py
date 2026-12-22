@@ -143,8 +143,8 @@ def mcp_call_tool(
     if json_args is not None:
         try:
             arguments = require_tool_arguments(json.loads(json_args))
-        except ValueError as e:
-            typer.echo(f"Error: invalid JSON arguments in --json-args: {e}", err=True)
+        except ValueError as error:
+            typer.echo(f"Error: invalid JSON arguments in --json-args: {error}", err=True)
             raise typer.Exit(1)
     else:
         try:
