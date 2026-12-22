@@ -15,6 +15,7 @@
 import importlib
 import os
 from pathlib import Path
+import pickle
 import subprocess
 import sys
 import threading
@@ -29,8 +30,9 @@ from reactivex.disposable import Disposable
 from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.stream import Out
-from dimos.memory import replay
+from dimos.memory import blueprints, replay
 from dimos.memory.replay_module import (
     ReplayModule,
     dataset_path,
@@ -79,7 +81,7 @@ def test_reload_rebuilds_replay_ports_from_config(recording: str) -> None:
         for topic in ("odom", "goal"):
             cls = importlib.reload(replay).Replay
             atom = cls.blueprint(dataset=recording, topics=topic).active_blueprints[0]
-            assert [s.name for s in atom.streams] == [topic]
+            assert [stream.name for stream in atom.streams] == [topic]
 
 
 def test_module_publishes_recorded_messages(recording: str) -> None:
@@ -274,6 +276,32 @@ def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> Non
     assert [round(t, 3) for t in got["goal"]] == [1.05]
 
 
+def test_replay_layout_uses_selected_dataset(
+    recording: str, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    with SqliteStore(path=str(tmp_path / "custom.db")) as store:
+        store.stream("custom", PoseStamped).append(PoseStamped(ts=1.0), ts=1.0)
+    mocker.patch.object(blueprints, "global_config", viewer="rerun", replay_db=recording)
+    viewer = mocker.patch.object(blueprints, "vis_module", return_value=autoconnect())
+    layout = mocker.patch.object(blueprints, "rerun_layout")
+    mocker.patch.object(replay, "Replay")
+    mocker.patch.object(replay, "REPLAY_DB")
+
+    blueprints.build_replay(dataset=str(tmp_path / "custom"))
+    callback = viewer.call_args.kwargs["rerun_config"]["blueprint"]
+    layout.assert_not_called()
+    pickle.loads(pickle.dumps(callback))()
+    layout.assert_called_once_with({"custom": PoseStamped})
+
+
+def test_recorded_rerun_config_does_not_reenter_replay(tmp_path: Path) -> None:
+    with mock.patch(
+        "dimos.robot.get_all_blueprints.get_blueprint_by_name", return_value=autoconnect()
+    ) as lookup:
+        assert recorded_rerun_config(str(tmp_path / "20260910-135235-replay" / "memory.db")) == {}
+        lookup.assert_not_called()
+
+
 def test_recorded_rerun_config_is_empty_without_a_registered_blueprint(tmp_path: Path) -> None:
     assert recorded_rerun_config(str(tmp_path / "downloads" / "x.db")) == {}
     assert recorded_rerun_config(str(tmp_path / "20260910-135235-no-such-bp" / "m.db")) == {}
@@ -433,7 +461,6 @@ def test_public_registry_replay_discovers_ports_and_delivers_messages(
 
     from dimos.cli.dimos import main
     from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-    from dimos.core.coordination.blueprints import autoconnect
     from dimos.core.global_config import global_config
     from dimos.msgs.std_msgs.String import String
     from dimos.robot.get_all_blueprints import get_by_name
@@ -454,7 +481,7 @@ def test_public_registry_replay_discovers_ports_and_delivers_messages(
         parsed = BlueprintConfigParser(bp).parse(
             ["--replay.speed", "0.5"], environ=dict(os.environ)
         )
-        atom = next(b for b in bp.active_blueprints if b.name == "replay")
+        atom = next(candidate for candidate in bp.active_blueprints if candidate.name == "replay")
         ports = [stream.name for stream in atom.streams]
         assert issubclass(atom.module, ReplayModule)
         mod = atom.module(**parsed.module_kwargs("replay"))

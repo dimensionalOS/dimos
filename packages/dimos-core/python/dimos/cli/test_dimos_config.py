@@ -116,7 +116,10 @@ def test_bad_replay_speed_precedes_recording_discovery(
     else:
         blueprint, parsed, _ = deploy.call_args.args
         ports = [
-            s.name for a in blueprint.active_blueprints if a.name == "replay" for s in a.streams
+            stream.name
+            for atom in blueprint.active_blueprints
+            if atom.name == "replay"
+            for stream in atom.streams
         ]
         assert open_spy.call_count == 1 and ports == ["words"]
         assert Path(parsed.module_kwargs("replay")["dataset"]).resolve() == recording.resolve()

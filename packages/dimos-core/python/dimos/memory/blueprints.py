@@ -18,6 +18,7 @@ The CLI discovers ports after configuration validation. Python callers accessing
 ``replay`` discover ports only when the configured recording is an existing file.
 """
 
+from functools import partial
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -36,10 +37,9 @@ if TYPE_CHECKING:
     replay: MetaBlueprint
 
 
-def _layout() -> Any:
-    # Fallback when the recording did not come from a registered blueprint.
-    # Runs in the bridge worker at start(), where the global config is already applied.
-    return rerun_layout(stream_types_of(global_config.replay_db))
+def _layout(dataset: str) -> Any:
+    # The bridge worker builds the fallback layout at start().
+    return rerun_layout(stream_types_of(dataset))
 
 
 def build_replay(
@@ -54,8 +54,8 @@ def build_replay(
     resolved = dataset_path(dataset, explicit=explicit) if discover else ""
     replay_worker.configure_replay(resolved, topics, export_env=export_env)
     rerun_config = None
-    if global_config.viewer == "rerun":
-        rerun_config = {"blueprint": _layout, **recorded_rerun_config(resolved)}
+    if global_config.viewer == "rerun" and resolved:
+        rerun_config = {"blueprint": partial(_layout, resolved), **recorded_rerun_config(resolved)}
     return autoconnect(
         vis_module(global_config.viewer, rerun_config=rerun_config),
         replay_worker.Replay.blueprint(dataset=resolved),

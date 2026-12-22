@@ -465,7 +465,8 @@ def recorded_rerun_config(dataset: str) -> dict[str, Any]:
     from dimos.core.run_registry import blueprint_from_run_id
 
     name = blueprint_from_run_id(Path(dataset).parent.name)
-    if name is None:
+    # Looking up replay would compose this same viewer again.
+    if name is None or name == "replay":
         return {}
     from dimos.robot.all_blueprints import all_blueprints
     from dimos.robot.get_all_blueprints import get_blueprint_by_name
