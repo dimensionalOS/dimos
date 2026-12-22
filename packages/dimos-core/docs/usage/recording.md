@@ -79,12 +79,6 @@ health line every minute (memory, messages written and dropped per stream, lag
 and file size). These limits and periods are fields of `RecorderConfig` in
 `packages/dimos-core/python/dimos/experimental/memory/rust_cli_recorder.py`.
 
-After draining its queue, the Rust recorder saves the total number of messages
-it rejected in an indexed MCAP metadata record named `dimos.recorder`.
-`dimos mem summary memory.mcap` prints the total below the table, including zero.
-If the line is absent, the count is unknown. The count cannot tell you what
-failed to reach the recorder or whether the final disk sync succeeded.
-
 ### Recording a running instance
 
 The same recorder can attach to an instance that is already running, and detach
@@ -152,17 +146,7 @@ directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
-To locate a pause, run `dimos mem summary memory.mcap --timing` with a finished
-local `.mcap` or `.db` file. This scans all streams for the largest gap between
-adjacent observations in timestamp order. SQLite uses `ts`. MCAP uses
-`publish_time` where the channel selects it and `log_time` otherwise.
-Start and end are seconds from the earliest observation across all streams.
-Ties show the first gap. Equal timestamps give a zero gap, and fewer than two
-observations give a dash. A pause can be normal for an event stream and
-does not establish that messages were dropped.
-
-Omit `--timing` for the standard summary with poses and payload sizes.
-
+View contents of the memory by stream:
 ```console
 $ dimos mem summary recordings/<run-id>/memory.db
 

@@ -186,11 +186,6 @@ def test_finishes_the_file_when_the_watched_process_is_killed(
 
     with McapStore(path=recorder.path) as store:
         assert set(store.list_streams()) == {"color_image", "odom", "tf", "agent_state"}
-        assert store.recorder_drops == 0
-        assert store.observation_times_ns()["odom"] == (
-            "publish_time",
-            [int(message.ts * 10**9) for message in odometry],
-        )
         recorded_image = store.stream("color_image", Image).first()
         assert isinstance(recorded_image.data, Image)
         # An observation's time is the stamp the message carries, not when it arrived.
