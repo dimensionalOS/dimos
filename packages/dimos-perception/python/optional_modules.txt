@@ -1,0 +1,9 @@
+# The modules of dimos-perception that do not import with only what dimos-perception declares,
+# each with the module it misses. Every other module of the wheel has to import. tokenizers is
+# in the extra `spatial-memory`, reportlab and trimesh are in `apriltag`. dimos.models.vl.create
+# belongs to dimos-models.
+dimos.perception.experimental.image_embedding tokenizers
+dimos.perception.experimental.perceive_loop_skill dimos.models.vl.create
+dimos.perception.fiducial.apriltag reportlab
+dimos.perception.fiducial.apriltag3d trimesh
+dimos.perception.fiducial.fixture_verification reportlab

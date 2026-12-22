@@ -1,0 +1,1033 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Galaxea R1 Pro connection module: ROS 2 control + sensor streams.
+
+Owns all ROS 2 traffic for the R1 Pro and exposes it as dimos streams under
+the control contract: the upper body's 18 joints (torso 4 + left arm 7 +
+right arm 7) take positions on ``position_command``. The
+body-axis resources take native body-frame velocities on ``velocity_command``. Feedback
+goes out on ``joint_state``, the two
+IMU streams, head depth and wheel odometry. The chassis lidar and the head and
+wrist cameras are ours, not the vendor's: see ``r1pro_lidar_odometry``,
+``head_cameras`` and ``r1pro_control``.
+
+Commands arrive as standard messages and go through ``command``: checked
+against the model limits (out-of-range speeds are rejected), then forwarded
+by ``write``. Existing measured chassis speeds integrate local wheel odometry
+independently of the native body commands and measured body-rate feedback. Once a command was accepted, going
+``deadman_timeout_s`` without another halts the robot: zero chassis speed
+and the arms held where they were last measured.
+
+Grippers use ordinary position joints in metres; vendor messages use millimetres.
+Only fresh, fault-free feedback authorizes a jaw write. Duplicate targets and
+values interrupted by invalid feedback are not replayed; choose a different
+opening to resume. Stop is not a vendor cancel.
+
+Sensors run on a second RawROS node. Conversion happens on per-stream workers
+behind latest-wins queues.
+
+The on-robot joint tracker manages PD gains; targets are followed at
+``config.tracking_speed``. Chassis gate handling lives in the on-robot
+``galaxea-dimos`` gatekeeper. ROS env (``ROS_DOMAIN_ID`` etc.) comes from
+the environment.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+import math
+from pathlib import Path
+import queue
+import subprocess
+import threading
+from threading import Thread
+import time
+from typing import TYPE_CHECKING, Any
+
+from pydantic import Field
+from reactivex.disposable import Disposable
+
+if TYPE_CHECKING:
+    from dimos.protocol.pubsub.impl.rospubsub import RawROS, RawROSTopic
+
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.control.connection.connection_module import (
+    ConnectionConfig,
+    ConnectionModule,
+    Values,
+)
+from dimos.control.contract.convert import joint_state_to_values
+from dimos.control.contract.keys import SEPARATOR, Interface
+from dimos.core.core import rpc
+from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.assets.model import RobotModel
+from dimos.robot.galaxea.r1pro.config import R1PRO_BODY_AXES, R1PRO_CONTROL_MODEL
+from dimos.robot.galaxea.r1pro.joints import GRIPPER_JOINTS, UPPER_BODY_JOINTS, coordinator_name
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+# Joint layout — flat 18-element command indexing, torso then left then right.
+_TORSO_SLICE = slice(0, 4)
+_LEFT_SLICE = slice(4, 11)
+_RIGHT_SLICE = slice(11, 18)
+_NUM_MOTORS = 18
+
+_FEEDBACK_DISCOVERY_TIMEOUT_S = 5.0
+
+R1PRO_UPPER_BODY_JOINTS: list[str] = [coordinator_name(j) for j in UPPER_BODY_JOINTS]
+assert len(R1PRO_UPPER_BODY_JOINTS) == _NUM_MOTORS
+
+# Native body forward/lateral/turn velocity resources; no pose coordinates.
+R1PRO_BASE_JOINTS: list[str] = list(R1PRO_BODY_AXES)
+R1PRO_GRIPPER_JOINTS: list[str] = [coordinator_name(joint) for joint in GRIPPER_JOINTS]
+R1PRO_GRIPPER_SIDES = dict(zip(R1PRO_GRIPPER_JOINTS, ("left", "right"), strict=True))
+_GRIPPER_MM_PER_M = 1000.0
+_GRIPPER_COMMAND_TOPIC = "/motion_target/target_position_gripper_{}"
+_GRIPPER_FEEDBACK_TOPIC = "/hdas/feedback_gripper_{}"
+_GRIPPER_STATUS_TOPIC = "/hdas/feedback_status_{}"
+_GRIPPER_FAULT_SEGMENTS = {
+    "left": ("torso", "arm_left", "gripper_left"),
+    "right": ("torso", "arm_right", "gripper_right"),
+}
+
+_HEAD_DEPTH_TOPIC = "/hdas/camera_head/depth/depth_registered"
+
+
+@dataclass
+class _StreamStat:
+    """Per-stream counters; see the ``sensor_stats`` rpc."""
+
+    received: int = 0
+    dropped: int = 0
+    decoded: int = 0
+    errors: int = 0
+    bytes_in: int = 0
+    decode_ms_sum: float = 0.0
+    last_mono: float = 0.0
+
+
+def _make_qos() -> Any:
+    """BEST_EFFORT + VOLATILE QoS — the profile the R1 Pro topics expect."""
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+
+    return QoSProfile(  # type: ignore[no-untyped-call]
+        depth=10,
+        reliability=ReliabilityPolicy.BEST_EFFORT,
+        durability=DurabilityPolicy.VOLATILE,
+    )
+
+
+def _stamp_secs(msg: Any) -> float:
+    """Header stamp in seconds, falling back to wall clock if the driver left it 0."""
+    ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+    return ts if ts > 0 else time.time()
+
+
+@dataclass
+class _GripperChannel:
+    measured_m: float | None = None
+    feedback_at: float = 0.0
+    feedback_wall: float = 0.0
+    # Segments that reported a fault and have not reported all clear since.
+    faults: set[str] = field(default_factory=set)
+    last_sent_m: float | None = None
+    blocked_intent_m: float | None = None
+
+    def valid(self, timeout_s: float, now: float) -> bool:
+        return (
+            self.measured_m is not None and now - self.feedback_at <= timeout_s and not self.faults
+        )
+
+
+def _ros_stamp_now() -> Any:
+    from builtin_interfaces.msg import Time as RosTime
+
+    t = time.time()
+    sec = int(t)
+    return RosTime(sec=sec, nanosec=int((t - sec) * 1e9))
+
+
+class R1ProConnectionConfig(ConnectionConfig):
+    """How the R1 Pro is told to move, plus its sensor and vendor-stack knobs.
+
+    The contract fields (``source``, ``model``, ``joint_commands``,
+    ``deadman_timeout_s``) default to the real robot: the
+    18 upper-body joints take positions only — the vendor tracker's speed
+    is a tracking-speed cap, not a continuous velocity command — and the
+    body resources take bounded forward/lateral/turn velocities; they carry no pose.
+
+    Attributes:
+        odometry_timeout_s: Measured chassis source-timestamp age limit. Wheel odometry integrates /motion_control/chassis_speed
+            in a local relative frame, not an externally localized map frame.
+        tracking_speed: rad/s the on-board tracker follows targets at.
+        publish_odom_tf: Gates wheel odometry's odom -> base_link tf and the
+            `odom` pose; `odometry` always goes out.
+        frame_id: The robot's root frame, stamped on feedback.
+        odom_frame_id: The frame wheel odometry integrates in.
+        publish_rate_hz: How often the aggregated joint_state goes out.
+        sensor_stats_interval_s: Seconds between per-stream stats log lines
+            (0 disables).
+        gripper_feedback_timeout_s: How old a jaw's feedback may be before
+            its commands are dropped and its readback withheld.
+        boot_vendor_stack: Boot the vendor stack (HDAS, mobiman), which
+            serves every ROS topic used here, if it is not running.
+        vendor_profile: "" boots vendor_setup.sh's own set; a vendor profile,
+            e.g. "ATCStandard/R1PROVRTeleop", boots that.
+    """
+
+    source: str = "r1pro"
+    model: RobotModel | None = R1PRO_CONTROL_MODEL
+    joint_commands: dict[str, tuple[Interface, ...]] = {
+        **dict.fromkeys([*R1PRO_UPPER_BODY_JOINTS, *R1PRO_GRIPPER_JOINTS], (Interface.POSITION,)),
+        **dict.fromkeys(R1PRO_BASE_JOINTS, (Interface.VELOCITY,)),
+    }
+    odometry_timeout_s: float = Field(default=0.2, gt=0)
+    publish_rate_hz: float = Field(default=100.0)
+    tracking_speed: float = Field(default=0.5)
+    publish_odom_tf: bool = Field(default=True)
+    frame_id: str = Field(default="base_link")
+    odom_frame_id: str = Field(default="odom")
+    sensor_stats_interval_s: float = Field(default=10.0)
+    # The chassis and torso IMUs: ~300 ROS messages/s through Python, unused by Point-LIO navigation.
+    enable_imu: bool = Field(default=True)
+    gripper_feedback_timeout_s: float = Field(default=1.0)
+    boot_vendor_stack: bool = Field(default=True)
+    vendor_profile: str = Field(default="")
+
+
+class R1ProConnection(ConnectionModule):
+    """R1 Pro connection module — ROS 2 control and sensor nodes.
+
+    ``position_command`` carries all 18 upper-body joints' targets in rad,
+    named ``r1pro/<joint>``; ``velocity_command`` carries native body rates. Both
+    are checked against the limits table before anything is sent. Feedback
+    for the upper body is published once every segment has reported, at
+    ``config.publish_rate_hz``. Body-rate feedback is published on actual chassis
+    measurements, independently of that timer, odometry integration and the IMUs.
+    """
+
+    required_imports = (
+        "rclpy.qos",
+        "rclpy.executors",
+        "rclpy.node",
+        "geometry_msgs.msg",
+        "sensor_msgs.msg",
+        "hdas_msg.msg",
+        "builtin_interfaces.msg",
+    )
+    config: R1ProConnectionConfig
+
+    # Control inputs.
+    position_command: In[JointState]
+    velocity_command: In[JointState]
+
+    # Whole-body feedback.
+    joint_state: Out[JointState]
+    imu_chassis: Out[Imu]
+    imu_torso: Out[Imu]
+
+    # Base feedback. `odometry` carries the wheel odometry as pose + twist
+    # for navigation consumers (voxel map, planner); `odom` is the same pose
+    # as a PoseStamped, gated with the tf by config.publish_odom_tf.
+    odom: Out[PoseStamped]
+    odometry: Out[Odometry]
+    tf: Out[TFMessage]
+
+    # Perception.
+    head_depth: Out[Image]
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        try:
+            super().check_dependencies(**kwargs)
+        except ModuleNotFoundError as error:
+            raise ImportError(
+                f"{error}. R1 Pro requires ROS 2 and the Galaxea messages in the robot's "
+                "Python environment."
+            ) from error
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+
+        # ROS pubsub instances.
+        self._ros: RawROS | None = None
+        self._sensors: RawROS | None = None
+        self._cmd_torso_topic: RawROSTopic | None = None
+        self._cmd_left_topic: RawROSTopic | None = None
+        self._cmd_right_topic: RawROSTopic | None = None
+        self._speed_topic: RawROSTopic | None = None
+        self._gripper_cmd_topics: dict[str, RawROSTopic] = {}
+        self._control_unsubs: list[Any] = []
+        self._sensor_unsubs: list[Any] = []
+
+        # Guards the _latest_* / _*_seen snapshot shared between feedback
+        # callbacks, IMU workers, and the publish loop.
+        self._lock = threading.Lock()
+        self._latest_torso_q: list[float] = [0.0] * 4
+        self._latest_torso_dq: list[float] = [0.0] * 4
+        self._latest_torso_eff: list[float] = [0.0] * 4
+        self._latest_left_q: list[float] = [0.0] * 7
+        self._latest_left_dq: list[float] = [0.0] * 7
+        self._latest_left_eff: list[float] = [0.0] * 7
+        self._latest_right_q: list[float] = [0.0] * 7
+        self._latest_right_dq: list[float] = [0.0] * 7
+        self._latest_right_eff: list[float] = [0.0] * 7
+        self._torso_seen = False
+        self._ts_torso = 0.0
+        self._ts_left = 0.0
+        self._ts_right = 0.0
+        self._left_seen = False
+        self._right_seen = False
+        self._latest_imu_chassis: Imu | None = None
+        self._latest_imu_torso: Imu | None = None
+
+        # Local wheel frame origin; no authority until measured intervals arrive.
+        self._odom_x = 0.0
+        self._odom_y = 0.0
+        self._odom_yaw = 0.0
+        self._odom_last_ts: float | None = None
+        # The jaws, by side ("left"/"right"); see _GripperChannel.
+        self._grippers: dict[str, _GripperChannel] = {
+            side: _GripperChannel() for side in _GRIPPER_FAULT_SEGMENTS
+        }
+
+        # Sensor decode pipeline.
+        self._sensor_stop = threading.Event()
+        self._sensor_workers: list[Thread] = []
+        self._queues: dict[str, queue.Queue[Any]] = {}
+        # Per-stream diagnostics, under their own lock.
+        self._stats: dict[str, _StreamStat] = {}
+        self._stats_lock = threading.Lock()
+
+        self._stop_event = threading.Event()
+        self._publish_thread: Thread | None = None
+
+    # Lifecycle
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # In build, so the vendor stack is up before any module starts.
+        if self.config.boot_vendor_stack:
+            setup = Path(__file__).with_name("vendor_setup.sh")
+            subprocess.run(["bash", str(setup), self.config.vendor_profile], check=True)
+
+    def connect(self) -> None:
+        """Bring up both RawROS nodes and every topic, moving nothing."""
+        # Lazy import — RawROS pulls rclpy which must not load on import in
+        # environments without ROS 2.
+        from dimos.protocol.pubsub.impl.rospubsub import RawROS
+
+        self._ros = RawROS(node_name="r1pro_control")
+        self._ros.start()
+        self._sensors = RawROS(node_name="r1pro_sensors")
+        self._sensors.start()
+
+        self._setup_control_topics()
+        self._setup_sensor_streams()
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+
+        # Wait for at least one feedback frame from each segment so the
+        # publish loop can ship a fully-populated joint_state.
+        deadline = time.monotonic() + _FEEDBACK_DISCOVERY_TIMEOUT_S
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._torso_seen and self._left_seen and self._right_seen:
+                    break
+            time.sleep(0.05)
+
+        with self._lock:
+            seen = (self._torso_seen, self._left_seen, self._right_seen)
+        if not all(seen):
+            logger.warning(
+                "Feedback discovery timeout: torso=%s left=%s right=%s — "
+                "joint_state will gate first publish until all three arrive.",
+                *seen,
+            )
+
+        self.register_disposable(
+            Disposable(
+                self.position_command.subscribe(
+                    lambda msg: self.command(joint_state_to_values(msg, (Interface.POSITION,)))
+                )
+            )
+        )
+        self.register_disposable(
+            Disposable(
+                self.velocity_command.subscribe(
+                    lambda msg: self.command(joint_state_to_values(msg, (Interface.VELOCITY,)))
+                )
+            )
+        )
+
+        self._publish_thread = Thread(target=self._publish_loop, name="r1pro-publish", daemon=True)
+        self._publish_thread.start()
+
+    @rpc
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._sensor_stop.set()
+
+        if self._publish_thread is not None and self._publish_thread.is_alive():
+            self._publish_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+            self._publish_thread = None
+
+        # Unblock sensor workers.
+        for q in self._queues.values():
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+        for t in self._sensor_workers:
+            t.join(timeout=1.0)
+        self._sensor_workers.clear()
+        self._queues.clear()
+
+        # Halts the robot (zero chassis speed, arms held) before the ROS
+        # nodes come down, then tears the module down.
+        super().stop()
+
+        for unsubs in (self._sensor_unsubs, self._control_unsubs):
+            for unsub in unsubs:
+                try:
+                    unsub()
+                except (OSError, RuntimeError) as e:
+                    logger.warning(f"unsubscribe raised: {e}")
+            unsubs.clear()
+        for ros in (self._sensors, self._ros):
+            if ros is not None:
+                try:
+                    ros.stop()
+                except (OSError, RuntimeError) as e:
+                    logger.warning(f"RawROS stop raised: {e}")
+        self._sensors = None
+        self._ros = None
+
+        with self._lock:
+            self._torso_seen = self._left_seen = self._right_seen = False
+            self._latest_imu_chassis = None
+            self._latest_imu_torso = None
+            self._odom_last_ts = None
+
+    # The control contract
+
+    def write(self, values: Values) -> None:
+        """Forward one checked command: joint targets to the three vendor
+        joint-state topics, chassis speeds to the speed topic."""
+        ros = self._ros
+        if ros is None:
+            raise RuntimeError("R1ProConnection is not connected")
+        stamp = _ros_stamp_now()
+
+        positions = [
+            values.get(f"{joint}{SEPARATOR}{Interface.POSITION}")
+            for joint in R1PRO_UPPER_BODY_JOINTS
+        ]
+        speeds = [values.get(f"{joint}/velocity") for joint in R1PRO_BASE_JOINTS]
+        base_packet: tuple[float, float, float] | None = None
+        if any(speed is not None for speed in speeds):
+            vx, vy, wz = (0.0 if speed is None else speed for speed in speeds)
+            base_packet = (vx, vy, wz)
+        # Validate/compute the whole batch before any arm SDK send.
+        if any(target is not None for target in positions):
+            if not all(target is not None for target in positions):
+                raise ValueError(
+                    "a position command must cover all "
+                    f"{_NUM_MOTORS} joints, got "
+                    f"{sum(target is not None for target in positions)}"
+                )
+            self._send_joint_targets([float(q) for q in positions if q is not None], stamp)
+
+        if base_packet is not None:
+            self._send_chassis_speed(*base_packet, stamp)
+
+        self._write_grippers(values, stamp)
+
+    def _write_grippers(self, values: Values, stamp: Any) -> None:
+        now = time.monotonic()
+        sends: list[tuple[str, float]] = []
+        drops: list[str] = []
+        with self._lock:
+            for joint, side in R1PRO_GRIPPER_SIDES.items():
+                value = values.get(f"{joint}{SEPARATOR}{Interface.POSITION}")
+                if value is None:
+                    continue
+                ch = self._grippers[side]
+                if not ch.valid(self.config.gripper_feedback_timeout_s, now):
+                    ch.blocked_intent_m = value
+                    drops.append(f"gripper_{side}: feedback missing, stale or faulted")
+                    continue
+                if value == ch.blocked_intent_m:
+                    continue
+                ch.blocked_intent_m = None
+                # The source's initial measured-position hold is not a vendor target.
+                if ch.last_sent_m is None:
+                    ch.last_sent_m = ch.measured_m
+                if value != ch.last_sent_m:
+                    ch.last_sent_m = value
+                    sends.append((side, value))
+        for message in drops:
+            self._report(message, rejection=True)
+        for side, value in sends:
+            self._send_gripper_target(side, value, stamp)
+
+    def halt(self) -> None:
+        """Zero the chassis, and hold the arms where they were last measured.
+
+        Safe to call any number of times, including before any command or
+        feedback: without a full reading there is nothing to hold the arms
+        at, and the vendor tracker keeps its last target.
+        """
+        ros = self._ros
+        if ros is None:
+            return
+        stamp = _ros_stamp_now()
+        if self._speed_topic is not None:
+            self._send_chassis_speed(0.0, 0.0, 0.0, stamp)
+        with self._lock:
+            if not (self._torso_seen and self._left_seen and self._right_seen):
+                return
+            q = list(self._latest_torso_q) + list(self._latest_left_q) + list(self._latest_right_q)
+        self._send_joint_targets(q, stamp)
+
+    # ROS command senders
+
+    def _send_joint_targets(self, q: list[float], stamp: Any) -> None:
+        """One ROS JointState per segment: position targets + tracking speed."""
+        from sensor_msgs.msg import JointState as RosJointState
+
+        ros = self._ros
+        if ros is None:
+            return  # pre-connect / post-stop
+        speed = self.config.tracking_speed
+        for topic, sl in (
+            (self._cmd_torso_topic, _TORSO_SLICE),
+            (self._cmd_left_topic, _LEFT_SLICE),
+            (self._cmd_right_topic, _RIGHT_SLICE),
+        ):
+            if topic is None:
+                continue
+            segment = q[sl]
+            cmd = RosJointState()
+            cmd.header.stamp = stamp
+            cmd.name = [""]
+            cmd.position = segment
+            cmd.velocity = [speed] * len(segment)
+            cmd.effort = [0.0]
+            ros.publish(topic, cmd)
+
+    def _send_chassis_speed(self, vx: float, vy: float, wz: float, stamp: Any) -> None:
+        from geometry_msgs.msg import TwistStamped
+
+        ros = self._ros
+        if ros is None or self._speed_topic is None:
+            return  # pre-connect / post-stop
+
+        cmd = TwistStamped()
+        cmd.header.stamp = stamp
+        cmd.twist.linear.x = vx
+        cmd.twist.linear.y = vy
+        cmd.twist.angular.z = wz
+        ros.publish(self._speed_topic, cmd)
+
+    def _send_gripper_target(self, side: str, opening_m: float, stamp: Any) -> None:
+        """One jaw's opening target on its vendor topic, in millimetres."""
+        from sensor_msgs.msg import JointState as RosJointState
+
+        ros = self._ros
+        topic = self._gripper_cmd_topics.get(side)
+        if ros is None or topic is None:
+            return  # pre-connect / post-stop
+        cmd = RosJointState()
+        cmd.header.stamp = stamp
+        cmd.name = [f"{side}_gripper"]
+        cmd.position = [opening_m * _GRIPPER_MM_PER_M]
+        ros.publish(topic, cmd)
+
+    # Control topics
+
+    def _setup_control_topics(self) -> None:
+        from geometry_msgs.msg import TwistStamped
+        from sensor_msgs.msg import JointState as RosJointState
+
+        from dimos.protocol.pubsub.impl.rospubsub import RawROSTopic
+
+        assert self._ros is not None
+        qos = _make_qos()
+
+        self._cmd_torso_topic = RawROSTopic(
+            "/motion_target/target_joint_state_torso", RosJointState, qos=qos
+        )
+        self._cmd_left_topic = RawROSTopic(
+            "/motion_target/target_joint_state_arm_left", RosJointState, qos=qos
+        )
+        self._cmd_right_topic = RawROSTopic(
+            "/motion_target/target_joint_state_arm_right", RosJointState, qos=qos
+        )
+        self._speed_topic = RawROSTopic(
+            "/motion_target/target_speed_chassis", TwistStamped, qos=qos
+        )
+        self._gripper_cmd_topics = {
+            side: RawROSTopic(_GRIPPER_COMMAND_TOPIC.format(side), RosJointState, qos=qos)
+            for side in self._grippers
+        }
+
+        for topic, cb in (
+            (RawROSTopic("/hdas/feedback_torso", RosJointState, qos=qos), self._on_feedback_torso),
+            (
+                RawROSTopic("/hdas/feedback_arm_left", RosJointState, qos=qos),
+                self._on_feedback_left,
+            ),
+            (
+                RawROSTopic("/hdas/feedback_arm_right", RosJointState, qos=qos),
+                self._on_feedback_right,
+            ),
+        ):
+            self._control_unsubs.append(self._ros.subscribe(topic, cb))
+
+        for side in self._grippers:
+            self._control_unsubs.append(
+                self._ros.subscribe(
+                    RawROSTopic(_GRIPPER_FEEDBACK_TOPIC.format(side), RosJointState, qos=qos),
+                    self._on_gripper_feedback,
+                )
+            )
+        from hdas_msg.msg import FeedbackStatus  # type: ignore[import-not-found, import-untyped]
+
+        for segment in sorted({s for segs in _GRIPPER_FAULT_SEGMENTS.values() for s in segs}):
+            self._control_unsubs.append(
+                self._ros.subscribe(
+                    RawROSTopic(_GRIPPER_STATUS_TOPIC.format(segment), FeedbackStatus, qos=qos),
+                    self._on_gripper_status,
+                )
+            )
+
+        # Existing vendor executed-speed feedback, not the outgoing command topic.
+        self._control_unsubs.append(
+            self._ros.subscribe(
+                RawROSTopic("/motion_control/chassis_speed", TwistStamped, qos=qos),
+                self._on_chassis_speed,
+            )
+        )
+
+    # Sensor streams (isolated RawROS + per-stream decode workers)
+
+    def _setup_sensor_streams(self) -> None:
+        try:
+            from sensor_msgs.msg import (
+                Image as RosImage,
+                Imu as RosImu,
+            )
+        except ImportError:
+            logger.warning("sensor_msgs not available — sensor streams disabled")
+            return
+
+        from dimos.protocol.pubsub.impl.rospubsub import RawROSTopic
+
+        assert self._sensors is not None
+        qos = _make_qos()
+
+        def add_stream(
+            stream: str,
+            ros_topic: str,
+            ros_type: type,
+            worker: Any,
+            *args: Any,
+            maxsize: int = 1,
+        ) -> None:
+            q: queue.Queue[Any] = queue.Queue(maxsize=maxsize)
+            self._queues[stream] = q
+            assert self._sensors is not None
+            self._sensor_unsubs.append(
+                self._sensors.subscribe(
+                    RawROSTopic(ros_topic, ros_type, qos=qos),
+                    self._make_rx_cb(stream, q),
+                )
+            )
+            self._sensor_workers.append(
+                Thread(target=worker, args=(stream, q, *args), daemon=True, name=f"r1pro-{stream}")
+            )
+
+        add_stream("head_depth", _HEAD_DEPTH_TOPIC, RosImage, self._convert_loop, Image)
+
+        if self.config.enable_imu:
+            add_stream("imu_chassis", "/hdas/imu_chassis", RosImu, self._imu_loop, maxsize=4)
+            add_stream("imu_torso", "/hdas/imu_torso", RosImu, self._imu_loop, maxsize=4)
+
+        # Periodic per-stream stats reporter (joined on stop via _sensor_stop).
+        if self.config.sensor_stats_interval_s > 0:
+            self._sensor_workers.append(
+                Thread(target=self._stats_report_loop, daemon=True, name="r1pro-sensor-stats")
+            )
+
+        for t in self._sensor_workers:
+            t.start()
+
+    # Per-stream diagnostics
+
+    def _make_rx_cb(self, stream: str, q: queue.Queue[Any]) -> Any:
+        """Record receive stats + latest-wins enqueue (runs on the spin thread)."""
+
+        def cb(msg: Any, _topic: Any) -> None:
+            data = getattr(msg, "data", None)
+            nbytes = len(data) if data is not None else 0
+            dropped = _enqueue_drop_oldest(q, msg)
+            with self._stats_lock:
+                st = self._stats.setdefault(stream, _StreamStat())
+                st.received += 1
+                st.bytes_in += nbytes
+                st.last_mono = time.monotonic()
+                if dropped:
+                    st.dropped += 1
+
+        return cb
+
+    def _record_decode(self, stream: str, ms: float, ok: bool) -> None:
+        with self._stats_lock:
+            st = self._stats.setdefault(stream, _StreamStat())
+            if ok:
+                st.decoded += 1
+                st.decode_ms_sum += ms
+            else:
+                st.errors += 1
+
+    def _stats_snapshot(self) -> dict[str, _StreamStat]:
+        with self._stats_lock:
+            return {k: replace(v) for k, v in self._stats.items()}
+
+    def _stats_report_loop(self) -> None:
+        """Log per-stream rates every ``sensor_stats_interval_s`` until stop."""
+        interval = self.config.sensor_stats_interval_s
+        prev = self._stats_snapshot()
+        prev_t = time.monotonic()
+        while not self._sensor_stop.wait(interval):
+            cur = self._stats_snapshot()
+            now = time.monotonic()
+            dt = now - prev_t
+            if dt <= 0:
+                continue
+            lines = []
+            for name in sorted(cur):
+                s = cur[name]
+                p = prev.get(name, _StreamStat())
+                d_dec = s.decoded - p.decoded
+                if not (s.received or s.decoded):
+                    continue
+                rx = (s.received - p.received) / dt
+                drop = (s.dropped - p.dropped) / dt
+                dec = d_dec / dt
+                dms = (s.decode_ms_sum - p.decode_ms_sum) / d_dec if d_dec > 0 else 0.0
+                mibps = (s.bytes_in - p.bytes_in) / dt / 1048576
+                age = now - s.last_mono if s.last_mono else -1.0
+                lines.append(
+                    f"{name}: rx={rx:.1f}/s drop={drop:.1f}/s dec={dec:.1f}/s "
+                    f"decode={dms:.1f}ms in={mibps:.1f}MiB/s age={age:.1f}s err={s.errors}"
+                )
+            if lines:
+                logger.info("R1Pro sensor stats (%.0fs):\n  %s", dt, "\n  ".join(lines))
+            prev = cur
+            prev_t = now
+
+    @rpc
+    def sensor_stats(self) -> dict[str, Any]:
+        """Per-stream cumulative counters: received/dropped/decoded/errors/bytes,
+        avg decode ms, and last-message age."""
+        now = time.monotonic()
+        return {
+            name: {
+                "received": s.received,
+                "dropped": s.dropped,
+                "decoded": s.decoded,
+                "errors": s.errors,
+                "bytes_in": s.bytes_in,
+                "avg_decode_ms": (s.decode_ms_sum / s.decoded if s.decoded else 0.0),
+                "age_s": (now - s.last_mono if s.last_mono else -1.0),
+            }
+            for name, s in self._stats_snapshot().items()
+        }
+
+    # Control feedback callbacks (3 segments)
+
+    def _on_feedback_torso(self, msg: Any, _topic: Any) -> None:
+        with self._lock:
+            self._copy_segment(
+                msg, self._latest_torso_q, self._latest_torso_dq, self._latest_torso_eff
+            )
+            self._ts_torso = _stamp_secs(msg)
+            self._torso_seen = True
+
+    def _on_feedback_left(self, msg: Any, _topic: Any) -> None:
+        with self._lock:
+            self._copy_segment(
+                msg, self._latest_left_q, self._latest_left_dq, self._latest_left_eff
+            )
+            self._ts_left = _stamp_secs(msg)
+            self._left_seen = True
+
+    def _on_feedback_right(self, msg: Any, _topic: Any) -> None:
+        with self._lock:
+            self._copy_segment(
+                msg, self._latest_right_q, self._latest_right_dq, self._latest_right_eff
+            )
+            self._ts_right = _stamp_secs(msg)
+            self._right_seen = True
+
+    @staticmethod
+    def _copy_segment(
+        msg: Any, q_dst: list[float], dq_dst: list[float], eff_dst: list[float]
+    ) -> None:
+        n = min(len(msg.position), len(q_dst))
+        q_dst[:n] = msg.position[:n]
+        if msg.velocity:
+            nv = min(len(msg.velocity), len(dq_dst))
+            dq_dst[:nv] = msg.velocity[:nv]
+        if msg.effort:
+            ne = min(len(msg.effort), len(eff_dst))
+            eff_dst[:ne] = msg.effort[:ne]
+
+    def _on_gripper_feedback(self, msg: Any, topic: Any) -> None:
+        side = topic.topic.rsplit("_", 1)[-1]
+        with self._lock:
+            ch = self._grippers[side]
+            if len(msg.position) != 1 or not math.isfinite(msg.position[0]):
+                ch.measured_m = None
+                return
+            ch.measured_m = float(msg.position[0]) / _GRIPPER_MM_PER_M
+            ch.feedback_wall = _stamp_secs(msg)
+            ch.feedback_at = time.monotonic() - max(0.0, time.time() - ch.feedback_wall)
+
+    def _on_gripper_status(self, msg: Any, topic: Any) -> None:
+        segment = topic.topic.removeprefix("/hdas/feedback_status_")
+        faulted = not msg.errors or any(e.error_code or e.error_description for e in msg.errors)
+        with self._lock:
+            for side, segments in _GRIPPER_FAULT_SEGMENTS.items():
+                if segment in segments:
+                    faults = self._grippers[side].faults
+                    if faulted:
+                        faults.add(segment)
+                    else:
+                        faults.discard(segment)
+
+    # Local wheel odometry from measured vendor chassis speed, never commands.
+
+    def _on_chassis_speed(self, msg: Any, _topic: Any) -> None:
+        from dimos.msgs.geometry_msgs.Pose import Pose
+        from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+
+        try:
+            ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            v, w = msg.twist.linear, msg.twist.angular
+            vx, vy, wz = v.x, v.y, w.z
+            if not all(math.isfinite(x) for x in (ts, v.x, v.y, v.z, w.x, w.y, w.z)):
+                raise ValueError("non-finite chassis feedback")
+            if ts <= 0 or not 0 <= time.time() - ts <= self.config.odometry_timeout_s:
+                raise ValueError("stale chassis timestamp")
+        except (AttributeError, TypeError, ValueError):
+            with self._lock:
+                self._odom_last_ts = None
+            return
+        # Measured native rates exist even before the integration time anchor.
+        self.joint_state.publish(
+            JointState(
+                ts=ts, frame_id=self.config.frame_id, name=R1PRO_BASE_JOINTS, velocity=[vx, vy, wz]
+            )
+        )
+        with self._lock:
+            previous = self._odom_last_ts
+            self._odom_last_ts = ts
+            if previous is None or not 0 < ts - previous <= 1.0:
+                # Establish/rebase the time anchor, not the accumulated local pose.
+                # No invented motion across invalid, backwards or missing intervals.
+                return
+            dt = ts - previous
+            cy, sy = math.cos(self._odom_yaw), math.sin(self._odom_yaw)
+            x = self._odom_x + (cy * vx - sy * vy) * dt
+            y = self._odom_y + (sy * vx + cy * vy) * dt
+            yaw = self._odom_yaw + wz * dt
+            if not all(math.isfinite(n) for n in (x, y, yaw)):
+                self._odom_last_ts = None
+                return
+            self._odom_x, self._odom_y, self._odom_yaw = x, y, yaw
+        position = Vector3(x, y, 0.0)
+        orientation = Quaternion(0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
+        pose = PoseStamped(
+            ts=ts, frame_id=self.config.odom_frame_id, position=position, orientation=orientation
+        )
+        self.odometry.publish(
+            Odometry(
+                ts=ts,
+                frame_id=self.config.odom_frame_id,
+                child_frame_id=self.config.frame_id,
+                pose=Pose(position, orientation),
+                twist=Twist(Vector3(vx, vy, 0.0), Vector3(0.0, 0.0, wz)),
+            )
+        )
+        if self.config.publish_odom_tf:
+            self.odom.publish(pose)
+            self.tf.publish(TFMessage(Transform.from_pose(self.config.frame_id, pose)))
+
+    # Aggregated joint_state publish loop
+
+    def _publish_loop(self) -> None:
+        period = 1.0 / float(self.config.publish_rate_hz)
+        next_tick = time.perf_counter()
+        frame_id = self.config.frame_id
+        bootstrapped = False
+
+        while not self._stop_event.is_set():
+            with self._lock:
+                if not bootstrapped:
+                    if not (self._torso_seen and self._left_seen and self._right_seen):
+                        # No publish until every segment reports once — a
+                        # zero-position snapshot would walk the arms to home.
+                        positions = None
+                    else:
+                        bootstrapped = True
+                if bootstrapped:
+                    positions = (
+                        list(self._latest_torso_q)
+                        + list(self._latest_left_q)
+                        + list(self._latest_right_q)
+                    )
+                    velocities = (
+                        list(self._latest_torso_dq)
+                        + list(self._latest_left_dq)
+                        + list(self._latest_right_dq)
+                    )
+                    efforts = (
+                        list(self._latest_torso_eff)
+                        + list(self._latest_left_eff)
+                        + list(self._latest_right_eff)
+                    )
+                    imu_chassis = self._latest_imu_chassis
+                    imu_torso = self._latest_imu_torso
+                    # Oldest of the three segments: the fused snapshot is only
+                    # as fresh as its stalest part.
+                    ts = min(self._ts_torso, self._ts_left, self._ts_right)
+                now_mono = time.monotonic()
+                gripper_readings = []
+                for joint, side in R1PRO_GRIPPER_SIDES.items():
+                    ch = self._grippers[side]
+                    if ch.measured_m is not None and ch.valid(
+                        self.config.gripper_feedback_timeout_s, now_mono
+                    ):
+                        gripper_readings.append((joint, ch.measured_m, ch.feedback_wall))
+
+            if bootstrapped:
+                self.joint_state.publish(
+                    JointState(
+                        ts=ts,
+                        frame_id=frame_id,
+                        name=R1PRO_UPPER_BODY_JOINTS,
+                        position=positions,  # type: ignore[arg-type]
+                        velocity=velocities,
+                        effort=efforts,
+                    )
+                )
+                if imu_chassis is not None:
+                    self.imu_chassis.publish(imu_chassis)
+                if imu_torso is not None:
+                    self.imu_torso.publish(imu_torso)
+
+            if gripper_readings:
+                self.joint_state.publish(
+                    JointState(
+                        ts=min(stamp for _, _, stamp in gripper_readings),
+                        frame_id=frame_id,
+                        name=[joint for joint, _, _ in gripper_readings],
+                        position=[measured for _, measured, _ in gripper_readings],
+                    )
+                )
+
+            next_tick += period
+            sleep_for = next_tick - time.perf_counter()
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+            else:
+                next_tick = time.perf_counter()
+
+    # Sensor workers
+
+    def _convert_loop(self, stream: str, q: queue.Queue[Any], dimos_type: type) -> None:
+        """ros_to_dimos passthrough worker (depth images)."""
+        from dimos.protocol.pubsub.impl.rospubsub_conversion import ros_to_dimos
+
+        out: Out[Any] = getattr(self, stream)
+        while not self._sensor_stop.is_set():
+            try:
+                msg = q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if msg is None:
+                break
+            t0 = time.perf_counter()
+            try:
+                out.publish(ros_to_dimos(msg, dimos_type))
+                self._record_decode(stream, (time.perf_counter() - t0) * 1e3, ok=True)
+            except Exception:
+                self._record_decode(stream, (time.perf_counter() - t0) * 1e3, ok=False)
+                logger.exception(f"R1Pro {stream} decode error")
+
+    def _imu_loop(self, stream: str, q: queue.Queue[Any]) -> None:
+        """Store the latest converted IMU; re-emitted by the publish loop."""
+        from dimos.protocol.pubsub.impl.rospubsub_conversion import ros_to_dimos
+
+        target_attr = "_latest_imu_chassis" if stream == "imu_chassis" else "_latest_imu_torso"
+        while not self._sensor_stop.is_set():
+            try:
+                msg = q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if msg is None:
+                break
+            try:
+                imu = ros_to_dimos(msg, Imu)
+                with self._lock:
+                    setattr(self, target_attr, imu)
+            except Exception:
+                logger.exception(f"R1Pro {stream} decode error")
+
+
+def _enqueue_drop_oldest(q: queue.Queue[Any], item: Any) -> bool:
+    """Latest-frame-wins enqueue for size-1 sensor queues.
+
+    Returns True if a queued item had to be evicted (consumer not keeping up).
+    """
+    try:
+        q.put_nowait(item)
+        return False
+    except queue.Full:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            q.put_nowait(item)
+        except queue.Full:
+            pass
+        return True

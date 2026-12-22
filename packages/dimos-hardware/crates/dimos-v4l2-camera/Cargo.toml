@@ -1,0 +1,26 @@
+[package]
+name = "dimos-v4l2-camera"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: a V4L2 camera published as JPEG, encoded on Jetson hardware when present"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_v4l2_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "v4l2_camera"
+path = "src/bin/v4l2_camera.rs"
+
+[dependencies]
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+turbojpeg = { workspace = true, features = ["cmake"] }
+libc = { workspace = true }
+
+[build-dependencies]
+cc = "1"

@@ -1,0 +1,210 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dimos-core"
+version = "0.1.0"
+description = "The module system, transports and CLI of DimOS, the agentic operating system for robots"
+readme = "README.md"
+# tarfile's data extraction filter was backported in 3.10.12 and 3.11.4.
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+dependencies = [
+    "cbor2>=6.1.5,<7", # RPC and worker-pipe serialization (protocol/encode/cbor.py)
+    "eclipse-zenoh==1.10.2",
+    "filelock>=3.20,<4",
+    "GitPython>=3.1.45",
+    "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
+    "ipython", # dimos shell
+    "langchain-core>=1.2.22,<2", # the tool schema of a skill (core/module.py, agents/agent_spec.py)
+    "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
+    "lz4>=4.4.5",
+    "matplotlib>=3.7.1", # SVG drawings (memory/vis) and occupancy-map images
+    "mcap>=1.2.0", # Native recordings and memory CLI readers
+    "mcap-ros2-support>=0.5", # ROS 2 (CDR) mcap channels decode from their embedded schema
+    "numpy>=1.26.4",
+    # PointCloud2 holds an Open3D cloud.
+    # 0.20.0 is the first release with cp313/cp314 wheels and official
+    # linux-aarch64 wheels (manylinux_2_35, so glibc 2.35+ there). Below 3.13 on
+    # linux-aarch64, the unofficial build also covers glibc 2.31 (Jetson/RK3588 on Ubuntu 20.04).
+    "open3d-unofficial-arm>=0.19.0.post9; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
+    "open3d>=0.18.0; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
+    # Contrib variant (superset of opencv-python) because cv2.legacy CSRT
+    # trackers (perception/drone) are contrib-only, and the two variants install the
+    # same cv2/ tree. <5 defers the OpenCV 5 major bump.
+    "opencv-contrib-python>=4.8,<5",
+    "packaging>=24.0",
+    "Pillow",
+    "plum-dispatch==2.5.7",
+    "psutil>=7.0.0",
+    "pydantic",
+    "pydantic-core", # blueprint_config, sensor_msgs/CameraInfo
+    "pydantic-settings>=2.11.0,<3",
+    "python-dotenv",
+    "pyyaml>=6.0", # sensor_msgs/CameraInfo
+    "reactivex",
+    "requests>=2.32",
+    "rich>=14.3", # cli/dtop.py, cli/shell.py, memory/utils
+    "scipy>=1.15.1",
+    "simplejpeg==1.10.1",
+    "sortedcontainers==2.4.0",
+    # >=0.1.7: the 0.1.6 linux-aarch64 wheel shipped a 32-bit armv7 vec0.so
+    # (wrong ELF class), which fails to load on aarch64. Fixed from 0.1.7 on.
+    "sqlite-vec>=0.1.7",
+    "structlog>=25.5.0,<26",
+    "textual==3.7.1",
+    "tomli; python_version < '3.11'", # read checkout requirements without installed metadata
+    "typer>=0.19.2,<1",
+    "typing_extensions>=4.7",
+]
+
+# One extra per optional third-party backend. ROS comes from the system.
+[project.optional-dependencies]
+dds = [
+    "cyclonedds>=11.1.0",
+]
+webrtc = [
+    # WebRTC DataChannel pubsub (Cloudflare Realtime SFU)
+    "aiortc>=1.14.0",
+    "aiohttp>=3.9.0",
+    "av>=16.1", # video frames, and H264 in foxglove_msgs/CompressedVideo
+]
+xacro = [
+    "xacro", # robot/assets/xacro.py
+]
+usd = [
+    # utils/usd_utils
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    # 26.11 is the first usd-core with linux-aarch64 wheels, and only for Python 3.11 and up.
+    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+# What only core's tests need. The test tools of every package are the root group `test-tools`.
+[dependency-groups]
+tests = [
+    # The backends with wheels on every platform.
+    "dimos-core[webrtc,usd,xacro]==0.1.0",
+    # utils/data.py imports it for an hf:// model. Core does not require it.
+    "huggingface-hub",
+]
+
+[project.scripts]
+dimos = "dimos.cli.entry:main"
+lcmspy = "dimos.cli.spy.run_spy:lcm_main"
+dtop = "dimos.cli.dtop:main"
+doclinks = "dimos.cli.doclinks:main"
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here.
+include = ["dimos/**/*.py", "dimos/**/*.pyi", "dimos/**/*.tcss"]
+exclude = ["**/test_*.py", "**/conftest.py"]
+# The message classes that hatch_build.py generates. Git ignores them.
+artifacts = ["dimos/msgs/raw/**/*.py"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+# The message definitions sit outside this folder. A wheel built from the sdist needs them.
+[tool.hatch.build.targets.sdist.force-include]
+"../msgs" = "msgs"
+
+[tool.uv]
+# Rebuild, so that hatch_build.py writes dimos/msgs/raw/ again, when a definition is added or
+# edited, and with the last key when that folder is gone.
+# uv compares one value: the newest change time of all files that the keys match, taken
+# before a build. So it does not notice a removed definition, a removed class, or classes
+# deleted right after the build that first wrote them. Those need
+# `--reinstall-package dimos-core`.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "hatch_build.py" },
+    { file = "dimos/messages/generate_python.py" },
+    { file = "../msgs/**/*.lcm" },
+    { file = "dimos/msgs/raw/**/*.py" },
+]
+
+[tool.deptry]
+known_first_party = ["dimos"]
+
+[tool.deptry.per_rule_ignores]
+# Three kinds of module that core imports and does not declare. Ignore both codes, so that
+# what is installed cannot change the result.
+# - From the system: GLib and ROS. Core works without them.
+# - The test tools of the root project, which the tests run with.
+# - Optional: imported inside the function that needs it, or by a module that
+#   optional_modules.txt lists. Core works without them.
+DEP001 = [
+    "ament_index_python",
+    "geometry_msgs",
+    "gi",
+    "nav_msgs",
+    "rclpy",
+    "sensor_msgs",
+    "std_msgs",
+    "pytest",
+    "pytest_mock",
+    "requests_mock",
+    "traitlets",
+    "mujoco",
+    "pinocchio",
+    "pydrake",
+    "rerun",
+    "sounddevice",
+    "torch",
+    "watchdog",
+]
+DEP003 = [
+    "ament_index_python",
+    "geometry_msgs",
+    "gi",
+    "nav_msgs",
+    "rclpy",
+    "sensor_msgs",
+    "std_msgs",
+    "pytest",
+    "pytest_mock",
+    "requests_mock",
+    "traitlets",
+    "mujoco",
+    "pinocchio",
+    "pydrake",
+    "rerun",
+    "sounddevice",
+    "torch",
+    "watchdog",
+]
+# Optional too, and declared for the tests alone, in the `tests` group.
+DEP004 = [
+    "huggingface_hub",
+]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+eclipse-zenoh = "zenoh"
+GitPython = "git"
+ipython = "IPython"
+mcap-ros2-support = "mcap_ros2"
+open3d-unofficial-arm = "open3d"
+opencv-contrib-python = "cv2"
+Pillow = "PIL"
+plum-dispatch = "plum"
+python-dotenv = "dotenv"
+pyyaml = "yaml"
+usd-core = "pxr"
