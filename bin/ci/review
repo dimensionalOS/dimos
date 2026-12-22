@@ -348,6 +348,11 @@ def check_out(job: Job) -> Change:
     """
     git(job, "checkout", "--force", "--detach", job.merge, quiet=False)
     git(job, "lfs", "pull", quiet=False)
+    # Git doubts what it wrote in the same second as its index, and rereads those files
+    # for every status and diff of the working tree: LFS's through LFS's filter, which
+    # writes under .git and so fails in the sandbox. A second later it settles them.
+    time.sleep(1)
+    git(job, "update-index", "-q", "--refresh")
     parents = git(job, "rev-list", "--parents", "-n", "1", job.merge).split()[1:]
     if len(parents) != 2:
         sys.exit(f"{job.merge} is not a merge of a pull request into its base.")
@@ -860,16 +865,20 @@ async def review(
         f"[{reviewer.name}] model: {reviewer.model or 'the default'}{chosen}, "
         f"effort: {reviewer.effort or 'the default'}"
     )
-    run = await codex_exec(
-        job,
-        config,
-        reviewer.name,
-        prompt_for(job, config, change, reviewer),
-        model=reviewer.model,
-        effort=reviewer.effort,
-        schema=schema,
-        timeout=config.timeout,
-    )
+    try:
+        run = await codex_exec(
+            job,
+            config,
+            reviewer.name,
+            prompt_for(job, config, change, reviewer),
+            model=reviewer.model,
+            effort=reviewer.effort,
+            schema=schema,
+            timeout=config.timeout,
+        )
+    except OSError as error:  # no process for it: the other reviewers go on
+        result.status, result.problem = "failed", f"Codex did not start: {error}"
+        return result
     result.seconds, result.commands = run.seconds, run.commands
     if run.code == "timeout":
         result.status = "timed out"
@@ -922,7 +931,7 @@ def code(text: str, limit: int = 200) -> str:
     return "`" + (one_line(text, limit).replace("`", "'") or " ") + "`"
 
 
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})")  # ```a``` is a code span, not a fence
 CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
@@ -1090,6 +1099,14 @@ class Comment:
             time.sleep(2 * (attempt + 1))
         raise AssertionError("unreachable")
 
+    def current(self) -> bool:
+        """Whether the job's commit is still the pull request's head. Yes, if GitHub does not say."""
+        try:
+            pull = self.call("GET", f"/repos/{self.job.repo}/pulls/{self.job.number}")
+            return str(pull["head"]["sha"]) == self.job.head
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            return True
+
     def find(self) -> None:
         issue = f"/repos/{self.job.repo}/issues/{self.job.number}/comments"
         for page in range(1, 11):
@@ -1121,8 +1138,16 @@ class Comment:
             self.find()
             self.looked = True
         if self.id is not None:
-            self.call("PATCH", f"/repos/{self.job.repo}/issues/comments/{self.id}", {"body": body})
-        elif not only_if_there:
+            try:
+                self.call(
+                    "PATCH", f"/repos/{self.job.repo}/issues/comments/{self.id}", {"body": body}
+                )
+                return
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                self.id = None  # deleted since: this state goes into a new comment
+        if not only_if_there:
             self.looked = False  # until GitHub answers with the comment it made
             created = self.call(
                 "POST", f"/repos/{self.job.repo}/issues/{self.job.number}/comments", {"body": body}
@@ -1247,6 +1272,13 @@ def main() -> int:
     log(
         f"{change.stat or 'No changes.'} Review agents on this runner: {'yes' if job.login else 'no'}."
     )
+    if not job.dry_run and not comment.current():
+        # A job run again after a newer commit's: the comment stays that commit's review.
+        annotate(
+            "notice",
+            f"{job.head[:10]} is no longer the pull request's head: this review is not posted.",
+        )
+        job.dry_run = True
     return asyncio.run(set_up_and_review(job, config, change, comment))
 
 
