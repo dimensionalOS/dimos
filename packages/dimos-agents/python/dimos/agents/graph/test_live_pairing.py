@@ -227,6 +227,20 @@ def test_enrich_during_ingest_leaves_new_frames_unenriched(
         builder.stop()
 
 
+def test_depth_requires_the_exact_color_timestamp(builder: LiveGraphBuilder) -> None:
+    leftover = np.full((4, 4), 1000, dtype=np.uint16)
+    current = np.full((4, 4), 2000, dtype=np.uint16)
+    builder._on_odom(_pose_at(0.0, 1.033))
+    builder._on_depth(Image.from_numpy(leftover, format=ImageFormat.DEPTH16, ts=1.000))
+    builder._on_color(_color(1.033))
+    builder._on_color_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.033))
+    builder._on_depth_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.033))
+    assert builder.process_pending() == 0
+    builder._on_depth(Image.from_numpy(current, format=ImageFormat.DEPTH16, ts=1.033))
+    assert builder.process_pending() == 1
+    assert builder._index.describe(0)["center"][2] == pytest.approx(2.0, abs=0.05)
+
+
 def test_depth_pairs_to_the_color_timestamp_not_the_pose(
     builder: LiveGraphBuilder,
 ) -> None:
@@ -276,5 +290,71 @@ def test_enrich_runs_while_live_frames_keep_arriving(
         assert builder._enriched is False
         builder._enrich_if_idle()
         assert builder._index.describe(1)["room"]["name"] == "room_1"
+    finally:
+        builder.stop()
+
+
+def test_enrich_finishes_when_captions_are_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=False,
+    )
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_INTERVAL_S", 0.0)
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[
+                    GraphDetection(
+                        label="cup",
+                        object_id=0,
+                        center=[1.0, 0.0, 1.0],
+                        box=[[0.9, -0.1, 0.9], [1.1, 0.1, 1.1]],
+                    )
+                ],
+            )
+        )
+        builder._enrich_if_idle()
+        assert builder._enriched is True
+        builder._enrich_if_idle()
+        assert builder._enriched is True
+        assert builder._index.needs_enrichment(captions=False) is False
+    finally:
+        builder.stop()
+
+
+def test_enrich_finishes_when_the_caption_key_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=True,
+    )
+    monkeypatch.setattr("dimos.agents.graph.captions.openai_api_key", lambda: None)
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_INTERVAL_S", 0.0)
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+        builder._enrich_if_idle()
+        assert builder._enriched is True
+        assert builder._index.frame_summary(0)["caption"] is None
     finally:
         builder.stop()

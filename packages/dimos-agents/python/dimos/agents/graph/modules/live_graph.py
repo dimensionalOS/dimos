@@ -58,6 +58,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _PAIR_TOL_S = 0.05
+_DEPTH_TS_TOL_S = 1e-6
 _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
@@ -228,7 +229,9 @@ class LiveGraphBuilder(Module):
             self._index.mark_restored()
             self._last_ingest_mono = time.monotonic()
             logger.info("graph memory reloaded from %s", self._memory_dir)
-            if self.config.enrich and self._index.needs_enrichment():
+            if self.config.enrich and self._index.needs_enrichment(
+                captions=self.config.enrich_captions
+            ):
                 logger.info("graph memory needs enrichment after reload")
         else:
             logger.info("graph memory empty or missing at %s", self._memory_dir)
@@ -256,7 +259,12 @@ class LiveGraphBuilder(Module):
             )
             self._last_enrich = summary
             self._last_enrich_mono = time.monotonic()
-            if self._ingest_generation == generation and not self._index.needs_enrichment():
+            captions = summary.get("captions") or {}
+            if captions.get("reason") == "missing_openai_api_key":
+                self._index.mark_captions_unavailable()
+            if self._ingest_generation == generation and not self._index.needs_enrichment(
+                captions=self.config.enrich_captions
+            ):
                 self._enriched = True
             else:
                 self._enriched = False
@@ -465,15 +473,15 @@ class LiveGraphBuilder(Module):
                 if self._poses and float(self._poses[0].ts) > float(color.ts) + _PAIR_TOL_S:
                     self._colors.popleft()
                 return None
-            depth = _match(self._depths, float(color.ts))
+            depth = _match_exact(self._depths, float(color.ts))
             if depth is None:
-                _drop_older(self._depths, float(color.ts) - _PAIR_TOL_S)
-                if self._depths and float(self._depths[0].ts) > float(color.ts) + _PAIR_TOL_S:
+                _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
+                if self._depths and float(self._depths[0].ts) > float(color.ts) + _DEPTH_TS_TOL_S:
                     self._colors.popleft()
                 return None
             self._colors.popleft()
             _pop_match(self._poses, float(color.ts))
-            _pop_match(self._depths, float(color.ts))
+            _pop_exact(self._depths, float(color.ts))
             color_info = _pop_match(self._color_infos, float(color.ts))
             depth_info = _pop_match(self._depth_infos, float(color.ts))
             frame_id = self._frame_id
@@ -593,7 +601,7 @@ class LiveGraphBuilder(Module):
             and (time.monotonic() - self._last_enrich_mono) < _ENRICH_INTERVAL_S
         ):
             return
-        if self._index.needs_enrichment():
+        if self._index.needs_enrichment(captions=self.config.enrich_captions):
             self.enrich_memory()
         else:
             self._enriched = True
@@ -625,6 +633,13 @@ def _match(buf: deque[Any], ts: float) -> Any | None:
     return best
 
 
+def _match_exact(buf: deque[Any], ts: float) -> Any | None:
+    for item in buf:
+        if abs(float(getattr(item, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
+            return item
+    return None
+
+
 def _drop_older(buf: deque[Any], cutoff: float) -> None:
     while buf and float(getattr(buf[0], "ts", 0.0)) < cutoff:
         buf.popleft()
@@ -643,3 +658,11 @@ def _pop_match(buf: deque[Any], ts: float) -> Any | None:
     item = buf[best_i]
     del buf[best_i]
     return item
+
+
+def _pop_exact(buf: deque[Any], ts: float) -> Any | None:
+    for index, item in enumerate(buf):
+        if abs(float(getattr(item, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
+            del buf[index]
+            return item
+    return None

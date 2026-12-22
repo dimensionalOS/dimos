@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from reactivex.abc import DisposableBase
 from reactivex.disposable import Disposable
 from reactivex.subject import Subject
@@ -50,45 +52,70 @@ class FrontCameraDecoder(Module):
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)
+        self._lock = threading.Lock()
+        self._stopped = threading.Event()
         self._packets: Subject[CompressedVideo] | None = None
         self._decode_sub: DisposableBase | None = None
 
     @rpc
     def start(self) -> None:
         super().start()
+        self._stopped.clear()
         self._start_decoder()
         self.register_disposable(Disposable(self.front_camera.subscribe(self._on_packet)))
 
     @rpc
     def stop(self) -> None:
-        packets = self._packets
-        self._packets = None
+        self._stopped.set()
+        with self._lock:
+            packets = self._packets
+            self._packets = None
+            sub = self._decode_sub
+            self._decode_sub = None
         if packets is not None:
             packets.on_completed()
-        sub = self._decode_sub
-        self._decode_sub = None
         if sub is not None:
             sub.dispose()
         super().stop()
 
     def decode_packet(self, packet: CompressedVideo) -> None:
         """Decode one packet. Tests call this without starting transports."""
+        if self._stopped.is_set():
+            return
         if self._packets is None:
             self._start_decoder()
         self._on_packet(packet)
 
     def _start_decoder(self) -> None:
+        if self._stopped.is_set():
+            return
         packets: Subject[CompressedVideo] = Subject()
-        self._packets = packets
         decoded = decode_video(keyframes_only=True, image_format=ImageFormat.RGB)(packets)
         sub = decoded.subscribe(self._publish_color, self._on_decode_error)
-        self._decode_sub = sub
-        self.register_disposable(sub)
+        previous: DisposableBase | None
+        accepted = False
+        with self._lock:
+            if self._stopped.is_set():
+                previous = None
+                self._packets = None
+            else:
+                previous = self._decode_sub
+                self._packets = packets
+                self._decode_sub = sub
+                accepted = True
+        if previous is not None:
+            previous.dispose()
+        if not accepted:
+            sub.dispose()
+            packets.on_completed()
 
     def _on_decode_error(self, error: Exception) -> None:
+        if self._stopped.is_set():
+            return
         logger.error("front camera decode failed: %s", error)
-        packets = self._packets
-        self._packets = None
+        with self._lock:
+            packets = self._packets
+            self._packets = None
         if packets is not None:
             try:
                 packets.on_completed()
@@ -97,11 +124,13 @@ class FrontCameraDecoder(Module):
         self._start_decoder()
 
     def _on_packet(self, packet: CompressedVideo) -> None:
+        if self._stopped.is_set():
+            return
         packets = self._packets
         if packets is None:
             self._start_decoder()
             packets = self._packets
-        if packets is None:
+        if packets is None or self._stopped.is_set():
             return
         try:
             packets.on_next(packet)
@@ -110,5 +139,7 @@ class FrontCameraDecoder(Module):
             self._on_decode_error(Exception("front camera decode failed"))
 
     def _publish_color(self, image: Image) -> None:
+        if self._stopped.is_set():
+            return
         image.frame_id = self.config.optical_frame
         self.color_image.publish(image)

@@ -23,7 +23,6 @@ import re
 import socket
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI
@@ -91,38 +90,17 @@ async def _allow_local_cors(
     return response
 
 
-def _local_host_names() -> set[str]:
-    names = {"localhost", "127.0.0.1", "::1"}
-    try:
-        hostname = socket.gethostname()
-        names.add(hostname.lower())
-        for info in socket.getaddrinfo(hostname, None):
-            address = str(info[4][0])
-            names.add(address.lower())
-    except OSError:
-        pass
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 80))
-            names.add(str(probe.getsockname()[0]).lower())
-    except OSError:
-        pass
-    return names
-
-
 def origin_allowed(origin: str | None) -> bool:
-    """Browser calls may read MCP from a loopback page or this host. Clients may send no Origin."""
+    """Browser calls may read MCP from a loopback page or an explicit trusted origin.
+
+    Clients may send no Origin. Hostname and address lookup are not used.
+    """
     if origin is None or origin == "":
         return True
     if _LOCAL_ORIGIN.fullmatch(origin) is not None:
         return True
     trusted = {str(item).rstrip("/").lower() for item in getattr(app.state, "trusted_origins", [])}
-    if origin.rstrip("/").lower() in trusted:
-        return True
-    parsed = urlparse(origin)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return False
-    return parsed.hostname.lower() in _local_host_names()
+    return origin.rstrip("/").lower() in trusted
 
 
 def _reject_foreign_origin(request: Request) -> JSONResponse | None:

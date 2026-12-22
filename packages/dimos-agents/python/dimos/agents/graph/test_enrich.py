@@ -106,6 +106,73 @@ def test_enrich_captions_uses_caption_keyframe_hook() -> None:
     assert index.frame_summary(0)["caption"] == "caption at 1.0"
 
 
+def test_caption_failures_count_toward_the_batch_limit() -> None:
+    index = GraphIndex()
+    for frame_id in range(6):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[
+                    GraphDetection(
+                        label="cup",
+                        object_id=0,
+                        center=[1.0, 0.0, 1.0],
+                    )
+                ],
+            )
+        )
+    calls: list[int] = []
+
+    def failing_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        calls.append(i)
+        raise RuntimeError("caption failed")
+
+    summary = enrich_captions(
+        index,
+        caption_fn=failing_caption,
+        require_api_key=False,
+        max_frames=4,
+    )
+    assert summary["n_attempts"] == 4
+    assert summary["n_errors"] == 4
+    assert calls == [5, 4, 3, 2]
+
+
+def test_captions_prefer_the_newest_uncaptioned_frame() -> None:
+    index = GraphIndex()
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+    seen: list[int] = []
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        seen.append(i)
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert seen == [1]
+    assert index.frame_summary(1)["caption"] == "caption 1"
+    assert index.frame_summary(0)["caption"] is None
+
+
+def test_enrichment_finishes_when_captions_are_off_or_relations_are_empty() -> None:
+    index = _index_with_objects()
+    enrich_index(index, captions=False, rooms=True, relations=True)
+    index.apply_relations([])
+    assert index.needs_enrichment(captions=False) is False
+    assert index.needs_enrichment(captions=True) is True
+
+
 def test_enrich_captions_reports_missing_key_without_calling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -159,6 +226,35 @@ def test_enrich_rooms_stream_agnostic_no_tar() -> None:
     assert summary["ran"] is True
     assert summary["backend"] == "stream"
     assert index.describe(0)["room"]["name"] == "room_0"
+
+
+def test_room_ids_stay_with_the_surviving_cluster() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="cup", object_id=0, center=[0.0, 0.0, 1.0]),
+                GraphDetection(label="bowl", object_id=1, center=[8.0, 0.0, 1.0]),
+            ],
+        )
+    )
+    enrich_rooms(index)
+    assert index.describe(0)["room"]["id"] == 0
+    assert index.describe(1)["room"]["id"] == 1
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="bowl", object_id=1, center=[8.0, 0.0, 1.0])],
+        )
+    )
+    enrich_rooms(index)
+    assert index.describe(1)["room"]["id"] == 1
+    assert index.describe(1)["room"]["name"] == "room_1"
 
 
 def test_enrich_rooms_separates_distant_objects() -> None:

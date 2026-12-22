@@ -228,6 +228,34 @@ def test_stale_color_only_boxes_do_not_merge() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
 
 
+def test_color_only_boxes_do_not_merge_after_an_in_place_turn() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    turned = np.eye(4, dtype=np.float64)
+    turned[0, 0] = 0.0
+    turned[0, 1] = -1.0
+    turned[1, 0] = 1.0
+    turned[1, 1] = 0.0
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(turned, ts=2.0),
+            detections=[GraphDetection(label="cup", bbox=(1, 1, 5, 5))],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
 def test_color_only_boxes_do_not_merge_after_a_pose_jump() -> None:
     index = GraphIndex()
     index.ingest_observation(

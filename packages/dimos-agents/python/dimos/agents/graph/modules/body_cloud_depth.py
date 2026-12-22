@@ -55,8 +55,8 @@ class BodyCloudDepthConfig(ModuleConfig):
 class BodyCloudDepth(Module):
     """Publish ``sparse_depth`` from the latest body cloud and a color frame.
 
-    The depth image is stamped with the color timestamp so the live builder's
-    50 ms pairing still works when the LIO clock and the camera clock differ.
+    The depth image is stamped with the color timestamp so the live builder can
+    pair depth to that exact color frame when the LIO clock and the camera clock differ.
     Body-frame points are moved from the pose at cloud receipt to the pose at
     color receipt before projection. Raw lidar is not an input.
     """

@@ -83,11 +83,55 @@ def _cluster_rooms(records: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
                 root_right = find(right_id)
                 if root_left != root_right:
                     parent[root_right] = root_left
-    roots = sorted({find(oid) for oid in ids})
-    room_of_root = {
-        root: {"id": room_id, "name": f"room_{room_id}"} for room_id, root in enumerate(roots)
+    clusters: dict[int, list[int]] = {}
+    for oid in ids:
+        clusters.setdefault(find(oid), []).append(oid)
+    previous_room = {
+        int(row["id"]): int(row["room"]["id"])
+        for row in records
+        if "id" in row and isinstance(row.get("room"), dict) and "id" in row["room"]
     }
-    return {oid: dict(room_of_root[find(oid)]) for oid in ids}
+    assigned = _stable_room_ids(clusters, previous_room)
+    return {oid: {"id": assigned[find(oid)], "name": f"room_{assigned[find(oid)]}"} for oid in ids}
+
+
+def _stable_room_ids(
+    clusters: dict[int, list[int]],
+    previous_room: dict[int, int],
+) -> dict[int, int]:
+    """Keep a cluster's previous room id when that room still has members here."""
+    claims: list[tuple[int, int, int]] = []
+    for root, members in clusters.items():
+        counts: dict[int, int] = {}
+        for oid in members:
+            old = previous_room.get(oid)
+            if old is None:
+                continue
+            counts[old] = counts.get(old, 0) + 1
+        for old, count in counts.items():
+            claims.append((count, root, old))
+    claims.sort(key=lambda item: (-item[0], item[1], item[2]))
+    assigned: dict[int, int] = {}
+    used_rooms: set[int] = set()
+    for _count, root, old in claims:
+        if root in assigned or old in used_rooms:
+            continue
+        assigned[root] = old
+        used_rooms.add(old)
+    next_id = 0
+    if previous_room:
+        next_id = max(previous_room.values()) + 1
+    if used_rooms:
+        next_id = max(next_id, max(used_rooms) + 1)
+    for root in sorted(clusters):
+        if root in assigned:
+            continue
+        while next_id in used_rooms:
+            next_id += 1
+        assigned[root] = next_id
+        used_rooms.add(next_id)
+        next_id += 1
+    return assigned
 
 
 def enrich_captions(
@@ -114,8 +158,14 @@ def enrich_captions(
     jpegs = index.jpeg_items()
     captions: dict[int, str] = {}
     errors = 0
-    for frame in snapshot.get("frames") or []:
-        if max_frames and len(captions) >= max_frames:
+    attempts = 0
+    frames = sorted(
+        snapshot.get("frames") or [],
+        key=lambda frame: int(frame["frame_id"]),
+        reverse=True,
+    )
+    for frame in frames:
+        if max_frames and attempts >= max_frames:
             break
         frame_id = int(frame["frame_id"])
         if frame.get("caption"):
@@ -124,6 +174,7 @@ def enrich_captions(
         if not payload:
             continue
         t = float(frame.get("t") or 0.0)
+        attempts += 1
         try:
             _, text = fn(frame_id, t, payload)
         except Exception:
@@ -137,6 +188,7 @@ def enrich_captions(
         "ran": True,
         "n_captions": filled,
         "n_errors": errors,
+        "n_attempts": attempts,
         "hook": "caption_keyframe",
     }
 

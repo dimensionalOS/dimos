@@ -41,6 +41,7 @@ _ASSOCIATE_IOU = 0.3
 _RESTORE_JUMP_M = 0.75
 _ASSOCIATE_RECENT_S = 2.0
 _ASSOCIATE_POSE_M = 0.75
+_ASSOCIATE_POSE_RAD = 0.35
 
 
 class GraphIndex:
@@ -58,6 +59,8 @@ class GraphIndex:
         self._restore_pose: list[float] | None = None
         self._restore_pending = False
         self._freeze_restored = False
+        self._relations_applied = False
+        self._captions_unavailable = False
 
     def set_source(self, source: dict[str, Any]) -> None:
         with self._lock:
@@ -97,6 +100,7 @@ class GraphIndex:
             }
             if jpeg is not None:
                 self._jpegs[observation.frame_id] = jpeg
+            self._relations_applied = False
             self._trim_locked()
 
     def apply_rooms(self, rooms_by_oid: dict[int, dict[str, Any]]) -> int:
@@ -152,6 +156,7 @@ class GraphIndex:
                     if endpoints and all(oid in visible for oid in endpoints):
                         rels.append(_edge_snippet(edge, labels))
                 frame["relations"] = rels[:32]
+            self._relations_applied = True
             return len(snippets)
 
     def objects_records(self) -> list[dict[str, Any]]:
@@ -167,22 +172,31 @@ class GraphIndex:
                 }
                 if obj.get("box") is not None:
                     row["box"] = obj.get("box")
+                if obj.get("room"):
+                    row["room"] = dict(obj["room"])
                 rows.append(row)
             return rows
 
-    def needs_enrichment(self) -> bool:
-        """True when rooms, captions, or relations still look empty."""
+    def mark_captions_unavailable(self) -> None:
+        """Stop requiring captions after captioning cannot run."""
+        with self._lock:
+            self._captions_unavailable = True
+
+    def needs_enrichment(self, *, captions: bool = True) -> bool:
+        """True when rooms, captions, or relations still need a pass."""
         with self._lock:
             if not self._frames:
                 return False
-            missing_caption = any(not frame.get("caption") for frame in self._frames.values())
+            missing_caption = (
+                captions
+                and not self._captions_unavailable
+                and any(not frame.get("caption") for frame in self._frames.values())
+            )
             missing_room = any(
                 obj.get("center") and not obj.get("room") for obj in self._objects.values()
             )
             has_box = any(obj.get("box") for obj in self._objects.values())
-            missing_relation = has_box and not any(
-                obj.get("relations") for obj in self._objects.values()
-            )
+            missing_relation = has_box and not self._relations_applied
             return missing_caption or missing_room or missing_relation
 
     def load_snapshot(self, index: dict[str, Any]) -> None:
@@ -206,6 +220,10 @@ class GraphIndex:
             self._restore_pose = None
             self._restore_pending = False
             self._freeze_restored = False
+            self._relations_applied = any(
+                obj.get("relations") for obj in self._objects.values()
+            ) or not any(obj.get("box") for obj in self._objects.values())
+            self._captions_unavailable = False
 
     def mark_restored(self) -> None:
         """Remember restored objects so a later pose jump does not merge into them."""
@@ -535,7 +553,7 @@ class GraphIndex:
                 det,
                 taken,
                 observation_t=None if observation is None else float(observation.t),
-                pose=None if observation is None else _pose_xyz(observation.pose),
+                pose=None if observation is None else _pose_sample(observation.pose),
                 require_missing_center=True,
             )
             if recovered is not None:
@@ -547,7 +565,7 @@ class GraphIndex:
             det,
             taken,
             observation_t=None if observation is None else float(observation.t),
-            pose=None if observation is None else _pose_xyz(observation.pose),
+            pose=None if observation is None else _pose_sample(observation.pose),
         )
         if recovered is not None:
             return recovered
@@ -600,8 +618,12 @@ class GraphIndex:
                 return False
         last_pose = obj.get("last_pose")
         if pose is not None and last_pose:
-            if _distance(pose, [float(value) for value in last_pose]) > _ASSOCIATE_POSE_M:
+            previous = [float(value) for value in last_pose]
+            if _distance(pose[:3], previous[:3]) > _ASSOCIATE_POSE_M:
                 return False
+            if len(pose) >= 7 and len(previous) >= 7:
+                if _quat_angle(pose[3:7], previous[3:7]) > _ASSOCIATE_POSE_RAD:
+                    return False
         return True
 
     def _association_blocked(self, oid: int) -> bool:
@@ -645,7 +667,7 @@ class GraphIndex:
                 "relations": [],
                 "views": [],
                 "bbox": list(det.bbox) if det.bbox is not None else None,
-                "last_pose": _pose_xyz(observation.pose),
+                "last_pose": _pose_sample(observation.pose),
                 "first_seen": observation.t,
                 "last_seen": observation.t,
             }
@@ -656,7 +678,7 @@ class GraphIndex:
             frames.sort()
         obj["frames"] = frames
         obj["last_seen"] = observation.t
-        pose = _pose_xyz(observation.pose)
+        pose = _pose_sample(observation.pose)
         if pose is not None:
             obj["last_pose"] = pose
         if obj.get("first_seen") is None:
@@ -756,6 +778,35 @@ def _pose_xyz(pose: Any) -> list[float] | None:
     if pose is None:
         return None
     return [float(pose.x), float(pose.y), float(pose.z)]
+
+
+def _pose_sample(pose: Any) -> list[float] | None:
+    xyz = _pose_xyz(pose)
+    if xyz is None:
+        return None
+    orientation = getattr(pose, "orientation", None)
+    if orientation is None:
+        return xyz
+    return [
+        xyz[0],
+        xyz[1],
+        xyz[2],
+        float(orientation.x),
+        float(orientation.y),
+        float(orientation.z),
+        float(orientation.w),
+    ]
+
+
+def _quat_angle(left: list[float], right: list[float]) -> float:
+    dot = abs(
+        float(left[0]) * float(right[0])
+        + float(left[1]) * float(right[1])
+        + float(left[2]) * float(right[2])
+        + float(left[3]) * float(right[3])
+    )
+    clamped = min(1.0, max(0.0, dot))
+    return float(2.0 * np.arccos(clamped))
 
 
 def _bbox_iou(

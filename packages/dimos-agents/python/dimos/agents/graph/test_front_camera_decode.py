@@ -79,3 +79,34 @@ def test_decode_error_recovers_for_the_next_keyframe(decoder: FrontCameraDecoder
     assert len(published) == 1
     assert published[0].ts == pytest.approx(2.0)
     assert published[0].frame_id == "front_camera_optical"
+
+
+def test_decode_error_replaces_the_previous_subscription(decoder: FrontCameraDecoder) -> None:
+    decoder.decode_packet(
+        CompressedVideo(data=_h265_keyframe(64, 48), format="h265", frame_id="", ts=1.0)
+    )
+    first = decoder._decode_sub
+    assert first is not None
+    decoder.decode_packet(
+        CompressedVideo(data=b"not-a-keyframe", format="not-a-codec", frame_id="", ts=2.0)
+    )
+    assert first.is_disposed is True
+    assert decoder._decode_sub is not None
+    assert decoder._decode_sub is not first
+    assert decoder._decode_sub.is_disposed is False
+
+
+def test_stop_does_not_restart_the_decoder(decoder: FrontCameraDecoder) -> None:
+    published: list[Image] = []
+    decoder.color_image.subscribe(published.append)
+    decoder.decode_packet(
+        CompressedVideo(data=_h265_keyframe(64, 48), format="h265", frame_id="", ts=1.0)
+    )
+    decoder.stop()
+    decoder.decode_packet(
+        CompressedVideo(data=_h265_keyframe(64, 48), format="h265", frame_id="", ts=2.0)
+    )
+    decoder._on_decode_error(RuntimeError("late decode error"))
+    assert len(published) == 1
+    assert decoder._packets is None
+    assert decoder._decode_sub is None

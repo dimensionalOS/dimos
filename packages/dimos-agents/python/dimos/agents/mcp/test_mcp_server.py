@@ -51,9 +51,10 @@ def test_mcp_origin_allows_local_pages_and_clients_without_origin() -> None:
     assert origin_allowed("https://example.com") is False
 
 
-def test_mcp_origin_allows_this_host_and_keeps_foreign_pages_out() -> None:
+def test_mcp_origin_rejects_hostname_pages_and_keeps_trusted_origins() -> None:
     hostname = socket.gethostname()
-    assert origin_allowed(f"http://{hostname}:3000") is True
+    assert origin_allowed(f"http://{hostname}:3000") is False
+    assert origin_allowed("http://192.168.1.20:9990") is False
     assert origin_allowed("https://example.com") is False
     previous = list(getattr(app.state, "trusted_origins", []))
     app.state.trusted_origins = ["https://cockpit.example"]
@@ -62,6 +63,15 @@ def test_mcp_origin_allows_this_host_and_keeps_foreign_pages_out() -> None:
         assert origin_allowed("https://other.example") is False
     finally:
         app.state.trusted_origins = previous
+
+
+def test_mcp_origin_check_does_not_resolve_hostnames(mocker: pytest.MockFixture) -> None:
+    resolve = mocker.patch("socket.getaddrinfo", side_effect=AssertionError("dns"))
+    hostname = mocker.patch("socket.gethostname", side_effect=AssertionError("hostname"))
+    assert origin_allowed("http://robot.local:3000") is False
+    assert origin_allowed("http://127.0.0.1:9990") is True
+    resolve.assert_not_called()
+    hostname.assert_not_called()
 
 
 def test_explicit_port_in_use_fails_without_fallback() -> None:
