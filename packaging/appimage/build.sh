@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the DimOS AppImage: one file with the Python interpreter, the locked Python
-# packages, the dimos wheel, the native modules, data, models and robot descriptions.
+# packages, the dimos wheels, the native modules, data, models and robot descriptions.
 #
 #   packaging/appimage/build.sh              run every stage
 #   packaging/appimage/build.sh deps image   run only the named stages
@@ -29,12 +29,13 @@ readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/downloa
 
 ARCH="$(uname -m)"
 readonly ARCH
-# Both builds omit dds and unitree-dds (CycloneDDS C build dependency) and yolo (AGPL).
+# The extras of the application, packages/app. A plain install of it holds everything else.
+# Both builds omit dds and the SDK of Unitree for DDS (CycloneDDS C build dependency) and yolo (AGPL).
 # The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
     readonly TARGET_NAME="x86_64"
-    readonly EXTRAS="all learning"
+    readonly EXTRAS="cpu cuda scene"
     readonly TARGET_UBUNTU=26.04
     readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
@@ -50,8 +51,8 @@ case "$ARCH" in
   aarch64)
     # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
     readonly TARGET_NAME="thor"
-    # The all extra includes scene, whose usd-core dependency has no ARM wheel.
-    readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
+    # Without scene: its usd-core dependency has no ARM wheel.
+    readonly EXTRAS="cpu cuda"
     readonly TARGET_UBUNTU=24.04
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
@@ -69,7 +70,8 @@ esac
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
-project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1; }
+# The packages share one version, and the root of the workspace has none.
+project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/packages/dimos-core/python/pyproject.toml" | head -1; }
 site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
 # download <url> <file>: keeps no partial file.
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
@@ -79,12 +81,12 @@ rows() { tail -n +2 "$HERE/$1"; }
 data_path() { echo "$APPDIR"/opt/data/*/"$1"; }
 
 # The pinned Deno goes into the image. It also builds the SDK and the cockpit, which
-# the wheel build copies. These are the commands of .github/actions/build-cockpit.
+# the wheel build of dimos-web copies. These are the commands of .github/actions/build-cockpit.
 stage_web() {
   log "web: Deno, SDK and cockpit builds"
   local version zip
-  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/dimos/utils/deno.py")"
-  [[ -n "$version" ]] || die "no DENO_VERSION in dimos/utils/deno.py"
+  version="$(sed -n 's/^DENO_VERSION = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/deno.py")"
+  [[ -n "$version" ]] || die "no DENO_VERSION in packages/dimos-core/python/dimos/utils/deno.py"
   zip="$CACHE/deno-$version-$ARCH.zip"
   download "https://github.com/denoland/deno/releases/download/$version/deno-$ARCH-unknown-linux-gnu.zip" "$zip"
   mkdir -p "$APPDIR/usr/bin"
@@ -113,11 +115,15 @@ stage_python() {
 }
 
 stage_wheel() {
-  log "wheel: dimos and the PyO3 extensions"
+  log "wheel: the application, the packages and the PyO3 extensions"
   local manifest module
   rm -rf "$WHEELS"
-  # CIBUILDWHEEL: setup.py drops -march=native, so the A* extension runs on every CPU.
-  CIBUILDWHEEL=1 uv build --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
+  # The wheel of dimos-robots holds the meshes of the M20, which are in Git LFS. The check
+  # stage refuses a pointer in the image.
+  git -C "$REPO" lfs pull --include="packages/*/python/**" --exclude=""
+  # CIBUILDWHEEL: the setup.py of dimos-astar drops -march=native, so the A* extension runs
+  # on every CPU.
+  CIBUILDWHEEL=1 uv build --all-packages --wheel --python "$PY" --out-dir "$WHEELS" "$REPO"
   # Found the same way as bin/pyo3-extensions, with its own target folder per module.
   "$PY" "$REPO/bin/pyo3-extensions" --list | while read -r manifest module; do
     MATURIN_PEP517_ARGS="--target-dir $CACHE/pyo3/$module" \
@@ -133,7 +139,7 @@ stage_deps() {
   for name in $SKIP_PACKAGES; do args+=(--no-install-package "$name"); done
   # copy: files in the image must not be hard links into uv's cache.
   UV_PROJECT_ENVIRONMENT="$APPDIR/opt/python" UV_LINK_MODE=copy \
-    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-project "${args[@]}"
+    uv sync --project "$REPO" --python "$PY" --frozen --no-default-groups --no-install-workspace --package app "${args[@]}"
   UV_LINK_MODE=copy uv pip install --python "$PY" --no-deps "$WHEELS"/*.whl
   relocate_scripts
   "$PY" -P -c 'import dimos.navigation.go2.replanning_a_star.min_cost_astar_ext'
@@ -172,7 +178,7 @@ stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
   if [[ "$ARCH" == x86_64 ]]; then
-    (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L -f ../../../../native/rust dim-slam-module.x86_64-cuda12)
+    (cd "$REPO/packages/dimos-mapping/crates/dim-slam-module" && nix build -L -f ../../../../native/rust dim-slam-module.x86_64-cuda12)
   fi
   bash "$HERE/native.sh" "$OUT"
   if [[ "$ARCH" == x86_64 ]]; then link_cuda; fi
@@ -220,8 +226,8 @@ stage_syslibs() {
 stage_data() {
   log "data: the reviewed archives of the data bucket"
   local url hashes sha256 archive
-  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/dimos/utils/data.py")"
-  [[ -n "$url" ]] || die "no DATA_URL in dimos/utils/data.py"
+  url="$(sed -n 's/^DATA_URL = "\(.*\)"$/\1/p' "$REPO/packages/dimos-core/python/dimos/utils/data.py")"
+  [[ -n "$url" ]] || die "no DATA_URL in packages/dimos-core/python/dimos/utils/data.py"
   hashes="$("$PY" "$HERE/check_data.py" --build-inputs)"
   rm -rf "$APPDIR/opt/data"
   while read -r sha256; do
@@ -352,7 +358,8 @@ EOF
   # The navigation modules use Zenoh shared-memory pools.
   docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
     -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
-    -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" dimos-appimage-check \
+    -v "$REPO/packages/dimos-astar/python/smoke.py:/astar_smoke.py:ro" \
+    -v "$REPO/packages/dimos-web/python/smoke.py:/web_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }
 
