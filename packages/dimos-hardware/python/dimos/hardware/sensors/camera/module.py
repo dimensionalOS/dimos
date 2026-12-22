@@ -82,8 +82,10 @@ class WebcamModule(Module, perception.Camera):
         super().start()
 
         hardware = self.config.hardware.model_dump()
+        # An external TF publisher only knows the explicitly configured prefixes.
+        namespace = self.namespace if self.config.transform is not None else ""
         prefix = _camera_frame(
-            self.namespace, self.config.frame_id_prefix, self.config.hardware.frame_id_prefix
+            namespace, self.config.frame_id_prefix, self.config.hardware.frame_id_prefix
         )
         hardware["frame_id_prefix"] = prefix or None
         camera = Webcam(**hardware)
@@ -115,17 +117,21 @@ class WebcamModule(Module, perception.Camera):
         if mount is None:
             return
 
-        def resolve_child(name: str) -> str:
+        def resolve_child(name: str, *, from_mount: bool) -> str:
             if name in ("", "unset", _DEFAULT_CAMERA_LINK):
                 return camera.prefixed_frame(_DEFAULT_CAMERA_LINK)
             if name == "camera_optical":
                 return camera_info.frame_id
+            # A bare mount child is camera-local. Qualified paths and module overrides
+            # already name the link independently of the hardware prefix.
+            if from_mount and "/" not in name:
+                return camera.prefixed_frame(name)
             return _camera_frame(self.namespace, self.config.frame_id_prefix, name)
 
         # Only the mount determines whether the pose already includes the optical rotation.
-        link_id = resolve_child(mount.child_frame_id)
+        link_id = resolve_child(mount.child_frame_id, from_mount=True)
         if self.config.frame_id != _DEFAULT_CAMERA_LINK:
-            override = resolve_child(self.config.frame_id)
+            override = resolve_child(self.config.frame_id, from_mount=False)
             if camera_info.frame_id not in (link_id, override):
                 link_id = override
 

@@ -170,7 +170,25 @@ def _publish_webcam_frame(
     return image, infos, messages
 
 
-@pytest.mark.parametrize("mount", ["custom", "camera_link", "camera_optical"])
+@pytest.mark.parametrize("device_prefix", [None, "rig/left"])
+def test_webcam_keeps_the_external_optical_frame(
+    mocker: pytest_mock.MockerFixture, device_prefix: str | None
+) -> None:
+    calibration = CameraInfo.from_fov(90.0, 4, 2, frame_id="camera_optical")
+    image, (info,), messages = _publish_webcam_frame(
+        mocker,
+        instance_name="lab/cam",
+        hardware=WebcamConfig(frame_id_prefix=device_prefix, camera_info=calibration),
+        transform=None,
+    )
+
+    expected = "rig/left/camera_optical" if device_prefix else "camera_optical"
+    assert image.frame_id == info.frame_id == expected
+    assert calibration.frame_id == "camera_optical"
+    assert not messages
+
+
+@pytest.mark.parametrize("mount", ["custom", "camera_link", "camera_optical", "mount_link"])
 def test_namespaced_webcams_keep_distinct_mounts(
     mocker: pytest_mock.MockerFixture, mount: str
 ) -> None:
@@ -230,6 +248,9 @@ def test_webcam_publishes_calibration_and_mount_without_mutating_them(
         ("camera_link", None, "camera_link", "r0/front/camera_link"),
         ("camera_link", None, "camera_optical", "r0/front/camera_link"),
         ("rig_camera_link", "front/", "camera_link", "r0/front/rig_camera_link"),
+        ("mount_link", "left", "camera_link", "r0/front/left/mount_link"),
+        ("left/mount_link", "left", "camera_link", "r0/front/left/mount_link"),
+        ("left/camera_optical", "left", "camera_link", "r0/front/left/camera_optical"),
         ("front/camera_optical", None, "camera_link", "r0/front/camera_optical"),
         ("front/camera_optical", "front", "camera_link", "r0/front/camera_optical"),
         ("front/camera_optical", "front", "wrist_camera_link", "r0/front/camera_optical"),
@@ -253,7 +274,8 @@ def test_webcam_connects_the_mount_to_the_image_once(
         transform=mount,
     )
 
-    assert info.frame_id == image.frame_id == "r0/front/camera_optical"
+    prefix = "r0/front/left" if device_prefix == "left" else "r0/front"
+    assert info.frame_id == image.frame_id == f"{prefix}/camera_optical"
     assert tf[0] == mount
     edges = [("world", link)]
     if link != image.frame_id:
