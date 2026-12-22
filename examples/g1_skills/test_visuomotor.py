@@ -484,7 +484,7 @@ def test_pack_and_deliver_sequencer_retries_empty_air_and_reaches_carry(tmp_path
     assert not acts[7].done  # requires 2 settled ticks once ramp finishes
     assert acts[-1].done
     assert acts[-1].openings == (1.0, 1.0)
-    assert abs(float(acts[-1].pitch) - 0.32) < 1e-6
+    assert abs(float(acts[-1].pitch) - 0.24) < 1e-6
 
     ready_zero = ReadyStancePolicy(retract_s=0.2, lower_s=0.2, max_settle_s=0.2, target_pitch=0.0)
     ready_zero.reset(SkillGoal(verb="place", target_id="ready_stance"), p_held)

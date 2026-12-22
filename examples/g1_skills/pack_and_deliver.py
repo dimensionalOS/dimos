@@ -75,7 +75,7 @@ PolicyMode = Literal["privileged", "act"]
 def _default_ready_grips() -> np.ndarray[Any, Any]:
     """Exact pelvis-frame Dex1 grip midpoints of SONIC's settled standing ``default_q``."""
     return np.array(
-        [[0.1400, 0.1940, -0.2080], [0.1400, -0.1940, -0.2080]],
+        [[0.1500, 0.1950, -0.1900], [0.1500, -0.1950, -0.1900]],
         dtype=np.float64,
     )
 
@@ -111,7 +111,7 @@ class ReadyStancePolicy:
         lower_s: float = 1.00,
         max_settle_s: float = 0.80,
         dt_decision_s: float = 0.10,
-        target_pitch: float = 0.32,
+        target_pitch: float = 0.24,
         ready_grips: np.ndarray[Any, Any] | None = None,
         ready_quats: np.ndarray[Any, Any] | None = None,
     ) -> None:
@@ -131,7 +131,9 @@ class ReadyStancePolicy:
             else _default_ready_quats()
         )
         self._start_grips = self.ready_grips.copy()
+        self._lift_grips = self.ready_grips.copy()
         self._retract_grips = self.ready_grips.copy()
+        self._lift_s = 0.0
         self._start_pitch = 0.0
         self._start_yaw = 0.0
         self._elapsed = 0.0
@@ -140,15 +142,21 @@ class ReadyStancePolicy:
     def reset(self, goal: SkillGoal, proprio: SkillProprioception) -> None:
         _ = goal
         self._start_grips = np.asarray(proprio.grips, dtype=np.float64).copy()
+        self._lift_grips = self._start_grips.copy()
         self._retract_grips = self.ready_grips.copy()
-        # Keep any elevated hand high during Phase 1 X/Y retraction so it clears bottle caps.
+        needs_vertical_clear = False
+        # Lift straight up first if hands are forward & low (e.g. inside tote rims) so retract never drags the tote.
         for side in (0, 1):
+            if float(self._start_grips[side, 0]) > 0.30 and float(self._start_grips[side, 2]) < 0.16:
+                self._lift_grips[side, 2] = 0.22
+                needs_vertical_clear = True
             self._retract_grips[side, 2] = max(
-                float(self._start_grips[side, 2]),
+                float(self._lift_grips[side, 2]),
                 float(self.ready_grips[side, 2]),
             )
             if float(self._start_grips[side, 0]) > 0.25:
-                self._retract_grips[side, 2] = max(self._retract_grips[side, 2], 0.14)
+                self._retract_grips[side, 2] = max(self._retract_grips[side, 2], 0.16)
+        self._lift_s = 0.35 if needs_vertical_clear else 0.0
         self._start_pitch = float(proprio.torso_pitch)
         enc = np.asarray(proprio.encoder_q, dtype=np.float64).reshape(-1)
         self._start_yaw = float(enc[12]) if enc.size >= 13 else 0.0
@@ -164,18 +172,26 @@ class ReadyStancePolicy:
     ) -> SkillAction:
         _ = (sensors, privileged)
         self._elapsed += self.dt_decision_s
-        ramp_s = self.retract_s + self.lower_s
+        ramp_s = self._lift_s + self.retract_s + self.lower_s
         max_s = ramp_s + self.max_settle_s
         mid_pitch = 0.5 * (self._start_pitch + self.target_pitch)
 
-        if self._elapsed <= self.retract_s:
-            frac = min(1.0, self._elapsed / max(self.retract_s, 1e-6))
-            grips = self._start_grips + frac * (self._retract_grips - self._start_grips)
+        if self._lift_s > 0.0 and self._elapsed <= self._lift_s:
+            frac = min(1.0, self._elapsed / max(self._lift_s, 1e-6))
+            grips = self._start_grips + frac * (self._lift_grips - self._start_grips)
+            quats = _neutral_wrist_quats()
+            pitch = self._start_pitch
+            yaw = self._start_yaw
+        elif self._elapsed <= self._lift_s + self.retract_s:
+            frac = min(1.0, (self._elapsed - self._lift_s) / max(self.retract_s, 1e-6))
+            grips = self._lift_grips + frac * (self._retract_grips - self._lift_grips)
             quats = _neutral_wrist_quats()
             pitch = self._start_pitch + frac * (mid_pitch - self._start_pitch)
             yaw = self._start_yaw * (1.0 - frac)
         else:
-            frac = min(1.0, (self._elapsed - self.retract_s) / max(self.lower_s, 1e-6))
+            frac = min(
+                1.0, (self._elapsed - self._lift_s - self.retract_s) / max(self.lower_s, 1e-6)
+            )
             grips = self._retract_grips + frac * (self.ready_grips - self._retract_grips)
             quats = self.ready_quats
             pitch = mid_pitch + frac * (self.target_pitch - mid_pitch)
