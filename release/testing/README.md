@@ -15,7 +15,7 @@ git log -1 --format='%H %s'
 - Record the version, branch, full commit SHA and OS alongside the results. Mark each check passed, failed or not run, with a reason for failures and missing prerequisites.
 - Copy the values of `RELEASE_BRANCH` and `RELEASE_COMMIT` into terminals on fresh test machines. Installation checks use these values to fetch the candidate installer and verify the resulting checkout.
 - Run commands from the repository root. Set up dependencies using the [installation guide](../../docs/installation/index.md) in developer mode.
-- Configure the robot connection and credentials required by the selected blueprints. See [configuration](../../docs/usage/configuration.md).
+- Configure the robot connection and credentials required by the selected blueprints. See [configuration](../../packages/dimos-core/docs/usage/configuration.md).
 - Run foreground blueprints separately. Use another terminal for commands that interact with them, and stop each blueprint before moving to the next check.
 
 ## Checklist
@@ -86,6 +86,7 @@ git log -1 --format='%H %s'
 - [ ] [9.10 Go2 rage mode](09_hardware.md#910-go2-rage-mode)
 - [ ] [9.11 Go2 drive and record](09_hardware.md#911-go2-drive-and-record)
 - [ ] [9.12 RealSense camera](09_hardware.md#912-realsense-camera)
+- [ ] [9.13 OAK camera](09_hardware.md#913-oak-camera)
 - [ ] [10.2 G1 whole-body control in MuJoCo](10_robots.md#102-g1-whole-body-control-in-mujoco)
 - [ ] [10.3 G1 navigation and arm teleop on hardware](10_robots.md#103-g1-navigation-and-arm-teleop-on-hardware)
 - [ ] [10.4 Multiple Go2s](10_robots.md#104-multiple-go2s)
