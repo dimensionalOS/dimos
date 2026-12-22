@@ -20,8 +20,12 @@ all_blueprints: dict[str, str] = {}
 
 all_modules: dict[str, str] = {
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
+    "logistics": "dimos.sim2.modules.scene.Logistics",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
+    "sim-hardware-module": "dimos.sim2.modules.hardware.SimHardwareModule",
+    "sim-scene": "dimos.sim2.modules.scene.SimScene",
+    "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",
 }
 
 
