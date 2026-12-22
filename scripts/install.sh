@@ -52,21 +52,33 @@ INSTALL_DEPS=1
 DEV_TOOLS=0
 CHILD_PID=""
 
-TERM_COLORS=0
-if [[ -t 1 ]] && [[ -z "${NO_COLOR:-}" ]] && command -v tput &>/dev/null; then
-    TERM_COLORS=$(tput colors 2>/dev/null || echo 0)
+_detected_colors=0
+if [[ -z "${NO_COLOR:-}" ]] && command -v tput &>/dev/null; then
+    _detected_colors=$(tput colors 2>/dev/null || echo 0)
 fi
-if [[ "$TERM_COLORS" -ge 256 ]]; then
+STDOUT_COLORS=0
+[[ -t 1 ]] && STDOUT_COLORS="$_detected_colors"
+PROMPT_COLORS=0
+if [[ -t 2 ]] || [[ -t 1 ]] || (: </dev/tty) 2>/dev/null; then
+    PROMPT_COLORS="$_detected_colors"
+fi
+
+if [[ "$STDOUT_COLORS" -ge 256 ]]; then
     CYAN=$'\033[38;5;44m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'
     BOLD=$'\033[1m'; DIM=$'\033[2m'; RESET=$'\033[0m'
-    GUM_ACCENT="44"; GUM_HEADER="255"
-elif [[ "$TERM_COLORS" -ge 8 ]]; then
+elif [[ "$STDOUT_COLORS" -ge 8 ]]; then
     CYAN=$'\033[36m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'
     BOLD=$'\033[1m'; DIM=$'\033[2m'; RESET=$'\033[0m'
-    GUM_ACCENT="6"; GUM_HEADER="7"
 else
     CYAN="" GREEN="" YELLOW="" RED="" BOLD="" DIM="" RESET=""
-    GUM_ACCENT="" GUM_HEADER=""
+fi
+
+if [[ "$PROMPT_COLORS" -ge 256 ]]; then
+    GUM_ACCENT="44"; GUM_HEADER="255"
+elif [[ "$PROMPT_COLORS" -ge 8 ]]; then
+    GUM_ACCENT="6"; GUM_HEADER="7"
+else
+    GUM_ACCENT=""; GUM_HEADER=""
 fi
 
 info()  { printf "%s▸%s %s\n" "$CYAN" "$RESET" "$*"; }
@@ -241,7 +253,7 @@ prompt_multi() {
 prompt_confirm() {
     local msg="$1" default="${2:-yes}"
     if [[ "$NON_INTERACTIVE" == "1" ]]; then [[ "$default" == "yes" ]]; return; fi
-    if [[ -n "$GUM" ]] && [[ "$TERM_COLORS" -ge 8 ]]; then
+    if [[ -n "$GUM" ]] && [[ "$PROMPT_COLORS" -ge 8 ]]; then
         local flag; [[ "$default" == "yes" ]] && flag="--default=yes" || flag="--default=no"
         "$GUM" confirm "$msg" $flag \
             --prompt.foreground="$GUM_ACCENT" \
@@ -257,7 +269,7 @@ prompt_confirm() {
         local yn
         if [[ "$default" == "yes" ]]; then printf "%s [Y/n] " "$msg" >/dev/tty
         else printf "%s [y/N] " "$msg" >/dev/tty; fi
-        read -r yn </dev/tty || yn=""
+        read -r yn </dev/tty || { printf "\n" >/dev/tty; die "cancelled"; }
         yn="${yn:-$([ "$default" == "yes" ] && echo "y" || echo "n")}"
         [[ "$yn" =~ ^[Yy] ]]
     fi
