@@ -8,6 +8,7 @@ on:
       - 'flake.lock'
       - 'uv.lock'
       - 'pyproject.toml'
+      - 'packages/*/python/pyproject.toml'
       - '.python-version'
       - 'scripts/install.sh'
       - '.github/workflows/nix.yml'
