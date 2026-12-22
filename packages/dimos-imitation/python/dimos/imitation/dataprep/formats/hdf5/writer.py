@@ -35,13 +35,11 @@ This is the ACT-original style adapted to one file with multiple episodes.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-import enum
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 import errno
 import os
 from pathlib import Path
-import shutil
 import stat
 import sys
 from tempfile import mkdtemp
@@ -107,14 +105,7 @@ if sys.platform == "darwin":
         ctypes.c_int,
     ]
     _libc.fgetxattr.restype = ctypes.c_ssize_t
-    _libc.fsetxattr.argtypes = [
-        ctypes.c_int,
-        ctypes.c_char_p,
-        ctypes.c_void_p,
-        ctypes.c_size_t,
-        ctypes.c_uint32,
-        ctypes.c_int,
-    ]
+    _libc.fsetxattr.argtypes = _libc.fgetxattr.argtypes
     _libc.fsetxattr.restype = ctypes.c_int
     _libc.fremovexattr.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
     _libc.fremovexattr.restype = ctypes.c_int
@@ -133,39 +124,8 @@ if sys.platform == "darwin":
     ]
     _libc.mbr_check_membership.restype = ctypes.c_int
 
+SIDECAR_SUFFIX = ".dimos_meta.json"
 _ACCESS_ACL = "system.posix_acl_access"
-
-
-class _XattrState(enum.Enum):
-    UNSUPPORTED = "unsupported"
-
-
-class _DarwinXattrSupport:
-    """Track whether Darwin xattr queries uniformly report support or ENOTSUP."""
-
-    def __init__(self) -> None:
-        self.supported: bool | None = None
-        self._unsupported_path: Path | None = None
-
-    @property
-    def allow_unsupported(self) -> bool:
-        return self.supported is not True
-
-    def record(self, path: Path, quarantine: bytes | _XattrState | None) -> None:
-        if quarantine is _XattrState.UNSUPPORTED:
-            if self.supported is True:
-                raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP), path)
-            self.supported = False
-            if self._unsupported_path is None:
-                self._unsupported_path = path
-            return
-        if self.supported is False:
-            raise OSError(
-                errno.ENOTSUP,
-                os.strerror(errno.ENOTSUP),
-                self._unsupported_path or path,
-            )
-        self.supported = True
 
 
 class _Hdf5Writer:
@@ -284,17 +244,31 @@ def _is_open_in_hdf5(fd: int) -> bool:
     """Check live handles even when HDF5 file locking is disabled."""
     # Keep h5py optional for other formats.
     from h5py import h5f, h5fd, h5i, h5t
+    from h5py._objects import phil
 
-    # A dataset can outlive its File. Transient datatypes have no owning file.
-    for obj in h5f.get_obj_ids():
-        if isinstance(obj, h5t.TypeID) and not obj.committed():
-            continue
-        file_id = h5i.get_file_id(obj)
-        # SEC2 returns a POSIX descriptor. Other drivers may return pointers.
-        if file_id.get_access_plist().get_driver() != h5fd.SEC2:
-            continue
-        if os.path.sameopenfile(fd, file_id.get_vfd_handle()):
-            return True
+    # Hold h5py's lock from enumeration through lookup so a concurrent close
+    # cannot invalidate a listed object or its file descriptor.
+    with phil:
+        for obj in h5f.get_obj_ids():
+            # A dataset can outlive its File. Transient datatypes have no owning file.
+            if isinstance(obj, h5t.TypeID) and not obj.committed():
+                continue
+            file_id = obj if isinstance(obj, h5f.FileID) else h5i.get_file_id(obj)
+            driver = file_id.get_access_plist().get_driver()
+            if driver == h5fd.fileobj_driver:
+                # h5py exposes only a display name, not the underlying descriptor.
+                raise OSError(
+                    "Cannot verify the path of an open HDF5 file object. "
+                    "Close it or export to a new path."
+                )
+            if driver == h5fd.SEC2:
+                if os.path.sameopenfile(fd, file_id.get_vfd_handle()):
+                    return True
+            else:
+                # Other drivers may return pointers. Compare backing paths when present.
+                with suppress(FileNotFoundError, NotADirectoryError):
+                    if os.path.samestat(os.fstat(fd), os.stat(h5f.get_name(file_id))):
+                        return True
     return False
 
 
@@ -341,57 +315,43 @@ if sys.platform == "darwin":
             return True
         return bool(is_member.value)
 
-    def _darwin_quarantine(
-        path: Path,
-        *,
-        fd: int | None = None,
-        allow_unsupported: bool = False,
-    ) -> bytes | _XattrState | None:
-        """Read com.apple.quarantine without following symlinks, or None if absent."""
-        owned = fd is None
-        target = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW) if fd is None else fd
-        try:
-            for attempt in range(8):
-                ctypes.set_errno(0)
-                size = _libc.fgetxattr(target, _QUARANTINE_XATTR, None, 0, 0, 0)
-                if size < 0:
-                    error_number = ctypes.get_errno()
-                    if error_number == errno.ENOATTR:
-                        return None
-                    if allow_unsupported and attempt == 0 and error_number == errno.ENOTSUP:
-                        return _XattrState.UNSUPPORTED
-                    raise OSError(error_number, os.strerror(error_number), path)
-                if size == 0:
-                    return b""
-                buffer = ctypes.create_string_buffer(size)
-                ctypes.set_errno(0)
-                read = _libc.fgetxattr(target, _QUARANTINE_XATTR, buffer, size, 0, 0)
-                if read >= 0:
-                    return buffer.raw[:read]
-                error_number = ctypes.get_errno()
-                if error_number == errno.ERANGE:
-                    continue
-                if error_number == errno.ENOATTR:
-                    return None
-                raise OSError(error_number, os.strerror(error_number), path)
-            raise OSError(errno.ERANGE, os.strerror(errno.ERANGE), path)
-        finally:
-            if owned:
-                os.close(target)
-
-    def _set_darwin_quarantine(path: Path, value: bytes | None) -> None:
-        """Apply or remove com.apple.quarantine without copying unrelated extended attributes."""
+    def _darwin_quarantine(path: Path, support: set[bool]) -> bytes | None:
+        """Allow ENOTSUP only if every file on this export reports it consistently."""
         fd = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
         try:
-            ctypes.set_errno(0)
+            for _ in range(2):
+                size = _libc.fgetxattr(fd, _QUARANTINE_XATTR, None, 0, 0, 0)
+                error = ctypes.get_errno() if size < 0 else 0
+                if error not in (0, errno.ENOATTR, errno.ENOTSUP):
+                    raise OSError(error, os.strerror(error), path)
+                support.add(error != errno.ENOTSUP)
+                if len(support) > 1:
+                    raise OSError(errno.ENOTSUP, "Inconsistent xattr support", path)
+                if size < 0:
+                    return None
+                if not size:
+                    return b""
+                buffer = ctypes.create_string_buffer(size)
+                read = _libc.fgetxattr(fd, _QUARANTINE_XATTR, buffer, size, 0, 0)
+                if read >= 0:
+                    return buffer.raw[:read]
+                error = ctypes.get_errno()
+                if error != errno.ERANGE:
+                    raise OSError(error, os.strerror(error), path)
+            raise OSError(errno.ERANGE, os.strerror(errno.ERANGE), path)
+        finally:
+            os.close(fd)
+
+    def _set_darwin_quarantine(path: Path, value: bytes | None) -> None:
+        fd = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
+        try:
             if value is None:
-                if _libc.fremovexattr(fd, _QUARANTINE_XATTR, 0) < 0:
-                    error_number = ctypes.get_errno()
-                    if error_number != errno.ENOATTR:
-                        raise OSError(error_number, os.strerror(error_number), path)
-            elif _libc.fsetxattr(fd, _QUARANTINE_XATTR, value, len(value), 0, 0) < 0:
-                error_number = ctypes.get_errno()
-                raise OSError(error_number, os.strerror(error_number), path)
+                result = _libc.fremovexattr(fd, _QUARANTINE_XATTR, 0)
+            else:
+                result = _libc.fsetxattr(fd, _QUARANTINE_XATTR, value, len(value), 0, 0)
+            if result < 0:
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error), path)
         finally:
             os.close(fd)
 
@@ -489,19 +449,16 @@ if sys.platform == "darwin":
         return permissions.value if files else 0
 
 
-def check_output_directory(parent: Path, *new_files: Path | None) -> None:
+def _check_directory(parent: Path, *new_files: Path) -> None:
     """Check before staging and again before the first rename, as caller code can change access."""
     if sys.platform == "darwin":
         required = _check_darwin_acl(parent, "parent")
         for staged in new_files:
-            if staged is None:
-                continue
             # Rename doesn't inherit rules added after the staging directory was created.
             actual = _check_darwin_acl(staged, "new")
             if any(mask & ~actual.get(principal, 0) for principal, mask in required.items()):
                 raise PermissionError(f"Staging would bypass a file ACL on {parent}")
-    staged_files = [staged for staged in new_files if staged is not None]
-    if not staged_files:
+    if not new_files:
         return
     # Rename keeps the staged group. Setgid, mount options and later changes decide which group a
     # new file gets here, so create an entry to see.
@@ -510,7 +467,7 @@ def check_output_directory(parent: Path, *new_files: Path | None) -> None:
         expected_gid = probe.lstat().st_gid
     finally:
         probe.rmdir()
-    for staged in staged_files:
+    for staged in new_files:
         actual_gid = staged.lstat().st_gid
         if actual_gid != expected_gid:
             raise PermissionError(
@@ -534,20 +491,20 @@ def _access_acl(path: Path) -> bytes | None:
         return None
 
 
-def _new_file_access(path: Path) -> tuple[int, bytes | _XattrState | None]:
+def _new_file_access(path: Path) -> tuple[int, bytes | Literal[False] | None]:
     """Keep unsupported ACLs distinct from a supported filesystem reporting no ACL."""
     mode = path.lstat().st_mode
     if not hasattr(os, "getxattr"):
-        return mode, _XattrState.UNSUPPORTED
+        return mode, False
     try:
         return mode, _access_acl(path)
     except OSError as error:
         if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
             raise
-        return mode, _XattrState.UNSUPPORTED
+        return mode, False
 
 
-def _probe_linux_access(parent: Path) -> tuple[int, bytes | _XattrState | None]:
+def _probe_linux_access(parent: Path) -> tuple[int, bytes | Literal[False] | None]:
     # HDF5 and open(..., "w") both request 0666. Let creation apply the current default
     # ACL or umask. Rename keeps the staging directory's inheritance instead.
     probe = parent / f".hdf5-{uuid4().hex}"
@@ -579,255 +536,232 @@ def _probe_linux_access(parent: Path) -> tuple[int, bytes | _XattrState | None]:
                 raise first_error
 
 
-def _check_destination(
-    destination: Path, *, xattr_support: _DarwinXattrSupport, new_only: bool = False
-) -> tuple[os.stat_result, bytes | None, bytes | _XattrState | None] | None:
-    """Return the access metadata of a writable regular file, or None for a new output."""
+def _existing(path: Path) -> os.stat_result | None:
+    """A failed access check does not mean a file is missing."""
     try:
-        metadata = destination.lstat()
+        return path.lstat()
     except FileNotFoundError:
         return None
-    if new_only:
-        raise FileExistsError(f"Refusing to replace {destination}: path appeared during export")
-    mode = metadata.st_mode
-    if not stat.S_ISREG(mode):
-        raise FileExistsError(f"Refusing to replace {destination}: expected a regular file")
-    if not mode & 0o222:
-        raise PermissionError(f"Refusing to replace read-only file {destination}")
-    # Check access and locks without parsing a potentially damaged export.
-    with destination.open("r+b") as existing:
-        if _is_open_in_hdf5(existing.fileno()):
-            raise OSError(f"Refusing to replace {destination}: file is already open")
-        if os.name == "posix":
-            fcntl.flock(existing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if metadata.st_uid != os.geteuid():
-                raise PermissionError(f"Refusing to change the owner of {destination}")
-            if mode & (stat.S_ISUID | stat.S_ISGID):
-                raise PermissionError(f"Refusing to replace set-ID file {destination}")
-        acl = _access_acl(destination)
-        quarantine: bytes | _XattrState | None = None
-        if sys.platform == "darwin":
-            quarantine = _darwin_quarantine(
-                destination,
-                fd=existing.fileno(),
-                allow_unsupported=xattr_support.allow_unsupported,
-            )
-            xattr_support.record(destination, quarantine)
-        return metadata, acl, quarantine
 
 
-@dataclass(frozen=True)
-class StagedWrite:
-    """Staged HDF5 path and its destination, carrying xattr support observations."""
-
-    staged: Path
-    destination: Path
-    requested: Path
-    existing_outputs: frozenset[Path]
-    _xattr_support: _DarwinXattrSupport
-    _retained: list[Path] = field(default_factory=list)
-
-    def retain(self, path: Path) -> None:
-        """Keep one file inside the private staging directory after a failed rollback."""
-        if path.parent != self.staged.parent or path.name in ("", ".", ".."):
-            raise ValueError(f"Cannot retain path outside staging directory: {path}")
-        if path not in self._retained:
-            self._retained.append(path)
-
-    def prepare_replacement(
-        self, staged: Path, destination: Path, *, backup: Path | None = None
-    ) -> Path | None:
-        """Preserve access for replacements and backups, or return a new file to check inheritance."""
-        access = _check_destination(
-            destination,
-            xattr_support=self._xattr_support,
-            new_only=destination not in self.existing_outputs,
-        )
-        if access is None:
-            if sys.platform == "darwin" and self._xattr_support.supported is False:
-                observed = _darwin_quarantine(staged, allow_unsupported=True)
-                self._xattr_support.record(staged, observed)
-            return staged
-        metadata, acl, quarantine = access
-        for path in (staged, backup):
-            if path is None:
-                continue
-            if path.stat().st_gid != metadata.st_gid:
-                os.chown(path, -1, metadata.st_gid)
-            path.chmod(stat.S_IMODE(metadata.st_mode))
-            # A default ACL on the parent can grant access absent from the original.
-            if sys.platform == "linux" and _access_acl(path) != acl:
-                if acl is None:
-                    os.removexattr(path, _ACCESS_ACL)
-                else:
-                    os.setxattr(path, _ACCESS_ACL, acl)
-            if sys.platform == "darwin":
-                observed = _darwin_quarantine(
-                    path, allow_unsupported=self._xattr_support.allow_unsupported
-                )
-                self._xattr_support.record(path, observed)
-                if quarantine is not _XattrState.UNSUPPORTED and observed != quarantine:
-                    _set_darwin_quarantine(path, quarantine)
-                    if _darwin_quarantine(path) != quarantine:
-                        raise PermissionError(f"Cannot preserve access to {destination}")
-            current = path.stat()
-            if (
-                current.st_uid != metadata.st_uid
-                or current.st_gid != metadata.st_gid
-                or current.st_mode != metadata.st_mode
-                or _access_acl(path) != acl
-            ):
-                raise PermissionError(f"Cannot preserve access to {destination}")
+def _check_destination(
+    path: Path, support: set[bool], staged: Path | None = None
+) -> os.stat_result | None:
+    """Check before reading, then preserve the file's access on its replacement."""
+    info = _existing(path)
+    if info is None:
         return None
+    mode = info.st_mode
+    if not stat.S_ISREG(mode) or info.st_nlink != 1:
+        raise FileExistsError(f"Expected an unaliased regular file: {path}")
+    if not mode & 0o222:
+        raise PermissionError(f"Refusing to replace read-only file {path}")
+    if os.name != "posix" or info.st_uid != os.geteuid() or mode & (stat.S_ISUID | stat.S_ISGID):
+        raise PermissionError(f"Cannot preserve ownership of {path}")
+    if sys.platform == "darwin" and info.st_flags & _APPEND_ONLY_FLAGS:
+        raise PermissionError(f"Append-only file: {path}")
 
-    def check_before_publish(self, *new_files: Path | None) -> None:
-        """Check inheritance, then reject outputs that appeared during the probes."""
+    # Never parse a possibly truncated old export. HDF5 can disable its own locking.
+    with path.open("r+b") as existing:
+        if _is_open_in_hdf5(existing.fileno()):
+            raise OSError(f"Refusing to replace {path}: file is already open")
+        fcntl.flock(existing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acl = _access_acl(path)
+        if sys.platform == "darwin":
+            label = _darwin_quarantine(path, support)
+        if staged is None:
+            return info
+
+        if staged.lstat().st_gid != info.st_gid:
+            os.chown(staged, -1, info.st_gid)
+        staged.chmod(stat.S_IMODE(mode))
+        if sys.platform == "linux" and _access_acl(staged) != acl:
+            if acl is None:
+                os.removexattr(staged, _ACCESS_ACL)
+            else:
+                os.setxattr(staged, _ACCESS_ACL, acl)
+        if sys.platform == "darwin" and _darwin_quarantine(staged, support) != label:
+            _set_darwin_quarantine(staged, label)
+            if _darwin_quarantine(staged, support) != label:
+                raise PermissionError(f"Cannot preserve quarantine on {path}")
+        current = staged.lstat()
+        if (current.st_uid, current.st_gid, current.st_mode) != (
+            info.st_uid,
+            info.st_gid,
+            mode,
+        ) or _access_acl(staged) != acl:
+            raise PermissionError(f"Cannot preserve access to {path}")
+    return info
+
+
+@dataclass
+class StagedWrite:
+    """Closed HDF5 file and the outputs checked before consuming its input."""
+
+    requested: Path
+    destination: Path
+    staged: Path
+    originals: dict[Path, os.stat_result | None]
+    support: set[bool]
+    closed: os.stat_result
+    keep_backup: bool = False
+
+    def prepare(self) -> None:
+        """Validate both files before the first rename, including late changes in access."""
         parent = self.destination.parent
-        check_output_directory(parent, *new_files)
-        if sys.platform == "linux" and any(new_files):
+        if any(self.originals.values()):
+            if self.staged.parent.lstat().st_mode & 0o077:
+                raise PermissionError(f"Staging directory is not private: {self.staged.parent}")
+            if sys.platform == "darwin":
+                _check_darwin_acl(self.staged.parent, "staging")
+        if self.staged.lstat() != self.closed:
+            raise OSError(f"Staged dataset changed after close: {self.staged}")
+        new = []
+        for target, original in self.originals.items():
+            path = self.staged.parent / target.name
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size:
+                raise OSError(f"Incomplete or aliased staged output: {path}")
+            if original is None or _check_destination(target, self.support, path) is None:
+                new.append(path)
+                if sys.platform == "darwin" and self.support:
+                    _darwin_quarantine(path, self.support)
+        _check_directory(parent, *new)
+        if new and sys.platform == "linux":
             expected = _probe_linux_access(parent)
-            for staged in new_files:
-                if staged is not None and _new_file_access(staged) != expected:
-                    raise PermissionError(f"Unexpected mode or ACL for {parent / staged.name}")
-        for staged in new_files:
-            if staged is not None:
-                target = parent / staged.name
-                _check_destination(target, xattr_support=self._xattr_support, new_only=True)
+            for path in new:
+                if _new_file_access(path) != expected:
+                    raise PermissionError(f"Unexpected mode or ACL for {parent / path.name}")
+        for target in self.originals:
+            self.check_unchanged(target)
+
+    def check_unchanged(self, target: Path) -> None:
+        original = self.originals[target]
+        current = _existing(target)
+        if current is None and original is None:
+            return
+        if (
+            current is None
+            or original is None
+            or not os.path.samestat(current, original)
+            or current.st_mtime_ns != original.st_mtime_ns
+            or current.st_size != original.st_size
+        ):
+            raise FileExistsError(f"Output changed during export: {target}")
 
 
-def _cleanup_staging(staging: Path, retained: list[Path]) -> None:
-    """Remove the staging directory, or only disposable entries when keeping a recovery file."""
-    if not retained:
-        shutil.rmtree(staging)
-        return
-    keep = {path.name for path in retained}
-    try:
-        entries = list(staging.iterdir())
-    except OSError:
-        return
-    kept = False
-    for entry in entries:
-        if entry.name in keep:
-            kept = True
-            continue
-        try:
-            entry.unlink()
-        except (IsADirectoryError, PermissionError):
+def _prepare_staging(directory: Path, outputs: dict[Path, os.stat_result | None]) -> None:
+    mode = stat.S_IMODE(directory.lstat().st_mode)
+    shared = bool(mode & 0o077)
+    if shared and (sys.platform != "linux" or any(outputs.values())):
+        raise PermissionError(f"Staging directory is not private: {directory}")
+    if mode & stat.S_IRWXU != stat.S_IRWXU:
+        # chmod can clear a foreign group's setgid. Check each file's actual group below.
+        expected = mode | stat.S_IRWXU
+        directory.chmod(expected)
+        if stat.S_IMODE(directory.lstat().st_mode) | (mode & stat.S_ISGID) != expected:
+            raise PermissionError(
+                f"Cannot set staging directory mode to {expected:#o}: {directory}"
+            )
+    if sys.platform == "darwin":
+        _check_darwin_acl(directory, "staging")
+
+    # Try the group on an empty file before consuming a one-shot iterator.
+    for target, original in outputs.items():
+        trial = directory / target.name
+        trial.touch(mode=0 if shared else 0o666, exist_ok=False)
+        info = trial.lstat()
+        # Fixed-mode Linux mounts ignore both mkdir(0700) and file mode 0.
+        if shared and (not stat.S_ISREG(info.st_mode) or not stat.S_IMODE(info.st_mode)):
+            raise PermissionError(f"Staging directory is not private: {directory}")
+        if original is None:
+            _check_directory(target.parent, trial)
+        elif info.st_gid != original.st_gid:
             try:
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-            except OSError:
-                pass
-        except OSError:
-            pass
-    if not kept:
-        try:
-            staging.rmdir()
-        except OSError:
-            pass
+                os.chown(trial, -1, original.st_gid)
+            except OSError as error:
+                raise PermissionError(
+                    f"Cannot preserve expected group {original.st_gid} for {target}"
+                ) from error
+        trial.unlink()
 
 
 @contextmanager
 def staged_write(
-    samples: Iterator[Sample], output: OutputConfig, *, sidecar_suffix: str | None = None
+    samples: Iterator[Sample], output: OutputConfig, *, source: Path | None = None
 ) -> Iterator[StagedWrite]:
-    """Yield the closed staged file, its fixed destination and the caller's logical path."""
-    # h5py is optional for recording inspection and other formats.
+    """Stage a standalone dataset or a DataPrep export with its recording and sidecar."""
     try:
         import h5py
-    except ImportError as import_error:
-        raise RuntimeError(
-            "HDF5 writer requires h5py. Install with `pip install h5py`"
-        ) from import_error
+    except ImportError as error:
+        raise RuntimeError("HDF5 writer requires h5py — install with `pip install h5py`") from error
 
     requested = Path(output.path)
     if requested.suffix not in (".h5", ".hdf5"):
         requested = requested.with_suffix(".hdf5")
     # Iteration can change cwd. Resolve the parent once but never follow a final symlink.
     destination = requested.parent.resolve() / requested.name
-    # The stream may close its input on exhaustion. Check before consuming it.
-    xattr_support = _DarwinXattrSupport()
-    outputs = {destination: _check_destination(destination, xattr_support=xattr_support)}
-    if sidecar_suffix is not None:
-        sidecar = destination.with_suffix(sidecar_suffix)
-        outputs[sidecar] = _check_destination(sidecar, xattr_support=xattr_support)
-    existing_outputs = frozenset(path for path, access in outputs.items() if access is not None)
-
+    targets = [destination]
+    if source is not None:
+        targets.insert(0, destination.with_suffix(SIDECAR_SUFFIX))
+        recording = source.stat()
+        for target in targets:
+            existing = _existing(target)
+            if existing is not None and os.path.samestat(existing, recording):
+                raise FileExistsError(f"Refusing to overwrite recording {source} via {target}")
+    support: set[bool] = set()
+    originals = {path: _check_destination(path, support) for path in targets}
     requested.parent.mkdir(parents=True, exist_ok=True)
-    check_output_directory(destination.parent)
-    # Remove directly rather than via TemporaryDirectory: CPython 3.10's onerror recurses
-    # when the parent denies removing the empty staging directory.
-    temporary = Path(mkdtemp(prefix=".hdf5-", dir=destination.parent))
+    _check_directory(destination.parent)
+    directory = Path(mkdtemp(prefix=".hdf5-", dir=destination.parent))
+    staged = directory / destination.name
+    publication = None
     try:
-        mode = stat.S_IMODE(temporary.lstat().st_mode)
-        shared = bool(mode & 0o077)
-        if shared and (sys.platform != "linux" or existing_outputs):
-            raise PermissionError(f"Staging directory is not private: {temporary}")
-        if mode & stat.S_IRWXU != stat.S_IRWXU:
-            # A restrictive umask or default ACL can leave a private staging dir unlistable.
-            expected_mode = mode | stat.S_IRWXU
-            temporary.chmod(expected_mode)
-            actual_mode = stat.S_IMODE(temporary.lstat().st_mode)
-            # Linux clears a foreign group's setgid here. Each output's group is checked below.
-            if actual_mode | (mode & stat.S_ISGID) != expected_mode:
-                raise PermissionError(
-                    f"Cannot set staging directory mode to {expected_mode:#o} "
-                    f"(got {actual_mode:#o}): {temporary}"
-                )
-        if sys.platform == "darwin":
-            # Inherited allow entries can override the staging directory's 0700 mode.
-            _check_darwin_acl(temporary, "staging")
-    except BaseException:
-        try:
-            temporary.rmdir()
-        except OSError:
-            pass
-        raise
-    retained: list[Path] = []
-    try:
-        # Samples may only be readable once, so first try each output's group on an empty file.
-        for target, access in outputs.items():
-            trial = temporary / target.name
-            # A fixed-mode mount overrides both mkdir(0700) and file creation modes. Request
-            # no permissions on the empty trial to distinguish it from ordinary shared staging.
-            trial.touch(mode=0 if shared else 0o666, exist_ok=False)
-            if shared:
-                trial_mode = trial.lstat().st_mode
-                if not stat.S_ISREG(trial_mode) or not stat.S_IMODE(trial_mode):
-                    raise PermissionError(f"Staging directory is not private: {temporary}")
-            if access is None:
-                check_output_directory(target.parent, trial)
-            elif trial.lstat().st_gid != access[0].st_gid:
-                try:
-                    os.chown(trial, -1, access[0].st_gid)
-                except OSError as error:
-                    raise PermissionError(
-                        f"Cannot preserve expected group {access[0].st_gid} for {target}"
-                    ) from error
-            trial.unlink()
-        staged = temporary / destination.name
-        with h5py.File(staged, "w") as h5:
+        _prepare_staging(directory, originals)
+        with h5py.File(staged, "x") as h5:
+            opened = staged.lstat()
             writer = _Hdf5Writer(output, h5)
+            # Standalone inputs can open the destination lazily and close it on
+            # exhaustion. Recheck while suspended at yield, only for new handles.
+            watch_inputs = source is None and originals[destination] is not None
+            kinds = h5py.h5f.OBJ_FILE | h5py.h5f.OBJ_GROUP | h5py.h5f.OBJ_DATASET
+            known_ids: set[int] = set()
             for sample in samples:
+                if watch_inputs:
+                    current_ids = {obj.id for obj in h5py.h5f.get_obj_ids(types=kinds)}
+                    if not current_ids.issubset(known_ids):
+                        _check_destination(destination, support)
+                    known_ids = current_ids
                 writer.append(sample)
+            if not writer.total_frames:
+                raise ValueError("Cannot export an empty HDF5 dataset")
             writer.flush_episode()
             writer.finalize()
-        yield StagedWrite(
-            staged=staged,
-            destination=destination,
-            requested=requested,
-            existing_outputs=existing_outputs,
-            _xattr_support=xattr_support,
-            _retained=retained,
-        )
-    finally:
-        _cleanup_staging(temporary, retained)
+        closed = staged.lstat()
+        if not os.path.samestat(opened, closed):
+            raise OSError(f"Staged dataset was replaced: {staged}")
+        publication = StagedWrite(requested, destination, staged, originals, support, closed)
+        yield publication
+    except BaseException:
+        # Only remove our files. A chmod failure can leave the directory unlistable.
+        # During recovery, a second failure must not hide the original exception.
+        for target in targets:
+            with suppress(OSError):
+                (directory / target.name).unlink()
+        if publication is None or not publication.keep_backup:
+            with suppress(OSError):
+                (directory / "previous.json").unlink()
+        with suppress(OSError):
+            directory.rmdir()
+        raise
+    else:
+        (directory / "previous.json").unlink(missing_ok=True)
+        directory.rmdir()
 
 
 def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     """Drain `samples` into a single .hdf5 file. Returns the file path."""
     with staged_write(samples, output) as publication:
-        new_dataset = publication.prepare_replacement(publication.staged, publication.destination)
-        publication.check_before_publish(new_dataset)
+        publication.prepare()
         publication.staged.replace(publication.destination)
         return publication.requested

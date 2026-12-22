@@ -25,8 +25,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from itertools import chain
 import json
+import os
 from pathlib import Path
-import shutil
 from typing import Any, Literal
 
 from dimos.imitation.dataprep.core import (
@@ -52,7 +52,6 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-_SIDECAR_SUFFIX = ".dimos_meta.json"
 
 
 def _open_recording(path: str | Path) -> Store:
@@ -65,17 +64,13 @@ def _open_recording(path: str | Path) -> Store:
     raise ValueError(f"Unsupported recording {str(source)!r}: expected a .db or .mcap artifact")
 
 
-def _sidecar_path(dataset_path: Path) -> Path:
-    if dataset_path.is_dir():
-        return dataset_path / "dimos_meta.json"
-    return dataset_path.with_suffix(_SIDECAR_SUFFIX)
-
-
 def _write_dimos_meta(
     dataset_path: Path,
     config: DataPrepConfig,
     episodes: list[Episode],
     quality_reports: list[EpisodeQualityReport],
+    *,
+    mode: Literal["w", "x"] = "w",
 ) -> None:
     """Sidecar describing how this dataset was built, recording the obs/action
     schema alongside the dataset."""
@@ -104,113 +99,86 @@ def _write_dimos_meta(
             {key: spec.dtype for key, spec in config.recording_schema.observation.items()},
             config.recording_schema.action.keys(),
         )
-    with open(_sidecar_path(dataset_path), "w") as meta_file:
+    # Directory writers keep the sidecar inside the dataset. File writers put it beside it.
+    if dataset_path.is_dir():
+        meta_path = dataset_path / "dimos_meta.json"
+    else:
+        meta_path = dataset_path.with_suffix(hdf5.SIDECAR_SUFFIX)
+    with open(meta_path, mode) as meta_file:
         json.dump(meta, meta_file, indent=2, default=str)
 
 
-def _still_staged(path: Path) -> bool:
-    """Return whether a staged file remains in staging; False only on ENOENT."""
+def _installed(staged: Path, target: Path, expected: os.stat_result) -> bool:
+    """A missing staged file alone cannot prove that the rename succeeded."""
     try:
-        path.stat()
+        staged.stat()
     except FileNotFoundError:
-        return False
-    return True
-
-
-_BackupOutcome = Literal["rollback_unverified", "restore_failed", "restore_unverified"]
-
-
-def _retain_backup(
-    publication: hdf5.StagedWrite,
-    backup: Path,
-    meta: Path,
-    error: BaseException,
-    *,
-    outcome: _BackupOutcome,
-) -> None:
-    """Keep any remaining private sidecar backup and report it without losing the cause."""
-    publication.retain(backup)
-    if outcome == "restore_unverified":
-        action = "Could not verify restoration of previous metadata"
-        location = f"check {meta} and possible backup at {backup}"
-    else:
-        action = (
-            "Failed to restore previous metadata"
-            if outcome == "restore_failed"
-            else "Could not verify rollback for"
-        )
-        location = f"previous metadata kept at {backup}"
-    message = (
-        f"{action} {meta}; {publication.destination} and {meta} may no longer match; {location}"
-    )
-    if isinstance(error, Exception):
-        raise OSError(message) from error
-    logger.error("[dataprep] %s", message)
+        try:
+            return os.path.samestat(target.lstat(), expected)
+        except FileNotFoundError:
+            return False
+    return False
 
 
 def _publish_hdf5(publication: hdf5.StagedWrite) -> None:
-    """Publish the sidecar first and commit the pair with the dataset rename.
-
-    Each replace is atomic on its own. The pair is not crash-atomic.
-    """
+    """Install JSON first. The dataset rename commits the pair, even on a late interrupt."""
+    data = publication.destination
+    meta = data.with_suffix(hdf5.SIDECAR_SUFFIX)
     staged = publication.staged
-    destination = publication.destination
-    staged_meta = _sidecar_path(staged)
-    meta = destination.parent / staged_meta.name
-    previous = staged.parent / "previous.json"
-    backup: Path | None = None
-    if meta in publication.existing_outputs and not meta.is_symlink() and meta.is_file():
-        shutil.copy2(meta, previous)
-        backup = previous
-    # Either file's permissions can change while serializing or copying the sidecar.
-    new_meta = publication.prepare_replacement(staged_meta, meta, backup=previous)
-    if new_meta is not None:
-        backup = None
-    new_dataset = publication.prepare_replacement(staged, destination)
-    publication.check_before_publish(new_meta, new_dataset)
-    meta_moved = False
-    dataset_moved = False
+    staged_meta = staged.with_suffix(hdf5.SIDECAR_SUFFIX)
+    new_meta = staged_meta.lstat()
+    original = publication.originals[meta]
+    backup = staged.parent / "previous.json" if original else None
+    if backup is not None:
+        # Keep the original inode, including its exact access rules, until commit.
+        backup.hardlink_to(meta)
+        publication.check_unchanged(meta)
+
+    meta_moved = committed = restoring = False
     try:
         staged_meta.replace(meta)
         meta_moved = True
-        staged.replace(destination)
-        dataset_moved = True
+        publication.check_unchanged(data)
+        staged.replace(data)
+        committed = True
     except BaseException:
-        if dataset_moved:
+        if committed:
             raise
-        restore_attempted = False
         try:
-            # A rename can succeed before Python raises on return. Only check
-            # the one rename whose outcome is not already known.
-            only_meta_moved = (
-                _still_staged(staged) if meta_moved else not _still_staged(staged_meta)
+            # A rename can finish before Python returns from replace().
+            rollback = (
+                not _installed(staged, data, publication.closed)
+                if meta_moved
+                else _installed(staged_meta, meta, new_meta)
             )
-            if only_meta_moved:
-                if backup is not None:
-                    restore_attempted = True
-                    backup.replace(meta)
-                else:
+            if rollback:
+                if backup is None:
                     meta.unlink()
-        except BaseException as rollback_error:
-            if backup is not None:
-                cause: BaseException = rollback_error
-                outcome: _BackupOutcome = "rollback_unverified"
-                still_present = True
-                if restore_attempted:
-                    try:
-                        still_present = _still_staged(backup)
-                    except BaseException as check_error:
-                        outcome = "restore_unverified"
-                        if not isinstance(check_error, Exception):
-                            _retain_backup(publication, backup, meta, check_error, outcome=outcome)
-                            raise
-                        if isinstance(rollback_error, Exception):
-                            cause = check_error
-                    else:
-                        outcome = "restore_failed"
-                if still_present:
-                    _retain_backup(publication, backup, meta, cause, outcome=outcome)
-            raise
+                else:
+                    restoring = True
+                    backup.replace(meta)
+        except BaseException as error:
+            publication.keep_backup = backup is not None
+            cause = error
+            action = "Could not verify rollback for"
+            location = f"previous metadata kept at {backup}" if backup else f"check {meta}"
+            if restoring and backup is not None and original is not None:
+                try:
+                    restored = _installed(backup, meta, original)
+                except BaseException as lookup:
+                    action = "Could not verify restoration of previous metadata"
+                    location = f"check {meta} and possible backup at {backup}"
+                    if isinstance(error, Exception) or not isinstance(lookup, Exception):
+                        cause = lookup
+                else:
+                    if restored:
+                        raise
+                    action = "Failed to restore previous metadata"
+            message = f"{action} {meta}. {data} and {meta} may no longer match, {location}"
+            if isinstance(cause, Exception):
+                raise OSError(message) from cause
+            logger.error("[dataprep] %s", message)
+            raise cause
         raise
 
 
@@ -334,7 +302,7 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
         samples_seen = 0
         episodes_done = 0
         total = len(valid_episodes)
-        produced: list[Episode] = []  # episodes that yielded ≥1 sample
+        produced: list[tuple[Episode, int]] = []  # episode and actual frame count
 
         def _all_samples() -> Iterator[Sample]:
             nonlocal samples_seen, episodes_done
@@ -360,7 +328,7 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                         )
                     yield sample
                 if samples_seen > before:
-                    produced.append(ep)
+                    produced.append((ep, samples_seen - before))
                 episodes_done += 1
 
             if not samples_seen:
@@ -375,17 +343,20 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                     "data during each episode before changing the synchronization contract."
                 )
 
+        builtin_hdf5 = output.format == "hdf5" and selected_writer is hdf5.write
+
         def write_metadata(path: Path) -> None:
             written = [
                 episode.model_copy(update={"id": f"ep_{index:06d}"})
-                for index, episode in enumerate(produced)
+                for index, (episode, _) in enumerate(produced)
             ]
-            _write_dimos_meta(path, config, written, quality_reports)
+            _write_dimos_meta(
+                path, config, written, quality_reports, mode="x" if builtin_hdf5 else "w"
+            )
 
         stream = _all_samples()
         # Built-in HDF5 checks both destinations before pulling the first sample.
         # Other writers still require a nonempty stream before they are called.
-        builtin_hdf5 = output.format == "hdf5" and selected_writer is hdf5.write
         if not builtin_hdf5:
             stream = chain((next(stream),), stream)
         if output.format == "lerobot":
@@ -394,8 +365,12 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                 write_metadata(Path(selected_writer(stream, staged_output)))
             dataset_path = output.path
         elif builtin_hdf5:
-            with hdf5.staged_write(stream, output, sidecar_suffix=_SIDECAR_SUFFIX) as publication:
+            with hdf5.staged_write(stream, output, source=Path(config.source)) as publication:
                 write_metadata(publication.staged)
+                publication.prepare()
+                expected = [report.emitted_frames for report in quality_reports if report.valid]
+                if [count for _, count in produced] != expected:
+                    raise RuntimeError("HDF5 frame count changed since dataset validation")
                 _publish_hdf5(publication)
                 dataset_path = publication.requested
         else:
