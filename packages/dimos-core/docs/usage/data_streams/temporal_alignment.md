@@ -165,9 +165,6 @@ plot_alignment_timeline(video_frames, lidar_scans, aligned_pairs, '{output}')
 If we loosen up our match tolerance, we might get multiple pairs matching the same lidar frame.
 
 ```python skip session=align
-video_frames.clear()
-lidar_scans.clear()
-
 aligned_pairs = align_timestamped(
     video_stream,
     lidar_stream,
@@ -180,8 +177,8 @@ print(f"Aligned pairs: {len(aligned_pairs)} out of {len(video_frames)} video fra
 ```
 
 ```results
-Video: 29 frames, Lidar: 15 scans
-Aligned pairs: 24 out of 29 video frames
+Video: 58 frames, Lidar: 30 scans
+Aligned pairs: 24 out of 58 video frames
 ```
 
 ```python skip session=align output=assets/alignment_timeline2.png
