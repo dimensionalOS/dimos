@@ -70,10 +70,9 @@ def copy_recorded_stream(
     )
     count = 0
     for obs in rows:
-        # The SQLite observation reader returns numbers inline. Other values
-        # live in the source blob store, which can be a separate file.
+        # In a mixed stream even a decoded number can come from a blob (NaN).
         blob = None
-        if not isinstance(obs._data, (int, float)) and src.blob_store is not None:
+        if src.blob_store is not None and src.metadata_store.inline_value(obs._data) is None:
             blob = src.blob_store.get(name, obs.id)
             if verify:
                 src.codec.decode(blob)

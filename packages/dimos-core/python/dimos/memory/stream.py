@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 from collections import namedtuple
+from contextlib import ExitStack
+from dataclasses import dataclass
 from functools import cache
 import sys
 import time
@@ -27,7 +29,7 @@ else:
     from typing_extensions import TypeVar
 
 from dimos.core.resource import CompositeResource
-from dimos.memory.backend import Backend
+from dimos.memory.backend import Backend, closing_rows, timestamp_bounds
 from dimos.memory.buffer import BackpressureBuffer, KeepLast
 from dimos.memory.transform import FnIterTransformer, FnTransformer, Transformer
 from dimos.memory.type.filter import (
@@ -103,6 +105,17 @@ def _nearest_align_iter(
 
         if best is not None and abs(best.ts - p.ts) <= tolerance:
             yield p.derive(data=pair_class(p, best))
+
+
+@dataclass
+class _Align(Transformer[Any, Any]):
+    other: Stream[Any, Any]
+    tolerance: float
+    pair_class: type
+
+    def __call__(self, upstream: Iterator[Observation[Any]]) -> Iterator[Observation[Any]]:
+        with closing_rows(iter(self.other)) as secondary:
+            yield from _nearest_align_iter(upstream, secondary, self.tolerance, self.pair_class)
 
 
 class Stream(CompositeResource, Generic[T, O]):
@@ -187,6 +200,8 @@ class Stream(CompositeResource, Generic[T, O]):
         """True if this stream (or any ancestor in the chain) is in live mode."""
         if self._query.live_buffer is not None:
             return True
+        if isinstance(self._transform, _Align) and self._transform.other.is_live():
+            return True
         if isinstance(self._source, Stream):
             return self._source.is_live()
         return False
@@ -196,18 +211,24 @@ class Stream(CompositeResource, Generic[T, O]):
             raise TypeError(
                 "Cannot iterate an unbound stream. Use .chain() to apply it to a real stream first."
             )
-        if isinstance(self._source, Stream):
-            return self._iter_transform()
-        # Backend handles all query application (including live if requested)
-        return cast("Iterator[O]", self._source.iterate(self._query))
+        if not isinstance(self._source, Stream):
+            # Backend handles all query application (including live if requested)
+            return cast("Iterator[O]", self._source.iterate(self._query))
 
-    def _iter_transform(self) -> Iterator[O]:
-        """Iterate a transform source, applying query filters in Python."""
-        assert isinstance(self._source, Stream) and self._transform is not None
-        it = self._transform(iter(self._source))
-        if any(isinstance(f, NearFilter) for f in self._query.filters):
-            it = self._warn_if_unposed_transform(it)
-        return cast("Iterator[O]", self._query.apply(it, live=self.is_live()))
+        return self._iter_transform(iter(self._source))
+
+    def _iter_transform(self, upstream: Iterator[Observation[Any]]) -> Iterator[O]:
+        # Filters and slices need not forward close(). Own both iterators even
+        # when a caller keeps a failed transform's traceback alive.
+        assert self._transform is not None
+        with ExitStack() as resources:
+            resources.enter_context(closing_rows(upstream))
+            transformed = self._transform(upstream)
+            if transformed is not upstream:
+                resources.enter_context(closing_rows(transformed))
+            if any(isinstance(query_filter, NearFilter) for query_filter in self._query.filters):
+                transformed = self._warn_if_unposed_transform(transformed)
+            yield from cast("Iterator[O]", self._query.apply(transformed, live=self.is_live()))
 
     def _warn_if_unposed_transform(self, it: Iterator[Observation[T]]) -> Iterator[Observation[T]]:
         """Check transformed observations as they pass through, warning only at exhaustion."""
@@ -458,12 +479,7 @@ class Stream(CompositeResource, Generic[T, O]):
         field_a, field_b = self.name, other.name
         if not field_a or not field_b or field_a == field_b:
             field_a, field_b = "primary", "secondary"
-        pair_class = _pair_class(field_a, field_b)
-
-        def _align(upstream: Iterator[Observation[Any]]) -> Iterator[Observation[Any]]:
-            return _nearest_align_iter(upstream, iter(other), tolerance, pair_class)
-
-        return self.transform(FnIterTransformer(_align))
+        return self.transform(_Align(other, tolerance, _pair_class(field_a, field_b)))
 
     def live(self, buffer: BackpressureBuffer[Observation[Any]] | None = None) -> Stream[T, O]:
         """Return a stream whose iteration never ends — backfill then live tail.
@@ -536,10 +552,25 @@ class Stream(CompositeResource, Generic[T, O]):
         return next(iter(self.limit(1)), None) is not None
 
     def get_time_range(self) -> tuple[float, float]:
-        """Return (min_ts, max_ts) for matching observations."""
-        first = self.first()
-        last = self.last()
-        return (first.ts, last.ts)
+        """Return (min_ts, max_ts) after filtering, ordering, offset and limit.
+
+        A stored live stream uses the current snapshot without waiting for new rows.
+        Raises LookupError for an empty view and TypeError for live transforms or vector searches.
+        """
+        if self.is_live() and (
+            isinstance(self._source, Stream) or self._query.search_vec is not None
+        ):
+            raise TypeError(".get_time_range() requires a finite transform or vector search.")
+        if isinstance(self._source, Backend):
+            return self._source.query_time_range(self._query)
+        order = self._query if self._query.order_field in ("ts", "id") else None
+        view = (
+            self
+            if order is None
+            else self._replace_query(order_field=None, offset_val=None, limit_val=None)
+        )
+        with closing_rows(iter(view)) as rows:
+            return timestamp_bounds(rows, order)
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes, or None if unknown or the query narrows the stream."""
