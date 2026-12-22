@@ -1,0 +1,5 @@
+# The modules of dimos-web that do not import with only what dimos-web declares, each with
+# the module it misses. Every other module of the wheel has to import. aiortc is in the
+# extra `webrtc`.
+dimos.web.relay_bridge.rtc_publisher aiortc
+dimos.web.relay_bridge.topic_video aiortc
