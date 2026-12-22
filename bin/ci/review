@@ -364,7 +364,8 @@ def check_out(job: Job) -> Change:
     def blobs(commit: str) -> dict[str, str]:
         listing = git(job, "ls-tree", "-r", "-z", commit).split("\0")
         return {
-            path: meta.split()[2] for meta, _, path in (e.partition("\t") for e in listing if e)
+            path: meta.split()[2]
+            for meta, _, path in (entry.partition("\t") for entry in listing if entry)
         }
 
     merged, at_head = blobs(job.merge), blobs(head)
@@ -375,7 +376,7 @@ def check_out(job: Job) -> Change:
         # A line number counts in the merged file. Link it in the pull request's own
         # commit where the file is the same there: that link outlives the merge ref.
         link_commit={
-            p: head if at_head.get(p) == blob else job.merge for p, blob in merged.items()
+            path: head if at_head.get(path) == blob else job.merge for path, blob in merged.items()
         },
     )
 
@@ -410,8 +411,8 @@ def box_env(job: Job, config: Config) -> dict[str, str]:
 
 
 def agent_env(job: Job, config: Config, renew: bool) -> dict[str, str]:
-    """The environment of a Codex agent. Its commands inherit it, with the job's home as HOME
-    and without the Git settings (see codex_exec)."""
+    """The environment of a Codex agent. Its commands inherit it without the Git settings
+    (see codex_exec), and with the job's home as HOME: the runner's Codex policy sets that."""
     env = own_env(job) | git_settings(GIT_HARDENING)
     # Codex's own git finds no global configuration in its home. Its commands' git
     # may read the one in theirs.
@@ -478,6 +479,7 @@ async def check_box(job: Job, config: Config) -> None:
         [ -r "$1" ] && fail "it can read this script's files ($1), next to the runner's own"
         { [ -w "$2" ] || [ -w "$(dirname "$2")" ]; } && fail "it can write .git"
         [ -n "$3" ] && [ -r "$3" ] && fail "it can read the Codex login"
+        [ -n "$3" ] && { [ -w "$3" ] || [ -w "$(dirname "$3")" ]; } && fail "it can write the Codex home"
         touch .review-box-probe 2>/dev/null || fail "it cannot write the checkout"
         rm -f .review-box-probe
         touch "$HOME/.review-box-probe" 2>/dev/null || fail "it cannot write the home ($HOME)"
@@ -659,17 +661,20 @@ def shell_command(command: str) -> str:
 
 async def check_login(job: Job, config: Config) -> str:
     """One small request through the login, renewing it if it is due. Returns what went wrong, if anything."""
-    run = await codex_exec(
-        job,
-        config,
-        "login",
-        "Reply with the single word OK.",
-        # A family has no model yet: choose_models comes after the first of these.
-        model="" if is_family(config.model) else config.model,
-        effort=config.effort,
-        renew=True,
-        timeout=180,
-    )
+    try:
+        run = await codex_exec(
+            job,
+            config,
+            "login",
+            "Reply with the single word OK.",
+            # A family has no model yet: choose_models comes after the first of these.
+            model="" if is_family(config.model) else config.model,
+            effort=config.effort,
+            renew=True,
+            timeout=180,
+        )
+    except OSError as error:
+        return f"Codex did not start: {error}"
     if run.code == 0 and run.last_message.strip():
         return ""
     detail = run.error or f"codex exec ended with {run.code}"
@@ -945,6 +950,7 @@ def prose(text: str, limit: int) -> str:
 
     def tame(part: str) -> str:
         part = part.replace("&", "&amp;").replace("<", "&lt;").replace("](", "]\\(")
+        part = part.replace("]:", "]\\:")  # no "[label]: url", which would make [label] a link
         part = re.sub(r"@(?=\w)", "@\u200b", part)
         # Issue references, in each form GitHub links: #1, GH-1, .../issues/1.
         return re.sub(r"(#|\bGH-|/(?:issues|pull|discussions)/)(?=\d)", "\\1\u200b", part)
@@ -956,8 +962,8 @@ def prose(text: str, limit: int) -> str:
             position = span.end()
         out.append(tame(line[position:]))
         tamed = "".join(out)
-        # No heading, no rule, and no "[label]: url" line that would turn [label] into a link.
-        return re.sub(r"^(\s*)(#|=+\s*$|-{3,}\s*$|\[[^\]]*\]:)", r"\1\\\2", tamed)
+        # No heading and no rule.
+        return re.sub(r"^(\s*)(#|=+\s*$|-{3,}\s*$)", r"\1\\\2", tamed)
 
     text = "".join(ch for ch in text.replace("\r\n", "\n") if ch in "\n\t" or ch.isprintable())
     if len(text) > limit:
@@ -1007,9 +1013,9 @@ def render(
                 else f"{item.status} in {duration(item.seconds)}"
             )
             counts = [
-                f"{n} {level}"
+                f"{count} {level}"
                 for level in SEVERITIES
-                if (n := sum(f.severity == level for f in item.findings))
+                if (count := sum(finding.severity == level for finding in item.findings))
             ]
             found = ", ".join(counts) or ("none" if item.status == "done" else "")
             out.append(f"| {one_line(item.reviewer.title, 60)} | {status} | {found} |")
@@ -1192,7 +1198,9 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
     async def one(index: int) -> None:
         result = reviews[index] = await review(job, config, change, reviews[index].reviewer, schema)
         name, found = result.reviewer.name, result.findings
-        counts = ", ".join(f"{sum(f.severity == s for f in found)} {s}" for s in SEVERITIES)
+        counts = ", ".join(
+            f"{sum(finding.severity == level for finding in found)} {level}" for level in SEVERITIES
+        )
         log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {result.problem}")
         if result.status != "done":
             annotate("warning", f"Reviewer {name} {result.status}: {result.problem}")

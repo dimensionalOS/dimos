@@ -33,10 +33,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # main's reviewer, never the PR's. Fetch main and the PR's merge commit
-          # into the warm copy, then run main's bin/ci/review on it.
+          # into the warm copy, then run main's bin/ci/review on it. Git gets the
+          # token in its environment: a command line is there for every user to read.
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main \
             "+$GITHUB_SHA:refs/remotes/${GITHUB_REF#refs/}"
           unset auth
           git show origin/main:bin/ci/review > "$RUNNER_TEMP/review.py"
