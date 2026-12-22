@@ -521,6 +521,8 @@ def run(
             nonlocal started
             # Workers dup2 /dev/null over the terminal fds they inherited.
             coordinator.suppress_console()
+            if coordinator.shutdown_requested:
+                return
             write_daemon_status(
                 status_fd,
                 {
@@ -555,6 +557,9 @@ def run(
             # os._exit: never unwind the launcher's typer/atexit state in a
             # forked image.
             os._exit(1)
+        if not started:
+            # Startup was cancelled. Let the launcher read EOF without a success status.
+            os.close(status_fd)
     else:
         try:
             _record(entry)

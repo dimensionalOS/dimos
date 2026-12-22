@@ -614,6 +614,49 @@ def test_daemon_reuses_identity_only_for_exec_handoff(
     assert "MCP:" not in result.output
 
 
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_console_suppression(
+    stubbed_run: dict[str, Any], tmp_path: Path, mocker: MockerFixture
+) -> None:
+    coordinator = mocker.Mock(shutdown_requested=False)
+    coordinator.suppress_console.side_effect = lambda: setattr(
+        coordinator, "shutdown_requested", True
+    )
+    mocker.patch.object(
+        lifecycle,
+        "run_coordinator",
+        side_effect=lambda *args, on_ready, **kwargs: on_ready(coordinator),
+    )
+    entry = mocker.patch.object(run_registry, "RunEntry").return_value
+    mocker.patch("dimos.core.transport_factory.session_config")
+    mocker.patch("dimos.utils.logging_config.setup_exception_handler")
+    mocker.patch("dimos.utils.cache.cache_usage_guard")
+    mocker.patch.object(lifecycle, "cache_usage_guard")
+    mocker.patch.object(lifecycle, "_record")
+    mocker.patch.object(lifecycle, "stop_recorders")
+    mocker.patch.object(lifecycle, "fork_daemon", return_value=(0, 7))
+    process = mocker.patch.object(lifecycle, "os", environ={})
+    status = mocker.patch.object(lifecycle, "write_daemon_status")
+    redirect = mocker.patch.object(lifecycle, "redirect_stdio_to_devnull")
+
+    lifecycle.run(
+        mocker.Mock(obj={}),
+        ["alpha"],
+        daemon=True,
+        disable=[],
+        choice=[],
+        config_path=tmp_path / "config",
+        local_relay=None,
+        relay_url=None,
+        show_help=False,
+    )
+
+    coordinator.suppress_console.assert_called_once_with()
+    status.assert_not_called()
+    redirect.assert_not_called()
+    process.close.assert_called_once_with(7)
+    entry.remove.assert_called_once_with()
+
+
 def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any]) -> None:
     result = CliRunner().invoke(
         main, ["--record", "sqlite", "--record-topics", "nope", "run", "alpha"]
