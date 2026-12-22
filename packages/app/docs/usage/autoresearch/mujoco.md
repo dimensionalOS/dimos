@@ -172,7 +172,8 @@ SKILL.md states the score. The default root is
 The running gateway picks up the exported skill for the next model call and for
 `/skill:` completion in open conversations. SKILL.md's metadata names the program API version as
 `code-policy-api`. An agent reads SKILL.md, checks a matching stack is up,
-then runs `python scripts/run.py` with the dimOS environment's Python; any
+then runs `python scripts/run.py` with the dimOS environment's Python. The script refuses a
+stack whose blueprint is not the validated one, unless `--blueprint` names it. Any
 program runs the same way with
 `python -m dimos.manipulation.code_policy.runner <program.py> --task "..."`. Sessions from
 before these fields existed export the blueprint, success rule, commit and

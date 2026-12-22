@@ -302,16 +302,18 @@ def _run_candidate(
                         backend.restore()
 
 
-def _stack_env() -> dict[str, str]:
+def _stack_env(blueprint: str | None = None) -> dict[str, str]:
     """This process's environment on the domain of the stack running on this machine.
 
     The default domain follows the working directory, and an exported skill runs from its
     own folder, so an unset domain falls back to the one stack that is running.
+    Exits when ``blueprint`` is given and that domain runs anything else.
     """
     adopt_workspace_pinned_domain(global_config)
     domain = global_config.domain_id
+    runs = list_runs()
     if "domain_id" not in global_config.model_fields_set:
-        running = {run.domain_id for run in list_runs() if run.domain_id is not None}
+        running = {run.domain_id for run in runs if run.domain_id is not None}
         if running and domain not in running:
             if len(running) > 1:
                 raise SystemExit(
@@ -319,6 +321,14 @@ def _stack_env() -> dict[str, str]:
                     "set DIMOS_DOMAIN_ID to the one to use"
                 )
             [domain] = running
+    if blueprint is not None:
+        found = sorted({run.blueprint for run in runs if run.domain_id == domain})
+        if found != [blueprint]:
+            raise SystemExit(
+                f"this program is for the blueprint {blueprint!r}, but domain {domain!r} runs "
+                f"{', '.join(found) or 'no stack'}. Nothing was moved. To run it on another "
+                "stack, name that stack's blueprint with --blueprint"
+            )
     env = dict(os.environ)
     set_domain_env(env, domain)
     return env
@@ -338,11 +348,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds before a kill"
     )
+    parser.add_argument("--blueprint", help="refuse to run on a stack of any other blueprint")
     args = parser.parse_args(argv)
     program: Path = args.program.resolve()
     validate_program(program.read_text())
     out: Path = args.out or Path(tempfile.mkdtemp(prefix=f"{program.stem}-"))
-    outcome = run_program(program, out, args.task, args.timeout, LIVE_BACKEND, _stack_env())
+    env = _stack_env(args.blueprint)
+    outcome = run_program(program, out, args.task, args.timeout, LIVE_BACKEND, env)
     print(f"outcome: {outcome.status} after {outcome.duration_s:.1f} s")
     if outcome.error:
         print(outcome.error)

@@ -45,13 +45,15 @@ _FIELDS = {"name", "description", "license", "compatibility", "metadata", "allow
 # The metadata key naming the program API version the program was written against.
 API_KEY = "code-policy-api"
 
-# scripts/run.py: runs the program next to it with the task from assets/validation.json.
+# scripts/run.py: runs the program next to it with the task from assets/validation.json, on a
+# stack of the blueprint it was validated on.
 _RUN_PY = '''\
 """Run this skill's program once on the DimOS stack running on this machine.
 
 Use the DimOS environment's Python. Options are those of
-python -m dimos.manipulation.code_policy.runner; --task defaults to the
-validated task.
+python -m dimos.manipulation.code_policy.runner; --task and --blueprint
+default to what the program was validated on, and a stack of any other
+blueprint is refused.
 """
 
 import json
@@ -61,8 +63,9 @@ import sys
 from dimos.manipulation.code_policy.runner import main
 
 skill = Path(__file__).resolve().parent.parent
-task = json.loads((skill / "assets" / "validation.json").read_text())["task"]
-sys.exit(main([str(skill / "scripts" / "program.py"), "--task", task, *sys.argv[1:]]))
+validated = json.loads((skill / "assets" / "validation.json").read_text())
+defaults = ["--task", validated["task"], "--blueprint", validated["blueprint"]]
+sys.exit(main([str(skill / "scripts" / "program.py"), *defaults, *sys.argv[1:]]))
 '''
 
 
@@ -264,9 +267,10 @@ def _skill_md(name: str, v: Validation, records: list[ArmTrialRecord], has_findi
         "on this machine's bus. From this folder, with the DimOS environment's Python:",
         "",
         "```bash",
-        'python scripts/run.py [--task "..."] [--out DIR] [--timeout S]',
+        'python scripts/run.py [--task "..."] [--out DIR] [--timeout S] [--blueprint NAME]',
         "```",
         "",
+        f"It refuses to move a stack whose blueprint is not {robot}, unless --blueprint names it. "
         "It prints how the program ended (completed, raised or timeout) and the trace path. "
         "`trace.jsonl` has one line per robot call; `keyframes/` holds camera frames before "
         "and after each motion. Completed is not a judged success: check the last keyframes.",

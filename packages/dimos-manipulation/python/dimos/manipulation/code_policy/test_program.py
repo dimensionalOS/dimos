@@ -214,6 +214,20 @@ def test_a_program_run_does_not_guess_between_stacks(mocker):
         runner._stack_env()
 
 
+def test_a_program_runs_only_on_a_stack_of_its_blueprint(mocker) -> None:
+    mocker.patch.object(runner, "adopt_workspace_pinned_domain")
+    config = SimpleNamespace(domain_id="folder", model_fields_set=set())
+    mocker.patch.object(runner, "global_config", config)
+    stack = mocker.Mock(domain_id="stack", blueprint="metal-sim")
+    listed = mocker.patch.object(runner, "list_runs", return_value=[stack])
+    assert runner._stack_env("metal-sim")["DIMOS_DOMAIN_ID"] == "stack"
+    with pytest.raises(SystemExit, match="'real-arm', but domain 'stack' runs metal-sim"):
+        runner._stack_env("real-arm")
+    listed.return_value = []
+    with pytest.raises(SystemExit, match="runs no stack"):
+        runner._stack_env("metal-sim")
+
+
 def test_a_program_is_killed_at_the_timeout(tmp_path: Path) -> None:
     path = tmp_path / "program.py"
     path.write_text("def run(robot, task):\n    while True:\n        pass\n")
