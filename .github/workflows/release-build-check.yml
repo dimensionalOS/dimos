@@ -1,6 +1,8 @@
 # release.yml is dispatch-only, so changes to it (including dependabot bumps of
-# pypa/cibuildwheel) merge without ever being executed. This smoke-builds one wheel
-# and the sdist at PR time so release-build breakage surfaces before release day.
+# pypa/cibuildwheel) merge without ever being executed. This builds and tests one wheel
+# of the A* extension at PR time so release-build breakage surfaces before release day.
+# The other half of the release build is bin/check-packages, which the `packages` job of
+# CI runs on every pull request.
 name: release-build-check
 
 on:
@@ -8,18 +10,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/workflows/release-build-check.yml
-      - .github/actions/build-cockpit/action.yml
-      - .github/scripts/check_sdist.py
-      - .github/scripts/wheel_smoke.py
-      - pyproject.toml
-      - setup.py
-      - MANIFEST.in
-      - web/cockpit/**
-      - web/sdk/**
-      - web/shared/**
-      - web/deno.json
-      - web/deno.lock
-      - dimos/utils/deno.py
+      - packages/dimos-astar/python/**
 
 permissions: {}
 
@@ -29,34 +20,14 @@ jobs:
     permissions:
       contents: read
     env:
-      # Keep in sync with the build-wheels env in release.yml
+      # Keep in sync with the build-astar-wheels env in release.yml
       CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
-      CIBW_TEST_COMMAND: "python {project}/.github/scripts/wheel_smoke.py"
+      CIBW_TEST_COMMAND: "python {package}/smoke.py"
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Build cockpit dist
-        uses: $/.github/actions/build-cockpit
-      - name: Build one wheel
+      - name: Build one wheel of the A* extension
         uses: pypa/cibuildwheel@v4.2.1
         with:
-          only: cp312-manylinux_x86_64
-
-  build-sdist:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-      - name: Build cockpit dist
-        uses: $/.github/actions/build-cockpit
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          prune-cache: true
-      - name: Build sdist
-        run: uv build --sdist
-      - name: Check sdist contents
-        run: python3 .github/scripts/check_sdist.py dist/*.tar.gz
+          package-dir: packages/dimos-astar/python
+          only: cp314-manylinux_x86_64
