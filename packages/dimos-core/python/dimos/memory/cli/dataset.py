@@ -32,18 +32,28 @@ from dimos.core.packages import name_missing_package
 from dimos.utils import data
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from dimos.memory.store.base import Store
+    from dimos.memory.store.mcap import StreamCodec
 
 
 class AmbiguousDatasetError(RuntimeError):
     """More than one local recording matches a dataset name."""
 
 
-def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bool = True) -> Store:
+def open_store(
+    path: str | Path,
+    *,
+    decode_metadata: bool = False,
+    read_only: bool = True,
+    legacy_codecs: Mapping[str, StreamCodec] | None = None,
+) -> Store:
     """Open an already-resolved dataset *path*, dispatching on its extension.
 
     ``decode_metadata`` trusts an .mcap channel's ``dimos.payload_type`` (see ``McapStore``).
     ``read_only`` opens SQLite without creating or changing tables.
+    ``legacy_codecs`` overrides the preset only for detected legacy Go2 topics.
     """
     s = str(path)
     if s.endswith(".mcap"):
@@ -74,10 +84,13 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
 
             # Inject only legacy channels: a mixed file's native channels must
             # still select their own codec from encoding/type metadata.
+            overrides = legacy_codecs or {}
             return McapStore(
                 path=s,
                 codecs={
-                    topic: codec for topic, codec in GO2_CODECS.items() if topic in legacy_topics
+                    topic: overrides.get(topic, codec)
+                    for topic, codec in GO2_CODECS.items()
+                    if topic in legacy_topics
                 },
                 streams={name: topic for name, topic in STREAMS.items() if topic in legacy_topics},
             )

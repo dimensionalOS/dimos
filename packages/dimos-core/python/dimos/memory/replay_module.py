@@ -194,7 +194,7 @@ class ReplayModule(Module):
         if not self.config.dataset:
             raise ValueError("no recording: pass --replay-db <memory.db>")
         path = recording_path(self.config.dataset)
-        store: Store = open_store(path)
+        store = self._open_store(path)
         self._store = store
         store.start()
         window = RecordingWindow.from_store(store, self.config.seek or 0.0, self.config.duration)
@@ -262,6 +262,10 @@ class ReplayModule(Module):
         self._reader = Thread(target=self._read, name="replay-reader", daemon=True)
         self._reader.start()
         self._buffer.wait_full(self._read_done)
+
+    @staticmethod
+    def _open_store(path: Path) -> Store:
+        return open_store(path)
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         """The recorded stream that feeds *port* (the one of the same name), or None to not replay it."""

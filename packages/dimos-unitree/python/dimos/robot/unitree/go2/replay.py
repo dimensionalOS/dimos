@@ -16,9 +16,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Lock
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field, model_validator
 from reactivex import interval
@@ -26,6 +27,7 @@ from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.memory.cli.dataset import open_store
 from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -36,7 +38,13 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.go2.connection import ConnectionConfig, GO2Connection
+from dimos.robot.unitree.go2.dds import ros
+from dimos.robot.unitree.go2.dds.codec import FnCodec
+from dimos.robot.unitree.go2.dds.store import STREAMS
 from dimos.utils.generic import classproperty
+
+if TYPE_CHECKING:
+    from dimos.memory.store.base import Store
 
 
 class Go2ReplayConfig(ConnectionConfig, ReplayModuleConfig):
@@ -83,6 +91,12 @@ class Go2Replay(ReplayModule):
         super().__init__(**kwargs)
         self._odom_lock = Lock()
         self._previous_odom: PoseStamped | None = None
+
+    @staticmethod
+    def _open_store(path: Path) -> Store:
+        # Legacy DDS records full odometry. The live odom port carries just the stamped pose.
+        pose = FnCodec(PoseStamped, lambda data: ros.decode_odometry(data).to_pose_stamped())
+        return open_store(path, legacy_codecs={STREAMS["odom"]: pose})
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         if port not in ("lidar", "odom", "color_image"):
