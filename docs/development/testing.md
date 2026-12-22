@@ -205,8 +205,3 @@ INSTALL_TEST_ROOT="$(mktemp -d)" bash scripts/test-install.sh dev
 Library mode tests this checkout's installer against the published package. Developer mode clones the current commit (commit local changes first to include them). Logs are saved in `logs/install.log` under each temporary directory.
 
 These checks disable GPU access and skip replay and sysctl changes. The temporary directory isolates the project and Python environment; apt or Homebrew packages are installed on the host. Use a disposable Ubuntu container for isolation. On macOS, these commands test Homebrew setup. On Arch, they require manually installed system dependencies because the test helper disables Nix.
-
-The independently packaged robots and simulators live under `packages/` and import as
-`packages.m20`, `packages.sim2`, and their sibling namespaces. The root uv workspace
-installs them with the `tests` group. The root pytest configuration collects both
-`dimos/` and `packages/`; their shared process-isolation fixtures live in `conftest.py`.

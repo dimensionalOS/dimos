@@ -99,6 +99,7 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | `dimos-control` | The control loop: joint and base commands at a fixed rate | `onnx` |
 | `dimos-manipulation` | Motion planning, inverse kinematics, grasping, pick and place | |
 | `dimos-simulation` | MuJoCo worlds, simulated sensors, procedural scenes | `onnx` |
+| `dimos-sim2` | sim2: USD worlds on MuJoCo or DimSim, simulated bodies and sensors | |
 | `dimos-hardware` | Camera, lidar, IMU and controller drivers | `oak` |
 | `dimos-teleop` | Teleoperation from a headset, a phone, a keyboard or over the internet | |
 | `dimos-imitation` | Demonstration recording, datasets, policies | |
@@ -106,7 +107,8 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | `dimos-unitree` | The Unitree Go2 and G1 | `dds`, `onnx` |
 | `dimos-arms` | xArm, Piper, OpenYAM, OpenArm, FR5 and the Damiao arms | `feetech` |
 | `dimos-drone` | DJI drones over MAVLink | |
-| `dimos-robots` | The Deep Robotics M20, the Galaxea R1 Pro, Alfred, the FlowBase | `onnx` |
+| `dimos-m20` | The Deep Robotics M20, real and on sim2 | `onnx` |
+| `dimos-robots` | The Galaxea R1 Pro, Alfred, the FlowBase | |
 
 What each package requires is in
 [Python package boundaries](/docs/development/packages.md#the-packages).
