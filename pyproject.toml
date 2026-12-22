@@ -10,7 +10,7 @@ dependencies = ["app"]
 
 [dependency-groups]
 # For autofix.yml
-autofix = ["ruff==0.14.3"]
+autofix = ["ruff==0.17.7"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
@@ -31,9 +31,9 @@ project-deps = [
 # conftest.py imports. The job that tests one package alone installs only this group next to
 # the package (docs/development/packages.md).
 test-tools = [
-    "pytest==8.3.5",
-    "pytest-asyncio==1.4.0",
-    "pytest-mock==3.15.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-mock==3.17.0",
     "pytest-env==1.1.5",
     "pytest-timeout==2.4.0",
     "pytest-xdist>=3.5.0",
@@ -49,7 +49,7 @@ test-tools = [
 
 tests = [
     {include-group = "test-tools"},
-    "dimos-cdrgen==0.1.0",
+    "dimos-cdrgen==0.1.2",
     "build>=1.2.2",
     "click>=8.3",  # click.testing in cli tests
     "httpx",  # the test of the model trace proxy (evals/agents/lib)
@@ -64,8 +64,8 @@ tests = [
     "maturin>=1.7",
 
     # LSP
-    "python-lsp-server[all]==1.14.0",
-    "python-lsp-ruff==2.3.0",
+    "python-lsp-server[all]==1.15.0",
+    "python-lsp-ruff==2.3.4",
 
     # The CPU build of ONNX Runtime, for the tests of the policies and the simulated worlds.
     "app[cpu]",
@@ -85,17 +85,17 @@ browser-tests = [
 
 # Lint / format / type-check tooling for the dedicated `lint` CI job.
 lint = [
-    "dimos-cdrgen==0.1.0",
+    "dimos-cdrgen==0.1.2",
     # Lint / format / type-check
-    "ruff==0.14.3",
-    "mypy==1.19.0",
+    "ruff==0.17.7",
+    "mypy==2.4.1",
     "deptry==0.25.1",
 
     "aiortc>=1.14.0",
     "ipython",
     "openai-whisper",
-    "pytest==8.3.5",
-    "pytest-mock==3.15.0",
+    "pytest==9.2.0",
+    "pytest-mock==3.17.0",
     "python-socketio>=5.16.1",
     "sounddevice>=0.5.5",
     "trimesh>=4.12",
@@ -148,7 +148,7 @@ gateway = [
     "watchfiles>=1.0",
 ]
 docs = [
-    "mkdocstrings[python]==1.0.7",
+    "mkdocstrings[python]==1.0.8",
     "mkdocs-awesome-nav>=3.3.0",
     "mkdocs-glightbox>=0.5.2",
     "mkdocs-material>=9.7.7",
@@ -182,7 +182,7 @@ override-dependencies = [
     # moondream pins pillow<11 but we need >=12.2.0 for security fixes
     # (CVE-2026-25990, CVE-2026-40192, CVE-2026-42311).
     "pillow>=12.2.0",
-    "pytest==8.3.5", # because gtsam screwed up their dev dependencies
+    "pytest==9.2.0", # because gtsam screwed up their dev dependencies
     # opentelemetry-api>=1.39 requires importlib-metadata<8.8; without this cap
     # uv picks importlib-metadata>=9 and cascades the otel stack down to 1.11.1,
     # whose stale _pb2.py files crash with protobuf>=6.
