@@ -120,4 +120,4 @@ humancli
 > explore the space
 ```
 
-The agent can call the [`observe()` skill](/docs/capabilities/agents/vision.md) to request a camera frame. It does not receive a continuous video feed.
+The agent can call the [`observe()` skill](/packages/dimos-agents/docs/capabilities/agents/vision.md) to request a camera frame. It does not receive a continuous video feed.

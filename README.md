@@ -267,8 +267,8 @@ dimos stop                                # Shut down
 
 For headset control and demonstration collection:
 
-- [Control a stationary Unitree G1 EDU’s arms with a Quest headset](docs/platforms/humanoid/g1/index.md#4-start-g1-teleoperation) using local WebXR, not the hosted broker. This does not control walking.
-- [Collect OpenYAM arm demonstrations for imitation learning](docs/capabilities/manipulation/imitation-learning.md) with an existing Quest teleoperation setup, then export the episodes as a LeRobot dataset.
+- [Control a stationary Unitree G1 EDU’s arms with a Quest headset](packages/dimos-unitree/docs/platforms/humanoid/g1/index.md#4-start-g1-teleoperation) using local WebXR, not the hosted broker. This does not control walking.
+- [Collect OpenYAM arm demonstrations for imitation learning](packages/dimos-imitation/docs/capabilities/manipulation/imitation-learning.md) with an existing Quest teleoperation setup, then export the episodes as a LeRobot dataset.
 
 # Usage
 

@@ -134,14 +134,14 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
 | `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
-| `dimos --replay run drone-basic` | Drone video and telemetry replay (requires `dimos[drone]`) |
-| `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed (requires `dimos[drone]`) |
+| `dimos --replay run drone-basic` | Drone video and telemetry replay |
+| `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
 | `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
 
-A checkout runs all of these. dimOS 0.0.16.post1 has no `oak-camera-vis`. For the xArm7 it needs its `manipulation` extra, and the command takes no `--choice`.
+A checkout runs all of these. dimOS 0.0.16.post1 has no `oak-camera-vis`. It needs its `drone` extra for the drone replays. For the xArm7 it needs its `manipulation` extra, and the command takes no `--choice`.
 
 To learn how blueprints are composed, or to write your own, see the [blueprints guide](/packages/dimos-core/docs/usage/blueprints.md).
 

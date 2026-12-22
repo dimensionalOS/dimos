@@ -2,7 +2,7 @@
 
 Use `dimos.memory` to search recorded camera frames by text and plot the matches on a map. Each point marks where the camera was, not where the object is now.
 
-This example searches an existing recording. In the [Go2 blueprints](/docs/platforms/quadruped/go2/index.md#available-blueprints), `unitree-go2-memory` adds a recorder that is disabled during replay.
+This example searches an existing recording. In the [Go2 blueprints](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md#available-blueprints), `unitree-go2-memory` adds a recorder that is disabled during replay.
 
 ## Open the recording
 
