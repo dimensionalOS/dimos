@@ -14,18 +14,23 @@
 
 """Humanoid controls from any WebXR headset, with optional body tracking."""
 
+import json
 import math
 import time
 from typing import Any, Literal
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from reactivex.disposable import Disposable
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.std_msgs.String import String
 from dimos.teleop.webxr.body_tracking import BodyTrackingMode
-from dimos.teleop.webxr.controller_types import Hand, WebXRControllerState
-from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopModule
+from dimos.teleop.webxr.controller_types import Buttons, Hand, WebXRControllerState
+from dimos.teleop.webxr.extensions import VideoArmTeleopConfig, VideoArmTeleopModule, _push_jpeg
 
 
 class HumanoidWebXRConfig(VideoArmTeleopConfig):
@@ -39,6 +44,7 @@ class HumanoidWebXRConfig(VideoArmTeleopConfig):
     body_tracking_mode: BodyTrackingMode = "optional"
     input_timeout_s: float = 1.0
     policy_switching: Literal["off", "stationary_hgpt"] = "off"
+    direct_trigger_gripper: bool = True
 
 
 class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
@@ -48,6 +54,10 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     tele_cmd_vel: Out[Twist]
     webxr_head: In[PoseStamped]
     head_pose: Out[PoseStamped]
+    left_wrist_image: In[Image]
+    right_wrist_image: In[Image]
+    teleop_status: In[String]
+    teleop_control_command: Out[String]
 
     @rpc
     def get_teleop_help(self) -> str:
@@ -98,9 +108,36 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
             "Grip + trigger controls each gripper. All four face buttons latch STOP."
         )
 
+    @rpc
+    def build(self) -> None:
+        super().build()
+        for stream, cb in (
+            (self.left_wrist_image, self._on_left_wrist_image),
+            (self.right_wrist_image, self._on_right_wrist_image),
+            (self.teleop_status, self._on_teleop_status),
+        ):
+            if stream.connection is not None or stream._transport is not None:
+                self.register_disposable(Disposable(stream.subscribe(cb)))
+
     async def handle_webxr_head(self, pose: PoseStamped) -> None:
         """Forward the raw WebXR viewer pose to the same reference owner."""
         self.head_pose.publish(pose)
+
+    def _on_left_wrist_image(self, msg: Image) -> None:
+        _push_jpeg(self, msg, self.config.wrist_jpeg_quality, channel=1)
+
+    def _on_right_wrist_image(self, msg: Image) -> None:
+        _push_jpeg(self, msg, self.config.wrist_jpeg_quality, channel=2)
+
+    def _on_teleop_status(self, msg: String) -> None:
+        with self._lock:
+            self._latest_teleop_status_json = msg.data
+        self._broadcast_text(msg.data)
+
+    def _on_control_action(self, action: str) -> None:
+        self.teleop_control_command.publish(
+            String(data=json.dumps({"action": action}, separators=(",", ":")))
+        )
 
     def _on_pose(self, msg: PoseStamped) -> None:
         """The policy task calibrates raw WebXR poses together with the headset heading."""
@@ -122,6 +159,40 @@ class HumanoidWebXRTeleopModule(VideoArmTeleopModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._was_moving = False
+        self._last_gripper_opening: dict[Hand, float | None] = {
+            Hand.LEFT: None,
+            Hand.RIGHT: None,
+        }
+
+    def _publish_gripper_commands(
+        self,
+        left: WebXRControllerState | None,
+        right: WebXRControllerState | None,
+        buttons: Buttons,
+    ) -> None:
+        """Drive Dex1 grippers directly from analog triggers (with deadband) or grip+trigger."""
+        if not self.config.direct_trigger_gripper:
+            super()._publish_gripper_commands(left, right, buttons)
+            return
+        controllers = {Hand.LEFT: left, Hand.RIGHT: right}
+        outputs = {
+            Hand.LEFT: self.left_gripper_command,
+            Hand.RIGHT: self.right_gripper_command,
+        }
+        for hand, controller in controllers.items():
+            if controller is None:
+                continue
+            trig = float(controller.trigger)
+            if not math.isfinite(trig):
+                continue
+            trig = 0.0 if trig < 0.02 else 1.0 if trig > 0.98 else round(trig, 2)
+            opening = round(1.0 - trig, 2)
+            prev = self._last_gripper_opening[hand]
+            if prev is None and trig == 0.0 and not self._gripper_is_enabled(hand, buttons):
+                continue
+            if prev != opening or self._gripper_is_enabled(hand, buttons):
+                self._last_gripper_opening[hand] = opening
+                outputs[hand].publish(Float32(data=opening))
 
     def _on_joy(self, msg: Joy) -> bool:
         """Forward stick transitions even when a whole click fits between control ticks."""

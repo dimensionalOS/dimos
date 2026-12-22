@@ -1127,3 +1127,101 @@ def test_invalid_episode_document_keeps_the_previous_hud_state(module, mocker, d
     module._on_episode_status(String(document))
     assert module._latest_episode_status == _episode_status()
     broadcast.assert_not_called()
+
+
+def test_humanoid_direct_trigger_drives_dex1_without_grip_chord_and_suppresses_idle_noise(mocker):
+    mod = HumanoidWebXRTeleopModule()
+    try:
+        left_pub = mocker.patch.object(mod.left_gripper_command, "publish")
+        right_pub = mocker.patch.object(mod.right_gripper_command, "publish")
+        mocker.patch.object(mod.teleop_buttons, "publish")
+        mocker.patch.object(mod.tele_cmd_vel, "publish")
+
+        # Idle zero triggers must not spam gripper commands before operator touches them.
+        idle_l = WebXRControllerState(is_left=True, trigger=0.005, grip=0.0)
+        idle_r = WebXRControllerState(is_left=False, trigger=0.0, grip=0.0)
+        mod._publish_button_state(idle_l, idle_r)
+        left_pub.assert_not_called()
+        right_pub.assert_not_called()
+
+        # Pulling right trigger directly (grip=0) closes right gripper proportionally.
+        pull_r = WebXRControllerState(is_left=False, trigger=0.60, grip=0.0)
+        mod._publish_button_state(idle_l, pull_r)
+        left_pub.assert_not_called()
+        right_pub.assert_called_once()
+        assert right_pub.call_args.args[0].data == pytest.approx(0.40)
+
+        # Repeating unchanged trigger doesn't spam; releasing back to 0 opens gripper once.
+        mod._publish_button_state(idle_l, pull_r)
+        assert right_pub.call_count == 1
+        mod._publish_button_state(idle_l, idle_r)
+        assert right_pub.call_count == 2
+        assert right_pub.call_args.args[0].data == pytest.approx(1.0)
+    finally:
+        mod.stop()
+
+
+async def test_multi_cam_hello_routes_tagged_channels_and_backpressures_busy_client(mocker):
+    import numpy as np
+
+    from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+
+    mod = HumanoidWebXRTeleopModule()
+    try:
+        ws = mocker.MagicMock()
+        sent: list[bytes] = []
+
+        async def record_send(data: bytes) -> None:
+            sent.append(data)
+
+        ws.send_bytes = mocker.AsyncMock(side_effect=record_send)
+        mod._ws_loop = asyncio.get_running_loop()
+        assert mod._client_connected(ws)
+        assert mod._handle_client_control_text(ws, '{"type":"client_hello","multi_cam":true}')
+
+        frame = Image(data=np.zeros((16, 16, 3), dtype=np.uint8), format=ImageFormat.RGB)
+        # Mark channel 0 busy to verify backpressure drops overlapping frames without queueing.
+        with mod._clients_lock:
+            mod._video_busy.add((ws, 0))
+        await mod.handle_color_image(frame)
+        await asyncio.sleep(0.02)
+        assert sent == []
+
+        with mod._clients_lock:
+            mod._video_busy.discard((ws, 0))
+        await mod.handle_color_image(frame)
+        mod._on_left_wrist_image(frame)
+        mod._on_right_wrist_image(frame)
+        await asyncio.sleep(0.05)
+
+        prefixes = sorted(b[:4] for b in sent)
+        assert prefixes == [b"CAM\x00", b"CAM\x01", b"CAM\x02"]
+        assert all(b[4:6] == b"\xff\xd8" for b in sent)
+    finally:
+        mod.stop()
+
+
+def test_control_action_and_client_hello_publish_teleop_control_command(mocker):
+    mod = HumanoidWebXRTeleopModule()
+    try:
+        pub = mocker.patch.object(mod.teleop_control_command, "publish")
+        ws = mocker.MagicMock()
+
+        assert mod._handle_client_control_text(ws, '{"type":"client_hello","multi_cam":true}')
+        assert pub.call_count == 1
+        assert json.loads(pub.call_args.args[0].data) == {"action": "status"}
+
+        for action in ("activate", "arm_dry_run", "disarm", "stop_motion", "estop", "status"):
+            assert mod._handle_client_control_text(
+                ws, json.dumps({"type": "control_action", "action": action})
+            )
+            assert json.loads(pub.call_args.args[0].data) == {"action": action}
+
+        # Unknown / malformed actions are rejected.
+        before = pub.call_count
+        assert not mod._handle_client_control_text(
+            ws, '{"type":"control_action","action":"rm_rf"}'
+        )
+        assert pub.call_count == before
+    finally:
+        mod.stop()

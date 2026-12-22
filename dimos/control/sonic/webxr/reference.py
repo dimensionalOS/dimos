@@ -59,7 +59,7 @@ class WebXRReference:
 
     @property
     def needs_three_point_calibration(self) -> bool:
-        return self._three_toggle and self.mode == "planner"
+        return self._three_toggle and self.mode in ("planner", "three_point_returning")
 
     def body(self, snapshot: BodyTrackingSnapshot, now: float) -> None:
         if self._frame_id is not None and snapshot.frame_id != self._frame_id:
@@ -157,7 +157,7 @@ class WebXRReference:
             self._three_toggle = False
             if self.mode == "three_point":
                 self.stop("Operator stopped three-point tracking")
-            elif self.mode == "planner":
+            elif self.mode in ("planner", "three_point_returning"):
                 try:
                     if not controllers_fresh or robot_points is None:
                         raise ValueError("Need fresh controllers and robot feedback")
@@ -188,15 +188,26 @@ class WebXRReference:
         if self._exit:
             self._exit = False
             if self.mode == "three_point":
-                policy.clear_vr_3point()
-                self.mode = "planner"
+                if self.three_point.begin_exit(now):
+                    self.mode = "three_point_returning"
+                else:
+                    policy.clear_vr_3point()
+                    self.mode = "planner"
                 return np.zeros(3, dtype=np.float32)
             elif self.mode in ("pose", "entering"):
                 policy.return_to_planner(TRANSITION_SECONDS)
                 self.mode = "returning"
         if self.mode == "three_point":
-            positions, orientations = self.three_point.targets()
+            positions, orientations = self.three_point.targets(now)
             policy.set_vr_3point(positions, orientations, t_now=now)
+        elif self.mode == "three_point_returning":
+            positions, orientations, done = self.three_point.exit_targets(now)
+            if done:
+                policy.clear_vr_3point()
+                self.mode = "planner"
+            else:
+                policy.set_vr_3point(positions, orientations, t_now=now)
+            return np.zeros(3, dtype=np.float32)
         elif self.mode in ("pose", "entering"):
             if self.stream.generation != self._applied_generation and self.stream.ready:
                 policy.set_pose_window(self.stream.fields())

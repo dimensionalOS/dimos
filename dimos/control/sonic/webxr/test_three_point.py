@@ -23,7 +23,13 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
-from dimos.teleop.webxr.three_point import ThreePointReference
+from dimos.teleop.webxr.three_point import (
+    ENTRY_RAMP_SECONDS,
+    EXIT_RAMP_SECONDS,
+    HAND_SCALE,
+    THREE_POINT_TIMEOUT,
+    ThreePointReference,
+)
 
 ROBOT = np.array(
     [[0.3, 0.2, 0.1, 0, 0, 0, 1], [0.3, -0.2, 0.1, 0, 0, 0, 1], [0, 0, 0.4, 0, 0, 0, 1]]
@@ -31,16 +37,24 @@ ROBOT = np.array(
 POSITIONS = {"left": [-0.25, 1.2, -0.3], "right": [0.25, 1.2, -0.3], "head": [0, 1.6, 0]}
 
 
-def sample(tracker, now=10.0, yaw=0.0, delta=None):
+def _expected_hand(pos, head_origin=POSITIONS["head"]):
+    dx, dy, dz = np.asarray(pos) - np.asarray(head_origin)
+    # WEBXR_TO_ROBOT: x=-z, y=-x, z=+y
+    return ROBOT[2, :3] + HAND_SCALE * np.array([-dz, -dx, dy])
+
+
+def sample(tracker, now=10.0, yaw=0.0, delta=None, head_delta=None):
     rotation = Rotation.from_euler("y", yaw, degrees=True)
     for name, position in POSITIONS.items():
-        position = np.asarray(position) + (
-            np.asarray(delta) if name == "left" and delta is not None else 0
-        )
+        offset = np.zeros(3)
+        if name == "left" and delta is not None:
+            offset = np.asarray(delta)
+        elif name == "head" and head_delta is not None:
+            offset = np.asarray(head_delta)
         pose = PoseStamped(
             ts=now,
             frame_id=name,
-            position=Vector3(*rotation.apply(position)),
+            position=Vector3(*rotation.apply(np.asarray(position) + offset)),
             orientation=Quaternion(*rotation.as_quat()),
         )
         tracker.pose(pose, now)
@@ -56,21 +70,26 @@ def click(reference, now):
 
 @pytest.mark.parametrize("yaw", [0.0, 90.0, 180.0, -90.0])
 @pytest.mark.parametrize(
-    "delta,expected",
+    "delta,expected_robot_delta",
     [([0, 0, -0.1], [0.1, 0, 0]), ([-0.1, 0, 0], [0, 0.1, 0]), ([0, 0.1, 0], [0, 0, 0.1])],
 )
-def test_controller_movement_tracks_operator_heading_not_room_heading(yaw, delta, expected):
+def test_controller_movement_tracks_operator_heading_with_anatomical_scale(
+    yaw, delta, expected_robot_delta
+):
     tracker = ThreePointReference()
     sample(tracker, yaw=yaw)
     tracker.calibrate(ROBOT, 10.0)
     sample(tracker, now=10.02, yaw=yaw, delta=delta)
     positions, orientations = tracker.targets()
-    np.testing.assert_allclose(positions.reshape(3, 3)[0], ROBOT[0, :3] + expected, atol=1e-6)
-    np.testing.assert_allclose(positions.reshape(3, 3)[1:], ROBOT[1:, :3], atol=1e-6)
+    expected_left = _expected_hand(POSITIONS["left"]) + HAND_SCALE * np.asarray(expected_robot_delta)
+    expected_right = _expected_hand(POSITIONS["right"])
+    np.testing.assert_allclose(positions.reshape(3, 3)[0], expected_left, atol=1e-6)
+    np.testing.assert_allclose(positions.reshape(3, 3)[1], expected_right, atol=1e-6)
+    np.testing.assert_allclose(positions.reshape(3, 3)[2], ROBOT[2, :3], atol=1e-6)
     np.testing.assert_allclose(orientations.reshape(3, 4), [[1, 0, 0, 0]] * 3, atol=1e-6)
 
 
-def test_controller_rotation_is_a_robot_frame_delta_not_a_joint_target():
+def test_controller_rotation_maps_canonically_to_robot_wrist_axes():
     tracker = ThreePointReference()
     sample(tracker)
     tracker.calibrate(ROBOT, 10.0)
@@ -108,87 +127,63 @@ def test_looking_around_does_not_command_the_torso_or_wrists(axis):
             10.02,
         )
     positions, orientations = tracker.targets()
-    np.testing.assert_allclose(positions.reshape(3, 3), robot[:, :3], atol=1e-6)
+    np.testing.assert_allclose(positions.reshape(3, 3)[0], _expected_hand(POSITIONS["left"]), atol=1e-6)
+    np.testing.assert_allclose(positions.reshape(3, 3)[1], _expected_hand(POSITIONS["right"]), atol=1e-6)
+    np.testing.assert_allclose(positions.reshape(3, 3)[2], robot[2, :3], atol=1e-6)
     np.testing.assert_allclose(
-        Rotation.from_quat(orientations.reshape(3, 4), scalar_first=True).as_matrix(),
-        Rotation.from_quat(robot[:, 3:]).as_matrix(),
+        Rotation.from_quat(orientations.reshape(3, 4)[2], scalar_first=True).as_matrix(),
+        Rotation.from_quat(robot[2, 3:]).as_matrix(),
         atol=1e-6,
     )
 
 
-@pytest.mark.parametrize("translation", [[0.4, 0, 0], [0, 0.2, 0], [0, 0, -0.3]])
-def test_moving_the_operator_in_the_room_does_not_move_robot_targets(translation):
+def test_leaning_head_forward_moves_torso_without_pulling_stationary_hands_backward():
     tracker = ThreePointReference()
     sample(tracker)
-    tracker.calibrate(ROBOT, 10)
-    for name, position in POSITIONS.items():
-        tracker.pose(
-            PoseStamped(ts=10.02, frame_id=name, position=np.asarray(position) + translation),
-            10.02,
-        )
-    positions, orientations = tracker.targets()
-    np.testing.assert_allclose(positions.reshape(3, 3), ROBOT[:, :3], atol=1e-6)
-    np.testing.assert_allclose(orientations.reshape(3, 4), [[1, 0, 0, 0]] * 3, atol=1e-6)
-
-
-def test_head_translation_is_a_root_proxy_not_an_independent_neck_target():
-    tracker = ThreePointReference()
-    sample(tracker)
-    tracker.calibrate(ROBOT, 10)
-    for name, position in POSITIONS.items():
-        tracker.pose(
-            PoseStamped(
-                ts=10.02,
-                frame_id=name,
-                position=np.asarray(position) + ([0, 0.2, 0] if name == "head" else [0, 0, 0]),
-            ),
-            10.02,
-        )
+    tracker.calibrate(ROBOT, 10.0)
+    # Operator leans head 10cm forward and crouches 10cm down while hands stay fixed in space.
+    sample(tracker, now=10.02, head_delta=[0.0, -0.10, -0.10])
     positions, _ = tracker.targets()
-    # With no pelvis sensor, head translation estimates root translation.
-    # Stationary hands move down relative to that root; the torso stays fixed.
-    expected = ROBOT[:, :3].copy()
-    expected[:2, 2] -= 0.2
-    np.testing.assert_allclose(positions.reshape(3, 3), expected, atol=1e-6)
+    pts = positions.reshape(3, 3)
+    # Hands stay locked at their anatomical targets instead of retracting backward.
+    np.testing.assert_allclose(pts[0], _expected_hand(POSITIONS["left"]), atol=1e-6)
+    np.testing.assert_allclose(pts[1], _expected_hand(POSITIONS["right"]), atol=1e-6)
+    # Torso/head point follows bounded lean & crouch.
+    expected_head = ROBOT[2, :3] + HAND_SCALE * np.array([0.10, 0.0, -0.10])
+    np.testing.assert_allclose(pts[2], expected_head, atol=1e-6)
 
 
-@pytest.mark.parametrize("yaw", [0, 70, -130])
-def test_wrist_rotation_keeps_world_axes_with_nonidentity_grip_and_robot_frames(yaw):
+def test_entry_and_exit_ramps_blend_smoothly_without_jumps():
     tracker = ThreePointReference()
-    room = Rotation.from_euler("y", yaw, degrees=True)
-    grip = Rotation.from_euler("xyz", [35, -20, 75], degrees=True)
-    robot = ROBOT.copy()
-    robot[0, 3:] = Rotation.from_euler("xyz", [-40, 15, 90], degrees=True).as_quat()
-    for stamp, movement in [
-        (10, Rotation.identity()),
-        (10.02, Rotation.from_euler("x", 30, degrees=True)),
-    ]:
-        for name, position in POSITIONS.items():
-            rotation = room * movement * grip if name == "left" else room
-            tracker.pose(
-                PoseStamped(
-                    ts=stamp,
-                    frame_id=name,
-                    position=room.apply(position),
-                    orientation=rotation.as_quat(),
-                ),
-                stamp,
-            )
-        if stamp == 10:
-            tracker.calibrate(robot, stamp)
-    _, orientations = tracker.targets()
-    # WebXR +X (right) is robot -Y; a 30-degree extrinsic turn must retain
-    # that physical axis regardless of the two different initial frames.
-    expected = Rotation.from_euler("y", -30, degrees=True) * Rotation.from_quat(robot[0, 3:])
-    actual = Rotation.from_quat(orientations.reshape(3, 4)[0], scalar_first=True)
-    np.testing.assert_allclose(actual.as_matrix(), expected.as_matrix(), atol=1e-6)
+    sample(tracker, now=10.0)
+    tracker.calibrate(ROBOT, 10.0)
+
+    # At t == calibrated_at, target equals entry FK exactly (zero jump).
+    pos0, orn0 = tracker.targets(now=10.0)
+    np.testing.assert_allclose(pos0.reshape(3, 3), ROBOT[:, :3], atol=1e-6)
+    np.testing.assert_allclose(orn0.reshape(3, 4), [[1, 0, 0, 0]] * 3, atol=1e-6)
+
+    # At midpoint, smoothly interpolated halfway.
+    pos_mid, _ = tracker.targets(now=10.0 + ENTRY_RAMP_SECONDS * 0.5)
+    full_pos, _ = tracker.targets(now=10.0 + ENTRY_RAMP_SECONDS + 0.1)
+    np.testing.assert_allclose(pos_mid, 0.5 * (pos0 + full_pos), atol=1e-5)
+
+    # Smooth exit ramp returns from full_pos back to entry FK.
+    assert tracker.begin_exit(now=11.0)
+    ep0, _, done0 = tracker.exit_targets(now=11.0)
+    assert not done0
+    np.testing.assert_allclose(ep0, full_pos, atol=1e-5)
+    ep_end, _, done_end = tracker.exit_targets(now=11.0 + EXIT_RAMP_SECONDS + 0.01)
+    assert done_end
+    np.testing.assert_allclose(ep_end.reshape(3, 3), ROBOT[:, :3], atol=1e-5)
 
 
 def test_duplicate_poses_do_not_extend_tracking_lease():
     tracker = ThreePointReference()
     sample(tracker)
-    tracker.pose(PoseStamped(ts=10.0, frame_id="head", position=Vector3(*POSITIONS["head"])), 10.2)
-    assert not tracker.fresh(10.2)
+    t_expire = 10.0 + THREE_POINT_TIMEOUT + 0.05
+    tracker.pose(PoseStamped(ts=10.0, frame_id="head", position=Vector3(*POSITIONS["head"])), t_expire)
+    assert not tracker.fresh(t_expire)
 
 
 def test_unmatched_or_invalid_points_cannot_calibrate():
@@ -211,28 +206,22 @@ def test_in_flight_frames_never_mix_points_or_interrupt_fresh_tracking():
     tracker = ThreePointReference()
     sample(tracker)
     tracker.calibrate(ROBOT, 10.0)
-    # Head runs ahead while two controller packets from the earlier capture
-    # arrive late. The newest-per-source implementation dropped out here.
     for stamp in (10.02, 10.04, 10.06, 10.08):
         tracker.pose(PoseStamped(ts=stamp, frame_id="head", position=Vector3(0, 1.7, 0)), stamp)
     assert tracker.fresh(10.08)
-    np.testing.assert_allclose(tracker.targets()[0], ROBOT[:, :3].reshape(9))
     for name in ("right", "left"):
         tracker.pose(
             PoseStamped(ts=10.02, frame_id=name, position=Vector3(*POSITIONS[name])), 10.09
         )
     assert tracker.fresh(10.09)
-    expected = ROBOT[:, :3].copy()
-    expected[:2, 2] -= 0.1
-    np.testing.assert_allclose(tracker.targets()[0], expected.reshape(9), atol=1e-6)
-    # Delayed completion does not restart the earliest point's lease.
-    assert not tracker.fresh(10.18)
+    # Delayed completion does not restart the earliest point's lease (10.02).
+    assert not tracker.fresh(10.02 + THREE_POINT_TIMEOUT + 0.01)
 
 
 def test_partial_new_frames_and_duplicates_cannot_hide_a_missing_controller():
     tracker = ThreePointReference()
     sample(tracker)
-    for step in range(1, 12):
+    for step in range(1, 25):
         now = 10 + step * 0.02
         for name in ("head", "left"):
             tracker.pose(
@@ -241,7 +230,7 @@ def test_partial_new_frames_and_duplicates_cannot_hide_a_missing_controller():
         tracker.pose(
             PoseStamped(ts=10, frame_id="right", position=Vector3(*POSITIONS["right"])), now
         )
-    assert not tracker.fresh(10.22)
+    assert not tracker.fresh(10.0 + THREE_POINT_TIMEOUT + 0.05)
 
 
 def test_out_of_order_complete_frames_never_roll_back_targets():
@@ -250,10 +239,11 @@ def test_out_of_order_complete_frames_never_roll_back_targets():
     tracker.calibrate(ROBOT, 10)
     sample(tracker, now=10.04, delta=[0, 0.1, 0])
     sample(tracker, now=10.02, delta=[0, -0.1, 0])
-    np.testing.assert_allclose(tracker.targets()[0][:3], [0.3, 0.2, 0.2], atol=1e-6)
+    expected = _expected_hand(POSITIONS["left"]) + HAND_SCALE * np.array([0.0, 0.0, 0.1])
+    np.testing.assert_allclose(tracker.targets()[0][:3], expected, atol=1e-6)
 
 
-def test_three_point_tracks_without_grips_and_expires_without_automatic_resume(mocker):
+def test_three_point_tracks_without_grips_and_ramps_out_cleanly_on_timeout(mocker):
     reference = WebXRReference()
     policy = mocker.Mock()
     sample(reference.three_point)
@@ -261,9 +251,11 @@ def test_three_point_tracks_without_grips_and_expires_without_automatic_resume(m
     command = np.array([0.1, 0, 0], dtype=np.float32)
     np.testing.assert_array_equal(reference.tick(policy, command, 10.0, ROBOT), command)
     assert reference.mode == "three_point"
+    # Entry frame matches ROBOT FK exactly (t=10.0, alpha=0).
     positions, orientations = policy.set_vr_3point.call_args.args
     np.testing.assert_allclose(positions, ROBOT[:, :3].reshape(9))
     np.testing.assert_allclose(orientations, np.tile([1, 0, 0, 0], 3))
+
     # An unavailable optional skeleton cannot cancel controller-only tracking.
     reference.body(
         BodyTrackingSnapshot(
@@ -271,26 +263,38 @@ def test_three_point_tracks_without_grips_and_expires_without_automatic_resume(m
         ),
         10.02,
     )
-    sample(reference.three_point, now=10.02, delta=[0, 0.1, 0])
-    reference.buttons(Buttons(), 10.02, enabled=True)
-    reference.tick(policy, command, 10.02)
+    # Advance past entry ramp so targets reach full anatomical pose.
+    for step in range(1, 35):
+        t = 10.0 + step * 0.02
+        sample(reference.three_point, now=t, delta=[0, 0.1, 0])
+        reference.buttons(Buttons(), t, enabled=True)
+        reference.tick(policy, command, t)
     assert reference.mode == "three_point"
+    expected_left = _expected_hand(POSITIONS["left"]) + HAND_SCALE * np.array([0.0, 0.0, 0.1])
     np.testing.assert_allclose(
-        policy.set_vr_3point.call_args.args[0][:3], [0.3, 0.2, 0.2], atol=1e-6
+        policy.set_vr_3point.call_args.args[0][:3], expected_left, atol=1e-5
     )
-    reference.tick(policy, command, 10.2)
+
+    # Timeout enters smooth exit ramp instead of snapping immediately.
+    t_timeout = 10.68 + THREE_POINT_TIMEOUT + 0.05
+    reference.tick(policy, command, t_timeout)
+    assert reference.mode == "three_point_returning"
+    reference.tick(policy, command, t_timeout + EXIT_RAMP_SECONDS + 0.05)
     assert reference.mode == "planner"
     policy.clear_vr_3point.assert_called_once()
-    sample(reference.three_point, now=10.22)
-    reference.buttons(held, 10.22, enabled=True)
-    reference.tick(policy, command, 10.22, ROBOT)
+
+    # Held click does not auto-resume; fresh click re-enters.
+    t_resume = t_timeout + EXIT_RAMP_SECONDS + 0.1
+    sample(reference.three_point, now=t_resume)
+    reference.buttons(held, t_resume, enabled=True)
+    reference.tick(policy, command, t_resume, ROBOT)
     assert reference.mode == "planner"
-    click(reference, 10.24)
-    reference.tick(policy, command, 10.24, ROBOT)
+    click(reference, t_resume + 0.02)
+    reference.tick(policy, command, t_resume + 0.02, ROBOT)
     assert reference.mode == "three_point"
 
 
-def test_three_point_can_stop_with_a_second_stick_click(mocker):
+def test_three_point_can_stop_with_a_second_stick_click_and_ramps_smoothly(mocker):
     reference = WebXRReference()
     policy = mocker.Mock()
     sample(reference.three_point)
@@ -298,6 +302,8 @@ def test_three_point_can_stop_with_a_second_stick_click(mocker):
     reference.tick(policy, np.zeros(3, dtype=np.float32), 10.0, ROBOT)
     click(reference, 10.02)
     reference.tick(policy, np.zeros(3, dtype=np.float32), 10.02)
+    assert reference.mode == "three_point_returning"
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 10.02 + EXIT_RAMP_SECONDS + 0.05)
     assert reference.mode == "planner"
     policy.clear_vr_3point.assert_called_once()
 

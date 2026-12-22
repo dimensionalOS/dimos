@@ -164,9 +164,12 @@ class WebXRTeleopModule(Module):
         # _clients_lock guards add/discard/snapshot of the set across the
         # uvicorn thread and the RX subscriber thread.
         self._connected_clients: set[WebSocket] = set()
+        self._multi_cam_clients: set[WebSocket] = set()
+        self._video_busy: set[tuple[WebSocket, int]] = set()
         self._clients_lock = threading.Lock()
         self._ws_loop: asyncio.AbstractEventLoop | None = None
         self._latest_episode_status: EpisodeStatus | None = None
+        self._latest_teleop_status_json: str | None = None
         self._body_report_started_at: float | None = None
         self._body_snapshots_since_report = 0
         self._body_tracking_acquired = False
@@ -214,7 +217,8 @@ class WebXRTeleopModule(Module):
                         self._note_input_source("websocket")
                         self._dispatch_binary_message(data)
                     elif text is not None:
-                        self._dispatch_text_message(text)
+                        if not self._handle_client_control_text(ws, text):
+                            self._dispatch_text_message(text)
             except WebSocketDisconnect:
                 logger.info("WebXR client disconnected")
             except Exception:
@@ -252,6 +256,38 @@ class WebXRTeleopModule(Module):
             return False
         decoder(data)
         return True
+
+    def _on_control_action(self, action: str) -> None:
+        """Override in subclasses to forward explicit UI control actions (never controller buttons)."""
+
+    def _handle_client_control_text(self, ws: WebSocket, payload: str) -> bool:
+        try:
+            parsed = json.loads(payload)
+        except ValueError:
+            return False
+        if not isinstance(parsed, dict):
+            return False
+        msg_type = parsed.get("type")
+        if msg_type == "client_hello":
+            if bool(parsed.get("multi_cam")):
+                with self._clients_lock:
+                    self._multi_cam_clients.add(ws)
+                logger.info("WebXR native multi-cam client registered")
+            self._on_control_action("status")
+            return True
+        if msg_type == "control_action":
+            action = parsed.get("action")
+            if isinstance(action, str) and action in {
+                "activate",
+                "arm_dry_run",
+                "disarm",
+                "stop_motion",
+                "estop",
+                "status",
+            }:
+                self._on_control_action(action)
+                return True
+        return False
 
     def _dispatch_text_message(self, payload: str) -> bool:
         try:
@@ -333,14 +369,19 @@ class WebXRTeleopModule(Module):
             self._reset_controller_state()
         with self._lock:
             status = self._latest_episode_status
+            teleop_status_json = self._latest_teleop_status_json
         if status is not None:
             self._broadcast_text(self._encode_episode_status(status))
+        if teleop_status_json is not None:
+            self._broadcast_text(teleop_status_json)
         return True
 
     def _client_disconnected(self, ws: WebSocket) -> None:
         with self._clients_lock:
             was_connected = ws in self._connected_clients
             self._connected_clients.discard(ws)
+            self._multi_cam_clients.discard(ws)
+            self._video_busy = {entry for entry in self._video_busy if entry[0] is not ws}
             if was_connected:
                 self._reset_controller_state()
 

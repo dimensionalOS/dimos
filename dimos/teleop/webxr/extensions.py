@@ -51,39 +51,64 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-async def _ws_send_jpeg(ws: WebSocket, data: bytes) -> None:
+async def _ws_send_jpeg(
+    module: WebXRTeleopModule, ws: WebSocket, channel: int, data: bytes
+) -> None:
     try:
         await ws.send_bytes(data)
     except Exception:
         # Client closed or write failed — drop the frame; the base /ws
         # disconnect handler evicts the dead client.
         pass
+    finally:
+        with module._clients_lock:
+            module._video_busy.discard((ws, channel))
 
 
-def _push_jpeg(module: WebXRTeleopModule, msg: Image, quality: int) -> None:
-    """JPEG-encode an Image and push it to all of module's connected /ws clients.
+def _push_jpeg(module: WebXRTeleopModule, msg: Image, quality: int, *, channel: int = 0) -> None:
+    """JPEG-encode an Image and push it to eligible /ws clients without queueing stale frames.
 
     Runs on the RX thread; sends are scheduled on the asyncio loop captured by
-    WebXRTeleopModule when the first client connected.
+    WebXRTeleopModule when the first client connected. Clients that opt into
+    ``multi_cam`` receive ``b"CAM" + bytes([channel]) + jpeg``; legacy browser
+    clients receive raw JPEG bytes for channel 0 only.
     """
-    # Snapshot clients under the lock to avoid concurrent set mutation from
-    # the uvicorn thread. Skip the encode entirely if nobody is listening.
     loop = module._ws_loop
     if loop is None:
         return
     with module._clients_lock:
-        clients = tuple(module._connected_clients)
-    if not clients:
-        return
+        if not module._connected_clients:
+            return
+        targets: list[tuple[WebSocket, bool]] = []
+        for ws in module._connected_clients:
+            is_multi = ws in module._multi_cam_clients
+            if channel > 0 and not is_multi:
+                continue
+            if (ws, channel) in module._video_busy:
+                continue
+            targets.append((ws, is_multi))
+        if not targets:
+            return
+        for ws, _ in targets:
+            module._video_busy.add((ws, channel))
 
     try:
         jpeg = msg.to_jpeg_bytes(quality=quality)
     except Exception:
+        with module._clients_lock:
+            for ws, _ in targets:
+                module._video_busy.discard((ws, channel))
         logger.exception("Failed to encode camera frame")
         return
 
-    for ws in clients:
-        asyncio.run_coroutine_threadsafe(_ws_send_jpeg(ws, jpeg), loop)
+    tagged = b"CAM" + bytes((channel,)) + jpeg if any(is_multi for _, is_multi in targets) else None
+    for ws, is_multi in targets:
+        payload = tagged if is_multi and tagged is not None else jpeg
+        try:
+            asyncio.run_coroutine_threadsafe(_ws_send_jpeg(module, ws, channel, payload), loop)
+        except Exception:
+            with module._clients_lock:
+                module._video_busy.discard((ws, channel))
 
 
 class TwistTeleopConfig(WebXRTeleopConfig):
@@ -294,7 +319,8 @@ class HandTeleopModule(ArmTeleopModule):
 class VideoArmTeleopConfig(WebXRTeleopConfig):
     """Configuration for VideoArmTeleopModule."""
 
-    video_jpeg_quality: int = 70
+    video_jpeg_quality: int = 75
+    wrist_jpeg_quality: int = 60
 
 
 class VideoArmTeleopModule(ArmTeleopModule):

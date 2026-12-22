@@ -12,14 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Calibrated head-relative wrist targets for humanoid policy adapters.
+"""Anatomical whole-body 3-point retargeting for humanoid policy adapters.
 
-NVIDIA's producer uses pelvis-relative wrists and neck from a body skeleton,
-not the viewer pose. With only two grips and a headset, pelvis and torso motion
-are unobservable. Hold the measured torso target, use head translation as a root
-proxy, and calibrate wrist displacement and grip frames against measured FK.
-Head orientation supplies heading on entry only; looking around is not a torso
-command. Full-body tracking remains the path for measured torso/leg motion.
+Maps an operator's standing room-anchored head and both hands directly into the
+humanoid's pelvis-relative 3-point VR targets with proportional human-to-G1
+scaling, bounded torso lean/crouch from head translation, canonical 1:1 wrist
+orientation, and smooth cubic entry/exit ramps.
 """
 
 from __future__ import annotations
@@ -35,14 +33,45 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.teleop.utils.teleop_transforms import WEBXR_TO_ROBOT_FRAME
 
 POINT_NAMES = ("left", "right", "head")
-THREE_POINT_TIMEOUT = 0.15
+THREE_POINT_TIMEOUT = 0.35
 MAX_PENDING_FRAMES = 16
+HAND_SCALE = 0.78
+ENTRY_RAMP_SECONDS = 0.6
+EXIT_RAMP_SECONDS = 0.6
+
+_HAND_MIN = np.array([-0.15, -0.55, -0.25], dtype=np.float64)
+_HAND_MAX = np.array([0.58, 0.55, 0.58], dtype=np.float64)
+_HEAD_DELTA_MIN = np.array([-0.12, -0.15, -0.24], dtype=np.float64)
+_HEAD_DELTA_MAX = np.array([0.22, 0.15, 0.08], dtype=np.float64)
 
 PoseSample = tuple[NDArray[np.float64], Rotation, float, float]
 
 
+def _smoothstep(u: float) -> float:
+    x = max(0.0, min(1.0, u))
+    return x * x * (3.0 - 2.0 * x)
+
+
+def _slerp_rotations(start: Rotation, end: Rotation, alpha: float) -> Rotation:
+    if alpha <= 0.0:
+        return start
+    if alpha >= 1.0:
+        return end
+    rel = end * start.inv()
+    return Rotation.from_rotvec(rel.as_rotvec() * alpha) * start
+
+
 class ThreePointReference:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        hand_scale: float = HAND_SCALE,
+        entry_ramp_seconds: float = ENTRY_RAMP_SECONDS,
+        exit_ramp_seconds: float = EXIT_RAMP_SECONDS,
+    ) -> None:
+        self.hand_scale = float(hand_scale)
+        self.entry_ramp_seconds = float(entry_ramp_seconds)
+        self.exit_ramp_seconds = float(exit_ramp_seconds)
         self.reset()
 
     def reset(self) -> None:
@@ -50,8 +79,11 @@ class ThreePointReference:
         self._pending: dict[float, dict[str, PoseSample]] = {}
         self._capture_ts = -math.inf
         self._calibration: (
-            tuple[NDArray[np.float64], Rotation, NDArray[np.float64], Rotation] | None
+            tuple[NDArray[np.float64], NDArray[np.float64], Rotation, Rotation, float] | None
         ) = None
+        self._last_positions: NDArray[np.float64] | None = None
+        self._last_orientations: Rotation | None = None
+        self._exit_start: tuple[NDArray[np.float64], Rotation, float] | None = None
         self.reason: str | None = None
         self._receipts: dict[str, tuple[float, float | None]] = {}
         self._received = self._ignored = self._invalid = self._completed = 0
@@ -122,7 +154,7 @@ class ThreePointReference:
         return True
 
     def calibrate(self, robot_points: NDArray[np.float64], now: float) -> None:
-        """Align the three tracked points to root-relative robot FK once on entry."""
+        """Anchor standing head position, forward heading, and entry FK once on entry."""
         if not self.fresh(now):
             raise ValueError(self.reason)
         if robot_points.shape != (3, 7) or not np.isfinite(robot_points).all():
@@ -133,38 +165,95 @@ class ThreePointReference:
         if np.linalg.norm(forward[:2]) < 0.2:
             raise ValueError("Look forward to calibrate three-point tracking")
         heading = Rotation.from_euler("z", -math.atan2(forward[1], forward[0])) * basis
-        positions = np.stack([self._poses[name][0] for name in POINT_NAMES])
-        rotations = Rotation.concatenate([self._poses[name][1] for name in POINT_NAMES[:2]])
-        # XR grip axes are not SMPL wrist axes. Resolve their fixed local mount
-        # on entry instead of treating raw grip quaternions as skeleton poses.
-        grip_to_wrist = (heading * rotations).inv() * Rotation.from_quat(robot_points[:2, 3:])
-        self._calibration = (
-            positions[:2] - positions[2],
-            grip_to_wrist,
-            robot_points.copy(),
-            heading,
-        )
+        head_origin = self._poses["head"][0].copy()
+        self._calibration = (head_origin, robot_points.copy(), heading, basis.inv(), now)
+        self._last_positions = robot_points[:, :3].copy()
+        self._last_orientations = Rotation.from_quat(robot_points[:, 3:])
+        self._exit_start = None
         self.reason = None
 
-    def targets(self) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    def targets(self, now: float | None = None) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
         if self._calibration is None:
             raise ValueError("Three-point tracking has not been calibrated")
-        initial_relative_positions, grip_to_wrist, robot, heading = self._calibration
+        head_origin, robot_entry, heading, basis_inv, calibrated_at = self._calibration
         positions = np.stack([self._poses[name][0] for name in POINT_NAMES])
         rotations = Rotation.concatenate([self._poses[name][1] for name in POINT_NAMES[:2]])
-        position_targets = robot[:, :3].copy()
-        position_targets[:2] += heading.apply(
-            positions[:2] - positions[2] - initial_relative_positions
+        robot_head_0 = robot_entry[2, :3]
+
+        rel_hands = heading.apply(positions[:2] - head_origin)
+        hand_targets = np.clip(
+            robot_head_0 + self.hand_scale * rel_hands,
+            _HAND_MIN,
+            _HAND_MAX,
         )
-        # Equivalent to NVIDIA's offset * calibrated_wrist once the grip's
-        # local frame is aligned: the initial aligned wrist is already robot FK,
-        # so that offset is identity. Preserve the physical world rotation axes.
-        orientation_targets = Rotation.concatenate(
-            [heading * rotations * grip_to_wrist, Rotation.from_quat(robot[2, 3:])]
+        rel_head = heading.apply(positions[2] - head_origin)
+        head_delta = np.clip(self.hand_scale * rel_head, _HEAD_DELTA_MIN, _HEAD_DELTA_MAX)
+        target_positions = np.vstack([hand_targets, (robot_head_0 + head_delta)[None, :]])
+
+        # Canonical 1:1 wrist orientation in robot pelvis frame via similarity
+        # transform (heading * R_grip * basis^-1): controller held upright pointing
+        # forward maps to robot wrist identity (+X forward, +Y left, +Z up).
+        target_orientations = Rotation.concatenate(
+            [heading * rotations * basis_inv, Rotation.from_quat(robot_entry[2, 3:])]
         )
+
+        if now is None or self.entry_ramp_seconds <= 0.0:
+            alpha = 1.0
+        else:
+            alpha = _smoothstep((now - calibrated_at) / self.entry_ramp_seconds)
+
+        if alpha < 1.0:
+            entry_positions = robot_entry[:, :3]
+            entry_orientations = Rotation.from_quat(robot_entry[:, 3:])
+            out_positions = (1.0 - alpha) * entry_positions + alpha * target_positions
+            out_orientations = _slerp_rotations(entry_orientations, target_orientations, alpha)
+        else:
+            out_positions = target_positions
+            out_orientations = target_orientations
+
+        self._last_positions = out_positions.copy()
+        self._last_orientations = out_orientations
         return (
-            position_targets.astype(np.float32).reshape(9),
-            orientation_targets.as_quat(scalar_first=True).astype(np.float32).reshape(12),
+            out_positions.astype(np.float32).reshape(9),
+            out_orientations.as_quat(scalar_first=True).astype(np.float32).reshape(12),
+        )
+
+    def begin_exit(self, now: float) -> bool:
+        """Start a smooth return from the last commanded 3-point target back to entry FK."""
+        if (
+            self._calibration is None
+            or self._last_positions is None
+            or self._last_orientations is None
+            or self.exit_ramp_seconds <= 0.0
+        ):
+            self._exit_start = None
+            return False
+        self._exit_start = (self._last_positions.copy(), self._last_orientations, now)
+        return True
+
+    def exit_targets(
+        self, now: float
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32], bool]:
+        """Step the smooth exit ramp back toward entry FK; returns (pos, orn, done)."""
+        if self._calibration is None or self._exit_start is None:
+            raise ValueError("Three-point exit ramp is not active")
+        _, robot_entry, _, _, _ = self._calibration
+        start_pos, start_orn, started_at = self._exit_start
+        phase = (now - started_at) / self.exit_ramp_seconds
+        alpha = _smoothstep(phase)
+        goal_pos = robot_entry[:, :3]
+        goal_orn = Rotation.from_quat(robot_entry[:, 3:])
+        out_positions = (1.0 - alpha) * start_pos + alpha * goal_pos
+        out_orientations = _slerp_rotations(start_orn, goal_orn, alpha)
+        self._last_positions = out_positions.copy()
+        self._last_orientations = out_orientations
+        done = phase >= 1.0
+        if done:
+            self._exit_start = None
+        return (
+            out_positions.astype(np.float32).reshape(9),
+            out_orientations.as_quat(scalar_first=True).astype(np.float32).reshape(12),
+            done,
         )
 
     def status(self, now: float) -> dict[str, Any]:
