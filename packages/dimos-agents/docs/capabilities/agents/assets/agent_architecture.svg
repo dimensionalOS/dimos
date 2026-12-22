@@ -1,0 +1,28 @@
+<svg xmlns='http://www.w3.org/2000/svg' style='font-size:initial;' class="pikchr" viewBox="0 0 1325.41 167" data-pikchr-date="20260403102956">
+<path d="M9.66,159.84L347.955,159.84A7.5 7.5 0 0 0 355.455 152.34L355.455,81.66A7.5 7.5 0 0 0 347.955 74.16L9.66,74.16A7.5 7.5 0 0 0 2.16 81.66L2.16,152.34A7.5 7.5 0 0 0 9.66 159.84Z"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="178.808" y="106.92" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">humancli / cockpit chat</text>
+<text x="178.808" y="127.08" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">dimos agent-send</text>
+<polygon points="477.855,117 466.335,121.32 466.335,112.68" style="fill:rgb(255,255,255)"/>
+<path d="M355.455,117L472.095,117"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="416.655" y="105.3" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">human_input</text>
+<text x="416.655" y="128.7" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">In[str]</text>
+<path d="M485.355,159.84L754.128,159.84A7.5 7.5 0 0 0 761.628 152.34L761.628,81.66A7.5 7.5 0 0 0 754.128 74.16L485.355,74.16A7.5 7.5 0 0 0 477.855 81.66L477.855,152.34A7.5 7.5 0 0 0 485.355 159.84Z"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="619.741" y="106.92" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">Agent</text>
+<text x="619.741" y="127.08" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">LangGraph + LLM</text>
+<path d="M898.728,159.84L1121.87,159.84A7.5 7.5 0 0 0 1129.37 152.34L1129.37,81.66A7.5 7.5 0 0 0 1121.87 74.16L898.728,74.16A7.5 7.5 0 0 0 891.228 81.66L891.228,152.34A7.5 7.5 0 0 0 898.728 159.84Z"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="1010.3" y="106.92" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">@skill methods</text>
+<text x="1010.3" y="127.08" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">on any Module</text>
+<polygon points="1201.37,117 1189.85,121.32 1189.85,112.68" style="fill:rgb(255,255,255)"/>
+<path d="M1129.37,117L1195.61,117"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<path d="M1208.87,145.728L1315.75,145.728A7.5 7.5 0 0 0 1323.25 138.228L1323.25,95.772A7.5 7.5 0 0 0 1315.75 88.272L1208.87,88.272A7.5 7.5 0 0 0 1201.37 95.772L1201.37,138.228A7.5 7.5 0 0 0 1208.87 145.728Z"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="1262.31" y="117" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">Robot</text>
+<polygon points="891.228,98.28 879.708,102.6 879.708,93.96" style="fill:rgb(255,255,255)"/>
+<path d="M761.628,98.28L885.468,98.28"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="826.428" y="86.58" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">skill call (RPC)</text>
+<polygon points="761.628,135.72 773.148,131.4 773.148,140.04" style="fill:rgb(255,255,255)"/>
+<path d="M891.228,135.72L767.388,135.72"  style="fill:none;stroke-width:2.16;stroke:rgb(255,255,255);" />
+<text x="826.428" y="147.42" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">result</text>
+<polygon points="178.808,74.16 174.488,62.64 183.128,62.64" style="fill:rgb(255,255,255)"/>
+<path d="M619.741,74.16L619.741,2.16L178.808,2.16L178.808,68.4"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,255,255);" />
+<text x="399.275" y="26.46" text-anchor="middle" fill="rgb(255,255,255)" dominant-baseline="central">agent: Out[BaseMessage]</text>
+</svg>
