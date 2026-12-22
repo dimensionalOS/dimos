@@ -188,7 +188,9 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         () = writer_failed.notified() => "the writer stopped",
     };
     // The state file can fail on the same full disk. Still join the writer for the original error.
-    let finishing = write_state(&config.state, "finishing");
+    if let Err(error) = write_state(&config.state, "finishing") {
+        warn!(%error, "could not write the finishing state");
+    }
     info!(reason, "finishing the recording");
 
     health.abort();
@@ -205,7 +207,6 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         .take()
         .expect("the recording is finished once");
     let stats = recorder.finish()?;
-    finishing?;
     info!(
         written = stats.keys.values().map(|key| key.written).sum::<u64>(),
         dropped =
