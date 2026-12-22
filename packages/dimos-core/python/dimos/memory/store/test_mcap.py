@@ -30,6 +30,7 @@ from dimos.memory.store.mcap import InvalidMcapError, McapStore
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.builtin_interfaces.Time import Time as LcmTime
 from dimos.msgs.raw.std_msgs.String import String as LcmString
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -151,9 +152,19 @@ def test_recorder_channels_decode_from_their_metadata(tmp_path: Path) -> None:
         assert store.stream("outside").first().data == imu.lcm_encode()
 
 
-@pytest.mark.parametrize("encoding", ["lcm", "lz4+lcm"])
-def test_generated_lcm_channel_decodes_from_native_metadata(tmp_path, encoding):
-    expected = LcmString("ready")
+@pytest.mark.parametrize(
+    ("encoding", "package", "decode_metadata", "expected"),
+    [
+        ("lcm", "dimos.msgs.raw", False, LcmString("ready")),
+        ("lz4+lcm", "dimos.msgs.raw", False, LcmString("ready")),
+        ("lcm", "lcm_msgs", False, LcmString("ready")),
+        ("lcm", "dimos_lcm", True, LcmString("ready")),
+        ("lz4+lcm", "dimos_lcm", False, LcmTime(42, 7)),
+    ],
+)
+def test_generated_lcm_channel_decodes_from_native_metadata(
+    tmp_path, encoding, package, decode_metadata, expected
+):
     path = tmp_path / "generated.mcap"
     payload_type = type(expected)
     codec = LcmCodec(payload_type)
@@ -166,7 +177,7 @@ def test_generated_lcm_channel_decodes_from_native_metadata(tmp_path, encoding):
             message_encoding=encoding,
             schema_id=0,
             metadata={
-                "dimos.payload_type": f"{payload_type.__module__}.{payload_type.__qualname__}",
+                "dimos.payload_type": f"{package}.{expected.msg_name}.{payload_type.__name__}",
                 "dimos.observation_time": "publish_time",
             },
         )
@@ -178,11 +189,11 @@ def test_generated_lcm_channel_decodes_from_native_metadata(tmp_path, encoding):
         )
         writer.finish()
 
-    with McapStore(path=str(path)) as store:
+    with McapStore(path=str(path), decode_metadata=decode_metadata) as store:
         observation = store.streams.status.first()
         assert observation.ts == 12.5
         assert type(observation.data) is payload_type
-        assert observation.data.data == expected.data
+        assert observation.data.lcm_encode() == expected.lcm_encode()
         assert "raw bytes" not in store.summary()
 
 
