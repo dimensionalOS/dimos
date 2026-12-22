@@ -146,6 +146,28 @@ directories. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 
+Export five seconds of a SQLite recording without opening the viewer or
+publishing to the bus.
+
+```bash
+dimos mem rerun memory.db --seek 30 --seconds 5 --no-gui --out incident.rrd
+```
+
+`--seek` counts from the earliest observation across all streams in a `.db`.
+The clip includes 30 seconds and excludes 35 seconds. Its timeline starts at
+the requested cut, so a missing first image leaves a gap. Omit `--seconds`
+to export the rest. The clip carries forward the last known transforms and
+matching camera intrinsics. A compressed image stream gets calibration only
+if its first valid image in the clip matches the camera's frame ID and pixel
+dimensions. Calibration waits for the camera's own transform if it first
+appears later. Compressed video may start at the next keyframe.
+
+With `--seek` (including `--seek 0`), `--seconds` must be positive. Without
+`--seek`, both `.db` and `.mcap` keep the full recording by default and
+`--seconds` includes the endpoint measured from the first renderable arrivals.
+Choose a regular output file separate from the recording and its payloads.
+Output symlinks are refused. An empty clip leaves an existing export intact.
+
 View contents of the memory by stream:
 ```console
 $ dimos mem summary recordings/<run-id>/memory.db

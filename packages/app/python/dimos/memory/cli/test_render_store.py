@@ -18,14 +18,18 @@
 The tests use those two packages together, so the file belongs to the application.
 """
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import numpy as np
+import pytest
 from pytest_mock import MockerFixture
 import rerun as rr
 from rerun.experimental import RrdReader
 from typer.testing import CliRunner
 
+from dimos.memory.blobstore.file import FileBlobStore
 from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.render import render_store
 from dimos.memory.cli.test_render import _image, _info, _tf
@@ -34,6 +38,7 @@ from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.shape_msgs.TriangleMesh import TriangleMesh
@@ -149,6 +154,142 @@ def test_rerun_seconds_keeps_in_window_frames_stored_out_of_order(tmp_path: Path
 
     assert result.exit_code == 0, result.output
     assert _depth_frames(out) == {-0.25: 1005, 0.0: 1000, 0.75: 1001, 0.9921875: 1003, 1.0: 1004}
+
+
+def test_seek_partitions_arrivals_from_earliest_observation(tmp_path: Path) -> None:
+    source, out = tmp_path / "memory.db", tmp_path / "clip.rrd"
+    with SqliteStore(path=source) as store:
+        raw = store.stream("raw", bytes)
+        raw.append(b"later", ts=5.0)
+        raw.append(b"origin", ts=4.2)
+        depth = store.stream("depth", Image, codec=LcmCodec(Image))
+        for value in (48, 45, 47, 46, 49):
+            pixels = np.full((3, 4), value, dtype=np.uint16)
+            depth.append(Image.from_numpy(pixels, format=ImageFormat.DEPTH16), ts=value / 10)
+
+    with SqliteStore(path=source, read_only=True) as store:
+        render_store(store, out=str(out), seek=0.4, seconds=0.2, no_gui=True)
+        assert _depth_frames(out) == {0.0: 46, 0.1: 47}
+        render_store(store, out=str(out), seek=0.6, no_gui=True)
+        assert _depth_frames(out) == {0.0: 48, 0.1: 49}
+
+
+def _times(out: Path, entity: str, component: str) -> list[float]:
+    chunks = RrdReader(out).stream().filter(content=entity, components=component)
+    return sorted(
+        ns / 1e9
+        for chunk in chunks
+        for ns in chunk.to_record_batch()["time"].to_numpy().astype(np.int64)
+    )
+
+
+@pytest.mark.parametrize("seek,info_frame", [(None, "eye"), (None, "link"), (2.0, "eye")])
+def test_compressed_copies_preserve_camera_pairing_and_time(
+    tmp_path: Path, seek: float | None, info_frame: str
+) -> None:
+    out = tmp_path / "camera.rrd"
+    info = _info(info_frame)
+    image = Image(data=np.zeros((info.height, info.width, 3), np.uint8), frame_id="eye")
+    with SqliteStore(path=tmp_path / "camera.db") as store:
+        store.stream("info", CameraInfo).append(info, ts=10.0)
+        store.stream("raw", Image).append(image, ts=12.0)
+        store.stream("jpeg", CompressedImage).append(CompressedImage.from_image(image), ts=12.0)
+        small = CompressedImage.from_image(image, max_width=320)
+        store.stream("small", CompressedImage).append(small, ts=12.0)
+        store.stream("tf", TFMessage).append(_tf("eye", 12.0), ts=12.0)
+        render_store(store, out=str(out), seek=seek, seconds=1, no_gui=True)
+
+    for entity in ("/raw", "/jpeg", "/small"):
+        assert _times(out, entity, "EncodedImage:blob") == [0.0]
+    assert _times(out, "/raw", "Pinhole:parent_frame") == [0.0]
+    assert _times(out, "/small", "Pinhole:parent_frame") == []
+    assert _times(out, "/jpeg", "Pinhole:parent_frame") == ([] if seek is None else [0.0])
+
+
+def test_seek_carries_camera_state_without_backdating_transforms(tmp_path: Path) -> None:
+    source, out = tmp_path / "cameras.db", tmp_path / "clip.rrd"
+    with SqliteStore(path=source) as store:
+        for name in ("front", "rear"):
+            store.stream(f"{name}_info", CameraInfo).append(_info(name), ts=10.0)
+            store.stream(name, Image).append(_image(name), ts=12.5)
+        store.stream("front", Image).append(_image("front"), ts=12.0)
+        tf = store.stream("tf", TFMessage)
+        tf.append(_tf("front", 1.0), ts=11.0)
+        tf.append(_tf("rear", 12.75), ts=12.75)
+        tf.append(TFMessage(_tf("rear", 13.0)[0], _tf("rear", 12.25)[0]), ts=11.875)
+
+    with SqliteStore(path=source, read_only=True) as store:
+        render_store(store, out=str(out), seek=2, seconds=1, no_gui=True)
+        assert _times(out, "/front", "Transform3D:parent_frame") == [0.0]
+        assert _times(out, "/front", "Pinhole:parent_frame") == [0.0]
+        assert _times(out, "/tf_links/front", "Transform3D:translation") == [0.0]
+        assert _times(out, "/rear", "Pinhole:parent_frame") == [0.25]
+        assert _times(out, "/tf_links/rear", "Transform3D:translation") == [0.25, 0.75]
+        before = out.read_bytes()
+        with pytest.raises(ValueError, match="No renderable"):
+            render_store(store, out=str(out), seek=1.5, seconds=0.5, no_gui=True)
+        assert out.read_bytes() == before
+
+
+@pytest.mark.parametrize("has_pose", [True, False])
+def test_seek_static_pinhole_requires_no_tf(tmp_path: Path, has_pose: bool) -> None:
+    source, out = tmp_path / "camera.db", tmp_path / "clip.rrd"
+    with SqliteStore(path=source) as store:
+        store.stream("info", CameraInfo).append(_info("eye"), ts=10.0)
+        store.stream("image", Image).append(_image("eye"), ts=12.125)
+        # The message arrives inside [12, 13), but the pose is usable only at 13.
+        message = _tf("eye", 13.0) if has_pose else TFMessage()
+        store.stream("tf", TFMessage).append(message, ts=12.75)
+        render_store(store, out=str(out), seek=2, seconds=1, no_gui=True)
+
+    assert _times(out, "/image", "EncodedImage:blob") == [0.125]
+    pins = list(RrdReader(out).stream().filter(content="/image", components="Pinhole:parent_frame"))
+    if has_pose:
+        assert not pins
+    else:
+        assert len(pins) == 1 and "time" not in pins[0].to_record_batch().schema.names
+
+
+def test_seek_missing_first_image_keeps_clock_and_matching_calibration(tmp_path: Path) -> None:
+    source, out = tmp_path / "camera.db", tmp_path / "clip.rrd"
+    with SqliteStore(path=source) as store:
+        images = store.stream("image", Image, eager_blobs=True)
+        first = images.append(_image("eye"), ts=10.0)
+        images.append(_image("eye"), ts=11.0)
+        store.stream("info", CameraInfo).append(_info("eye"), ts=10.5)
+    with closing(sqlite3.connect(source)) as conn, conn:
+        conn.execute("DELETE FROM image_blob WHERE id = ?", (first.id,))
+
+    with SqliteStore(path=source, read_only=True) as store:
+        render_store(store, out=str(out), seek=0, no_gui=True)
+        assert _times(out, "/image", "EncodedImage:blob") == [1.0]
+        assert _times(out, "/image", "Pinhole:parent_frame") == [0.5]
+        assert store.stream("image").first().ts == 11.0
+
+
+def test_export_refuses_source_aliases_before_save(tmp_path: Path, mocker: MockerFixture) -> None:
+    source, root = tmp_path / "capture.db", tmp_path / "blobs"
+    with FileBlobStore(root=str(root)) as blobs, SqliteStore(path=source) as store:
+        row = store.stream("image", Image, blob_store=blobs).append(_image("eye"), ts=1.0)
+    slot = root / "image" / f"{row.id}.bin"
+    payload = source.with_suffix(".rrd")
+    slot.rename(payload)
+    slot.symlink_to(payload)
+    alias, link = tmp_path / "hard.rrd", tmp_path / "link.rrd"
+    alias.hardlink_to(source)
+    link.symlink_to(source)
+    original = source.read_bytes(), payload.read_bytes()
+    save = mocker.patch.object(rr, "save", side_effect=AssertionError("unsafe write"))
+    with SqliteStore(path=source, read_only=True) as store:
+        for target in (alias, link, source, slot, payload, None):
+            out = str(target) if target else None
+            with pytest.raises(ValueError, match="source"):
+                render_store(store, out=out, no_gui=True)
+            with pytest.raises(ValueError, match="source"):
+                render_store(store, out=out, seek=0, no_gui=True)
+    save.assert_not_called()
+    assert (source.read_bytes(), payload.read_bytes()) == original
+    assert alias.samefile(source) and link.is_symlink() and slot.is_symlink()
 
 
 def test_render_store_nothing_renderable(tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
