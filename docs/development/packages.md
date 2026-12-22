@@ -139,7 +139,7 @@ that move.
 | Package | Owns, of today's `dimos/` | Requires, besides core | Main weight |
 |---|---|---|---|
 | `dimos-core` | `core`, `protocol`, `msgs`, `messages`, `types`, `utils`, `spec`, `memory`, `porcelain`, `cli`, `hosted`, `__init__.py`, `constants.py`, `robot/assets`, the blueprint registry, the files in the folders of other packages that its own code imports, such as `@skill` and the detection types | nothing | Open3D 1.1 GB, OpenCV 0.2 GB |
-| `dimos-contracts` | the Spec protocols, value types and helpers that packages share (rule 3), in the folders `agents`, `hardware`, `mapping`, `navigation`, `perception` and `visualization` | None | |
+| `dimos-contracts` | the Spec protocols, value types and helpers that packages share (rule 3), in the folders `agents`, `hardware`, `mapping`, `navigation`, `perception`, `teleop` and `visualization` | None | |
 | `dimos-visualization` | `visualization`, including the Rerun bridge, its websocket server, the URDF loader | None | rerun-sdk, dimos-viewer |
 | `dimos-mapping` | `mapping` | None | numba |
 | `dimos-navigation` | `navigation` | mapping, astar | gtsam (backend `pgo`) |
@@ -153,7 +153,7 @@ that move.
 | `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper (extra `whisper`) |
-| `dimos-teleop` | `teleop` | control | fastapi, pygame |
+| `dimos-teleop` | `teleop` without the process of a keyboard window | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
 | `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | web | pymavlink |
