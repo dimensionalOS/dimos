@@ -46,6 +46,7 @@ import stat
 import sys
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -533,6 +534,33 @@ def _access_acl(path: Path) -> bytes | None:
         return None
 
 
+def _new_file_access(path: Path) -> tuple[int, bytes | _XattrState | None]:
+    """Keep unsupported ACLs distinct from a supported filesystem reporting no ACL."""
+    mode = path.lstat().st_mode
+    if not hasattr(os, "getxattr"):
+        return mode, _XattrState.UNSUPPORTED
+    try:
+        return mode, _access_acl(path)
+    except OSError as error:
+        if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+        return mode, _XattrState.UNSUPPORTED
+
+
+def _probe_linux_access(parent: Path) -> tuple[int, bytes | _XattrState | None]:
+    # HDF5 and open(..., "w") both request 0666. Let creation apply the current default
+    # ACL or umask. Rename keeps the staging directory's inheritance instead.
+    probe = parent / f".hdf5-{uuid4().hex}"
+    with probe.open("xb") as empty:
+        try:
+            return _new_file_access(probe)
+        finally:
+            if not os.path.samestat(probe.lstat(), os.fstat(empty.fileno())):
+                raise FileExistsError(f"Permission probe was replaced: {probe}")
+            empty.close()  # Some mounts refuse to unlink an open file.
+            probe.unlink()
+
+
 def _check_destination(
     destination: Path, *, xattr_support: _DarwinXattrSupport, new_only: bool = False
 ) -> tuple[os.stat_result, bytes | None, bytes | _XattrState | None] | None:
@@ -577,9 +605,9 @@ class StagedWrite:
     staged: Path
     destination: Path
     requested: Path
+    existing_outputs: frozenset[Path]
     _xattr_support: _DarwinXattrSupport
     _retained: list[Path] = field(default_factory=list)
-    shared_staging: bool = False
 
     def retain(self, path: Path) -> None:
         """Keep one file inside the private staging directory after a failed rollback."""
@@ -593,7 +621,9 @@ class StagedWrite:
     ) -> Path | None:
         """Preserve access for replacements and backups, or return a new file to check inheritance."""
         access = _check_destination(
-            destination, xattr_support=self._xattr_support, new_only=self.shared_staging
+            destination,
+            xattr_support=self._xattr_support,
+            new_only=destination not in self.existing_outputs,
         )
         if access is None:
             if sys.platform == "darwin" and self._xattr_support.supported is False:
@@ -633,9 +663,14 @@ class StagedWrite:
         return None
 
     def check_before_publish(self, *new_files: Path | None) -> None:
-        """Check inheritance, then reject outputs that appeared during the group probe."""
+        """Check inheritance, then reject outputs that appeared during the probes."""
         parent = self.destination.parent
         check_output_directory(parent, *new_files)
+        if sys.platform == "linux" and any(new_files):
+            expected = _probe_linux_access(parent)
+            for staged in new_files:
+                if staged is not None and _new_file_access(staged) != expected:
+                    raise PermissionError(f"Unexpected mode or ACL for {parent / staged.name}")
         for staged in new_files:
             if staged is not None:
                 target = parent / staged.name
@@ -698,6 +733,7 @@ def staged_write(
     if sidecar_suffix is not None:
         sidecar = destination.with_suffix(sidecar_suffix)
         outputs[sidecar] = _check_destination(sidecar, xattr_support=xattr_support)
+    existing_outputs = frozenset(path for path, access in outputs.items() if access is not None)
 
     requested.parent.mkdir(parents=True, exist_ok=True)
     check_output_directory(destination.parent)
@@ -707,7 +743,7 @@ def staged_write(
     try:
         mode = stat.S_IMODE(temporary.lstat().st_mode)
         shared = bool(mode & 0o077)
-        if shared and (sys.platform != "linux" or any(outputs.values())):
+        if shared and (sys.platform != "linux" or existing_outputs):
             raise PermissionError(f"Staging directory is not private: {temporary}")
         if mode & stat.S_IRWXU != stat.S_IRWXU:
             # A restrictive umask or default ACL can leave a private staging dir unlistable.
@@ -762,9 +798,9 @@ def staged_write(
             staged=staged,
             destination=destination,
             requested=requested,
+            existing_outputs=existing_outputs,
             _xattr_support=xattr_support,
             _retained=retained,
-            shared_staging=shared,
         )
     finally:
         _cleanup_staging(temporary, retained)

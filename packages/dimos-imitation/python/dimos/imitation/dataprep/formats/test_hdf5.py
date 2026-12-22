@@ -330,6 +330,7 @@ def test_rebuild_recovers_unreadable_staging_directory(
     real_stat = Path.stat
     real_append = hdf5_writer._Hdf5Writer.append
     created: dict[Path, int] = {}  # Each directory keeps the group it was created with.
+    setgid: dict[Path, int] = {}  # Some filesystems clear directory setgid on chmod.
     seen_modes: list[int] = []
     initial_mode = 0o300
     chmod_mode = "normal"
@@ -346,6 +347,7 @@ def test_rebuild_recovers_unreadable_staging_directory(
         staging = Path(tempfile.mkdtemp(prefix=prefix, dir=dir))
         created[staging] = gids["output"]
         real_chmod(staging, initial_mode)
+        setgid[staging] = initial_mode & stat.S_ISGID
         assert stat.S_IMODE(staging.lstat().st_mode) == initial_mode
         return str(staging)
 
@@ -357,13 +359,18 @@ def test_rebuild_recovers_unreadable_staging_directory(
                 return
             mode &= ~stat.S_ISGID
         real_chmod(path, mode, follow_symlinks=follow_symlinks)
+        if path in created:
+            setgid[path] = mode & stat.S_ISGID
 
     def intercept_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         result = real_stat(path, follow_symlinks=follow_symlinks)
         if path not in created and path.parent not in created:
-            return result
+            if chmod_mode != "fixed" or path.parent != dataset.parent:
+                return result
         fields = list(result)
-        if chmod_mode == "fixed" and path.parent in created:
+        if path in created:
+            fields[0] = (result.st_mode & ~stat.S_ISGID) | setgid[path]
+        elif chmod_mode == "fixed" and stat.S_ISREG(result.st_mode):
             fields[0] = stat.S_IFMT(result.st_mode) | initial_mode
         fields[5] = created.get(path, gids.get(path.name, gids["staging"]))
         return os.stat_result(fields)
@@ -468,6 +475,8 @@ def test_rebuild_recovers_unreadable_staging_directory(
         # A fixed-mode Linux volume can stage a first export, but never a metadata backup.
         with monkeypatch.context() as linux:
             linux.setattr(hdf5_writer, "sys", mocker.Mock(platform="linux"))
+            unsupported = mocker.Mock(side_effect=OSError(errno.EOPNOTSUPP, "no ACLs"))
+            linux.setattr(os, "getxattr", unsupported, raising=False)
             gids = {"output": owner_gid, "staging": owner_gid}
             initial_mode = 0o755
             samples.reset_mock()
@@ -523,6 +532,59 @@ def test_rebuild_recovers_unreadable_staging_directory(
         for staging in created:
             if staging.exists():
                 real_chmod(staging, 0o700)
+
+
+@pytest.mark.parametrize("target", ["standalone", "dataset", "sidecar"])
+def test_new_output_appears_during_write(
+    build_config: DataPrepConfig, mocker: pytest_mock.MockerFixture, target: str
+) -> None:
+    dataset = build_config.output.path.with_suffix(".hdf5")
+    late = dataset.with_suffix(".dimos_meta.json") if target == "sidecar" else dataset
+
+    def samples() -> Iterator[Sample]:
+        yield next(_samples())
+        late.write_bytes(b"other export")
+
+    backup = mocker.spy(shutil, "copy2")
+    with pytest.raises(FileExistsError, match=late.name):
+        if target == "standalone":
+            write(samples(), build_config.output)
+        else:
+            mocker.patch.object(build, "iter_episode_samples", return_value=samples())
+            run_dataprep(build_config)
+    backup.assert_not_called()
+    assert list(late.parent.iterdir()) == [late]
+    assert late.read_bytes() == b"other export"
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_new_file_rechecks_linux_acl(
+    build_config: DataPrepConfig, mocker: pytest_mock.MockerFixture, paired: bool
+) -> None:
+    parent = build_config.output.path.parent
+    if paired:
+        write(_samples(), build_config.output)  # Only the sidecar will be new.
+    before = {p: p.read_bytes() for p in parent.glob("*")}
+    default = b"original"
+
+    def samples() -> Iterator[Sample]:
+        nonlocal default
+        yield next(_samples())
+        default = b"different named user"  # Same mode and group, staging keeps the old ACL.
+
+    def access_acl(path: Path, name: str) -> bytes:
+        assert name == "system.posix_acl_access"
+        return default if path.parent == parent and path not in before else b"original"
+
+    mocker.patch.object(hdf5_writer, "sys", platform="linux")
+    mocker.patch.object(os, "getxattr", access_acl, create=True)
+    with pytest.raises(PermissionError, match="ACL"):
+        if paired:
+            mocker.patch.object(build, "iter_episode_samples", return_value=samples())
+            run_dataprep(build_config)
+        else:
+            write(samples(), build_config.output)
+    assert {p: p.read_bytes() for p in parent.iterdir()} == before
 
 
 def test_rebuild_truncated_dataset_and_metadata(build_config: DataPrepConfig) -> None:
