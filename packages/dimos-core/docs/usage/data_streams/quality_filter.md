@@ -210,52 +210,22 @@ As we can see the system is trying to strike a balance between requested frequen
 
 ### Usage in Camera Module
 
-Here's how it's used in the actual camera module:
+In `WebcamModule` ([`camera/module.py`](/packages/dimos-hardware/python/dimos/hardware/sensors/camera/module.py#L45)), `start()` filters the camera stream when `frequency` is positive:
 
 ```python skip
-from dimos.core.module import Module
+stream = camera.image_stream()
 
-class WebcamModule(Module):
-    frequency: float = 2.0  # Target output frequency
-    @rpc
-    def start(self) -> None:
-        stream = self.hardware.image_stream()
+if self.config.frequency > 0:
+    stream = stream.pipe(sharpness_barrier(self.config.frequency))
 
-        if self.config.frequency > 0:
-            stream = stream.pipe(sharpness_barrier(self.config.frequency))
-
-        self.register_disposable(
-            stream.subscribe(self.color_image.publish),
-        )
-
+self.register_disposable(
+    stream.subscribe(self.color_image.publish),
+)
 ```
 
 ### How Sharpness is Calculated
 
-The sharpness score (0.0 to 1.0) is computed using Sobel edge detection:
-
-from [`msgs/sensor_msgs/Image.py`](/packages/dimos-core/python/dimos/msgs/sensor_msgs/Image.py)
-
-```python skip session=qb
-import cv2
-
-# Get a frame and show the calculation
-img = input_frames[10]
-gray = img.to_grayscale()
-
-# Sobel gradients - use .data to get the underlying numpy array
-sx = cv2.Sobel(gray.data, cv2.CV_32F, 1, 0, ksize=5)
-sy = cv2.Sobel(gray.data, cv2.CV_32F, 0, 1, ksize=5)
-magnitude = cv2.magnitude(sx, sy)
-
-print(f"Mean gradient magnitude: {magnitude.mean():.2f}")
-print(f"Normalized sharpness:    {img.sharpness:.3f}")
-```
-
-```results
-Mean gradient magnitude: 230.00
-Normalized sharpness:    0.612
-```
+`Image.sharpness` in [`msgs/sensor_msgs/Image.py`](/packages/dimos-core/python/dimos/msgs/sensor_msgs/Image.py) converts the frame to grayscale, downsamples images wider than 160 pixels, and log-scales the Laplacian variance into a score from 0.0 to 1.0.
 
 ## Custom Quality Functions
 

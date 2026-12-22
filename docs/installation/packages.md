@@ -150,12 +150,13 @@ The clean fix is a new virtual environment. To repair the one you have:
 
 ```sh skip
 pip uninstall dimos
-pip install --force-reinstall --no-deps dimos-core dimos-mapping
+pip install --force-reinstall --no-deps dimos-core dimos-contracts dimos-mapping
 ```
 
 The uninstall deletes every file that the old package listed, and the new packages wrote the
-same files. So name every `dimos-*` package of the environment in the second command.
-`pip list` shows them.
+same files. So name every `dimos-*` package of the environment in the second command,
+including ones that another package required, such as `dimos-contracts`. `pip list` shows
+them.
 
 Do not run `pip install -U dimos`. No newer `dimos` exists.
 

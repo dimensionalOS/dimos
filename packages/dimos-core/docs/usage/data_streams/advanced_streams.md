@@ -133,7 +133,7 @@ If you are doing this periodically as a part of a processing loop, it is very li
     self.color_image.observable().pipe(
         # takes the best image from a stream every 200ms,
         # ensuring we are feeding our detector with highest quality frames
-        quality_barrier(lambda x: x["quality"], target_frequency=0.2),
+        quality_barrier(lambda img: img.sharpness, target_frequency=5.0),
 
         # converts Image into Person detections
         ops.map(detect_person),

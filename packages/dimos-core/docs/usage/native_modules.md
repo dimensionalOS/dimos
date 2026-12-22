@@ -98,10 +98,6 @@ Any field you add to your config subclass automatically becomes a `--name value`
 ```python skip
 from pydantic import Field
 
-class LogFormat(enum.Enum):
-    TEXT = "text"
-    JSON = "json"
-
 class MyConfig(NativeModuleConfig):
     executable: str = "./build/my_module" # relative or absolute path to your executable
     host_ip: str = "192.168.1.5"     # becomes --host_ip 192.168.1.5
@@ -175,10 +171,10 @@ NativeModule pipes subprocess stdout and stderr through structlog:
 ```python skip
 class MyConfig(NativeModuleConfig):
     executable: str = "./build/my_module"
-    log_format: LogFormat = LogFormat.JSON
+    log_format: LogFormat = LogFormat.TEXT
 ```
 
-The module will parse each line as JSON and feed the key-value pairs into structlog. The `event` key becomes the log message:
+With `LogFormat.JSON`, the module will parse each line as JSON and feed the key-value pairs into structlog. The `event` key becomes the log message:
 
 ```json
 {"event": "sensor initialized", "device": "/dev/ttyUSB0", "baud": 115200}
