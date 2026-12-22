@@ -73,7 +73,7 @@ Tell the recorder where the lidar is and start it:
 
 ```bash
 export LIDAR_IP=192.168.1.171   # whatever you found in step 2
-uv run python dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
+uv run python packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
 ```
 
 A keyboard-teleop window opens. Drive with WASD, turn with Q/E, `Z` to lie down, `X` to stand. Drive the dog through the whole space you want mapped. A few tips:
@@ -92,7 +92,7 @@ By default the raw Mid-360 UDP stream is *not* saved. To also capture a `.pcap` 
 
 ```bash
 RECORD_PCAP=1 LIDAR_IP=192.168.1.171 \
-    uv run python dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
+    uv run python packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/basic/unitree_go2_mid360_record.py
 ```
 
 tcpdump needs capture capability. If it can't capture, the recorder prints the exact `setcap` command to grant it.
