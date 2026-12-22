@@ -564,7 +564,7 @@ def test_new_file_rechecks_linux_acl(
     parent = build_config.output.path.parent
     if paired:
         write(_samples(), build_config.output)  # Only the sidecar will be new.
-    before = {p: p.read_bytes() for p in parent.glob("*")}
+    before = {path: path.read_bytes() for path in parent.glob("*")}
     default = b"original"
 
     def samples() -> Iterator[Sample]:
@@ -584,7 +584,37 @@ def test_new_file_rechecks_linux_acl(
             run_dataprep(build_config)
         else:
             write(samples(), build_config.output)
-    assert {p: p.read_bytes() for p in parent.iterdir()} == before
+    assert {path: path.read_bytes() for path in parent.iterdir()} == before
+
+
+@pytest.mark.parametrize("fault", ["fstat", "lstat", "replacement"])
+def test_interrupted_linux_acl_probe_cleanup(
+    tmp_path: Path, mocker: pytest_mock.MockerFixture, fault: str
+) -> None:
+    interrupt = KeyboardInterrupt()
+
+    def interrupt_acl(probe: Path, name: str) -> bytes:
+        if fault == "replacement":
+            probe.unlink()
+            probe.write_bytes(b"other writer")
+        else:
+            target = os if fault == "fstat" else Path
+            original = getattr(target, fault)
+
+            def fail_once(*args: object) -> os.stat_result:
+                setattr(target, fault, original)
+                raise OSError(errno.EIO, "probe cleanup")
+
+            mocker.patch.object(target, fault, fail_once)
+        raise interrupt
+
+    mocker.patch.object(hdf5_writer, "sys", platform="linux")
+    mocker.patch.object(os, "getxattr", interrupt_acl, create=True)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        write(_samples(1, 1), OutputConfig(format="hdf5", path=tmp_path / "session"))
+    assert caught.value is interrupt
+    expected = [b"other writer"] if fault == "replacement" else []
+    assert [path.read_bytes() for path in tmp_path.iterdir()] == expected
 
 
 def test_rebuild_truncated_dataset_and_metadata(build_config: DataPrepConfig) -> None:

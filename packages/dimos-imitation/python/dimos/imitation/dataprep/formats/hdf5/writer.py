@@ -552,13 +552,31 @@ def _probe_linux_access(parent: Path) -> tuple[int, bytes | _XattrState | None]:
     # ACL or umask. Rename keeps the staging directory's inheritance instead.
     probe = parent / f".hdf5-{uuid4().hex}"
     with probe.open("xb") as empty:
+        access = None
         try:
-            return _new_file_access(probe)
+            access = _new_file_access(probe)
+            return access
         finally:
-            if not os.path.samestat(probe.lstat(), os.fstat(empty.fileno())):
-                raise FileExistsError(f"Permission probe was replaced: {probe}")
-            empty.close()  # Some mounts refuse to unlink an open file.
-            probe.unlink()
+            # Retry cleanup once, retaining the open file's identity across close.
+            # A failed access check takes precedence over any cleanup failure.
+            identity = None
+            first_error = None
+            for attempt in range(2):
+                try:
+                    if identity is None:
+                        identity = os.fstat(empty.fileno())
+                    empty.close()  # Some mounts refuse to unlink an open file.
+                    if not os.path.samestat(probe.lstat(), identity):
+                        raise FileExistsError(f"Permission probe was replaced: {probe}")
+                    probe.unlink()
+                    break
+                except BaseException as error:
+                    if attempt == 0:
+                        first_error = error
+                    if isinstance(error, (FileExistsError, FileNotFoundError)):
+                        break
+            if access is not None and first_error is not None:
+                raise first_error
 
 
 def _check_destination(
