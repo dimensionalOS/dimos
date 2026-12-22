@@ -59,8 +59,8 @@ repos:
       - id: pretty-format-json
         name: format json
         args: [ --autofix, --no-sort-keys ]
-        # misc/DimSim/public/sims/ is LFS-tracked; web/ JSON is owned by `deno fmt`, dimos/agents/*.json by prettier
-        exclude: ^(misc/DimSim/public/sims/|web/|dimos/agents/[^/]+\.json$)|crate-hashes\.json$
+        # misc/DimSim/public/sims/ is LFS-tracked; web/ JSON is owned by `deno fmt`, the *.json of the agents' Node package by prettier
+        exclude: ^(misc/DimSim/public/sims/|web/|packages/dimos-agents/python/dimos/agents/[^/]+\.json$)|crate-hashes\.json$
 
   - repo: https://github.com/editorconfig-checker/editorconfig-checker.python
     rev: 3.4.1
@@ -69,32 +69,21 @@ repos:
         alias: ec
         args: [-disable-max-line-length, -disable-indentation]
 
-  # - repo: local
-  #   hooks:
-  #     - id: mypy
-  #       name: Type check
-  #       # possible to also run within the dev image
-  #       #entry: "./bin/dev mypy"
-  #       entry: "./bin/mypy"
-  #       language: python
-  #       additional_dependencies: ["mypy==1.15.0", "numpy>=1.26.4,<2.0.0"]
-  #       types: [python]
-
   - repo: local
     hooks:
       - id: uv-lock-check
         name: Check uv.lock is up-to-date
         entry: uv lock --check
         language: system
-        files: ^pyproject\.toml$
+        # The root and every workspace member.
+        files: ^(packages/[^/]+/python/)?pyproject\.toml$
         pass_filenames: false
 
-      - id: lfs_check
-        name: LFS data
-        always_run: true
-        pass_filenames: false
-        entry: bin/hooks/lfs_check
-        language: script
+      - id: no-tracked-data
+        name: No data in the repository
+        entry: data/ is not tracked. Publish a dataset with bin/data-push and use the reference it prints.
+        language: fail
+        files: ^data/
 
       - id: largefiles-check
         name: Large files check
@@ -116,21 +105,23 @@ repos:
         name: No em dashes in docs
         entry: bin/hooks/emdash_check
         language: script
-        files: ^docs/.*\.mdx?$
+        files: ^(docs|packages/[^/]+/docs)/.*\.mdx?$
         exclude: ^docs/node_modules/
 
       - id: doclinks
         name: Doclinks
         always_run: true
         pass_filenames: false
-        entry: python -m dimos.cli.doclinks docs/
+        # bash expands the glob: pre-commit does not.
+        entry: bash -c 'bin/doclinks docs/ packages/*/docs'
         language: system
-        files: ^docs/.*\.md$
+        files: ^(docs|packages/[^/]+/docs)/.*\.md$
         exclude: ^docs/node_modules/
 
       - id: filter-commit-message
         name: Filter generated signatures from commit message
-        entry: python -m dimos.utils.commit_message
+        # Run by path: dimos is not installed in the hook's environment.
+        entry: python packages/dimos-core/python/dimos/utils/commit_message.py
         language: python
         stages: [commit-msg]
 

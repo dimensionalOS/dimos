@@ -1,0 +1,7 @@
+# The modules of dimos-hardware that do not import with only what dimos-hardware declares, each
+# with the module it misses. Every other module of the wheel has to import. Both libraries come
+# from outside PyPI: gi with GStreamer, from the system, and pyzed with the ZED SDK.
+dimos.hardware.sensors.camera.gstreamer.gstreamer_camera gi
+dimos.hardware.sensors.camera.gstreamer.gstreamer_camera_test_script gi
+dimos.hardware.sensors.camera.gstreamer.gstreamer_sender gi
+dimos.hardware.sensors.camera.zed.camera pyzed

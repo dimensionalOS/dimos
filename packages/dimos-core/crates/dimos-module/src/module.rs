@@ -1,0 +1,1749 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::any::Any;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Debug;
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::{mpsc, watch};
+use tracing::{error, info};
+use tracing_subscriber::EnvFilter;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use validator::Validate;
+
+use crate::transport::{Deliver, Dispatch, Transport};
+
+/// Marker trait for a config checked by `#[native_config]`: every field required,
+/// no Rust-side defaults, no unknown fields. Implemented only by the macro.
+pub trait NativeConfig {}
+
+/// Trait required by `Module::Config`s to ensure that configurations are
+/// validated correctly.
+pub trait ModuleConfig: DeserializeOwned + Serialize + Debug + Validate + NativeConfig {}
+impl<T: DeserializeOwned + Serialize + Debug + Validate + NativeConfig> ModuleConfig for T {}
+
+/// Default config type used by `#[derive(Module)]` when no `#[config]` field
+/// is used. Just a stand in for modules that don't use configurations.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoConfig;
+
+impl NativeConfig for NoConfig {}
+
+impl Validate for NoConfig {
+    fn validate(&self) -> Result<(), validator::ValidationErrors> {
+        Ok(())
+    }
+}
+
+pub(crate) fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .json()
+        .with_writer(std::io::stderr)
+        .with_env_filter(filter)
+        .try_init();
+}
+
+// Only absorbs jitter between the transport and the handler. A full buffer
+// blocks the transport so congestion reaches the publisher's QoS.
+pub(crate) const INPUT_BUFFER_LEN: usize = 8;
+// One, so a slow transport blocks the publisher instead of queueing stale messages.
+const PUBLISH_CHANNEL_CAPACITY: usize = 1;
+
+// Each input() call produces a TypedRoute that decodes its message type
+// and forwards it to the right Input's channel.
+pub(crate) trait Route: Send + Sync {
+    /// Blocks the calling thread while the input's buffer is full.
+    fn dispatch(&self, data: &[u8]);
+
+    /// Never blocks. Returns false when a full buffer dropped the message.
+    /// The default is for routes whose dispatch never blocks.
+    fn try_dispatch(&self, data: &[u8]) -> bool {
+        self.dispatch(data);
+        true
+    }
+}
+
+struct TypedRoute<T: Send + 'static> {
+    topic: String,
+    decode: fn(&[u8]) -> io::Result<T>,
+    sender: async_channel::Sender<T>,
+}
+
+impl<T: Send + 'static> TypedRoute<T> {
+    fn parse(&self, data: &[u8]) -> Option<T> {
+        match (self.decode)(data) {
+            Ok(msg) => Some(msg),
+            Err(e) => {
+                error!(topic = %self.topic, error = %e, "decode error");
+                None
+            }
+        }
+    }
+}
+
+impl<T: Send + 'static> Route for TypedRoute<T> {
+    fn dispatch(&self, data: &[u8]) {
+        if let Some(msg) = self.parse(data) {
+            // A closed channel means the module is stopping.
+            let _ = self.sender.send_blocking(msg);
+        }
+    }
+
+    fn try_dispatch(&self, data: &[u8]) -> bool {
+        let Some(msg) = self.parse(data) else {
+            return true;
+        };
+        match self.sender.try_send(msg) {
+            Err(async_channel::TrySendError::Full(_)) => false,
+            Ok(()) | Err(async_channel::TrySendError::Closed(_)) => true,
+        }
+    }
+}
+pub struct Input<T> {
+    pub topic: String,
+    receiver: async_channel::Receiver<T>,
+}
+
+impl<T> Input<T> {
+    pub async fn recv(&mut self) -> Option<T> {
+        self.receiver.recv().await.ok()
+    }
+}
+
+#[derive(Clone)]
+pub struct Output<T> {
+    pub topic: String,
+    encode: fn(&T) -> Vec<u8>,
+    sender: mpsc::Sender<Vec<u8>>,
+}
+
+impl<T> Output<T> {
+    pub async fn publish(&self, msg: &T) -> io::Result<()> {
+        publish_encoded(&self.sender, (self.encode)(msg)).await
+    }
+}
+
+/// A port that publishes to and subscribes on the same topic.
+///
+/// The transports deliver a message back to its own sender, so an `Io` port
+/// sees the whole topic including its own publishes.
+pub struct Io<T> {
+    pub topic: String,
+    receiver: async_channel::Receiver<T>,
+    encode: fn(&T) -> Vec<u8>,
+    sender: mpsc::Sender<Vec<u8>>,
+}
+
+impl<T> Io<T> {
+    pub async fn recv(&mut self) -> Option<T> {
+        self.receiver.recv().await.ok()
+    }
+
+    pub async fn publish(&self, msg: &T) -> io::Result<()> {
+        publish_encoded(&self.sender, (self.encode)(msg)).await
+    }
+}
+
+pub(crate) async fn publish_encoded(
+    sender: &mpsc::Sender<Vec<u8>>,
+    data: Vec<u8>,
+) -> io::Result<()> {
+    sender
+        .send(data)
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "background task gone"))
+}
+
+/// Extract `(topics, config)` from an already-parsed config object. `run`
+/// parses the line once and also reads `qos` from it, so this takes the value.
+fn parse_config_value<C: DeserializeOwned + Serialize>(
+    json: &serde_json::Value,
+) -> io::Result<(HashMap<String, String>, C)> {
+    let mut topics = HashMap::new();
+    if let Some(t) = json.get("topics").and_then(|v| v.as_object()) {
+        for (port, topic) in t {
+            if let Some(s) = topic.as_str() {
+                topics.insert(port.clone(), s.to_string());
+            }
+        }
+    }
+
+    let config_value = json.get("config").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing 'config' field in stdin JSON: coordinator must always send a config object",
+        )
+    })?;
+
+    let config: C = serde_json::from_value(config_value.clone()).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("failed to deserialize config: {e}"),
+        )
+    })?;
+
+    enforce_one_to_one(config_value, &config)?;
+
+    Ok((topics, config))
+}
+
+/// Check the launch's `traits` (none, without a Python wrapper, is no traits) against the module's own, then let each trait read its launch section.
+fn launch_traits<M: Module>(json: &serde_json::Value) -> io::Result<Vec<Box<dyn TraitRuntime>>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let launched: BTreeSet<String> = match json.get("traits") {
+        None | Some(serde_json::Value::Null) => BTreeSet::new(),
+        Some(traits) => serde_json::from_value(traits.clone())
+            .map_err(|e| invalid(format!("bad module traits {traits}: {e}")))?,
+    };
+    let own: BTreeSet<String> = M::TRAITS.iter().map(|t| t.name.to_string()).collect();
+    if launched != own {
+        return Err(invalid(format!(
+            "the Python wrapper launched a module with traits {launched:?}, but the Rust module has {own:?}; \
+             match #[module(traits(...))] to the wrapper's base classes"
+        )));
+    }
+    M::TRAITS.iter().map(|t| (t.from_launch)(json)).collect()
+}
+
+fn object_keys(value: &serde_json::Value) -> BTreeSet<String> {
+    value
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn enforce_one_to_one<C: Serialize>(provided: &serde_json::Value, config: &C) -> io::Result<()> {
+    let expected_value = serde_json::to_value(config).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("failed to re-serialize config: {e}"),
+        )
+    })?;
+    let provided_keys = object_keys(provided);
+    let expected_keys = object_keys(&expected_value);
+    if provided_keys == expected_keys {
+        return Ok(());
+    }
+    let missing: Vec<&String> = expected_keys.difference(&provided_keys).collect();
+    let unexpected: Vec<&String> = provided_keys.difference(&expected_keys).collect();
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("config keys do not match struct fields: missing {missing:?}, unexpected {unexpected:?}"),
+    ))
+}
+
+fn with_field(field: &str, message: String) -> String {
+    if field == "__all__" {
+        message
+    } else {
+        format!("{field}: {message}")
+    }
+}
+
+fn format_validation_errors(errors: &validator::ValidationErrors) -> String {
+    use validator::ValidationErrorsKind;
+    let mut messages = Vec::new();
+    for (field, kind) in errors.errors() {
+        match kind {
+            ValidationErrorsKind::Field(field_errs) => {
+                for err in field_errs {
+                    let label = err.message.as_deref().unwrap_or(err.code.as_ref());
+                    let mut bounds: Vec<String> = err
+                        .params
+                        .iter()
+                        .filter(|(k, _)| k.as_ref() != "value")
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect();
+                    bounds.sort();
+                    let bounds_str = if bounds.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", bounds.join(", "))
+                    };
+                    let got = err
+                        .params
+                        .get("value")
+                        .map(|v| format!(" got {v}"))
+                        .unwrap_or_default();
+                    messages.push(with_field(field, format!("{label}{bounds_str}{got}")));
+                }
+            }
+            ValidationErrorsKind::Struct(nested) => {
+                messages.push(with_field(field, format_validation_errors(nested)));
+            }
+            ValidationErrorsKind::List(list) => {
+                for (idx, errs) in list {
+                    messages.push(format!(
+                        "{field}[{idx}]: {}",
+                        format_validation_errors(errs)
+                    ));
+                }
+            }
+        }
+    }
+    messages.join("; ")
+}
+
+fn validate_config<C: Validate>(config: &C) -> io::Result<()> {
+    config.validate().map_err(|errs| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "config validation failed: {}",
+                format_validation_errors(&errs)
+            ),
+        )
+    })
+}
+
+pub trait Module: Sized + Send + 'static {
+    type Config: ModuleConfig;
+
+    /// The Python bases that wrap it beyond NativeModule, each a `ModuleTrait` its own crate defines; `#[module(traits(...))]` lists them, and launch refuses a mismatch with the Python wrapper.
+    const TRAITS: &'static [ModuleTrait] = &[];
+
+    fn build(builder: &mut Builder, config: Self::Config) -> Self;
+
+    fn setup(&mut self) -> impl std::future::Future<Output = ()> + Send {
+        async {}
+    }
+
+    fn handle(&mut self) -> impl std::future::Future<Output = ()> + Send;
+
+    fn teardown(&mut self) -> impl std::future::Future<Output = ()> + Send {
+        async {}
+    }
+
+    /// Runs once the module is set up: on the wrapper's `start()`, or right after setup without a wrapper.
+    fn start(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Runs before teardown when the module was started: on the wrapper's `stop()` or a shutdown signal.
+    fn stop(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    /// The methods this module serves as rpcs, each at `<module address>/<method>`.
+    fn rpc_names() -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// A Python base that wraps the module beyond NativeModule (`TfModule`, `HardwareModule`), defined by the crate that provides it.
+#[derive(Clone, Copy)]
+pub struct ModuleTrait {
+    /// The base's name in the launch's `traits`.
+    pub name: &'static str,
+    /// Reads the base's own launch section before anything is built.
+    pub from_launch: fn(&serde_json::Value) -> io::Result<Box<dyn TraitRuntime>>,
+}
+
+/// What a module trait does besides the module itself, read from its launch section.
+pub trait TraitRuntime: Send {
+    /// Runs before the module's build (tf hands out the declared frames).
+    fn prepare(&mut self, _builder: &mut Builder) {}
+
+    /// Claim the trait's own ports after the module's; the returned future starts its work once the transport is wired.
+    fn claim(self: Box<Self>, _builder: &mut Builder) -> TraitStart {
+        Box::pin(async { Ok(Box::new(()) as Box<dyn Any + Send>) })
+    }
+}
+
+/// Starts a trait's work; dropping what it yields stops that work.
+pub type TraitStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
+
+pub struct Builder {
+    topics: HashMap<String, String>,
+    // Every port the module asked for a topic, matched against topics after build.
+    requested: BTreeSet<String>,
+    routes: HashMap<String, Vec<Box<dyn Route>>>,
+    // One publish queue per output channel, drained by its own worker.
+    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
+    tf: Option<crate::tf::Tf>,
+    rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
+    // Only a tf or hardware module gets one.
+    pub(crate) tf_decl: Option<crate::tf::TfDecl>,
+}
+
+impl Builder {
+    pub(crate) fn new(topics: HashMap<String, String>) -> Self {
+        Self {
+            topics,
+            requested: BTreeSet::new(),
+            routes: HashMap::new(),
+            outputs: Vec::new(),
+            tf: None,
+            rpc_inbox: None,
+            tf_decl: None,
+        }
+    }
+
+    /// The module's frame ids by role. `#[frames]` calls this.
+    pub fn frames(&self) -> crate::tf::Frames {
+        crate::tf::Frames::new(
+            self.tf_decl
+                .as_ref()
+                .map(|decl| decl.frames.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    fn topic_for(&mut self, port: &str) -> String {
+        self.requested.insert(port.to_string());
+        self.topics
+            .get(port)
+            .cloned()
+            .unwrap_or_else(|| format!("/{port}"))
+    }
+
+    // A mismatch is dead wiring: an unclaimed topic reaches no port, and an
+    // unsent one leaves the port on a fallback name nothing else publishes to.
+    pub(crate) fn enforce_topics_match_ports(&self) -> io::Result<()> {
+        let provided: BTreeSet<&String> = self.topics.keys().collect();
+        let requested: BTreeSet<&String> = self.requested.iter().collect();
+        if provided == requested {
+            return Ok(());
+        }
+        let missing: Vec<&&String> = requested.difference(&provided).collect();
+        let unexpected: Vec<&&String> = provided.difference(&requested).collect();
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "topics do not match module ports: missing {missing:?}, unexpected {unexpected:?}"
+            ),
+        ))
+    }
+
+    fn add_route<T: Send + 'static>(
+        &mut self,
+        topic: &str,
+        decode: fn(&[u8]) -> io::Result<T>,
+    ) -> async_channel::Receiver<T> {
+        let (tx, rx) = async_channel::bounded(INPUT_BUFFER_LEN);
+        self.routes
+            .entry(topic.to_string())
+            .or_default()
+            .push(Box::new(TypedRoute {
+                topic: topic.to_string(),
+                decode,
+                sender: tx,
+            }));
+        rx
+    }
+
+    fn add_publisher(&mut self, topic: &str) -> mpsc::Sender<Vec<u8>> {
+        let (tx, rx) = mpsc::channel(PUBLISH_CHANNEL_CAPACITY);
+        self.outputs.push((topic.to_string(), rx));
+        tx
+    }
+
+    pub fn input<T: Send + 'static>(
+        &mut self,
+        port: &str,
+        decode: fn(&[u8]) -> io::Result<T>,
+    ) -> Input<T> {
+        let topic = self.topic_for(port);
+        let receiver = self.add_route(&topic, decode);
+        Input { topic, receiver }
+    }
+
+    pub fn output<T>(&mut self, port: &str, encode: fn(&T) -> Vec<u8>) -> Output<T> {
+        let topic = self.topic_for(port);
+        let sender = self.add_publisher(&topic);
+        Output {
+            topic,
+            encode,
+            sender,
+        }
+    }
+
+    /// A port that both subscribes and publishes on one topic.
+    pub fn io<T: Send + 'static>(
+        &mut self,
+        port: &str,
+        decode: fn(&[u8]) -> io::Result<T>,
+        encode: fn(&T) -> Vec<u8>,
+    ) -> Io<T> {
+        let topic = self.topic_for(port);
+        let receiver = self.add_route(&topic, decode);
+        let sender = self.add_publisher(&topic);
+        Io {
+            topic,
+            receiver,
+            encode,
+            sender,
+        }
+    }
+
+    /// A handle that answers transform queries and publishes on the `tf` topic.
+    ///
+    /// The graph fills in the background as `tf` messages arrive. Repeated calls
+    /// share one graph.
+    pub fn tf(&mut self) -> crate::tf::Tf {
+        self.tf_port(false)
+    }
+
+    /// The same handle, whose [`Tf::recv`](crate::tf::Tf::recv) yields each incoming message; `#[tf(handler = ...)]` calls this.
+    pub fn tf_with_handler(&mut self) -> crate::tf::Tf {
+        self.tf_port(true)
+    }
+
+    fn tf_port(&mut self, with_handler: bool) -> crate::tf::Tf {
+        if self.tf.is_none() {
+            let topic = self.topic_for("tf");
+            let sender = self.add_publisher(&topic);
+            let (tf, route) = crate::tf::tf_subscription(
+                topic.clone(),
+                crate::tf::DEFAULT_TF_WINDOW_SECS,
+                sender,
+                self.tf_decl.as_ref(),
+            );
+            self.routes.entry(topic).or_default().push(route);
+            self.tf = Some(tf);
+        }
+        // On the shared handle, so port order cannot cost a handler its messages.
+        let tf = self.tf.as_mut().expect("the handle was just built");
+        if with_handler {
+            tf.enable_handler();
+        }
+        tf.clone()
+    }
+
+    /// Where the transport queues the module's incoming rpc calls.
+    pub fn rpc_inbox(&mut self) -> crate::rpc::RpcInbox {
+        assert!(
+            self.rpc_inbox.is_none(),
+            "a module has at most one rpc inbox"
+        );
+        let (tx, inbox) = crate::rpc::RpcInbox::new();
+        self.rpc_inbox = Some(tx);
+        inbox
+    }
+}
+
+/// Subscribe each channel on the transport, dispatching its messages to that
+/// channel's routes.
+pub(crate) async fn subscribe_routes<T: Transport>(
+    transport: &T,
+    routes: HashMap<String, Vec<Box<dyn Route>>>,
+) -> io::Result<()> {
+    for (channel, routes) in routes {
+        let dispatch: Dispatch = Arc::new(TopicRoutes(routes));
+        transport.subscribe(&channel, dispatch).await?;
+    }
+    Ok(())
+}
+
+/// Every route on one topic. A panicking route must not kill the delivery loop.
+struct TopicRoutes(Vec<Box<dyn Route>>);
+
+impl TopicRoutes {
+    fn each(&self, mut dispatch: impl FnMut(&dyn Route) -> bool) -> bool {
+        let mut accepted = true;
+        for route in &self.0 {
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(route.as_ref())));
+            match outcome {
+                Ok(ok) => accepted &= ok,
+                Err(_) => error!("dispatch handler panicked; message dropped"),
+            }
+        }
+        accepted
+    }
+}
+
+impl Deliver for TopicRoutes {
+    fn deliver(&self, data: &[u8]) {
+        self.each(|route| {
+            route.dispatch(data);
+            true
+        });
+    }
+
+    fn try_deliver(&self, data: &[u8]) -> bool {
+        self.each(|route| route.try_dispatch(data))
+    }
+}
+
+/// Spawn one worker per output channel so they don't block each other
+pub(crate) fn spawn_publish_tasks<T: Transport>(
+    transport: Arc<T>,
+    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
+) -> tokio::task::JoinSet<()> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (topic, mut rx) in outputs {
+        let transport = Arc::clone(&transport);
+        tasks.spawn(async move {
+            while let Some(data) = rx.recv().await {
+                if let Err(e) = transport.publish(&topic, data).await {
+                    error!(topic = %topic, error = %e, "publish error");
+                }
+            }
+        });
+    }
+    tasks
+}
+
+fn propagate_task_failure(name: &str, res: Result<(), tokio::task::JoinError>) {
+    match res {
+        Ok(()) => error!(task = name, "task exited unexpectedly"),
+        Err(e) => {
+            error!(task = name, "task panicked, propagating");
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+}
+
+/// Read the launch config the coordinator writes to stdin as one JSON line.
+pub(crate) async fn read_launch_config() -> io::Result<serde_json::Value> {
+    let mut line = String::new();
+    BufReader::new(tokio::io::stdin())
+        .read_line(&mut line)
+        .await?;
+    parse_launch_config(&line)
+}
+
+fn parse_launch_config(line: &str) -> io::Result<serde_json::Value> {
+    serde_json::from_str(line.trim()).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+pub async fn run<M, T>(transport: T, launch: serde_json::Value)
+where
+    M: Module,
+    T: Transport,
+{
+    if let Err(e) = run_fallible::<M, T>(transport, launch).await {
+        error!("{e}");
+        std::process::exit(1);
+    }
+}
+
+/// Build, wire and run one module over an already-open transport until it
+/// finishes or `shutdown` flips.
+async fn run_module_core<M, T>(
+    transport: Arc<T>,
+    topics: HashMap<String, String>,
+    config: M::Config,
+    rpc: Option<crate::rpc::RpcWiring>,
+    mut runtimes: Vec<Box<dyn TraitRuntime>>,
+    mut shutdown: watch::Receiver<bool>,
+) -> io::Result<()>
+where
+    M: Module,
+    T: Transport,
+{
+    let mut builder = Builder::new(topics);
+    for runtime in &mut runtimes {
+        runtime.prepare(&mut builder);
+    }
+    let mut module = M::build(&mut builder, config);
+    let trait_starts: Vec<TraitStart> = runtimes
+        .into_iter()
+        .map(|runtime| runtime.claim(&mut builder))
+        .collect();
+    builder.enforce_topics_match_ports()?;
+
+    subscribe_routes(transport.as_ref(), builder.routes).await?;
+    let lifecycle = match &rpc {
+        Some(rpc) => {
+            serve_rpcs::<M, T>(&transport, &rpc.calls, builder.rpc_inbox).await?;
+            let (start, stop) = &rpc.lifecycle;
+            Some((
+                serve_lifecycle_call(&transport, start.clone(), "start").await?,
+                serve_lifecycle_call(&transport, stop.clone(), "stop").await?,
+            ))
+        }
+        None => None,
+    };
+    // Kept alive until teardown so the subscriptions stay live.
+    let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+    // The traits' work (a hardware module's static tf and files) runs from here until teardown.
+    let mut traits_running = Vec::new();
+    for start in trait_starts {
+        traits_running.push(start.await?);
+    }
+
+    module.setup().await;
+    if let Some(rpc) = &rpc {
+        let (transport, channel) = (Arc::clone(&transport), rpc.register.channel.clone());
+        let registration = crate::rpc::registration(&rpc.register, M::rpc_names());
+        tokio::spawn(async move {
+            if let Err(e) = transport.publish_once_heard(&channel, registration).await {
+                error!(channel = %channel, error = %e, "failed to register with the wrapper");
+            }
+        });
+    }
+
+    let (started, mut stop_calls) = match lifecycle {
+        Some((mut start_calls, mut stop_calls)) => tokio::select! {
+            Some(call) = start_calls.recv() => {
+                let result = module.start().await;
+                let ok = result.is_ok();
+                call.respond(crate::rpc::RpcError::reply(result));
+                (ok, Some(stop_calls))
+            },
+            // Stopped before it started: nothing to stop.
+            Some(call) = stop_calls.recv() => {
+                call.respond(crate::rpc::RpcError::reply(Ok::<(), String>(())));
+                (false, None)
+            },
+            _ = shutdown.changed() => (false, Some(stop_calls)),
+        },
+        None => match module.start().await {
+            Ok(()) => (true, None),
+            Err(e) => {
+                error!(error = %e, "module start failed");
+                (false, None)
+            }
+        },
+    };
+
+    // record whatever resolves first, then teardown unconditionally
+    let mut failure = None;
+    if started {
+        let next_stop_call = async {
+            match &mut stop_calls {
+                Some(calls) => calls.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let stop_call = tokio::select! {
+            _ = module.handle() => None,
+            _ = shutdown.changed() => None,
+            Some(call) = next_stop_call => Some(call),
+            Some(res) = pub_tasks.join_next() => {
+                failure = Some(("publish", res));
+                None
+            },
+        };
+        let result = module.stop().await;
+        match stop_call {
+            Some(call) => call.respond(crate::rpc::RpcError::reply(result)),
+            None => {
+                if let Err(e) = result {
+                    error!(error = %e, "module stop failed");
+                }
+            }
+        }
+    } else if let Some(calls) = &mut stop_calls {
+        // Not started: wait for the wrapper to stop it, or a shutdown signal.
+        tokio::select! {
+            Some(call) = calls.recv() => call.respond(crate::rpc::RpcError::reply(Ok::<(), String>(()))),
+            _ = shutdown.changed() => {},
+        }
+    }
+
+    module.teardown().await;
+    drop(traits_running);
+    // Unanswered calls drop with the module, so the replies owed are only those being sent.
+    drop(module);
+    drop(stop_calls);
+    if rpc.is_some() {
+        crate::rpc::replies_sent().await;
+    }
+
+    // if the result was an error, handle it here
+    if let Some((name, res)) = failure {
+        propagate_task_failure(name, res);
+    }
+
+    Ok(())
+}
+
+/// Serve the wrapper's start or stop call on a queue of its own.
+async fn serve_lifecycle_call<T: Transport>(
+    transport: &Arc<T>,
+    address: crate::rpc::RpcAddress,
+    hook: &str,
+) -> io::Result<mpsc::UnboundedReceiver<crate::rpc::RpcCall>> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    Arc::clone(transport)
+        .serve_rpc(address, hook.to_string(), tx)
+        .await?;
+    Ok(rx)
+}
+
+async fn serve_rpcs<M: Module, T: Transport>(
+    transport: &Arc<T>,
+    calls: &HashMap<String, crate::rpc::RpcAddress>,
+    inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
+) -> io::Result<()> {
+    if M::rpc_names().is_empty() {
+        return Ok(());
+    }
+    let inbox = inbox.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the module declares rpcs but never asked the builder for an rpc inbox",
+        )
+    })?;
+    for method in M::rpc_names() {
+        // The wrapper reports the mismatch once the module registers its rpcs.
+        let Some(address) = calls.get(*method) else {
+            error!(
+                rpc = method,
+                "the python wrapper has no @native_rpc stub for this rpc"
+            );
+            continue;
+        };
+        Arc::clone(transport)
+            .serve_rpc(address.clone(), method.to_string(), inbox.clone())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Log the resolved wiring of a module, tagged with the executable name.
+fn log_wiring<C: Debug>(exe: &str, topics: &HashMap<String, String>, config: &C) {
+    for (port, topic) in topics {
+        info!(exe = %exe, port = %port, topic = %topic, "topic mapping");
+    }
+    info!(exe = %exe, config = ?config, "config loaded");
+}
+
+fn exe_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+async fn run_fallible<M, T>(transport: T, json: serde_json::Value) -> io::Result<()>
+where
+    M: Module,
+    T: Transport,
+{
+    let (tx, rx) = watch::channel(false);
+    tokio::spawn(async move {
+        if shutdown_signal().await.is_ok() {
+            let _ = tx.send(true);
+        }
+    });
+    run_until::<M, T>(Arc::new(transport), json, rx).await
+}
+
+/// Run module `M` from its launch line on an open transport until it finishes or `shutdown` flips (`run` flips it on a signal).
+pub async fn run_until<M, T>(
+    transport: Arc<T>,
+    json: serde_json::Value,
+    shutdown: watch::Receiver<bool>,
+) -> io::Result<()>
+where
+    M: Module,
+    T: Transport,
+{
+    let (topics, config) = parse_config_value::<M::Config>(&json)?;
+    validate_config(&config)?;
+    let runtimes = launch_traits::<M>(&json)?;
+    let rpc = crate::rpc::rpc_wiring_from_launch(&json, M::rpc_names())?;
+    transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
+
+    log_wiring(&exe_name(), &topics, &config);
+
+    run_module_core::<M, T>(transport, topics, config, rpc, runtimes, shutdown).await
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() -> io::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result,
+        _ = terminate.recv() => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() -> io::Result<()> {
+    tokio::signal::ctrl_c().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use tokio::sync::Notify;
+
+    /// Parse a raw config line the way `run` does, for exercising
+    /// `parse_config_value` from the string form the coordinator sends.
+    fn parse_config_json<C: DeserializeOwned + Serialize>(
+        line: &str,
+    ) -> io::Result<(HashMap<String, String>, C)> {
+        parse_config_value(&parse_launch_config(line)?)
+    }
+
+    #[test]
+    fn an_empty_launch_line_is_an_error_not_a_hang() {
+        // The module is spawned with a pipe, so EOF arrives as an empty line.
+        for line in ["", "\n", "not json"] {
+            let err = parse_launch_config(line).expect_err("empty line rejected");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+    }
+
+    type Inbound = (String, Vec<u8>);
+
+    /// Mock push transport for testing receive/publish concurrency.
+    ///
+    /// `subscribe` registers callbacks. One delivery thread drains an inbound
+    /// queue into them, independent of the publish path, like the real
+    /// transports do.
+    struct ControllableMockTransport {
+        inbound: Sender<Inbound>,
+        inbound_rx: Mutex<Option<Receiver<Inbound>>>,
+        subscriptions: Arc<Mutex<HashMap<String, Vec<Dispatch>>>>,
+        listening: Arc<AtomicBool>,
+        publish_delay_ms: Arc<AtomicU64>,
+        publish_entered: Arc<Notify>,
+        publish_log: Arc<Mutex<Vec<Instant>>>,
+        dispatch_entered: Arc<Notify>,
+        dispatch_log: Arc<Mutex<Vec<Instant>>>,
+        deliveries_started: Arc<AtomicU64>,
+    }
+
+    impl ControllableMockTransport {
+        fn new() -> Self {
+            let (inbound, inbound_rx) = std::sync::mpsc::channel();
+            Self {
+                inbound,
+                inbound_rx: Mutex::new(Some(inbound_rx)),
+                subscriptions: Arc::new(Mutex::new(HashMap::new())),
+                listening: Arc::new(AtomicBool::new(false)),
+                publish_delay_ms: Arc::new(AtomicU64::new(0)),
+                publish_entered: Arc::new(Notify::new()),
+                publish_log: Arc::new(Mutex::new(Vec::new())),
+                dispatch_entered: Arc::new(Notify::new()),
+                dispatch_log: Arc::new(Mutex::new(Vec::new())),
+                deliveries_started: Arc::new(AtomicU64::new(0)),
+            }
+        }
+
+        fn spawn_delivery_loop(&self) {
+            let inbound_rx = self.inbound_rx.lock().unwrap().take().unwrap();
+            let subscriptions = Arc::clone(&self.subscriptions);
+            let dispatch_entered = Arc::clone(&self.dispatch_entered);
+            let dispatch_log = Arc::clone(&self.dispatch_log);
+            let deliveries_started = Arc::clone(&self.deliveries_started);
+            std::thread::spawn(move || {
+                for (channel, data) in inbound_rx {
+                    deliveries_started.fetch_add(1, Ordering::SeqCst);
+                    dispatch_entered.notify_one();
+                    let callbacks = subscriptions.lock().unwrap().get(&channel).cloned();
+                    if let Some(callbacks) = callbacks {
+                        for cb in &callbacks {
+                            cb.deliver(&data);
+                        }
+                    }
+                    dispatch_log.lock().unwrap().push(Instant::now());
+                }
+            });
+        }
+    }
+
+    impl crate::transport::Transport for ControllableMockTransport {
+        async fn publish(&self, _channel: &str, _data: Vec<u8>) -> io::Result<()> {
+            self.publish_entered.notify_one();
+            let delay = self.publish_delay_ms.load(Ordering::Relaxed);
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            self.publish_log.lock().unwrap().push(Instant::now());
+            Ok(())
+        }
+
+        async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
+            self.subscriptions
+                .lock()
+                .unwrap()
+                .entry(channel.to_string())
+                .or_default()
+                .push(on_msg);
+            if !self.listening.swap(true, Ordering::SeqCst) {
+                self.spawn_delivery_loop();
+            }
+            Ok(())
+        }
+    }
+
+    fn inject_inbound(inbound: &Sender<Inbound>, channel: &str, data: Vec<u8>) {
+        inbound.send((channel.to_string(), data)).unwrap();
+    }
+
+    async fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[derive(Debug, Deserialize, Serialize, Default, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct TestConfig {
+        value: i64,
+        name: String,
+    }
+
+    // parse_config_json
+    #[test]
+    fn parses_topics_and_config() {
+        let json = r#"{"topics": {"data": "/foo/data", "confirm": "/foo/confirm"}, "config": {"value": 42, "name": "hello"}}"#;
+        let (topics, config) = parse_config_json::<TestConfig>(json).unwrap();
+        assert_eq!(topics["data"], "/foo/data");
+        assert_eq!(topics["confirm"], "/foo/confirm");
+        assert_eq!(
+            config,
+            TestConfig {
+                value: 42,
+                name: "hello".into()
+            }
+        );
+    }
+
+    /// A config dict whose keys mean something in order (a camera rig, a pipeline) is only
+    /// possible while serde_json carries the order it read.
+    #[test]
+    fn a_config_object_keeps_the_key_order_it_was_written_in() {
+        let json = r#"{"topics": {}, "config": {"zeta": 1, "alpha": 2}}"#;
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        let keys: Vec<&str> = value["config"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["zeta", "alpha"]);
+    }
+
+    #[test]
+    fn missing_config_field_returns_error() {
+        let json = r#"{"topics": {"data": "/foo/data"}}"#;
+        let result = parse_config_json::<TestConfig>(json);
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("missing 'config' field"));
+    }
+
+    #[test]
+    fn null_config_succeeds_for_unit_type() {
+        let json = r#"{"topics": {}, "config": null}"#;
+        let (_topics, _config) = parse_config_json::<()>(json).unwrap();
+    }
+
+    #[test]
+    fn null_config_errors_when_struct_expects_fields() {
+        let json = r#"{"topics": {}, "config": null}"#;
+        let result = parse_config_json::<TestConfig>(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn empty_config_object_errors_when_struct_expects_fields() {
+        let json = r#"{"topics": {}, "config": {}}"#;
+        let result = parse_config_json::<TestConfig>(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn config_with_wrong_type_returns_error() {
+        let json = r#"{"topics": {}, "config": {"value": "not_a_number", "name": "x"}}"#;
+        let result = parse_config_json::<TestConfig>(json);
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("failed to deserialize config"));
+    }
+
+    #[test]
+    fn missing_topics_field_gives_empty_map() {
+        let json = r#"{"config": {"value": 1, "name": "x"}}"#;
+        let (topics, _config) = parse_config_json::<TestConfig>(json).unwrap();
+        assert!(topics.is_empty());
+    }
+
+    #[test]
+    fn malformed_json_returns_error() {
+        let result = parse_config_json::<()>("not json at all");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn unknown_config_field_returns_error() {
+        let json = r#"{"topics": {}, "config": {"value": 1, "name": "x", "unexpected": true}}"#;
+        let result = parse_config_json::<TestConfig>(json);
+        assert!(result.is_err());
+    }
+
+    // one-to-one key check: serde alone would accept a missing Option field as None.
+
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct OptionalConfig {
+        required: i64,
+        maybe: Option<i64>,
+    }
+
+    type MaybeI = Option<i64>;
+
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct AliasedConfig {
+        required: i64,
+        maybe: MaybeI,
+    }
+
+    #[test]
+    fn missing_optional_field_is_rejected() {
+        let json = r#"{"config": {"required": 1}}"#;
+        let err = parse_config_json::<OptionalConfig>(json)
+            .expect_err("a missing Option field must be rejected, not defaulted to None");
+        assert!(err.to_string().contains("maybe"), "{err}");
+    }
+
+    #[test]
+    fn missing_aliased_option_field_is_rejected() {
+        let json = r#"{"config": {"required": 1}}"#;
+        assert!(parse_config_json::<AliasedConfig>(json).is_err());
+    }
+
+    #[test]
+    fn optional_field_sent_explicitly_succeeds() {
+        let json = r#"{"config": {"required": 1, "maybe": null}}"#;
+        let (_topics, config) = parse_config_json::<OptionalConfig>(json).unwrap();
+        assert_eq!(config.maybe, None);
+    }
+
+    // validate_config
+
+    #[derive(Debug, Deserialize, Validate)]
+    struct RangedConfig {
+        #[validate(range(min = 1, max = 10))]
+        value: i64,
+    }
+
+    #[test]
+    fn validate_config_passes_when_in_range() {
+        let cfg = RangedConfig { value: 5 };
+        assert!(validate_config(&cfg).is_ok());
+    }
+
+    #[test]
+    fn validate_config_returns_invalid_data_when_out_of_range() {
+        let cfg = RangedConfig { value: 0 };
+        let err = validate_config(&cfg).expect_err("expected validation failure");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let msg = err.to_string();
+        assert!(msg.contains("value"), "error should name the field: {msg}");
+        assert!(
+            msg.contains("config validation failed"),
+            "error should be framed: {msg}",
+        );
+    }
+
+    #[test]
+    fn empty_config_validates() {
+        assert!(validate_config(&crate::module::NoConfig).is_ok());
+    }
+
+    // topic_for fallback
+
+    fn topics(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect()
+    }
+
+    fn builder_with_topics(pairs: &[(&str, &str)]) -> Builder {
+        Builder::new(topics(pairs))
+    }
+
+    #[test]
+    fn unmapped_port_falls_back_to_slash_port() {
+        let mut builder = builder_with_topics(&[]);
+        assert_eq!(builder.topic_for("cmd_vel"), "/cmd_vel");
+    }
+
+    #[test]
+    fn mapped_port_uses_given_topic() {
+        let mut builder = builder_with_topics(&[("cmd_vel", "/robot/cmd_vel")]);
+        assert_eq!(builder.topic_for("cmd_vel"), "/robot/cmd_vel");
+    }
+
+    #[test]
+    fn input_uses_mapped_topic() {
+        let mut builder = builder_with_topics(&[("data", "/test/data")]);
+        let input = builder.input("data", |b| Ok(b.to_vec()));
+        assert_eq!(input.topic, "/test/data");
+    }
+
+    #[test]
+    fn input_falls_back_to_slash_port_when_unmapped() {
+        let mut builder = builder_with_topics(&[]);
+        let input = builder.input("data", |b| Ok(b.to_vec()));
+        assert_eq!(input.topic, "/data");
+    }
+
+    #[test]
+    fn output_uses_mapped_topic() {
+        let mut builder = builder_with_topics(&[("cmd_vel", "/robot/cmd_vel")]);
+        let output = builder.output("cmd_vel", |b: &Vec<u8>| b.clone());
+        assert_eq!(output.topic, "/robot/cmd_vel");
+    }
+
+    #[test]
+    fn topics_matching_ports_exactly_pass() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd"), ("odom", "/robot/odom")]);
+        builder.input("cmd", |b| Ok(b.to_vec()));
+        builder.output("odom", |b: &Vec<u8>| b.clone());
+        builder.enforce_topics_match_ports().expect("exact match");
+    }
+
+    #[test]
+    fn a_port_the_coordinator_never_sent_is_rejected() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd")]);
+        builder.input("cmd", |b| Ok(b.to_vec()));
+        builder.output("odom", |b: &Vec<u8>| b.clone());
+        let err = builder
+            .enforce_topics_match_ports()
+            .expect_err("odom has no topic");
+        assert!(err.to_string().contains("missing [\"odom\"]"), "{err}");
+    }
+
+    #[test]
+    fn a_topic_no_port_claimed_is_rejected() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd"), ("stale", "/robot/stale")]);
+        builder.input("cmd", |b| Ok(b.to_vec()));
+        let err = builder
+            .enforce_topics_match_ports()
+            .expect_err("stale is unclaimed");
+        assert!(err.to_string().contains("unexpected [\"stale\"]"), "{err}");
+    }
+
+    #[test]
+    fn a_tf_field_claims_the_tf_topic() {
+        let mut builder = builder_with_topics(&[("tf", "/tf#tf2_msgs.TFMessage")]);
+        builder.tf();
+        builder.enforce_topics_match_ports().expect("tf claimed");
+    }
+
+    #[test]
+    fn a_module_with_no_ports_and_no_topics_passes() {
+        let builder = builder_with_topics(&[]);
+        builder
+            .enforce_topics_match_ports()
+            .expect("nothing to match");
+    }
+
+    #[test]
+    fn io_uses_mapped_topic() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd")]);
+        let io = builder.io("cmd", |b| Ok(b.to_vec()), |b: &Vec<u8>| b.clone());
+        assert_eq!(io.topic, "/robot/cmd");
+    }
+
+    #[test]
+    fn io_registers_one_route_and_one_publisher_on_the_same_topic() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd")]);
+        let _io = builder.io("cmd", |b| Ok(b.to_vec()), |b: &Vec<u8>| b.clone());
+        assert_eq!(builder.routes.get("/robot/cmd").map(Vec::len), Some(1));
+        assert_eq!(builder.outputs.len(), 1);
+        assert_eq!(builder.outputs[0].0, "/robot/cmd");
+    }
+
+    #[tokio::test]
+    async fn io_receives_on_its_route_and_publishes_to_its_queue() {
+        let mut builder = builder_with_topics(&[("cmd", "/robot/cmd")]);
+        let mut io = builder.io("cmd", |b| Ok(b.to_vec()), |b: &Vec<u8>| b.clone());
+
+        builder.routes["/robot/cmd"][0].dispatch(b"inbound");
+        assert_eq!(io.recv().await.expect("inbound message"), b"inbound");
+
+        io.publish(&b"outbound".to_vec()).await.expect("publish");
+        let (_, rx) = &mut builder.outputs[0];
+        assert_eq!(rx.recv().await.expect("published bytes"), b"outbound");
+    }
+
+    #[tokio::test]
+    async fn io_publish_errors_when_the_publish_worker_is_gone() {
+        let mut builder = builder_with_topics(&[]);
+        let io = builder.io("cmd", |b| Ok(b.to_vec()), |b: &Vec<u8>| b.clone());
+        builder.outputs.clear();
+        let err = io
+            .publish(&b"x".to_vec())
+            .await
+            .expect_err("publish should fail with no worker");
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn tf_uses_mapped_topic() {
+        let mut builder = builder_with_topics(&[("tf", "/robot/tf")]);
+        builder.tf();
+        assert!(builder.routes.contains_key("/robot/tf"));
+        assert_eq!(builder.outputs[0].0, "/robot/tf");
+    }
+
+    #[test]
+    fn repeated_tf_calls_share_one_graph() {
+        let mut builder = builder_with_topics(&[("tf", "/tf")]);
+        builder.tf();
+        builder.tf();
+        assert_eq!(builder.outputs.len(), 1);
+        assert_eq!(builder.routes.get("/tf").map(Vec::len), Some(1));
+    }
+
+    // recv/publish concurrency
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_publish_does_not_block_dispatch() {
+        let transport = ControllableMockTransport::new();
+        let dispatch_log = transport.dispatch_log.clone();
+        let publish_log = transport.publish_log.clone();
+        let inbound = transport.inbound.clone();
+        let publish_delay_ms = transport.publish_delay_ms.clone();
+        let publish_entered = transport.publish_entered.clone();
+
+        // set publishing to take 200ms
+        publish_delay_ms.store(200, Ordering::Relaxed);
+
+        let mut builder = Builder::new(topics(&[("data", "/data"), ("out", "/out")]));
+        let _input = builder.input("data", |b| Ok(b.to_vec()));
+        let output = builder.output("out", |b: &Vec<u8>| b.clone());
+
+        subscribe_routes(&transport, builder.routes).await.unwrap();
+        let transport = Arc::new(transport);
+        let _pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+        // start the 200ms publish
+        output.publish(&vec![0u8]).await.ok();
+
+        // ensure the publish starts getting handled before we deliver
+        tokio::time::timeout(Duration::from_secs(1), publish_entered.notified())
+            .await
+            .expect("publish task should pick up publish_rx within 1s");
+
+        inject_inbound(&inbound, "/data", vec![42u8]);
+
+        wait_for("dispatch to fire and publish to complete", || {
+            !dispatch_log.lock().unwrap().is_empty() && !publish_log.lock().unwrap().is_empty()
+        })
+        .await;
+
+        let dispatch_time = dispatch_log.lock().unwrap()[0];
+        let publish_time = publish_log.lock().unwrap()[0];
+        assert!(
+            dispatch_time < publish_time,
+            "expected dispatch to fire during the slow publish, not after it. \
+             The receive path should be independent of publish latency."
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_dispatch_does_not_block_publish() {
+        let transport = ControllableMockTransport::new();
+        let publish_log = transport.publish_log.clone();
+        let inbound = transport.inbound.clone();
+        let dispatch_entered = transport.dispatch_entered.clone();
+
+        let mut builder = Builder::new(topics(&[("slow", "/slow"), ("out", "/out")]));
+
+        // block the delivery loop in decode until the test releases it
+        static RECV_RELEASE: AtomicBool = AtomicBool::new(false);
+        RECV_RELEASE.store(false, Ordering::SeqCst);
+        let _input = builder.input("slow", |b| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !RECV_RELEASE.load(Ordering::SeqCst) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(b.to_vec())
+        });
+        let output = builder.output("out", |b: &Vec<u8>| b.clone());
+
+        subscribe_routes(&transport, builder.routes).await.unwrap();
+        let transport = Arc::new(transport);
+        let _pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+        // send a message to the receiver
+        inject_inbound(&inbound, "/slow", vec![1u8]);
+
+        // make sure dispatch begins and blocks in decode before we publish
+        tokio::time::timeout(Duration::from_secs(1), dispatch_entered.notified())
+            .await
+            .expect("delivery loop should pick up inbound within 1s");
+
+        output.publish(&vec![42u8]).await.ok();
+
+        // publish must complete while the delivery loop stays blocked in decode
+        wait_for("publish to complete while dispatch is blocked", || {
+            !publish_log.lock().unwrap().is_empty()
+        })
+        .await;
+
+        // release the blocked decode so the runtime can shut down
+        RECV_RELEASE.store(true, Ordering::SeqCst);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocked_channel_does_not_stall_other_channels() {
+        // Publish never returns on the block channel, other channels complete instantly.
+        struct HeadOfLineMock {
+            delivered: Arc<Mutex<Vec<String>>>,
+        }
+        impl crate::transport::Transport for HeadOfLineMock {
+            async fn publish(&self, channel: &str, _data: Vec<u8>) -> io::Result<()> {
+                if channel == "/block" {
+                    std::future::pending::<()>().await;
+                }
+                self.delivered.lock().unwrap().push(channel.to_string());
+                Ok(())
+            }
+            async fn subscribe(&self, _channel: &str, _on_msg: Dispatch) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let delivered = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(HeadOfLineMock {
+            delivered: Arc::clone(&delivered),
+        });
+
+        let mut builder = Builder::new(topics(&[("block_out", "/block"), ("fast_out", "/fast")]));
+        let block_out = builder.output("block_out", |b: &Vec<u8>| b.clone());
+        let fast_out = builder.output("fast_out", |b: &Vec<u8>| b.clone());
+        let _pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+        // Wedge the block channel, then publish on the fast channel.
+        block_out.publish(&vec![1u8]).await.unwrap();
+        fast_out.publish(&vec![2u8]).await.unwrap();
+
+        // The fast channel delivers even though its sibling is stuck in publish.
+        wait_for("fast channel delivery despite a blocked sibling", || {
+            delivered.lock().unwrap().iter().any(|c| c == "/fast")
+        })
+        .await;
+        assert!(
+            !delivered.lock().unwrap().iter().any(|c| c == "/block"),
+            "blocked channel must not have delivered"
+        );
+    }
+
+    // propagate_task_failure
+
+    #[tokio::test]
+    async fn propagates_task_panic_payload() {
+        let handle = tokio::spawn(async { panic!("kaboom") });
+        let res = handle.await;
+
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            propagate_task_failure("recv", res);
+        }));
+
+        let payload = caught.expect_err("expected helper to re-panic");
+        let msg = payload
+            .downcast_ref::<&'static str>()
+            .copied()
+            .expect("panic payload should be a string literal");
+        assert_eq!(msg, "kaboom");
+    }
+
+    #[test]
+    fn ok_does_not_panic() {
+        propagate_task_failure("recv", Ok(()));
+    }
+
+    // subscribe_routes panic isolation
+
+    struct PanicRoute;
+    impl Route for PanicRoute {
+        fn dispatch(&self, _data: &[u8]) {
+            panic!("handler blew up");
+        }
+    }
+
+    struct CountingRoute(Arc<AtomicU64>);
+    impl Route for CountingRoute {
+        fn dispatch(&self, _data: &[u8]) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn panicking_route_does_not_starve_siblings_on_same_channel() {
+        let transport = ControllableMockTransport::new();
+        let inbound = transport.inbound.clone();
+
+        let delivered = Arc::new(AtomicU64::new(0));
+        let mut routes: HashMap<String, Vec<Box<dyn Route>>> = HashMap::new();
+        routes.insert(
+            "/data".to_string(),
+            vec![
+                Box::new(PanicRoute),
+                Box::new(CountingRoute(Arc::clone(&delivered))),
+            ],
+        );
+
+        subscribe_routes(&transport, routes).await.unwrap();
+        inject_inbound(&inbound, "/data", vec![7u8]);
+
+        wait_for("sibling route to receive despite the panic", || {
+            delivered.load(Ordering::SeqCst) == 1
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn full_input_blocks_dispatch_instead_of_dropping() {
+        let transport = ControllableMockTransport::new();
+        let inbound = transport.inbound.clone();
+        let dispatch_log = transport.dispatch_log.clone();
+        let deliveries_started = transport.deliveries_started.clone();
+
+        let mut builder = Builder::new(topics(&[("data", "/data")]));
+        let mut input = builder.input("data", |b| Ok(b.to_vec()));
+        subscribe_routes(&transport, builder.routes).await.unwrap();
+
+        // Nothing drains the input yet, as if the handler never returned.
+        let total = INPUT_BUFFER_LEN + 4;
+        for i in 0..total {
+            inject_inbound(&inbound, "/data", vec![i as u8]);
+        }
+
+        wait_for(
+            "delivery to enter the first message past the buffer",
+            || deliveries_started.load(Ordering::SeqCst) == INPUT_BUFFER_LEN as u64 + 1,
+        )
+        .await;
+        assert_eq!(
+            dispatch_log.lock().unwrap().len(),
+            INPUT_BUFFER_LEN,
+            "delivery must block on a full input, not drop"
+        );
+
+        for i in 0..total {
+            let msg = tokio::time::timeout(Duration::from_secs(1), input.recv())
+                .await
+                .expect("delivery resumes once the handler drains")
+                .expect("input open");
+            assert_eq!(msg, vec![i as u8]);
+        }
+        wait_for("delivery to finish", || {
+            dispatch_log.lock().unwrap().len() == total
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropping_a_full_input_releases_blocked_delivery() {
+        let transport = ControllableMockTransport::new();
+        let inbound = transport.inbound.clone();
+        let dispatch_log = transport.dispatch_log.clone();
+
+        let mut builder = Builder::new(topics(&[("data", "/data")]));
+        let input = builder.input("data", |b| Ok(b.to_vec()));
+        subscribe_routes(&transport, builder.routes).await.unwrap();
+
+        let total = INPUT_BUFFER_LEN + 4;
+        for i in 0..total {
+            inject_inbound(&inbound, "/data", vec![i as u8]);
+        }
+        wait_for("the input buffer to fill", || {
+            dispatch_log.lock().unwrap().len() == INPUT_BUFFER_LEN
+        })
+        .await;
+
+        drop(input);
+        wait_for("the closed input to release the transport", || {
+            dispatch_log.lock().unwrap().len() == total
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn full_input_drops_on_try_deliver_instead_of_blocking() {
+        let mut builder = Builder::new(topics(&[("data", "/data")]));
+        let mut input = builder.input("data", |b| Ok(b.to_vec()));
+        let routes = TopicRoutes(builder.routes.remove("/data").unwrap());
+
+        for i in 0..INPUT_BUFFER_LEN {
+            assert!(routes.try_deliver(&[i as u8]));
+        }
+        assert!(
+            !routes.try_deliver(&[99u8]),
+            "a full input must report the drop, not block"
+        );
+
+        assert_eq!(input.recv().await.unwrap(), vec![0u8]);
+        assert!(routes.try_deliver(&[100u8]));
+        for i in 1..INPUT_BUFFER_LEN {
+            assert_eq!(input.recv().await.unwrap(), vec![i as u8]);
+        }
+        assert_eq!(input.recv().await.unwrap(), vec![100u8]);
+    }
+
+    // Exercises the code #[derive(Module)] generates for an #[io] field.
+    mod derive_io {
+        use super::*;
+        use crate::Io;
+
+        struct Msg(Vec<u8>);
+
+        fn decode(bytes: &[u8]) -> io::Result<Msg> {
+            Ok(Msg(bytes.to_vec()))
+        }
+
+        fn encode(msg: &Msg) -> Vec<u8> {
+            msg.0.clone()
+        }
+
+        #[derive(crate::Module)]
+        struct Echo {
+            #[io(decode = decode, encode = encode)]
+            cmd: Io<Msg>,
+        }
+
+        impl Echo {
+            async fn handle_cmd(&mut self, msg: Msg) {
+                if msg.0 == b"ping" {
+                    self.cmd
+                        .publish(&Msg(b"pong".to_vec()))
+                        .await
+                        .expect("publish");
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn io_field_is_wired_to_its_handler_and_can_publish() {
+            let mut builder = Builder::new(topics(&[("cmd", "/robot/cmd")]));
+            let mut echo = Echo::build(&mut builder, NoConfig);
+
+            builder.routes["/robot/cmd"][0].dispatch(b"ping");
+            // Dropping the routes closes the sender, so handle() drains and returns.
+            builder.routes.clear();
+            echo.handle().await;
+
+            let (topic, rx) = &mut builder.outputs[0];
+            assert_eq!(topic, "/robot/cmd");
+            assert_eq!(rx.recv().await.expect("handler reply"), b"pong");
+        }
+    }
+
+    // Exercises a tf module: its traits, its frames field and its tf handler.
+    mod derive_tf_trait {
+        use super::*;
+        use crate::tf::{Frames, Tf, Transform};
+
+        #[derive(crate::Module)]
+        #[module(traits(crate::tf::TF_MODULE))]
+        struct Odom {
+            #[tf(handler = handle_tf)]
+            tf: Tf,
+            #[frames]
+            frames: Frames,
+            seen: Vec<String>,
+        }
+
+        impl Odom {
+            async fn handle_tf(&mut self, transforms: Vec<Transform>) {
+                self.seen.extend(transforms.into_iter().map(|t| t.child));
+            }
+        }
+
+        fn launch(traits: Option<serde_json::Value>) -> serde_json::Value {
+            let mut json = serde_json::json!({
+                "topics": {"tf": "/tf"},
+                "config": null,
+                "tf": {
+                    "frames": {"world": "world", "body": "go2/base_link"},
+                    "edges": [["world", "go2/base_link"]],
+                    "skip_tf_checks": false,
+                },
+            });
+            if let Some(traits) = traits {
+                json["traits"] = traits;
+            }
+            json
+        }
+
+        #[test]
+        fn launch_refuses_traits_the_module_does_not_have() {
+            let tf = || Some(serde_json::json!(["tf"]));
+            assert_eq!(launch_traits::<Odom>(&launch(tf())).unwrap().len(), 1);
+            for wrong in [
+                Some(serde_json::json!([])),
+                Some(serde_json::json!(["tf", "hardware"])),
+                None,
+            ] {
+                let Err(err) = launch_traits::<Odom>(&launch(wrong)) else {
+                    panic!("launched with the wrong traits");
+                };
+                assert!(
+                    err.to_string().contains("match #[module(traits(...))]"),
+                    "{err}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn frames_come_from_the_launch_and_the_handler_gets_each_message() {
+            let mut builder = Builder::new(topics(&[("tf", "/tf")]));
+            for mut runtime in
+                launch_traits::<Odom>(&launch(Some(serde_json::json!(["tf"])))).unwrap()
+            {
+                runtime.prepare(&mut builder);
+            }
+            let mut odom = Odom::build(&mut builder, NoConfig);
+            assert_eq!(&odom.frames["body"], "go2/base_link");
+
+            let body = Transform::new(
+                "world",
+                "go2/base_link",
+                1.0,
+                nalgebra::Isometry3::identity(),
+            );
+            builder.routes["/tf"][0].dispatch(
+                &crate::lcm_msgs::tf2_msgs::TFMessage {
+                    transforms: vec![crate::tf::to_stamped(&body)],
+                }
+                .encode(),
+            );
+            builder.routes.clear();
+            odom.handle().await;
+            assert_eq!(odom.seen, ["go2/base_link"]);
+            // Checked: the declared edge publishes, an undeclared one does not.
+            odom.tf.publish(&[body]).await.expect("declared");
+            let stray = Transform::new("world", "go2/lidar", 1.0, nalgebra::Isometry3::identity());
+            assert!(odom.tf.publish(&[stray]).await.is_err());
+        }
+    }
+}
