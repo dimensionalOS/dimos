@@ -128,8 +128,8 @@ def m20_nav_stack(
             ray_subsample=ray_subsample,
             emit_every=emit_every,
             global_emit_every=global_emit_every,
-            # the local map spans the median ray, not the 95th: with the premap loaded, 95% made it most of the building (16 MB a message)
-            region_percentile=50.0,
+            # Keep the local map broad enough to show obstacles around the planned route.
+            region_percentile=95.0,
             # world->map and the lidar mounts come at most a sweep or two apart: two sweeps of slack, or mid-gap clouds were skipped
             tf_match_tolerance_s=2 * constants.airy_sweep_s,
             world_frame=world_frame,
