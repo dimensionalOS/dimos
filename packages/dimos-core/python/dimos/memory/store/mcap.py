@@ -570,7 +570,11 @@ class McapStore(Store):
                         " pass streams= to name them apart"
                     )
                     continue
-            payload_type = ch.metadata.get("dimos.payload_type")
+            payload_type = ch.metadata.get("dimos.payload_type", "")
+            wire = _dimos_wire(ch.topic)
+            if wire is not None and canonical_payload_module(payload_type) != payload_type:
+                # The old name means the generated struct. The topic names dimOS's own class.
+                payload_type = f"{wire[1].__module__}.{wire[1].__qualname__}"
             if (
                 decode_metadata
                 and ch.topic not in self._codecs
@@ -605,7 +609,7 @@ class McapStore(Store):
                 match = re.fullmatch(
                     r"(dimos\.msgs|dimos\.msgs\.raw)\.([a-z][a-z0-9_]*_msgs|builtin_interfaces)\."
                     r"([A-Z][A-Za-z0-9]*)\.\3",
-                    canonical_payload_module(payload_type or ""),
+                    canonical_payload_module(payload_type),
                 )
                 kind = None
                 if match:
