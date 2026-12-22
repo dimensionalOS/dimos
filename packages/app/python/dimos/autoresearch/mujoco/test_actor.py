@@ -21,8 +21,9 @@ import threading
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.autoresearch.mujoco.actor import run_actor
+from dimos.autoresearch.mujoco.actor import Actor, run_actor
 from dimos.autoresearch.session import Budget, Session, SessionInfo
+from dimos.evals.agents.lib.pi_config import RunPaths
 
 
 def test_run_actor_names_the_missing_key_before_launching_anything(
@@ -55,3 +56,15 @@ def test_run_actor_names_the_missing_key_before_launching_anything(
 
     adapter.assert_not_called()
     assert not (tmp_path / "actor").exists()
+
+
+def test_pi_gets_the_domain_of_the_stack_that_starts_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.autoresearch.mujoco.actor.global_config").domain_id = "this-stack"
+    mocker.patch.dict(os.environ, {"DIMOS_DOMAIN_ID": "another-stack"})
+    actor = Actor(provider="anthropic", model="m")
+
+    env = actor._build_process_env(RunPaths.for_run(tmp_path))
+
+    assert env["DIMOS_DOMAIN_ID"] == "this-stack"

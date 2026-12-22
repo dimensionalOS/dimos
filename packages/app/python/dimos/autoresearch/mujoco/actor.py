@@ -27,7 +27,9 @@ import threading
 
 from dimos.autoresearch.mujoco.prompt import EXCLUDED_KEYWORDS, RoundBudget, actor_prompt
 from dimos.autoresearch.session import Session
+from dimos.cli.environment import set_domain_env
 from dimos.core.coordination.process_lifecycle import kill_run_processes
+from dimos.core.global_config import global_config
 from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.constants import PROVIDERS
@@ -48,11 +50,13 @@ def _pi_path() -> str:
 
 
 class Actor(PiAdapter):
-    """Pi whose process finds the dimos CLI beside this interpreter."""
+    """Pi whose process finds the dimos CLI beside this interpreter, and this stack through it."""
 
     def _build_process_env(self, paths: RunPaths) -> dict[str, str]:
         env = super()._build_process_env(paths)
         env["PATH"] = _pi_path()
+        # Pi runs in the session folder, whose default domain is not this stack's.
+        set_domain_env(env, global_config.domain_id)
         return env
 
 
