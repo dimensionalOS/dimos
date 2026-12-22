@@ -1,0 +1,3 @@
+# The modules of dimos-astar that do not import with only what dimos-astar declares, each
+# with the module it misses. There is none: the wheel holds one compiled module and no
+# Python file.
