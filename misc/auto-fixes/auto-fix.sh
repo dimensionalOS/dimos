@@ -148,7 +148,7 @@ log ">> creating worktree $WORKTREE (detached on origin/$BRANCH)"
 git -C "$REPO_ROOT" worktree add --detach "$WORKTREE" "origin/$BRANCH"
 
 log ">> installing dependencies"
-( cd "$WORKTREE" && uv sync --extra all --all-groups )
+( cd "$WORKTREE" && uv sync --all-groups )
 
 log ">> running scan agent ($AGENT)"
 # In the detached worktree the bare local <branch> ref may not exist, so the template's
