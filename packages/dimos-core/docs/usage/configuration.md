@@ -84,7 +84,7 @@ Python module construction and `.blueprint(...)` accept the same fields as keywo
 
 `dimos show-config` shows only these global settings. Use `dimos run <blueprint> --help` to inspect that stack's module settings.
 
-Global environment names are uppercase field names such as `ROBOT_IP` and `N_WORKERS`. An export such as `G__N_WORKERS=7` overrides `N_WORKERS=3` in any `.env` file. The CLI reads the DimOS checkout first, then the working directory, then its enclosing workspace. The first file to set a global wins across spellings.
+Global environment names are uppercase field names such as `ROBOT_IP` and `N_WORKERS`. An export such as `G__N_WORKERS=7` overrides `N_WORKERS=3` in any `.env` file. The CLI reads the dimOS checkout first, then the working directory, then its enclosing workspace. The first file to set a global wins across spellings.
 
 Within one source, `N_WORKERS` wins over `G__N_WORKERS`. Transport uses the first available name in this order: `DIMOS_TRANSPORT`, `TRANSPORT`, `G__DIMOS_TRANSPORT`, `G__TRANSPORT`. The flag `--transport zenoh` overrides either `transport` or `DIMOS_TRANSPORT` in the JSON `g` section. Domain settings retain their own order of `DIMOS_DOMAIN_ID`, `DOMAIN_ID`, then legacy `ZENOH_DOMAIN`. A `G__` prefix keeps the same domain rank, with the first spelling winning ties.
 
