@@ -12,8 +12,7 @@ needs `dimos-core`, `dimos-contracts`, `dimos-control`, `dimos-hardware`, `dimos
   loop closure and navigation. With `--replay` both play a recording, with `--simulation`
   they start MuJoCo.
 - `dimos-unitree[dds]` adds the SDK of Unitree and CycloneDDS, which `unitree-g1` needs on the
-  robot. cyclonedds has no wheel for every Python, and then it builds against the CycloneDDS
-  C library.
+  robot. On Linux arm64, build the matching CycloneDDS C library from source first.
 - `dimos-unitree[onnx]` adds ONNX Runtime for the whole-body policy of the G1 and the
   learned gait of the simulated Go2. Install `onnxruntime-gpu` in its place for an NVIDIA
   GPU.

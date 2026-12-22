@@ -14,7 +14,7 @@ bash scripts/install.sh --mode dev --project-dir .
 
 # With the system packages in place, a plain sync installs every package
 uv sync
-# The few libraries it leaves out are extras of the application: cuda, dds, scene, spot, yolo
+# Add cuda, scene, spot or yolo as needed. A plain sync leaves out DDS only on Linux arm64.
 uv sync --package app --extra cuda --inexact
 
 # List all runnable blueprints
