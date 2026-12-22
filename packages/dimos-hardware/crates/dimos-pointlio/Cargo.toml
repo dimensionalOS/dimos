@@ -1,0 +1,30 @@
+[package]
+name = "dimos-pointlio"
+version = "0.1.0"
+edition = "2021"
+description = "Point-LIO native module for dimos (PointCloud2 + Imu in, odometry + body cloud out)"
+license = "Apache-2.0"
+
+[lib]
+
+[[bin]]
+name = "pointlio_replay"
+path = "src/bin/replay.rs"
+
+[[bin]]
+name = "pointlio_native"
+path = "src/bin/native.rs"
+
+[dependencies]
+livox-wire = { workspace = true }
+# Direct dependencies of the copied livox wire/pipeline/pcap modules. See src/lib.rs.
+pointlio-core = { git = "https://github.com/dimensionalOS/dimos-module-pointlio.git", rev = "22a5403f827d030b248ae473c2808b5d405b3d55" }
+dimos-module = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
