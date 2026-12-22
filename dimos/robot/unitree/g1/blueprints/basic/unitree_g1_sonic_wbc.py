@@ -123,12 +123,46 @@ def _latest(topic: str, message_type: type) -> ZenohTransport[Any]:
     )
 
 
+# Measured OpenCV checkerboard/AprilTag intrinsics for the G1's two USB wrist cameras
+# (JR0001 left: 65 views, RMS 0.55 px, HFOV 89.5 deg; JR0002 right: 56 views, RMS 0.45 px, HFOV 85.8 deg).
+_WRIST_CAMERA_SPECS: tuple[tuple[str, str, dict[str, Any]], ...] = (
+    (
+        "left",
+        "JR0001",
+        {
+            "frame_id": "left_wrist/camera_optical",
+            "width": 640,
+            "height": 480,
+            "distortion_model": "plumb_bob",
+            "D": [0.01888, -0.01742, 0.0, 0.0, 0.0],
+            "K": [322.95, 0.0, 356.03, 0.0, 322.95, 254.10, 0.0, 0.0, 1.0],
+            "R": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            "P": [322.95, 0.0, 356.03, 0.0, 0.0, 322.95, 254.10, 0.0, 0.0, 0.0, 1.0, 0.0],
+        },
+    ),
+    (
+        "right",
+        "JR0002",
+        {
+            "frame_id": "right_wrist/camera_optical",
+            "width": 640,
+            "height": 480,
+            "distortion_model": "plumb_bob",
+            "D": [0.10546, -0.05814, 0.0, 0.0, 0.0],
+            "K": [344.56, 0.0, 312.92, 0.0, 344.56, 232.33, 0.0, 0.0, 1.0],
+            "R": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            "P": [344.56, 0.0, 312.92, 0.0, 0.0, 344.56, 232.33, 0.0, 0.0, 0.0, 1.0, 0.0],
+        },
+    ),
+)
+
+
 def _usb_wrist_cameras() -> MetaBlueprint:
     """Standard camera modules for the G1's two USB wrist cameras.
 
     Bind by the cameras' USB IDs, with normal module config overrides for other
-    hardware. Device numbering can change across reconnects. Extrinsics need calibration;
-    standalone image feeds and recordings do not require an invented TF edge.
+    hardware. Device numbering can change across reconnects. Uses single-frame
+    V4L2 buffering to avoid multi-frame stale lag and measured pinhole intrinsics.
     """
     return autoconnect(
         *(
@@ -141,10 +175,12 @@ def _usb_wrist_cameras() -> MetaBlueprint:
                     "width": 640,
                     "height": 480,
                     "fps": 15.0,
+                    "buffer_size": 1,
+                    "camera_info": cam_info,
                     "frame_id_prefix": f"{side}_wrist",
                 },
             )
-            for side, device in (("left", "JR0001"), ("right", "JR0002"))
+            for side, device, cam_info in _WRIST_CAMERA_SPECS
         )
     ).remappings(
         [
@@ -195,8 +231,8 @@ def _robot(*, simulation: bool) -> MetaBlueprint:
                 on_mount(
                     SimCamera.blueprint(
                         attached_to=getattr(body.mounts, f"{side}_wrist_camera").name,
-                        # Small nominal USB camera housing; physical mass/extrinsics
-                        # still require measurement. Rendering shares one Filament scene.
+                        # Measured JR0001/JR0002 wide-angle lenses (~87.7 deg HFOV -> 71.5 deg VFOV at 4:3).
+                        fovy=71.5,
                         mass_kg=0.02,
                         size_m=(0.025, 0.025, 0.02),
                         shared_renderer=True,

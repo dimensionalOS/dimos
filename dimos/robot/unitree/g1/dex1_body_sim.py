@@ -80,10 +80,11 @@ def g1_dex1_usd() -> UsdModel:
         )
         mount = pxr.UsdGeom.Xform.Define(stage, f"{path}/dex1_mount")
         mount.AddTranslateOp().Set((0.0415, 0, 0))
-        # Simulation placement above the gripper, looking along wrist +x. This is
-        # a nominal mount, not a measured extrinsic for the physical USB cameras.
+        # Physical 3D-printed USB wrist camera mount pitched +28.5 deg down toward the Dex1 fingertips
+        # (measured hand-eye calibration: left +29.4 deg, right +27.6 deg; CAD nominal +35 deg).
         camera = pxr.UsdGeom.Xform.Define(stage, f"{path}/wrist_camera_mount")
         camera.AddTranslateOp().Set((0.035, 0, 0.045))
+        camera.AddRotateYOp().Set(28.5)
     return UsdModel.from_layer(layer.ExportToString(), source_path=model.source_path)
 
 
