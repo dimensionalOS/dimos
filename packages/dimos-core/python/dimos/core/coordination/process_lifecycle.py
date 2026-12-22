@@ -28,10 +28,7 @@ the sweep so workers and grandchildren cannot survive as orphans.
 from __future__ import annotations
 
 from collections.abc import Iterable
-import math
 import os
-from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -43,7 +40,6 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 DIMOS_RUN_ID_ENV = "DIMOS_RUN_ID"
-_PROC_ROOT = Path("/proc") if sys.platform == "linux" else None
 
 
 def _iter_matching_processes(
@@ -147,63 +143,6 @@ def is_pid_alive(pid: int) -> bool:
         return False
     except psutil.AccessDenied:
         return True
-
-
-def process_start_id(pid: int) -> str | None:
-    """Use boot-relative ticks on Linux and the exact creation time elsewhere."""
-    if _PROC_ROOT is None:
-        started = started_time(pid)
-        return f"time:{pid}:{started}" if started is not None else None
-    try:
-        # Field 22 counts ticks since boot. Field 2 (comm) may contain spaces and ')'.
-        stat = (_PROC_ROOT / f"{pid}/stat").read_bytes()
-        start_ticks = int(stat.rsplit(b")", 1)[1].split()[19])
-    except (OSError, IndexError, ValueError):
-        return None
-    try:
-        boot_id = (_PROC_ROOT / "sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
-        boot_id = ""
-    return f"{boot_id}:{pid}:{start_ticks}"
-
-
-def matches_start_id(
-    saved: str, current: str | None, *, pid: int, for_stop: bool = False
-) -> bool | None:
-    """Only comparable readings can prove reuse. A partial Linux ID is for display only."""
-    for identity in (saved, current):
-        if not isinstance(identity, str):
-            return None
-        parts = identity.split(":")
-        if len(parts) != 3 or parts[1] != str(pid) or pid <= 0:
-            return None
-        source, _, stamp = parts
-        if source == "time":
-            try:
-                started = float(stamp)
-            except ValueError:
-                return None
-            if not math.isfinite(started) or started <= 0 or str(started) != stamp:
-                return None
-        elif not re.fullmatch(r"[A-Za-z0-9-]*", source) or not re.fullmatch(
-            r"0|[1-9][0-9]*", stamp
-        ):
-            return None
-    if current is None or saved.startswith("time:") != current.startswith("time:"):
-        return None
-    if saved.startswith(":"):
-        return None if for_stop else saved[1:] == current.partition(":")[2]
-    if current.startswith(":"):
-        return None
-    return saved == current
-
-
-def started_time(pid: int) -> float | None:
-    """Wall-clock start time. On Linux it shifts when the system clock is corrected."""
-    try:
-        return float(psutil.Process(pid).create_time())
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return None
 
 
 def wait_for_pid_exit(pid: int, poll_interval: float = 0.5) -> None:

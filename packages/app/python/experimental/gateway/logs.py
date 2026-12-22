@@ -14,16 +14,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 import json
 from operator import itemgetter
 from pathlib import Path
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dimos.constants import LOG_DIR
-from dimos.core import run_registry
-from dimos.core.log_viewer import find_run_log, iter_log_files, log_opener
+from dimos.core.log_viewer import is_linked_log, open_run_log
 from experimental.gateway import constants
+
+if TYPE_CHECKING:
+    from dimos.core.run_registry import RunEntry
 
 LEVEL_RANK = {"debug": 10, "warning": 30, "warn": 30, "error": 40, "critical": 50}
 
@@ -69,31 +72,42 @@ def parse_line(line: str) -> dict[str, Any] | None:
 
 
 def matches(record: dict[str, Any], query: str | None, min_level: str | None) -> bool:
-    if min_level and LEVEL_RANK.get(record["level"], 20) < LEVEL_RANK.get(min_level.lower(), 20):
+    if min_level and LEVEL_RANK.get(record["level"], 20) < LEVEL_RANK.get(min_level, 20):
         return False
     return not query or query.lower() in record["raw"].lower()
 
 
-def find(dimos_dir: Path, run_id: str, *, registered_only: bool = False) -> tuple[str, Path] | None:
-    roots = sorted(logs_dirs(dimos_dir), reverse=True)
-    if run_id != "latest" or registered_only:
-        file = find_run_log(run_id, roots, registered_only=registered_only)
-        return (run_id, file) if file else None
-    registered = run_registry.list_runs(alive_only=False)
-    files = iter_log_files(roots, registered, run_registry.run_states(registered))
-    return max(files, key=itemgetter(0), default=None)
+def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple[str, Path]]:
+    """Yield the registry's log location first when a run also appears under a checkout."""
+    for run in registered:
+        file = Path(run.log_dir) / "main.jsonl"
+        if file.is_file():
+            yield run.run_id, file
+    for root in sorted(logs_dirs(dimos_dir), reverse=True):
+        for file in root.glob("*/main.jsonl"):
+            if file.is_file():
+                yield file.parent.name, file
+
+
+def find(dimos_dir: Path, run_id: str) -> tuple[str, Path] | None:
+    from dimos.core.run_registry import list_runs
+
+    files = _run_logs(dimos_dir, list_runs(alive_only=False))
+    if run_id == "latest":
+        return max(files, key=itemgetter(0), default=None)
+    match = next((entry for entry in files if entry[0] == run_id), None)
+    return match if match is not None and not is_linked_log(match[1]) else None
 
 
 def history(dimos_dir: Path) -> list[dict[str, Any]]:
     """Every run with a log, newest first, with its blueprint and start when the run registry knows them."""
-    registered = run_registry.list_runs(alive_only=False)
-    known = {run.run_id: run for run in registered}
-    states = run_registry.run_states(registered)
+    from dimos.core.run_registry import list_runs
+
+    known = {run.run_id: run for run in list_runs(alive_only=False)}
+    alive = {run.run_id for run in list_runs(alive_only=True)}
     files: dict[str, Path] = {}
-    roots = sorted(logs_dirs(dimos_dir), reverse=True)
-    for run_id, file in iter_log_files(roots, registered, states):
+    for run_id, file in _run_logs(dimos_dir, known.values()):
         files.setdefault(run_id, file)
-    alive = {run_id for run_id in files if states.get(run_id)}
     return [
         {
             "runId": run_id,
@@ -118,7 +132,7 @@ def first_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with open(file, "rb", opener=log_opener(file)) as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             lines = (
                 handle.read(constants.LOG_TIMESTAMP_PROBE_BYTES)
                 .decode("utf-8", "replace")
@@ -138,7 +152,7 @@ def last_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with open(file, "rb", opener=log_opener(file)) as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             handle.seek(max(0, handle.seek(0, 2) - constants.LOG_TIMESTAMP_PROBE_BYTES))
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except OSError:
@@ -162,7 +176,7 @@ def read(
     if file is None:
         return empty
     try:
-        with open(file, "rb", opener=log_opener(file)) as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             size = handle.seek(0, 2)
             start = after if after is not None and after <= size else 0
             start = max(start, size - constants.LOG_MAX_READ_BYTES)

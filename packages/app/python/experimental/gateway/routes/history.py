@@ -19,7 +19,6 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Path as PathParam
 
-from dimos.core.log_viewer import resolved_log_dir
 from experimental.gateway import constants, logs, responses, store
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -35,12 +34,8 @@ async def read_log(
     level: str | None,
     query: str | None,
     limit: int | None,
-    *,
-    registered_only: bool = False,
 ) -> dict[str, Any]:
-    found = await asyncio.to_thread(
-        logs.find, state.dimos_dir, run_id, registered_only=registered_only
-    )
+    found = await asyncio.to_thread(logs.find, state.dimos_dir, run_id)
     if found is None:
         raise ApiError(
             404, "no run has a log yet" if run_id == "latest" else f"no log for run {run_id}"
@@ -56,11 +51,8 @@ async def read_log(
         level or None,
     )
     # events.watch_logs watches these roots only
-    log_root = resolved_log_dir(file.parent.parent)
-    watched = log_root is not None and any(
-        resolved_log_dir(root) == log_root for root in logs.logs_dirs(state.dimos_dir)
-    )
-    return {**page, "watched": watched}
+    watched = [root.resolve() for root in logs.logs_dirs(state.dimos_dir)]
+    return {**page, "watched": file.resolve().parent.parent in watched}
 
 
 @router.get("", response_model=responses.History)

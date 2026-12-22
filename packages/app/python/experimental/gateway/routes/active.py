@@ -119,7 +119,7 @@ async def active_log(
     q: str | None = None,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    return await read_log(state, await running_id(), after, level, q, limit, registered_only=True)
+    return await read_log(state, await running_id(), after, level, q, limit)
 
 
 @router.post("/launch", response_model=responses.Launch)

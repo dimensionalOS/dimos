@@ -45,18 +45,12 @@ if "slow" in sys.argv:
     time.sleep(60)
     sys.exit(0)
 # registers like `dimos run` does, under the id it picks itself
-from dimos.core.coordination.process_lifecycle import process_start_id
-
 blueprint = sys.argv[sys.argv.index("run") + 1]
 run_id = time.strftime("%Y%m%d-%H%M%S-") + blueprint + "-" + str(os.getpid())
 registry = pathlib.Path(os.environ["FAKE_REGISTRY_DIR"])
 registry.mkdir(parents=True, exist_ok=True)
-entry = dict(
-    run_id=run_id, pid=os.getpid(), blueprint=blueprint,
-    process_start_id=process_start_id(os.getpid()) or "",
-    started_at="2026-01-01T12:00:00+00:00", log_dir="/tmp",
-)
-# Publish atomically so the gateway never sees a partial entry.
+entry = dict(run_id=run_id, pid=os.getpid(), blueprint=blueprint, started_at="2026-01-01T12:00:00+00:00", log_dir="/tmp")
+# atomically, like RunEntry.save: the gateway's polling deletes an entry it reads half written
 (registry / (run_id + ".tmp")).write_text(json.dumps(entry))
 (registry / (run_id + ".tmp")).replace(registry / (run_id + ".json"))
 time.sleep(60)
@@ -157,6 +151,6 @@ def client(
         yield test_client
     # what a test launched dies with it (the fake dimos sleeps a minute), unless its pid now names another process
     for pid, started in spawned:
-        if started is not None and launches.started_time(pid) == started:
+        if launches.started_time(pid) == started:
             with suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, signal.SIGKILL)

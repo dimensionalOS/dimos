@@ -35,14 +35,3 @@ To show a file saved anywhere else, print its path.
 A frame index plays as a loop for the user. You receive a contact sheet with selected frame timestamps, and you read any single frame with `read`. Do not claim to have inspected every frame from the contact sheet alone. Keep the original recording origin as `timeOrigin`; filtering an interval does not establish a new recording start.
 
 For validation, start with the `unitree-go2` blueprint in replay mode: `dimos --replay run unitree-go2 --daemon`. Do not infer a physical robot's address from a default IP.
-
-## Saved runs and recordings
-
-Inspect saved runs read-only using an explicit `<RUN_ID>`, never `latest`. With Desktop:
-
-1. Look up runs with `dimos-desktop api get-dimos-history` and check logs via `dimos-desktop api get-dimos-history-runid-logs <RUN_ID> --level warning`.
-2. List recordings with `dimos-desktop run dim-recordings get-recordings`, matching by `id` under `<RUN_ID>/`; ask if zero or multiple match.
-3. Read stream evidence via `dimos-desktop run dim-recordings get-replay-id-message <ID> --stream <STREAM> --t <SEC>`.
-4. Neither `running: false` nor `endedAt` proves exit or success. Check the logs and stream data. Share a returned relative replay link only if supported, without auto-opening.
-
-Without Desktop, read the full log with `dimos log --run <RUN_ID> --json --all` and query that run's local recording as memory (above), using `dimos mem summary <PATH>` only with `.db`/`.mcap` memory recordings; if the run has only `rerun.rrd`, report that it is visualization only, with no memory recording to query. Ask for the run ID or the recording path if you do not have it or more than one file could match. A log that just ends does not show the run succeeded.

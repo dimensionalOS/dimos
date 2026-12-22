@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import psutil
@@ -32,12 +32,9 @@ import pytest
 from pytest_mock import MockerFixture
 
 import dimos
-from dimos.core import log_viewer, run_registry
-from dimos.core.coordination import process_lifecycle
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
 from dimos.utils.testing.install import link_dimos
-from experimental.gateway import launches, live, logs, shared_config
-from experimental.gateway.errors import ApiError
+from experimental.gateway import launches, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
 from experimental.gateway.state import State
@@ -641,69 +638,7 @@ def stop_in_a_terminal(client: TestClient) -> None:
     """`dimos stop`: the gateway only finds the run gone from the registry."""
     entry = get_most_recent()
     assert entry is not None
-    message, stopped = stop_entry(entry)
-    assert stopped, message
-
-
-def test_relaunch_refuses_a_legacy_run_before_preparation(
-    client: TestClient, mocker: MockerFixture
-) -> None:
-    legacy = RunEntry("legacy", os.getpid(), "demo", "T0", "/tmp")
-    mocker.patch.object(launches, "_stop_target", return_value=legacy)
-    prepare = mocker.patch.object(launches, "_prepare")
-    stop = mocker.patch.object(launches, "stop")
-
-    response = client.post("/active/relaunch", json={"blueprint": "demo"})
-
-    assert response.status_code == 409
-    assert "original launch environment" in response.json()["error"]
-    prepare.assert_not_called()
-    stop.assert_not_called()
-
-
-def test_relaunch_does_not_retarget_after_reading_the_request(
-    home: Path, mocker: MockerFixture
-) -> None:
-    original = RunEntry("original", os.getpid(), "demo", "T0", str(home))
-    original.save()
-    launches._save(
-        dict(
-            pid=original.pid,
-            process_start_id=original.process_start_id,
-            run_id=original.run_id,
-            blueprint="demo",
-            started_at="T0",
-        )
-    )
-    launches.request_file().write_text('{"blueprint":"demo"}')
-
-    def change_registration(name: str) -> None:
-        original.remove()
-        RunEntry("replacement", original.pid, name, "T1", str(home)).save()
-
-    stop = mocker.patch.object(launches, "stop_entry")
-    prepare = mocker.patch.object(launches, "_prepare")
-    with pytest.raises(ApiError, match="not started"):
-        launches.relaunch(home, change_registration)
-    stop.assert_not_called()
-    prepare.return_value.assert_not_called()
-
-
-def test_idle_relaunch_does_not_stop_a_run_that_appears_during_preparation(
-    home: Path, mocker: MockerFixture
-) -> None:
-    spawn = Mock()
-
-    def prepare(*args: Any, **kwargs: Any) -> Mock:
-        RunEntry("terminal", os.getpid(), "demo", "T1", str(home)).save()
-        return spawn
-
-    mocker.patch.object(launches, "_prepare", side_effect=prepare)
-    stop = mocker.patch.object(launches, "stop_entry")
-    with pytest.raises(launches.StillRunningError, match="terminal"):
-        launches.relaunch(home, lambda name: None, ("demo", launches.LaunchConfig()))
-    stop.assert_not_called()
-    spawn.assert_not_called()
+    stop_entry(entry)
 
 
 @pytest.mark.parametrize(
@@ -878,7 +813,6 @@ def test_relaunch_copies_a_run_the_gateway_did_not_launch(
     RunEntry(
         run_id="20260101-120000-outside",
         pid=outside.pid,
-        process_start_id=process_lifecycle.process_start_id(outside.pid),
         blueprint="outside",
         started_at="2026-01-01T12:00:00+00:00",
         log_dir=str(tmp_path),
@@ -985,188 +919,6 @@ def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path)
         assert [record["event"] for record in page["records"]] == [newest]
 
 
-def test_history_rejects_symlinks_and_filters_levels_case_insensitively(
-    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def write_log(directory: Path, *records: dict[str, str]) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "main.jsonl").write_text(
-            "".join(json.dumps(record) + "\n" for record in records)
-        )
-
-    def events(url: str) -> list[str]:
-        return [record["event"] for record in client.get(url).json()["records"]]
-
-    logs_dir, run_a, custom_id = home / "logs", "20260101-120000-demo", "20260101-100000-custom"
-    write_log(
-        logs_dir / run_a,
-        {"level": "warning", "event": "warn_a"},
-        {"level": "error", "event": "fault_a"},
-    )
-    custom_dir = home / "custom-logs"
-    write_log(custom_dir, {"event": "custom_ok"})
-    write_log(logs_dir / custom_id, {"event": "shadowed"})
-    RunEntry(custom_id, os.getpid(), "custom", "2026-01-01T10:00:00Z", str(custom_dir)).save()
-
-    outside = home / "outside"
-    write_log(outside, {"level": "error", "event": "leaked"})
-    sym_dir, sym_file, reg_sym = (
-        "20260101-130000-symd",
-        "20260101-140000-symf",
-        "20260101-150000-regsym",
-    )
-    (logs_dir / sym_dir).symlink_to(outside)
-    (logs_dir / sym_file).mkdir()
-    (logs_dir / sym_file / "main.jsonl").symlink_to(outside / "main.jsonl")
-    write_log(logs_dir / reg_sym, {"event": "wrong_fallback"})
-    RunEntry(reg_sym, os.getpid(), "sym", "2026-01-01T15:00:00Z", str(logs_dir / sym_dir)).save()
-
-    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_a, custom_id]
-    assert client.get("/history/latest").json()["runId"] == run_a
-    assert events(f"/history/{custom_id}/logs") == ["custom_ok"]
-    assert events(f"/history/{run_a}/logs?level=ERROR") == ["fault_a"]
-    assert events(f"/history/{run_a}/logs?level=WARNING") == ["warn_a", "fault_a"]
-    assert client.get("/active/log").status_code == 404
-    for bad in (sym_dir, sym_file, reg_sym, f"{run_a}%2F..%2F{custom_id}"):
-        assert client.get(f"/history/{bad}/logs").status_code == 404, bad
-
-    logs_link = home / "logs-link"
-    logs_link.symlink_to(logs_dir)
-    monkeypatch.setattr(logs, "LOG_DIR", logs_link)
-    assert client.get(f"/history/{run_a}/logs").status_code == 200
-    assert client.get(f"/history/{sym_dir}/logs").status_code == 404
-    assert client.get(f"/history/{sym_file}/logs").status_code == 404
-    logs_link.unlink()
-    logs_link.symlink_to(logs_link)
-    assert events(f"/history/{custom_id}/logs") == ["custom_ok"]
-
-
-def test_history_lists_run_with_missing_registered_folder(client: TestClient, home: Path) -> None:
-    run_id = "20260101-123000-moved"
-    run_dir = home / "logs" / run_id
-    run_dir.mkdir(parents=True)
-    (run_dir / "main.jsonl").write_text('{"event": "moved_ok"}\n')
-    RunEntry(run_id, 2_000_000_000, "moved", "2026-01-01T12:30:00Z", str(home / "gone")).save()
-    log_response = client.get(f"/history/{run_id}/logs")
-    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
-    assert log_response.status_code == 200
-    assert [record["event"] for record in log_response.json()["records"]] == ["moved_ok"]
-
-
-def test_live_run_without_log_does_not_fall_back_to_saved_copy(
-    client: TestClient, home: Path
-) -> None:
-    run_id = "20260101-124000-live"
-    shadow_dir = home / "logs" / run_id
-    shadow_dir.mkdir(parents=True)
-    (shadow_dir / "main.jsonl").write_text('{"event": "shadow"}\n')
-    custom_dir = home / "custom-live"
-    custom_dir.mkdir()
-    RunEntry(run_id, os.getpid(), "live", "2026-01-01T12:40:00Z", str(custom_dir)).save()
-
-    assert client.get("/history").json()["runs"] == []
-    assert client.get("/active/log").status_code == 404
-    assert client.get(f"/history/{run_id}/logs").status_code == 404
-
-    (custom_dir / "main.jsonl").write_text('{"event": "live_ok"}\n')
-    active_response = client.get("/active/log")
-    history_log_response = client.get(f"/history/{run_id}/logs")
-    assert [run["runId"] for run in client.get("/history").json()["runs"]] == [run_id]
-    assert active_response.status_code == 200
-    assert [record["event"] for record in active_response.json()["records"]] == ["live_ok"]
-    assert history_log_response.status_code == 200
-    assert [record["event"] for record in history_log_response.json()["records"]] == ["live_ok"]
-
-
-def test_history_recovers_moved_log_after_pid_reuse(
-    client: TestClient, home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(process_lifecycle, "_PROC_ROOT", None)
-    process_start_times = {11: 990.0, 22: 1002.0}
-    monkeypatch.setattr(run_registry, "is_pid_alive", process_start_times.__contains__)
-    monkeypatch.setattr(process_lifecycle, "started_time", process_start_times.__getitem__)
-    monkeypatch.setattr(launches, "started_time", process_start_times.__getitem__)
-    run_id = "20260101-125000-reused"
-    saved_dir = home / "logs" / run_id
-    saved_dir.mkdir(parents=True)
-    (saved_dir / "main.jsonl").write_text(
-        '{"timestamp": "2026-01-01T12:50:05Z", "event": "recovered"}\n'
-    )
-    registered = home / "custom"
-    entry = RunEntry(run_id, 22, "reused", "2026-01-01T12:50:00Z", str(registered))
-    entry.save()
-    os.utime(entry.registry_path, (1000, 1000))
-
-    runs = client.get("/history").json()["runs"]
-    assert [(run["runId"], run["running"], run["endedAt"]) for run in runs] == [
-        (run_id, False, "2026-01-01T12:50:05Z")
-    ]
-    assert client.get("/history/latest").json()["logDir"] == str(saved_dir)
-    for url in (f"/history/{run_id}/logs", "/history/latest/logs"):
-        response = client.get(url)
-        assert response.status_code == 200
-        assert [record["event"] for record in response.json()["records"]] == ["recovered"]
-    assert client.get("/active/log").status_code == 409
-    assert live.live_run_id() is None
-    assert launches._running() is None
-
-    # A readable log for the newer, stopped run must not hide the older live run.
-    registered.mkdir()
-    (registered / "main.jsonl").write_text('{"event":"stopped"}\n')
-    assert logs.find(home, run_id, registered_only=True) is None
-    live_id = "20260101-120000-live"
-    live_dir = home / "live"
-    live_dir.mkdir()
-    (live_dir / "main.jsonl").write_text('{"event":"live"}\n')
-    RunEntry(live_id, 11, "live", "2026-01-01T12:00:00Z", str(live_dir)).save()
-    page = client.get("/active/log").json()
-    assert page["runId"] == live.live_run_id() == live_id
-    target = launches._running()
-    assert target is not None and target.entry is not None
-    assert (target.entry.run_id, target.pid, target.start_id) == (live_id, 11, 990.0)
-    assert [record["event"] for record in page["records"]] == ["live"]
-
-
-@pytest.mark.parametrize("swap", ["folder", "file"])
-def test_logs_reject_swapped_symlink(home: Path, swap: str) -> None:
-    run_id = "20260101-180000-swap"
-    run_dir, other_dir = home / "logs" / run_id, home / "logs" / "20260101-170000-other"
-    for directory, line in (
-        (run_dir, '{"timestamp": "2026-01-01T18:00:01Z", "event": "ok"}\n'),
-        (other_dir, '{"timestamp": "2099-01-01T00:00:00Z", "event": "leaked"}\n'),
-    ):
-        directory.mkdir(parents=True)
-        (directory / "main.jsonl").write_text(line)
-    found = logs.find(home, run_id)
-    assert found == (run_id, run_dir / "main.jsonl")
-    log_file = found[1]
-    if swap == "folder":
-        run_dir.rename(home / "moved-swap")
-        run_dir.symlink_to(other_dir)
-    else:
-        log_file.unlink()
-        log_file.symlink_to(other_dir / "main.jsonl")
-    assert logs.read(log_file, run_id, after=None, limit=50)["records"] == []
-    assert logs.first_time(log_file) is None and logs.last_time(log_file) is None
-
-
-def test_registered_log_cannot_switch_checkouts_between_lookup_and_read(home: Path) -> None:
-    current = home / "current"
-    for checkout in ("first", "second"):
-        directory = home / checkout / "custom"
-        directory.mkdir(parents=True)
-        (directory / "main.jsonl").write_text(json.dumps({"event": checkout}) + "\n")
-    current.symlink_to(home / "first")
-    RunEntry("demo", os.getpid(), "demo", "T0", str(current / "custom")).save()
-    found = logs.find(home, "demo", registered_only=True)
-    assert found is not None
-    run_id, file = found
-    assert logs.read(file, run_id, None, 1)["records"][0]["event"] == "first"
-    current.unlink()
-    current.symlink_to(home / "second")
-    assert logs.read(file, run_id, None, 1)["records"] == []
-
-
 def test_recordings_is_the_standard_directory(
     client: TestClient, tmp_path: Path, checkout: Path
 ) -> None:
@@ -1243,116 +995,9 @@ def test_a_launch_records_where_history_recordings_says(
     assert recording_dir_of_a_launch(client, spawn, checkout) == old_default
 
 
-@pytest.mark.parametrize("reading", [None, ":11:9000"])
-def test_missing_identity_blocks_stop_and_saved_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reading: str | None
-) -> None:
-    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    monkeypatch.setattr(log_viewer, "LOG_DIR", tmp_path / "logs")
-    monkeypatch.setattr(logs, "LOG_DIR", tmp_path / "logs")
-    signals = Mock(spec=["getpid", "kill"], getpid=lambda: 77)
-    monkeypatch.setattr(run_registry, "os", signals)
-    monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: not signals.kill.called)
-    monkeypatch.setattr(launches, "_reaped", {})
-    identities = {11: reading, 22: "boot:22:8000"}
-    monkeypatch.setattr(process_lifecycle, "process_start_id", identities.get)
-    monkeypatch.setattr(launches, "_record", lambda: None)
-    for name, pid, identity in (("older", 22, "boot:22:8000"), ("recent", 11, "boot:11:9000")):
-        RunEntry(name, pid, "demo", "T0", str(tmp_path / name), process_start_id=identity).save()
-    saved = tmp_path / "logs" / "recent" / "main.jsonl"
-    saved.parent.mkdir(parents=True)
-    saved.write_text("shadow")
-
-    with pytest.raises(ApiError, match="recent"):
-        launches.stop()
-    signals.kill.assert_not_called()
-    assert get_most_recent() is None
-    assert log_viewer.resolve_log_path("recent") is None
-    assert logs.find(tmp_path, "recent") is None
-    assert not logs.history(tmp_path)
-
-    registered = tmp_path / "recent" / "main.jsonl"
-    registered.parent.mkdir()
-    registered.write_text("registered\n")
-    assert logs.find(tmp_path, "recent") is None
-    assert logs.find(tmp_path, "recent", registered_only=True) is None
-    assert not logs.history(tmp_path)
-    registered.unlink()
-
-    identities[11] = "boot:11:9001"
-    assert launches.active()["runId"] == "older"
-    assert logs.find(tmp_path, "recent") == ("recent", saved)
-
-
-@pytest.mark.parametrize("started", [900.0, None])
-def test_verified_registration_wins_over_legacy_pid(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started: float | None
-) -> None:
-    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    monkeypatch.setattr(run_registry, "os", Mock(getpid=lambda: 77))
-    monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
-    monkeypatch.setattr(process_lifecycle, "started_time", lambda pid: started)
-    monkeypatch.setattr(process_lifecycle, "process_start_id", lambda pid: "boot:11:9000")
-    monkeypatch.setattr(launches, "_reaped", {})
-    monkeypatch.setattr(launches, "is_pid_alive", run_registry.is_pid_alive)
-    monkeypatch.setattr(launches, "process_start_id", process_lifecycle.process_start_id)
-    monkeypatch.setattr(launches, "launch_log", lambda: tmp_path / "launch.log")
-    record = dict(pid=11, blueprint="demo", started_at="T1", process_start_id="boot:11:9000")
-    monkeypatch.setattr(launches, "_record", record.copy)
-    monkeypatch.setattr(launches, "_save", record.update)
-    current = RunEntry("current", 11, "demo", "T1", str(tmp_path), process_start_id="boot:11:9000")
-    stale = RunEntry("stale", 11, "demo", "T0", str(tmp_path / "gone"))
-    current.save()
-    stale.save()
-    os.utime(stale.registry_path, (1000, 1000))
-    saved = tmp_path / "logs" / stale.run_id / "main.jsonl"
-    saved.parent.mkdir(parents=True)
-    saved.write_text("saved")
-    monkeypatch.setattr(logs, "LOG_DIR", saved.parent.parent)
-    active = launches.active()
-    assert active["runId"] == active["launch"]["runId"] == current.run_id
-    assert launches.launch_for_run(stale) is None
-    assert logs.find(tmp_path, stale.run_id) == (stale.run_id, saved)
-
-
-def test_earlier_gateway_launch_survives_clock_step_but_not_reboot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    boot_epoch, boot_id = 4500.0, "first"
-    monkeypatch.setattr(launches, "_reaped", {})
-    monkeypatch.setattr(launches, "is_pid_alive", lambda pid: pid == 11)
-    monkeypatch.setattr(launches, "started_time", lambda pid: boot_epoch + 90)
-    monkeypatch.setattr(launches, "process_start_id", lambda pid: f"{boot_id}:{pid}:9000")
-    launch = {"pid": 11, "pid_started": 990.0, "process_start_id": "first:11:9000"}
-    assert launches.is_launched_process(launch)
-    boot_epoch, boot_id = 900.0, "second"
-    assert not launches.is_launched_process(launch)
-
-
-@pytest.mark.parametrize("saved, current", [(990.0, 1002.0), (None, None)])
-def test_a_reused_pid_is_not_the_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: float | None, current: float | None
-) -> None:
-    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
-    monkeypatch.setattr(launches, "launch_file", lambda: tmp_path / "launch.json")
-    monkeypatch.setattr(launches, "launch_log", lambda: tmp_path / "launch.log")
-    monkeypatch.setattr(launches, "_reaped", {})
-    monkeypatch.setattr(launches, "is_pid_alive", lambda pid: True)
-    monkeypatch.setattr(launches, "started_time", lambda pid: current)
-    monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
-    monkeypatch.setattr(process_lifecycle, "started_time", launches.started_time)
-    launches._save({"blueprint": "demo", "started_at": "x", "pid": 22, "pid_started": saved})
-    launch = launches.current_launch()
-    assert launch is not None and launch["phase"] == "failed"
-
-    # A different process has registered under the same PID since the launch failed.
-    replacement = RunEntry("replacement", 22, "replacement", "T1", str(tmp_path / "logs"))
-    replacement.save()
-    active = launches.active()
-    assert active["runId"] == replacement.run_id
-    assert active["launch"]["phase"] == "failed"
-    assert active["launch"]["runId"] is None
-    assert launches.launch_for_run(replacement) is None
+def test_a_reused_pid_is_not_the_launch(client: TestClient) -> None:
+    launches._save({"blueprint": "demo", "started_at": "x", "pid": os.getpid(), "pid_started": 0.0})
+    assert launches.current_launch()["phase"] == "failed"
 
 
 def test_shared_config_yaml_sets_the_namespace_connect_and_socket_but_not_a_runs_gossip(

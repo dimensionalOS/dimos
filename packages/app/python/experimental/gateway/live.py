@@ -29,7 +29,6 @@ from dimos.core.run_registry import RunEntry
 from dimos.protocol.encode import cbor
 from dimos.protocol.rpc.rpc_utils import RemoteError, SerializedException, serialize_exception
 from experimental.gateway.errors import ApiError
-from experimental.gateway.launches import launch_for_run
 
 # ModuleConfig fields the coordinator sets for its own wiring, not for editing
 INFRASTRUCTURE_FIELDS = frozenset({"rpc_transport", "g", "instance_name", "rpc_name"})
@@ -79,12 +78,15 @@ def flag_value(argv: list[str], flag: str) -> str | None:
 
 def run_transport(entry: RunEntry) -> str | None:
     """The transport a run said it uses: its registry entry's global overrides, its command line, or its env."""
+    from experimental.gateway.launches import current_launch
+
     if transport := entry.config_overrides.get("transport"):
         return str(transport)
     if transport := flag_value(list(entry.original_argv), "--transport"):
         return transport
-    if launch := launch_for_run(entry):
-        if transport := (launch.get("config") or {}).get("global", {}).get("transport"):
+    launch = current_launch() or {}
+    if int(launch.get("pid") or -1) == entry.pid:
+        if transport := launch.get("config", {}).get("global", {}).get("transport"):
             return str(transport)
     try:
         environment: dict[str, str] = psutil.Process(entry.pid).environ()
@@ -110,6 +112,7 @@ def _last_flag_value(argv: list[str], flags: tuple[str, ...]) -> str | None:
 def run_domain_id(entry: RunEntry) -> str | None:
     """The domain ID a run uses: its registry entry, overrides, CLI flags, launch, env, or cwd."""
     from dimos.core.domain_id import default_domain_id
+    from experimental.gateway.launches import current_launch
 
     if entry.domain_id is not None:
         return str(entry.domain_id)
@@ -119,8 +122,9 @@ def run_domain_id(entry: RunEntry) -> str | None:
     domain = _last_flag_value(list(entry.original_argv), ("--domain-id", "--zenoh-domain"))
     if domain is not None:
         return domain
-    if launch := launch_for_run(entry):
-        launch_global = (launch.get("config") or {}).get("global", {})
+    launch = current_launch() or {}
+    if int(launch.get("pid") or -1) == entry.pid:
+        launch_global = launch.get("config", {}).get("global", {})
         for key in ("domain_id", "zenoh_domain"):
             if key in launch_global and launch_global[key] is not None:
                 return str(launch_global[key])
