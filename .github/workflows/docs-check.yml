@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "packages/*/docs/**"
       - "mkdocs.yml"
       - "misc/mkdocs/**"
       - "README.md"
