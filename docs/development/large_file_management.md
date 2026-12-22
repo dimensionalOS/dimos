@@ -1,6 +1,6 @@
 # Data Loading
 
-The [`get_data`](/dimos/utils/data.py) function gives the path to a dataset: test data, a recording or model files. It downloads the dataset the first time it is asked for.
+The [`get_data`](/packages/dimos-core/python/dimos/utils/data.py) function gives the path to a dataset: test data, a recording or model files. It downloads the dataset the first time it is asked for.
 
 ## Basic Usage
 
@@ -77,7 +77,7 @@ Every checkout reads the same copy of a dataset, so nothing may change it:
 
 - Unpacked files and folders have no write permission.
 - SQLite recordings in the store are opened as immutable snapshots.
-- [`writable_data_path`](/dimos/utils/data.py) refuses a path in the store. [`generated_sibling`](/dimos/utils/data.py) and [`get_generated_data_dir`](/dimos/utils/data.py) give a place for output that would otherwise be written next to its input.
+- [`writable_data_path`](/packages/dimos-core/python/dimos/utils/data.py) refuses a path in the store. [`generated_sibling`](/packages/dimos-core/python/dimos/utils/data.py) and [`get_generated_data_dir`](/packages/dimos-core/python/dimos/utils/data.py) give a place for output that would otherwise be written next to its input.
 
 `dimos cache clean` removes the store. It does not touch a store that `DIMOS_DATA_CACHE` moved. Delete that one by hand, after `chmod -R u+w` gives the write permission back.
 
@@ -184,7 +184,7 @@ cp -r my_dataset/ data/      # get_data("my_dataset") finds it
 
 ### A Data Directory Without a Repository
 
-Set `DIMOS_DATA_DIR` to the unpacked assets shipped with an installation. dimOS can look up those assets offline. Individual blueprints can have additional dependencies. For example, Alfred obtains its OpenArm description from a separate Git asset cache. An installation can ship those descriptions too, see [`DIMOS_ROBOT_ASSETS_DIR`](/dimos/robot/assets/README.md#descriptions-shipped-with-an-installation).
+Set `DIMOS_DATA_DIR` to the unpacked assets shipped with an installation. dimOS can look up those assets offline. Individual blueprints can have additional dependencies. For example, Alfred obtains its OpenArm description from a separate Git asset cache. An installation can ship those descriptions too, see [`DIMOS_ROBOT_ASSETS_DIR`](/packages/dimos-core/python/dimos/robot/assets/README.md#descriptions-shipped-with-an-installation).
 
 ```sh skip
 DIMOS_DATA_DIR=/opt/dimos/data dimos --simulation run unitree-go2

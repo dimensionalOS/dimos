@@ -1,0 +1,21 @@
+[package]
+name = "dimos-virtual-mid360"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "virtual_mid360"
+path = "src/main.rs"
+
+[dependencies]
+livox-wire = { workspace = true }
+# Direct dependencies of the copied livox wire/pipeline/pcap modules. See src/main.rs.
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+serde = { workspace = true, features = ["derive"] }
+socket2 = { workspace = true }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
