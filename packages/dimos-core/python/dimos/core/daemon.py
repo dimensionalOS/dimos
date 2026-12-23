@@ -24,6 +24,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+from dimos.core.process_output import redirect_output
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def fork_daemon(log_dir: Path) -> tuple[int, int]:
     Building must happen in the grandchild: zenoh's process-global runtime
     does not survive fork, so the daemon must not inherit any open sessions.
     The grandchild keeps the launcher's stdio so startup output still reaches
-    the terminal; it must call ``redirect_stdio_to_devnull`` and
+    the terminal; it must call ``detach_stdio`` and
     ``write_daemon_status`` once startup succeeds or fails.
 
     The grandchild re-execs the CLI before building. The launcher's imports
@@ -101,16 +102,11 @@ def fork_daemon(log_dir: Path) -> tuple[int, int]:
     os.execve(sys.executable, exec_argv, exec_env)
 
 
-def redirect_stdio_to_devnull() -> None:
-    """Point stdin/stdout/stderr at /dev/null — logging goes to ``main.jsonl``."""
-    sys.stdout.flush()
-    sys.stderr.flush()
-
-    devnull = open(os.devnull, "r+")
-    os.dup2(devnull.fileno(), sys.stdin.fileno())
-    os.dup2(devnull.fileno(), sys.stdout.fileno())
-    os.dup2(devnull.fileno(), sys.stderr.fileno())
-    devnull.close()
+def detach_stdio() -> None:
+    """Let go of the terminal. What the coordinator prints goes to a file of the run."""
+    with open(os.devnull) as devnull:
+        os.dup2(devnull.fileno(), 0)
+    redirect_output("coordinator")
 
 
 def write_daemon_status(fd: int, status: dict[str, Any]) -> None:

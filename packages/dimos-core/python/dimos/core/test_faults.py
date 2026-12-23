@@ -20,6 +20,7 @@ import signal
 
 from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
 from dimos.utils.testing.daemon_run import daemon_run
+from dimos.utils.testing.waiting import wait_until
 
 # The watchdog looks for a dead coordinator twice a second, then waits, then sweeps.
 SWEEP_TIMEOUT_S = 10.0
@@ -76,3 +77,44 @@ def test_a_start_that_raises_fails_the_run(tmp_path: Path) -> None:
         assert run.records(START_BEGINS, module="SlowStart")
         assert run.registry_entries() == []
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+
+def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
+    # The delay is longer than the rest of the startup, which prints to the terminal.
+    with daemon_run(
+        tmp_path,
+        "demo-faults",
+        *("--faulty.stderr-after", "5"),
+        *("--faulty.thread-exception-after", "5"),
+    ) as run:
+        first = run.worker_pid("Faulty")
+        first_file = run.output_file(first)
+        _wait_for_output(first_file)
+
+        run.call_coordinator("restart_module_by_name", name="faulty")
+
+        restarted = run.worker_pid("Faulty")
+        restarted_file = run.output_file(restarted)
+        assert restarted_file != first_file
+        _wait_for_output(restarted_file)
+
+        # Each worker logged ticks after it let go of the terminal.
+        assert run.records(TICK_RECEIVED, pid=first)
+        assert run.records(TICK_RECEIVED, pid=restarted)
+        output_files = set(run.log_dir.glob("stdio-*.log"))
+        assert {first_file, restarted_file, run.output_file(run.coordinator_pid)} <= output_files
+        events = {record["event"] for record in run.records()}
+        for path in output_files:
+            output = path.read_text()
+            assert [event for event in events if event in output] == []
+
+
+def _wait_for_output(path: Path) -> None:
+    wait_until(
+        lambda: (
+            "Faulty prints to stderr" in path.read_text()
+            and "RuntimeError: Faulty raises in a thread" in path.read_text()
+        ),
+        timeout=30,
+        message=f"The output of the faults is not in {path}",
+    )

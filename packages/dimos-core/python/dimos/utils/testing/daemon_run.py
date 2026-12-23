@@ -128,6 +128,12 @@ class DaemonRun:
         pid: int = self.records(START_BEGINS, module=module)[-1]["pid"]
         return pid
 
+    def output_file(self, pid: int) -> Path:
+        """The file that both stdout and stderr of a process point at."""
+        files = {file.fd: file.path for file in psutil.Process(pid).open_files()}
+        assert files.get(1) is not None and files.get(1) == files.get(2), files
+        return Path(files[1])
+
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run a command such as `dimos status` on this run."""
         return run_in_workspace([*_DIMOS, *args], cwd=self.folder, env=self._env, timeout=60)

@@ -34,9 +34,9 @@ from dimos.constants import CONFIG_DIR, LOG_DIR
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
     DAEMON_STATUS_FD_ENV,
+    detach_stdio,
     fork_daemon,
     read_daemon_status,
-    redirect_stdio_to_devnull,
     run_coordinator,
     write_daemon_status,
 )
@@ -519,7 +519,7 @@ def run(
 
         def ready(coordinator: ModuleCoordinator) -> None:
             nonlocal started
-            # Workers dup2 /dev/null over the terminal fds they inherited.
+            # Workers let go of the terminal they inherited, and print to files.
             coordinator.suppress_console()
             write_daemon_status(
                 status_fd,
@@ -532,7 +532,7 @@ def run(
                 },
             )
             os.close(status_fd)
-            redirect_stdio_to_devnull()
+            detach_stdio()
             started = True
 
         entry.pid = os.getpid()

@@ -43,6 +43,7 @@ class WorkerManagerPython:
         self._workers: list[PythonWorker] = []
         self._closed = False
         self._started = False
+        self._console_off = False
         self._stats_monitor: StatsMonitor | None = None
 
     def start(self) -> None:
@@ -70,7 +71,7 @@ class WorkerManagerPython:
             raise RuntimeError("WorkerManager not started; call start() first")
         for _ in range(n):
             worker = PythonWorker()
-            worker.start_process()
+            worker.start_process(console_off=self._console_off)
             self._workers.append(worker)
         self._n_workers += n
         logger.info("Added workers to pool.", added=n, total=self._n_workers)
@@ -109,7 +110,7 @@ class WorkerManagerPython:
             self.start()
 
         worker = PythonWorker()
-        worker.start_process()
+        worker.start_process(console_off=self._console_off)
         self._workers.append(worker)
         self._n_workers += 1
         if module_class.dedicated_worker:
@@ -197,6 +198,8 @@ class WorkerManagerPython:
         return True
 
     def suppress_console(self) -> None:
+        """Send what the workers print to files, also for workers started later."""
+        self._console_off = True
         for worker in self._workers:
             worker.suppress_console()
 

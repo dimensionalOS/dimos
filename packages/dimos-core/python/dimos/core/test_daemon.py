@@ -337,17 +337,22 @@ class TestForkDaemon:
         write_daemon_status(write_fd, {"ok": True})
         os.close(write_fd)
 
-    def test_stdout_is_writable_after_redirect_to_devnull(self):
-        # A worker started after the daemon detached (load, restart) flushes stdout first.
+    def test_print_goes_to_the_run_folder_after_detach(self, tmp_path):
         code = (
             "import sys\n"
-            "from dimos.core.daemon import redirect_stdio_to_devnull\n"
-            "redirect_stdio_to_devnull()\n"
+            "from dimos.core.daemon import detach_stdio\n"
+            "detach_stdio()\n"
             "print('after detach')\n"
-            "sys.stdout.flush()\n"
+            "assert sys.stdin.read() == ''\n"
         )
-        result = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60)
-        assert result.returncode == 0
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=os.environ | {"DIMOS_RUN_LOG_DIR": str(tmp_path)},
+            capture_output=True,
+            timeout=60,
+        )
+        assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+        assert (tmp_path / "stdio-coordinator.log").read_text() == "after detach\n"
 
 
 class TestSignalHandler:
