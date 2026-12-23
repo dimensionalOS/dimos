@@ -80,8 +80,8 @@ def test_the_file_is_bounded_and_the_newest_output_is_kept(tmp_path: Path) -> No
 process_output.OUTPUT_LIMIT = 1000
 process_output.CHECK_PERIOD_S = 0.05
 process_output.redirect_output("x")
-for i in range(1000):
-    print(f"line {i}")
+for line_number in range(1000):
+    print(f"line {line_number}")
 deadline = time.monotonic() + 30
 while os.fstat(1).st_size and time.monotonic() < deadline:
     time.sleep(0.05)

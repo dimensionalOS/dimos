@@ -61,7 +61,9 @@ def turn_console_off() -> None:
     for name in list(logging.Logger.manager.loggerDict):
         stdlib_logger = logging.getLogger(name)
         stdlib_logger.handlers = [
-            h for h in stdlib_logger.handlers if not isinstance(h, _ConsoleHandler)
+            handler
+            for handler in stdlib_logger.handlers
+            if not isinstance(handler, _ConsoleHandler)
         ]
 
 

@@ -86,7 +86,9 @@ class WorkerWatcher:
         with self._lock:
             workers = self._workers()
             # A worker that the manager removed takes its exit with it.
-            self._exits = {w: e for w, e in self._exits.items() if w in workers}
+            self._exits = {
+                worker: outcome for worker, outcome in self._exits.items() if worker in workers
+            }
             self._orphans.intersection_update(workers)
             sentinels = []
             for worker in workers:
