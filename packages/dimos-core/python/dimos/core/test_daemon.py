@@ -279,6 +279,38 @@ class TestCleanupStale:
         assert removed == 1
         assert not entry.registry_path.exists()
 
+    def test_cleanup_stale_lets_a_worker_of_the_dead_run_stop_its_modules(
+        self, tmp_registry: Path, tmp_path: Path
+    ):
+        entry = _make_entry(pid=2_000_000_000)
+        entry.save()
+        stopped = tmp_path / "stopped"
+        # Stands in for a worker whose module takes 3 s to stop.
+        code = (
+            "import pathlib, signal, sys, time\n"
+            "def stop(*_):\n"
+            "    time.sleep(3)\n"
+            "    pathlib.Path(sys.argv[1]).touch()\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, stop)\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code, str(stopped)],
+            env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id},
+            stdout=subprocess.PIPE,
+        ) as worker:
+            try:
+                assert worker.stdout is not None
+                assert worker.stdout.readline() == b"ready\n"
+
+                assert cleanup_stale() == 1
+
+                assert stopped.exists()
+            finally:
+                worker.kill()
+
     def test_cleanup_stale_keeps_alive_pids(self, tmp_registry: Path):
         # Our own PID is alive
         entry = _make_entry(pid=os.getpid())

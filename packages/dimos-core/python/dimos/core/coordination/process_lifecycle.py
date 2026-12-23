@@ -36,6 +36,7 @@ import time
 
 import psutil
 
+from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -68,11 +69,14 @@ def kill_run_processes(
     run_id: str,
     *,
     exclude_pids: Iterable[int] = (),
-    term_timeout: float = 2.0,
+    term_timeout: float = WORKER_SHUTDOWN_TIMEOUT,
     kill_timeout: float = 1.0,
     env_var: str = DIMOS_RUN_ID_ENV,
 ) -> int:
-    """Terminate every process tagged with `env_var == run_id`."""
+    """Terminate every process tagged with `env_var == run_id`.
+
+    A worker stops its modules on SIGTERM, so it gets the time that a shutdown gives it.
+    """
     excluded = frozenset({os.getpid(), *exclude_pids})
     targets = _iter_matching_processes(run_id, excluded, env_var=env_var)
     if not targets:
