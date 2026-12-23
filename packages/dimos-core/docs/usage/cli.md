@@ -140,6 +140,10 @@ When `--daemon` is used, the process:
 4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
 5. Lets go of the terminal. From then on, what a process prints goes to its own file in the log folder of the run. See [`dimos log`](#dimos-log).
 
+A run stops its modules before it exits. That holds for Ctrl-C, for SIGTERM (`dimos stop`) and for SIGHUP. A foreground run gets SIGHUP when its terminal goes away, for example when an SSH connection drops. For the rest of the stop it prints to the files of a daemon. Under `nohup` it keeps running.
+
+If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. A worker that has not exited 10 s after the main process died is killed.
+
 #### Adding a New Blueprint
 
 For an in-repository dimOS blueprint, define a module-level `Blueprint` or
@@ -357,7 +361,7 @@ output, Python warnings, uncaught exceptions of threads, and crash messages of n
 not show these files.
 
 When such a file passes 20 MiB, its newest 20 MiB move to `stdio-<name>.log.1` and it starts over.
-A foreground run prints to the terminal and has no such files.
+A foreground run prints to the terminal and has no such files, unless its terminal goes away.
 
 ### `dimos list`
 
@@ -586,7 +590,7 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 |------|----------|
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and kills the processes of that run. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
-| `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints |
+| `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints, or of a foreground run after its terminal went away |
 | `state.json` next to `main.jsonl`, or `state-<host id>.json` for a fragment of a hosted run | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
 | The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |
