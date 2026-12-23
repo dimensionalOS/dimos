@@ -96,6 +96,8 @@ class FaultyConfig(ModuleConfig):
     """Each `*_after` is in seconds since start(). None leaves that fault out."""
 
     callback_raises: bool = False
+    # Subscribe through observable(), which calls back on a thread of its own.
+    callback_through_observable: bool = False
     thread_exception_after: float | None = None
     stderr_after: float | None = None
     segfault_after: float | None = None
@@ -114,7 +116,10 @@ class Faulty(LoggedModule):
     @rpc
     def start(self) -> None:
         super().start()
-        self.tick.subscribe(self._on_tick)
+        if self.config.callback_through_observable:
+            self.register_disposable(self.tick.observable().subscribe(self._on_tick))
+        else:
+            self.tick.subscribe(self._on_tick)
         for delay, fault in (
             (self.config.thread_exception_after, self._raise_in_thread),
             (self.config.stderr_after, self._print_to_stderr),
@@ -128,7 +133,7 @@ class Faulty(LoggedModule):
                 timer.start()
 
     def _on_tick(self, tick: str) -> None:
-        logger.info(TICK_RECEIVED, tick=tick, pid=os.getpid())
+        logger.info(TICK_RECEIVED, tick=tick, pid=os.getpid(), thread=threading.get_native_id())
         if self.config.callback_raises:
             raise ValueError(f"Faulty raises in its callback on {tick}")
 

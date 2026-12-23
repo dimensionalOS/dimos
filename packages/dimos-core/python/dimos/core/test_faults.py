@@ -20,10 +20,14 @@ from pathlib import Path
 import signal
 import subprocess
 
+import pytest
+
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
 from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
 from dimos.core.process_output import OUTPUT_LIMIT
+from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
 from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run
 from dimos.utils.testing.waiting import wait_until
 
@@ -167,3 +171,51 @@ def test_the_output_of_a_dead_worker_is_cut(tmp_path: Path) -> None:
 
         assert path.stat().st_size == 0
         assert path.with_name(f"{path.name}.1").stat().st_size == OUTPUT_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("flags", "callback"),
+    [
+        ((), "Faulty._on_tick"),
+        # rx stands between the stream and the callback there, so its name is not known.
+        (("--faulty.callback-through-observable", "true"), None),
+        (("--transport", "lcm"), "Faulty._on_tick"),
+    ],
+    ids=["zenoh", "observable", "lcm"],
+)
+def test_a_callback_that_raises_is_logged(
+    tmp_path: Path, flags: tuple[str, ...], callback: str | None
+) -> None:
+    with daemon_run(tmp_path, "demo-faults", "--faulty.callback-raises", "true", *flags) as run:
+        worker = run.worker_pid("Faulty")
+        wait_until(
+            lambda: len(run.records(TICK_RECEIVED, pid=worker)) >= 5,
+            timeout=HUNG_TEST_TIMEOUT,
+            message="Faulty did not receive 5 ticks",
+        )
+        ticks = run.records(TICK_RECEIVED, pid=worker)
+        failures = run.records(CALLBACK_RAISED, module="Faulty", stream="tick")
+
+        # A record stands for the failures of many ticks.
+        assert failures[0]["failures"] == 1
+        assert len(failures) < len(ticks)
+        assert failures[0].get("callback") == callback
+        assert "ValueError: Faulty raises in its callback on tick" in failures[0]["exception"]
+        # The thread that calls back outlived each failure.
+        assert len({tick["thread"] for tick in ticks}) == 1
+        # Nothing else printed the exception. zenoh used to.
+        assert run.output_file(worker).read_text() == ""
+
+
+def test_later_failures_of_a_callback_are_summed_up(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults", "--faulty.callback-raises", "true") as run:
+        wait_until(
+            lambda: len(run.records(CALLBACK_RAISED)) >= 2,
+            timeout=REPORT_PERIOD_S + 10,
+            message="No second record of the failures",
+        )
+        first, second = run.records(CALLBACK_RAISED)
+
+        assert first["failures"] == 1
+        assert second["failures"] > 1
+        assert "ValueError: Faulty raises in its callback on tick" in second["exception"]
