@@ -504,13 +504,11 @@ def test_a_late_command_is_followed_by_a_stop(driving_planner: GlobalPlanner) ->
         assert older is not None
         try:
             assert sending.wait(5)
-            # Neither the replacement nor its timeout waits for the older command.
+            # Neither the replacement nor cancelling it waits for the older command.
             planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]), "B")
             newer = planner._local_planner._thread
             assert newer is not None and driving.wait(2)
-            assert planner.cancel_goal(
-                reason="UnitreeSkillContainer.move_to: navigation timed out", goal_id="B"
-            )
+            assert planner.cancel_goal(goal_id="B")
             newer.join(timeout=2)
             assert not newer.is_alive() and sent[-1].is_zero()
             sent.clear()

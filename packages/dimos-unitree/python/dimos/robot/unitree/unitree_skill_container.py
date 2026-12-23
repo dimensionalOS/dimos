@@ -38,6 +38,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _POSE_TIMEOUT = 5.0
+_STILL_DRIVING = "Navigation is still in progress"
 
 
 UNITREE_WEBRTC_CONTROLS: list[tuple[str, int, str]] = [
@@ -256,7 +257,9 @@ class UnitreeSkillContainer(Module):
             move_to(degrees=-90, relative=True)      # turn right 90 degrees in place
             move_to(y=3, degrees=90, relative=True)  # 3 m left, and face that way
 
-        Returns the outcome and where the robot ended up, in world coordinates.
+        Returns the outcome and where the robot ended up, in world coordinates. A
+        drive that takes longer than 100 s is still in progress when this returns,
+        and the robot keeps driving.
         """
         x, y = float(x), float(y)
         degrees = None if degrees is None else float(degrees)
@@ -288,23 +291,20 @@ class UnitreeSkillContainer(Module):
             raise
 
         tf = self.tfbuffer.get("world", "base_link")
-        now = "unknown" if tf is None else _pose_text(tf.to_pose())
+        robot = None if tf is None else tf.to_pose()
+        now = "unknown" if robot is None else _pose_text(robot)
+        if outcome == _STILL_DRIVING and robot is not None:
+            distance = robot.position.to_2d().distance(goal.position.to_2d())
+            outcome += f", {distance:.1f} m from the goal"
         return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
 
     def _wait_for_goal(self, goal_id: str, timeout: float = 100.0) -> str:
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            report = self._navigation.get_goal_status(goal_id)
-            if report.status != GoalStatus.ACTIVE:
-                break
+        while (report := self._navigation.get_goal_status(goal_id)).status == GoalStatus.ACTIVE:
+            if time.monotonic() >= deadline:
+                # Callers stop waiting after 120 s, so answer before that. The robot drives on.
+                return _STILL_DRIVING
             time.sleep(0.1)
-        else:
-            if self._navigation.cancel_goal(
-                reason="UnitreeSkillContainer.move_to: navigation timed out", goal_id=goal_id
-            ):
-                return "Navigation timed out"
-            # The goal ended between the last poll and cancellation.
-            report = self._navigation.get_goal_status(goal_id)
 
         if report.status == GoalStatus.SUCCEEDED:
             return "Navigation goal reached"

@@ -344,34 +344,54 @@ def test_move_to_reports_replacement(
     assert skill.move_to(x=3).startswith("Navigation cancelled: replaced by another goal")
 
 
-@pytest.mark.parametrize("interrupt", [False, True], ids=["timeout", "interrupt"])
-def test_move_to_cancels_its_goal_when_giving_up(
+def test_move_to_lets_a_long_drive_carry_on(
     skill: UnitreeSkillContainer,
     navigation: ReplanningAStarPlanner,
     move_clock: Mock,
     mocker: MockerFixture,
-    interrupt: bool,
+) -> None:
+    poll = mocker.spy(navigation, "get_goal_status")
+    cancel = mocker.spy(navigation, "cancel_goal")
+    tf = mocker.patch.object(UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock)
+    uphill = Transform(translation=Vector3(1.0, 0.0, 2.0))
+    tf.return_value.get.side_effect = [Transform(), uphill, Transform(), Transform()]
+    move_clock.monotonic.side_effect = [0.0, 99.0, 100.0]
+    assert skill.move_to(x=3) == (
+        "Navigation is still in progress, 2.0 m from the goal. "
+        "Robot is at x=1.00 y=0.00 heading=0deg; goal was x=3.00 y=0.00 heading=0deg."
+    )
+    cancel.assert_not_called()
+    first = poll.call_args.args[0]
+    assert navigation.get_goal_status(first).status == GoalStatus.ACTIVE
+
+    # A second call for the same goal takes over from the first.
+    move_clock.monotonic.side_effect = count()
+    move_clock.sleep.side_effect = lambda _: navigation._planner.cancel_goal(arrived=True)
+    assert skill.move_to(x=3).startswith("Navigation goal reached")
+
+
+def test_move_to_cancels_its_goal_when_interrupted(
+    skill: UnitreeSkillContainer,
+    navigation: ReplanningAStarPlanner,
+    move_clock: Mock,
+    mocker: MockerFixture,
 ) -> None:
     poll = mocker.spy(navigation, "get_goal_status")
     cancel_goal = navigation.cancel_goal
     answered, cancelled = Event(), Event()
 
     def cancel_after_answer(**kwargs: str) -> bool:
-        # The planner may be gone, so an interrupted call must not wait for this.
-        assert not interrupt or answered.wait(5)
+        # The planner may be gone, so the call must not wait for this.
+        assert answered.wait(5)
         result = cancel_goal(**kwargs)
         cancelled.set()
         return result
 
     cancel = mocker.patch.object(navigation, "cancel_goal", side_effect=cancel_after_answer)
-    move_clock.monotonic.side_effect = [0.0, 99.0, 100.0]
-    if interrupt:
-        move_clock.sleep.side_effect = KeyboardInterrupt
-        with pytest.raises(KeyboardInterrupt):
-            skill.move_to(x=3)
-        answered.set()
-    else:
-        assert skill.move_to(x=3).startswith("Navigation timed out")
+    move_clock.sleep.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        skill.move_to(x=3)
+    answered.set()
     assert cancelled.wait(5)
     cancel.assert_called_once()
     goal_id = cancel.call_args.kwargs["goal_id"]
