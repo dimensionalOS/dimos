@@ -1037,6 +1037,7 @@ def render(job: Job, change: Change | None, stage: str, reviews: list[Review]) -
     """The whole comment, for the state the review is in: a table of the reviewers, then
     a section for each that has findings or did not finish."""
     out = [MARKER, "### Review agents", ""]
+    out += ["This comment is rewritten on every CI run: look at it again after each one.", ""]
     out.append(
         f"Commit {code(job.head[:10])}, merged into {code(job.base_ref, 80)}. {stage}".rstrip()
     )
