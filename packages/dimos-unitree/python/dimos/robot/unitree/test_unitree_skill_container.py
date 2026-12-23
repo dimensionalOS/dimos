@@ -130,7 +130,7 @@ def test_move_to_reports_failed_turn_reason(
         set_goal(goal)
         # Exercise both immediate cancellation and exhaustion of real retries.
         for _ in range(attempts):
-            planner._handle_stop_message(stop_message)
+            planner._handle_stop_message(planner._plan_id, stop_message)
         return True
 
     mocker.patch.object(navigation, "set_goal", side_effect=fail_turn)

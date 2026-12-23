@@ -62,7 +62,7 @@ class GlobalPlanner(Resource):
     _disposables: CompositeDisposable
     _stop_planner: Event
     _replan_event: Event
-    _replan_reason: StopMessage | None
+    _replan_reason: tuple[int, StopMessage] | None
     _lock: RLock
     _safe_goal_clearance: float
 
@@ -253,7 +253,7 @@ class GlobalPlanner(Resource):
                     self._replan_reason = None
 
                 if reason is not None:
-                    self._handle_stop_message(reason)
+                    self._handle_stop_message(*reason)
                     last_stuck_check = time.perf_counter()
                     continue
 
@@ -316,36 +316,38 @@ class GlobalPlanner(Resource):
                 self._replan_path("Robot is stuck")
                 last_stuck_check = time.perf_counter()
 
-    def _on_stopped_navigating(self, stop_message: StopMessage) -> None:
+    def _on_stopped_navigating(self, stop: tuple[int, StopMessage]) -> None:
         with self._lock:
-            self._replan_reason = stop_message
+            # A late notification must not replace the current plan's pending stop.
+            if stop[0] != self._plan_id:
+                return
+            self._replan_reason = stop
         # Signal the monitoring thread to do the replanning. This is so we don't have two
         # threads which could be replanning at the same time.
         self._replan_event.set()
 
-    def _handle_stop_message(self, stop_message: StopMessage) -> None:
-        # Note, this runs in the monitoring thread.
-
-        self.path.on_next(Path())
-
-        if stop_message == "arrived":
-            logger.info("Arrived at goal.")
-            self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
-        elif stop_message == "obstacle_found":
-            logger.info("Replanning path due to obstacle found.")
-            self._replan_path("Obstacle found")
-        elif stop_message == "odometry_lost":
-            # A new path would start from the same old pose.
-            self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
+    def _handle_stop_message(self, plan_id: int, stop_message: StopMessage) -> None:
+        # A new goal can arrive while the stop waits for the monitoring thread.
+        if stop_message == "obstacle_found":
+            self._replan_path("Obstacle found", stopped_plan=plan_id)
         elif stop_message == "error":
-            logger.info("Failure in navigation.")
-            self._replan_path("Local planner error")
+            self._replan_path("Local planner error", stopped_plan=plan_id)
         else:
-            logger.error(f"No code to handle '{stop_message}'.")
-            self.cancel_goal(reason=f"Unhandled local planner stop: {stop_message}", failed=True)
+            with self._lock:
+                if plan_id != self._plan_id:
+                    return
+                if stop_message == "arrived":
+                    self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
+                elif stop_message == "odometry_lost":
+                    # A new path would start from the same old pose.
+                    self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
 
-    def _replan_path(self, reason: str = "Replanning requested") -> None:
+    def _replan_path(
+        self, reason: str = "Replanning requested", *, stopped_plan: int | None = None
+    ) -> None:
         with self._lock:
+            if stopped_plan is not None and stopped_plan != self._plan_id:
+                return
             current_odom = self._current_odom
             current_goal = self._current_goal
             if current_goal is None or current_odom is None:
@@ -392,7 +394,7 @@ class GlobalPlanner(Resource):
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)
                 return
-            self._local_planner.start_planning(result)
+            self._local_planner.start_planning(result, plan_id)
             self.path.on_next(result)
 
     def _calculate_path(

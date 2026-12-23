@@ -44,7 +44,7 @@ logger = setup_logger()
 
 class LocalPlanner(Resource):
     cmd_vel: Subject[Twist]
-    stopped_navigating: Subject[StopMessage]
+    stopped_navigating: Subject[tuple[int, StopMessage]]
     navigation_costmap: Subject[OccupancyGrid]
 
     _thread: Thread | None = None
@@ -114,27 +114,28 @@ class LocalPlanner(Resource):
             self._current_odom = msg
             self._odom_received = time.monotonic()
 
-    def start_planning(self, path: Path) -> None:
+    def start_planning(self, path: Path, plan_id: int) -> None:
         self.stop_planning()
 
-        self._stop_planning_event = Event()
-
         with self._lock:
+            self._stop_planning_event = Event()
             self._path = path
             self._path_clearance = PathClearance(self._robot_width, self._path)
             self._path_distancer = PathDistancer(self._path)
             self._pose_index = 0
-            self._thread = Thread(target=self._thread_entrypoint, daemon=True)
+            self._thread = Thread(
+                target=self._thread_entrypoint,
+                args=(plan_id, self._stop_planning_event),
+                daemon=True,
+            )
             self._thread.start()
 
     def stop_planning(self) -> None:
-        self.cmd_vel.on_next(Twist())
-        self._stop_planning_event.set()
-
         with self._lock:
+            self._stop_planning_event.set()
             self._thread = None
-
-        self._reset_state()
+            self._reset_state()
+            self.cmd_vel.on_next(Twist())
 
     def get_state(self) -> NavigationState:
         with self._lock:
@@ -152,16 +153,21 @@ class LocalPlanner(Resource):
         with self._lock:
             return (self._state, self._state_unique_id)
 
-    def _thread_entrypoint(self) -> None:
+    def _thread_entrypoint(self, plan_id: int, stop_event: Event) -> None:
         try:
-            self._loop()
+            reason = self._loop(stop_event)
         except Exception as e:
             traceback.print_exc()
             logger.exception("Error in local planning", exc_info=e)
-            self.stopped_navigating.on_next("error")
+            reason = "error"
         finally:
-            self._reset_state()
-            self.cmd_vel.on_next(Twist())
+            with self._lock:
+                # stop_planning already stopped this path. Its replacement may be driving.
+                if not stop_event.is_set():
+                    self._reset_state()
+                    self.cmd_vel.on_next(Twist())
+        if reason is not None:
+            self.stopped_navigating.on_next((plan_id, reason))
 
     def _change_state(self, new_state: PlannerState) -> None:
         if new_state == self._state:
@@ -170,36 +176,15 @@ class LocalPlanner(Resource):
         self._state_unique_id += 1
         logger.info("changed state", state=new_state)
 
-    def _loop(self) -> None:
-        stop_event = self._stop_planning_event
-
+    def _loop(self, stop_event: Event) -> StopMessage | None:
         with self._lock:
+            if stop_event.is_set():
+                return None
             path = self._path
             path_clearance = self._path_clearance
-            current_odom = self._current_odom
-
-        if path is None or path_clearance is None:
-            raise RuntimeError("No path set for local planner.")
-
-        # Determine initial state: skip initial_rotation if already aligned.
-        new_state: PlannerState = "initial_rotation"
-        if current_odom is not None and len(path.poses) > 0:
-            first_yaw = path.poses[0].orientation.euler[2]
-            robot_yaw = current_odom.orientation.euler[2]
-            initial_yaw_error = angle_diff(first_yaw, robot_yaw)
-            self._controller.reset_yaw_error(initial_yaw_error)
-            angle_in_tolerance = abs(initial_yaw_error) < self._orientation_tolerance
-            if angle_in_tolerance:
-                position_in_tolerance = (
-                    path.poses[0].position.distance(current_odom.position) < 0.01
-                )
-                if position_in_tolerance:
-                    new_state = "final_rotation"
-                else:
-                    new_state = "path_following"
-
-        with self._lock:
-            self._change_state(new_state)
+            if path is None or path_clearance is None:
+                raise RuntimeError("No path set for local planner.")
+            self._change_state(self._initial_state(path))
 
         while not stop_event.is_set():
             start_time = time.perf_counter()
@@ -211,8 +196,7 @@ class LocalPlanner(Resource):
                     "Odometry stopped arriving, stopping local planner.",
                     limit=self._max_odom_age,
                 )
-                self.stopped_navigating.on_next("odometry_lost")
-                break
+                return "odometry_lost"
 
             with self._lock:
                 path_clearance.update_costmap(self._navigation_map.binary_costmap)
@@ -222,33 +206,38 @@ class LocalPlanner(Resource):
 
             if path_clearance.is_obstacle_ahead():
                 logger.info("Obstacle detected ahead, stopping local planner.")
-                self.stopped_navigating.on_next("obstacle_found")
-                break
+                return "obstacle_found"
 
             with self._lock:
-                state: PlannerState = self._state
-
-            if state == "initial_rotation":
-                cmd_vel = self._compute_initial_rotation()
-            elif state == "path_following":
-                cmd_vel = self._compute_path_following()
-            elif state == "final_rotation":
-                cmd_vel = self._compute_final_rotation()
-            elif state == "arrived":
-                self.stopped_navigating.on_next("arrived")
-                break
-            elif state == "idle":
-                cmd_vel = None
-
-            if cmd_vel is not None:
-                self.cmd_vel.on_next(cmd_vel)
+                if stop_event.is_set():
+                    return None
+                if self._state == "initial_rotation":
+                    self.cmd_vel.on_next(self._compute_initial_rotation())
+                elif self._state == "path_following":
+                    self.cmd_vel.on_next(self._compute_path_following())
+                elif self._state == "final_rotation":
+                    self.cmd_vel.on_next(self._compute_final_rotation())
+                elif self._state == "arrived":
+                    return "arrived"
 
             elapsed = time.perf_counter() - start_time
             sleep_time = max(0.0, (1.0 / self._control_frequency) - elapsed)
             stop_event.wait(sleep_time)
 
-        if stop_event.is_set():
-            logger.info("Local planner loop exited due to stop event.")
+        return None
+
+    def _initial_state(self, path: Path) -> PlannerState:
+        current_odom = self._current_odom
+        if current_odom is None or not path.poses:
+            return "initial_rotation"
+        first_pose = path.poses[0]
+        yaw_error = angle_diff(first_pose.orientation.euler[2], current_odom.orientation.euler[2])
+        self._controller.reset_yaw_error(yaw_error)
+        if abs(yaw_error) >= self._orientation_tolerance:
+            return "initial_rotation"
+        if first_pose.position.distance(current_odom.position) < 0.01:
+            return "final_rotation"
+        return "path_following"
 
     def _compute_initial_rotation(self) -> Twist:
         with self._lock:

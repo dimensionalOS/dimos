@@ -33,7 +33,12 @@ from dimos.msgs.nav_msgs.Path import Path
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star import global_planner
 from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
-from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, PlannerState
+from dimos.navigation.go2.replanning_a_star.local_planner import (
+    LocalPlanner,
+    PlannerState,
+    StopMessage,
+)
+from dimos.navigation.go2.replanning_a_star.path_clearance import PathClearance
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -100,7 +105,7 @@ def planner():
 
 
 @pytest.fixture
-def mapped_planner(planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlanner:
+def planner_with_map(planner: GlobalPlanner) -> GlobalPlanner:
     planner.handle_global_costmap(
         OccupancyGrid(
             grid=np.zeros((50, 50), dtype=np.int8),
@@ -109,9 +114,14 @@ def mapped_planner(planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlann
             frame_id="world",
         )
     )
+    return planner
+
+
+@pytest.fixture
+def mapped_planner(planner_with_map: GlobalPlanner, mocker: MockerFixture) -> GlobalPlanner:
     # Exercise path planning without starting the local controller thread.
     mocker.patch.object(LocalPlanner, "start_planning")
-    return planner
+    return planner_with_map
 
 
 @pytest.mark.parametrize("distance", [0.0, 0.3], ids=["in_place", "near_goal"])
@@ -383,20 +393,15 @@ def test_stop_during_route_search_discards_its_result(
     assert outcomes == [False]
 
 
-def test_silent_odometry_stops_the_robot_and_fails_the_goal(planner: GlobalPlanner) -> None:
+def test_silent_odometry_stops_the_robot_and_fails_the_goal(
+    planner_with_map: GlobalPlanner,
+) -> None:
     """Odometry stops when the worker of the connection module dies. The planner
     must not keep driving toward a pose that it never sees itself reach."""
 
+    planner = planner_with_map
     max_odom_age = 0.3
     planner._local_planner._max_odom_age = max_odom_age
-    planner.handle_global_costmap(
-        OccupancyGrid(
-            grid=np.zeros((50, 50), dtype=np.int8),
-            resolution=0.1,
-            origin=Pose(),
-            frame_id="world",
-        )
-    )
     pose = PoseStamped(position=[1.0, 1.0, 0.3])
     twists: list[Twist] = []
     outcomes: list[bool] = []
@@ -425,3 +430,70 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(planner: GlobalPlann
     assert not planner.is_goal_cancelled()
     assert planner._replan_limiter.get_attempt() == 0
     assert planner.get_state() == NavigationState.IDLE
+
+
+def test_a_delayed_odometry_stop_does_not_cancel_a_replacement_goal(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    pose = PoseStamped(position=[1.0, 1.0, 0.3])
+    planner.handle_odom(pose)
+    planner._local_planner._max_odom_age = 0.0
+    handled = Event()
+    handle = planner._handle_stop_message
+    paths: list[Path] = []
+    outcomes: list[bool] = []
+    twists: list[Twist] = []
+
+    def replace_before_handling(plan_id: int, message: StopMessage) -> None:
+        planner._local_planner._max_odom_age = 30.0
+        planner.handle_odom(pose)
+        planner.handle_goal_request(PoseStamped(position=[4.0, 1.0, 0.3]))
+        handle(plan_id, message)
+        handled.set()
+
+    mocker.patch.object(planner, "_handle_stop_message", side_effect=replace_before_handling)
+    planner.start()
+    with (
+        planner.path.subscribe(paths.append),
+        planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)),
+        planner.cmd_vel.subscribe(twists.append),
+    ):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        assert handled.wait(timeout=5.0)
+        assert outcomes == []
+        assert planner.get_goal_cancel_reason() is None
+        assert paths[-1].poses[-1].x == pytest.approx(4.0)
+        wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0)
+
+
+def test_an_exiting_controller_cannot_clear_the_replacement_path(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner._local_planner._max_odom_age = 30.0
+    checking, resume = Event(), Event()
+
+    def check_path() -> bool:
+        if not checking.is_set():
+            checking.set()
+            assert resume.wait(timeout=5.0)
+        return False
+
+    mocker.patch.object(PathClearance, "is_obstacle_ahead", side_effect=check_path)
+    twists: list[Twist] = []
+    with planner.cmd_vel.subscribe(twists.append):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        previous = planner._local_planner._thread
+        assert previous is not None
+        try:
+            assert checking.wait(timeout=5.0)
+            planner.handle_goal_request(PoseStamped(position=[4.0, 1.0, 0.3]))
+            wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0)
+        finally:
+            resume.set()
+        previous.join(timeout=5.0)
+        assert not previous.is_alive()
+        assert planner.get_state() == NavigationState.FOLLOWING_PATH
+        assert twists[-1].linear.x > 0.0
