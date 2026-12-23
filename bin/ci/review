@@ -1215,7 +1215,7 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
         counts = ", ".join(
             f"{sum(finding.severity == level for finding in found)} {level}" for level in SEVERITIES
         )
-        said = result.problem or one_line(result.summary, 300)
+        said = result.problem or one_line(result.summary, 1500)
         log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {said}")
         if result.status != "done":
             annotate("warning", f"Reviewer {name} {result.status}: {result.problem}")
