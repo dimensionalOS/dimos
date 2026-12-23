@@ -190,6 +190,9 @@ def test_exit_drains_and_reaps_the_writer(tmp_path: Path) -> None:
         tmp_path,
         """
 def check_reaped():
+    # Cleanup registered before redirection may write directly to the descriptors.
+    os.write(1, b"late stdout")
+    os.write(2, b"late stderr")
     try:
         os.waitpid(writer.pid, os.WNOHANG)
     except ChildProcessError:
@@ -203,6 +206,26 @@ print("last words", end="")
     )
     assert (tmp_path / "reaped").exists()
     assert (tmp_path / "stdio-x.log").read_text() == "last words"
+
+
+def test_exiting_a_forked_helper_keeps_the_parent_logging(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.redirect_output("x")
+child = os.fork()
+if child == 0:
+    signal.alarm(5)
+    os.write(1, b"helper output\\n")
+    sys.exit(0)
+assert os.waitpid(child, 0) == (child, 0)
+assert os.get_blocking(1)
+os.write(2, b"parent output\\n")
+""",
+    )
+    log = (tmp_path / "stdio-x.log").read_bytes()
+    assert b"helper output\n" in log
+    assert log.endswith(b"parent output\n")
 
 
 def test_an_early_writer_exit_is_reaped_and_reported_while_running(tmp_path: Path) -> None:
@@ -229,17 +252,28 @@ def test_shutdown_leaves_a_reused_stdout_alone(tmp_path: Path) -> None:
         tmp_path,
         """
 process_output.redirect_output("x")
+print("partial line", end="")
 reader, sender = os.pipe()
+os.set_blocking(sender, False)
+try:
+    while True:
+        os.write(sender, b"x" * 4096)
+except BlockingIOError:
+    pass
+os.set_blocking(sender, True)
 os.dup2(sender, 1)
+signal.alarm(5)
 process_output.begin_shutdown()
 assert not os.get_blocking(2)
 assert os.get_blocking(1)
 process_output.close_output()
+signal.alarm(0)
 assert os.path.samestat(os.fstat(1), os.fstat(sender))
 os.close(reader)
 os.close(sender)
 """,
     )
+    assert (tmp_path / "stdio-x.log").read_text() == "partial line"
 
 
 def test_a_stalled_writer_does_not_block_shutdown(tmp_path: Path) -> None:

@@ -37,6 +37,7 @@ OUTPUT_LIMIT = 20 * 1024 * 1024
 class _Writer(NamedTuple):
     process: subprocess.Popen[bytes]
     sender: socket.socket
+    owner_pid: int
 
 
 _redirected = False
@@ -48,6 +49,13 @@ class _LossyFile(io.FileIO):
 
     def write(self, data: Any) -> int:
         try:
+            writer = _writer
+            if writer is None:
+                return len(data)
+            # At shutdown a module may have replaced the descriptor with a full pipe.
+            # Flush pending lines through our own nonblocking handle instead.
+            if not writer.sender.getblocking():
+                return writer.sender.send(data)
             # FileIO returns None when a non-blocking descriptor cannot take more.
             return super().write(data) or len(data)
         except OSError:
@@ -124,7 +132,7 @@ def _start_writer(path: Path) -> _Writer:
                 start_new_session=True,
             )
             # Keep our own descriptor. A module can close or reuse stdout and stderr.
-            return _Writer(process, sender.dup())
+            return _Writer(process, sender.dup(), os.getpid())
 
 
 def _watch_writer(writer: _Writer, path: Path) -> None:
@@ -139,19 +147,28 @@ def _watch_writer(writer: _Writer, path: Path) -> None:
 
 def begin_shutdown() -> None:
     """Keep stop hooks running even when the log writer is stalled."""
-    if _writer is not None:
+    if _writer is not None and _writer.owner_pid == os.getpid():
         _writer.sender.setblocking(False)
 
 
 def close_output() -> None:
     """Give the writer EOF and reap it before the worker or coordinator exits."""
     global _writer
-    if _writer is None:
+    # A forked helper inherits this atexit callback and shares the parent's socket.
+    writer = _writer
+    if writer is None or writer.owner_pid != os.getpid():
         return
     begin_shutdown()
-    writer, _writer = _writer, None
     _flush_output()
-    # Send EOF even if a child inherited the socket. Leave reused descriptors alone.
+    _writer = None
+    # Native cleanup may still write after this callback. Leave reused descriptors alone.
+    socket_stat = os.fstat(writer.sender.fileno())
+    with contextlib.suppress(OSError), open(os.devnull, "wb") as sink:
+        for fd in (1, 2):
+            with contextlib.suppress(OSError):
+                if os.path.samestat(os.fstat(fd), socket_stat):
+                    os.dup2(sink.fileno(), fd)
+    # Send EOF even if a child inherited the socket.
     with writer.sender, contextlib.suppress(OSError):
         writer.sender.shutdown(socket.SHUT_WR)
     try:
