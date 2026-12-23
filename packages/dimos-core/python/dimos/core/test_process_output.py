@@ -28,7 +28,8 @@ def _run(folder: Path, code: str) -> None:
         [
             sys.executable,
             "-c",
-            "import logging, os, subprocess, sys, threading, time\n"
+            "import atexit, logging, os, signal, subprocess, sys, threading\n"
+            "import psutil\n"
             "from dimos.core import process_output\n"
             "from dimos.utils.logging_config import setup_logger\n" + code,
         ],
@@ -149,6 +150,58 @@ process_output.redirect_output("x")
 stdout, threads = sys.stdout, threading.active_count()
 process_output.redirect_output("x")
 assert (sys.stdout, threading.active_count()) == (stdout, threads)
+""",
+    )
+
+
+def test_exit_drains_and_reaps_the_writer(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+def check_reaped():
+    try:
+        os.waitpid(writer.pid, os.WNOHANG)
+    except ChildProcessError:
+        open(os.path.join(os.environ["DIMOS_RUN_LOG_DIR"], "reaped"), "w").close()
+
+atexit.register(check_reaped)
+process_output.redirect_output("x")
+writer, = psutil.Process().children()
+print("last words", end="")
+""",
+    )
+    assert (tmp_path / "reaped").exists()
+    assert (tmp_path / "stdio-x.log").read_text() == "last words"
+
+
+def test_a_stalled_writer_does_not_block_shutdown(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.redirect_output("x")
+writer, = psutil.Process().children()
+writer.suspend()
+timeout = threading.Timer(10, writer.kill)
+timeout.start()
+try:
+    os.waitpid(writer.pid, os.WUNTRACED)
+    # Even a native write started before shutdown has to time out.
+    assert os.get_blocking(2)
+    while True:
+        try:
+            os.write(2, b"x" * 8192)
+        except BlockingIOError:
+            break
+    process_output.begin_shutdown()
+    assert not os.get_blocking(1) and not os.get_blocking(2)
+    print("stopping", flush=True)
+    process_output.close_output()
+    assert not writer.is_running()
+finally:
+    timeout.cancel()
+    if writer.is_running():
+        writer.kill()
+        writer.wait(timeout=5)
 """,
     )
 

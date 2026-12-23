@@ -36,7 +36,13 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.process_output import is_redirected, limit_output_of_exited, redirect_output
+from dimos.core.process_output import (
+    begin_shutdown,
+    close_output,
+    is_redirected,
+    limit_output_of_exited,
+    redirect_output,
+)
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -492,6 +498,7 @@ def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> N
             exc_info=True,
         )
     finally:
+        begin_shutdown()
         for module_id, instance in reversed(list(state.instances.items())):
             try:
                 logger.info(
@@ -514,6 +521,8 @@ def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> N
             shutdown_all_providers()
         except Exception:
             logger.error("Error during worker provider shutdown", exc_info=True)
+        # Forkserver workers can exit without running atexit handlers.
+        close_output()
 
 
 def _start_warm_up(instance: ModuleBase) -> None:

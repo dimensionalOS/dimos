@@ -43,6 +43,7 @@ from dimos.core.daemon import (
 from dimos.core.global_config import global_config
 from dimos.core.log_pruning import prune_logs_in_background
 from dimos.core.packages import install_command, missing_package
+from dimos.core.process_output import close_output
 from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
 from dimos.core.run_state import RunState
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
@@ -570,6 +571,7 @@ def run(
                 startup_error = f"{type(exc).__name__}: {exc}"
             write_daemon_status(status_fd, {"ok": False, "error": startup_error})
             sys.stderr.flush()
+            close_output()
             # os._exit: never unwind the launcher's typer/atexit state in a
             # forked image.
             os._exit(1)

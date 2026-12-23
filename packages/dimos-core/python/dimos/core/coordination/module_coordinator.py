@@ -45,6 +45,7 @@ from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import StreamDescriptor
 from dimos.core.module import ModuleBase, ModuleSpec, is_module_type
+from dimos.core.process_output import begin_shutdown
 from dimos.core.resource import Resource
 from dimos.core.stream import Transport, TransportSpec
 from dimos.core.transport import (
@@ -149,6 +150,7 @@ class ModuleCoordinator(Resource):
                 return
             self._stopped = True
 
+        begin_shutdown()
         with self._rpc_lock:
             if self._coordinator_rpc is not None:
                 self._coordinator_rpc.stop()

@@ -360,9 +360,10 @@ output, Python warnings, uncaught exceptions of threads, and crash messages of n
 `Deployed module.` records of `main.jsonl` give the `worker_id` of each module. `dimos log` does
 not show these files.
 
-A small writer process reads each worker's or coordinator's output from a pipe. It drains queued
-output even if the worker crashes. When a file reaches 20 MiB, the next write moves those 20 MiB
-to `stdio-<name>.log.1` and starts the file over.
+A small writer process reads each worker's or coordinator's output from a local socket. It drains
+queued output even if the worker crashes. When a file reaches 20 MiB, the next write moves those
+20 MiB to `stdio-<name>.log.1` and starts the file over. If the socket fills, a write can wait up
+to 100 ms. During shutdown a full socket drops output immediately so stop hooks can finish.
 A foreground run prints to the terminal and has no such files, unless its terminal goes away.
 
 A run that is ready deletes old logs in the background. The folder of a run goes when nothing in

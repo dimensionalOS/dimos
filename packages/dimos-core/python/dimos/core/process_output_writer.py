@@ -15,7 +15,7 @@
 """Drain one process's stdout and stderr, including the bytes queued when it crashes.
 
 Runs as an isolated interpreter without importing DimOS. Only this process writes to the
-file. Native code and children keep their end of the pipe across file rotations.
+file. Native code and children keep their end of the socket across file rotations.
 """
 
 from contextlib import suppress
