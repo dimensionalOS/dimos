@@ -594,8 +594,9 @@ robots:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
         m20-graph-agent:
-          title: 'M20: graph agent'
-          description: 'Live graph agent over vendor M20 front camera, pose, and LIO body points. Builds a retrieval index and answers search, describe, and look-at questions. Needs the graph extra for OneFormer object names.'
+          title: 'M20: navigation and graph agent'
+          description: 'One run of the M20 stack plus the live graph agent over vendor front camera, pose, and LIO body points. Builds a retrieval index and answers search, describe, and look-at questions. Needs --robot-ip so the run dials NOS. Needs the graph extra for OneFormer object names.'
+          choices: *choices_M20Mode_M20Orchestrator
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.

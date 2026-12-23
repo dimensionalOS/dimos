@@ -22,7 +22,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.agents.graph.blueprints.m20_graph_agent import m20_graph_agent
 from dimos.agents.graph.enrich import enrich_captions, enrich_index, enrich_rooms
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import default_memory_dir, resolve_memory_dir
@@ -35,9 +34,6 @@ from dimos.agents.graph.observation import (
 )
 from dimos.agents.graph.segment import OneFormerSegmenter, load_segmenter
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-
-_GRAPH_DIR = Path(__file__).resolve().parent
-_BLUEPRINTS_PY = _GRAPH_DIR / "blueprints" / "m20_graph_agent.py"
 
 
 def _color(ts: float) -> Image:
@@ -107,25 +103,7 @@ def _stub_inputs(module: LiveGraphBuilder, monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.setattr(port, "subscribe", _subscribe)
 
 
-def test_live_blueprint_joins_vendor_m20_streams() -> None:
-    source = _BLUEPRINTS_PY.read_text(encoding="utf-8")
-    assert "m20_graph_agent_replay" not in source
-    assert "GraphReplaySource" not in source
-    solid = m20_graph_agent.solidify()
-    assert solid.global_config_overrides.get("domain_id") == ""
-    assert solid.global_config_overrides.get("serve_coordinator_rpc") is False
-    assert "sparse_stride=1" in source
-    assert "serve_coordinator_rpc=False" in source
-    builder = "livegraphbuilder"
-    assert solid.remapping_map.get((builder, "color_camera_info"), "color_camera_info") == (
-        "front_camera_info"
-    )
-    assert solid.remapping_map.get((builder, "depth_camera_info"), "depth_camera_info") == (
-        "front_camera_info"
-    )
-    names = {atom.name for atom in solid.active_blueprints}
-    assert "frontcameradecoder" in names
-    assert "bodyclouddepth" in names
+def test_live_builder_defaults_match_vendor_m20_streams() -> None:
     defaults = LiveGraphBuilderConfig()
     assert defaults.memory_scope is None
     assert defaults.enrich_rooms_backend == "stream"
@@ -137,8 +115,12 @@ def test_live_blueprint_joins_vendor_m20_streams() -> None:
         enrich=True,
         enrich_captions=True,
         enrich_rooms_backend="stream",
+        pose_is_optical=False,
+        sparse_stride=1,
     ).blueprints[0]
     assert live_atom.kwargs.get("enrich_rooms_backend") == "stream"
+    assert live_atom.kwargs.get("sparse_stride") == 1
+    assert live_atom.kwargs.get("pose_is_optical") is False
 
 
 def test_live_enrich_uses_stream_rooms() -> None:

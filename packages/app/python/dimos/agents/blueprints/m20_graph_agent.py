@@ -12,12 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Graph-agent overlay for a running vendor M20.
+"""M20 navigation stack with the live graph agent in the same coordinator.
 
-The M20 connection, nav, camera, and lidar stacks stay unchanged. This overlay
-decodes ``front_camera``, projects ``slam_body_points`` to ``sparse_depth``, and
-joins the vendor zenoh bus with ``domain_id=""``.
+``dimos run m20`` stays the navigation-only run. This blueprint autoconnects that
+stack with the graph adapters, ``Agent``, and ``McpServer``, so one
+``dimos --robot-ip`` command starts the robot, navigation, and graph together.
 
+The M20 connection, navigation, camera, and lidar stacks stay unchanged. Graph
+adapters decode ``front_camera``, project ``slam_body_points`` to
+``sparse_depth``, and remap camera-info inputs to ``front_camera_info``.
 Host chat reaches the agent through ``Agent.human_input`` (MCP / ``dimos agent-send``).
 """
 
@@ -29,8 +32,10 @@ from dimos.agents.graph.modules.skills import GraphSkillContainer
 from dimos.agents.graph.system_prompt import GRAPH_SYSTEM_PROMPT
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 
 m20_graph_agent = autoconnect(
+    m20,
     FrontCameraDecoder.blueprint(),
     BodyCloudDepth.blueprint(),
     LiveGraphBuilder.blueprint(
@@ -51,4 +56,4 @@ m20_graph_agent = autoconnect(
     GraphSkillContainer.blueprint(),
     McpServer.blueprint(),
     Agent.blueprint(system_prompt=GRAPH_SYSTEM_PROMPT),
-).global_config(n_workers=8, domain_id="", serve_coordinator_rpc=False)
+)
