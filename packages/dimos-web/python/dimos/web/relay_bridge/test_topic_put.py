@@ -35,7 +35,9 @@ async def worker(mocker):
 
     session = mocker.Mock(spec=zenoh.Session)
     session.put.side_effect = blocked_put
-    puts = TopicPuts(session, timeout=0.02)
+    # Only the blocked put may reach the deadline. On a loaded CI runner a thread can take
+    # tens of milliseconds to start and finish a put.
+    puts = TopicPuts(session, timeout=0.5)
     try:
         yield puts, session.put, started, release
     finally:
