@@ -14,6 +14,8 @@
 
 
 from contextlib import contextmanager
+import json
+from pathlib import Path
 
 import h5py
 from mcap.writer import Writer as McapWriter
@@ -23,7 +25,13 @@ import pytest
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.profile import CollectionProfile
 from dimos.imitation.dataprep.build import inspect_recording, run_dataprep
-from dimos.imitation.dataprep.schema import FeatureSpec, OutputConfig, RecordingSchema, SyncConfig
+from dimos.imitation.dataprep.schema import (
+    EpisodeExtractor,
+    FeatureSpec,
+    OutputConfig,
+    RecordingSchema,
+    SyncConfig,
+)
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -77,6 +85,72 @@ def _raw_writer(path, types):
                 yield append
             finally:
                 writer.finish()
+
+
+@pytest.mark.parametrize(("start", "source_id"), [(20, "ep_000001"), (10, "ep_000000")])
+def test_written_episode_joins_source_quality_report(
+    tmp_path: Path, start: int, source_id: str
+) -> None:
+    schema = RecordingSchema(
+        payload="recording.db",
+        episodes=EpisodeExtractor(extractor="ranges", ranges=[(10, 11), (20, 21)]),
+        observation={
+            "state": FeatureSpec(
+                stream="js", field="position", dtype="float32", shape=(1,), names=["joint"]
+            )
+        },
+        sync=SyncConfig(anchor="state", rate_hz=1, tolerance_ms=20),
+    )
+    # Only one of the two ranges contains data.
+    with _raw_writer(tmp_path / schema.payload, {"js": JointState}) as append:
+        for ts in (start, start + 1):
+            append("js", JointState(ts=ts, name=["joint"], position=[ts]))
+    config = schema.dataprep_config(
+        tmp_path, OutputConfig(format="hdf5", path=tmp_path / "data.h5")
+    )
+
+    result = run_dataprep(config)
+    meta = json.loads(result.with_suffix(".dimos_meta.json").read_text())
+    (row,) = meta["episodes"]
+    assert row["id"] == "ep_000000"
+    assert row["source_episode_id"] == source_id
+    reports = {report["episode_id"]: report for report in meta["quality_reports"]}
+    assert set(reports) == {"ep_000000", "ep_000001"}
+    assert reports[row["source_episode_id"]]["valid"]
+    assert sum(report["valid"] for report in reports.values()) == 1
+    with h5py.File(result, "r") as dataset:
+        assert dataset["episodes/episode_000000"].attrs["start_ts"] == row["start_ts"] == start
+
+    info = inspect_recording(config.source, config=config)
+    assert info["status_stream"] is None
+    assert info["saved_episodes"] == 2
+    assert info["quality"] == meta["quality_reports"]
+
+
+def test_inspect_recording_configured_and_explicit_status_stream(tmp_path: Path) -> None:
+    schema = RecordingSchema(
+        payload="recording.db", episodes=EpisodeExtractor(status_stream="marks")
+    )
+    config = schema.dataprep_config(tmp_path, OutputConfig(path=tmp_path / "dataset"))
+    start = EpisodeStatus(
+        ts=1, state="recording", last_event="start", episodes_saved=0, episodes_discarded=0
+    )
+    with _raw_writer(tmp_path / schema.payload, {"status": String, "marks": String}) as append:
+        append("status", start)
+        append("marks", start)
+        append("marks", start.model_copy(update={"ts": 2, "state": "idle", "last_event": "save"}))
+
+    info = inspect_recording(config.source, config=config)
+    assert info["status_stream"] == "marks"
+    assert info["saved_episodes"] == 1
+    assert info["incomplete_episodes"] == []
+    override = inspect_recording(config.source, status_stream="status", config=config)
+    assert override["status_stream"] == "status"
+    assert override["saved_episodes"] == 0
+    default = inspect_recording(config.source)
+    assert len(default["incomplete_episodes"]) == 1
+    assert override["incomplete_episodes"] == default["incomplete_episodes"]
+    assert config.recording_schema.episodes.status_stream == "marks"
 
 
 @pytest.mark.parametrize("format", ["mcap", "db"])
