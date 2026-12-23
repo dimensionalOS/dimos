@@ -249,13 +249,16 @@ class Arm:
             raise ValueError("Gripper position must be finite and between 0 and 1")
         if not self.info.has_gripper:
             raise ValueError(f"Arm {self.info.id!r} has no gripper")
+        if not math.isfinite(timeout):
+            raise ValueError("Gripper timeout must be finite")
+        verification = GraspVerificationConfig(timeout=timeout, poll_interval=GRIPPER_POLL_S)
         result = self.rpc.set_gripper_position(position, planning_group=self.info.id)
         if not result.succeeded:
             raise MotionError("set_gripper_position", result)
         settle = await_gripper_settle(
             lambda: self.state().gripper_position,
             position,
-            GraspVerificationConfig(timeout=timeout, poll_interval=GRIPPER_POLL_S),
+            verification,
             blocked_after=GRIPPER_BLOCKED_AFTER_S,
         )
         if not settle.settled:

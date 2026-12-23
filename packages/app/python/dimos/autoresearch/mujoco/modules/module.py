@@ -187,6 +187,7 @@ class AutoresearchModule(Module):
     _mcp_server: McpServerSpec
 
     _session: Session
+    _arm_sdk: Arm
     _world: MujocoWorld
     _env: dict[str, str]
 
@@ -196,6 +197,7 @@ class AutoresearchModule(Module):
         self._status_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._run_error: list[str | None] = [None]
         self._actor_lock = threading.Lock()
         self._actor_stop = threading.Event()
         self._actor_thread: threading.Thread | None = None
@@ -224,16 +226,17 @@ class AutoresearchModule(Module):
             )
         )
         self._env = bus_env(self.config.g)
-        arm = _wait_for_arm(self._arm, PLANNER_TIMEOUT_S)
+        self._arm_sdk = _wait_for_arm(self._arm, PLANNER_TIMEOUT_S)
         self._world = MujocoWorld(
             self._sim,
-            arm,
+            self._arm_sdk,
             self._control,
             self._box_filter,
-            _home_preset(arm),
+            _home_preset(self._arm_sdk),
             self.config.judge_body,
             self.config.placement_bounds,
             self._stop,
+            self._session.dir,
         )
         self.register_disposable(Disposable(self.body_poses.subscribe(self._world.on_body_poses)))
         self.register_disposable(
@@ -405,8 +408,8 @@ class AutoresearchModule(Module):
 
     @skill
     def stop_run(self) -> str:
-        """Stop the trial loop: the running program is killed, the arm stops and
-        the interrupted trial is discarded, so it can run again."""
+        """Stop the program and arm and discard the interrupted trial for a retry.
+        Raises if the arm stop is unconfirmed or trial cleanup fails."""
         return "stopped" if self._halt() else "no run in progress"
 
     @skill
@@ -510,12 +513,16 @@ class AutoresearchModule(Module):
             **_tally(self._session, candidate),
         )
         self._stop.clear()
+        run_error: list[str | None] = [None]
+        self._run_error = run_error
         self._thread = threading.Thread(
-            target=self._trials, args=(candidate, split), name="autoresearch-trials"
+            target=self._trials,
+            args=(candidate, split, run_error),
+            name="autoresearch-trials",
         )
         self._thread.start()
 
-    def _trials(self, candidate: int, split: Split) -> None:
+    def _trials(self, candidate: int, split: Split, run_error: list[str | None]) -> None:
         error: str | None = None
 
         def progress(index: int) -> None:
@@ -537,14 +544,14 @@ class AutoresearchModule(Module):
         except RunStoppedError:
             logger.info("autoresearch: run stopped", candidate=candidate, split=split)
         except Exception as exc:
-            if self._stop.is_set():
-                logger.info("autoresearch: run stopped", candidate=candidate, split=split)
-            else:
-                logger.exception("autoresearch: trial failed", candidate=candidate, split=split)
-                error = f"{type(exc).__name__}: {exc}"
+            logger.exception("autoresearch: trial failed", candidate=candidate, split=split)
+            error = f"{type(exc).__name__}: {exc}"
         finally:
             with self._run_lock:
                 try:
+                    if cancel_error := run_error[0]:
+                        error = f"{cancel_error}\n{error}" if error else cancel_error
+                    run_error[0] = error
                     info = self._session.info()
                     self._publish(
                         state=info.status,
@@ -599,11 +606,20 @@ class AutoresearchModule(Module):
             thread = self._thread
             if thread is None:
                 return False
+            run_error = self._run_error
             self._stop.set()
-            self._arm.cancel()
+            try:
+                self._arm_sdk.cancel()
+            except Exception as exc:
+                logger.exception("autoresearch: arm stop not confirmed")
+                cancel_error = f"Arm stop not confirmed: {exc}"
+                run_error[0] = cancel_error
+                self._publish(error=cancel_error)
         thread.join(DEFAULT_THREAD_JOIN_TIMEOUT)
         if thread.is_alive():
             raise TimeoutError("trial is stopping; movement remains reserved until it exits")
+        if error := run_error[0]:
+            raise RuntimeError(error)
         return True
 
     def _success_rule(self) -> str:

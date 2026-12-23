@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 from collections.abc import Callable, Sequence
+import json
 import math
 from pathlib import Path
 import threading
@@ -62,9 +63,26 @@ MAP_TIMEOUT_S = 2.0
 FRAME_TIMEOUT_S = 10.0
 
 
+PENDING_BOX_SUFFIX = ".pending-boxes.json"
+
+
 def program_box(object_id: str, run_id: str | None = None) -> str:
     """Name a run's exclusion, or an older session's unscoped exclusion."""
     return f"program/{run_id}/{object_id}" if run_id else f"program/{object_id}"
+
+
+def clear_program_boxes(box_filter: PointCloudBoxFilterSpec, boxes: set[str]) -> Exception | None:
+    """Attempt every removal. Keep unresolved names and return the first error."""
+    first_error: Exception | None = None
+    for name in sorted(boxes):
+        try:
+            box_filter.clear_box(name)
+        except Exception as exc:
+            if first_error is None:
+                first_error = exc
+        else:
+            boxes.remove(name)
+    return first_error
 
 
 class MapStamps:
@@ -129,6 +147,7 @@ class DimosBackend:
         box_filter: PointCloudBoxFilterSpec,
         observer: Observer,
         maps: MapStamps,
+        run_dir: Path | None = None,
     ) -> None:
         if arm.info.grasp_point is None:
             raise RuntimeError(
@@ -146,7 +165,12 @@ class DimosBackend:
         self._seen: dict[str, SceneObject] = {}
         # The boxes this program set, so restore() clears them all.
         self._boxes: set[str] = set()
+        # Cleared boxes still need a newer obstacle map if an earlier wait timed out.
+        self._wait_restore_map = False
         self._run_id = uuid4().hex
+        self._pending = (
+            run_dir / f"{self._run_id}{PENDING_BOX_SUFFIX}" if run_dir is not None else None
+        )
         # A motion can still be running after an RPC times out or loses its response.
         self._motion_pending = threading.Event()
 
@@ -213,6 +237,15 @@ class DimosBackend:
             raise ValueError(f"no object with id {object_id!r} in any scene.objects answer")
         name = program_box(object_id, self._run_id)
         # A lost RPC reply can still mean the filter applied the change.
+        if self._pending is not None and name not in self._boxes:
+            # Commit the intent before the RPC. A retry attempt uses a fresh directory.
+            temp = self._pending.with_suffix(".tmp")
+            try:
+                temp.write_text(json.dumps(sorted(self._boxes | {name})))
+                temp.replace(self._pending)
+            except BaseException:
+                temp.unlink(missing_ok=True)
+                raise
         self._boxes.add(name)
         self._box_filter.set_box(
             name,
@@ -223,12 +256,24 @@ class DimosBackend:
         self._wait_for_map(f"a map without {object_id!r}")
 
     def restore(self) -> None:
-        if not self._boxes:
+        if not self._boxes and not self._wait_restore_map:
             return
-        for name in sorted(self._boxes):
-            self._box_filter.clear_box(name)
-        self._wait_for_map("a map with the cleared objects back")
-        self._boxes.clear()
+        count = len(self._boxes)
+        first_error = clear_program_boxes(self._box_filter, self._boxes)
+        if len(self._boxes) < count:
+            self._wait_restore_map = True
+        if self._wait_restore_map:
+            try:
+                self._wait_for_map("a map with the cleared objects back")
+            except RobotCallError as exc:
+                if first_error is None:
+                    first_error = exc
+            else:
+                self._wait_restore_map = False
+        if first_error is not None:
+            raise first_error
+        if self._pending is not None:
+            self._pending.unlink(missing_ok=True)
 
     def cancel(self) -> None:
         if self._motion_pending.is_set():
@@ -294,4 +339,4 @@ def backend(run_dir: Path) -> RobotBackend:
     maps = MapStamps()
     map_stream = cast("ModuleHandle", box_filter).get_stream("filtered_cloud")
     atexit.register(map_stream.subscribe(maps.on_map))
-    return DimosBackend(arm, scene, box_filter, observer, maps)
+    return DimosBackend(arm, scene, box_filter, observer, maps, run_dir)

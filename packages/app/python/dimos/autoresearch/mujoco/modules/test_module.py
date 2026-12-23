@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any
 from unittest.mock import call
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -46,6 +47,8 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.collection.episode_monitor import EpisodeCommand
 from dimos.manipulation.code_policy._test_helpers import FAKE_BACKEND
+from dimos.manipulation.code_policy.api import RunStoppedError
+from dimos.manipulation.code_policy.backend import PENDING_BOX_SUFFIX, program_box
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     CommandStatus,
@@ -192,11 +195,17 @@ class FakeMcp:
 
 
 class FakeBoxFilter:
+    def __init__(self) -> None:
+        self.boxes: set[str] = set()
+
     def set_box(self, name: str, pose: object, size: object, frame_id: str | None = None) -> bool:
+        self.boxes.add(name)
         return True
 
     def clear_box(self, name: str) -> bool:
-        return True
+        removed = name in self.boxes
+        self.boxes.discard(name)
+        return removed
 
 
 class FakeScene:
@@ -372,6 +381,102 @@ def test_stopping_kills_the_program_cancels_the_arm_and_discards_the_trial(
     assert autoresearch.session.info().status == "idle"
     assert autoresearch.module.stop_tool.call_args_list[0] == call("run")  # type: ignore[attr-defined]
     assert not autoresearch.module.status().busy and autoresearch.module.status().error is None
+
+
+@pytest.mark.parametrize(
+    ("cancel", "failure", "expected"),
+    [
+        (ExecutionStatus.UNCERTAIN, RunStoppedError("stopped"), ["UNCERTAIN"]),
+        (ExecutionStatus.ABORTED, RuntimeError("broker failed"), ["broker failed"]),
+        (ExecutionStatus.FAULT, RuntimeError("broker failed"), ["FAULT", "broker failed"]),
+    ],
+)
+def test_stop_reports_unconfirmed_cancellation_and_broker_failure(
+    autoresearch: Autoresearch,
+    mocker: pytest_mock.MockerFixture,
+    cancel: ExecutionStatus,
+    failure: Exception,
+    expected: list[str],
+) -> None:
+    module = autoresearch.module
+    started = threading.Event()
+
+    def interrupted(*args: object) -> None:
+        started.set()
+        assert module._stop.wait(10.0)
+        raise failure
+
+    mocker.patch("dimos.autoresearch.mujoco.trial.run_program", interrupted)
+    candidate = module.submit(ENDLESS, "never ends")
+    module.run(candidate)
+    assert started.wait(10.0)
+    mocker.patch.object(module._arm, "cancel", return_value=ExecutionResult(cancel))
+
+    with pytest.raises(RuntimeError) as raised:
+        module.stop_run()
+
+    assert all(message in str(raised.value) for message in expected)
+    assert module.status().error == str(raised.value)
+    assert autoresearch.session.results(candidate) == []
+    assert autoresearch.monitor.events == ["start", "discard"]
+
+
+def test_stop_reports_its_error_even_if_another_run_clears_status(
+    autoresearch: Autoresearch, mocker: pytest_mock.MockerFixture
+) -> None:
+    module = autoresearch.module
+    started = threading.Event()
+    next_started = threading.Event()
+
+    def interrupted(*args: object) -> None:
+        started.set()
+        assert module._stop.wait(10.0)
+        raise RuntimeError("broker failed")
+
+    mocker.patch("dimos.autoresearch.mujoco.trial.run_program", interrupted)
+    candidate = module.submit(ENDLESS, "never ends")
+    module.run(candidate)
+    assert started.wait(10.0)
+
+    # Simulate a concurrent run() resetting status.error right after _trials exits.
+    assert module._thread is not None
+    orig_join = module._thread.join
+
+    def join_then_reset(timeout: float | None = None) -> None:
+        orig_join(timeout)
+        module._publish(error=None)
+        next_started.set()
+
+    mocker.patch.object(module._thread, "join", side_effect=join_then_reset)
+
+    with pytest.raises(RuntimeError, match="broker failed"):
+        module.stop_run()
+    assert next_started.is_set()
+
+
+def test_retry_recovers_orphaned_exclusion_across_fresh_trial_dir_and_preserves_foreign_box(
+    autoresearch: Autoresearch,
+) -> None:
+    module = autoresearch.module
+    box_filter = module._box_filter
+    assert isinstance(box_filter, FakeBoxFilter)
+    candidate_1 = module.submit(PROGRAM, "first attempt")
+    orphaned_run = uuid4().hex
+    foreign_box = program_box("cube", uuid4().hex)
+    orphaned_box = program_box("cube", orphaned_run)
+    failed_dir = autoresearch.session.candidate_dir(candidate_1) / "trials" / "dev-00"
+    failed_dir.mkdir(parents=True)
+    pending = failed_dir / f"{orphaned_run}{PENDING_BOX_SUFFIX}"
+    pending.write_text(json.dumps([orphaned_box]))
+    box_filter.boxes = {orphaned_box, foreign_box}
+
+    # Retrying candidate 1 allocates a fresh trial directory (dev-00-<rand>) and still recovers dev-00.
+    module.run(candidate_1)
+    wait_until(autoresearch.done, timeout=60.0)
+
+    assert box_filter.boxes == {foreign_box}
+    assert not pending.exists()
+    assert len(autoresearch.session.results(candidate_1)) == 2
 
 
 def test_freeze_runs_the_heldout_trials_and_scores_the_session(autoresearch: Autoresearch) -> None:

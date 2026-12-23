@@ -400,6 +400,15 @@ def test_invalid_gripper_position_never_commands(arm, rpc, position):
     rpc.set_gripper_position.assert_not_called()
 
 
+@pytest.mark.parametrize("timeout", [0.05, 0.0, -1.0, np.nan, np.inf])
+def test_invalid_gripper_timeout_never_commands(arm, rpc, timeout):
+    with pytest.raises(ValueError, match="timeout"):
+        arm.close_gripper(timeout=timeout)
+
+    rpc.set_gripper_position.assert_not_called()
+    rpc.get_state.assert_not_called()
+
+
 def test_gripperless_arm_rejects_gripper_command(rpc):
     arm = Arm(rpc, replace(rpc.list_planning_groups.return_value[0], has_gripper=False))
 

@@ -80,6 +80,7 @@ def test_blueprint_takes_the_session_at_launch_and_offers_only_the_autoresearch_
     assert {module for module in modules if _skills(module)} == {AutoresearchModule, McpServer}
     assert _skills(AutoresearchModule) == AUTORESEARCH_TOOLS
     assert blueprint.remapping_map[("recorder", "wrist_image")] == "color_image"
+    assert parsed.global_config_values()["n_workers"] == 4
 
     config = AutoresearchModuleConfig.model_validate(parsed.module_kwargs("autoresearchmodule"))
     assert (config.session_dir, config.task, config.budget.dev_trials) == (

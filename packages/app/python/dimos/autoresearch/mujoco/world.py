@@ -20,9 +20,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
+import json
+from pathlib import Path
 import random
 import threading
 import time
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -32,7 +35,11 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionStatus,
 )
 from dimos.manipulation.code_policy.api import RunStoppedError
-from dimos.manipulation.code_policy.backend import program_box
+from dimos.manipulation.code_policy.backend import (
+    PENDING_BOX_SUFFIX,
+    clear_program_boxes,
+    program_box,
+)
 from dimos.manipulation.sdk import Arm
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -75,9 +82,9 @@ class PlacementBounds(BaseModel):
 class MujocoWorld:
     """``reset(seed)`` puts the simulation back with ``body`` where ``bounds``
     says for that seed, drives the arm to ``home`` through the controller, waits
-    for it to hold still and for an obstacle map of the new scene, then puts
-    back any object the last program cleared from that map and waits for poses
-    taken after the reset; ``snapshot()`` stops the arm and, once it holds still,
+    for it to hold still, recovers any exclusions left in this session before
+    waiting for an obstacle map of the new scene, and waits for poses taken
+    after the reset; ``snapshot()`` stops the arm and, once it holds still,
     reports every tracked body's pose. Feed ``on_body_poses``, ``on_joint_state``
     and ``on_voxel_map`` from the stack's streams. Every wait gives up with
     ``RunStoppedError`` once ``stop`` is set."""
@@ -92,6 +99,7 @@ class MujocoWorld:
         body: str,
         bounds: PlacementBounds,
         stop: threading.Event,
+        session_dir: Path,
     ) -> None:
         self._sim = sim
         self._arm = arm
@@ -101,6 +109,7 @@ class MujocoWorld:
         self._body = body
         self._bounds = bounds
         self._stop = stop
+        self._session_dir = session_dir
         self._changed = threading.Condition()
         self._poses: dict[str, BodyPose] = {}
         self._pose_counts: dict[str, int] = {}
@@ -148,12 +157,30 @@ class MujocoWorld:
             MESSAGE_TIMEOUT_S,
         )
         self.wait_for_rest()
-        self._wait_for_map()
-        # Also remove exclusions left by older runners, which used unscoped box names.
+        # Recovery runs under the session run lock, before collecting reset maps.
         with self._changed:
-            bodies = sorted(set(self._poses) | {self._body})
-        for body in bodies:
-            self._box_filter.clear_box(program_box(body))
+            boxes = {program_box(body) for body in set(self._poses) | {self._body}}
+        pending = sorted(self._session_dir.glob(f"candidates/*/trials/*/*{PENDING_BOX_SUFFIX}"))
+        for path in pending:
+            stem = path.name.removesuffix(PENDING_BOX_SUFFIX)
+            run_id = UUID(stem).hex
+            prefix = f"program/{run_id}/"
+            names = json.loads(path.read_text())
+            if (
+                stem != run_id
+                or not isinstance(names, list)
+                or not all(
+                    isinstance(name, str) and name.startswith(prefix) and len(name) > len(prefix)
+                    for name in names
+                )
+            ):
+                raise ValueError(f"Invalid pending exclusions in {path}")
+            boxes.update(names)
+        if error := clear_program_boxes(self._box_filter, boxes):
+            raise error
+        self._wait_for_map()
+        for path in pending:
+            path.unlink(missing_ok=True)
         self._wait_for_poses(pose_counts)
 
     def home(self) -> None:

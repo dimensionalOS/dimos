@@ -92,20 +92,25 @@ _DEFAULT_SESSION = RECORDINGS_DIR / f"autoresearch_metal_{datetime.now():%Y%m%d_
 # autoresearch module after the arm so its stop can still cancel motion. No ManipulationSkills
 # and no PickAndPlaceModule: McpServer lists every @skill, and the coding agent must
 # have no movement tool of its own. The recorder's wrist image is the sim camera,
-# and it writes into the session folder itself.
-autoresearch_metal_sim = autoconnect(
-    collect(profile=METAL_QUEST_PROFILE, recording=_DEFAULT_SESSION),
-    EpisodeMonitorModule.blueprint(instance_name="episodes", task=DEFAULT_TASK),
-    metal_sim,
-    TruthSceneModule.blueprint(objects=METAL_BENCH_TRUTH),
-    AutoresearchModule.blueprint(
-        session_dir=_DEFAULT_SESSION,
-        task=DEFAULT_TASK,
-        judge_body="cube",
-        place_body="bowl",
-        placement_bounds=METAL_BENCH_PLACEMENT,
-        blueprint="autoresearch-metal-sim",
-        scene_objects=list(METAL_BENCH_TRUTH),
-    ),
-    McpServer.blueprint(),
-).remappings([("recorder", "wrist_image", "color_image")])
+# and it writes into the session folder itself. Four workers keep motion planning
+# off the simulator's worker so the wrist camera can publish during planning.
+autoresearch_metal_sim = (
+    autoconnect(
+        collect(profile=METAL_QUEST_PROFILE, recording=_DEFAULT_SESSION),
+        EpisodeMonitorModule.blueprint(instance_name="episodes", task=DEFAULT_TASK),
+        metal_sim,
+        TruthSceneModule.blueprint(objects=METAL_BENCH_TRUTH),
+        AutoresearchModule.blueprint(
+            session_dir=_DEFAULT_SESSION,
+            task=DEFAULT_TASK,
+            judge_body="cube",
+            place_body="bowl",
+            placement_bounds=METAL_BENCH_PLACEMENT,
+            blueprint="autoresearch-metal-sim",
+            scene_objects=list(METAL_BENCH_TRUTH),
+        ),
+        McpServer.blueprint(),
+    )
+    .remappings([("recorder", "wrist_image", "color_image")])
+    .global_config(n_workers=4)
+)

@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -305,6 +306,154 @@ def test_cleared_objects_stay_out_of_the_map_together_until_restore(
     assert bench.boxes == set()
 
 
+def test_restore_attempts_every_box_and_retries_only_failed_clears(mocker: MockerFixture) -> None:
+    bench = Bench()
+    live = DimosBackend(bench, bench, bench, bench, bench.maps)
+    live.objects(["cube", "bowl"])
+    live.clear_object("cube", 0.03)
+    live.clear_object("bowl", 0.03)
+    bowl, cube = sorted(bench.boxes)
+    rpc = mocker.patch.object(
+        bench,
+        "clear_box",
+        wraps=bench.clear_box,
+        side_effect=[TimeoutError("lost reply"), mocker.DEFAULT, mocker.DEFAULT],
+    )
+    wait = mocker.patch.object(bench.maps, "wait_newer", side_effect=[False, True])
+
+    with pytest.raises(TimeoutError, match="lost reply"):
+        live.restore()
+    wait.assert_called_once()
+    assert bench.boxes == {bowl}
+
+    live.restore()
+    assert rpc.call_args_list == [mocker.call(bowl), mocker.call(cube), mocker.call(bowl)]
+    assert not bench.boxes
+
+
+def test_restore_retry_rewaits_for_map_after_wait_timeout(mocker: MockerFixture) -> None:
+    bench = Bench()
+    live = DimosBackend(bench, bench, bench, bench, bench.maps)
+    live.objects(["cube"])
+    live.clear_object("cube", 0.03)
+    rpc = mocker.patch.object(bench, "clear_box", wraps=bench.clear_box)
+    wait = mocker.patch.object(bench.maps, "wait_newer", side_effect=[False, True])
+
+    with pytest.raises(RobotCallError) as raised:
+        live.restore()
+    assert raised.value.status == "TIMEOUT"
+    assert not bench.boxes
+
+    live.restore()
+    assert rpc.call_count == 1
+    assert wait.call_count == 2
+
+
+def test_restore_retry_waits_for_map_when_lost_reply_already_removed_the_box(
+    mocker: MockerFixture,
+) -> None:
+    bench = Bench()
+    live = DimosBackend(bench, bench, bench, bench, bench.maps)
+    live.objects(["cube"])
+    live.clear_object("cube", 0.03)
+    [cube] = bench.boxes
+    orig_clear = bench.clear_box
+    first_call = True
+
+    def clear_box(name: str) -> bool:
+        nonlocal first_call
+        removed = orig_clear(name)
+        if first_call:
+            first_call = False
+            raise TimeoutError("lost reply after removal")
+        return removed
+
+    mocker.patch.object(bench, "clear_box", side_effect=clear_box)
+    wait = mocker.patch.object(bench.maps, "wait_newer", side_effect=[False, True])
+
+    with pytest.raises(TimeoutError, match="lost reply after removal"):
+        live.restore()
+    assert not bench.boxes
+
+    # Retry sees clear_box return False (box already gone), so it must still require a fresh map.
+    with pytest.raises(RobotCallError) as raised:
+        live.restore()
+    assert raised.value.status == "TIMEOUT"
+    assert wait.call_count == 1
+
+    live.restore()
+    assert wait.call_count == 2
+    assert cube not in bench.boxes
+
+
+def test_pending_exclusion_record_persists_before_rpc_and_clears_only_after_map_confirmation(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    bench = Bench()
+    live = DimosBackend(bench, bench, bench, bench, bench.maps, tmp_path)
+    live.objects(["cube", "bowl"])
+
+    seen_before_rpc: list[list[str]] = []
+    orig_set_box = bench.set_box
+
+    def capture_set_box(name: str, pose: object, size: object, frame_id: str | None = None) -> bool:
+        pending_files = list(tmp_path.glob(f"*{backend.PENDING_BOX_SUFFIX}"))
+        assert len(pending_files) == 1
+        seen_before_rpc.append(json.loads(pending_files[0].read_text()))
+        return orig_set_box(name, pose, size, frame_id)
+
+    mocker.patch.object(bench, "set_box", side_effect=capture_set_box)
+    live.clear_object("cube", 0.03)
+    live.clear_object("bowl", 0.03)
+    bowl, cube = sorted(bench.boxes)
+    assert seen_before_rpc == [[cube], [bowl, cube]]
+    [pending_file] = list(tmp_path.glob(f"*{backend.PENDING_BOX_SUFFIX}"))
+
+    # Failed clear_box or map timeout keeps the pending record on disk.
+    orig_clear = bench.clear_box
+    first_call = True
+
+    def clear_box(name: str) -> bool:
+        nonlocal first_call
+        if first_call:
+            first_call = False
+            raise TimeoutError("lost reply")
+        return orig_clear(name)
+
+    mocker.patch.object(bench, "clear_box", side_effect=clear_box)
+    wait = mocker.patch.object(bench.maps, "wait_newer", side_effect=[True, False, True])
+
+    with pytest.raises(TimeoutError, match="lost reply"):
+        live.restore()
+    assert pending_file.is_file()
+
+    with pytest.raises(RobotCallError) as raised:
+        live.restore()
+    assert raised.value.status == "TIMEOUT"
+    assert pending_file.is_file()
+
+    live.restore()
+    assert wait.call_count == 3
+    assert not pending_file.exists()
+
+
+def test_clear_object_does_not_dispatch_set_box_when_persistence_fails(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    bench = Bench()
+    missing_dir = tmp_path / "missing"
+    live = DimosBackend(bench, bench, bench, bench, bench.maps, missing_dir)
+    live.objects(["cube"])
+    set_box = mocker.patch.object(bench, "set_box", wraps=bench.set_box)
+
+    with pytest.raises(OSError):
+        live.clear_object("cube", 0.03)
+
+    set_box.assert_not_called()
+    assert not bench.boxes
+    assert not live._boxes
+
+
 def test_clearing_an_object_times_out_when_no_newer_map_arrives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -349,8 +498,10 @@ def test_live_backend_subscribes_to_the_map_from_the_filter_that_clears_objects(
     mocker.patch.object(backend.Arm, "from_app", return_value=bench)
     mocker.patch.object(backend.atexit, "register")
 
-    backend.backend(tmp_path)
+    created = backend.backend(tmp_path)
 
+    assert isinstance(created, DimosBackend)
+    assert created._pending is not None and created._pending.parent == tmp_path
     map_filter.get_stream.assert_called_once_with("filtered_cloud")
     map_filter.get_stream.return_value.subscribe.assert_called_once()
 
