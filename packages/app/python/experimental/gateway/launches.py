@@ -843,9 +843,16 @@ def stop() -> str:
             message = kill_starting(launch)
             _wait_reaped(int(launch["pid"]))
             return message
-        if record is not None and int(record["pid"]) == entry.pid:
+        ours = record is not None and int(record["pid"]) == entry.pid
+        if record is not None and ours:
             _save({**record, "stopping": True})
-        message, _ = stop_entry(entry)
+        message, stopped = stop_entry(entry)
+        if not stopped:
+            # still up, so not stopping: the record is read again, a poll may have written to it since
+            record = _record()
+            if record is not None and ours:
+                _save({key: value for key, value in record.items() if key != "stopping"})
+            raise ApiError(409, message)
         # stop_entry returns once it has exited; it still counts as running until reaped
         _wait_reaped(entry.pid)
         return f"Stopping {entry.run_id} (PID {entry.pid}) with SIGTERM...\n  {message}"
