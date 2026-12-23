@@ -58,6 +58,8 @@ MARKER = "<!-- dimos-review-agents -->"
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # What the pull request's commands may know about the job. Not the files the
 # runner takes commands from (GITHUB_ENV, GITHUB_PATH, ...), and nothing secret.
+# Not RUNNER_TRACKING_ID either: Codex would inherit it, and the runner ends whatever
+# carries it when a job is cancelled, a renewal of the login included (see codex_exec).
 PASSED_ON = (
     "GITHUB_ACTIONS",
     "GITHUB_BASE_REF",
@@ -72,7 +74,6 @@ PASSED_ON = (
     "RUNNER_ARCH",
     "RUNNER_NAME",
     "RUNNER_OS",
-    "RUNNER_TRACKING_ID",  # by which the runner finds, and ends, what a job left running
 )
 # For the git that Codex itself runs in the checkout, outside the sandbox: no
 # program named by the repository's configuration, no stepping into a submodule
