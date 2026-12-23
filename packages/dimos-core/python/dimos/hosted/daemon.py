@@ -36,6 +36,7 @@ import psutil
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.daemon import run_coordinator
+from dimos.core.run_state import set_state_host
 from dimos.hosted.config import HostConfig
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
@@ -409,6 +410,7 @@ def _run_fragment(
 ) -> None:
     """Run one fragment as zenoh clients of ``router``, teeing output onto ``log_key``."""
     set_run_log_dir(log_dir)
+    set_state_host(fragment.host_id)
     try:
         if log_key is not None and router is not None:
             _publish_output(log_key, router)

@@ -606,11 +606,19 @@ def _print_run_status(entry: RunEntry) -> bool:
     for recorder in run_recorders(entry):
         typer.echo(f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}")
 
-    state = RunState.load(Path(entry.log_dir))
-    dead = [(worker, worker.exit) for worker in (state.workers if state else []) if worker.exit]
-    for worker, how in dead:
+    if entry.domain_id == entry.run_id:
+        # A hosted run. Its fragments on other machines keep their state there.
+        typer.echo("  Workers:   checked only for the fragments that log to this folder")
+    dead = [
+        (state.host, worker, worker.exit)
+        for state in RunState.load_all(Path(entry.log_dir))
+        for worker in state.workers
+        if worker.exit
+    ]
+    for host, worker, how in dead:
+        where = f"PID {worker.pid}, Host {host}" if host else f"PID {worker.pid}"
         typer.echo(
-            f"  Dead:      worker {worker.id} (PID {worker.pid}), {how.cause},"
+            f"  Dead:      worker {worker.id} ({where}), {how.cause},"
             f" {_age(how.time)} ago, modules: {', '.join(worker.modules) or 'none'}"
         )
     return not dead

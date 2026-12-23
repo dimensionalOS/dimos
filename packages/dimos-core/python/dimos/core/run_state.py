@@ -20,7 +20,6 @@ coordinator is stuck or gone, and it needs no bus.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -55,20 +54,42 @@ class WorkerState(BaseModel):
 
 
 class RunState(BaseModel):
+    # The ID of the Host, for a fragment of a hosted run.
+    host: str | None = None
     workers: list[WorkerState] = []
 
     def save(self, log_dir: Path) -> None:
         """Replace the file in one step, so that a reader never sees half of it."""
-        path = log_dir / STATE_FILE
-        # Two fragments of a hosted run can share a log folder.
-        partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        # Fragments of one hosted run can share a log folder. Each keeps its own file.
+        name = STATE_FILE if self.host is None else f"state-{self.host}.json"
+        path = log_dir / name
+        partial = path.with_name(f"{path.name}.tmp")
         partial.write_text(self.model_dump_json(indent=2))
         partial.replace(path)
 
     @classmethod
-    def load(cls, log_dir: Path) -> RunState | None:
-        """None for a run without the file, or with one that this version cannot read."""
-        try:
-            return cls.model_validate_json((log_dir / STATE_FILE).read_text())
-        except (OSError, ValueError):
-            return None
+    def load_all(cls, log_dir: Path) -> list[RunState]:
+        """The state files of a log folder, without those that this version cannot read.
+
+        A run has one. A hosted run has one for each of its fragments that logs to the folder.
+        """
+        states = []
+        for path in sorted(log_dir.glob("state*.json")):
+            try:
+                states.append(cls.model_validate_json(path.read_text()))
+            except (OSError, ValueError):
+                continue
+        return states
+
+
+_host: str | None = None
+
+
+def set_state_host(host_id: str) -> None:
+    """Name the Host that this process runs a fragment for, before its workers start."""
+    global _host
+    _host = host_id
+
+
+def state_host() -> str | None:
+    return _host

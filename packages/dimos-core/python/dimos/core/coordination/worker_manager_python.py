@@ -150,6 +150,9 @@ class WorkerManagerPython:
         target.undeploy_module(module_id)
 
         if not target._modules:
+            # A worker that is dead by now was not asked to exit. Report it while it is known.
+            if self._watcher is not None:
+                self._watcher.look()
             target.shutdown()
             self._workers.remove(target)
             self._n_workers = max(0, self._n_workers - 1)

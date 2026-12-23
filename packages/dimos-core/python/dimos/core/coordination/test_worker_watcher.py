@@ -14,10 +14,15 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+import errno
+from multiprocessing.connection import wait
+import multiprocessing.forkserver
 import os
 from pathlib import Path
 import signal
 import subprocess
+import threading
+import time
 from typing import Any, cast
 
 import pytest
@@ -27,16 +32,27 @@ from structlog.testing import capture_logs
 from dimos.core.coordination.python_worker import PythonWorker
 from dimos.core.coordination.test_worker import SimpleModule
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_watcher import FORKSERVER_DIED, WORKER_DIED, WorkerWatcher
+from dimos.core.coordination.worker_watcher import (
+    FORKSERVER_DIED,
+    STATE_NOT_WRITTEN,
+    WORKER_DIED,
+    WorkerWatcher,
+)
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.module import Module
 from dimos.core.run_state import RunState, WorkerState
 from dimos.utils.testing.waiting import wait_until
+
+
+class DiesInInit(Module):
+    def __init__(self, **kwargs: Any) -> None:
+        os._exit(3)
 
 
 @pytest.fixture
 def state_dir(tmp_path: Path, mocker: MockerFixture) -> Path:
     mocker.patch("dimos.core.coordination.worker_watcher.get_run_log_dir", return_value=tmp_path)
-    # A new worker is watched from the next pass on.
+    # A new worker is watched from the next look on.
     mocker.patch("dimos.core.coordination.worker_watcher.POLL_PERIOD_S", 0.05)
     return tmp_path
 
@@ -50,29 +66,53 @@ def manager(state_dir: Path) -> Iterator[WorkerManagerPython]:
         manager.stop()
 
 
+@pytest.fixture
+def unwatched_worker(
+    manager: WorkerManagerPython, state_dir: Path, mocker: MockerFixture
+) -> Iterator[PythonWorker]:
+    """A worker of a manager whose watcher looked once, and does not look again by itself."""
+    mocker.patch("dimos.core.coordination.worker_watcher.POLL_PERIOD_S", 60)
+    manager.start()
+    _wait_for_workers(state_dir, [])
+    manager.add_workers(1)
+    [worker] = manager.workers
+    yield worker
+
+
 def _deaths(logs: list[Any]) -> list[Any]:
     return [entry for entry in logs if entry["event"] == WORKER_DIED]
 
 
-def _wait_for_workers(state_dir: Path, expected: list[WorkerState]) -> None:
-    def listed() -> bool:
-        state = RunState.load(state_dir)
-        return state is not None and state.workers == expected
+def _listed(state_dir: Path) -> list[WorkerState] | None:
+    states = RunState.load_all(state_dir)
+    return states[0].workers if states else None
 
-    wait_until(listed, timeout=5, message=f"The state file does not list {expected}")
+
+def _wait_for_workers(state_dir: Path, expected: list[WorkerState]) -> None:
+    wait_until(
+        lambda: _listed(state_dir) == expected,
+        timeout=5,
+        message=f"The state file does not list {expected}",
+    )
+
+
+def _kill(worker: PythonWorker) -> None:
+    os.kill(worker.started_pid, signal.SIGKILL)
+    assert wait([worker.sentinel], timeout=5)
 
 
 def test_a_killed_worker_is_logged_and_listed(
     manager: WorkerManagerPython, state_dir: Path
 ) -> None:
-    proxy = manager.deploy(SimpleModule, global_config, {})
+    proxy = manager.deploy(SimpleModule, global_config, {"instance_name": "left/counter"})
     [worker] = manager.workers
-    running = WorkerState(id=worker.worker_id, pid=worker.started_pid, modules=["SimpleModule"])
+    running = WorkerState(id=worker.worker_id, pid=worker.started_pid, modules=["left/counter"])
     _wait_for_workers(state_dir, [running])
 
     with capture_logs() as logs:
         os.kill(worker.started_pid, signal.SIGKILL)
-        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+        # The file is written after the record.
+        wait_until(lambda: _listed(state_dir) != [running], timeout=5)
     proxy.stop_rpc_client()
 
     [death] = _deaths(logs)
@@ -84,11 +124,9 @@ def test_a_killed_worker_is_logged_and_listed(
         "pid": worker.started_pid,
         "exit_code": -signal.SIGKILL,
         "signal": "SIGKILL",
-        "modules": ["SimpleModule"],
+        "modules": ["left/counter"],
     }
-    state = RunState.load(state_dir)
-    assert state is not None
-    [listed] = state.workers
+    [listed] = _listed(state_dir) or []
     assert listed.exit is not None
     assert (listed.exit.code, listed.exit.signal) == (-signal.SIGKILL, "SIGKILL")
     assert listed.model_copy(update={"exit": None}) == running
@@ -119,23 +157,90 @@ def test_an_exit_that_was_asked_for_is_not_a_death(
 
 
 def test_a_worker_that_died_since_the_last_look_is_logged_at_stop(
-    manager: WorkerManagerPython, state_dir: Path, mocker: MockerFixture
+    manager: WorkerManagerPython, unwatched_worker: PythonWorker
 ) -> None:
-    # The watcher looks once, and then learns of no new worker for a minute.
-    mocker.patch("dimos.core.coordination.worker_watcher.POLL_PERIOD_S", 60)
-    manager.start()
-    _wait_for_workers(state_dir, [])
-    manager.add_workers(1)
-    [worker] = manager.workers
-    os.kill(worker.started_pid, signal.SIGTERM)
-    wait_until(lambda: worker.pid is None, timeout=5)
+    os.kill(unwatched_worker.started_pid, signal.SIGTERM)
+    assert wait([unwatched_worker.sentinel], timeout=5)
 
     with capture_logs() as logs:
         manager.stop()
 
     [death] = _deaths(logs)
-    assert (death["worker_id"], death["signal"]) == (worker.worker_id, "SIGTERM")
+    assert (death["worker_id"], death["signal"]) == (unwatched_worker.worker_id, "SIGTERM")
     assert "hint" not in death
+
+
+def test_a_dead_worker_is_logged_before_its_module_is_undeployed(
+    manager: WorkerManagerPython, unwatched_worker: PythonWorker
+) -> None:
+    proxy = manager.deploy(SimpleModule, global_config, {})
+    _kill(unwatched_worker)
+
+    with capture_logs() as logs:
+        # What a restart of the module does first. The dead worker leaves the manager here.
+        manager.undeploy(proxy)
+        proxy.stop_rpc_client()
+        manager.stop()
+
+    assert manager.workers == []
+    [death] = _deaths(logs)
+    assert (death["worker_id"], death["signal"]) == (unwatched_worker.worker_id, "SIGKILL")
+    assert death["modules"] == ["SimpleModule"]
+
+
+def test_a_worker_that_dies_of_a_deploy_is_logged_with_the_module(
+    manager: WorkerManagerPython,
+) -> None:
+    with capture_logs() as logs:
+        with pytest.raises(EOFError):
+            manager.deploy(DiesInInit, global_config, {})
+        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+
+    [death] = _deaths(logs)
+    assert (death["exit_code"], death["signal"], death["modules"]) == (3, None, ["DiesInInit"])
+
+
+def test_a_failed_deploy_leaves_no_module_name() -> None:
+    worker = PythonWorker()
+    worker.start_process()
+    try:
+        with pytest.raises(RuntimeError, match="Failed to deploy module"):
+            worker.deploy_module(SimpleModule, kwargs={"no_such_setting": 1})
+
+        assert worker.instance_names == []
+    finally:
+        worker.shutdown()
+
+
+def test_starting_a_worker_leaves_the_exit_code_of_another_alone(mocker: MockerFixture) -> None:
+    dead, other = PythonWorker(), PythonWorker()
+    dead.start_process()
+    try:
+        _kill(dead)
+        read_signed = multiprocessing.forkserver.read_signed
+        reading = threading.Event()
+
+        def read_slowly_at_first(fd: int) -> int:
+            # The exit code is in a pipe. Whoever reads it second finds the pipe empty.
+            if not reading.is_set():
+                reading.set()
+                time.sleep(0.3)
+            return read_signed(fd)
+
+        mocker.patch("multiprocessing.forkserver.read_signed", side_effect=read_slowly_at_first)
+        codes: list[int | None] = []
+        reader = threading.Thread(target=lambda: codes.append(dead.exit_code))
+        reader.start()
+        assert reading.wait(timeout=5)
+
+        # Python looks at every other process when it starts one.
+        other.start_process()
+        reader.join()
+
+        assert codes == [-signal.SIGKILL]
+    finally:
+        dead.shutdown()
+        other.shutdown()
 
 
 @dataclass(eq=False)
@@ -146,7 +251,7 @@ class _Orphan:
     sentinel: int
     worker_id: int = 7
     exit_code: int = 255
-    module_names: list[str] = field(default_factory=lambda: ["Orphan"])
+    instance_names: list[str] = field(default_factory=lambda: ["orphan"])
 
     @property
     def started_pid(self) -> int:
@@ -165,7 +270,7 @@ def test_a_worker_that_outlives_the_forkserver_is_watched_by_its_pid(state_dir: 
         watcher.start()
         try:
             wait_until(lambda: any(e["event"] == FORKSERVER_DIED for e in logs), timeout=5)
-            _wait_for_workers(state_dir, [WorkerState(id=7, pid=process.pid, modules=["Orphan"])])
+            _wait_for_workers(state_dir, [WorkerState(id=7, pid=process.pid, modules=["orphan"])])
             assert _deaths(logs) == []
 
             process.kill()
@@ -181,3 +286,43 @@ def test_a_worker_that_outlives_the_forkserver_is_watched_by_its_pid(state_dir: 
     assert (death["pid"], death["exit_code"], death["signal"]) == (process.pid, 255, None)
     assert "forkserver" in death["hint"]
     assert len([e for e in logs if e["event"] == FORKSERVER_DIED]) == 1
+
+
+def test_a_state_file_that_could_not_be_written_is_written_later(
+    state_dir: Path, mocker: MockerFixture
+) -> None:
+    disk_full = True
+    real_save = RunState.save
+
+    def save_unless_full(state: RunState, log_dir: Path) -> None:
+        if disk_full:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_save(state, log_dir)
+
+    save = mocker.patch.object(RunState, "save", autospec=True, side_effect=save_unless_full)
+    watcher = WorkerWatcher(lambda: [])
+
+    with capture_logs() as logs:
+        watcher.start()
+        try:
+            wait_until(lambda: save.call_count >= 3, timeout=5)
+            assert _listed(state_dir) is None
+            disk_full = False
+            _wait_for_workers(state_dir, [])
+        finally:
+            watcher.stop()
+
+    assert len([e for e in logs if e["event"] == STATE_NOT_WRITTEN]) == 1
+
+
+def test_a_fragment_of_a_hosted_run_keeps_its_own_state_file(
+    state_dir: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.core.coordination.worker_watcher.state_host", return_value="host-a")
+    watcher = WorkerWatcher(lambda: [])
+
+    watcher.start()
+    watcher.stop()
+
+    assert [path.name for path in state_dir.iterdir()] == ["state-host-a.json"]
+    assert RunState.load_all(state_dir) == [RunState(host="host-a")]

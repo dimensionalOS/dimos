@@ -262,6 +262,10 @@ A worker process that exited without being asked to is listed as `Dead:`, with i
 
 `main.jsonl` has the same exit as a `Worker died` record. A worker that was replaced, for example by a restart of its module, is no longer listed. The list comes from `state.json` in the log folder of the run, so it does not need a coordinator that answers.
 
+The modules are listed by the name they were deployed under: the instance name, or the class name of a module without one.
+
+For a hosted run, each fragment writes `state-<host id>.json` to the log folder of its Host. `dimos status` reads the files in the log folder of the machine it runs on, and says so in a `Workers:` line. It does not see a worker that died on another machine.
+
 ### `dimos stop`
 
 Stop the running dimOS instance.
@@ -581,6 +585,6 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
 | `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints |
-| `state.json` next to `main.jsonl` | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
+| `state.json` next to `main.jsonl`, or `state-<host id>.json` for a fragment of a hosted run | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
 | The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |

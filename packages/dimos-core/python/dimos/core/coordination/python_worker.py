@@ -187,13 +187,17 @@ def reset_forkserver_context() -> None:
 _worker_ids = SequentialIds()
 _module_ids = SequentialIds()
 
+# Two threads that read the exit code of one process at once can turn it into 255: the
+# second one finds the pipe from the forkserver empty. Starting a process reads the exit
+# codes of all the others (`multiprocessing.process._cleanup`), so it takes the lock too.
+_exit_code_lock = threading.Lock()
+
 
 class PythonWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # Two threads that read the exit code of one process at once can turn it into 255.
-        self._process_lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
+        self._instance_names: dict[int, str] = {}
         self._reserved: int = 0
         self._process: Any = None
         self._pid: int | None = None
@@ -216,8 +220,16 @@ class PythonWorker:
     @property
     def exit_code(self) -> int | None:
         """Negative for a signal. None while the process runs, and after `shutdown()`."""
-        with self._process_lock:
-            return None if self._process is None else self._process.exitcode
+        process = self._process
+        if process is None:
+            return None
+        with _exit_code_lock:
+            try:
+                exit_code: int | None = process.exitcode
+            except ValueError:
+                # `shutdown()` closed the process on another thread.
+                return None
+        return exit_code
 
     @property
     def sentinel(self) -> int | None:
@@ -263,6 +275,15 @@ class PythonWorker:
             names.append(actor._cls.__name__)
         return names
 
+    @property
+    def instance_names(self) -> list[str]:
+        """The names its modules were deployed under.
+
+        A worker that died keeps the names of the modules that died with it, also when one
+        of them is undeployed or was only being deployed.
+        """
+        return list(self._instance_names.values())
+
     def reserve_slot(self) -> None:
         """Reserve a slot so _select_worker() sees the pending load."""
         self._reserved += 1
@@ -279,7 +300,8 @@ class PythonWorker:
             args=(child_conn, self._worker_id, console_off),
             daemon=True,
         )
-        self._process.start()
+        with _exit_code_lock:
+            self._process.start()
         self._pid = self._process.pid
         self._sentinel = self._process.sentinel
         child_conn.close()
@@ -294,8 +316,9 @@ class PythonWorker:
             raise RuntimeError("Worker process not started")
 
         kwargs = dict(kwargs or {})
-        kwargs["g"] = global_config
         module_id = _module_ids.next()
+        self._instance_names[module_id] = kwargs.get("instance_name") or module_class.__name__
+        kwargs["g"] = global_config
 
         request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
         try:
@@ -319,6 +342,12 @@ class PythonWorker:
                 module_id=module_id,
             )
             return actor
+        except (BrokenPipeError, EOFError, ConnectionResetError):
+            # The worker died of the deploy. It keeps the name, for the report of its death.
+            raise
+        except BaseException:
+            self._instance_names.pop(module_id, None)
+            raise
         finally:
             self._reserved = max(0, self._reserved - 1)
 
@@ -342,6 +371,9 @@ class PythonWorker:
                         raise RuntimeError(f"Failed to undeploy module: {response.error}")
 
         self._modules.pop(module_id, None)
+        # A worker that died keeps the name, for the report of its death.
+        if not self.has_exited:
+            self._instance_names.pop(module_id, None)
 
     def suppress_console(self) -> None:
         """Send what the worker prints to its file in the run folder."""
@@ -382,33 +414,31 @@ class PythonWorker:
                 self._conn.close()
                 self._conn = None
 
-        with self._process_lock:
-            if self._process is not None:
-                self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
+        if self._process is not None:
+            self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
+            if self._process.is_alive():
+                logger.warning(
+                    "Worker still alive after shutdown timeout, terminating.",
+                    timeout=WORKER_SHUTDOWN_TIMEOUT,
+                    worker_id=self._worker_id,
+                )
+                self._process.terminate()
+                self._process.join(timeout=1)
                 if self._process.is_alive():
                     logger.warning(
-                        "Worker still alive after shutdown timeout, terminating.",
-                        timeout=WORKER_SHUTDOWN_TIMEOUT,
+                        "Worker ignored termination, killing.",
                         worker_id=self._worker_id,
                     )
-                    self._process.terminate()
+                    self._process.kill()
                     self._process.join(timeout=1)
                     if self._process.is_alive():
-                        logger.warning(
-                            "Worker ignored termination, killing.",
-                            worker_id=self._worker_id,
-                        )
-                        self._process.kill()
-                        self._process.join(timeout=1)
-                        if self._process.is_alive():
-                            raise RuntimeError(
-                                f"Worker {self._worker_id} did not exit after SIGKILL"
-                            )
-                self._process.close()
-                self._process = None
-                if self._console_off:
-                    limit_output_of_exited(_output_name(self._worker_id))
+                        raise RuntimeError(f"Worker {self._worker_id} did not exit after SIGKILL")
+            self._process.close()
+            self._process = None
+            if self._console_off:
+                limit_output_of_exited(_output_name(self._worker_id))
         self._modules.clear()
+        self._instance_names.clear()
         self._reserved = 0
 
 

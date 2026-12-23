@@ -178,6 +178,33 @@ class TestStatusCLI:
         assert dead[1].endswith("s ago, modules: none")
         assert len(dead) == 2
 
+    def test_status_reads_the_state_of_every_fragment_in_the_log_folder(
+        self, sleeper, log_dir: Path
+    ):
+        # A hosted run has its run ID as its domain.
+        _entry("hosted-run", sleeper().pid, log_dir=str(log_dir), domain_id="hosted-run")
+        died_at = datetime.now(timezone.utc).isoformat()
+        RunState(
+            host="host-a",
+            workers=[
+                WorkerState(
+                    id=0,
+                    pid=101,
+                    modules=["left_wrist"],
+                    exit=WorkerExit(code=-9, signal="SIGKILL", time=died_at),
+                )
+            ],
+        ).save(log_dir)
+        # Written later, and it has a worker with the same ID.
+        RunState(host="host-b", workers=[WorkerState(id=0, pid=201, modules=[])]).save(log_dir)
+
+        result = CliRunner().invoke(main, ["--domain-id", "hosted-run", "status"])
+
+        assert result.exit_code == 1
+        assert "Workers:   checked only for the fragments that log to this folder" in result.output
+        assert "Dead:      worker 0 (PID 101, Host host-a), SIGKILL, " in result.output
+        assert result.output.count("Dead:") == 1
+
     def test_status_succeeds_while_every_worker_runs(self, sleeper, log_dir: Path):
         _entry("healthy", sleeper().pid, log_dir=str(log_dir))
         RunState(workers=[WorkerState(id=0, pid=101, modules=["Ticker"])]).save(log_dir)
@@ -186,6 +213,7 @@ class TestStatusCLI:
 
         assert result.exit_code == 0
         assert "Dead:" not in result.output
+        assert "Workers:" not in result.output
 
     def test_status_ignores_a_state_file_it_cannot_read(self, sleeper, log_dir: Path):
         _entry("other-version", sleeper().pid, log_dir=str(log_dir))

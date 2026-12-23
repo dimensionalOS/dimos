@@ -25,7 +25,13 @@ import threading
 from typing import TYPE_CHECKING
 
 from dimos.core.coordination.process_lifecycle import is_pid_alive
-from dimos.core.run_state import UNKNOWN_EXIT_CODE, RunState, WorkerExit, WorkerState
+from dimos.core.run_state import (
+    UNKNOWN_EXIT_CODE,
+    RunState,
+    WorkerExit,
+    WorkerState,
+    state_host,
+)
 from dimos.utils.logging_config import get_run_log_dir, setup_logger
 
 if TYPE_CHECKING:
@@ -36,6 +42,7 @@ logger = setup_logger()
 # The tests look for these events in the log of a run.
 WORKER_DIED = "Worker died"
 FORKSERVER_DIED = "Forkserver died, the worker is now watched by its PID"
+STATE_NOT_WRITTEN = "State file of the run could not be written"
 
 # How long a new worker can go unwatched, and how often the PID of a worker is checked.
 POLL_PERIOD_S = 1.0
@@ -49,10 +56,13 @@ class WorkerWatcher:
 
     def __init__(self, workers: Callable[[], list[PythonWorker]]) -> None:
         self._workers = workers
+        # Held for a look, which the manager also asks for from its own threads.
+        self._lock = threading.Lock()
         self._exits: dict[PythonWorker, WorkerExit] = {}
         # The forkserver reports the exit of a worker. These outlived it.
         self._orphans: set[PythonWorker] = set()
         self._written: RunState | None = None
+        self._write_failed = False
         self._wake_r, self._wake_w = os.pipe()
         self._thread = threading.Thread(target=self._run, name="worker-watcher", daemon=True)
 
@@ -65,40 +75,52 @@ class WorkerWatcher:
         os.close(self._wake_r)
         os.close(self._wake_w)
         # For a worker that died since the last look, such as one that took the build with it.
-        self._look()
+        self.look()
+
+    def look(self) -> list[int]:
+        """Report the workers that died, and return what to wait on for the others.
+
+        The manager calls this before it shuts a worker down. A worker that is dead by then
+        was not asked to exit, and is gone from the manager before the thread looks again.
+        """
+        with self._lock:
+            workers = self._workers()
+            # A worker that the manager removed takes its exit with it.
+            self._exits = {w: e for w, e in self._exits.items() if w in workers}
+            self._orphans.intersection_update(workers)
+            sentinels = []
+            for worker in workers:
+                if worker in self._exits:
+                    continue
+                code = self._exit_code(worker)
+                # Read after the exit code. The manager sets its mark before it asks a worker
+                # to exit, so an exit that was asked for has no sentinel by now.
+                sentinel = worker.sentinel
+                if sentinel is None:
+                    continue
+                if code is not None:
+                    self._report(worker, code)
+                elif worker not in self._orphans:
+                    sentinels.append(sentinel)
+            self._write_state(workers)
+            return sentinels
 
     def _run(self) -> None:
         while True:
-            sentinels = self._look()
+            sentinels = self.look()
             if self._wake_r in wait([*sentinels, self._wake_r], timeout=POLL_PERIOD_S):
                 return
 
-    def _look(self) -> list[int]:
-        """Report the workers that died, and return what to wait on for the others."""
-        workers = self._workers()
-        # A worker that the manager removed takes its exit with it.
-        self._exits = {w: e for w, e in self._exits.items() if w in workers}
-        self._orphans.intersection_update(workers)
-        sentinels = []
-        for worker in workers:
-            sentinel = worker.sentinel
-            # No sentinel: the manager asked for the exit.
-            if sentinel is None or worker in self._exits:
-                continue
-            if worker in self._orphans:
-                if not is_pid_alive(worker.started_pid):
-                    self._report(worker, UNKNOWN_EXIT_CODE)
-                continue
-            code = worker.exit_code
-            if code is None:
-                sentinels.append(sentinel)
-            elif code == UNKNOWN_EXIT_CODE and is_pid_alive(worker.started_pid):
-                self._orphans.add(worker)
-                logger.error(FORKSERVER_DIED, worker_id=worker.worker_id, pid=worker.started_pid)
-            else:
-                self._report(worker, code)
-        self._write_state(workers)
-        return sentinels
+    def _exit_code(self, worker: PythonWorker) -> int | None:
+        """The exit code of a worker that is gone. 255 can stand for one that still runs."""
+        if worker in self._orphans:
+            return None if is_pid_alive(worker.started_pid) else UNKNOWN_EXIT_CODE
+        code = worker.exit_code
+        if code == UNKNOWN_EXIT_CODE and is_pid_alive(worker.started_pid):
+            self._orphans.add(worker)
+            logger.error(FORKSERVER_DIED, worker_id=worker.worker_id, pid=worker.started_pid)
+            return None
+        return code
 
     def _report(self, worker: PythonWorker, code: int) -> None:
         how = WorkerExit(
@@ -118,7 +140,7 @@ class WorkerWatcher:
             pid=worker.started_pid,
             exit_code=code,
             signal=how.signal,
-            modules=worker.module_names,
+            modules=worker.instance_names,
             **hint,
         )
 
@@ -127,24 +149,29 @@ class WorkerWatcher:
         if log_dir is None:
             return
         state = RunState(
+            host=state_host(),
             workers=[
                 WorkerState(
                     id=worker.worker_id,
                     pid=worker.started_pid,
-                    modules=worker.module_names,
+                    modules=worker.instance_names,
                     exit=self._exits.get(worker),
                 )
                 for worker in workers
-            ]
+            ],
         )
         if state == self._written:
             return
-        # Also when the write fails, so that it is tried again at the next change and not every second.
-        self._written = state
         try:
             state.save(log_dir)
         except OSError:
-            logger.error("State file of the run could not be written", exc_info=True)
+            # Tried again at every look. One record for a full disk, not one a second.
+            if not self._write_failed:
+                logger.error(STATE_NOT_WRITTEN, exc_info=True)
+            self._write_failed = True
+            return
+        self._write_failed = False
+        self._written = state
 
 
 def _signal_name(code: int) -> str | None:
