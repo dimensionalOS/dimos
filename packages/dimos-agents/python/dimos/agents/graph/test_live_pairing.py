@@ -90,12 +90,19 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
     assert builder._index.labels() == {"oven": 1}
 
 
-def test_unmatched_pose_is_not_paired_with_a_later_color(builder: LiveGraphBuilder) -> None:
-    builder._on_odom(_pose_at(5.0, 0.0))
-    builder._on_depth(_depth(0.0))
-    builder._on_color(_color(1.0))
-    assert builder.process_pending() == 0
-    assert builder._index.has_frames() is False
+def test_pose_pairs_with_color_when_lio_and_host_clocks_differ(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=1_700_000_000.0)
+    builder._on_odom(_pose_at(0.0, 12.0))
+    builder._on_depth(_depth(1_700_000_000.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1_700_000_000.0))
+    assert builder.process_pending() == 1
+    assert builder._index.has_frames() is True
+    assert builder._index.describe(0)["center"][0] == pytest.approx(0.0, abs=0.2)
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1_700_000_000.0)
 
 
 def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
@@ -116,7 +123,7 @@ def test_body_pose_uses_the_front_camera_optical_mount(tmp_path: Path) -> None:
         builder.stop()
 
 
-def test_stale_color_is_dropped_when_depth_moves_past_the_window(
+def test_color_without_matching_depth_still_enters_the_graph(
     builder: LiveGraphBuilder,
 ) -> None:
     builder._on_odom(_pose_at(0.0, 1.0))
@@ -124,8 +131,23 @@ def test_stale_color_is_dropped_when_depth_moves_past_the_window(
     builder._on_odom(_pose_at(0.1, 1.2))
     builder._on_depth(_depth(1.2))
     builder._on_color(_color(1.2))
+    assert builder.process_pending() == 2
+    frames = builder._index.snapshot()["frames"]
+    assert frames[0]["t"] == pytest.approx(1.0)
+    assert frames[1]["t"] == pytest.approx(1.2)
+    assert builder._index.snapshot()["stats"]["n_frames"] == 2
+
+
+def test_color_and_pose_ingest_when_depth_never_arrives(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._DEPTH_WAIT_S", 0.0)
+    builder._on_odom(_pose_at(0.0, 50.0))
+    builder._on_color(_color(1.0))
     assert builder.process_pending() == 1
-    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.2)
+    assert builder._index.has_frames() is True
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.0)
 
 
 def test_queue_drops_samples_older_than_two_seconds(builder: LiveGraphBuilder) -> None:
@@ -327,6 +349,58 @@ def test_enrich_finishes_when_captions_are_disabled(
         builder._enrich_if_idle()
         assert builder._enriched is True
         assert builder._index.needs_enrichment(captions=False) is False
+    finally:
+        builder.stop()
+
+
+def test_watchdog_captions_without_rewriting_rooms(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=True,
+    )
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._ENRICH_INTERVAL_S", 0.0)
+    calls: list[dict[str, object]] = []
+
+    def _enrich(index: object, **kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        graph = index
+        assert isinstance(graph, type(builder._index))
+        if kwargs.get("rooms"):
+            graph.apply_rooms({0: {"id": 0, "name": "room_0"}})
+        if kwargs.get("relations"):
+            graph.apply_relations([])
+        if kwargs.get("captions"):
+            return {
+                "rooms": {"ran": bool(kwargs.get("rooms")), "n_objects": 1},
+                "relations": {"ran": bool(kwargs.get("relations")), "n_edges": 0},
+                "captions": {"ran": True, "n_captions": 0},
+            }
+        return {"rooms": {"ran": True, "n_objects": 1}}
+
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.enrich_index", _enrich)
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+        builder._enrich_if_idle()
+        builder._enrich_if_idle()
+        assert calls[0]["rooms"] is True
+        assert calls[0]["relations"] is True
+        assert calls[1]["rooms"] is False
+        assert calls[1]["relations"] is False
+        assert calls[1]["captions"] is True
+        assert builder._index.frame_summary(0)["caption"] is None
     finally:
         builder.stop()
 

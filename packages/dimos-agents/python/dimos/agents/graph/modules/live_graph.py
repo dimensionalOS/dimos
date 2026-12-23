@@ -59,6 +59,9 @@ logger = setup_logger()
 
 _PAIR_TOL_S = 0.05
 _DEPTH_TS_TOL_S = 1e-6
+_DEPTH_WAIT_S = 0.5
+_POSE_RECV_TOL_S = 1.0
+_POSE_DUP_TS_S = 1e-6
 _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
@@ -113,11 +116,11 @@ class LiveGraphBuilder(Module):
             source={"kind": "m20-graph-agent", "mode": "live"},
         )
         self._lock = threading.Lock()
-        self._colors: deque[Image] = deque(maxlen=_BUFFER_LIMIT)
-        self._poses: deque[PoseStamped] = deque(maxlen=_BUFFER_LIMIT)
-        self._depths: deque[Image] = deque(maxlen=_BUFFER_LIMIT)
-        self._color_infos: deque[CameraInfo] = deque(maxlen=_BUFFER_LIMIT)
-        self._depth_infos: deque[CameraInfo] = deque(maxlen=_BUFFER_LIMIT)
+        self._colors: deque[tuple[float, Image, PoseStamped | None]] = deque(maxlen=_BUFFER_LIMIT)
+        self._poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
+        self._depths: deque[tuple[float, Image]] = deque(maxlen=_BUFFER_LIMIT)
+        self._color_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
+        self._depth_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
         self._latest_color_k: NDArray[np.float64] | None = None
         self._latest_depth_k: NDArray[np.float64] | None = None
         self._frame_id = 0
@@ -251,10 +254,17 @@ class LiveGraphBuilder(Module):
             if rooms_backend not in {"stream", "skip"}:
                 rooms_backend = "stream"
             generation = self._ingest_generation
+            captions_only = (
+                self.config.enrich_captions
+                and not self._index.needs_enrichment(captions=False)
+                and self._index.needs_enrichment(captions=True)
+            )
             summary = enrich_index(
                 self._index,
                 captions=self.config.enrich_captions,
+                rooms=not captions_only,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
+                relations=not captions_only,
                 max_captions=_ENRICH_CAPTION_BATCH,
             )
             self._last_enrich = summary
@@ -402,7 +412,8 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._colors.append(image)
+            bound_pose = self._poses[-1][1] if self._poses else None
+            self._colors.append((time.monotonic(), image, bound_pose))
             self._drop_stale_locked()
         self._saw_live.set()
         self._work.set()
@@ -411,7 +422,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._poses.append(self._optical_pose(pose))
+            self._poses.append((time.monotonic(), self._optical_pose(pose)))
             self._drop_stale_locked()
         self._work.set()
 
@@ -419,7 +430,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._poses.append(self._optical_pose(pose_from_odom(odom)))
+            self._poses.append((time.monotonic(), self._optical_pose(pose_from_odom(odom))))
             self._drop_stale_locked()
         self._work.set()
 
@@ -427,7 +438,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._depths.append(depth)
+            self._depths.append((time.monotonic(), depth))
             self._drop_stale_locked()
         self._work.set()
 
@@ -435,7 +446,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._color_infos.append(info)
+            self._color_infos.append((time.monotonic(), info))
             self._latest_color_k = intrinsic_from_camera_info(info)
             self._drop_stale_locked()
         self._work.set()
@@ -444,7 +455,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._depth_infos.append(info)
+            self._depth_infos.append((time.monotonic(), info))
             self._latest_depth_k = intrinsic_from_camera_info(info)
             self._drop_stale_locked()
         self._work.set()
@@ -464,24 +475,25 @@ class LiveGraphBuilder(Module):
 
     def _pop_ready_observation(self) -> GraphObservation | None:
         with self._lock:
-            if not self._colors or not self._poses or not self._depths:
+            if not self._colors or not self._poses:
                 return None
-            color = self._colors[0]
-            pose = _match(self._poses, float(color.ts))
+            color_recv, color, bound_pose = self._colors[0]
+            pose = _match_pose(self._poses, color_recv, bound_pose)
             if pose is None:
-                _drop_older(self._poses, float(color.ts) - _PAIR_TOL_S)
-                if self._poses and float(self._poses[0].ts) > float(color.ts) + _PAIR_TOL_S:
-                    self._colors.popleft()
                 return None
             depth = _match_exact(self._depths, float(color.ts))
             if depth is None:
                 _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
-                if self._depths and float(self._depths[0].ts) > float(color.ts) + _DEPTH_TS_TOL_S:
-                    self._colors.popleft()
-                return None
+                later_depth = any(
+                    float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S for item in self._depths
+                )
+                waited = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                if not later_depth and not waited:
+                    return None
             self._colors.popleft()
-            _pop_match(self._poses, float(color.ts))
-            _pop_exact(self._depths, float(color.ts))
+            _pop_pose(self._poses, pose)
+            if depth is not None:
+                _pop_exact(self._depths, float(color.ts))
             color_info = _pop_match(self._color_infos, float(color.ts))
             depth_info = _pop_match(self._depth_infos, float(color.ts))
             frame_id = self._frame_id
@@ -498,7 +510,7 @@ class LiveGraphBuilder(Module):
         )
         return GraphObservation(
             frame_id=frame_id,
-            t=float(pose.ts),
+            t=float(color.ts),
             color=color,
             pose=pose,
             sparse_depth=depth,
@@ -566,21 +578,12 @@ class LiveGraphBuilder(Module):
         return save_memory(self._index, self._memory_dir)
 
     def _drop_stale_locked(self) -> None:
-        newest = _newest_ts(
-            self._colors,
-            self._poses,
-            self._depths,
-            self._color_infos,
-            self._depth_infos,
-        )
-        if newest is None:
-            return
-        cutoff = newest - _BUFFER_MAX_AGE_S
-        _drop_older(self._colors, cutoff)
-        _drop_older(self._poses, cutoff)
-        _drop_older(self._depths, cutoff)
-        _drop_older(self._color_infos, cutoff)
-        _drop_older(self._depth_infos, cutoff)
+        now = time.monotonic()
+        _drop_stale_buf(self._colors, now)
+        _drop_stale_buf(self._poses, now)
+        _drop_stale_buf(self._depths, now)
+        _drop_stale_buf(self._color_infos, now)
+        _drop_stale_buf(self._depth_infos, now)
 
     def _enrich_watchdog(self) -> None:
         """Fill rooms, captions, and relations on a bounded cadence while frames arrive."""
@@ -611,45 +614,86 @@ def json_dumps(value: Any) -> str:
     return json.dumps(value)
 
 
-def _newest_ts(*buffers: deque[Any]) -> float | None:
-    newest: float | None = None
-    for buf in buffers:
-        if not buf:
-            continue
-        ts = float(getattr(buf[-1], "ts", 0.0))
-        if newest is None or ts > newest:
-            newest = ts
-    return newest
+def _sample_msg(item: Any) -> Any:
+    if isinstance(item, tuple):
+        return item[1]
+    return item
 
 
-def _match(buf: deque[Any], ts: float) -> Any | None:
-    best: Any | None = None
-    best_dt = _PAIR_TOL_S
-    for item in buf:
-        dt = abs(float(getattr(item, "ts", 0.0)) - ts)
+def _sample_recv(item: Any) -> float:
+    if isinstance(item, tuple):
+        return float(item[0])
+    return 0.0
+
+
+def _match_pose(
+    buf: deque[tuple[float, PoseStamped]],
+    color_recv: float,
+    bound_pose: PoseStamped | None,
+) -> PoseStamped | None:
+    if bound_pose is not None:
+        for _recv, pose in buf:
+            if pose is bound_pose:
+                return pose
+    best: PoseStamped | None = None
+    best_dt = _POSE_RECV_TOL_S
+    for recv, pose in buf:
+        dt = abs(float(recv) - float(color_recv))
         if dt <= best_dt:
             best_dt = dt
-            best = item
+            best = pose
     return best
 
 
-def _match_exact(buf: deque[Any], ts: float) -> Any | None:
+def _pop_pose(buf: deque[tuple[float, PoseStamped]], pose: PoseStamped) -> None:
+    chosen_ts: float | None = None
+    for index, (_recv, item) in enumerate(buf):
+        if item is pose:
+            chosen_ts = float(item.ts)
+            del buf[index]
+            break
+    if chosen_ts is None:
+        return
+    keep: deque[tuple[float, PoseStamped]] = deque(maxlen=buf.maxlen)
+    for recv, item in buf:
+        if abs(float(item.ts) - chosen_ts) <= _POSE_DUP_TS_S:
+            continue
+        keep.append((recv, item))
+    buf.clear()
+    buf.extend(keep)
+
+
+def _match_exact(buf: deque[tuple[float, Any]], ts: float) -> Any | None:
     for item in buf:
-        if abs(float(getattr(item, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
-            return item
+        msg = _sample_msg(item)
+        if abs(float(getattr(msg, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
+            return msg
     return None
 
 
-def _drop_older(buf: deque[Any], cutoff: float) -> None:
-    while buf and float(getattr(buf[0], "ts", 0.0)) < cutoff:
+def _drop_older(buf: deque[tuple[float, Any]], cutoff: float) -> None:
+    while buf and float(getattr(_sample_msg(buf[0]), "ts", 0.0)) < cutoff:
         buf.popleft()
 
 
-def _pop_match(buf: deque[Any], ts: float) -> Any | None:
+def _drop_stale_buf(buf: deque[Any], now: float) -> None:
+    if not buf:
+        return
+    newest_ts = float(getattr(_sample_msg(buf[-1]), "ts", 0.0))
+    cutoff_ts = newest_ts - _BUFFER_MAX_AGE_S
+    cutoff_recv = now - _BUFFER_MAX_AGE_S
+    while buf and (
+        float(getattr(_sample_msg(buf[0]), "ts", 0.0)) < cutoff_ts
+        or _sample_recv(buf[0]) < cutoff_recv
+    ):
+        buf.popleft()
+
+
+def _pop_match(buf: deque[tuple[float, Any]], ts: float) -> Any | None:
     best_i: int | None = None
     best_dt = _PAIR_TOL_S
     for index, item in enumerate(buf):
-        dt = abs(float(getattr(item, "ts", 0.0)) - ts)
+        dt = abs(float(getattr(_sample_msg(item), "ts", 0.0)) - ts)
         if dt <= best_dt:
             best_dt = dt
             best_i = index
@@ -657,12 +701,13 @@ def _pop_match(buf: deque[Any], ts: float) -> Any | None:
         return None
     item = buf[best_i]
     del buf[best_i]
-    return item
+    return _sample_msg(item)
 
 
-def _pop_exact(buf: deque[Any], ts: float) -> Any | None:
+def _pop_exact(buf: deque[tuple[float, Any]], ts: float) -> Any | None:
     for index, item in enumerate(buf):
-        if abs(float(getattr(item, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
+        msg = _sample_msg(item)
+        if abs(float(getattr(msg, "ts", 0.0)) - ts) <= _DEPTH_TS_TOL_S:
             del buf[index]
-            return item
+            return msg
     return None

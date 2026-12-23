@@ -61,6 +61,7 @@ class GraphIndex:
         self._freeze_restored = False
         self._relations_applied = False
         self._captions_unavailable = False
+        self._caption_failed: set[int] = set()
 
     def set_source(self, source: dict[str, Any]) -> None:
         with self._lock:
@@ -127,6 +128,7 @@ class GraphIndex:
                 if frame is None or not text:
                     continue
                 frame["caption"] = text
+                self._caption_failed.discard(int(frame_id))
                 filled += 1
             return filled
 
@@ -190,7 +192,10 @@ class GraphIndex:
             missing_caption = (
                 captions
                 and not self._captions_unavailable
-                and any(not frame.get("caption") for frame in self._frames.values())
+                and any(
+                    not frame.get("caption") and int(frame_id) not in self._caption_failed
+                    for frame_id, frame in self._frames.items()
+                )
             )
             missing_room = any(
                 obj.get("center") and not obj.get("room") for obj in self._objects.values()
@@ -224,6 +229,18 @@ class GraphIndex:
                 obj.get("relations") for obj in self._objects.values()
             ) or not any(obj.get("box") for obj in self._objects.values())
             self._captions_unavailable = False
+            self._caption_failed = set()
+
+    def mark_caption_failed(self, frame_id: int) -> None:
+        """Stop retrying a frame whose caption call failed or returned empty text."""
+        with self._lock:
+            if int(frame_id) in self._frames:
+                self._caption_failed.add(int(frame_id))
+
+    def caption_failed(self, frame_id: int) -> bool:
+        """True when this retained frame already exhausted a caption attempt."""
+        with self._lock:
+            return int(frame_id) in self._caption_failed
 
     def mark_restored(self) -> None:
         """Remember restored objects so a later pose jump does not merge into them."""
@@ -533,8 +550,18 @@ class GraphIndex:
             self._next_id = max(self._next_id, oid + 1)
             return oid
         if det.center is not None:
-            best_oid: int | None = None
-            best_dist = _ASSOCIATE_M
+            observation_t = None if observation is None else float(observation.t)
+            pose = None if observation is None else _pose_sample(observation.pose)
+            if det.bbox is not None:
+                recovered = self._associate_recent_box(
+                    det,
+                    taken,
+                    observation_t=observation_t,
+                    pose=pose,
+                )
+                if recovered is not None:
+                    return recovered
+            candidates: list[tuple[float, int]] = []
             for oid, obj in self._objects.items():
                 if oid in taken or self._association_blocked(oid):
                     continue
@@ -543,17 +570,19 @@ class GraphIndex:
                 center = obj.get("center")
                 if not center:
                     continue
+                if det.bbox is not None and (obj.get("bbox") or self._object_bbox_locked(oid)):
+                    continue
                 dist = _distance(center, det.center)
-                if dist <= best_dist:
-                    best_dist = dist
-                    best_oid = oid
-            if best_oid is not None:
-                return best_oid
+                if dist <= _ASSOCIATE_M:
+                    candidates.append((dist, oid))
+            candidates.sort()
+            if len(candidates) == 1:
+                return candidates[0][1]
             recovered = self._associate_recent_box(
                 det,
                 taken,
-                observation_t=None if observation is None else float(observation.t),
-                pose=None if observation is None else _pose_sample(observation.pose),
+                observation_t=observation_t,
+                pose=pose,
                 require_missing_center=True,
             )
             if recovered is not None:
@@ -701,6 +730,7 @@ class GraphIndex:
         for frame_id in drop:
             self._frames.pop(frame_id, None)
             self._jpegs.pop(frame_id, None)
+            self._caption_failed.discard(frame_id)
         keep = set(self._frames)
         empty: list[int] = []
         for oid, obj in self._objects.items():

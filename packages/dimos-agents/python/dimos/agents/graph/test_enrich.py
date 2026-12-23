@@ -138,10 +138,22 @@ def test_caption_failures_count_toward_the_batch_limit() -> None:
     )
     assert summary["n_attempts"] == 4
     assert summary["n_errors"] == 4
-    assert calls == [5, 4, 3, 2]
+    assert calls == [0, 1, 2, 3]
+    assert index.caption_failed(0) is True
+    retry: list[int] = []
+
+    def retry_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        retry.append(i)
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=retry_caption, require_api_key=False, max_frames=4)
+    assert retry == [4, 5]
+    assert index.frame_summary(4)["caption"] == "caption 4"
+    assert index.frame_summary(0)["caption"] is None
 
 
-def test_captions_prefer_the_newest_uncaptioned_frame() -> None:
+def test_captions_finish_older_retained_frames_first() -> None:
     index = GraphIndex()
     for frame_id in range(2):
         index.ingest_observation(
@@ -160,9 +172,42 @@ def test_captions_prefer_the_newest_uncaptioned_frame() -> None:
         return f"f{i}", f"caption {i}"
 
     enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
-    assert seen == [1]
+    assert seen == [0]
+    assert index.frame_summary(0)["caption"] == "caption 0"
+    assert index.frame_summary(1)["caption"] is None
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert seen == [0, 1]
     assert index.frame_summary(1)["caption"] == "caption 1"
+
+
+def test_failed_caption_does_not_block_later_frames() -> None:
+    index = GraphIndex()
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+    calls: list[int] = []
+
+    def caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        calls.append(i)
+        if i == 0:
+            raise RuntimeError("caption failed")
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    assert calls == [0, 1]
     assert index.frame_summary(0)["caption"] is None
+    assert index.frame_summary(1)["caption"] == "caption 1"
+    index.apply_rooms({0: {"id": 0, "name": "room_0"}})
+    index.apply_relations([])
+    assert index.needs_enrichment() is False
 
 
 def test_enrichment_finishes_when_captions_are_off_or_relations_are_empty() -> None:

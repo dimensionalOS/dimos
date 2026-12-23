@@ -162,13 +162,12 @@ def enrich_captions(
     frames = sorted(
         snapshot.get("frames") or [],
         key=lambda frame: int(frame["frame_id"]),
-        reverse=True,
     )
     for frame in frames:
         if max_frames and attempts >= max_frames:
             break
         frame_id = int(frame["frame_id"])
-        if frame.get("caption"):
+        if frame.get("caption") or index.caption_failed(frame_id):
             continue
         payload = jpegs.get(frame_id)
         if not payload:
@@ -179,10 +178,14 @@ def enrich_captions(
             _, text = fn(frame_id, t, payload)
         except Exception:
             errors += 1
+            index.mark_caption_failed(frame_id)
             logger.exception("graph caption failed for frame %s", frame_id)
             continue
         if text:
             captions[frame_id] = text
+        else:
+            errors += 1
+            index.mark_caption_failed(frame_id)
     filled = index.apply_captions(captions)
     return {
         "ran": True,
