@@ -501,8 +501,8 @@ async def in_box(
 async def check_box(job: Job, config: Config) -> None:
     """Refuse to go on unless the sandbox hides what it must, in a process namespace of its
     own (stop counts on that). Runs before the pull request's code."""
-    # This file stands for all of the script's own: the review step runs it again, after
-    # the pull request's code, and reads what the setup step kept beside it.
+    # This script stands for its files beside it, which the sandbox must hide too: the review
+    # step runs it again after the pull request's code, and trusts what the setup step kept.
     hidden = [Path(__file__).resolve(), job.workspace / ".git" / "config"]
     if job.login is not None:
         hidden.append(job.login / "auth.json")
@@ -1215,7 +1215,8 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
         counts = ", ".join(
             f"{sum(finding.severity == level for finding in found)} {level}" for level in SEVERITIES
         )
-        log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {result.problem}")
+        said = result.problem or one_line(result.summary, 300)
+        log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {said}")
         if result.status != "done":
             annotate("warning", f"Reviewer {name} {result.status}: {result.problem}")
         await comment.write(render(job, change, "", reviews))
@@ -1231,8 +1232,8 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
         await refresher  # a renewal in flight finishes
 
 
-def keep(job: Job, config: Config, change: Change) -> None:
-    """Leave the review step what the setup step learned from git and GitHub.
+def keep(job: Job, config: Config, change: Change, comment: Comment) -> None:
+    """Leave the review step what the setup step learned from git and GitHub, and its comment.
 
     The review step is a process of its own, and may not ask git. The file is among
     this script's own, which the sandbox hides from the pull request's code.
@@ -1240,13 +1241,14 @@ def keep(job: Job, config: Config, change: Change) -> None:
     state = {
         "head": job.head,
         "dry_run": job.dry_run,
+        "comment": comment.id,
         "config": asdict(config),
         "change": asdict(change),
     }
     (job.own / "setup.json").write_text(json.dumps(state))
 
 
-def kept(job: Job) -> tuple[Config, Change]:
+def kept(job: Job, token: str) -> tuple[Config, Change, Comment]:
     """What the setup step left (see keep). The job gets the head and the dry run it found."""
     try:
         state = json.loads((job.own / "setup.json").read_text())
@@ -1256,7 +1258,10 @@ def kept(job: Job) -> tuple[Config, Change]:
     job.dry_run = job.dry_run or state["dry_run"]
     config = state["config"]
     config["reviewers"] = [Reviewer(**reviewer) for reviewer in config["reviewers"]]
-    return Config(**config), Change(**state["change"])
+    comment = Comment(job, token)
+    if state["comment"] is not None:  # the one the setup step wrote: no need to look for it
+        comment.id, comment.looked = state["comment"], True
+    return Config(**config), Change(**state["change"]), comment
 
 
 async def say(comment: Comment, change: Change, stage: str, only_if_there: bool = False) -> None:
@@ -1301,7 +1306,7 @@ async def setup_step(job: Job, token: str) -> int:
         )
         publish(comment)
         return status or 1
-    keep(job, config, change)
+    keep(job, config, change, comment)
     return 0
 
 
@@ -1312,8 +1317,7 @@ async def review_step(job: Job, token: str) -> int:
     # In a step of its own, the runner takes commands from every line until the first command().
     if not pause:
         command()
-    config, change = kept(job)
-    comment = Comment(job, token)
+    config, change, comment = kept(job, token)
     if not job.login:
         annotate(
             "notice", "The environment builds. Not reviewed: this runner has no review agents."
