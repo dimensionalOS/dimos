@@ -28,6 +28,7 @@ from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
     kill_run_processes,
+    process_identity,
     spawn_watchdog,
     wait_for_pid_exit,
 )
@@ -78,6 +79,37 @@ def spawn_tagged():
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
+
+
+_PRINT_IDENTITY = """
+import sys
+from dimos.core.coordination.process_lifecycle import process_identity
+
+print(process_identity(int(sys.argv[1])))
+"""
+
+
+def test_process_identity_is_the_same_from_every_process_and_differs_between_processes(
+    spawn_tagged, run_id
+):
+    first = spawn_tagged(run_id)
+    # A start time is counted in clock ticks.
+    time.sleep(2 / os.sysconf("SC_CLK_TCK"))
+    second = spawn_tagged(run_id)
+
+    read_elsewhere = subprocess.run(
+        [sys.executable, "-c", _PRINT_IDENTITY, str(first.pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert process_identity(first.pid) == read_elsewhere.stdout.strip()
+    assert process_identity(first.pid) != process_identity(second.pid)
+
+
+def test_process_identity_of_a_missing_process_is_none():
+    assert process_identity(2_000_000_000) is None
 
 
 def test_kill_run_processes_kills_only_matching_run_id(spawn_tagged, run_id):

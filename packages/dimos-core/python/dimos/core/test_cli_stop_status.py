@@ -28,6 +28,7 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.coordination.process_lifecycle import process_identity
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
+# Of another boot, so of no process that runs now.
+_OTHER_IDENTITY = "00000000-0000-0000-0000-000000000000:1"
 _OLDER_RUN_ID = "20261112-100000-aaaa-test"
 _NEWER_RUN_ID = "20261112-110000-bbbb-test"
 
@@ -147,6 +150,23 @@ class TestStatusCLI:
 
         result = CliRunner().invoke(main, ["status"])
         assert "No running" in result.output
+
+    def test_status_shows_a_process_with_its_identity(self, sleeper):
+        proc = sleeper()
+        _entry("same-process", proc.pid, pid_identity=process_identity(proc.pid))
+
+        result = CliRunner().invoke(main, ["status"])
+        assert "same-process" in result.output
+
+    @pytest.mark.parametrize("args", [["status"], ["status", "--all"]], ids=["one", "all"])
+    def test_status_filters_a_pid_that_went_to_another_process(self, sleeper, args: list[str]):
+        proc = sleeper()
+        _entry("pid-reused", proc.pid, pid_identity=_OTHER_IDENTITY)
+
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 0
+        assert "No running DimOS instance" in result.output
+        assert "pid-reused" not in result.output
 
     @pytest.mark.parametrize("args", [["status"], ["status", "--all"]], ids=["one", "all"])
     def test_status_fails_and_names_a_dead_worker(self, sleeper, log_dir: Path, args: list[str]):
@@ -334,6 +354,26 @@ class TestStopCLI:
                 break
             time.sleep(0.1)
         assert proc.poll() is not None
+
+    @pytest.mark.parametrize("args", [["stop"], ["stop", "--force"]], ids=["term", "kill"])
+    def test_stop_leaves_a_pid_that_went_to_another_process(self, sleeper, args: list[str]):
+        proc = sleeper()
+        _entry("pid-reused", proc.pid, pid_identity=_OTHER_IDENTITY)
+
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 1
+        assert "No running DimOS instance" in result.output
+        assert proc.poll() is None
+
+    def test_stop_fails_when_it_may_not_signal_the_run(self, sleeper, mocker: MockerFixture):
+        proc = sleeper()
+        entry = _entry("not-ours", proc.pid, pid_identity=process_identity(proc.pid))
+        mocker.patch.object(run_registry.os, "kill", side_effect=PermissionError)
+
+        result = CliRunner().invoke(main, ["stop"])
+        assert result.exit_code == 1
+        assert f"Not permitted to signal PID {proc.pid}" in result.output
+        assert entry.registry_path.exists()
 
     def test_stop_sigterm_kills_process(self, sleeper):
         """Verify SIGTERM actually terminates the target process."""

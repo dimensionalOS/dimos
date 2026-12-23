@@ -31,6 +31,7 @@ from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, w
 from dimos.core.coordination.process_lifecycle import (
     is_pid_alive as is_pid_alive,
     kill_run_processes,
+    process_identity,
 )
 from dimos.core.domain_id import default_domain_id, resolve_workspace_dir
 from dimos.utils.logging_config import setup_logger
@@ -74,6 +75,8 @@ class RunEntry:
     domain_id: str | None = None
     cwd: str | None = None
     domain_pinned_by_blueprint: bool = False
+    # process_identity() of pid. None in an entry written before the field existed.
+    pid_identity: str | None = None
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
@@ -108,6 +111,15 @@ class RunEntry:
     def remove(self) -> None:
         """Delete this entry from disk."""
         self.registry_path.unlink(missing_ok=True)
+
+    def is_alive(self) -> bool:
+        """Whether the process that this entry was written for is running.
+
+        After a reboot the PID can belong to another process, which is not the run.
+        """
+        if not is_pid_alive(self.pid):
+            return False
+        return self.pid_identity is None or process_identity(self.pid) == self.pid_identity
 
     @classmethod
     def load(cls, path: Path) -> RunEntry:
@@ -218,7 +230,7 @@ def list_runs(
             registry_path.unlink(missing_ok=True)
             continue
 
-        if alive_only and not is_pid_alive(entry.pid):
+        if alive_only and not entry.is_alive():
             logger.info("Cleaning stale run entry", run_id=entry.run_id, pid=entry.pid)
             entry.remove()
             continue
@@ -227,13 +239,31 @@ def list_runs(
     return entries
 
 
+def _remove_dead(entry: RunEntry) -> None:
+    """Remove the entry of a dead run, after killing the processes that outlived it.
+
+    Only for an entry whose main process is dead. A live run is never swept, so
+    concurrent `dimos run` invocations are safe.
+    """
+    try:
+        killed = kill_run_processes(entry.run_id)
+        if killed:
+            logger.info(
+                "Swept descendants of stale run",
+                run_id=entry.run_id,
+                pid=entry.pid,
+                killed=killed,
+            )
+    except Exception:
+        logger.error("Error sweeping stale run", run_id=entry.run_id, exc_info=True)
+    entry.remove()
+
+
 def cleanup_stale() -> int:
     """Remove registry entries for dead processes. Returns count removed.
 
     Before removing each stale entry, sweeps any descendants that outlived their
     main process (e.g., because main was SIGKILL'd and the watchdog also died).
-    Sweep runs strictly on entries whose main PID is dead. A live run is never
-    swept, so concurrent `dimos run` invocations are safe.
     """
 
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
@@ -241,24 +271,16 @@ def cleanup_stale() -> int:
     for registry_path in list(REGISTRY_DIR.glob("*.json")):
         try:
             entry = RunEntry.load(registry_path)
-            if not is_pid_alive(entry.pid):
-                try:
-                    killed = kill_run_processes(entry.run_id)
-                    if killed:
-                        logger.info(
-                            "Swept descendants of stale run",
-                            run_id=entry.run_id,
-                            pid=entry.pid,
-                            killed=killed,
-                        )
-                except Exception:
-                    logger.error("Error sweeping stale run", run_id=entry.run_id, exc_info=True)
-                entry.remove()
-                removed += 1
         except FileNotFoundError:
             continue
         except Exception:
+            # Not swept: nothing says that its run is dead.
+            logger.warning("Corrupt registry entry, removing", path=str(registry_path))
             registry_path.unlink(missing_ok=True)
+            removed += 1
+            continue
+        if not entry.is_alive():
+            _remove_dead(entry)
             removed += 1
     return removed
 
@@ -312,19 +334,27 @@ def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:
     """Stop a DimOS instance by registry entry.
 
     Returns (message, success) for the CLI to display.
+
+    Every signal follows a check that the PID still belongs to the run.
     """
     sig = signal.SIGKILL if force else signal.SIGTERM
     sig_name = "SIGKILL" if force else "SIGTERM"
 
+    if not entry.is_alive():
+        _remove_dead(entry)
+        return ("Process already dead, cleaning registry", True)
     try:
         os.kill(entry.pid, sig)
     except ProcessLookupError:
-        entry.remove()
+        _remove_dead(entry)
         return ("Process already dead, cleaning registry", True)
+    except PermissionError:
+        return (f"Not permitted to signal PID {entry.pid}, the run is still up", False)
 
+    # From here the watchdog of the run kills what the run leaves behind.
     if not force:
         deadline = time.monotonic() + RUN_SHUTDOWN_TIMEOUT
-        while is_pid_alive(entry.pid):
+        while entry.is_alive():
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 time.sleep(min(0.1, remaining))
@@ -336,7 +366,7 @@ def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:
                 pass
             else:
                 for _ in range(20):
-                    if not is_pid_alive(entry.pid):
+                    if not entry.is_alive():
                         break
                     time.sleep(0.1)
             entry.remove()

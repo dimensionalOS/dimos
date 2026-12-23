@@ -266,3 +266,31 @@ def test_exits_that_were_asked_for_are_not_logged_as_deaths(tmp_path: Path) -> N
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
 
         assert run.records(WORKER_DIED) == []
+
+
+def test_a_pid_that_went_to_another_process_is_not_a_run(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults") as run:
+        (entry_path,) = (tmp_path / "state/dimos/runs").glob("*.json")
+        entry = json.loads(entry_path.read_text())
+        assert entry["pid_identity"]
+        os.kill(run.coordinator_pid, signal.SIGKILL)
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        # As after a power cut: the entry is left, and another process has its PID.
+        with subprocess.Popen(["sleep", "300"]) as other:
+            try:
+                entry_path.write_text(json.dumps(entry | {"pid": other.pid}))
+
+                status = run.cli("status")
+                assert status.returncode == 0, status.stdout
+                assert "No running DimOS instance" in status.stdout
+                stop = run.cli("stop")
+                assert stop.returncode == 1, stop.stdout
+                assert "No running DimOS instance" in stop.stdout
+                assert other.poll() is None
+
+                # An entry of an older version has no identity, and only its PID is checked.
+                entry_path.write_text(json.dumps({**entry, "pid": other.pid, "pid_identity": None}))
+                assert run.run_id in run.cli("status").stdout
+            finally:
+                other.kill()

@@ -42,7 +42,7 @@ from dimos.core.daemon import (
 )
 from dimos.core.global_config import global_config
 from dimos.core.packages import install_command, missing_package
-from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
+from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
 from dimos.core.run_state import RunState
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
@@ -284,7 +284,7 @@ def run(
         check_module_dependencies,
         stream_name_types,
     )
-    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, process_identity
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
     from dimos.core.transport_factory import session_config, zenoh_prefix
     from dimos.experimental.memory.rust_cli_recorder import (
@@ -465,6 +465,7 @@ def run(
         domain_id=effective_domain_id,
         cwd=run_cwd,
         domain_pinned_by_blueprint=domain_pinned_by_blueprint,
+        pid_identity=process_identity(os.getpid()),
     )
     # The build applies these values anyway. The recorder needs them now, to reach the run's session.
     global_config.update(**parsed_config.global_config_values())
@@ -537,7 +538,6 @@ def run(
             os.close(status_fd)
             started = True
 
-        entry.pid = os.getpid()
         try:
             # The launcher's exit released the pre-fork cache-usage marker (shared
             # flock); hold a fresh one for the daemon's lifetime.
@@ -703,8 +703,10 @@ def stop(
 
     sig_name = "SIGKILL" if force else "SIGTERM"
     typer.echo(f"Stopping {entry.run_id} (PID {entry.pid}) with {sig_name}...")
-    msg, _ok = stop_entry(entry, force=force)
-    typer.echo(f"  {msg}")
+    msg, ok = stop_entry(entry, force=force)
+    typer.echo(f"  {msg}", err=not ok)
+    if not ok:
+        raise typer.Exit(1)
     stop_recorders(entry, force=force)
 
 
@@ -786,15 +788,16 @@ def restart(
         # A CLI started with python -m already uses module lookup.
         command = [sys.executable, "-m", "dimos.cli.entry"]
     argv = [*command, *entry.original_argv[1:]]
-    old_pid = entry.pid
 
     typer.echo(f"Restarting {entry.run_id} ({entry.blueprint})...")
-    msg, _ok = stop_entry(entry, force=force)
-    typer.echo(f"  {msg}")
+    msg, ok = stop_entry(entry, force=force)
+    typer.echo(f"  {msg}", err=not ok)
+    if not ok:
+        raise typer.Exit(1)
 
     # Wait for the old process to fully exit so ports are released.
     for _ in range(20):  # up to 2s
-        if not is_pid_alive(old_pid):
+        if not entry.is_alive():
             break
         time.sleep(0.1)
 

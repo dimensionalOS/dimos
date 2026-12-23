@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -143,6 +144,25 @@ def is_pid_alive(pid: int) -> bool:
         return False
     except psutil.AccessDenied:
         return True
+
+
+def process_identity(pid: int) -> str | None:
+    """A value that still names one process after the OS gave its PID to another one.
+
+    None if the process is gone or cannot be read.
+    """
+    try:
+        if sys.platform == "linux":
+            # Not the wall-clock start time: it is computed from the boot time,
+            # which moves when the clock is stepped.
+            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            # The fields after the command name, which may hold spaces and
+            # parentheses. The 20th is the start time in clock ticks since boot.
+            return f"{boot_id}:{stat.rpartition(')')[2].split()[19]}"
+        return str(psutil.Process(pid).create_time())
+    except (OSError, psutil.Error):
+        return None
 
 
 def wait_for_pid_exit(pid: int, poll_interval: float = 0.5) -> None:

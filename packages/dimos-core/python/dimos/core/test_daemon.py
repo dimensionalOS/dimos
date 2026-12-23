@@ -30,7 +30,7 @@ import psutil
 import pytest
 
 from dimos.core import run_registry
-from dimos.core.coordination.process_lifecycle import kill_run_processes
+from dimos.core.coordination.process_lifecycle import kill_run_processes, process_identity
 from dimos.core.run_registry import (
     RunEntry,
     blueprint_from_run_id,
@@ -49,11 +49,16 @@ def tmp_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return tmp_path
 
 
+# Of another boot, so of no process that runs now.
+_OTHER_IDENTITY = "00000000-0000-0000-0000-000000000000:1"
+
+
 def _make_entry(
     run_id: str = "20260306-120000-test",
     pid: int | None = None,
     config_overrides: dict[str, object] | None = None,
     original_argv: list[str] | None = None,
+    pid_identity: str | None = None,
 ) -> RunEntry:
     return RunEntry(
         run_id=run_id,
@@ -64,6 +69,7 @@ def _make_entry(
         cli_args=["test"],
         config_overrides=config_overrides or {},
         original_argv=original_argv or [],
+        pid_identity=pid_identity,
     )
 
 
@@ -233,6 +239,20 @@ class TestCleanupStale:
         removed = cleanup_stale()
         assert removed == 0
         assert entry.registry_path.exists()
+
+    def test_cleanup_stale_keeps_a_process_with_its_identity(self, tmp_registry: Path):
+        entry = _make_entry(pid=os.getpid(), pid_identity=process_identity(os.getpid()))
+        entry.save()
+
+        assert cleanup_stale() == 0
+        assert entry.registry_path.exists()
+
+    def test_cleanup_stale_removes_a_pid_that_went_to_another_process(self, tmp_registry: Path):
+        entry = _make_entry(pid=os.getpid(), pid_identity=_OTHER_IDENTITY)
+        entry.save()
+
+        assert cleanup_stale() == 1
+        assert not entry.registry_path.exists()
 
     def test_cleanup_corrupt_file(self, tmp_registry: Path):
         bad = tmp_registry / "corrupt.json"
@@ -497,7 +517,7 @@ class TestStopCommand:
         mocker.patch.object(
             run_registry,
             "is_pid_alive",
-            side_effect=lambda pid: clock.monotonic() < cleanup_seconds,
+            side_effect=lambda pid: not kill.called or clock.monotonic() < cleanup_seconds,
         )
 
         assert stop_entry(entry) == ("Stopped with SIGTERM", True)
@@ -517,6 +537,48 @@ class TestStopCommand:
         clock.sleep.assert_not_called()
         assert not entry.registry_path.exists()
 
+    @pytest.mark.parametrize("force", [False, True])
+    def test_stop_never_signals_a_pid_that_went_to_another_process(
+        self, tmp_registry, mocker, force
+    ):
+        entry = _make_entry(pid=os.getpid(), pid_identity=_OTHER_IDENTITY)
+        entry.save()
+        kill = mocker.patch.object(run_registry.os, "kill")
+
+        assert stop_entry(entry, force=force) == ("Process already dead, cleaning registry", True)
+
+        kill.assert_not_called()
+        assert not entry.registry_path.exists()
+
+    def test_stop_stops_waiting_when_the_pid_goes_to_another_process(
+        self, tmp_registry, mocker, clock
+    ):
+        entry = _make_entry(pid=os.getpid(), pid_identity=process_identity(os.getpid()))
+        entry.save()
+        kill = mocker.patch.object(run_registry.os, "kill")
+        mocker.patch.object(
+            run_registry,
+            "process_identity",
+            side_effect=lambda pid: _OTHER_IDENTITY if kill.called else entry.pid_identity,
+        )
+
+        assert stop_entry(entry) == ("Stopped with SIGTERM", True)
+
+        kill.assert_called_once_with(entry.pid, signal.SIGTERM)
+        clock.sleep.assert_not_called()
+
+    def test_stop_reports_a_process_it_may_not_signal(self, tmp_registry, mocker):
+        entry = _make_entry(pid=12345)
+        entry.save()
+        mocker.patch.object(run_registry.os, "kill", side_effect=PermissionError)
+        mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
+
+        message, stopped = stop_entry(entry)
+
+        assert not stopped
+        assert "12345" in message
+        assert entry.registry_path.exists()
+
     def test_stop_recognizes_exited_child_without_reaping_it(self, tmp_registry, mocker):
         with subprocess.Popen([sys.executable, "-c", "raise SystemExit(23)"]) as child:
             wait_until(
@@ -529,7 +591,7 @@ class TestStopCommand:
                 side_effect=AssertionError("An exited process must not delay shutdown"),
             )
 
-            assert stop_entry(entry) == ("Stopped with SIGTERM", True)
+            assert stop_entry(entry) == ("Process already dead, cleaning registry", True)
             assert not entry.registry_path.exists()
             # The status still belongs to Popen, not the liveness check.
             assert child.wait(timeout=1) == 23
@@ -548,6 +610,7 @@ class TestStopCommand:
             raise ProcessLookupError  # pretend it died immediately
 
         monkeypatch.setattr(os, "kill", mock_kill)
+        monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
 
         entry = RunEntry(
             run_id="20260306-120000-test",
@@ -585,6 +648,7 @@ class TestStopCommand:
             raise ProcessLookupError
 
         monkeypatch.setattr(os, "kill", mock_kill)
+        monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
 
         entry = RunEntry(
             run_id="20260306-120000-test",
