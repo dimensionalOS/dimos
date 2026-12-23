@@ -15,6 +15,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -36,6 +39,7 @@ from dimos.core.coordination.process_lifecycle import (
     process_identity,
 )
 from dimos.core.run_registry import (
+    ProcessState,
     RunEntry,
     blueprint_from_run_id,
     cleanup_stale,
@@ -63,12 +67,13 @@ def _make_entry(
     config_overrides: dict[str, object] | None = None,
     original_argv: list[str] | None = None,
     pid_identity: str | None = None,
+    started_at: str = "2026-03-06T12:00:00Z",
 ) -> RunEntry:
     return RunEntry(
         run_id=run_id,
         pid=pid if pid is not None else os.getpid(),
         blueprint="test",
-        started_at="2026-03-06T12:00:00Z",
+        started_at=started_at,
         log_dir="/tmp/test-logs",
         cli_args=["test"],
         config_overrides=config_overrides or {},
@@ -196,6 +201,45 @@ class TestRunEntryCRUD:
         assert loaded.original_argv == ["dimos", "run", "unitree-go2", "--viewer", "none"]
 
 
+class TestProcessState:
+    """What an entry says about the process at its PID."""
+
+    def test_the_process_with_the_identity_is_running(self):
+        entry = _make_entry(pid_identity=process_identity(os.getpid()))
+        assert entry.process_state() is ProcessState.RUNNING
+
+    def test_no_process_is_gone(self):
+        assert _make_entry(pid=2_000_000_000).process_state() is ProcessState.GONE
+
+    def test_another_identity_is_gone(self):
+        assert _make_entry(pid_identity=_OTHER_IDENTITY).process_state() is ProcessState.GONE
+
+    def test_an_identity_that_cannot_be_read_is_unverified(self, mocker):
+        entry = _make_entry(pid_identity=process_identity(os.getpid()))
+        mocker.patch.object(run_registry, "process_identity", return_value=None)
+
+        assert entry.process_state() is ProcessState.UNVERIFIED
+        assert entry.is_alive()
+
+    def test_a_process_that_ends_during_the_check_is_gone(self, mocker):
+        entry = _make_entry(pid_identity=process_identity(os.getpid()))
+        mocker.patch.object(run_registry, "process_identity", return_value=None)
+        mocker.patch.object(run_registry, "is_pid_alive", side_effect=[True, False])
+
+        assert entry.process_state() is ProcessState.GONE
+
+    def test_without_an_identity_an_older_process_is_running(self):
+        entry = _make_entry(started_at=datetime.now(timezone.utc).isoformat())
+        assert entry.process_state() is ProcessState.RUNNING
+
+    @pytest.mark.parametrize("started_at", ["2000-01-01T00:00:00+00:00", "not a time"])
+    def test_without_an_identity_a_younger_process_is_unverified(self, started_at):
+        entry = _make_entry(started_at=started_at)
+
+        assert entry.process_state() is ProcessState.UNVERIFIED
+        assert entry.is_alive()
+
+
 class TestGenerateRunId:
     """test_generate_run_id_format — timestamp + sanitized blueprint name."""
 
@@ -254,6 +298,44 @@ class TestCleanupStale:
     def test_cleanup_stale_removes_a_pid_that_went_to_another_process(self, tmp_registry: Path):
         entry = _make_entry(pid=os.getpid(), pid_identity=_OTHER_IDENTITY)
         entry.save()
+
+        assert cleanup_stale() == 1
+        assert not entry.registry_path.exists()
+
+    @pytest.mark.parametrize("unverified", ["no identity read", "younger process"])
+    def test_cleanup_stale_keeps_and_does_not_sweep_an_unverified_run(
+        self, tmp_registry: Path, mocker, unverified
+    ):
+        run_id = f"test-{uuid.uuid4().hex[:12]}"
+        if unverified == "no identity read":
+            entry = _make_entry(run_id=run_id, pid_identity=process_identity(os.getpid()))
+            mocker.patch.object(run_registry, "process_identity", return_value=None)
+        else:
+            entry = _make_entry(run_id=run_id, started_at="2000-01-01T00:00:00+00:00")
+        entry.save()
+        with subprocess.Popen(
+            ["sleep", "300"], env=os.environ | {DIMOS_RUN_ID_ENV: run_id}
+        ) as worker:
+            try:
+                assert cleanup_stale() == 0
+                assert [run.run_id for run in list_runs(alive_only=True)] == [run_id]
+                assert entry.registry_path.exists()
+                assert worker.poll() is None
+            finally:
+                worker.kill()
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [("pid", "12"), ("pid", -1), ("pid", 0), ("pid", True), ("pid", 1.5), ("pid_identity", 7)],
+    )
+    def test_an_entry_with_a_bad_value_is_skipped_and_then_removed(
+        self, tmp_registry: Path, field, value
+    ):
+        entry = _make_entry()
+        entry.registry_path.write_text(json.dumps(asdict(entry) | {field: value}))
+
+        assert list_runs(alive_only=True) == []
+        assert entry.registry_path.exists()
 
         assert cleanup_stale() == 1
         assert not entry.registry_path.exists()
@@ -538,10 +620,16 @@ class TestStopCommand:
         mocker.patch.object(run_registry, "time", clock)
         return clock
 
-    @pytest.mark.parametrize("cleanup_seconds", [0.0, 6.5, 22.0])
-    def test_stop_waits_for_cleanup(self, tmp_registry, mocker, clock, cleanup_seconds):
-        entry = _make_entry(pid=12345)
+    @pytest.fixture
+    def entry(self, tmp_registry, mocker):
+        """The entry of a process that only the registry sees. A test says when it is alive."""
+        mocker.patch.object(run_registry, "process_identity", return_value="made-up")
+        entry = _make_entry(pid=12345, pid_identity="made-up")
         entry.save()
+        return entry
+
+    @pytest.mark.parametrize("cleanup_seconds", [0.0, 6.5, 22.0])
+    def test_stop_waits_for_cleanup(self, entry, mocker, clock, cleanup_seconds):
         kill = mocker.patch.object(run_registry.os, "kill")
         mocker.patch.object(
             run_registry,
@@ -554,9 +642,7 @@ class TestStopCommand:
         kill.assert_called_once_with(entry.pid, signal.SIGTERM)
         assert not entry.registry_path.exists()
 
-    def test_force_stop_skips_cleanup_wait(self, tmp_registry, mocker, clock):
-        entry = _make_entry(pid=12345)
-        entry.save()
+    def test_force_stop_skips_cleanup_wait(self, entry, mocker, clock):
         kill = mocker.patch.object(run_registry.os, "kill")
         mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
 
@@ -596,9 +682,45 @@ class TestStopCommand:
         kill.assert_called_once_with(entry.pid, signal.SIGTERM)
         clock.sleep.assert_not_called()
 
-    def test_stop_reports_a_process_it_may_not_signal(self, tmp_registry, mocker):
-        entry = _make_entry(pid=12345)
+    @pytest.mark.parametrize("force", [False, True])
+    @pytest.mark.parametrize("unverified", ["no identity read", "younger process"])
+    def test_stop_never_signals_a_process_it_cannot_verify(
+        self, tmp_registry, mocker, force, unverified
+    ):
+        if unverified == "no identity read":
+            entry = _make_entry(pid_identity=process_identity(os.getpid()))
+            mocker.patch.object(run_registry, "process_identity", return_value=None)
+        else:
+            entry = _make_entry(started_at="2000-01-01T00:00:00+00:00")
         entry.save()
+        kill = mocker.patch.object(run_registry.os, "kill")
+
+        message, stopped = stop_entry(entry, force=force)
+
+        assert not stopped
+        assert f"Cannot verify that PID {entry.pid} is run {entry.run_id}" in message
+        kill.assert_not_called()
+        assert entry.registry_path.exists()
+
+    def test_stop_does_not_escalate_on_a_process_it_can_no_longer_verify(
+        self, entry, mocker, clock
+    ):
+        kill = mocker.patch.object(run_registry.os, "kill")
+        mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
+        mocker.patch.object(
+            run_registry,
+            "process_identity",
+            side_effect=lambda pid: None if kill.called else entry.pid_identity,
+        )
+
+        message, stopped = stop_entry(entry)
+
+        assert not stopped
+        assert "Cannot verify" in message
+        kill.assert_called_once_with(entry.pid, signal.SIGTERM)
+        assert entry.registry_path.exists()
+
+    def test_stop_reports_a_process_it_may_not_signal(self, entry, mocker):
         mocker.patch.object(run_registry.os, "kill", side_effect=PermissionError)
         mocker.patch.object(run_registry, "is_pid_alive", return_value=True)
 
@@ -640,6 +762,7 @@ class TestStopCommand:
 
         monkeypatch.setattr(os, "kill", mock_kill)
         monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
+        monkeypatch.setattr(run_registry, "process_identity", lambda pid: "made-up")
 
         entry = RunEntry(
             run_id="20260306-120000-test",
@@ -649,6 +772,7 @@ class TestStopCommand:
             log_dir=str(tmp_path / "logs"),
             cli_args=["test"],
             config_overrides={},
+            pid_identity="made-up",
         )
         entry.save()
 
@@ -678,6 +802,7 @@ class TestStopCommand:
 
         monkeypatch.setattr(os, "kill", mock_kill)
         monkeypatch.setattr(run_registry, "is_pid_alive", lambda pid: True)
+        monkeypatch.setattr(run_registry, "process_identity", lambda pid: "made-up")
 
         entry = RunEntry(
             run_id="20260306-120000-test",
@@ -687,6 +812,7 @@ class TestStopCommand:
             log_dir=str(tmp_path / "logs"),
             cli_args=["test"],
             config_overrides={},
+            pid_identity="made-up",
         )
         entry.save()
 
@@ -726,10 +852,8 @@ class TestStopCommand:
         stop_entry(entry, force=False)
         assert not entry.registry_path.exists()
 
-    def test_stop_escalates_to_sigkill_after_timeout(self, tmp_registry, mocker, clock):
+    def test_stop_escalates_to_sigkill_after_timeout(self, entry, mocker, clock):
         """A stuck process is killed after the graceful shutdown budget."""
-        entry = _make_entry(pid=12345)
-        entry.save()
         signals_sent = []
 
         def kill(pid, sig):

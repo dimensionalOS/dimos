@@ -289,8 +289,18 @@ def test_a_pid_that_went_to_another_process_is_not_a_run(tmp_path: Path) -> None
                 assert "No running DimOS instance" in stop.stdout
                 assert other.poll() is None
 
-                # An entry of an older version has no identity, and only its PID is checked.
-                entry_path.write_text(json.dumps({**entry, "pid": other.pid, "pid_identity": None}))
+                # An entry of an older version has no identity. It is listed, and a process
+                # that started after the run is not signalled.
+                legacy = {
+                    "pid": other.pid,
+                    "pid_identity": None,
+                    "started_at": "2000-01-01T00:00:00",
+                }
+                entry_path.write_text(json.dumps(entry | legacy))
                 assert run.run_id in run.cli("status").stdout
+                stop = run.cli("stop")
+                assert stop.returncode == 1, stop.stdout
+                assert "Cannot verify" in stop.stdout
+                assert other.poll() is None
             finally:
                 other.kill()

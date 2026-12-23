@@ -365,6 +365,16 @@ class TestStopCLI:
         assert "No running DimOS instance" in result.output
         assert proc.poll() is None
 
+    def test_stop_leaves_the_process_of_an_older_entry_without_an_identity(self, sleeper):
+        proc = sleeper()
+        entry = _entry("left-behind", proc.pid, started_at="2000-01-01T00:00:00+00:00")
+
+        result = CliRunner().invoke(main, ["stop"])
+        assert result.exit_code == 1
+        assert f"Cannot verify that PID {proc.pid} is run left-behind" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()
+
     def test_stop_fails_when_it_may_not_signal_the_run(self, sleeper, mocker: MockerFixture):
         proc = sleeper()
         entry = _entry("not-ours", proc.pid, pid_identity=process_identity(proc.pid))

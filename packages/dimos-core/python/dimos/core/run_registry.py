@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime
+import enum
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,8 @@ import secrets
 import signal
 import time
 from typing import TYPE_CHECKING
+
+import psutil
 
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
@@ -42,6 +46,20 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 REGISTRY_DIR = STATE_DIR / "runs"
+
+# How much later than its entry a process may seem to have started. psutil computes the
+# start time from the boot time, which moves a little whenever the clock is adjusted.
+_START_TIME_SLACK_S = 1.0
+
+
+class ProcessState(enum.Enum):
+    """What is known about the process that a run entry names."""
+
+    RUNNING = "running"
+    # No process has the PID, or one that is proven not to be the run.
+    GONE = "gone"
+    # A process has the PID, and nothing proves that it is the run. Never signalled, never swept.
+    UNVERIFIED = "unverified"
 
 
 def _without_secret_options(argv: list[str]) -> list[str]:
@@ -112,14 +130,41 @@ class RunEntry:
         """Delete this entry from disk."""
         self.registry_path.unlink(missing_ok=True)
 
-    def is_alive(self) -> bool:
+    def process_state(self) -> ProcessState:
         """Whether the process that this entry was written for is running.
 
         After a reboot the PID can belong to another process, which is not the run.
         """
         if not is_pid_alive(self.pid):
+            return ProcessState.GONE
+        if self.pid_identity is None:
+            # An entry of an older version, or of a run that could not read its identity.
+            if self._process_is_older():
+                return ProcessState.RUNNING
+            return ProcessState.UNVERIFIED
+        identity = process_identity(self.pid)
+        if identity == self.pid_identity:
+            return ProcessState.RUNNING
+        if identity is not None:
+            return ProcessState.GONE
+        # Not read: the process ended just now, or the system does not show it.
+        return ProcessState.UNVERIFIED if is_pid_alive(self.pid) else ProcessState.GONE
+
+    def is_alive(self) -> bool:
+        """False only when the run is known to be gone."""
+        return self.process_state() is not ProcessState.GONE
+
+    def _process_is_older(self) -> bool:
+        """Whether the process started before this entry was made, as the process of the run did.
+
+        Compares wall-clock times, so a clock that was stepped since then gives a wrong answer.
+        """
+        try:
+            registered = datetime.fromisoformat(self.started_at).timestamp()
+            started: float = psutil.Process(self.pid).create_time()
+            return started <= registered + _START_TIME_SLACK_S
+        except (TypeError, ValueError, psutil.Error):
             return False
-        return self.pid_identity is None or process_identity(self.pid) == self.pid_identity
 
     @classmethod
     def load(cls, path: Path) -> RunEntry:
@@ -128,7 +173,12 @@ class RunEntry:
         """
         data = json.loads(path.read_text())
         valid = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in valid})
+        entry = cls(**{k: v for k, v in data.items() if k in valid})
+        if type(entry.pid) is not int or entry.pid <= 0:
+            raise ValueError(f"Not a PID: {entry.pid!r}")
+        if entry.pid_identity is not None and not isinstance(entry.pid_identity, str):
+            raise ValueError(f"Not a process identity: {entry.pid_identity!r}")
+        return entry
 
 
 def generate_run_id(blueprint: str) -> str:
@@ -220,7 +270,8 @@ def list_runs(
     """List registered runs, optionally filtering to alive processes and/or *domain_id*.
 
     Removes nothing. The entry of a dead run stays until cleanup_stale() has
-    killed what the run left behind.
+    killed what the run left behind. A run whose process cannot be verified
+    counts as alive.
     """
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[RunEntry] = []
@@ -263,6 +314,7 @@ def cleanup_stale() -> int:
 
     Before removing each stale entry, sweeps any descendants that outlived their
     main process (e.g., because main was SIGKILL'd and the watchdog also died).
+    An entry whose process cannot be verified is kept, and its run is not swept.
     """
 
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
@@ -334,31 +386,41 @@ def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:
 
     Returns (message, success) for the CLI to display.
 
-    Every signal follows a check that the PID still belongs to the run.
+    Every signal follows a check that the PID belongs to the run. A process
+    that cannot be verified is not signalled, and its entry stays.
     """
     sig = signal.SIGKILL if force else signal.SIGTERM
     sig_name = "SIGKILL" if force else "SIGTERM"
+    unverified = (
+        f"Cannot verify that PID {entry.pid} is run {entry.run_id}, so it was not signalled. "
+        f"If the run is gone, delete {entry.registry_path}"
+    )
 
-    if not entry.is_alive():
+    state = entry.process_state()
+    if state is ProcessState.UNVERIFIED:
+        return (unverified, False)
+    if state is ProcessState.RUNNING:
+        try:
+            os.kill(entry.pid, sig)
+        except ProcessLookupError:
+            state = ProcessState.GONE
+        except PermissionError:
+            return (f"Not permitted to signal PID {entry.pid}, the run is still up", False)
+    if state is ProcessState.GONE:
         _remove_dead(entry)
         return ("Process already dead, cleaning registry", True)
-    try:
-        os.kill(entry.pid, sig)
-    except ProcessLookupError:
-        _remove_dead(entry)
-        return ("Process already dead, cleaning registry", True)
-    except PermissionError:
-        return (f"Not permitted to signal PID {entry.pid}, the run is still up", False)
 
     # From here the watchdog of the run kills what the run leaves behind.
     if not force:
         deadline = time.monotonic() + RUN_SHUTDOWN_TIMEOUT
-        while entry.is_alive():
+        while (state := entry.process_state()) is not ProcessState.GONE:
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 time.sleep(min(0.1, remaining))
                 continue
 
+            if state is ProcessState.UNVERIFIED:
+                return (unverified, False)
             try:
                 os.kill(entry.pid, signal.SIGKILL)
             except ProcessLookupError:
