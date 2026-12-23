@@ -286,39 +286,6 @@ def test_exclude_cli_rejects_bad_input(args: list[str], cli_out_dir: Path) -> No
     assert result.exit_code != 0
 
 
-@pytest.mark.parametrize(
-    "cases,args,statuses,exit_code",
-    [
-        ([_scored("pass", 1.0)], [], ["PASS"], 0),
-        ([_scored("pass", 1.0), _scored("fail", 0.0)], [], ["PASS", "fail"], 0),
-        ([_scored("pass", 1.0), _case("error")], [], ["PASS", "ERROR"], 1),
-        ([_scored("pass", 1.0), _scored("nan", float("nan"))], [], ["PASS", "ERROR"], 1),
-        ([_scored("pass", 1.0)], ["--tags", "nav"], [], 1),
-    ],
-    ids=["all-pass", "failed-case-is-a-measurement", "errored-case", "nan", "nothing-selected"],
-)
-def test_run_cli_exit_status(
-    cases: list[EvalCase],
-    args: list[str],
-    statuses: list[str],
-    exit_code: int,
-    monkeypatch: pytest.MonkeyPatch,
-    cli_out_dir: Path,
-) -> None:
-    monkeypatch.setattr(cli, "agent_class", lambda _: StaticAgent)
-    monkeypatch.setattr(examples, "SUITE", cases)
-
-    result = CliRunner().invoke(app, ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE, *args])
-
-    assert result.exit_code == exit_code, result.output
-    run_dir = next(cli_out_dir.glob("run-*"))
-    lines = result.output.splitlines()
-    assert [line.split()[0] for line in lines[: len(statuses)]] == statuses
-    assert lines[-1].endswith(str(run_dir)), "the summary is printed before the exit status"
-    assert json.loads((run_dir / "summary.json").read_text())["n"] == len(statuses)
-    assert len((run_dir / "results.jsonl").read_text().splitlines()) == len(statuses)
-
-
 def test_only_a_run_without_help_is_a_pass(
     monkeypatch: pytest.MonkeyPatch, cli_out_dir: Path
 ) -> None:
@@ -364,6 +331,39 @@ def test_a_score_cannot_outvote_the_operator(
     )
     result = EvalRunner(out_dir=tmp_path).run([case], StaticAgent())[0]
     assert "whole grade" in result.error and not result.passed
+
+
+@pytest.mark.parametrize(
+    "cases,args,statuses,exit_code",
+    [
+        ([_scored("pass", 1.0)], [], ["PASS"], 0),
+        ([_scored("pass", 1.0), _scored("fail", 0.0)], [], ["PASS", "fail"], 0),
+        ([_scored("pass", 1.0), _case("error")], [], ["PASS", "ERROR"], 1),
+        ([_scored("pass", 1.0), _scored("nan", float("nan"))], [], ["PASS", "ERROR"], 1),
+        ([_scored("pass", 1.0)], ["--tags", "nav"], [], 1),
+    ],
+    ids=["all-pass", "failed-case-is-a-measurement", "errored-case", "nan", "nothing-selected"],
+)
+def test_run_cli_exit_status(
+    cases: list[EvalCase],
+    args: list[str],
+    statuses: list[str],
+    exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    cli_out_dir: Path,
+) -> None:
+    monkeypatch.setattr(cli, "agent_class", lambda _: StaticAgent)
+    monkeypatch.setattr(examples, "SUITE", cases)
+
+    result = CliRunner().invoke(app, ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE, *args])
+
+    assert result.exit_code == exit_code, result.output
+    run_dir = next(cli_out_dir.glob("run-*"))
+    lines = result.output.splitlines()
+    assert [line.split()[0] for line in lines[: len(statuses)]] == statuses
+    assert lines[-1].endswith(str(run_dir)), "the summary is printed before the exit status"
+    assert json.loads((run_dir / "summary.json").read_text())["n"] == len(statuses)
+    assert len((run_dir / "results.jsonl").read_text().splitlines()) == len(statuses)
 
 
 def test_docker_says_it_needs_a_checkout_and_writes_nothing(
