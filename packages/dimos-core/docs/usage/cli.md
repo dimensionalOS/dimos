@@ -331,10 +331,10 @@ dimos log -r 20260306-143022-a3f1-unitree-go2  # specific run
 log directory for stopped runs and failed starts across all domains and shows the one with
 the latest start time. Use `--run` to select a specific run.
 
-All processes (main + workers) write to the same `main.jsonl`. Filter by module:
+All processes (main + workers) write to the same `main.jsonl`. Filter by source file:
 
 ```bash
-dimos log --json | jq 'select(.logger | contains("RerunBridge"))'
+dimos log --json | jq 'select(.logger | contains("rerun/bridge.py"))'
 ```
 
 ### `dimos list`
