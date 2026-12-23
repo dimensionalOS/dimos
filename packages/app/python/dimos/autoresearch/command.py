@@ -55,8 +55,7 @@ class CommandEvaluator(BaseModel):
                 process.communicate(trial.model_dump_json().encode(), timeout=self.timeout_s)
             except BaseException:
                 try:
-                    if process.returncode is None:
-                        os.killpg(process.pid, signal.SIGKILL)
+                    os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 process.communicate()

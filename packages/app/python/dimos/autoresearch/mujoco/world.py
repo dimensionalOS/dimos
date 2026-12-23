@@ -225,9 +225,11 @@ class MujocoWorld:
     def _wait(self, ready: Callable[[], bool], what: str, timeout_s: float) -> None:
         deadline = time.monotonic() + timeout_s
         with self._changed:
-            while not ready():
+            while True:
                 if self._stop.is_set():
                     raise RunStoppedError(f"the run was stopped while waiting for {what}")
+                if ready():
+                    return
                 remaining = deadline - time.monotonic()
                 if remaining <= 0.0:
                     raise TimeoutError(f"waited {timeout_s} s for {what}")

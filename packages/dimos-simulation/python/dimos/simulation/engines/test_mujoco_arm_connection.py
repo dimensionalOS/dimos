@@ -90,7 +90,8 @@ def test_a_position_command_reaches_the_sim_and_its_joints_come_back(sim, rig):
 
     sim.write_joint_state(positions=[0.3, -0.2, 0.0], velocities=[0.1, 0.2, 0.0], efforts=[0.0] * 3)
     sim.write_gripper_state(0.6)
-    wait_until(lambda: bool(readings.sent) and readings.sent[-1].position[0] == 0.3, timeout=2)
+    expected = pytest.approx([0.3, -0.2, 0.6])
+    wait_until(lambda: bool(readings.sent) and readings.sent[-1].position == expected, timeout=2)
     reading = readings.sent[-1]
     assert reading.name == ["arm/joint1", "arm/joint2", "arm/drive_joint"]
     assert reading.position == pytest.approx([0.3, -0.2, 0.6])
@@ -140,7 +141,8 @@ def test_gripper_target_and_readback_use_the_model_joint_coordinate(
     engine.joint_positions = [0.2, 0.0, joint]
     engine.joint_velocities = engine.joint_efforts = [0.0] * 3
     hooks.post_step(engine)
-    wait_until(lambda: bool(readings.sent) and readings.sent[-1].position[0] == 0.2, timeout=2)
+    expected = pytest.approx(engine.joint_positions)
+    wait_until(lambda: bool(readings.sent) and readings.sent[-1].position == expected, timeout=2)
     assert readings.sent[-1].position[-1] == pytest.approx(joint)
 
 

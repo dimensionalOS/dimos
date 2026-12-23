@@ -631,7 +631,7 @@ class AutoresearchModule(Module):
             number = self._frames
         if frame is None:
             raise RuntimeError("no camera frame received yet")
-        path = self.config.session_dir / "scene" / f"{number:03d}.png"
+        path = self._session.dir / "scene" / f"{number:03d}.png"
         path.parent.mkdir(exist_ok=True)
         if not frame.save(str(path)):
             raise RuntimeError(f"could not write {path}")

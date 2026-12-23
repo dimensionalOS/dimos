@@ -18,7 +18,7 @@ import inspect
 from pathlib import Path
 
 from dimos.agents.mcp.mcp_server import McpServer
-from dimos.autoresearch.blueprints.autoresearch import autoresearch_metal_sim
+from dimos.autoresearch.blueprints.autoresearch import METAL_QUEST_PROFILE, autoresearch_metal_sim
 from dimos.autoresearch.mujoco.modules.module import AutoresearchModule, AutoresearchModuleConfig
 from dimos.autoresearch.mujoco.modules.truth_scene import TruthSceneModule
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -27,7 +27,7 @@ from dimos.imitation.collection.recorder import CollectionModule, CollectionModu
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.pick_and_place_module import PickAndPlaceModule
-from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
+from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule, MujocoSimModuleConfig
 
 AUTORESEARCH_TOOLS = {
     "task",
@@ -91,3 +91,6 @@ def test_blueprint_takes_the_session_at_launch_and_offers_only_the_autoresearch_
     recorder = CollectionModuleConfig.model_validate(parsed.module_kwargs("recorder"))
     assert recorder.store.path == str(session / "recording" / "recording.mcap")
     assert parsed.module_kwargs("episodes")["task"] == "lift the cube"
+    [sim] = [atom for atom in atoms if atom.module is MujocoSimModule]
+    sim_config = MujocoSimModuleConfig.model_validate(parsed.module_kwargs(sim.name))
+    assert sim_config.fps == METAL_QUEST_PROFILE.to_schema().sync.rate_hz

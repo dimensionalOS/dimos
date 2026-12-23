@@ -163,7 +163,8 @@ import sys
 
 trial = json.load(sys.stdin)
 if trial["index"] == 1 and not Path("ready").exists():
-    worker = subprocess.Popen([sys.executable, "-c", "import signal\\nsignal.pause()"])
+    worker_code = "import signal\\nsignal.alarm(30)\\nsignal.pause()"
+    worker = subprocess.Popen([sys.executable, "-c", worker_code])
     Path("pids").write_text(f"{os.getpid()} {worker.pid}")
     Path("pids").rename("ready")
     worker.wait()
@@ -193,13 +194,18 @@ print(json.dumps({"score": trial["index"]}))
         wait_until(lambda: not is_pid_alive(evaluator) and not is_pid_alive(worker), timeout=3)
     finally:
         if cli.poll() is None:
-            cli.kill()
-            cli.wait()
-        if ready.exists():
-            evaluator, worker = map(int, ready.read_text().split())
-            if is_pid_alive(evaluator) or is_pid_alive(worker):
-                with suppress(ProcessLookupError):
-                    os.killpg(evaluator, signal.SIGKILL)
+            cli.terminate()
+            try:
+                cli.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cli.kill()
+                cli.wait()
+        for marker in (ready, Path("pids")):
+            if marker.exists():
+                with suppress(ValueError, ProcessLookupError):
+                    evaluator, worker = map(int, marker.read_text().split())
+                    if is_pid_alive(evaluator) or is_pid_alive(worker):
+                        os.killpg(evaluator, signal.SIGKILL)
 
     assert session.info().status == after_stop
     assert session.pending(1, split) == [1]

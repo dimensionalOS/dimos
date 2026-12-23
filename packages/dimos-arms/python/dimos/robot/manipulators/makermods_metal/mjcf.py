@@ -157,6 +157,8 @@ def make_metal_sim_module_kwargs() -> dict[str, Any]:
         "robot_sim_spec": METAL_SIM_SPEC,
         "dof": len(METAL_ARM_JOINTS),
         "camera_name": METAL_CAMERA_NAME,
+        # Collection profiles synchronize at 30 Hz and reject cameras below 95% of it.
+        "fps": 30,
         # The sim knows the camera's world pose exactly, so its frames hang off world.
         "base_frame_id": "world",
         "reset_joint_positions": list(METAL_SIM_HOME),
