@@ -18,15 +18,15 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
-import time
-from typing import Any
+from typing import IO, Any
 
+from dimos.core import process_output_writer
 from dimos.utils.logging_config import turn_console_off
 
 OUTPUT_LIMIT = 20 * 1024 * 1024
-CHECK_PERIOD_S = 1.0
 
 _redirected = False
 
@@ -36,10 +36,9 @@ class _LossyFile(io.FileIO):
 
     def write(self, data: Any) -> int:
         try:
-            super().write(data)
+            return super().write(data)
         except OSError:
-            pass
-        return len(data)
+            return len(data)
 
 
 def redirect_output(process_name: str, *, or_devnull: bool = False) -> None:
@@ -57,12 +56,11 @@ def redirect_output(process_name: str, *, or_devnull: bool = False) -> None:
         return
     path = _output_path(process_name)
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+        stream = _start_writer(path)
     except OSError:
         if not or_devnull:
             raise
-        path = Path(os.devnull)
-        fd = os.open(path, os.O_RDWR)
+        stream = open(os.devnull, "wb")
     _redirected = True
     turn_console_off()
     # A terminal that hung up takes nothing more. A signal handler that calls this may have
@@ -71,11 +69,33 @@ def redirect_output(process_name: str, *, or_devnull: bool = False) -> None:
         sys.stdout.flush()
     with contextlib.suppress(OSError, RuntimeError):
         sys.stderr.flush()
-    os.dup2(fd, 1)
-    os.dup2(fd, 2)
+    with stream:
+        os.dup2(stream.fileno(), 1)
+        os.dup2(stream.fileno(), 2)
     sys.stdout = _open_stream(1)
     sys.stderr = _open_stream(2)
-    threading.Thread(target=_limit_size, args=(fd, path), name="stdio-limit", daemon=True).start()
+
+
+def _start_writer(path: Path) -> IO[bytes]:
+    # Open here so a daemon that cannot create its log reports startup failure.
+    with path.open("a+b") as output:
+        writer = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                process_output_writer.__file__,
+                str(path),
+                str(OUTPUT_LIMIT),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    assert writer.stdin is not None
+    threading.Thread(target=writer.wait, name="stdio-writer", daemon=True).start()
+    return writer.stdin
 
 
 def is_redirected() -> bool:
@@ -94,34 +114,13 @@ def _open_stream(fd: int) -> io.TextIOWrapper:
 
 
 def limit_output_of_exited(process_name: str) -> None:
-    """Apply the limit to what a process printed after its own last check."""
+    """Trim an exited worker's file if anything wrote directly to it outside the pipe."""
     path = _output_path(process_name)
     # The restart of a module goes through here, and must not fail because of a log file.
     with contextlib.suppress(OSError), path.open("r+b") as file:
-        _cut(file.fileno(), path)
+        if os.fstat(file.fileno()).st_size > OUTPUT_LIMIT:
+            process_output_writer.rotate(file.fileno(), str(path), OUTPUT_LIMIT)
 
 
 def _output_path(process_name: str) -> Path:
     return Path(os.environ["DIMOS_RUN_LOG_DIR"]) / f"stdio-{process_name}.log"
-
-
-def _limit_size(fd: int, path: Path) -> None:
-    while True:
-        time.sleep(CHECK_PERIOD_S)
-        _cut(fd, path)
-
-
-def _cut(fd: int, path: Path) -> None:
-    """Empty the file if it passed the limit, and keep its newest part in one older file.
-
-    The file is not replaced, because child processes write to it as well.
-    """
-    size = os.fstat(fd).st_size
-    if size <= OUTPUT_LIMIT:
-        return
-    # On a full disk the copy fails, and emptying the file matters most.
-    with contextlib.suppress(OSError), path.with_name(f"{path.name}.1").open("wb") as older:
-        older.write(os.pread(fd, OUTPUT_LIMIT, size - OUTPUT_LIMIT))
-        # What was printed during that copy, which takes some milliseconds.
-        older.write(os.pread(fd, OUTPUT_LIMIT, size))
-    os.ftruncate(fd, 0)

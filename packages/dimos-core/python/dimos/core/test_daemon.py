@@ -513,7 +513,8 @@ class TestForkDaemon:
             timeout=60,
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
-        assert (tmp_path / "stdio-coordinator.log").read_text() == "after detach\n"
+        path = tmp_path / "stdio-coordinator.log"
+        wait_until(lambda: path.read_text() == "after detach\n", timeout=5.0)
 
 
 class TestSignalHandler:

@@ -237,13 +237,13 @@ def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
         *("--faulty.thread-exception-after", "5"),
     ) as run:
         first = run.worker_pid("Faulty")
-        first_file = run.output_file(first)
+        first_file = run.worker_output("Faulty")
         _wait_for_output(first_file)
 
         run.call_coordinator("restart_module_by_name", name="faulty")
 
         restarted = run.worker_pid("Faulty")
-        restarted_file = run.output_file(restarted)
+        restarted_file = run.worker_output("Faulty")
         assert restarted_file != first_file
         _wait_for_output(restarted_file)
 
@@ -251,7 +251,7 @@ def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
         assert run.records(TICK_RECEIVED, pid=first)
         assert run.records(TICK_RECEIVED, pid=restarted)
         output_files = set(run.log_dir.glob("stdio-*.log"))
-        assert {first_file, restarted_file, run.output_file(run.coordinator_pid)} <= output_files
+        assert {first_file, restarted_file, run.log_dir / "stdio-coordinator.log"} <= output_files
         events = {record["event"] for record in run.records()}
         for path in output_files:
             output = path.read_text()
@@ -272,7 +272,7 @@ def _wait_for_output(path: Path) -> None:
 def test_the_output_of_a_dead_worker_is_cut(tmp_path: Path) -> None:
     with daemon_run(tmp_path, "demo-faults") as run:
         worker = run.worker_pid("Faulty")
-        path = run.output_file(worker)
+        path = run.worker_output("Faulty")
         os.kill(worker, signal.SIGKILL)
         # What it could have printed after its last check.
         with path.open("ab") as file:
@@ -315,7 +315,7 @@ def test_a_callback_that_raises_is_logged(
         # The thread that calls back outlived each failure.
         assert len({tick["thread"] for tick in ticks}) == 1
         # Nothing else printed the exception. zenoh used to.
-        assert run.output_file(worker).read_text() == ""
+        assert run.worker_output("Faulty").read_text() == ""
 
 
 def test_later_failures_of_a_callback_are_summed_up(tmp_path: Path) -> None:

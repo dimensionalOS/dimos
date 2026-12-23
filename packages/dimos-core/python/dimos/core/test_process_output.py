@@ -19,6 +19,8 @@ import sys
 
 import pytest
 
+from dimos.utils.testing.waiting import wait_until
+
 
 def _run(folder: Path, code: str) -> None:
     # The redirect affects the entire interpreter.
@@ -51,8 +53,15 @@ print("last words")
 os._exit(0)
 """,
     )
-    lines = (tmp_path / "stdio-x.log").read_text().splitlines()
-    assert lines == ["printed", "to stderr", "native", "child", "last words"]
+    path = tmp_path / "stdio-x.log"
+    wait_until(lambda: path.read_text().endswith("last words\n"), timeout=5.0)
+    assert path.read_text().splitlines() == [
+        "printed",
+        "to stderr",
+        "native",
+        "child",
+        "last words",
+    ]
 
 
 def test_only_records_that_are_not_in_the_log_file_are_printed(tmp_path: Path) -> None:
@@ -70,7 +79,8 @@ logging.getLogger("a_library").warning("from a library")
     log = (tmp_path / "main.jsonl").read_text()
     assert "from an earlier logger" in log
     assert "from a later logger" in log
-    assert (tmp_path / "stdio-x.log").read_text() == "from a library\n"
+    path = tmp_path / "stdio-x.log"
+    wait_until(lambda: path.read_text() == "from a library\n", timeout=5.0)
 
 
 def test_the_file_is_bounded_and_the_newest_output_is_kept(tmp_path: Path) -> None:
@@ -78,43 +88,44 @@ def test_the_file_is_bounded_and_the_newest_output_is_kept(tmp_path: Path) -> No
         tmp_path,
         """
 process_output.OUTPUT_LIMIT = 1000
-process_output.CHECK_PERIOD_S = 0.05
 process_output.redirect_output("x")
 for line_number in range(1000):
     print(f"line {line_number}")
-deadline = time.monotonic() + 30
-while os.fstat(1).st_size and time.monotonic() < deadline:
-    time.sleep(0.05)
 print("after the cut")
+os._exit(0)
 """,
     )
-    older = (tmp_path / "stdio-x.log.1").read_text()
-    assert len(older) <= 1000
-    assert older.endswith("line 999\n")
-    assert (tmp_path / "stdio-x.log").read_text() == "after the cut\n"
+    active = tmp_path / "stdio-x.log"
+    backup = tmp_path / "stdio-x.log.1"
+    wait_until(lambda: active.read_bytes().endswith(b"after the cut\n"), timeout=5.0)
+    assert active.stat().st_size <= 1000
+    assert backup.stat().st_size <= 1000
+    output = "".join(f"line {line_number}\n" for line_number in range(1000)) + "after the cut\n"
+    assert (backup.read_text() + active.read_text())[-1000:] == output[-1000:]
 
 
-def test_output_printed_during_a_cut_is_kept(tmp_path: Path) -> None:
+def test_an_inherited_descriptor_keeps_writing_across_rotations(tmp_path: Path) -> None:
     _run(
         tmp_path,
         """
 process_output.OUTPUT_LIMIT = 1000
-process_output.CHECK_PERIOD_S = 0.05
-pread = os.pread
-def print_after_the_first_read(*args):
-    data = pread(*args)
-    os.pread = pread
-    os.write(1, b"during the cut\\n")
-    return data
-os.pread = print_after_the_first_read
 process_output.redirect_output("x")
-os.write(1, b"x" * 2000)
-deadline = time.monotonic() + 30
-while os.fstat(1).st_size and time.monotonic() < deadline:
-    time.sleep(0.05)
+with subprocess.Popen(
+    [sys.executable, "-c", "import os, sys; sys.stdin.read(); os.write(2, b'child')"],
+    stdin=subprocess.PIPE,
+) as child:
+    sys.stdout.buffer.write(b"x" * 100_000)
+    sys.stdout.flush()
+    child.communicate(timeout=10)
+    assert child.returncode == 0
+os.write(2, b"parent")
 """,
     )
-    assert (tmp_path / "stdio-x.log.1").read_text() == "x" * 1000 + "during the cut\n"
+    active = tmp_path / "stdio-x.log"
+    backup = tmp_path / "stdio-x.log.1"
+    wait_until(lambda: active.read_bytes().endswith(b"parent"), timeout=5.0)
+    assert backup.read_bytes() == b"x" * 1000
+    assert active.read_bytes() == b"childparent"
 
 
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
@@ -157,7 +168,8 @@ process_output.redirect_output("x")
 print("printed")
 """,
     )
-    assert (tmp_path / "stdio-x.log").read_text() == "printed\n"
+    path = tmp_path / "stdio-x.log"
+    wait_until(lambda: path.read_text() == "printed\n", timeout=5.0)
 
 
 def test_without_a_file_the_output_is_thrown_away_on_request(tmp_path: Path) -> None:

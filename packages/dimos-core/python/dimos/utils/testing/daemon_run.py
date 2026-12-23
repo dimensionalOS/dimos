@@ -133,11 +133,10 @@ class Run:
         pid: int = self.records(START_BEGINS, module=module)[-1]["pid"]
         return pid
 
-    def output_file(self, pid: int) -> Path:
-        """The file that both stdout and stderr of a process point at."""
-        files = {file.fd: file.path for file in psutil.Process(pid).open_files()}
-        assert files.get(1) is not None and files.get(1) == files.get(2), files
-        return Path(files[1])
+    def worker_output(self, module: str) -> Path:
+        """The output file of the worker the module was last deployed to."""
+        worker_id = self.records("Deployed module.", module=module)[-1]["worker_id"]
+        return self.log_dir / f"stdio-worker-{worker_id}.log"
 
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run a command such as `dimos status` on this run."""
