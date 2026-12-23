@@ -549,6 +549,34 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert reached.session["connect"] == [recorded_from]
 
 
+def test_hosted_run_deploys_nothing_after_a_hangup(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("dimos.hosted.client.root_rpc")
+    handlers = {}
+    mocker.patch("signal.signal", side_effect=lambda sig, handler: handlers.update({sig: handler}))
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
+    # The terminal goes away while the launcher waits for a Host that is still booting.
+    mocker.patch(
+        "dimos.hosted.deploy.wait_for_hosts",
+        side_effect=lambda *args, **kwargs: handlers[signal.SIGHUP](signal.SIGHUP, None),
+    )
+    deployed = mocker.patch("dimos.hosted.deploy.deployed")
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/10.0.0.2:7447", "run", "alpha"])
+
+    # As after Ctrl-C.
+    assert result.exit_code == 130, result.output
+    detach_stdio.assert_called_once_with(or_devnull=True)
+    deployed.assert_not_called()
+
+
 class AddressConfig(ModuleConfig):
     address: str | None = None
 

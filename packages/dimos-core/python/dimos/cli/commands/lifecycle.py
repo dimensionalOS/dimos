@@ -176,8 +176,10 @@ def _run_hosted(
         # A shell sends one more as it exits.
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         # The terminal is gone, and a print() to it raises. The fragments still log as they stop.
-        detach_stdio()
-        stop.set()
+        detach_stdio(or_devnull=True)
+        # As Ctrl-C does, this also ends the wait for the Hosts and for a fragment that is
+        # starting. Nothing is started for an operator who is gone.
+        raise KeyboardInterrupt
 
     # Under nohup it stays ignored.
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
