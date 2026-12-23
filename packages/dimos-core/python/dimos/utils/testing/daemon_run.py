@@ -12,21 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Run a blueprint as a real daemon in its own folder, break it, and read what it left behind."""
+"""Run a blueprint as a real `dimos run` in its own folder, break it, and read what it left behind."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 import sys
+import threading
 from typing import Any
 
 import psutil
 
 from dimos.constants import HUNG_TEST_TIMEOUT
-from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
+from dimos.core.coordination.process_lifecycle import (
+    DIMOS_RUN_ID_ENV,
+    is_pid_alive,
+    kill_run_processes,
+)
 from dimos.core.modules.faults import START_BEGINS
 from dimos.utils.testing.domain_process import clean_env, run_in_workspace
 from dimos.utils.testing.install import link_dimos
@@ -34,6 +41,14 @@ from dimos.utils.testing.waiting import wait_until
 
 DIMOS = [sys.executable, "-m", "dimos.cli.dimos"]
 _LAUNCH_TIMEOUT_S = 120
+
+# Stands in for a login shell: it leads a session on the terminal, and dies of the hangup.
+_SESSION_LEADER = """
+import fcntl, subprocess, sys, termios
+
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+subprocess.run(sys.argv[1:])
+"""
 
 # A subprocess, because zenoh must not be opened in the pytest process.
 _CALL_COORDINATOR = """
@@ -63,32 +78,15 @@ def daemon_env(folder: Path) -> dict[str, str]:
     )
 
 
-class DaemonRun:
-    """One `dimos run --daemon`. Its state, config and logs are all below `folder`."""
+class Run:
+    """One `dimos run`. Its state, config and logs are all below `folder`."""
 
-    def __init__(self, folder: Path, *run_args: str) -> None:
+    # What the run printed to its terminal.
+    output = ""
+
+    def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._env = daemon_env(folder)
-        # A file, because the forkserver of the daemon keeps the output of the launcher open.
-        output_path = folder / "run.log"
-        try:
-            with output_path.open("w") as output:
-                launcher = subprocess.run(
-                    [*DIMOS, "run", *run_args, "--daemon", "--viewer", "none"],
-                    cwd=folder,
-                    env=self._env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=output,
-                    timeout=_LAUNCH_TIMEOUT_S,
-                )
-        except BaseException:
-            self.kill()
-            raise
-        self.exit_status = launcher.returncode
-        self.output = output_path.read_text()
-        entries = self.registry_entries()
-        self._coordinator_pid: int | None = entries[0]["pid"] if entries else None
 
     @property
     def log_dir(self) -> Path:
@@ -99,11 +97,6 @@ class DaemonRun:
     @property
     def run_id(self) -> str:
         return self.log_dir.name
-
-    @property
-    def coordinator_pid(self) -> int:
-        assert self._coordinator_pid is not None, f"The daemon did not start:\n{self.output}"
-        return self._coordinator_pid
 
     def registry_entries(self) -> list[dict[str, Any]]:
         runs = self.folder / "state/dimos/runs"
@@ -178,10 +171,124 @@ class DaemonRun:
             kill_run_processes(log.parent.name)
 
 
+class DaemonRun(Run):
+    """One `dimos run --daemon`."""
+
+    def __init__(self, folder: Path, *run_args: str) -> None:
+        super().__init__(folder)
+        # A file, because the forkserver of the daemon keeps the output of the launcher open.
+        output_path = folder / "run.log"
+        try:
+            with output_path.open("w") as output:
+                launcher = subprocess.run(
+                    [*DIMOS, "run", *run_args, "--daemon", "--viewer", "none"],
+                    cwd=folder,
+                    env=self._env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=output,
+                    timeout=_LAUNCH_TIMEOUT_S,
+                )
+        except BaseException:
+            self.kill()
+            raise
+        self.exit_status = launcher.returncode
+        self.output = output_path.read_text()
+        entries = self.registry_entries()
+        self._coordinator_pid: int | None = entries[0]["pid"] if entries else None
+
+    @property
+    def coordinator_pid(self) -> int:
+        assert self._coordinator_pid is not None, f"The daemon did not start:\n{self.output}"
+        return self._coordinator_pid
+
+
+class TerminalRun(Run):
+    """One `dimos run` in the foreground of a terminal of its own."""
+
+    def __init__(self, folder: Path, *run_args: str, nohup: bool = False) -> None:
+        super().__init__(folder)
+        self._terminal, slave = os.openpty()
+        self._hung_up = threading.Event()
+        command = [*(["nohup"] if nohup else []), *DIMOS, "run", *run_args, "--viewer", "none"]
+        try:
+            self._leader = subprocess.Popen(
+                [sys.executable, "-c", _SESSION_LEADER, *command],
+                cwd=folder,
+                env=self._env,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                start_new_session=True,
+            )
+        finally:
+            os.close(slave)
+        # A terminal that nobody reads fills up, and the run then waits in a print().
+        self._reader = threading.Thread(target=self._read_terminal, daemon=True)
+        self._reader.start()
+        try:
+            wait_until(
+                lambda: bool(self.registry_entries()) or self._leader.poll() is not None,
+                timeout=_LAUNCH_TIMEOUT_S,
+                message="The run did not start",
+            )
+            entries = self.registry_entries()
+            assert entries, f"The run did not start:\n{self.output}"
+            self.coordinator = psutil.Process(entries[0]["pid"])
+        except BaseException:
+            self.kill()
+            raise
+
+    def _read_terminal(self) -> None:
+        # With a timeout, because a read that waits keeps the terminal open after its close.
+        while not self._hung_up.is_set():
+            if select.select([self._terminal], [], [], 0.1)[0]:
+                try:
+                    self.output += os.read(self._terminal, 65536).decode(errors="replace")
+                except OSError:
+                    # The run is gone.
+                    return
+
+    def hang_up(self) -> None:
+        """Take the terminal away, as a dropped SSH connection does.
+
+        The session leader dies of it, and the kernel then sends SIGHUP to every process of
+        the run at once. A shell sends it to its job in the same way.
+        """
+        if not self._hung_up.is_set():
+            self._hung_up.set()
+            self._reader.join()
+            os.close(self._terminal)
+
+    def processes(self) -> list[psutil.Process]:
+        # The coordinator of a foreground run gives itself the run id, which is not in the
+        # environment it started with.
+        coordinator = [self.coordinator] if is_pid_alive(self.coordinator.pid) else []
+        return [*super().processes(), *coordinator]
+
+    def kill(self) -> None:
+        # The session leader, the coordinator and its workers.
+        with suppress(ProcessLookupError):
+            os.killpg(self._leader.pid, signal.SIGKILL)
+        self._leader.wait()
+        super().kill()
+        self.hang_up()
+
+
 @contextmanager
 def daemon_run(folder: Path, *run_args: str) -> Iterator[DaemonRun]:
     """Start `dimos run <run_args> --daemon` in `folder`, and leave no process of it behind."""
     run = DaemonRun(folder, *run_args)
+    try:
+        yield run
+    finally:
+        run.kill()
+
+
+@contextmanager
+def terminal_run(folder: Path, *run_args: str, nohup: bool = False) -> Iterator[TerminalRun]:
+    """Start `dimos run <run_args>` on its own terminal, and leave no process of it behind."""
+    run = TerminalRun(folder, *run_args, nohup=nohup)
     try:
         yield run
     finally:

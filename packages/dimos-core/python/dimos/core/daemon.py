@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import sys
+import threading
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
@@ -133,10 +134,10 @@ def install_signal_handlers(
     *,
     sigint: bool = True,
 ) -> None:
-    """Install SIGTERM/SIGINT handlers that request shutdown through the main loop.
+    """Install SIGTERM/SIGINT/SIGHUP handlers that request shutdown through the main loop.
 
-    When `sigint` is False, only SIGTERM is wired, preserving the caller's
-    existing SIGINT handler. CLI runs handle both signals in all modes.
+    When `sigint` is False, SIGINT keeps the caller's handler. CLI runs handle
+    all three signals in all modes. Under `nohup`, SIGHUP stays ignored.
 
     The watchdog sweeps strays after exit. Sweeping here would kill and reap
     multiprocessing's resource tracker before its owning interpreter cleans up.
@@ -146,9 +147,28 @@ def install_signal_handlers(
         logger.info("Received signal, shutting down", signal=signum, run_id=run_id)
         coordinator.shutdown()
 
+    def _leave_terminal_and_shutdown(signum: int) -> None:
+        try:
+            detach_stdio()
+            coordinator.suppress_console()
+        finally:
+            _shutdown(signum, None)
+
+    def _hangup(signum: int, frame: object) -> None:
+        # A shell sends one more as it exits.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        # The terminal is gone, and a print() to it raises. In a stop() that would be the end
+        # of the stop. On a thread, because the code that this signal interrupted may be
+        # waiting for a worker, and a request to that worker from here would wait for it.
+        threading.Thread(
+            target=_leave_terminal_and_shutdown, args=(signum,), name="hangup", daemon=True
+        ).start()
+
     signal.signal(signal.SIGTERM, _shutdown)
     if sigint:
         signal.signal(signal.SIGINT, _shutdown)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, _hangup)
 
 
 def run_coordinator(
@@ -171,24 +191,32 @@ def run_coordinator(
     from dimos.memory.tap import recording
 
     os.environ[DIMOS_RUN_ID_ENV] = run_id
-    # Build can launch detached viewers before a module fails to start. Arm the
-    # sweep first so startup failures receive the same cleanup as normal exits.
-    spawn_watchdog(run_id, log_dir=log_dir)
-    coordinator = ModuleCoordinator.build(
-        blueprint,
-        config,
-        reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
-        module_rpc_namespace=module_rpc_namespace,
-        remote_module_refs=remote_module_refs,
-    )
+    # Child processes inherit the blocked signal. A hangup would kill the forkserver, which
+    # starts with the first worker. Every worker then reads as exited, and the coordinator
+    # would not wait for them to stop their modules.
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     try:
-        if not coordinator.health_check():
-            raise RuntimeError("health check failed, a worker process died")
-        coordinator.start_rpc_service(name=rpc_name)
-    except BaseException:
-        coordinator.stop()
-        raise
-    install_signal_handlers(run_id, coordinator, sigint=sigint)
+        # Build can launch detached viewers before a module fails to start. Arm the
+        # sweep first so startup failures receive the same cleanup as normal exits.
+        spawn_watchdog(run_id, log_dir=log_dir)
+        coordinator = ModuleCoordinator.build(
+            blueprint,
+            config,
+            reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
+            module_rpc_namespace=module_rpc_namespace,
+            remote_module_refs=remote_module_refs,
+        )
+        try:
+            if not coordinator.health_check():
+                raise RuntimeError("health check failed, a worker process died")
+            coordinator.start_rpc_service(name=rpc_name)
+        except BaseException:
+            coordinator.stop()
+            raise
+        install_signal_handlers(run_id, coordinator, sigint=sigint)
+    finally:
+        # A hangup during the build is delivered here.
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
     try:
         if on_ready is not None:
             on_ready(coordinator)

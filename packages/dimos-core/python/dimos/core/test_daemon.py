@@ -492,6 +492,7 @@ class TestSignalHandler:
     def test_signal_handler_requests_shutdown(self, mocker):
         coord = mocker.Mock()
         register = mocker.patch("signal.signal")
+        mocker.patch("signal.getsignal", return_value=signal.SIG_DFL)
         install_signal_handlers("run-1", coord)
         handler = register.call_args_list[0].args[1]
 
@@ -499,18 +500,52 @@ class TestSignalHandler:
 
         coord.shutdown.assert_called_once_with()
         coord.stop.assert_not_called()
-        assert [call.args[0] for call in register.call_args_list] == [signal.SIGTERM, signal.SIGINT]
+        assert [call.args[0] for call in register.call_args_list] == [
+            signal.SIGTERM,
+            signal.SIGINT,
+            signal.SIGHUP,
+        ]
 
     def test_foreground_preserves_sigint_handler(self, mocker):
         coord = mocker.Mock()
         register = mocker.patch("signal.signal")
+        mocker.patch("signal.getsignal", return_value=signal.SIG_DFL)
 
         install_signal_handlers("run-1", coord, sigint=False)
 
-        assert [call.args[0] for call in register.call_args_list] == [signal.SIGTERM]
+        assert [call.args[0] for call in register.call_args_list] == [signal.SIGTERM, signal.SIGHUP]
+
+    def test_hangup_stays_ignored_under_nohup(self, mocker):
+        register = mocker.patch("signal.signal")
+        mocker.patch("signal.getsignal", return_value=signal.SIG_IGN)
+
+        install_signal_handlers("run-1", mocker.Mock())
+
+        assert [call.args[0] for call in register.call_args_list] == [signal.SIGTERM, signal.SIGINT]
+
+    def test_hangup_leaves_the_terminal_before_the_shutdown(self, mocker):
+        steps = mocker.Mock()
+        mocker.patch("dimos.core.daemon.detach_stdio", steps.detach_stdio)
+        register = mocker.patch("signal.signal")
+        mocker.patch("signal.getsignal", return_value=signal.SIG_DFL)
+        done = threading.Event()
+        steps.coordinator.shutdown.side_effect = done.set
+        install_signal_handlers("run-1", steps.coordinator)
+        handler = register.call_args_list[-1].args[1]
+
+        handler(signal.SIGHUP, None)
+
+        assert done.wait(5)
+        assert steps.mock_calls == [
+            mocker.call.detach_stdio(),
+            mocker.call.coordinator.suppress_console(),
+            mocker.call.coordinator.shutdown(),
+        ]
+        # One more hangup does nothing.
+        assert register.call_args_list[-1].args == (signal.SIGHUP, signal.SIG_IGN)
 
 
-@pytest.mark.parametrize("shutdown", ["SIGTERM", "SIGINT", "rpc"])
+@pytest.mark.parametrize("shutdown", ["SIGTERM", "SIGINT", "SIGHUP", "rpc"])
 def test_coordinator_shutdown_exits_cleanly_and_stops_modules_once(tmp_path, shutdown):
     run_id = f"shutdown-test-{uuid.uuid4().hex}"
     stop_file = tmp_path / "stops"
@@ -546,6 +581,8 @@ coordinators[0].stop()
     try:
         result = subprocess.run(
             [sys.executable, "-c", code, str(stop_file), str(ready_file), run_id, shutdown],
+            # A hangup sends the output to this folder.
+            env=os.environ | {"DIMOS_RUN_LOG_DIR": str(tmp_path)},
             capture_output=True,
             text=True,
             timeout=20,

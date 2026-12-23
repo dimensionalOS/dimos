@@ -161,6 +161,8 @@ class SlowStop(LoggedModule):
     config: SlowStopConfig
 
     def _before_stop(self) -> None:
+        # Raises if the output is a terminal that hung up.
+        print("SlowStop stops")
         time.sleep(self.config.stop_seconds)
 
 

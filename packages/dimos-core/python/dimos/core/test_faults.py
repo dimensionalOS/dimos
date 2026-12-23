@@ -30,7 +30,7 @@ from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK
 from dimos.core.process_output import OUTPUT_LIMIT
 from dimos.core.run_state import RunState
 from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
-from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run
+from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run, terminal_run
 from dimos.utils.testing.waiting import wait_until
 
 # The watchdog looks for a dead coordinator twice a second, then waits, then sweeps.
@@ -69,6 +69,40 @@ def test_sigterm_to_a_worker_stops_its_modules(tmp_path: Path) -> None:
         assert len(run.records(STOP_ENDS, pid=worker)) == 1
         death = run.wait_for_record(WORKER_DIED, pid=worker)
         assert (death["exit_code"], death["modules"]) == (0, ["SlowStop"])
+
+
+def test_a_hangup_of_the_terminal_lets_a_slow_stop_finish(tmp_path: Path) -> None:
+    with terminal_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "3") as run:
+        worker = run.worker_pid("SlowStop")
+        run.hang_up()
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        [received] = run.records("Received signal, shutting down")
+        assert received["signal"] == signal.SIGHUP
+        records = run.records()
+        [stop_ends] = run.records(STOP_ENDS, pid=worker)
+        [workers_shut_down] = run.records("All workers shut down")
+        # The coordinator waited for its workers. It cannot once the forkserver is dead.
+        assert records.index(stop_ends) < records.index(workers_shut_down)
+        assert run.records(WORKER_DIED) == []
+        assert run.registry_entries() == []
+        # What the module printed after the hangup.
+        [output] = [path for path in run.log_dir.glob("stdio-worker-*.log") if path.read_text()]
+        assert output.read_text() == "SlowStop stops\n"
+
+
+def test_a_run_under_nohup_survives_a_hangup(tmp_path: Path) -> None:
+    with terminal_run(tmp_path, "demo-faults", nohup=True) as run:
+        run.hang_up()
+        ticks = len(run.records(TICK_RECEIVED))
+
+        wait_until(
+            lambda: len(run.records(TICK_RECEIVED)) >= ticks + 10,
+            timeout=HUNG_TEST_TIMEOUT,
+            message="The run received no ticks after the hangup",
+        )
+        assert run.coordinator.is_running()
+        assert run.records("Received signal, shutting down") == []
 
 
 def test_dimos_stop_leaves_no_entry_and_no_process(tmp_path: Path) -> None:
