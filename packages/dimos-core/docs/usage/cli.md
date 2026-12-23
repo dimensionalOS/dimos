@@ -280,6 +280,8 @@ dimos stop [--force]
 
 Default behavior: send SIGTERM and wait up to 30s before SIGKILL. This gives workers time to finish cleanup. Cleans up the run registry entry.
 
+A registry entry can outlive its run, for example after a power cut, and its PID can then belong to another process. `dimos stop` sends no signal to a process that it cannot verify to be the run. It prints why and exits with status 1. `dimos restart` does the same.
+
 If the run has Rust recorders, `dimos stop` then waits for each to finish its file, with no time limit, and prints the file. With `--force` it kills them, which leaves their files unfinished.
 
 ### `dimos record`
