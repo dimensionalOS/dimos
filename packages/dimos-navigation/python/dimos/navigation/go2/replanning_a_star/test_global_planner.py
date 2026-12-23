@@ -441,31 +441,84 @@ def test_late_controller_exit_preserves_the_replacement_path(
     assert planner.get_goal_status("B").status == GoalStatus.SUCCEEDED
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_monitor_survives_replan_failure(
+    mapped_planner: GlobalPlanner, mocker: MockerFixture, replace: bool
+) -> None:
+    planner = mapped_planner
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    planner.handle_goal_request(goal, "A")
+    planner._replan_reason = ("obstacle_found", planner._plan_id)
+    send = mocker.patch.object(planner.cmd_vel, "on_next")
+
+    def fail_replan(*args: object) -> None:
+        search.side_effect = None
+        if replace:
+            planner.handle_goal_request(goal, "B")
+        else:
+            send.side_effect = OSError("stop failed")
+        raise OSError("route failed")
+
+    search = mocker.patch.object(
+        planner, "_calculate_path", side_effect=fail_replan, return_value=Path()
+    )
+
+    def tick(timeout: float) -> bool:
+        if wait.call_count == 2:
+            send.side_effect = None
+            if not replace:
+                planner.handle_goal_request(goal, "B")
+            planner.handle_odom(goal)
+        elif wait.call_count > 2:
+            planner._stop_planner.set()
+        return wait.call_count == 1
+
+    wait = mocker.patch.object(planner._replan_event, "wait", side_effect=tick)
+    planner._thread_entrypoint()
+    first = planner.get_goal_status("A")
+    if replace:
+        assert first.status == GoalStatus.PREEMPTED
+    else:
+        assert first.status == GoalStatus.ABORTED and "route failed" in first.text
+    assert planner.get_goal_status("B").status == GoalStatus.SUCCEEDED
+
+
 def test_a_late_command_is_followed_by_a_stop(driving_planner: GlobalPlanner) -> None:
     planner = driving_planner
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
-    sending, resume = Event(), Event()
+    sending, driving, resume = Event(), Event(), Event()
     sent: list[Twist] = []
 
     def send(command: Twist) -> None:
         if not command.is_zero() and not sending.is_set():
             sending.set()
             assert resume.wait(5)
+        elif not command.is_zero():
+            driving.set()
         sent.append(command)
 
     with planner.cmd_vel.subscribe(send):
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
-        assert sending.wait(5)
         older = planner._local_planner._thread
-        # Neither the replacement nor the stop waits for the older command.
-        planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))
-        newer = planner._local_planner._thread
-        planner.cancel_goal()
-        assert older is not None and newer is not None
-        newer.join(timeout=5)
-        resume.set()
-        older.join(timeout=5)
-    assert sent[-1].is_zero()
+        assert older is not None
+        try:
+            assert sending.wait(5)
+            # Neither the replacement nor its timeout waits for the older command.
+            planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]), "B")
+            newer = planner._local_planner._thread
+            assert newer is not None and driving.wait(2)
+            assert planner.cancel_goal(
+                reason="UnitreeSkillContainer.move_to: navigation timed out", goal_id="B"
+            )
+            newer.join(timeout=2)
+            assert not newer.is_alive() and sent[-1].is_zero()
+            sent.clear()
+        finally:
+            resume.set()
+            older.join(timeout=5)
+    assert not older.is_alive()
+    assert [cmd.is_zero() for cmd in sent] == [False, True]
 
 
 def test_a_stop_that_cannot_be_sent_still_ends_the_run(

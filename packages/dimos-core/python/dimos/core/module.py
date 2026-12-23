@@ -635,6 +635,16 @@ class ModuleBase(Configurable, CompositeResource):
                 return
             self._tools[name] = ToolStream(name)
 
+    def redirect_tool(self, name: str) -> None:
+        """Send later updates on the channel named `name` to the caller of this `@skill`.
+
+        For calls of the same tool that share a channel. Does nothing if it isn't open.
+        """
+        with self._tools_lock:
+            stream = self._tools.get(name)
+        if stream is not None:
+            stream.rebind_progress_token()
+
     def tool_update(self, name: str, message: str) -> None:
         """Publish `message` on the tool-stream channel named `name`.
 

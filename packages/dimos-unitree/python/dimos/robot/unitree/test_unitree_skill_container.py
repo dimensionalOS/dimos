@@ -16,12 +16,14 @@ from collections.abc import Iterator
 import difflib
 from itertools import count
 import math
+from threading import Event
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.coordination.blueprints import DisabledModuleProxy
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -290,6 +292,14 @@ def move_clock(navigation: ReplanningAStarPlanner, mocker: MockerFixture) -> Moc
     return clock
 
 
+def test_move_to_with_disabled_planner(
+    skill: UnitreeSkillContainer, move_clock: Mock, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(skill, "_navigation", DisabledModuleProxy("NavigationInterfaceSpec"))
+    assert skill.move_to(x=3) == "Navigation is unavailable."
+    move_clock.sleep.assert_not_called()
+
+
 def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: Mock) -> None:
     goal = PoseStamped(position=[3.0, 1.0, 0.3])
     navigation.set_goal(goal, "current")
@@ -300,6 +310,40 @@ def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: 
     assert (report.status, report.text) == (GoalStatus.PREEMPTED, "stop")
     navigation.set_goal(goal, "1")
     assert navigation.get_goal_status("current").status == GoalStatus.ACTIVE
+
+    navigation.set_goal(goal, "next")
+    navigation.set_goal(goal, "current")  # Retry just after replacement at capacity.
+    assert navigation.get_goal_status("current").status == GoalStatus.PREEMPTED
+    assert navigation.get_goal_status("next").status == GoalStatus.ACTIVE
+
+
+def test_a_retry_learns_that_the_goal_failed_to_start(
+    navigation: ReplanningAStarPlanner, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(navigation._planner, "_calculate_path", side_effect=OSError("no map"))
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    with pytest.raises(OSError):
+        navigation.set_goal(goal, "goal")
+
+    # Zenoh sends a call again when its answer gets lost.
+    assert navigation.set_goal(goal, "goal")
+    report = navigation.get_goal_status("goal")
+    assert report.status == GoalStatus.ABORTED and "no map" in report.text
+
+
+@pytest.mark.parametrize("arrived", [False, True])
+def test_replace_goal_says_how_the_old_goal_ended(
+    navigation: ReplanningAStarPlanner, move_clock: Mock, arrived: bool
+) -> None:
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    navigation.set_goal(goal, "old")
+    if arrived:
+        navigation._planner.cancel_goal(arrived=True)
+
+    report = navigation.replace_goal(goal, "new", "old")
+
+    assert report.status == (GoalStatus.SUCCEEDED if arrived else GoalStatus.PREEMPTED)
+    assert navigation.get_goal_status("new").status == GoalStatus.ACTIVE
 
 
 @pytest.mark.parametrize("step", [1, 51], ids=["poll", "at_deadline"])
@@ -324,14 +368,26 @@ def test_move_to_cancels_its_goal_when_giving_up(
     interrupt: bool,
 ) -> None:
     poll = mocker.spy(navigation, "get_goal_status")
-    cancel = mocker.spy(navigation, "cancel_goal")
+    cancel_goal = navigation.cancel_goal
+    answered, cancelled = Event(), Event()
+
+    def cancel_after_answer(**kwargs: str) -> bool:
+        # The planner may be gone, so an interrupted call must not wait for this.
+        assert not interrupt or answered.wait(5)
+        result = cancel_goal(**kwargs)
+        cancelled.set()
+        return result
+
+    cancel = mocker.patch.object(navigation, "cancel_goal", side_effect=cancel_after_answer)
     move_clock.monotonic.side_effect = [0.0, 99.0, 100.0]
     if interrupt:
         move_clock.sleep.side_effect = KeyboardInterrupt
         with pytest.raises(KeyboardInterrupt):
             skill.move_to(x=3)
+        answered.set()
     else:
         assert skill.move_to(x=3).startswith("Navigation timed out")
+    assert cancelled.wait(5)
     cancel.assert_called_once()
     goal_id = cancel.call_args.kwargs["goal_id"]
     poll.assert_called_once_with(goal_id)

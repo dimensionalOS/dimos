@@ -173,6 +173,19 @@ class ToolStream:
                 return
             self._acquire_token = context.get("acquire_token")
 
+    def rebind_progress_token(self) -> None:
+        """Send later updates to the current invocation's caller.
+
+        For a stream that several invocations of the same tool share. The acquire token
+        stays, because the newest invocation holds the capability, and that can be another
+        one. No-op if there is no skill context.
+        """
+        context = current_skill_context()
+        if context is None:
+            return
+        with self._lock:
+            self._progress_token = context.get("progress_token")
+
     def send(self, message: str) -> None:
         with self._lock:
             if self._closed.is_set():

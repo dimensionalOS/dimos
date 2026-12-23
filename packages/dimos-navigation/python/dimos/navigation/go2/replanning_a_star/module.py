@@ -133,8 +133,22 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
 
     @rpc
     def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
-        self._planner.handle_goal_request(goal, goal_id)
+        try:
+            self._planner.handle_goal_request(goal, goal_id)
+        except Exception as e:
+            if goal_id is not None:
+                # The caller may never get this error, so the goal's status has to show it.
+                self._planner.cancel_goal(
+                    reason=f"GlobalPlanner: {e!r}", failed=True, goal_id=goal_id
+                )
+            raise
         return True
+
+    @rpc
+    def replace_goal(self, goal: PoseStamped, goal_id: str, old_goal_id: str) -> GoalStatus:
+        """Start `goal`, and say how `old_goal_id` ended. It may have been over already."""
+        self.set_goal(goal, goal_id)
+        return self._planner.get_goal_status(old_goal_id)
 
     @rpc
     def get_goal_status(self, goal_id: str) -> GoalStatus:

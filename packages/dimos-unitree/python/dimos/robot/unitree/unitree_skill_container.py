@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import difflib
 import math
+from threading import Thread
 import time
 from uuid import uuid4
 
@@ -268,15 +269,22 @@ class UnitreeSkillContainer(Module):
         goal = _goal_pose(tf.to_pose(), x, y, degrees, relative)
         goal_id = uuid4().hex
         try:
-            self._navigation.set_goal(goal, goal_id=goal_id)
+            if not self._navigation.set_goal(goal, goal_id=goal_id):
+                return "Navigation is unavailable."
             outcome = self._wait_for_goal(goal_id)
         except BaseException:
-            try:
-                self._navigation.cancel_goal(
-                    reason="UnitreeSkillContainer.move_to: navigation interrupted", goal_id=goal_id
-                )
-            except Exception:
-                logger.exception("Could not cancel the interrupted navigation goal")
+
+            def cancel() -> None:
+                try:
+                    self._navigation.cancel_goal(
+                        reason="UnitreeSkillContainer.move_to: navigation interrupted",
+                        goal_id=goal_id,
+                    )
+                except Exception:
+                    logger.exception("Could not cancel the interrupted navigation goal")
+
+            # Not waited for. If the planner is gone, this takes the full RPC timeout.
+            Thread(target=cancel, daemon=True).start()
             raise
 
         tf = self.tfbuffer.get("world", "base_link")

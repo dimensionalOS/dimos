@@ -37,6 +37,10 @@ class StubNavigation(Module):
         return True
 
     @rpc
+    def replace_goal(self, goal: PoseStamped, goal_id: str, old_goal_id: str) -> GoalStatus:
+        return GoalStatus(status=GoalStatus.LOST)
+
+    @rpc
     def get_goal_status(self, goal_id: str) -> GoalStatus:
         return GoalStatus(status=GoalStatus.LOST)
 

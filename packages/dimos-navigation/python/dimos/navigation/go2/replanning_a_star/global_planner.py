@@ -44,7 +44,7 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 
-# 1,000 named goals cover Zenoh's 120 s retry window at normal navigation rates.
+# Zenoh retries for up to 120 s. We expect fewer than 1,000 goals per robot in that time.
 _GOAL_HISTORY_SIZE = 1_000
 
 
@@ -55,6 +55,8 @@ class GlobalPlanner(Resource):
     _current_odom: PoseStamped | None = None
     _current_goal: PoseStamped | None = None
     _plan_id: int = 0
+    _goal_generation: int = 0  # Unlike the plan ID, stays the same across replans.
+    _monitored_generation: int = 0
     _goal_reached: bool = False
     _goal_cancel_reason: str | None = None
     _goal_cancelled: bool = False
@@ -162,6 +164,7 @@ class GlobalPlanner(Resource):
         if goal_id is None:
             return
         self._goal_statuses[goal_id] = (status, text)
+        self._goal_statuses.move_to_end(goal_id)
         if len(self._goal_statuses) > _GOAL_HISTORY_SIZE:
             # Early cancels can fill the history while a goal is still active.
             oldest = next(key for key in self._goal_statuses if key != self._goal_id)
@@ -173,6 +176,7 @@ class GlobalPlanner(Resource):
             if goal_id in self._goal_statuses:
                 return
             self._record_status(self._goal_id, GoalStatus.PREEMPTED, "replaced by another goal")
+            self._goal_generation += 1
             self._goal_id = goal_id
             self._record_status(goal_id, GoalStatus.ACTIVE)
             self._current_goal = goal
@@ -273,6 +277,22 @@ class GlobalPlanner(Resource):
         return self._local_planner.navigation_costmap
 
     def _thread_entrypoint(self) -> None:
+        """Keep the monitor running. If it fails, end the goal it was working on."""
+
+        while not self._stop_planner.is_set():
+            try:
+                self._monitor()
+            except Exception as e:
+                logger.exception("Navigation monitor failed.")
+                try:
+                    with self._lock:
+                        # A newer goal may have arrived since. Leave that one alone.
+                        if self._goal_generation == self._monitored_generation:
+                            self.cancel_goal(reason=f"GlobalPlanner: {e!r}", failed=True)
+                except Exception:
+                    logger.exception("Could not stop after the navigation monitor failed.")
+
+    def _monitor(self) -> None:
         """Monitor if the robot is stuck, veers off track, or stopped navigating."""
 
         last_id = -1
@@ -291,6 +311,7 @@ class GlobalPlanner(Resource):
                 with self._lock:
                     reason = self._replan_reason
                     self._replan_reason = None
+                    self._monitored_generation = self._goal_generation
 
                 if reason is not None:
                     self._handle_stop_message(*reason)
@@ -298,6 +319,7 @@ class GlobalPlanner(Resource):
                     continue
 
             with self._lock:
+                self._monitored_generation = self._goal_generation
                 plan_id = self._plan_id
                 current_goal = self._current_goal
                 current_odom = self._current_odom
