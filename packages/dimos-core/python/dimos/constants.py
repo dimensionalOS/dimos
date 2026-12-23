@@ -58,6 +58,12 @@ LOG_DIR = WRITE_ROOT / "logs"
 RECORDINGS_DIR = desktop_settings.recordings_dir(WRITE_ROOT / "recordings")
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
+# What a starting run deletes from LOG_DIR. Run folders older than the age go, then the oldest
+# ones until the rest is under the size. A loose file is the log of a process outside a run.
+RUN_LOG_MAX_AGE = 14 * 24 * 3600.0
+RUN_LOGS_MAX_BYTES = 2 * 1024**3
+LOOSE_LOG_MAX_AGE = 7 * 24 * 3600.0
+
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
 
 # The one channel every native process registers on; the launch line hands it to the process.
