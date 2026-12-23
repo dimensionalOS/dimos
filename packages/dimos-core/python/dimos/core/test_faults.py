@@ -46,13 +46,29 @@ def test_sigterm_lets_a_slow_stop_finish(tmp_path: Path) -> None:
         assert len(run.records(STOP_ENDS, module="SlowStop")) == 1
 
 
-def test_sigkill_of_the_coordinator_leaves_no_process(tmp_path: Path) -> None:
-    with daemon_run(tmp_path, "demo-faults") as run:
+def test_sigkill_of_the_coordinator_lets_a_slow_stop_finish(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "3") as run:
         worker = run.worker_pid("Ticker")
         assert {run.coordinator_pid, worker} <= {process.pid for process in run.processes()}
 
         os.kill(run.coordinator_pid, signal.SIGKILL)
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        assert len(run.records(STOP_ENDS, module="SlowStop")) == 1
+
+
+def test_sigterm_to_a_worker_stops_its_modules(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "3") as run:
+        worker = run.worker_pid("SlowStop")
+        os.kill(worker, signal.SIGTERM)
+        run.wait_for_record(STOP_BEGINS, pid=worker)
+        # A second one during the stop changes nothing.
+        os.kill(worker, signal.SIGTERM)
+
+        run.wait_for_record("Worker module stopped.", module="SlowStop")
+        assert len(run.records(STOP_ENDS, pid=worker)) == 1
+        death = run.wait_for_record(WORKER_DIED, pid=worker)
+        assert (death["exit_code"], death["modules"]) == (0, ["SlowStop"])
 
 
 def test_dimos_stop_leaves_no_entry_and_no_process(tmp_path: Path) -> None:

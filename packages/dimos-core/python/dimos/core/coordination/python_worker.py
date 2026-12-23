@@ -454,10 +454,20 @@ def _output_name(worker_id: int) -> str:
 
 
 def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> None:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
+    # The coordinator handles shutdown.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     if console_off:
         redirect_output(_output_name(worker_id))
     state = _WorkerState(instances={}, worker_id=worker_id)
+
+    def stop_modules(signum: int, frame: object) -> None:
+        logger.info(
+            "Worker received signal, stopping its modules", signal=signum, worker_id=worker_id
+        )
+        state.should_stop = True
+
+    # The watchdog and systemd end a worker with SIGTERM. Its modules are stopped first.
+    signal.signal(signal.SIGTERM, stop_modules)
 
     try:
         _worker_loop(conn, state)
@@ -578,7 +588,7 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
 
 
 def _worker_loop(conn: Connection, state: _WorkerState) -> None:
-    while True:
+    while not state.should_stop:
         try:
             if not conn.poll(timeout=0.1):
                 continue
@@ -612,6 +622,3 @@ def _worker_loop(conn: Connection, state: _WorkerState) -> None:
                 _send(conn, WorkerResponse(error=f"{e.__class__.__name__}: {e}"))
             except (BrokenPipeError, EOFError):
                 break
-
-        if state.should_stop:
-            break

@@ -20,6 +20,7 @@ import os
 import sys
 import time
 
+from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     kill_run_processes,
@@ -48,7 +49,8 @@ def main(argv: list[str]) -> int:
 
     time.sleep(_GRACE_PERIOD_SECONDS)
 
-    kill_run_processes(run_id, env_var=env_var)
+    # A worker stops its modules on SIGTERM, so it gets the time that a shutdown gives it.
+    kill_run_processes(run_id, env_var=env_var, term_timeout=WORKER_SHUTDOWN_TIMEOUT)
 
     return 0
 

@@ -159,14 +159,15 @@ def test_an_exit_that_was_asked_for_is_not_a_death(
 def test_a_worker_that_died_since_the_last_look_is_logged_at_stop(
     manager: WorkerManagerPython, unwatched_worker: PythonWorker
 ) -> None:
-    os.kill(unwatched_worker.started_pid, signal.SIGTERM)
+    # Not SIGTERM, on which a worker stops its modules and exits with 0.
+    os.kill(unwatched_worker.started_pid, signal.SIGUSR1)
     assert wait([unwatched_worker.sentinel], timeout=5)
 
     with capture_logs() as logs:
         manager.stop()
 
     [death] = _deaths(logs)
-    assert (death["worker_id"], death["signal"]) == (unwatched_worker.worker_id, "SIGTERM")
+    assert (death["worker_id"], death["signal"]) == (unwatched_worker.worker_id, "SIGUSR1")
     assert "hint" not in death
 
 
