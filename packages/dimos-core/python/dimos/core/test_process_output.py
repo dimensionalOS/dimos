@@ -234,10 +234,17 @@ def test_an_early_writer_exit_is_reaped_and_reported_while_running(tmp_path: Pat
         """
 process_output.redirect_output("x")
 writer, = psutil.Process().children()
-writer.kill()
-log = Path(os.environ["DIMOS_RUN_LOG_DIR"]) / "main.jsonl"
-wait_until(lambda: log.exists() and "Output writer exited" in log.read_text(), timeout=5)
-wait_until(lambda: not writer.is_running(), timeout=5)
+with subprocess.Popen(
+    [sys.executable, "-c", "import os, sys; sys.stdin.read(); os.write(2, b'child')"],
+    stdin=subprocess.PIPE,
+) as child:
+    writer.kill()
+    log = Path(os.environ["DIMOS_RUN_LOG_DIR"]) / "main.jsonl"
+    wait_until(lambda: log.exists() and "Output writer exited" in log.read_text(), timeout=5)
+    wait_until(lambda: not writer.is_running(), timeout=5)
+    child.communicate(timeout=5)
+    assert child.returncode == 0
+os.write(1, b"native")
 print("the worker continues", flush=True)
 """,
     )

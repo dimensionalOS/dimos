@@ -37,6 +37,7 @@ OUTPUT_LIMIT = 20 * 1024 * 1024
 class _Writer(NamedTuple):
     process: subprocess.Popen[bytes]
     sender: socket.socket
+    reader: socket.socket
     owner_pid: int
 
 
@@ -132,17 +133,24 @@ def _start_writer(path: Path) -> _Writer:
                 start_new_session=True,
             )
             # Keep our own descriptor. A module can close or reuse stdout and stderr.
-            return _Writer(process, sender.dup(), os.getpid())
+            return _Writer(process, sender.dup(), reader.dup(), os.getpid())
 
 
 def _watch_writer(writer: _Writer, path: Path) -> None:
-    code = writer.process.wait()
-    if _writer is writer:
+    with writer.reader:
+        code = writer.process.wait()
+        if _writer is not writer:
+            return
         logger.error(
             "Output writer exited unexpectedly. Further output will be lost.",
             file=path.name,
             exit_code=code,
         )
+        # Native code and existing children still write to this socket. Drain it
+        # until shutdown so a log failure cannot kill them with SIGPIPE.
+        with contextlib.suppress(OSError):
+            while writer.reader.recv(64 * 1024):
+                pass
 
 
 def begin_shutdown() -> None:
