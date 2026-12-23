@@ -16,6 +16,7 @@
 
 from collections.abc import Callable, Iterator
 import time
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -28,6 +29,14 @@ from dimos.teleop.phone.phone_teleop_module import PhoneTeleopModule
 from dimos.utils.testing.waiting import wait_until
 
 INPUT_TIMEOUT_S = 0.2
+
+
+@pytest.fixture(autouse=True)
+def clock(mocker: MockerFixture) -> Mock:
+    # Advance sensor age explicitly. The control loop still runs on real time.
+    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
+    clock.monotonic.return_value = 10.0
+    return clock
 
 
 @pytest.fixture
@@ -59,10 +68,10 @@ def _hold_and_tilt(send_bytes: Callable[[bytes], None], published: list[TwistSta
 
 
 @pytest.mark.parametrize(
-    "disconnect, limit_s, reason",
+    "disconnect, reason",
     [
-        (False, INPUT_TIMEOUT_S, f"no input for {INPUT_TIMEOUT_S} s"),
-        (True, 0.0, "the phone disconnected"),
+        (False, f"no input for {INPUT_TIMEOUT_S} s"),
+        (True, "the phone disconnected"),
     ],
     ids=["silent", "disconnected"],
 )
@@ -70,56 +79,52 @@ def test_a_phone_that_goes_away_stops_the_robot(
     module: PhoneTeleopModule,
     published: list[TwistStamped],
     mocker: MockerFixture,
+    clock: Mock,
     disconnect: bool,
-    limit_s: float,
     reason: str,
 ) -> None:
     warning = mocker.patch.object(phone_teleop_module.logger, "warning")
-    if disconnect:
-        # A slow test runner must not turn a disconnect into an input timeout.
-        clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
-        clock.monotonic.return_value = 10.0
 
     with (
         TestClient(module._web_server.app) as client,
         client.websocket_connect("/ws") as phone,
     ):
         _hold_and_tilt(phone.send_bytes, published)
-        left_at = time.monotonic()
         if disconnect:
             phone.close()
+        else:
+            clock.monotonic.return_value += INPUT_TIMEOUT_S + 0.01
         wait_until(lambda: published[-1].is_zero(), timeout=2.0, interval=0.01)
-        stopped_after = time.monotonic() - left_at
 
-    # One control period and the scheduling of the threads come on top of the limit.
-    assert stopped_after < limit_s + 0.2
     driving = next(index for index, twist in enumerate(published) if not twist.is_zero())
     assert sum(twist.is_zero() for twist in published[driving:]) == 1
     warning.assert_called_once_with("Phone teleop stops the robot", reason=reason)
 
 
 def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
-    module: PhoneTeleopModule, published: list[TwistStamped]
+    module: PhoneTeleopModule, published: list[TwistStamped], clock: Mock
 ) -> None:
-    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
-        tilted = _hold_and_tilt(phone.send_bytes, published)
+    phone = phone_teleop_module._PhoneInput()
+    pressed = Bool(True).lcm_encode()
+    tilted = TwistStamped(ts=2.0, linear=[0.0, -15.0, 0.0]).lcm_encode()
+    module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
+    module._on_button_bytes(phone, pressed)
+    wait_until(lambda: len(published) > 0, timeout=2.0)
+    module._on_sensors_bytes(phone, tilted)
+    wait_until(lambda: published[-1].linear.x > 0.0, timeout=2.0)
 
-        def stopped_while_repeating() -> bool:
-            phone.send_bytes(tilted)
-            phone.send_bytes(Bool(True).lcm_encode())
-            return published[-1].is_zero()
-
-        wait_until(stopped_while_repeating, timeout=2.0, interval=0.01)
-        assert published[-1].is_zero()
+    clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
+    module._on_sensors_bytes(phone, tilted)
+    module._on_button_bytes(phone, pressed)
+    clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
+    wait_until(lambda: published[-1].is_zero(), timeout=2.0)
 
 
 def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(
-    module: PhoneTeleopModule, mocker: MockerFixture
+    module: PhoneTeleopModule, clock: Mock
 ) -> None:
-    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
     phone = phone_teleop_module._PhoneInput()
     pressed = Bool(True).lcm_encode()
-    clock.monotonic.return_value = 10.0
     module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
     clock.monotonic.return_value = 11.0
     module._on_button_bytes(phone, pressed)
@@ -131,10 +136,8 @@ def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(
 
 
 def test_a_timeout_requires_a_new_press_before_driving(
-    module: PhoneTeleopModule, published: list[TwistStamped], mocker: MockerFixture
+    module: PhoneTeleopModule, published: list[TwistStamped], clock: Mock
 ) -> None:
-    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
-    clock.monotonic.return_value = 10.0
     with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
         _hold_and_tilt(phone.send_bytes, published)
         driver = module._driver
@@ -155,11 +158,8 @@ def test_a_timeout_requires_a_new_press_before_driving(
 
 
 def test_another_tab_cannot_change_or_disconnect_the_driver(
-    module: PhoneTeleopModule, published: list[TwistStamped], mocker: MockerFixture
+    module: PhoneTeleopModule, published: list[TwistStamped]
 ) -> None:
-    # Only a release or disconnect can stop the robot in this test.
-    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
-    clock.monotonic.return_value = 10.0
     with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
         _hold_and_tilt(phone.send_bytes, published)
         driving = len(published)

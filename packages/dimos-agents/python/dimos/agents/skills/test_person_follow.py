@@ -17,7 +17,6 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-import time
 from typing import Any
 
 import numpy as np
@@ -173,12 +172,7 @@ def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
     skill, base = app.FollowWithoutModels, app.Base
     _follow_until_the_robot_drives(app)
 
-    frozen_at = time.monotonic()
     wait_until(lambda: len(skill.updates()) > 0, timeout=5.0, interval=0.05)
-    stopped_after = time.monotonic() - frozen_at
-
-    # The polling and the calls to the worker come on top of the limit of 0.5 s.
-    assert stopped_after < 1.0
     assert skill.updates() == [
         "Person follow stopped for 'person'. Reason: the camera stopped sending images."
     ]

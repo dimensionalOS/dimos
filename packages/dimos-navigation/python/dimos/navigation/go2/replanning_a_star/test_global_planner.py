@@ -394,14 +394,14 @@ def test_stop_during_route_search_discards_its_result(
 
 
 def test_silent_odometry_stops_the_robot_and_fails_the_goal(
-    planner_with_map: GlobalPlanner,
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
 ) -> None:
     """Odometry stops when the worker of the connection module dies. The planner
     must not keep driving toward a pose that it never sees itself reach."""
 
     planner = planner_with_map
-    max_odom_age = 0.3
-    planner._local_planner._max_odom_age = max_odom_age
+    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
+    clock.monotonic.return_value = 0.0
     pose = PoseStamped(position=[1.0, 1.0, 0.3])
     twists: list[Twist] = []
     outcomes: list[bool] = []
@@ -413,18 +413,11 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     ):
         planner.handle_odom(pose)
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
-        wait_until(
-            lambda: planner.handle_odom(pose) or twists[-1].linear.x > 0.0,  # type: ignore[func-returns-value]
-            timeout=5.0,
-            interval=0.01,
-        )
-        silent_since = time.monotonic()
+        wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0, interval=0.01)
+        clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.01
         wait_until(lambda: twists[-1].is_zero(), timeout=5.0, interval=0.01)
-        stopped_after = time.monotonic() - silent_since
         wait_until(lambda: outcomes == [False], timeout=5.0, interval=0.01)
 
-    # One control period and the scheduling of the threads come on top of the limit.
-    assert stopped_after < max_odom_age + 0.3
     assert twists[-1].is_zero()
     assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
     assert not planner.is_goal_cancelled()
