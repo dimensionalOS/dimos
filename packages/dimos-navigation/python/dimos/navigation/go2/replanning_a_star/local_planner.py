@@ -134,8 +134,7 @@ class LocalPlanner(Resource):
         with self._lock:
             self._stop_planning_event.set()
             self._thread = None
-            self._reset_state()
-            self.cmd_vel.on_next(Twist())
+            self._reset_and_stop()
 
     def get_state(self) -> NavigationState:
         with self._lock:
@@ -164,8 +163,7 @@ class LocalPlanner(Resource):
             with self._lock:
                 # stop_planning already stopped this path. Its replacement may be driving.
                 if not stop_event.is_set():
-                    self._reset_state()
-                    self.cmd_vel.on_next(Twist())
+                    self._reset_and_stop()
         if reason is not None:
             self.stopped_navigating.on_next((plan_id, reason))
 
@@ -316,14 +314,19 @@ class LocalPlanner(Resource):
 
         return self._controller.rotate(yaw_error)
 
-    def _reset_state(self) -> None:
-        with self._lock:
-            self._change_state("idle")
-            self._path = None
-            self._path_clearance = None
-            self._path_distancer = None
-            self._pose_index = 0
-            self._controller.reset_errors()
+    def _reset_and_stop(self) -> None:
+        """Stop the current path while the caller holds the planner lock."""
+        self._change_state("idle")
+        self._path = None
+        self._path_clearance = None
+        self._path_distancer = None
+        self._pose_index = 0
+        self._controller.reset_errors()
+        try:
+            self.cmd_vel.on_next(Twist())
+        except Exception:
+            # The global planner must still receive the outcome and stop its goal.
+            logger.exception("Failed to publish the local planner's stop command")
 
     def _send_navigation_costmap(self, path: Path, path_clearance: PathClearance) -> None:
         if "DEBUG_NAVIGATION" not in os.environ:

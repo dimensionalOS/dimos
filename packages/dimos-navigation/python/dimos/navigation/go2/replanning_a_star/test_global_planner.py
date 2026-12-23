@@ -432,6 +432,37 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     assert planner.get_state() == NavigationState.IDLE
 
 
+def test_a_failed_stop_publish_still_reports_the_goal_outcome(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    driving, failed = Event(), Event()
+    outcomes: list[bool] = []
+
+    def publish(twist: Twist) -> None:
+        if not twist.is_zero():
+            driving.set()
+        elif driving.is_set():
+            failed.set()
+            raise OSError("velocity transport is down")
+
+    planner._local_planner._max_odom_age = 30.0
+    planner.start()
+    with (
+        planner.cmd_vel.subscribe(publish),
+        planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)),
+    ):
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        assert driving.wait(timeout=5.0)
+        planner._local_planner._max_odom_age = 0.0
+        assert failed.wait(timeout=5.0)
+        wait_until(lambda: outcomes == [False], timeout=5.0)
+
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
+    assert planner.get_state() == NavigationState.IDLE
+
+
 def test_a_delayed_odometry_stop_does_not_cancel_a_replacement_goal(
     planner_with_map: GlobalPlanner, mocker: MockerFixture
 ) -> None:
