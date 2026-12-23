@@ -90,19 +90,16 @@ def test_the_file_is_bounded_and_the_newest_output_is_kept(tmp_path: Path) -> No
         """
 process_output.OUTPUT_LIMIT = 1000
 process_output.redirect_output("x")
-for line_number in range(1000):
-    print(f"line {line_number}")
-print("after the cut")
+# One small write spans two rotations without filling the socket if the writer is paused.
+payload = b"a" * 1000 + b"b" * 1000 + b"after the cut"
+assert os.write(1, payload) == len(payload)
 os._exit(0)
 """,
     )
     active = tmp_path / "stdio-x.log"
     backup = tmp_path / "stdio-x.log.1"
-    wait_until(lambda: active.read_bytes().endswith(b"after the cut\n"), timeout=5.0)
-    assert active.stat().st_size <= 1000
-    assert backup.stat().st_size <= 1000
-    output = "".join(f"line {line_number}\n" for line_number in range(1000)) + "after the cut\n"
-    assert (backup.read_text() + active.read_text())[-1000:] == output[-1000:]
+    wait_until(lambda: active.read_bytes() == b"after the cut", timeout=5.0)
+    assert backup.read_bytes() == b"b" * 1000
 
 
 def test_an_inherited_descriptor_keeps_writing_across_rotations(tmp_path: Path) -> None:
@@ -115,7 +112,7 @@ with subprocess.Popen(
     [sys.executable, "-c", "import os, sys; sys.stdin.read(); os.write(2, b'child')"],
     stdin=subprocess.PIPE,
 ) as child:
-    sys.stdout.buffer.write(b"x" * 100_000)
+    sys.stdout.buffer.write(b"x" * 3000)
     sys.stdout.flush()
     child.communicate(timeout=10)
     assert child.returncode == 0
