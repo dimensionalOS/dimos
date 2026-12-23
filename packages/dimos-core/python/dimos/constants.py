@@ -62,6 +62,9 @@ DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 # ones until the rest is under the size. A loose file is the log of a process outside a run.
 RUN_LOG_MAX_AGE = 14 * 24 * 3600.0
 RUN_LOGS_MAX_BYTES = 2 * 1024**3
+# A run folder that changed this recently stays, whatever the size. Its run may be starting,
+# and nothing shows that before its watchdog is up. Far longer than any start.
+RUN_LOG_MIN_AGE = 3600.0
 LOOSE_LOG_MAX_AGE = 7 * 24 * 3600.0
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"

@@ -23,9 +23,15 @@ import shutil
 import threading
 import time
 
+from filelock import FileLock, Timeout
 import psutil
 
-from dimos.constants import LOOSE_LOG_MAX_AGE, RUN_LOG_MAX_AGE, RUN_LOGS_MAX_BYTES
+from dimos.constants import (
+    LOOSE_LOG_MAX_AGE,
+    RUN_LOG_MAX_AGE,
+    RUN_LOG_MIN_AGE,
+    RUN_LOGS_MAX_BYTES,
+)
 from dimos.core.run_registry import blueprint_from_run_id, list_runs
 from dimos.utils.logging_config import setup_logger
 
@@ -40,8 +46,19 @@ def prune_logs(log_root: Path) -> None:
 
     A run folder goes when nothing in it changed for RUN_LOG_MAX_AGE. Then the oldest go until
     the rest is under RUN_LOGS_MAX_BYTES. The folder of a live run stays and is not counted.
+    One that changed in the last RUN_LOG_MIN_AGE stays too.
     """
     log_root = log_root.resolve()
+    try:
+        with FileLock(log_root / ".prune.lock", timeout=0):
+            _prune(log_root)
+    except Timeout:
+        # Another pass is at work here. Each of the two would delete down to the limit from
+        # the same count, and together they would delete too much.
+        pass
+
+
+def _prune(log_root: Path) -> None:
     now = time.time()
     in_use = _folders_in_use()
     # A process that is up for weeks can be silent for one of them, and still has its file open.
@@ -68,13 +85,18 @@ def prune_logs(log_root: Path) -> None:
 
     kept_bytes = sum(size for _, size, _ in folders)
     for changed, size, path in sorted(folders):
-        if now - changed <= RUN_LOG_MAX_AGE and kept_bytes <= RUN_LOGS_MAX_BYTES:
+        age = now - changed
+        if age < RUN_LOG_MIN_AGE:
             break
+        if age <= RUN_LOG_MAX_AGE and kept_bytes <= RUN_LOGS_MAX_BYTES:
+            break
+        kept_bytes -= size
         try:
             shutil.rmtree(path)
         except OSError:
+            # Not ours to delete, so it is not counted. Counted, it would keep the rest over
+            # the limit, and every newer folder would go for it.
             continue
-        kept_bytes -= size
         removed_folders += 1
         removed_bytes += size
 

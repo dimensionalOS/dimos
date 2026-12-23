@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 
+from filelock import FileLock
 import pytest
 from pytest_mock import MockerFixture
 
@@ -67,7 +68,7 @@ def _loose_file(logs: Path, name: str, *, age: float) -> Path:
 
 
 def _names(logs: Path) -> set[str]:
-    return {path.name for path in logs.iterdir()}
+    return {path.name for path in logs.iterdir()} - {".prune.lock"}
 
 
 def test_old_run_folders_and_old_loose_files_go(logs: Path, mocker: MockerFixture) -> None:
@@ -118,6 +119,53 @@ def test_over_the_size_limit_the_oldest_go_first(
     prune_logs(logs)
 
     assert _names(logs) == {"20260103-000000-cccc-newest", "20260102-000000-bbbb-middle"}
+
+
+def test_a_folder_that_changed_in_the_last_hour_stays_over_the_size_limit(
+    logs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its run may be starting, with no watchdog and no registry entry yet."""
+    monkeypatch.setattr(log_pruning, "RUN_LOGS_MAX_BYTES", 50)
+    _run_folder(logs, "20260101-000000-aaaa-stopped", age=DAY, size=100)
+    _run_folder(logs, "20260102-000000-bbbb-starting", age=60, size=100)
+
+    prune_logs(logs)
+
+    assert _names(logs) == {"20260102-000000-bbbb-starting"}
+
+
+def test_a_folder_that_cannot_be_deleted_is_not_counted(
+    logs: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(log_pruning, "RUN_LOGS_MAX_BYTES", 150)
+    stuck = _run_folder(logs, "20260101-000000-aaaa-of-root", age=3 * DAY, size=100)
+    _run_folder(logs, "20260102-000000-bbbb-middle", age=2 * DAY, size=100)
+    _run_folder(logs, "20260103-000000-cccc-newest", age=DAY, size=100)
+    rmtree = log_pruning.shutil.rmtree
+
+    def refuse_the_stuck_one(path: Path) -> None:
+        if path == stuck:
+            raise PermissionError(path)
+        rmtree(path)
+
+    mocker.patch.object(log_pruning.shutil, "rmtree", side_effect=refuse_the_stuck_one)
+    info = mocker.patch.object(log_pruning.logger, "info")
+
+    prune_logs(logs)
+
+    assert _names(logs) == {stuck.name, "20260103-000000-cccc-newest"}
+    info.assert_called_once_with("Pruned old logs", folders=1, files=0, bytes=100)
+
+
+def test_a_pass_does_nothing_while_another_one_is_at_work(logs: Path) -> None:
+    old = _run_folder(logs, "20260101-000000-aaaa-old", age=OLD_RUN)
+
+    with FileLock(logs / ".prune.lock"):
+        prune_logs(logs)
+        assert old.exists()
+
+    prune_logs(logs)
+    assert not old.exists()
 
 
 def test_the_folder_of_a_live_run_in_the_registry_stays(
