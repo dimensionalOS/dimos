@@ -29,6 +29,7 @@ from dimos.imitation.dataprep.schema import (
     EpisodeExtractor,
     FeatureSpec,
     OutputConfig,
+    QualityConfig,
     RecordingSchema,
     SyncConfig,
 )
@@ -125,6 +126,51 @@ def test_written_episode_joins_source_quality_report(
     assert info["status_stream"] is None
     assert info["saved_episodes"] == 2
     assert info["quality"] == meta["quality_reports"]
+
+
+@pytest.mark.parametrize(
+    ("quality", "accepted"),
+    [
+        (QualityConfig(mode="strict", min_source_rate_ratio=0), False),
+        (QualityConfig(mode="fill", min_source_rate_ratio=0), True),
+        (QualityConfig(min_source_rate_ratio=0, max_camera_gap_ms=float("inf")), True),
+    ],
+)
+def test_single_frame_range_omits_unmeasurable_gap(
+    tmp_path: Path, quality: QualityConfig, accepted: bool
+) -> None:
+    schema = RecordingSchema(
+        payload="recording.db",
+        episodes=EpisodeExtractor(extractor="ranges", ranges=[(1, 1.1), (2, 2.1)]),
+        observation={
+            "camera": FeatureSpec(
+                stream="rgb",
+                field="data",
+                dtype="video",
+                shape=(8, 8, 3),
+                names=["height", "width", "channels"],
+            )
+        },
+        sync=SyncConfig(anchor="camera", rate_hz=16, tolerance_ms=20),
+        quality=quality,
+    )
+    with _raw_writer(tmp_path / schema.payload, {"rgb": Image}) as append:
+        for ts in (1.0, 2.0, 2.0625):
+            append("rgb", Image(ts=ts, format=ImageFormat.RGB, data=np.zeros((8, 8, 3), np.uint8)))
+    config = schema.dataprep_config(
+        tmp_path, OutputConfig(format="hdf5", path=tmp_path / "data.h5")
+    )
+    info = inspect_recording(config.source, config=config)
+    json.dumps(info, allow_nan=False)
+    single, pair = info["quality"]
+    assert single["max_gaps_ms"] == {}
+    assert single["valid"] is accepted
+    assert pair["max_gaps_ms"] == {"camera": 62.5}
+    result = run_dataprep(config)
+    meta = json.loads(result.with_suffix(".dimos_meta.json").read_text())
+    assert meta["quality_reports"] == info["quality"]
+    with h5py.File(result, "r") as dataset:
+        assert dataset.attrs["num_frames"] == (3 if accepted else 2)
 
 
 def test_inspect_recording_configured_and_explicit_status_stream(tmp_path: Path) -> None:

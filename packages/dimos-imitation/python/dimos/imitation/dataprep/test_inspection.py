@@ -110,6 +110,15 @@ def test_summary_aggregates_metrics_and_always_shows_issues(recording_info):
     assert "ep_000000" not in output
 
 
+def test_range_summary_has_no_missing_marker_warning(recording_info):
+    recording_info.update(status_stream=None, streams={"wrist_image": 1})
+    recording_info["quality"][0]["max_gaps_ms"] = {}
+    output = render(recording_info)
+    assert "1 saved" in output
+    assert "Episode markers: unavailable" not in output
+    assert "Not available" in output
+
+
 def test_verbose_shows_successful_episode_and_mode(recording_info):
     output = render(recording_info, verbose=True)
     assert "ep_000000 · PASS · strict" in output

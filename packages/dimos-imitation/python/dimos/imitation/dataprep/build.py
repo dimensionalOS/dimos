@@ -82,14 +82,14 @@ def _write_dimos_meta(
         "quality_reports": [report.model_dump() for report in quality_reports],
         "episodes": [
             {
-                "id": f"ep_{i:06d}",
-                "source_episode_id": e.id,
-                "start_ts": e.start_ts,
-                "end_ts": e.end_ts,
-                "task_label": e.task_label,
-                "success": e.success,
+                "id": f"ep_{output_index:06d}",
+                "source_episode_id": source_episode.id,
+                "start_ts": source_episode.start_ts,
+                "end_ts": source_episode.end_ts,
+                "task_label": source_episode.task_label,
+                "success": source_episode.success,
             }
-            for i, e in enumerate(episodes)
+            for output_index, source_episode in enumerate(episodes)
         ],
         "format": config.output.format,
         "metadata": config.output.metadata,
