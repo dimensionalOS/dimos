@@ -221,8 +221,10 @@ class PythonWorker:
 
     @property
     def sentinel(self) -> int | None:
-        """A handle that is ready once the process has exited. None once `shutdown()` asks for
-        that exit, which also closes the handle."""
+        """A handle that is ready once the process has exited.
+
+        None once `shutdown()` asks for that exit. The handle is closed there.
+        """
         return None if self._stop_requested else self._sentinel
 
     @property

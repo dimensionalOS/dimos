@@ -16,12 +16,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from multiprocessing.connection import wait
 import os
 import signal
 import threading
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.run_state import UNKNOWN_EXIT_CODE, RunState, WorkerExit, WorkerState
@@ -43,16 +44,11 @@ _SIGKILL_HINT = "The kernel's OOM killer is the usual sender of SIGKILL. See `jo
 _UNKNOWN_HINT = "The exit code is unknown if the forkserver died before the worker."
 
 
-class WorkerSource(Protocol):
-    @property
-    def workers(self) -> list[PythonWorker]: ...
-
-
 class WorkerWatcher:
-    """A thread that waits for the exit of every worker of a manager."""
+    """A thread that waits for the exit of every worker that `workers()` returns."""
 
-    def __init__(self, source: WorkerSource) -> None:
-        self._source = source
+    def __init__(self, workers: Callable[[], list[PythonWorker]]) -> None:
+        self._workers = workers
         self._exits: dict[PythonWorker, WorkerExit] = {}
         # The forkserver reports the exit of a worker. These outlived it.
         self._orphans: set[PythonWorker] = set()
@@ -79,7 +75,7 @@ class WorkerWatcher:
 
     def _look(self) -> list[int]:
         """Report the workers that died, and return what to wait on for the others."""
-        workers = self._source.workers
+        workers = self._workers()
         # A worker that the manager removed takes its exit with it.
         self._exits = {w: e for w, e in self._exits.items() if w in workers}
         self._orphans.intersection_update(workers)

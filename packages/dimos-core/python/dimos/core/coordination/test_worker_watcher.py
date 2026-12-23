@@ -27,12 +27,7 @@ from structlog.testing import capture_logs
 from dimos.core.coordination.python_worker import PythonWorker
 from dimos.core.coordination.test_worker import SimpleModule
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_watcher import (
-    FORKSERVER_DIED,
-    WORKER_DIED,
-    WorkerSource,
-    WorkerWatcher,
-)
+from dimos.core.coordination.worker_watcher import FORKSERVER_DIED, WORKER_DIED, WorkerWatcher
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.run_state import RunState, WorkerState
 from dimos.utils.testing.waiting import wait_until
@@ -158,25 +153,19 @@ class _Orphan:
         return self.process.pid
 
 
-@dataclass
-class _Workers:
-    workers: list[PythonWorker]
-
-
 def test_a_worker_that_outlives_the_forkserver_is_watched_by_its_pid(state_dir: Path) -> None:
     read_fd, write_fd = os.pipe()
     # The sentinel of a worker is ready from then on.
     os.close(write_fd)
     process = subprocess.Popen(["sleep", "60"])
     orphan = _Orphan(process, read_fd)
-    watcher = WorkerWatcher(cast("WorkerSource", _Workers([cast("PythonWorker", orphan)])))
+    watcher = WorkerWatcher(lambda: [cast("PythonWorker", orphan)])
 
     with capture_logs() as logs:
         watcher.start()
         try:
             wait_until(lambda: any(e["event"] == FORKSERVER_DIED for e in logs), timeout=5)
-            state = RunState.load(state_dir)
-            assert state is not None and state.workers[0].exit is None
+            _wait_for_workers(state_dir, [WorkerState(id=7, pid=process.pid, modules=["Orphan"])])
             assert _deaths(logs) == []
 
             process.kill()

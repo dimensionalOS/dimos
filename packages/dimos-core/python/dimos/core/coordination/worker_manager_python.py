@@ -57,7 +57,7 @@ class WorkerManagerPython:
             worker.start_process()
             self._workers.append(worker)
         logger.info("Worker pool started.", n_workers=self._n_workers)
-        self._watcher = WorkerWatcher(self)
+        self._watcher = WorkerWatcher(lambda: self.workers)
         self._watcher.start()
 
         if self._cfg.dtop:
