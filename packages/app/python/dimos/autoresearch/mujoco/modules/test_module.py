@@ -34,7 +34,7 @@ from dimos.autoresearch.mujoco.prompt import RoundBudget
 from dimos.autoresearch.mujoco.status import AutoresearchStatus
 from dimos.autoresearch.mujoco.trial import ArmTrialRecord
 from dimos.autoresearch.mujoco.world import PlacementBounds
-from dimos.autoresearch.session import Session
+from dimos.autoresearch.session import Evaluation, Session, Split, Trial
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
@@ -74,6 +74,15 @@ JOINTS = [f"arm/joint{i}" for i in range(1, 8)]
 HOME = [0.0, -1.87, 2.15, -1.85, 0.0, 0.0]
 PROGRAM = "def run(robot, task):\n    robot.arm.home()\n"
 ENDLESS = "def run(robot, task):\n    while True:\n        robot.arm.joints()\n"
+EVIDENCE = dict(
+    stage="done",
+    status="completed",
+    duration_s=1.0,
+    trace="trace.jsonl",
+    start_ts=0.0,
+    episode=0,
+    backend="fake",
+)
 BOUNDS = PlacementBounds(x=(0.18, 0.30), y=(0.08, 0.20), z=0.02, yaw=(-0.7, 0.7))
 
 
@@ -462,6 +471,72 @@ def test_stop_actor_ends_a_running_actor(
     assert (status.actor, status.actor_error) == ("idle", None)
     assert autoresearch.module._actor_thread is None
     assert AutoresearchStatus.model_validate_json(autoresearch.module.stop_actor()).actor == "idle"
+
+
+def _restarted(
+    first: AutoresearchModule, mocker: pytest_mock.MockerFixture, **changes: Any
+) -> AutoresearchModule:
+    """A module of a new stack on ``first``'s session folder, after ``first``'s process died."""
+    first.stop()
+    settings = first.config.model_dump(
+        include={"session_dir", "task", "judge_body", "place_body", "placement_bounds", "judge"}
+    )
+    module = AutoresearchModule(**{**settings, "backend_factory": FAKE_BACKEND, **changes})
+    for name in ("_sim", "_arm", "_control", "_box_filter", "_episodes", "_scene", "_mcp_server"):
+        setattr(module, name, getattr(first, name))
+    for name in ("body_poses", "coordinator_joint_state", "voxel_map", "color_image"):
+        getattr(module, name).transport = getattr(first, name).transport
+    mocker.patch.object(module, "start_tool")
+    mocker.patch.object(module, "stop_tool")
+    return module
+
+
+@pytest.mark.parametrize("split", ["dev", "heldout"])
+def test_a_new_stack_resumes_at_the_first_unfinished_trial(
+    autoresearch: Autoresearch, mocker: pytest_mock.MockerFixture, split: Split
+) -> None:
+    session = autoresearch.session
+    candidate = autoresearch.module.submit(PROGRAM, "home is enough")
+    finished = Evaluation(score=1.0, evidence=EVIDENCE)
+    count = {"dev": 2, "heldout": 1}[split]
+    if split == "heldout":
+        session.freeze(candidate)
+
+    def died(trial: Trial) -> Evaluation:
+        if trial.index == count - 1:
+            raise SystemExit("the stack died")
+        return finished
+
+    with pytest.raises(SystemExit):
+        session.evaluate(candidate, split, died)
+    if split == "dev":
+        session._set_phase("running")  # a killed process never clears it
+
+    module = _restarted(autoresearch.module, mocker)
+    module.start()
+    try:
+        assert module.status().state == ("idle" if split == "dev" else "frozen")
+        assert json.loads(module.task())["budget"]["dev_trials"] == 2  # the saved budget
+        assert module.run(candidate, split).startswith(f"started candidate 1 on 1 {split} trials")
+        wait_until(lambda: module._thread is None, timeout=60.0)
+        assert [r.index for r in session.results(candidate)] == list(range(count))
+        assert session.info().status == ("idle" if split == "dev" else "scored")
+    finally:
+        module.stop()
+
+
+def test_a_session_of_another_experiment_is_not_resumed(
+    autoresearch: Autoresearch, mocker: pytest_mock.MockerFixture
+) -> None:
+    saved = autoresearch.session.info()
+    module = _restarted(autoresearch.module, mocker, task="stack the cubes", judge="place")
+    try:
+        with pytest.raises(ValueError, match="another task, success_rule"):
+            module.start()
+    finally:
+        mocker.patch.object(module, "_stop_actor")
+        module.stop()
+    assert autoresearch.session.info() == saved
 
 
 def test_a_blueprint_without_the_scene_settings_fails_at_build(tmp_path: Path) -> None:

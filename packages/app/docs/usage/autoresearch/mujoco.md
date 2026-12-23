@@ -122,6 +122,11 @@ simulator's true poses so no detector is needed. The autoresearch module publish
 `session.json` goes idle, running, frozen, scored with the held-out rate.
 The blueprint is `autoresearch-metal-sim`.
 
+If the stack dies during a session, start it again on the same folder with the same task and
+judge: `dimos run autoresearch-metal-sim --autoresearchmodule.session-dir <session-dir>`. Finished
+trials are kept, and `run` or `freeze` continues at the first unfinished one with the session's
+own budget. The new stack records into a new folder, so episode numbers start at 0 again there.
+
 ## Run the coding agent from the autoresearch module
 
 `start_actor(model=None, provider=None)` is an RPC on the autoresearch module, not a skill, so

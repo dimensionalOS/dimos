@@ -208,6 +208,12 @@ class Session:
         finally:
             lock.release()
 
+    def recover(self) -> None:
+        """Clear the "running" status a dead process left. Raises while a run is in progress."""
+        with self._exclusive_run():
+            if self.info().status == "running":
+                self._set_phase("idle")
+
     def freeze(self, candidate: int) -> None:
         """Commit to one candidate. Repeating the same choice permits resuming evaluation."""
         with self._exclusive_run(), FileLock(self.dir / ".session.lock"):

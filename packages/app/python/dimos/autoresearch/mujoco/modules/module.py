@@ -125,7 +125,8 @@ def _home_preset(arm: Arm) -> JointState:
 
 
 class AutoresearchModuleConfig(ModuleConfig):
-    """One session's settings. ``session_dir`` must not hold a session yet.
+    """One session's settings. A ``session_dir`` that holds a session of the same
+    experiment is resumed with its own budget; another experiment's is refused.
     ``judge`` decides a trial from ``judge_body``, the object each reset puts
     somewhere inside ``placement_bounds``: lifted 5 cm, or placed within 5 cm of
     ``place_body``. The robot's blueprint names these for its scene; they have
@@ -207,8 +208,7 @@ class AutoresearchModule(Module):
     @rpc
     def start(self) -> None:
         super().start()
-        self._session = Session.create(
-            self.config.session_dir,
+        self._session = self._open_session(
             SessionInfo(
                 task=self.config.task,
                 budget=self.config.budget.trial_budget(),
@@ -221,7 +221,7 @@ class AutoresearchModule(Module):
                     dimos_commit=_dimos_commit(),
                     scene_source=self.config.scene_source,
                 ),
-            ),
+            )
         )
         self._env = bus_env(self.config.g)
         arm = _wait_for_arm(self._arm, PLANNER_TIMEOUT_S)
@@ -244,6 +244,11 @@ class AutoresearchModule(Module):
         # Home and one gripper target before the first episode: the dataset
         # export seeds only joints that were commanded.
         self._world.home()
+        info = self._session.info()
+        with self._status_lock:
+            self._status = self._status.model_copy(
+                update={"state": info.status, "heldout_rate": info.heldout_score}
+            )
         self._emit(self.status())
 
     @rpc
@@ -254,6 +259,31 @@ class AutoresearchModule(Module):
             self._halt()
         finally:
             super().stop()
+
+    def _open_session(self, info: SessionInfo) -> Session:
+        """A new session, or the one an earlier stack left in ``session_dir``."""
+        directory = self.config.session_dir
+        if not (directory / "session.json").exists():
+            return Session.create(directory, info)
+        session = Session(directory)
+        saved = session.info()
+        # The saved scores only mean something for the same task, scene and judge.
+        changed = [
+            name for name in ("experiment", "task") if getattr(saved, name) != getattr(info, name)
+        ]
+        changed += [
+            name
+            for name in ("blueprint", "success_rule", "scene_source")
+            if saved.settings.get(name) != info.settings[name]
+        ]
+        if changed:
+            raise ValueError(
+                f"{directory} holds a session with another {', '.join(changed)}; "
+                "use the same settings to resume it, or a new session_dir"
+            )
+        session.recover()
+        logger.info("autoresearch: session resumed", directory=str(directory), state=saved.status)
+        return session
 
     def status(self) -> AutoresearchStatus:
         """The autoresearch module's current status document."""
@@ -318,7 +348,7 @@ class AutoresearchModule(Module):
                 "success": self._success_rule(),
                 "api": API_REFERENCE,
                 "budget": {
-                    **self.config.budget.model_dump(),
+                    **RoundBudget.model_validate(info.settings["rounds"]).model_dump(),
                     "candidates_submitted": submitted,
                     "candidates_left": info.budget.max_candidates - submitted,
                 },
