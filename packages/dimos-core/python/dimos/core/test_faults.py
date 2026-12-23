@@ -112,6 +112,29 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
         assert run.records(STOP_BEGINS, module="Faulty") == []
 
 
+def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) -> None:
+    flags = ("--slowstart.start-seconds", "3")
+    with terminal_run(tmp_path, "demo-faults", *flags, started=False) as run:
+        wait_until(
+            lambda: len(run.records(START_BEGINS)) == 4,
+            timeout=HUNG_TEST_TIMEOUT,
+            message="The modules did not begin to start",
+        )
+        run.hang_up()
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        [received] = run.records("Received signal, shutting down")
+        assert received["signal"] == signal.SIGHUP
+        assert {record["module"] for record in run.records(STOP_ENDS)} == {
+            "Ticker",
+            "Faulty",
+            "SlowStop",
+            "SlowStart",
+        }
+        assert run.records(WORKER_DIED) == []
+        assert run.registry_entries() == []
+
+
 def test_a_hangup_does_not_need_the_output_files(tmp_path: Path) -> None:
     with terminal_run(tmp_path, "demo-faults") as run:
         [slow_stop] = run.records("Deployed module.", module="SlowStop")

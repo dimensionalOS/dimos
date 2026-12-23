@@ -208,7 +208,10 @@ class DaemonRun(Run):
 class TerminalRun(Run):
     """One `dimos run` in the foreground of a terminal of its own."""
 
-    def __init__(self, folder: Path, *run_args: str, nohup: bool = False) -> None:
+    def __init__(
+        self, folder: Path, *run_args: str, nohup: bool = False, started: bool = True
+    ) -> None:
+        """With `started` False, do not wait for the modules to start, only for the log."""
         super().__init__(folder)
         self._terminal, slave = os.openpty()
         self._hung_up = threading.Event()
@@ -230,16 +233,20 @@ class TerminalRun(Run):
         self._reader.start()
         try:
             wait_until(
-                lambda: bool(self.registry_entries()) or self._leader.poll() is not None,
+                lambda: self._is_up(started) or self._leader.poll() is not None,
                 timeout=_LAUNCH_TIMEOUT_S,
                 message="The run did not start",
             )
-            entries = self.registry_entries()
-            assert entries, f"The run did not start:\n{self.output}"
-            self.coordinator = psutil.Process(entries[0]["pid"])
+            assert self._leader.poll() is None, f"The run did not start:\n{self.output}"
+            # `dimos run`, which is the coordinator of a foreground run.
+            [self.coordinator] = psutil.Process(self._leader.pid).children()
         except BaseException:
             self.kill()
             raise
+
+    def _is_up(self, started: bool) -> bool:
+        has_log = bool(list((self.folder / "state/dimos/logs").glob("*/main.jsonl")))
+        return has_log and (not started or bool(self.registry_entries()))
 
     def _read_terminal(self) -> None:
         # With a timeout, because a read that waits keeps the terminal open after its close.
@@ -288,9 +295,11 @@ def daemon_run(folder: Path, *run_args: str) -> Iterator[DaemonRun]:
 
 
 @contextmanager
-def terminal_run(folder: Path, *run_args: str, nohup: bool = False) -> Iterator[TerminalRun]:
+def terminal_run(
+    folder: Path, *run_args: str, nohup: bool = False, started: bool = True
+) -> Iterator[TerminalRun]:
     """Start `dimos run <run_args>` on its own terminal, and leave no process of it behind."""
-    run = TerminalRun(folder, *run_args, nohup=nohup)
+    run = TerminalRun(folder, *run_args, nohup=nohup, started=started)
     try:
         yield run
     finally:

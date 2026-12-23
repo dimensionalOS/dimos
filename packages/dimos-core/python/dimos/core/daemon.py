@@ -184,9 +184,22 @@ def run_coordinator(
     from dimos.memory.tap import recording
 
     os.environ[DIMOS_RUN_ID_ENV] = run_id
-    # Child processes inherit the blocked signal. A hangup would kill the forkserver, which
-    # starts with the first worker. Every worker then reads as exited, and the coordinator
-    # would not wait for them to stop their modules.
+    hangups: list[int] = []
+
+    def note_hangup(signum: int, frame: object) -> None:
+        # The terminal is gone, and a print() to it raises.
+        detach_stdio(or_devnull=True)
+        hangups.append(signum)
+
+    # The default action would end this process during the build, with its modules started.
+    # Under nohup the signal stays ignored.
+    before_build = signal.getsignal(signal.SIGHUP)
+    if before_build != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, note_hangup)
+    # A child process does not inherit a handler. It inherits the blocked signal of the
+    # thread that starts it. A hangup would kill the forkserver, which starts with the first
+    # worker. Every worker then reads as exited, and the coordinator would not wait for them
+    # to stop their modules.
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
     try:
         # Build can launch detached viewers before a module fails to start. Arm the
@@ -208,8 +221,13 @@ def run_coordinator(
             raise
         install_signal_handlers(run_id, coordinator, sigint=sigint)
     finally:
-        # A hangup during the build is delivered here.
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+        # Nothing took its place: the build failed.
+        if signal.getsignal(signal.SIGHUP) is note_hangup:
+            signal.signal(signal.SIGHUP, before_build)
+    if hangups:
+        # The run was built for a terminal that is gone by now.
+        signal.raise_signal(signal.SIGHUP)
     try:
         if on_ready is not None:
             on_ready(coordinator)
