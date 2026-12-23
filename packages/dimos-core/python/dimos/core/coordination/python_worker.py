@@ -191,9 +191,14 @@ _module_ids = SequentialIds()
 class PythonWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        # Two threads that read the exit code of one process at once can turn it into 255.
+        self._process_lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
         self._reserved: int = 0
         self._process: Any = None
+        self._pid: int | None = None
+        self._sentinel: int | None = None
+        self._stop_requested = False
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
         self.dedicated: bool = False
@@ -206,7 +211,25 @@ class PythonWorker:
     @property
     def has_exited(self) -> bool:
         """Whether the child is confirmed dead, including an unreaped exit."""
-        return self._process is not None and self._process.exitcode is not None
+        return self.exit_code is not None
+
+    @property
+    def exit_code(self) -> int | None:
+        """Negative for a signal. None while the process runs, and after `shutdown()`."""
+        with self._process_lock:
+            return None if self._process is None else self._process.exitcode
+
+    @property
+    def sentinel(self) -> int | None:
+        """A handle that is ready once the process has exited. None once `shutdown()` asks for
+        that exit, which also closes the handle."""
+        return None if self._stop_requested else self._sentinel
+
+    @property
+    def started_pid(self) -> int:
+        """PID the process was started with. It stays when the process is gone."""
+        assert self._pid is not None, "Worker process not started"
+        return self._pid
 
     @property
     def pid(self) -> int | None:
@@ -230,7 +253,8 @@ class PythonWorker:
     @property
     def module_names(self) -> list[str]:
         names = []
-        for actor in self._modules.values():
+        # A copy, because a deploy on another thread adds to the dict.
+        for actor in list(self._modules.values()):
             # Parent-side actors always carry their class; only copies that crossed a
             # process boundary drop it.
             assert actor._cls is not None
@@ -254,6 +278,8 @@ class PythonWorker:
             daemon=True,
         )
         self._process.start()
+        self._pid = self._process.pid
+        self._sentinel = self._process.sentinel
         child_conn.close()
 
     def deploy_module(
@@ -334,6 +360,8 @@ class PythonWorker:
             pass
 
     def shutdown(self) -> None:
+        # Before asking, so that nobody takes the exit for a death.
+        self._stop_requested = True
         if self._conn is not None:
             try:
                 with self._lock:
@@ -352,29 +380,32 @@ class PythonWorker:
                 self._conn.close()
                 self._conn = None
 
-        if self._process is not None:
-            self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
-            if self._process.is_alive():
-                logger.warning(
-                    "Worker still alive after shutdown timeout, terminating.",
-                    timeout=WORKER_SHUTDOWN_TIMEOUT,
-                    worker_id=self._worker_id,
-                )
-                self._process.terminate()
-                self._process.join(timeout=1)
+        with self._process_lock:
+            if self._process is not None:
+                self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
                 if self._process.is_alive():
                     logger.warning(
-                        "Worker ignored termination, killing.",
+                        "Worker still alive after shutdown timeout, terminating.",
+                        timeout=WORKER_SHUTDOWN_TIMEOUT,
                         worker_id=self._worker_id,
                     )
-                    self._process.kill()
+                    self._process.terminate()
                     self._process.join(timeout=1)
                     if self._process.is_alive():
-                        raise RuntimeError(f"Worker {self._worker_id} did not exit after SIGKILL")
-            self._process.close()
-            self._process = None
-            if self._console_off:
-                limit_output_of_exited(_output_name(self._worker_id))
+                        logger.warning(
+                            "Worker ignored termination, killing.",
+                            worker_id=self._worker_id,
+                        )
+                        self._process.kill()
+                        self._process.join(timeout=1)
+                        if self._process.is_alive():
+                            raise RuntimeError(
+                                f"Worker {self._worker_id} did not exit after SIGKILL"
+                            )
+                self._process.close()
+                self._process = None
+                if self._console_off:
+                    limit_output_of_exited(_output_name(self._worker_id))
         self._modules.clear()
         self._reserved = 0
 

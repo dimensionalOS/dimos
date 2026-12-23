@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from dimos.core.coordination.python_worker import PythonWorker
+from dimos.core.coordination.worker_watcher import WorkerWatcher
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import ModuleBase, ModuleSpec
 from dimos.core.resource_monitor.logger import RESOURCE_STATS_TOPIC
@@ -45,6 +46,7 @@ class WorkerManagerPython:
         self._started = False
         self._console_off = False
         self._stats_monitor: StatsMonitor | None = None
+        self._watcher: WorkerWatcher | None = None
 
     def start(self) -> None:
         if self._started:
@@ -55,6 +57,8 @@ class WorkerManagerPython:
             worker.start_process()
             self._workers.append(worker)
         logger.info("Worker pool started.", n_workers=self._n_workers)
+        self._watcher = WorkerWatcher(self)
+        self._watcher.start()
 
         if self._cfg.dtop:
             from dimos.core.resource_monitor.monitor import StatsMonitor
@@ -215,6 +219,11 @@ class WorkerManagerPython:
         if self._stats_monitor is not None:
             self._stats_monitor.stop()
             self._stats_monitor = None
+
+        # Before the workers are asked to exit, so that it takes none of them for dead.
+        if self._watcher is not None:
+            self._watcher.stop()
+            self._watcher = None
 
         logger.info("Shutting down all workers...")
 
