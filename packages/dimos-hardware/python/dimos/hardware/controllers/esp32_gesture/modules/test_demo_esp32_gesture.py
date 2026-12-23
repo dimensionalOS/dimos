@@ -144,12 +144,14 @@ def test_stale_timer_does_not_release_a_newer_tap(mocker) -> None:
 def test_release_is_stamped_when_sent(mocker) -> None:
     module = DemoEsp32Gesture(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
     publish = mocker.patch.object(module.gesture_joy, "publish")
-    mocker.patch("dimos.msgs.sensor_msgs.Joy.time.time", side_effect=[100.0, 100.5])
+    clock = 100.0
+    mocker.patch("dimos.msgs.sensor_msgs.Joy.time.time", side_effect=lambda: clock)
     try:
         module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
         module._on_payload(bytes([0, 1, 2, 35, 2]), now=0.1)  # B pressed at t=100.0
         timer = module._release_timer
         assert timer is not None
+        clock = 100.5
         module._release_after_hold(timer)  # B released at t=100.5
     finally:
         module.stop()
