@@ -37,7 +37,7 @@ from dimos.utils.trigonometry import angle_diff
 PlannerState: TypeAlias = Literal[
     "idle", "initial_rotation", "path_following", "final_rotation", "arrived"
 ]
-StopMessage: TypeAlias = Literal["arrived", "obstacle_found", "error"]
+StopMessage: TypeAlias = Literal["arrived", "obstacle_found", "odometry_lost", "error"]
 
 logger = setup_logger()
 
@@ -52,6 +52,7 @@ class LocalPlanner(Resource):
     _path_clearance: PathClearance | None = None
     _path_distancer: PathDistancer | None = None
     _current_odom: PoseStamped | None = None
+    _odom_received: float | None = None  # time.monotonic() of the last odometry
 
     _pose_index: int
     _lock: RLock
@@ -65,6 +66,8 @@ class LocalPlanner(Resource):
     _speed: float = 0.55
     _control_frequency: float = 10
     _orientation_tolerance: float = 0.35
+    # Following the path from an older pose sends twists toward a pose the robot never reaches.
+    _max_odom_age: float = 1.0
     _navigation_costmap_interval: float = 1.0
     _navigation_costmap_last: float = 0.0
 
@@ -109,6 +112,7 @@ class LocalPlanner(Resource):
     def handle_odom(self, msg: PoseStamped) -> None:
         with self._lock:
             self._current_odom = msg
+            self._odom_received = time.monotonic()
 
     def start_planning(self, path: Path) -> None:
         self.stop_planning()
@@ -199,6 +203,16 @@ class LocalPlanner(Resource):
 
         while not stop_event.is_set():
             start_time = time.perf_counter()
+
+            with self._lock:
+                odom_received = self._odom_received
+            if odom_received is None or time.monotonic() - odom_received > self._max_odom_age:
+                logger.warning(
+                    "Odometry stopped arriving, stopping local planner.",
+                    limit=self._max_odom_age,
+                )
+                self.stopped_navigating.on_next("odometry_lost")
+                break
 
             with self._lock:
                 path_clearance.update_costmap(self._navigation_map.binary_costmap)

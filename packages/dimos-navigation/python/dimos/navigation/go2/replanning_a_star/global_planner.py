@@ -334,6 +334,9 @@ class GlobalPlanner(Resource):
         elif stop_message == "obstacle_found":
             logger.info("Replanning path due to obstacle found.")
             self._replan_path("Obstacle found")
+        elif stop_message == "odometry_lost":
+            # A new path would start from the same old pose.
+            self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
         elif stop_message == "error":
             logger.info("Failure in navigation.")
             self._replan_path("Local planner error")

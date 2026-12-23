@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 import math
 from threading import Event
+import time
 
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ from reactivex import operators as ops
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
@@ -32,6 +34,7 @@ from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star import global_planner
 from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, PlannerState
+from dimos.utils.testing.waiting import wait_until
 
 
 def test_find_wide_path_with_start_inside_inflation() -> None:
@@ -378,3 +381,47 @@ def test_stop_during_route_search_discards_its_result(
     assert start.call_count == len(paths) == int(resubmit)
     assert planner.get_goal_cancel_reason() == (None if resubmit else "Operator stop")
     assert outcomes == [False]
+
+
+def test_silent_odometry_stops_the_robot_and_fails_the_goal(planner: GlobalPlanner) -> None:
+    """Odometry stops when the worker of the connection module dies. The planner
+    must not keep driving toward a pose that it never sees itself reach."""
+
+    max_odom_age = 0.3
+    planner._local_planner._max_odom_age = max_odom_age
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((50, 50), dtype=np.int8),
+            resolution=0.1,
+            origin=Pose(),
+            frame_id="world",
+        )
+    )
+    pose = PoseStamped(position=[1.0, 1.0, 0.3])
+    twists: list[Twist] = []
+    outcomes: list[bool] = []
+    planner.start()
+
+    with (
+        planner.cmd_vel.subscribe(twists.append),
+        planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)),
+    ):
+        planner.handle_odom(pose)
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        wait_until(
+            lambda: planner.handle_odom(pose) or twists[-1].linear.x > 0.0,  # type: ignore[func-returns-value]
+            timeout=5.0,
+            interval=0.01,
+        )
+        silent_since = time.monotonic()
+        wait_until(lambda: twists[-1].is_zero(), timeout=5.0, interval=0.01)
+        stopped_after = time.monotonic() - silent_since
+        wait_until(lambda: outcomes == [False], timeout=5.0, interval=0.01)
+
+    # One control period and the scheduling of the threads come on top of the limit.
+    assert stopped_after < max_odom_age + 0.3
+    assert twists[-1].is_zero()
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
+    assert not planner.is_goal_cancelled()
+    assert planner._replan_limiter.get_attempt() == 0
+    assert planner.get_state() == NavigationState.IDLE
