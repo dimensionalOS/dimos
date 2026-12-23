@@ -78,10 +78,13 @@ class Base(Module):
 
 
 class CenterTracker:
+    inference_s = 0.0
+
     def init_track(self, image: Image, **_: Any) -> ImageDetections2D[Detection2DBBox]:
         return self.process_image(image)
 
     def process_image(self, image: Image) -> ImageDetections2D[Detection2DBBox]:
+        time.sleep(self.inference_s)
         center = image.width / 2
         person = Detection2DBBox(
             bbox=(center - 50, 50, center + 50, 250),
@@ -118,6 +121,10 @@ class FollowWithoutModels(PersonFollowSkillContainer):
     def updates(self) -> list[str]:
         return list(self._updates)
 
+    @rpc
+    def slow_tracker(self, inference_s: float) -> None:
+        self._tracker.inference_s = inference_s  # type: ignore[union-attr]
+
 
 @pytest.fixture
 def app() -> Iterator[Dimos]:
@@ -149,10 +156,7 @@ def test_a_centered_person_needs_no_turn_in_the_simulation(app: Dimos) -> None:
     assert twist.linear.x > 0.0
 
 
-def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
-    """Images stop when the worker of the camera module dies. The tracker still
-    finds the person in the last image, so the last twist would go out forever."""
-
+def _follow_until_the_robot_drives(app: Dimos) -> None:
     camera, skill, base = app.SwitchingCamera, app.FollowWithoutModels, app.Base
     wait_until(lambda: camera.publish_image() or skill.has("image"), timeout=5.0)
     wait_until(lambda: camera.publish_camera_info() or skill.has("camera_info"), timeout=5.0)
@@ -164,6 +168,14 @@ def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
         interval=0.05,
     )
 
+
+def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
+    """Images stop when the worker of the camera module dies. The tracker still
+    finds the person in the last image, so the last twist would go out forever."""
+
+    skill, base = app.FollowWithoutModels, app.Base
+    _follow_until_the_robot_drives(app)
+
     frozen_at = time.monotonic()
     wait_until(lambda: len(skill.updates()) > 0, timeout=5.0, interval=0.05)
     stopped_after = time.monotonic() - frozen_at
@@ -174,3 +186,23 @@ def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
         "Person follow stopped for 'person'. Reason: the camera stopped sending images."
     ]
     wait_until(lambda: base.twists()[-1].is_zero(), timeout=5.0, interval=0.05)
+
+
+def test_a_slow_tracker_does_not_drive_from_a_camera_that_froze_meanwhile(app: Dimos) -> None:
+    """The image is new when the tracker starts on it. The tracker takes longer than
+    the limit, and no image arrives in that time. Its result must not move the robot."""
+
+    skill, base = app.FollowWithoutModels, app.Base
+    _follow_until_the_robot_drives(app)
+
+    skill.slow_tracker(0.8)
+    # The pass that was running with the fast tracker has published by now.
+    time.sleep(0.2)
+    before_the_slow_pass = len(base.twists())
+    wait_until(lambda: len(skill.updates()) > 0, timeout=5.0, interval=0.05)
+    wait_until(lambda: len(base.twists()) > before_the_slow_pass, timeout=5.0, interval=0.05)
+
+    assert skill.updates() == [
+        "Person follow stopped for 'person'. Reason: the camera stopped sending images."
+    ]
+    assert all(twist.is_zero() for twist in base.twists()[before_the_slow_pass:])

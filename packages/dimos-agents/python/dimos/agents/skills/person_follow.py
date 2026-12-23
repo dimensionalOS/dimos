@@ -286,16 +286,19 @@ class PersonFollowSkillContainer(Module):
 
             with self._lock:
                 latest_image = self._latest_image
-                image_received = self._image_received
                 assert latest_image is not None
-                assert image_received is not None
 
-            # The tracker finds the person in an old image as well as in a new one.
+            detections = tracker.process_image(latest_image)
+
+            # The tracker finds the person in an old image as well as in a new one. The
+            # check comes after the tracker, so that a slow pass cannot publish a twist
+            # when the camera went silent in the meantime.
+            with self._lock:
+                image_received = self._image_received
+                assert image_received is not None
             if time.monotonic() - image_received > self._max_image_age:
                 self._send_stop_reason(query, "the camera stopped sending images")
                 return
-
-            detections = tracker.process_image(latest_image)
 
             if len(detections) == 0:
                 self.cmd_vel.publish(Twist.zero())
