@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 from reactivex.disposable import Disposable
@@ -30,10 +29,8 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, make_vector3
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.perception.detection.type.detection2d.bbox import Bbox
-from dimos.perception.experimental.object_tracking_spec import ObjectTrackingSpec
 from dimos.perception.experimental.spatial_memory_spec import SpatialMemorySpec
 from dimos.types.robot_location import RobotLocation
 from dimos.utils.logging_config import setup_logger
@@ -66,7 +63,6 @@ class NavigationSkillContainer(Module):
 
     _spatial_memory: SpatialMemorySpec
     _navigation: NavigationInterfaceSpec
-    _object_tracking: ObjectTrackingSpec | None = None
 
     color_image: In[Image]
     odom: In[PoseStamped]
@@ -177,12 +173,6 @@ class NavigationSkillContainer(Module):
 
         logger.info(f"No tagged location found for {query}")
 
-        success_msg = self._navigate_to_object(query)
-        if success_msg:
-            return success_msg
-
-        logger.info(f"No object in view found for {query}")
-
         success_msg = self._navigate_using_semantic_map(query)
         if success_msg:
             return success_msg
@@ -251,63 +241,6 @@ class NavigationSkillContainer(Module):
                 outcome = f"Navigation to '{query}' stopped short of the target"
             self.tool_update("navigate_with_text", f"{outcome}: {where}.")
             self.stop_tool("navigate_with_text")
-
-    def _navigate_to_object(self, query: str) -> str | None:
-        if self._object_tracking is None:
-            return None
-
-        try:
-            bbox = self._get_bbox_for_current_frame(query)
-        except Exception:
-            logger.error(f"Failed to get bbox for {query}", exc_info=True)
-            return None
-
-        if bbox is None:
-            return None
-
-        logger.info(f"Found {query} at {bbox}")
-
-        # Start tracking - BBoxNavigationModule automatically generates goals
-        tracking_result = self._object_tracking.track(bbox)  # type: ignore[arg-type]
-        if tracking_result.get("status") != "tracking_started":
-            logger.warning("Could not start object tracking", result=tracking_result)
-            return None
-
-        start_time = time.time()
-        timeout = 30.0
-        goal_set = False
-
-        while time.time() - start_time < timeout:
-            # Check if navigator finished
-            if self._navigation.get_state() == NavigationState.IDLE and goal_set:
-                logger.info("Waiting for goal result")
-                time.sleep(1.0)
-                if not self._navigation.is_goal_reached():
-                    logger.info(f"Goal cancelled, tracking '{query}' failed")
-                    self._object_tracking.stop_track()
-                    return None
-                else:
-                    logger.info(f"Reached '{query}'")
-                    self._object_tracking.stop_track()
-                    return f"Successfully arrived at '{query}'"
-
-            # If goal set and tracking lost, just continue (tracker will resume or timeout)
-            if goal_set and not self._object_tracking.is_tracking():
-                continue
-
-            # BBoxNavigationModule automatically sends goals when tracker publishes
-            # Just check if we have any detections to mark goal_set
-            if self._object_tracking.is_tracking():
-                goal_set = True
-
-            time.sleep(0.25)
-
-        logger.warning(f"Navigation to '{query}' timed out after {timeout}s")
-        self._object_tracking.stop_track()
-        # The tracker's last goal stays with the planner and nothing records it in
-        # _active, so cancel it before this call can return and release the hold.
-        self._navigation.cancel_goal(reason="NavigationSkillContainer: object tracking timed out")
-        return None
 
     def _get_bbox_for_current_frame(self, query: str) -> Bbox | None:
         if self._latest_image is None:
