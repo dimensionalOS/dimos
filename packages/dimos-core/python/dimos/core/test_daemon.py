@@ -31,12 +31,21 @@ import uuid
 
 import psutil
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.core import run_registry
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     kill_run_processes,
     process_identity,
+)
+from dimos.core.daemon import (
+    fork_daemon,
+    install_signal_handlers,
+    read_daemon_status,
+    run_coordinator,
+    write_daemon_status,
 )
 from dimos.core.run_registry import (
     ProcessState,
@@ -405,9 +414,6 @@ class TestCleanupStale:
         assert not bad.exists()
 
 
-from dimos.core.coordination.module_coordinator import ModuleCoordinator
-
-
 def _mock_coordinator(manager_health: list[bool] | None = None) -> ModuleCoordinator:
     """Create a ModuleCoordinator with mocked managers and controllable health."""
     coord = mock.MagicMock(spec=ModuleCoordinator)
@@ -444,14 +450,6 @@ class TestHealthCheck:
     def test_all_unhealthy(self):
         coord = _mock_coordinator([False, False])
         assert coord.health_check() is False
-
-
-from dimos.core.daemon import (
-    fork_daemon,
-    install_signal_handlers,
-    read_daemon_status,
-    write_daemon_status,
-)
 
 
 class TestForkDaemon:
@@ -976,11 +974,10 @@ class TestStopCommand:
 def test_run_coordinator_serves_and_leaves_the_registry_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dimos.core.daemon import run_coordinator
-
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
     coordinator = mock.MagicMock()
     coordinator.health_check.return_value = True
+    coordinator.shutdown_requested = False
     entry = RunEntry("run-x", os.getpid(), "bp", "now", str(tmp_path))
     entry.save()
     readiness: list[bool] = []
@@ -1015,9 +1012,30 @@ def test_run_coordinator_serves_and_leaves_the_registry_alone(
     assert entry.registry_path.exists()
 
 
-def test_run_coordinator_stops_the_build_when_the_health_check_fails(mocker, monkeypatch) -> None:
-    from dimos.core.daemon import run_coordinator
+def test_shutdown_during_startup_stops_modules_without_reporting_ready(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(DIMOS_RUN_ID_ENV, "starting")
+    coordinator = ModuleCoordinator()
+    mocker.patch.object(ModuleCoordinator, "build", return_value=coordinator)
+    mocker.patch.object(coordinator, "health_check", return_value=True)
+    mocker.patch.object(coordinator, "start_rpc_service")
+    mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
+    mocker.patch("dimos.core.daemon.install_signal_handlers")
+    stopped = mocker.spy(coordinator, "stop")
+    ready = mocker.stub()
 
+    coordinator.shutdown()
+    with pytest.raises(RuntimeError, match="shutdown requested during startup"):
+        run_coordinator(
+            mocker.Mock(), mocker.Mock(), run_id="starting", log_dir=tmp_path, on_ready=ready
+        )
+
+    ready.assert_not_called()
+    stopped.assert_called_once_with()
+
+
+def test_run_coordinator_stops_the_build_when_the_health_check_fails(mocker, monkeypatch) -> None:
     coordinator = mock.MagicMock()
     coordinator.health_check.return_value = False
     mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")

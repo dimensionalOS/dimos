@@ -229,6 +229,8 @@ def run_coordinator(
         # The run was built for a terminal that is gone by now.
         signal.raise_signal(signal.SIGHUP)
     try:
+        if coordinator.shutdown_requested:
+            raise RuntimeError("shutdown requested during startup")
         if on_ready is not None:
             on_ready(coordinator)
         with recording(coordinator):
