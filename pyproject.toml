@@ -40,7 +40,11 @@ test-tools = [
     "pytest-cov>=5.0",
     "pytest-error-for-skips>=2.0.2",
     "pytest-rerunfailures>=15.0",
-    "coverage>=7.0",
+    # Below 7.13.3: from that version, after sys.path changes, the next thread that runs a new
+    # file rebuilds coverage's matchers and deletes every module that other threads added to
+    # sys.modules meanwhile, half-imported ones too (coveragepy/coveragepy#2247, still open).
+    # cv2's loader edits sys.path while it imports, so `import cv2` in a worker could fail.
+    "coverage>=7.0,<7.13.3",
     "requests-mock==1.12.1",
     "python-dotenv",  # conftest.py
     "tqdm>=4.67",  # conftest.py
