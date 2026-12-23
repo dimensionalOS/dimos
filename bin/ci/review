@@ -500,7 +500,10 @@ async def check_box(job: Job, config: Config) -> None:
         { [ -w "$2" ] || [ -w "$(dirname "$2")" ]; } && fail "it can write .git"
         [ -n "$3" ] && [ -r "$3" ] && fail "it can read the Codex login"
         [ -n "$3" ] && { [ -w "$3" ] || [ -w "$(dirname "$3")" ]; } && fail "it can write the Codex home"
-        [ "$(readlink /proc/self/ns/pid 2>/dev/null)" = "$4" ] &&
+        namespace=$(readlink /proc/self/ns/pid 2>/dev/null)
+        [ -n "$namespace" ] ||
+            fail "its process namespace cannot be read: what a command leaves running may outlive it"
+        [ "$namespace" = "$4" ] &&
             fail "it shares the job's process namespace: what a command leaves running would outlive it"
         touch .review-box-probe 2>/dev/null || fail "it cannot write the checkout"
         rm -f .review-box-probe
