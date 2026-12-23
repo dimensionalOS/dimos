@@ -187,7 +187,9 @@ def train(ctx: typer.Context) -> None:
         project,
         "--project",
         str(project),
-        "lerobot-train",
+        "python",
+        "-m",
+        "dimos_lerobot.train",
         *ctx.args,
         dimos_project=lerobot_dimos_project(),
     )
