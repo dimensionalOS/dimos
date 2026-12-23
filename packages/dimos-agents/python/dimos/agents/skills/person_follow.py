@@ -71,10 +71,12 @@ class PersonFollowSkillContainer(Module):
 
     _frequency: float = 20.0  # Hz - control loop frequency
     _max_lost_frames: int = 15  # number of frames to wait before declaring person lost
+    _max_image_age: float = 1.0  # seconds without a new image before following stops
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._latest_image: Image | None = None
+        self._image_received: float | None = None  # time.monotonic() of the latest image
         self._latest_camera_info: CameraInfo | None = None
         self._latest_pointcloud: PointCloud2 | None = None
         self._vl_model: VlModel = create("qwen")
@@ -210,6 +212,7 @@ class PersonFollowSkillContainer(Module):
     def _on_color_image(self, image: Image) -> None:
         with self._lock:
             self._latest_image = image
+            self._image_received = time.monotonic()
 
     def _on_camera_info(self, camera_info: CameraInfo) -> None:
         with self._lock:
@@ -283,7 +286,14 @@ class PersonFollowSkillContainer(Module):
 
             with self._lock:
                 latest_image = self._latest_image
+                image_received = self._image_received
                 assert latest_image is not None
+                assert image_received is not None
+
+            # The tracker finds the person in an old image as well as in a new one.
+            if time.monotonic() - image_received > self._max_image_age:
+                self._send_stop_reason(query, "the camera stopped sending images")
+                return
 
             detections = tracker.process_image(latest_image)
 
