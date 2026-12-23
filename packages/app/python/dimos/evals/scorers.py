@@ -97,8 +97,6 @@ def first_number(text: str) -> float:
     plain = text.replace("\N{MINUS SIGN}", "-")
     if not plain.isascii():  # Apply the same leading-zero rule to every decimal digit set.
         plain = re.sub(r"\d", lambda digit: str(int(digit[0])), plain)
-    # Strip markup and quotes so that '**sink**.4' ends in 4 and '".5"' is a half.
-    plain = re.sub(r"""(?<!\d)[*_`"'\u201c\u2018$]+(?=\.\d)""", "", plain)
     on_last_line = re.findall(_NUMBER, _last_line(plain))
     if len(on_last_line) == 1:
         return float(on_last_line[0].replace(",", ""))
@@ -153,11 +151,10 @@ def choice(options: Sequence[str], *, case_sensitive: bool = False) -> Callable[
     return parse
 
 
-# ".5" is a half, but adapters join text blocks, so "Seen from both sides.4" is a 4. So a number
-# only starts with a point after a space or what can stand before a number, as in "(.5" or "~.5".
+# ".5" is a half, but the point in "Seen from both sides.4" ends a sentence.
 # "20,834" and "1,200mm" are one number, but "(0.5,120)" and "(5e-1,120)" are two.
 _WHOLE = r"(?:[1-9]\d{0,2}(?:,\d{3})+(?!\d)|\d+)"
-_NUMBER = rf"[+-]?(?:{_WHOLE}(?:\.\d*)?|(?<![^\s(\[{{=~≈±<>:|+-])\.\d+)(?:[eE][+-]?\d+)?"
+_NUMBER = rf"[+-]?(?:{_WHOLE}(?:\.\d*)?|(?<![\w.])\.\d+)(?:[eE][+-]?\d+)?"
 
 
 def _last_line(text: str) -> str:

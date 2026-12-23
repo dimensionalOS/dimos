@@ -1073,7 +1073,11 @@ def test_agent_adapter_drives_a_turn_over_real_transports(
             )
         )
         agent_t.publish(ToolMessage(content="arrived", tool_call_id="c1"))
-        agent_t.publish(AIMessage(content="I am at the bed"))
+        agent_t.publish(
+            AIMessage(
+                content=[{"type": "text", "text": "I am"}, {"type": "text", "text": "at the bed"}]
+            )
+        )
         if goes_idle:
             idle.publish(True)
 
@@ -1342,15 +1346,9 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
     assert first_number("(0,120)") == first_number("(\u0660,\u0661\u0662\u0660)") == 0
     assert first_number("It is **.5** m") == first_number("(.5, 12)") == 0.5
     assert first_number('".5"') == first_number("$.5$") == 0.5
-    # Two text blocks, joined by an adapter.
-    for place in (
-        "both sides",
-        "the **sink**",
-        "the caf\N{LATIN SMALL LETTER E WITH ACUTE}",
-        '"it"',
-    ):
-        assert first_number(f"Seen from {place}.4") == 4
+    assert first_number("Seen from both sides.4") == 4  # the point ends a sentence
     assert first_number("Counted all the points.20,834") == 20834
+    assert first_number("*" * 100_000 + "x.5") == 5  # a long run of markup takes no time
     assert yes_no("Visible.\n\n**yes**.") == "yes"
     assert yes_no("No shower, but I see a tub.\n\n_yes_.") == "yes"
     assert yes_no("Nope.") == yes_no("I looked in every room.\n\n**None.**") == "no"

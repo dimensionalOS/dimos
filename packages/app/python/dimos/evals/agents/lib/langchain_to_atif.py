@@ -42,7 +42,9 @@ def append_ai_message_to_atif(
     }
     meta = message.response_metadata
     trajectory.step(
-        message=str(message.text),
+        message=" ".join(
+            block["text"] for block in message.content_blocks if block["type"] == "text"
+        ),
         reasoning="\n\n".join(
             block["reasoning"]
             for block in message.content_blocks
