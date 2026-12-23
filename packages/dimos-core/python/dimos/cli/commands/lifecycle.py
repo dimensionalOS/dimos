@@ -146,7 +146,7 @@ def _run_hosted(
     overrides: Mapping[str, Any],
     global_overrides: Mapping[str, Any],
 ) -> None:
-    """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C or SIGTERM."""
+    """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C, SIGTERM or a hangup."""
     import threading
 
     from dimos.core.transport_factory import zenoh_prefix
@@ -171,6 +171,15 @@ def _run_hosted(
     tag_sets = [p.tags for p in blueprint.hosted_placements if p.tags]
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+
+    def hangup(*_: object) -> None:
+        # The terminal is gone, and a print() to it raises. The fragments still log as they stop.
+        detach_stdio()
+        stop.set()
+
+    # Under nohup it stays ignored.
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, hangup)
     # The fragments run in the run's own domain, as clients of their Host's router. So does a recorder,
     # on this board's Host when it has one, so the streams made here are recorded without leaving it.
     domain = global_config.model_copy(update={"domain_id": entry.run_id})
