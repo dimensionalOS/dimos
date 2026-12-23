@@ -491,39 +491,55 @@ def test_backpressure_completion_stays_immediate_during_callback(backpressure_re
     assert received == [0]
 
 
-def test_backpressure_callback_exception_allows_later_recovery(
-    backpressure_resources, monkeypatch
-) -> None:
+def test_backpressure_worker_survives_callback_exception(backpressure_resources) -> None:
     resources = backpressure_resources
     source = resources.own(Subject())
     received = Queue()
     failures = Queue()
-    release = resources.release_event()
-    monkeypatch.setattr(threading, "excepthook", lambda args: failures.put(str(args.exc_value)))
 
     def on_next(value):
         received.put((value, threading.current_thread()))
         if value == 0:
-            assert release.wait(5.0)
             raise RuntimeError("callback failed")
 
-    resources.own(backpressure(source, scheduler=resources.scheduler).subscribe(on_next))
+    resources.own(
+        backpressure(
+            source,
+            scheduler=resources.scheduler,
+            on_callback_error=lambda: failures.put(str(sys.exc_info()[1])),
+        ).subscribe(on_next)
+    )
     source.on_next(0)
     first_value, first_worker = received.get(timeout=2.0)
-    assert resources.submitted.get(timeout=2.0) == "next"
-    source.on_next(1)
-    assert resources.submitted.get(timeout=2.0) == "next"
-    release.set()
-    join_worker(first_worker)
     assert failures.get(timeout=2.0) == "callback failed"
-    assert received.empty()
 
-    source.on_next(2)
-    recovered_value, recovered_worker = received.get(timeout=2.0)
-    assert resources.waiting.get(timeout=2.0) == (recovered_worker, None)
+    source.on_next(1)
+    second_value, second_worker = received.get(timeout=2.0)
 
-    assert (first_value, recovered_value) == (0, 2)
-    assert recovered_worker is not first_worker
+    assert (first_value, second_value) == (0, 1)
+    assert second_worker is first_worker
+    assert failures.empty()
+
+
+def test_backpressure_reports_source_error_without_handler(backpressure_resources) -> None:
+    resources = backpressure_resources
+    source = resources.own(Subject())
+    received = Queue()
+    failures = Queue()
+    resources.own(
+        backpressure(
+            source,
+            scheduler=resources.scheduler,
+            on_callback_error=lambda: failures.put(str(sys.exc_info()[1])),
+        ).subscribe(ThreadReportingSink(received).on_next)
+    )
+    source.on_next(1)
+    worker = received.get(timeout=2.0)
+
+    source.on_error(RuntimeError("source failed"))
+
+    assert failures.get(timeout=2.0) == "source failed"
+    join_worker(worker)
 
 
 def test_getter_streaming_blocking() -> None:

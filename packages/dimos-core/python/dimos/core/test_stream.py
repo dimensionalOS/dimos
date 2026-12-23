@@ -24,12 +24,14 @@ import pytest
 from dimos.core.coordination.python_worker import Actor
 from dimos.core.core import rpc
 from dimos.core.module import Module
-from dimos.core.stream import In, Out, RemoteOut
+from dimos.core.stream import In, Out, RemoteOut, Transport
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
+from dimos.utils import callback_guard
+from dimos.utils.callback_guard import CALLBACK_RAISED
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -305,6 +307,85 @@ def test_out_publish_reaches_subscribers_after_one_unsubscribes_mid_publish() ->
     out.publish(2)
 
     assert received == [1, 2]
+
+
+class LoopbackTransport(Transport[int]):
+    """Hands what is broadcast to its subscribers, on the thread of the caller."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[Callable[[int], Any]] = []
+
+    def broadcast(self, selfstream: Any, value: int) -> None:
+        for callback in self.callbacks:
+            callback(value)
+
+    def subscribe(self, callback: Callable[[int], Any], selfstream: Any = None) -> Any:
+        self.callbacks.append(callback)
+        return lambda: self.callbacks.remove(callback)
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+@pytest.fixture
+def callback_records(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    logger = SimpleNamespace(
+        error=lambda event, **fields: records.append({"event": event, **fields})
+    )
+    monkeypatch.setattr(callback_guard, "logger", logger)
+    return records
+
+
+def _raise(msg: int) -> None:
+    raise ValueError(f"No {msg}")
+
+
+def test_out_publish_survives_a_subscriber_that_raises(
+    callback_records: list[dict[str, Any]],
+) -> None:
+    out: Out[int] = Out(int, "numbers")
+    received: list[int] = []
+    out.subscribe(_raise)
+    out.subscribe(received.append)
+
+    out.publish(1)
+
+    assert received == [1]
+    assert (out.callbacks.calls, out.callbacks.failures) == (2, 1)
+    assert callback_records == [
+        {
+            "event": CALLBACK_RAISED,
+            "module": None,
+            "stream": "numbers",
+            "callback": "_raise",
+            "failures": 1,
+            "exc_info": True,
+        }
+    ]
+
+
+def test_in_logs_a_subscriber_that_raises_and_calls_the_next_one(
+    callback_records: list[dict[str, Any]],
+) -> None:
+    owner = SimpleNamespace(config=SimpleNamespace(instance_name="left/camera"))
+    transport = LoopbackTransport()
+    numbers: In[int] = In(int, "numbers", owner, transport)
+    received: list[int] = []
+    numbers.subscribe(_raise)
+    numbers.subscribe(received.append)
+
+    transport.publish(1)
+    transport.publish(2)
+
+    assert received == [1, 2]
+    assert (numbers.callbacks.calls, numbers.callbacks.failures) == (4, 2)
+    assert [(r["module"], r["stream"], r["failures"]) for r in callback_records] == [
+        ("left/camera", "numbers", 1)
+    ]
 
 
 def test_module_stream_crosses_processes_as_a_remote_handle() -> None:

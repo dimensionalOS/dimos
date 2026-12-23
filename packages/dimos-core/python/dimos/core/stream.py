@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import enum
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -33,6 +34,7 @@ from reactivex.scheduler import TimeoutScheduler
 
 from dimos.core.resource import Resource
 from dimos.utils import colors
+from dimos.utils.callback_guard import CallbackGuard
 from dimos.utils.logging_config import setup_logger
 import dimos.utils.reactive as reactive
 from dimos.utils.reactive import backpressure
@@ -79,7 +81,9 @@ class ObservableMixin(Generic[T]):
     # default return is backpressured because most
     # use cases will want this by default
     def observable(self) -> Observable[T]:
-        return backpressure(self.pure_observable())
+        # A stream logs a subscriber that raises with its own name. A transport has no name.
+        on_callback_error = getattr(self, "_callback_failed", None)
+        return backpressure(self.pure_observable(), on_callback_error=on_callback_error)
 
 
 class State(enum.Enum):
@@ -168,6 +172,7 @@ class Stream(Generic[T]):
             self._transport = transport
         if not hasattr(self, "_transport"):
             self._transport = None
+        self.callbacks = CallbackGuard()
 
     @property
     def type_name(self) -> str:
@@ -195,6 +200,28 @@ class Stream(Generic[T]):
     def stop(self) -> None:
         if self._transport is not None:
             self._transport.stop()
+
+    def _call(self, callback: Callable[[T], Any], msg: T) -> None:
+        """Call a subscriber. What it raises is logged, and does not reach the caller."""
+        self.callbacks.count_call()
+        try:
+            callback(msg)
+        except Exception:
+            self._callback_failed(callback)
+
+    def _callback_failed(self, callback: Callable[[T], Any] | None = None) -> None:
+        """Count and log the exception that is being handled, raised by a subscriber."""
+        fields = {"module": _module_name(self.owner), "stream": self.name}
+        if callback is not None:
+            fields["callback"] = getattr(callback, "__qualname__", None) or repr(callback)
+        self.callbacks.failed(**fields)
+
+
+def _module_name(owner: Any) -> str | None:
+    if owner is None:  # no module, or one that has stopped
+        return None
+    config = getattr(owner, "config", None)
+    return getattr(config, "instance_name", None) or type(owner).__name__
 
 
 class Out(Stream[T], ObservableMixin[T]):
@@ -230,7 +257,7 @@ class Out(Stream[T], ObservableMixin[T]):
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):
-            cb(msg)
+            self._call(cb, msg)
 
     def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
         self._subscribers.append(cb)
@@ -322,7 +349,7 @@ class IO(Stream[T], ObservableMixin[T]):
 
     # returns unsubscribe function
     def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
-        return self.transport.subscribe(cb, self)
+        return self.transport.subscribe(partial(self._call, cb), self)
 
 
 # representation of an IO port outside of the module
@@ -374,7 +401,7 @@ class In(Stream[T], ObservableMixin[T]):
 
     # returns unsubscribe function
     def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
-        return self.transport.subscribe(cb, self)
+        return self.transport.subscribe(partial(self._call, cb), self)
 
 
 # representation of input outside of module
