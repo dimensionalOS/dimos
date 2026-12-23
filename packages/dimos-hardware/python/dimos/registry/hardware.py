@@ -17,6 +17,7 @@
 
 all_blueprints: dict[str, str] = {
     "demo-camera": "dimos.hardware.sensors.camera.module:demo_camera",
+    "demo-esp32-gesture": "dimos.hardware.controllers.esp32_gesture.blueprints.demo_esp32_gesture:demo_esp32_gesture",
     "demo-mid360-pcap-replay": "dimos.hardware.sensors.lidar.livox.livox_blueprints:demo_mid360_pcap_replay",
     "demo-virtual-mid360-pointlio": "dimos.hardware.sensors.lidar.virtual_mid360.blueprints:demo_virtual_mid360_pointlio",
     "mid360": "dimos.hardware.sensors.lidar.livox.livox_blueprints:mid360",

@@ -3054,6 +3054,7 @@ name = "dimos-hardware"
 version = "0.1.0"
 source = { editable = "packages/dimos-hardware/python" }
 dependencies = [
+    { name = "bleak" },
     { name = "dimos-contracts" },
     { name = "dimos-core" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3080,6 +3081,7 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "bleak", specifier = ">=3.0.2" },
     { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
