@@ -559,11 +559,12 @@ class TestSignalHandler:
         mocker.patch("dimos.core.daemon.detach_stdio", steps.detach_stdio)
         register = mocker.patch("signal.signal")
         mocker.patch("signal.getsignal", return_value=signal.SIG_DFL)
-        install_signal_handlers("run-1", steps.coordinator)
+        received = install_signal_handlers("run-1", steps.coordinator)
         handler = register.call_args_list[-1].args[1]
 
         handler(signal.SIGHUP, None)
 
+        assert received == {signal.SIGHUP}
         # Nothing here waits for a worker. Each is told with its shutdown request.
         assert steps.mock_calls == [
             mocker.call.detach_stdio(or_devnull=True),
@@ -978,14 +979,13 @@ def test_run_coordinator_serves_and_leaves_the_registry_alone(
     monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
     coordinator = mock.MagicMock()
     coordinator.health_check.return_value = True
-    coordinator.shutdown_requested = False
     entry = RunEntry("run-x", os.getpid(), "bp", "now", str(tmp_path))
     entry.save()
     readiness: list[bool] = []
     with (
         mock.patch("dimos.core.coordination.module_coordinator.ModuleCoordinator.build") as build,
         mock.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog") as watchdog,
-        mock.patch("dimos.core.daemon.install_signal_handlers") as handlers,
+        mock.patch("dimos.core.daemon.install_signal_handlers", return_value=set()) as handlers,
         mock.patch.dict(os.environ, {}, clear=False),
     ):
         build.return_value = coordinator
@@ -1013,26 +1013,47 @@ def test_run_coordinator_serves_and_leaves_the_registry_alone(
     assert entry.registry_path.exists()
 
 
-def test_shutdown_during_startup_stops_modules_without_reporting_ready(
-    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def stopping_coordinator(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> ModuleCoordinator:
     monkeypatch.setenv(DIMOS_RUN_ID_ENV, "starting")
     coordinator = ModuleCoordinator()
     mocker.patch.object(ModuleCoordinator, "build", return_value=coordinator)
     mocker.patch.object(coordinator, "health_check", return_value=True)
     mocker.patch.object(coordinator, "start_rpc_service")
     mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
-    mocker.patch("dimos.core.daemon.install_signal_handlers")
-    stopped = mocker.spy(coordinator, "stop")
-    ready = mocker.stub()
-
     coordinator.shutdown()
+    return coordinator
+
+
+def test_hangup_during_startup_stops_modules_without_reporting_ready(
+    tmp_path: Path, mocker: MockerFixture, stopping_coordinator: ModuleCoordinator
+) -> None:
+    mocker.patch("dimos.core.daemon.install_signal_handlers", return_value={signal.SIGHUP})
+    stopped = mocker.spy(stopping_coordinator, "stop")
+    ready = mocker.stub()
     with pytest.raises(RuntimeError, match="shutdown requested during startup"):
         run_coordinator(
             mocker.Mock(), mocker.Mock(), run_id="starting", log_dir=tmp_path, on_ready=ready
         )
 
     ready.assert_not_called()
+    stopped.assert_called_once_with()
+
+
+def test_replay_that_finishes_during_startup_exits_successfully(
+    tmp_path: Path, mocker: MockerFixture, stopping_coordinator: ModuleCoordinator
+) -> None:
+    # A short replay can request shutdown over RPC as soon as the service starts.
+    mocker.patch("dimos.core.daemon.install_signal_handlers", return_value=set())
+    stopped = mocker.spy(stopping_coordinator, "stop")
+    ready = mocker.stub()
+    run_coordinator(
+        mocker.Mock(), mocker.Mock(), run_id="starting", log_dir=tmp_path, on_ready=ready
+    )
+
+    ready.assert_called_once_with(stopping_coordinator)
     stopped.assert_called_once_with()
 
 

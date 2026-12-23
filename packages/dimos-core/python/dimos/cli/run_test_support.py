@@ -106,7 +106,6 @@ def stubbed_run(
 
     class FakeCoordinator:
         n_modules = 1
-        shutdown_requested = False
         transports: dict[tuple[str, type], Any] = {}
 
         @classmethod
@@ -166,7 +165,7 @@ def stubbed_run(
     monkeypatch.setattr(run_registry, "cleanup_stale", lambda: 0)
     monkeypatch.setattr(run_registry, "generate_run_id", lambda name: f"test-{name}")
     monkeypatch.setattr(process_lifecycle, "spawn_watchdog", lambda *args, **kwargs: None)
-    monkeypatch.setattr(core_daemon, "install_signal_handlers", lambda *args, **kwargs: None)
+    monkeypatch.setattr(core_daemon, "install_signal_handlers", lambda *args, **kwargs: set())
     monkeypatch.setattr(lifecycle, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(logging_config, "set_run_log_dir", lambda path: None)
     monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", blueprints.__getitem__)

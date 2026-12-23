@@ -211,10 +211,6 @@ class ModuleCoordinator(Resource):
         """Used by clients to check if the coordinator is alive and responsive."""
         return "pong"
 
-    @property
-    def shutdown_requested(self) -> bool:
-        return self._shutdown_event.is_set()
-
     def shutdown(self, *, requesting_module: str | None = None) -> None:
         """Unblock loop(). A module requesting shutdown must belong to this stack."""
         if requesting_module is not None:

@@ -135,8 +135,8 @@ def install_signal_handlers(
     coordinator: ModuleCoordinator,
     *,
     sigint: bool = True,
-) -> None:
-    """Install SIGTERM/SIGINT/SIGHUP handlers that request shutdown through the main loop.
+) -> set[int]:
+    """Request shutdown on SIGTERM/SIGINT/SIGHUP and return the set the handlers update.
 
     When `sigint` is False, SIGINT keeps the caller's handler. CLI runs handle
     all three signals in all modes. Under `nohup`, SIGHUP stays ignored.
@@ -145,7 +145,10 @@ def install_signal_handlers(
     multiprocessing's resource tracker before its owning interpreter cleans up.
     """
 
+    received: set[int] = set()
+
     def _shutdown(signum: int, frame: object) -> None:
+        received.add(signum)
         logger.info("Received signal, shutting down", signal=signum, run_id=run_id)
         coordinator.shutdown()
 
@@ -162,6 +165,7 @@ def install_signal_handlers(
         signal.signal(signal.SIGINT, _shutdown)
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
         signal.signal(signal.SIGHUP, _hangup)
+    return received
 
 
 def run_coordinator(
@@ -219,7 +223,7 @@ def run_coordinator(
         except BaseException:
             coordinator.stop()
             raise
-        install_signal_handlers(run_id, coordinator, sigint=sigint)
+        shutdown_signals = install_signal_handlers(run_id, coordinator, sigint=sigint)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         # Nothing took its place: the build failed.
@@ -229,7 +233,8 @@ def run_coordinator(
         # The run was built for a terminal that is gone by now.
         signal.raise_signal(signal.SIGHUP)
     try:
-        if coordinator.shutdown_requested:
+        # A short replay can already have finished and requested a normal shutdown over RPC.
+        if shutdown_signals:
             raise RuntimeError("shutdown requested during startup")
         if on_ready is not None:
             on_ready(coordinator)
