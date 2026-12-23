@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import type { DimosRun } from "#dimos/agents/shared/protocol/runtime/runs.ts";
-import { RunWatcher } from "#dimos/agents/harness/dimos/runs.ts";
+import { RunWatcher, readRuns } from "#dimos/agents/harness/dimos/runs.ts";
 import { join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
-function runFile(dir: string, runId: string, pid: number, startedAt: string): void {
+function runFile(dir: string, runId: string, pid: number, startedAt: string, pidIdentity?: string | null): void {
   const entry = {
     run_id: runId,
     pid,
@@ -17,9 +17,34 @@ function runFile(dir: string, runId: string, pid: number, startedAt: string): vo
     cli_args: [],
     config_overrides: {},
     original_argv: ["dimos", "run", "unitree-go2"],
+    pid_identity: pidIdentity,
   };
   writeFileSync(join(dir, `${runId}.json`), JSON.stringify(entry, null, 2));
 }
+
+test("a pid that went to another process is not a live run", { skip: process.platform !== "linux" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "dimos-runs-"));
+  try {
+    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const startTicks = readFileSync("/proc/self/stat", "latin1").split(") ").at(-1)?.split(" ")[19];
+    const startedAt = "2026-10-19T12:00:00+00:00";
+    runFile(dir, "1-same-process", process.pid, startedAt, `${bootId}:${startTicks}`);
+    runFile(dir, "2-another-boot", process.pid, startedAt, `00000000-0000-0000-0000-000000000000:${startTicks}`);
+    runFile(dir, "3-another-start", process.pid, startedAt, `${bootId}:1`);
+    runFile(dir, "4-older-dimos", process.pid, startedAt, null);
+    assert.deepEqual(
+      readRuns(dir).map((run) => [run.runId, run.alive]),
+      [
+        ["1-same-process", true],
+        ["2-another-boot", false],
+        ["3-another-start", false],
+        ["4-older-dimos", true],
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("run files are read with pid liveness, and a new file reaches listeners", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dimos-runs-"));
