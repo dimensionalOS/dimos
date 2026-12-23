@@ -146,17 +146,18 @@ last win.
 
 Both need the same repair.
 
-The clean fix is a new virtual environment. To repair the one you have:
+The clean fix is a new virtual environment. To repair the one you have, run `pip list`
+first. Locate the matching wheel for each installed `dimos-*` package, including dependencies
+such as `dimos-contracts`. If those wheels are in `./wheels` and the environment has core,
+contracts and mapping installed, run:
 
 ```sh skip
 pip uninstall dimos
-pip install --force-reinstall --no-deps dimos-core dimos-contracts dimos-mapping
+pip install --no-index --find-links ./wheels --force-reinstall --no-deps dimos-core dimos-contracts dimos-mapping
 ```
 
-The uninstall deletes every file that the old package listed, and the new packages wrote the
-same files. So name every `dimos-*` package of the environment in the second command,
-including ones that another package required, such as `dimos-contracts`. `pip list` shows
-them.
+Use your wheel directory and package list in the second command. Uninstalling the old
+package deletes files shared with the new packages. Reinstalling their wheels restores them.
 
 Do not run `pip install -U dimos`. No newer `dimos` exists.
 

@@ -176,10 +176,10 @@ class MyConfig(NativeModuleConfig):
     log_format: LogFormat = LogFormat.TEXT
 ```
 
-With `LogFormat.JSON`, the module will parse each line as JSON and feed the key-value pairs into structlog. The `event` key becomes the log message:
+With `LogFormat.JSON`, the module uses `message` as the log text. In this example, `device` and `baud` become structured fields:
 
 ```json
-{"event": "sensor initialized", "device": "/dev/ttyUSB0", "baud": 115200}
+{"message": "sensor initialized", "device": "/dev/ttyUSB0", "baud": 115200}
 ```
 
 Malformed lines fall back to plain text logging.
