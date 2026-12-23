@@ -82,6 +82,7 @@ class PhoneTeleopModule(Module):
     """
 
     config: PhoneTeleopConfig
+    _uses_gyro = True
 
     # Output: velocity command to robot
     twist_output: Out[TwistStamped]
@@ -116,7 +117,8 @@ class PhoneTeleopModule(Module):
         @self._web_server.app.get("/teleop", response_class=HTMLResponse)
         async def teleop_index() -> HTMLResponse:
             index_path = STATIC_DIR / "index.html"
-            return HTMLResponse(content=index_path.read_text())
+            gyro = "on" if self._uses_gyro else "off"
+            return HTMLResponse(content=index_path.read_text().replace("{{gyro}}", gyro))
 
         if STATIC_DIR.is_dir():
             self._web_server.app.mount(

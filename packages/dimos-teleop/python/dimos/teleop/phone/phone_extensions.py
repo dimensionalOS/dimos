@@ -36,6 +36,7 @@ class SimplePhoneTeleop(PhoneTeleopModule):
     """
 
     cmd_vel: Out[Twist]
+    _uses_gyro = False
 
     @rpc
     def start(self) -> None:

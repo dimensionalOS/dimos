@@ -123,9 +123,12 @@
         #teleop-btn.active {
             background-color: #0077b6;
         }
+        body[data-gyro="off"] .gyro {
+            display: none;
+        }
     </style>
 </head>
-<body>
+<body data-gyro="{{gyro}}">
     <h1>DimOS Phone Teleop</h1>
 
     <!-- Status Badges -->
@@ -154,10 +157,10 @@
             <div class="data-value" id="ori-p">0.0&deg;</div>
             <div class="data-value" id="ori-y">0.0&deg;</div>
 
-            <div class="data-label">Gyro</div>
-            <div class="data-value" id="gyro-x">0.0</div>
-            <div class="data-value" id="gyro-y">0.0</div>
-            <div class="data-value" id="gyro-z">0.0</div>
+            <div class="data-label gyro">Gyro</div>
+            <div class="data-value gyro" id="gyro-x">0.0</div>
+            <div class="data-value gyro" id="gyro-y">0.0</div>
+            <div class="data-value gyro" id="gyro-z">0.0</div>
         </div>
     </div>
 
@@ -171,6 +174,7 @@
         // State
         // ============================================
         let sensorsActive = false;
+        const useGyro = document.body.dataset.gyro !== 'off';
 
         // Raw sensor values
         let orientation = { roll: 0, pitch: 0, yaw: 0 };   // from DeviceOrientation (degrees)
@@ -203,7 +207,7 @@
                     return;
                 }
             }
-            if (typeof DeviceMotionEvent !== 'undefined' &&
+            if (useGyro && typeof DeviceMotionEvent !== 'undefined' &&
                 typeof DeviceMotionEvent.requestPermission === 'function') {
                 const motPerm = await DeviceMotionEvent.requestPermission();
                 if (motPerm !== 'granted') {
@@ -213,7 +217,7 @@
             }
 
             window.addEventListener('deviceorientation', onOrientation);
-            window.addEventListener('devicemotion', onMotion);
+            if (useGyro) window.addEventListener('devicemotion', onMotion);
 
             sensorsActive = true;
             $('sensor-status').textContent = 'Sensors: active';
@@ -329,7 +333,7 @@
         function sendData() {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
             // The timer limits the send rate. Only sensor events make a new sample.
-            if (!newOrientation || !newMotion) return;
+            if (!newOrientation || (useGyro && !newMotion)) return;
             newOrientation = newMotion = false;
 
             const nowMs = Date.now();
