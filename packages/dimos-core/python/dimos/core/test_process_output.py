@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -29,8 +31,10 @@ def _run(folder: Path, code: str) -> None:
             sys.executable,
             "-c",
             "import atexit, logging, os, signal, subprocess, sys, threading\n"
+            "from pathlib import Path\n"
             "import psutil\n"
             "from dimos.core import process_output\n"
+            "from dimos.utils.testing.waiting import wait_until\n"
             "from dimos.utils.logging_config import setup_logger\n" + code,
         ],
         env=os.environ | {"DIMOS_RUN_LOG_DIR": str(folder), "DIMOS_LOG_LEVEL": "INFO"},
@@ -126,6 +130,36 @@ os.write(2, b"parent")
     assert active.read_bytes() == b"childparent"
 
 
+def test_a_failed_rotation_is_retried_on_the_next_chunk(tmp_path: Path) -> None:
+    active = tmp_path / "stdio-x.log"
+    with active.open("a+b") as output:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+import os, sys
+from dimos.core import process_output_writer
+
+truncate = os.ftruncate
+def fail_once(fd, size):
+    os.ftruncate = truncate
+    raise OSError("cannot truncate")
+
+os.ftruncate = fail_once
+process_output_writer.drain(sys.argv[1], 4)
+""",
+                str(active),
+            ],
+            input=b"prev" + b"drop" + b"last",
+            stdout=output,
+            check=True,
+            timeout=10,
+        )
+    assert active.read_bytes() == b"last"
+    assert (tmp_path / "stdio-x.log.1").read_bytes() == b"prev"
+
+
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 def test_print_does_not_raise_on_a_full_disk(tmp_path: Path) -> None:
     (tmp_path / "stdio-x.log").symlink_to("/dev/full")
@@ -169,6 +203,43 @@ print("last words", end="")
     )
     assert (tmp_path / "reaped").exists()
     assert (tmp_path / "stdio-x.log").read_text() == "last words"
+
+
+def test_an_early_writer_exit_is_reaped_and_reported_while_running(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.redirect_output("x")
+writer, = psutil.Process().children()
+writer.kill()
+log = Path(os.environ["DIMOS_RUN_LOG_DIR"]) / "main.jsonl"
+wait_until(lambda: log.exists() and "Output writer exited" in log.read_text(), timeout=5)
+wait_until(lambda: not writer.is_running(), timeout=5)
+print("the worker continues", flush=True)
+""",
+    )
+    records = (tmp_path / "main.jsonl").read_text().splitlines()
+    [failure] = [json.loads(line) for line in records if "Output writer exited" in line]
+    assert failure["file"] == "stdio-x.log"
+    assert failure["exit_code"] == -signal.SIGKILL
+
+
+def test_shutdown_leaves_a_reused_stdout_alone(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.redirect_output("x")
+reader, sender = os.pipe()
+os.dup2(sender, 1)
+process_output.begin_shutdown()
+assert not os.get_blocking(2)
+assert os.get_blocking(1)
+process_output.close_output()
+assert os.path.samestat(os.fstat(1), os.fstat(sender))
+os.close(reader)
+os.close(sender)
+""",
+    )
 
 
 def test_a_stalled_writer_does_not_block_shutdown(tmp_path: Path) -> None:

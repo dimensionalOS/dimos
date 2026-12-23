@@ -40,11 +40,11 @@ def drain(path: str, limit: int) -> None:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     remaining = limit - os.fstat(1).st_size
     while data := os.read(0, min(_READ_SIZE, remaining if remaining > 0 else limit)):
-        if remaining <= 0:
-            rotate(1, path, limit)
-            remaining = limit
-        # A full disk must not block or break a module's stdout.
+        # A disk error loses this chunk. Retry a failed rotation on the next one.
         with suppress(OSError):
+            if remaining <= 0:
+                rotate(1, path, limit)
+                remaining = limit
             remaining -= os.write(1, data)
 
 

@@ -23,15 +23,24 @@ import socket
 import struct
 import subprocess
 import sys
-from typing import IO, Any
+from threading import Thread
+from typing import Any, NamedTuple
 
 from dimos.core import process_output_writer
-from dimos.utils.logging_config import turn_console_off
+from dimos.utils.logging_config import setup_logger, turn_console_off
+
+logger = setup_logger()
 
 OUTPUT_LIMIT = 20 * 1024 * 1024
 
+
+class _Writer(NamedTuple):
+    process: subprocess.Popen[bytes]
+    sender: socket.socket
+
+
 _redirected = False
-_writer: subprocess.Popen[bytes] | None = None
+_writer: _Writer | None = None
 
 
 class _LossyFile(io.FileIO):
@@ -55,22 +64,30 @@ def redirect_output(process_name: str, *, or_devnull: bool = False) -> None:
     With `or_devnull`, the output is thrown away if the file cannot be opened. That is for
     a process whose terminal is gone, where a print() must not raise.
     """
-    global _redirected
+    global _redirected, _writer
     if _redirected:
         return
     path = _output_path(process_name)
     try:
-        stream = _start_writer(path)
+        _writer = _start_writer(path)
     except OSError:
         if not or_devnull:
             raise
-        stream = open(os.devnull, "wb")
     _redirected = True
     turn_console_off()
     _flush_output()
-    with stream:
-        os.dup2(stream.fileno(), 1)
-        os.dup2(stream.fileno(), 2)
+    if _writer is None:
+        with open(os.devnull, "wb") as sink:
+            _redirect_to(sink.fileno())
+    else:
+        _redirect_to(_writer.sender.fileno())
+        atexit.register(close_output)
+        Thread(target=_watch_writer, args=(_writer, path), daemon=True).start()
+
+
+def _redirect_to(fd: int) -> None:
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
     sys.stdout = _open_stream(1)
     sys.stderr = _open_stream(2)
 
@@ -84,8 +101,7 @@ def _flush_output() -> None:
         sys.stderr.flush()
 
 
-def _start_writer(path: Path) -> IO[bytes]:
-    global _writer
+def _start_writer(path: Path) -> _Writer:
     # Open here so a daemon that cannot create its log reports startup failure.
     with path.open("a+b") as output:
         reader, sender = socket.socketpair()
@@ -93,7 +109,7 @@ def _start_writer(path: Path) -> IO[bytes]:
             # A write already in progress when shutdown starts must also unblock. The
             # kernel timeout (timeval, 100 ms) applies to native writes and children too.
             sender.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 0, 100_000))
-            _writer = subprocess.Popen(
+            process = subprocess.Popen(
                 [
                     sys.executable,
                     "-I",
@@ -107,16 +123,24 @@ def _start_writer(path: Path) -> IO[bytes]:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-            atexit.register(close_output)
-            return os.fdopen(sender.detach(), "wb")
+            # Keep our own descriptor. A module can close or reuse stdout and stderr.
+            return _Writer(process, sender.dup())
+
+
+def _watch_writer(writer: _Writer, path: Path) -> None:
+    code = writer.process.wait()
+    if _writer is writer:
+        logger.error(
+            "Output writer exited unexpectedly. Further output will be lost.",
+            file=path.name,
+            exit_code=code,
+        )
 
 
 def begin_shutdown() -> None:
     """Keep stop hooks running even when the log writer is stalled."""
     if _writer is not None:
-        # Both descriptors share one socket. A module may have closed stdout.
-        with contextlib.suppress(OSError):
-            os.set_blocking(1, False)
+        _writer.sender.setblocking(False)
 
 
 def close_output() -> None:
@@ -127,16 +151,16 @@ def close_output() -> None:
     begin_shutdown()
     writer, _writer = _writer, None
     _flush_output()
-    with open(os.devnull, "wb") as sink:
-        os.dup2(sink.fileno(), 1)
-        os.dup2(sink.fileno(), 2)
+    # Send EOF even if a child inherited the socket. Leave reused descriptors alone.
+    with writer.sender, contextlib.suppress(OSError):
+        writer.sender.shutdown(socket.SHUT_WR)
     try:
-        writer.wait(timeout=1.0)
+        writer.process.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
-        # A child may still hold the socket open, or the filesystem may have stalled.
-        writer.kill()
+        # A stalled filesystem must not hold up shutdown.
+        writer.process.kill()
         with contextlib.suppress(subprocess.TimeoutExpired):
-            writer.wait(timeout=1.0)
+            writer.process.wait(timeout=1.0)
 
 
 def is_redirected() -> bool:
