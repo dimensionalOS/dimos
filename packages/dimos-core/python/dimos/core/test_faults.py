@@ -344,7 +344,10 @@ def test_a_worker_that_dies_is_logged_and_shown_by_status(tmp_path: Path) -> Non
         assert f"worker {death['worker_id']} (PID {worker}), SIGSEGV" in status.stdout
         assert "modules: Faulty" in status.stdout
         [state] = RunState.load_all(run.log_dir)
-        assert {tuple(w.modules): w.exit is not None for w in state.workers} == {
+        assert {
+            tuple(worker_state.modules): worker_state.exit is not None
+            for worker_state in state.workers
+        } == {
             ("Ticker",): False,
             ("Faulty",): True,
             ("SlowStop",): False,

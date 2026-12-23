@@ -172,8 +172,8 @@ class RunEntry:
         registry files written by older dimos versions still load.
         """
         data = json.loads(path.read_text())
-        valid = {f.name for f in fields(cls)}
-        entry = cls(**{k: v for k, v in data.items() if k in valid})
+        valid = {entry_field.name for entry_field in fields(cls)}
+        entry = cls(**{key: value for key, value in data.items() if key in valid})
         if type(entry.pid) is not int or entry.pid <= 0:
             raise ValueError(f"Not a PID: {entry.pid!r}")
         if entry.pid_identity is not None and not isinstance(entry.pid_identity, str):

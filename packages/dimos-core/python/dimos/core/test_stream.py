@@ -392,9 +392,9 @@ def test_in_logs_a_subscriber_that_raises_and_calls_the_next_one(
 
     assert received == [1, 2]
     assert (numbers.callbacks.calls, numbers.callbacks.failures) == (4, 2)
-    assert [(r["module"], r["stream"], r["failures"]) for r in callback_records] == [
-        ("left/camera", "numbers", 1)
-    ]
+    assert [
+        (record["module"], record["stream"], record["failures"]) for record in callback_records
+    ] == [("left/camera", "numbers", 1)]
 
 
 def test_subscribers_of_one_observable_count_a_call_each(
@@ -414,9 +414,9 @@ def test_subscribers_of_one_observable_count_a_call_each(
         scheduler.executor.shutdown(wait=True)
 
     assert (out.callbacks.calls, out.callbacks.failures) == (2, 2)
-    assert [(r["stream"], r["failures"], "callback" in r) for r in callback_records] == [
-        ("numbers", 1, False)
-    ] * 2
+    assert [
+        (record["stream"], record["failures"], "callback" in record) for record in callback_records
+    ] == [("numbers", 1, False)] * 2
 
 
 def test_module_stream_crosses_processes_as_a_remote_handle() -> None:

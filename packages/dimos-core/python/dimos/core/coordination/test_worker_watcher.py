@@ -140,8 +140,8 @@ def test_an_exit_that_was_asked_for_is_not_a_death(
         _wait_for_workers(
             state_dir,
             [
-                WorkerState(id=w.worker_id, pid=w.started_pid, modules=["SimpleModule"])
-                for w in manager.workers
+                WorkerState(id=worker.worker_id, pid=worker.started_pid, modules=["SimpleModule"])
+                for worker in manager.workers
             ],
         )
         # Its worker is left empty, and is shut down.
@@ -270,7 +270,9 @@ def test_a_worker_that_outlives_the_forkserver_is_watched_by_its_pid(state_dir: 
     with capture_logs() as logs:
         watcher.start()
         try:
-            wait_until(lambda: any(e["event"] == FORKSERVER_DIED for e in logs), timeout=5)
+            wait_until(
+                lambda: any(record["event"] == FORKSERVER_DIED for record in logs), timeout=5
+            )
             _wait_for_workers(state_dir, [WorkerState(id=7, pid=process.pid, modules=["orphan"])])
             assert _deaths(logs) == []
 
@@ -286,7 +288,7 @@ def test_a_worker_that_outlives_the_forkserver_is_watched_by_its_pid(state_dir: 
     [death] = _deaths(logs)
     assert (death["pid"], death["exit_code"], death["signal"]) == (process.pid, 255, None)
     assert "forkserver" in death["hint"]
-    assert len([e for e in logs if e["event"] == FORKSERVER_DIED]) == 1
+    assert len([record for record in logs if record["event"] == FORKSERVER_DIED]) == 1
 
 
 def test_a_state_file_that_could_not_be_written_is_written_later(
@@ -313,7 +315,7 @@ def test_a_state_file_that_could_not_be_written_is_written_later(
         finally:
             watcher.stop()
 
-    assert len([e for e in logs if e["event"] == STATE_NOT_WRITTEN]) == 1
+    assert len([record for record in logs if record["event"] == STATE_NOT_WRITTEN]) == 1
 
 
 def test_a_fragment_of_a_hosted_run_keeps_its_own_state_file(

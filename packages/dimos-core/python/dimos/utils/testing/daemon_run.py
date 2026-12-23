@@ -115,7 +115,11 @@ class Run:
         lines = (self.log_dir / "main.jsonl").read_text().splitlines(keepends=True)
         # A process may be halfway through the last line.
         records = [json.loads(line) for line in lines if line.endswith("\n")]
-        return [r for r in records if all(r.get(key) == value for key, value in wanted.items())]
+        return [
+            record
+            for record in records
+            if all(record.get(key) == value for key, value in wanted.items())
+        ]
 
     def wait_for_record(
         self, event: str, *, timeout: float = HUNG_TEST_TIMEOUT, **fields: Any
