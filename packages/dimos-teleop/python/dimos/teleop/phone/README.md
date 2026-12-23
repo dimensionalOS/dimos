@@ -18,6 +18,8 @@ dimos run teleop-phone         # Generic ground robot
 
 Open `https://<host-ip>:8444/teleop` on phone. Accept cert, allow sensors, connect, hold to drive.
 
+The robot stops when the phone disconnects, or sends nothing for `input_timeout_s` (0.5 s). The module disengages and publishes a zero twist.
+
 ## Subclassing
 
 | Method | Purpose |

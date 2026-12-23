@@ -30,6 +30,7 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field
 
 from dimos.constants import WRITE_ROOT
 from dimos.core.core import rpc
@@ -54,6 +55,8 @@ class PhoneTeleopConfig(ModuleConfig):
     linear_gain: float = 1.0 / 30.0  # Gain: maps degrees of tilt to m/s. 30 deg -> 1.0 m/s
     angular_gain: float = 1.0 / 30.0  # Gain: maps gyro deg/s to rad/s. 30 deg/s -> 1.0 rad/s
     server_port: int = 8444
+    # The phone sends at 50 Hz. Input older than this stops the robot.
+    input_timeout_s: float = Field(default=0.5, gt=0)
 
 
 class PhoneTeleopModule(Module):
@@ -78,6 +81,7 @@ class PhoneTeleopModule(Module):
         self._teleop_button: bool = False
         self._current_sensors: TwistStamped | None = None
         self._initial_sensors: TwistStamped | None = None
+        self._last_input: float | None = None  # time.monotonic() of the last message
         self._lock = threading.RLock()
 
         # Control loop
@@ -126,6 +130,9 @@ class PhoneTeleopModule(Module):
                 logger.info("Phone client disconnected")
             except Exception:
                 logger.exception("WebSocket error")
+            finally:
+                with self._lock:
+                    self._drop_input("the phone disconnected")
 
     @rpc
     def start(self) -> None:
@@ -155,17 +162,33 @@ class PhoneTeleopModule(Module):
         self._initial_sensors = None
         logger.info("Phone teleop disengaged")
 
+    def _drop_input(self, reason: str) -> None:
+        """Forget what the phone sent and stop the robot. Assumes self._lock is held.
+
+        The held button would otherwise keep its last value, and the control loop
+        would keep publishing the last twist.
+        """
+        self._teleop_button = False
+        self._current_sensors = None
+        self._last_input = None
+        if self._is_engaged:
+            logger.warning("Phone teleop stops the robot", reason=reason)
+            self._disengage()
+            self._publish_msg(TwistStamped(frame_id="phone"))
+
     def _on_sensors_bytes(self, data: bytes) -> None:
         """Decode raw LCM bytes into TwistStamped and update sensor state."""
         msg = TwistStamped.lcm_decode(data)
         with self._lock:
             self._current_sensors = msg
+            self._last_input = time.monotonic()
 
     def _on_button_bytes(self, data: bytes) -> None:
         """Decode raw LCM bytes into Bool and update button state."""
         msg = Bool.lcm_decode(data)
         with self._lock:
             self._teleop_button = bool(msg.data)
+            self._last_input = time.monotonic()
 
     def _start_server(self) -> None:
         """Start the embedded FastAPI server with HTTPS in a daemon thread."""
@@ -217,6 +240,12 @@ class PhoneTeleopModule(Module):
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
             with self._lock:
+                last_input = self._last_input
+                if (
+                    last_input is not None
+                    and time.monotonic() - last_input > self.config.input_timeout_s
+                ):
+                    self._drop_input(f"no input for {self.config.input_timeout_s} s")
                 self._handle_engage()
 
                 if self._is_engaged:
