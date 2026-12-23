@@ -114,7 +114,8 @@ def command(text: str) -> None:
     messages, its setup's output, an agent's commands and findings.
     """
     global pause
-    resume = f"::{pause}::\n" if pause else ""
+    # The resume starts a line of its own: output that ended mid-line would swallow it.
+    resume = f"\n::{pause}::\n" if pause else ""
     pause = secrets.token_hex(16)
     log(f"{resume}{text}\n::stop-commands::{pause}")
 
