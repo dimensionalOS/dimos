@@ -43,6 +43,7 @@ from dimos.core.coordination.module_coordinator import (
     _check_requirements,
     _deploy_all_modules,
     _materialize_transports,
+    _validate_zenoh_discovery,
     _verify_no_conflicts_with_existing,
     check_module_dependencies,
     resolve_module_refs,
@@ -1693,3 +1694,223 @@ def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
     assert waits[0] == waits[1]
     assert proxy.get_stream_descriptors.calls == 1
     assert listings == [[slow._replace(module="slow")]] * 2
+
+
+@pytest.mark.parametrize(
+    ("n_workers", "zenoh_connect"),
+    [(2, ""), (2, " , "), (0, "")],
+    ids=["multi-worker", "blank-connect", "zero-workers-with-module"],
+)
+def test_build_rejects_unreachable_zenoh_peer_discovery_before_starting(
+    mocker: MockerFixture, n_workers: int, zenoh_connect: str
+) -> None:
+    from dimos.core.global_config import global_config
+
+    start = mocker.patch.object(ModuleCoordinator, "start")
+    previous_multicast = global_config.zenoh_multicast
+    blueprint = autoconnect(ModuleA.blueprint()).global_config(
+        transport="zenoh",
+        n_workers=n_workers,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_gossip=True,
+        zenoh_connect=zenoh_connect,
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        ModuleCoordinator.build(blueprint)
+
+    start.assert_not_called()
+    assert global_config.zenoh_multicast is previous_multicast
+
+
+def test_start_allows_idle_pool_and_deploy_rejects_unreachable_zenoh_peer_discovery(
+    mocker: MockerFixture,
+) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            transport="zenoh",
+            n_workers=1,
+            zenoh_mode="peer",
+            zenoh_multicast=False,
+            zenoh_gossip=True,
+            zenoh_connect="",
+            robot_ip=None,
+            robot_ips=None,
+            viewer="none",
+        )
+    )
+    manager_start = mocker.patch.object(coordinator._managers["python"], "start")
+    manager_deploy = mocker.patch.object(coordinator._managers["python"], "deploy")
+
+    coordinator.start()
+    manager_start.assert_called_once()
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        coordinator.deploy(ModuleA, coordinator._global_config)
+
+    manager_deploy.assert_not_called()
+
+
+def test_load_blueprint_rejects_unreachable_zenoh_peer_discovery_without_mutating_config(
+    mocker: MockerFixture,
+) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            n_workers=0,
+            viewer="none",
+            zenoh_multicast=True,
+            serve_coordinator_rpc=True,
+        )
+    )
+    coordinator.start()
+    add_workers = mocker.patch.object(coordinator._managers["python"], "add_workers")
+    blueprint = autoconnect(ModuleA.blueprint()).global_config(
+        transport="zenoh",
+        n_workers=1,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_gossip=True,
+        zenoh_connect="",
+        serve_coordinator_rpc=False,
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        with pytest.raises(ValueError, match="zenoh_multicast=False"):
+            coordinator.load_blueprint(blueprint)
+        add_workers.assert_not_called()
+        assert coordinator._global_config.zenoh_multicast is True
+        assert coordinator._serve_coordinator_rpc is True
+    finally:
+        coordinator.stop()
+
+
+def test_load_empty_blueprint_allows_multicast_off_with_negative_workers() -> None:
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=0, viewer="none"))
+    coordinator.start()
+    empty_blueprint = autoconnect().global_config(
+        transport="zenoh",
+        n_workers=-1,
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_connect="",
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        coordinator.load_blueprint(empty_blueprint)
+    finally:
+        coordinator.stop()
+
+
+def test_empty_blueprint_rejects_unreachable_zenoh_when_modules_are_deployed() -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(n_workers=0, viewer="none", zenoh_multicast=True)
+    )
+    coordinator.start()
+    coordinator._deployed_modules["ModuleA"] = mocker_proxy = object()  # type: ignore[assignment]
+    empty_blueprint = autoconnect().global_config(
+        transport="zenoh",
+        zenoh_mode="peer",
+        zenoh_multicast=False,
+        zenoh_connect="",
+        robot_ip=None,
+        robot_ips=None,
+    )
+
+    try:
+        with pytest.raises(ValueError, match="zenoh_multicast=False"):
+            coordinator.load_blueprint(empty_blueprint)
+        assert coordinator._global_config.zenoh_multicast is True
+        assert coordinator._deployed_modules["ModuleA"] is mocker_proxy
+    finally:
+        coordinator._deployed_modules.clear()
+        coordinator.stop()
+
+
+def test_restart_module_rejects_unreachable_zenoh_before_unloading(mocker: MockerFixture) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(
+            transport="zenoh",
+            n_workers=0,
+            zenoh_mode="peer",
+            zenoh_multicast=False,
+            zenoh_connect="",
+            robot_ip=None,
+            robot_ips=None,
+            viewer="none",
+        )
+    )
+    coordinator._deployed_modules["ModuleA"] = object()  # type: ignore[assignment]
+    coordinator._instance_classes["ModuleA"] = ModuleA
+    unload = mocker.patch.object(coordinator, "_unload_module")
+
+    with pytest.raises(ValueError, match="zenoh_multicast=False"):
+        coordinator.restart_module("ModuleA", reload_source=False)
+
+    unload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "has_modules"),
+    [
+        ({"transport": "zenoh", "zenoh_multicast": True, "zenoh_connect": ""}, True),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "tcp/127.0.0.1:7447",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+                "robot_ip": "192.168.1.10",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+                "robot_ips": "192.168.1.10,192.168.1.11",
+            },
+            True,
+        ),
+        (
+            {
+                "transport": "zenoh",
+                "zenoh_mode": "client",
+                "zenoh_multicast": False,
+                "zenoh_connect": "",
+            },
+            True,
+        ),
+        ({"transport": "lcm", "zenoh_multicast": False, "zenoh_connect": ""}, True),
+        ({"transport": "zenoh", "zenoh_multicast": False, "zenoh_connect": ""}, False),
+    ],
+    ids=[
+        "multicast-enabled",
+        "explicit-connect",
+        "robot-ip",
+        "robot-ips",
+        "client-mode",
+        "lcm-transport",
+        "no-modules",
+    ],
+)
+def test_validate_zenoh_discovery_allows_reachable_or_empty_configs(
+    kwargs: dict[str, Any], has_modules: bool
+) -> None:
+    defaults: dict[str, Any] = {"viewer": "none", "robot_ip": None, "robot_ips": None}
+    cfg = GlobalConfig(**(defaults | kwargs))
+    _validate_zenoh_discovery(cfg, has_modules=has_modules)

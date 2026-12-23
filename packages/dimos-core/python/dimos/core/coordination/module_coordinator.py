@@ -338,6 +338,7 @@ class ModuleCoordinator(Resource):
     ) -> ModuleProxy:
         if not self._managers:
             raise ValueError("Trying to dimos.deploy before the client has started")
+        _validate_zenoh_discovery(global_config, has_modules=True)
 
         deployed_module = self._managers[module_class.deployment].deploy(
             module_class, global_config, kwargs
@@ -351,6 +352,8 @@ class ModuleCoordinator(Resource):
     def deploy_parallel(self, module_specs: list[ModuleSpec]) -> list[ModuleProxy]:
         if not self._managers:
             raise ValueError("Not started")
+        for _, spec_config, _ in module_specs:
+            _validate_zenoh_discovery(spec_config, has_modules=True)
 
         # Group specs by deployment type, tracking original indices for reassembly
         indices_by_deployment: dict[str, list[int]] = {}
@@ -555,6 +558,11 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config
         )
+        candidate_config = _preview_global_config(global_config, global_values)
+        _validate_zenoh_discovery(
+            candidate_config,
+            has_modules=bool(blueprint.active_blueprints),
+        )
         global_config.update(**global_values)
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
@@ -654,6 +662,11 @@ class ModuleCoordinator(Resource):
         check_module_dependencies(blueprint, parsed_config)
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config, sparse_globals=True
+        )
+        candidate_config = _preview_global_config(self._global_config, global_values)
+        _validate_zenoh_discovery(
+            candidate_config,
+            has_modules=bool(blueprint.active_blueprints or self._deployed_modules),
         )
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
@@ -833,6 +846,7 @@ class ModuleCoordinator(Resource):
             raise NotImplementedError(
                 f"restart_module only supports python deployment, got {module_class.deployment!r}"
             )
+        _validate_zenoh_discovery(self._global_config, has_modules=True)
 
         old_atom = self._deployed_atoms[name]
         kwargs = {**old_atom.kwargs, **(config or {})}
@@ -1180,6 +1194,44 @@ def _validate_module_configs(
         config_fields = module_config_cls(atom).model_fields
         pinned = {key: value for key, value in atom.kwargs.items() if key in config_fields}
         validate_module_config(atom, {**pinned, **module_kwargs.get(atom.name, {})}, g)
+
+
+def _preview_global_config(current: GlobalConfig, global_values: Mapping[str, Any]) -> GlobalConfig:
+    """Return a copy of *current* with *global_values* applied without mutating *current*."""
+    candidate = current.model_copy(deep=True)
+    candidate.update(**global_values)
+    return candidate
+
+
+def _has_zenoh_connect_endpoints(global_config: GlobalConfig) -> bool:
+    """Return True when Zenoh sessions have at least one static connect endpoint."""
+    return any(
+        item.strip()
+        for raw in (
+            global_config.zenoh_connect,
+            global_config.robot_ip or "",
+            global_config.robot_ips or "",
+        )
+        for item in raw.split(",")
+    )
+
+
+def _validate_zenoh_discovery(global_config: GlobalConfig, *, has_modules: bool) -> None:
+    """Reject multi-worker Zenoh peer configs where sibling processes cannot discover each other."""
+    if (
+        not has_modules
+        or global_config.transport != "zenoh"
+        or global_config.zenoh_mode != "peer"
+        or global_config.zenoh_multicast
+        or _has_zenoh_connect_endpoints(global_config)
+    ):
+        return
+    raise ValueError(
+        "Multi-worker Zenoh peer mode cannot discover sibling worker processes with "
+        "zenoh_multicast=False and no connect endpoints. Keep zenoh_multicast=True, "
+        "configure zenoh_connect (or robot_ip/robot_ips), or use zenoh_mode='client' "
+        "with a router."
+    )
 
 
 def _deploy_all_modules(
