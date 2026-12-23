@@ -44,13 +44,20 @@ def redirect_output(process_name: str) -> None:
     """Send stdout and stderr of this process to `stdio-<process_name>.log` in the run folder.
 
     This replaces the file descriptors, so it covers native code and child processes too.
-    Log records are in `main.jsonl` already, so they no longer go to stdout.
+    Log records are in `main.jsonl` already, so they no longer go to stdout. A second call
+    does nothing.
     """
     path = _output_path(process_name)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+    if os.path.sameopenfile(fd, 1) and os.path.sameopenfile(fd, 2):
+        os.close(fd)
+        return
     turn_console_off()
-    sys.stdout.flush()
-    sys.stderr.flush()
+    # A terminal that hung up takes nothing more.
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
+    with contextlib.suppress(OSError):
+        sys.stderr.flush()
     os.dup2(fd, 1)
     os.dup2(fd, 2)
     sys.stdout = _open_stream(1)

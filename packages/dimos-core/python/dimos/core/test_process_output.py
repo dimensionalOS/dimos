@@ -26,7 +26,7 @@ def _run(folder: Path, code: str) -> None:
         [
             sys.executable,
             "-c",
-            "import logging, os, subprocess, sys, time\n"
+            "import logging, os, subprocess, sys, threading, time\n"
             "from dimos.core import process_output\n"
             "from dimos.utils.logging_config import setup_logger\n" + code,
         ],
@@ -128,3 +128,33 @@ print("lost")
 print("lost too", file=sys.stderr, flush=True)
 """,
     )
+
+
+def test_a_second_redirect_does_nothing(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.redirect_output("x")
+stdout, threads = sys.stdout, threading.active_count()
+process_output.redirect_output("x")
+assert (sys.stdout, threading.active_count()) == (stdout, threads)
+""",
+    )
+
+
+def test_output_that_the_terminal_no_longer_takes_does_not_stop_the_redirect(
+    tmp_path: Path,
+) -> None:
+    _run(
+        tmp_path,
+        """
+class HungUp:
+    def flush(self):
+        raise OSError(5, "Input/output error")
+
+sys.stdout = sys.stderr = HungUp()
+process_output.redirect_output("x")
+print("printed")
+""",
+    )
+    assert (tmp_path / "stdio-x.log").read_text() == "printed\n"
