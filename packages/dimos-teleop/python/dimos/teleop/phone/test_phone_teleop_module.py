@@ -75,6 +75,10 @@ def test_a_phone_that_goes_away_stops_the_robot(
     reason: str,
 ) -> None:
     warning = mocker.patch.object(phone_teleop_module.logger, "warning")
+    if disconnect:
+        # A slow test runner must not turn a disconnect into an input timeout.
+        clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
+        clock.monotonic.return_value = 10.0
 
     with (
         TestClient(module._web_server.app) as client,
@@ -107,6 +111,30 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
 
         wait_until(stopped_while_repeating, timeout=2.0, interval=0.01)
         assert published[-1].is_zero()
+
+
+def test_a_timeout_requires_a_new_press_before_driving(
+    module: PhoneTeleopModule, published: list[TwistStamped], mocker: MockerFixture
+) -> None:
+    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
+    clock.monotonic.return_value = 10.0
+    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+        _hold_and_tilt(phone.send_bytes, published)
+        driver = module._driver
+        assert driver is not None
+        clock.monotonic.return_value = 11.0
+        wait_until(lambda: published[-1].is_zero(), timeout=2.0)
+
+        # The same press must not make the resumed tilt the new neutral position.
+        phone.send_bytes(TwistStamped(ts=1.0, linear=[0.0, -15.0, 0.0]).lcm_encode())
+        phone.send_bytes(Bool(True).lcm_encode())
+        phone.send_bytes(TwistStamped(ts=2.0).lcm_encode())
+        wait_until(lambda: driver.sensors is not None and driver.sensors.ts == 2.0, timeout=2.0)
+        assert module._driver is None
+
+        phone.send_bytes(Bool(False).lcm_encode())
+        published.clear()
+        _hold_and_tilt(phone.send_bytes, published)
 
 
 def test_another_tab_cannot_change_or_disconnect_the_driver(

@@ -22,6 +22,7 @@ The first phone holding the button controls the robot. Other tabs can connect an
 Releasing the button or disconnecting that phone stops the robot immediately. Ground robots use fresh
 orientation readings for tilt and yaw. The six-axis module also requires a fresh gyroscope reading.
 If no new sample arrives for `input_timeout_s` (0.5 s), the module disengages and publishes a zero twist.
+After a timeout, release the button, return the phone to neutral and press again to resume.
 
 ## Subclassing
 

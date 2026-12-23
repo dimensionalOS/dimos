@@ -41,14 +41,14 @@ export const geometry_msgs = { TwistStamped: Message, Twist: Message, Vector3: M
 @pytest.mark.parametrize(
     "module_type, expected",
     [
-        (SimplePhoneTeleop, [-5, 1, -10, 1, -15, 1, 0]),
+        (SimplePhoneTeleop, [-5, 1, -10, 1, -15, 1, -20, 1, 0]),
         (PhoneTeleopModule, [-15, 1, 0]),
     ],
 )
 def test_phone_sends_only_fresh_samples_and_always_releases(
     chromium_page: Page, module_type: type[PhoneTeleopModule], expected: list[int]
 ) -> None:
-    module = module_type()
+    module = module_type(input_timeout_s=0.1)
     try:
         with TestClient(module._web_server.app) as client:
             html = client.get("/teleop").text
@@ -79,15 +79,31 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     button = page.locator("#teleop-btn")
     button.dispatch_event("pointerdown")
     page.evaluate("""() => {
+        let now = 0;
+        performance.now = () => now;
+        function sensor(type, values) {
+            const event = Object.assign(new Event(type), values);
+            Object.defineProperty(event, "timeStamp", { value: now });
+            dispatchEvent(event);
+        }
         function sample(beta, rotationRate) {
-            dispatchEvent(Object.assign(new Event("deviceorientation"), { beta, gamma: 0 }));
-            dispatchEvent(Object.assign(new Event("devicemotion"), { rotationRate }));
+            sensor("deviceorientation", { beta, gamma: 0 });
+            sensor("devicemotion", { rotationRate });
             tick();
             tick();  // A second timer tick alone must never resend an old sample.
         }
         sample(-5, null);
         sample(-10, { alpha: null, beta: null, gamma: null });
         sample(-15, { alpha: 0, beta: 0, gamma: 0 });
+        // A fresh reading of one type cannot refresh an expired reading of the other.
+        sensor("devicemotion", { rotationRate: { alpha: 60 } });
+        tick();
+        now += 200;
+        sensor("deviceorientation", { beta: -20, gamma: 0 });
+        tick();
+        now += 200;
+        sensor("devicemotion", { rotationRate: { alpha: 60 } });
+        tick();
     }""")
     button.dispatch_event("pointerup")
     assert page.evaluate("sent") == expected

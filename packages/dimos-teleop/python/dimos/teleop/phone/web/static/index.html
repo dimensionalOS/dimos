@@ -128,7 +128,7 @@
         }
     </style>
 </head>
-<body data-gyro="{{gyro}}">
+<body data-gyro="{{gyro}}" data-timeout-ms="{{timeout_ms}}">
     <h1>DimOS Phone Teleop</h1>
 
     <!-- Status Badges -->
@@ -175,12 +175,13 @@
         // ============================================
         let sensorsActive = false;
         const useGyro = document.body.dataset.gyro !== 'off';
+        const timeoutMs = Number(document.body.dataset.timeoutMs);
 
         // Raw sensor values
         let orientation = { roll: 0, pitch: 0, yaw: 0 };   // from DeviceOrientation (degrees)
         let gyro = { x: 0, y: 0, z: 0 };                   // from DeviceMotion rotationRate (deg/s)
-        let newOrientation = false;
-        let newMotion = false;
+        let orientationAt = null;
+        let motionAt = null;
 
         // Teleop button (sent as Bool, module handles engagement)
         let teleopActive = false;
@@ -231,7 +232,7 @@
             window.removeEventListener('devicemotion', onMotion);
 
             sensorsActive = false;
-            newOrientation = newMotion = false;
+            orientationAt = motionAt = null;
             $('sensor-status').textContent = 'Sensors: off';
             $('sensor-status').className = 'status-badge';
             $('start-btn').textContent = 'Start Sensors';
@@ -250,7 +251,7 @@
             orientation.roll = e.gamma;
             orientation.pitch = e.beta;
             orientation.yaw = e.alpha || 0;
-            newOrientation = true;
+            orientationAt = e.timeStamp;
         }
 
         function onMotion(e) {
@@ -261,7 +262,7 @@
             gyro.x = beta || 0;   // pitch rate
             gyro.y = gamma || 0;  // roll rate
             gyro.z = alpha || 0;  // yaw rate
-            newMotion = true;
+            motionAt = e.timeStamp;
         }
 
         // ============================================
@@ -269,7 +270,7 @@
         // ============================================
         function startTeleop() {
             if (!sensorsActive || !ws || ws.readyState !== WebSocket.OPEN) return;
-            newOrientation = newMotion = false;
+            orientationAt = motionAt = null;
             teleopActive = true;
             $('teleop-btn').textContent = 'TRACKING...';
             $('teleop-btn').classList.add('active');
@@ -332,9 +333,11 @@
 
         function sendData() {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
-            // The timer limits the send rate. Only sensor events make a new sample.
-            if (!newOrientation || (useGyro && !newMotion)) return;
-            newOrientation = newMotion = false;
+            // Each required event must still be fresh when its partner arrives.
+            const now = performance.now();
+            const fresh = time => time !== null && now - time <= timeoutMs;
+            if (!fresh(orientationAt) || (useGyro && !fresh(motionAt))) return;
+            orientationAt = motionAt = null;
 
             const nowMs = Date.now();
             const header = new std_msgs.Header({

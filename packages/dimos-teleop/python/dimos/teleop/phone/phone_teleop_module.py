@@ -57,6 +57,7 @@ class _PhoneInput:
 
     sensors: TwistStamped | None = None
     received_at: float = 0.0
+    held: bool = False
 
     def is_fresh(self, timeout: float) -> bool:
         return self.sensors is not None and time.monotonic() - self.received_at <= timeout
@@ -118,7 +119,9 @@ class PhoneTeleopModule(Module):
         async def teleop_index() -> HTMLResponse:
             index_path = STATIC_DIR / "index.html"
             gyro = "on" if self._uses_gyro else "off"
-            return HTMLResponse(content=index_path.read_text().replace("{{gyro}}", gyro))
+            page = index_path.read_text().replace("{{gyro}}", gyro)
+            timeout_ms = str(self.config.input_timeout_s * 1000)
+            return HTMLResponse(content=page.replace("{{timeout_ms}}", timeout_ms))
 
         if STATIC_DIR.is_dir():
             self._web_server.app.mount(
@@ -189,10 +192,16 @@ class PhoneTeleopModule(Module):
             self._disengage()
             self._publish_msg(TwistStamped(frame_id="phone"))
 
+    def _expire_input(self) -> None:
+        if self._driver is not None and not self._driver.is_fresh(self.config.input_timeout_s):
+            self._drop_input(f"no input for {self.config.input_timeout_s} s")
+
     def _on_sensors_bytes(self, phone: _PhoneInput, data: bytes) -> None:
         """Decode raw LCM bytes into TwistStamped and update sensor state."""
         msg = TwistStamped.lcm_decode(data)
         with self._lock:
+            # A resumed sample can arrive between control ticks.
+            self._expire_input()
             # Use local time for the timeout. The phone's clock only identifies new samples.
             if phone.sensors is None or msg.ts != phone.sensors.ts:
                 phone.sensors = msg
@@ -202,6 +211,10 @@ class PhoneTeleopModule(Module):
         """Only the phone holding the button controls the robot."""
         held = Bool.lcm_decode(data).data
         with self._lock:
+            # After a timeout, the same held button must not set a new neutral tilt.
+            if held == phone.held:
+                return
+            phone.held = held
             if held and self._driver is None and phone.is_fresh(self.config.input_timeout_s):
                 self._driver = phone
             elif not held and self._driver is phone:
@@ -257,10 +270,7 @@ class PhoneTeleopModule(Module):
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
             with self._lock:
-                if self._driver is not None and not self._driver.is_fresh(
-                    self.config.input_timeout_s
-                ):
-                    self._drop_input(f"no input for {self.config.input_timeout_s} s")
+                self._expire_input()
                 self._handle_engage()
 
                 if self._is_engaged:
