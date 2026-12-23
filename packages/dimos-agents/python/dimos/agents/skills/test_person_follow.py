@@ -15,6 +15,7 @@
 """Following a person with a tracker that always sees them in the center of the picture."""
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
 from typing import Any
@@ -181,6 +182,72 @@ def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
         "Person follow stopped for 'person'. Reason: the camera stopped sending images."
     ]
     wait_until(lambda: base.twists()[-1].is_zero(), timeout=5.0, interval=0.05)
+
+
+@pytest.fixture
+def ready_skill(mocker: MockerFixture) -> Iterator[FollowWithoutModels]:
+    skill = FollowWithoutModels()
+    mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    mocker.patch("dimos.agents.skills.person_follow.time").monotonic.return_value = 0.0
+    mocker.patch.object(skill, "_transforms", create=True)
+    skill._on_camera_info(CameraInfo.from_fov(fov_deg=60, width=640, height=360))
+    skill._on_color_image(Image.from_numpy(np.zeros((360, 640, 3), dtype=np.uint8)))
+    try:
+        yield skill
+    finally:
+        skill.stop()
+
+
+@pytest.mark.parametrize("stage", ["start_tool", "init_track"])
+def test_stop_during_startup_cancels_the_follow(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture, stage: str
+) -> None:
+    opening, resume = Event(), Event()
+    target = ready_skill if stage == "start_tool" else ready_skill._tracker
+    original = getattr(target, stage)
+
+    def pause(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        opening.set()
+        assert resume.wait(timeout=5.0)
+        return result
+
+    mocker.patch.object(target, stage, side_effect=pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(ready_skill.follow_person, "person", initial_bbox=[270, 50, 370, 250])
+        try:
+            assert opening.wait(timeout=5.0)
+            assert ready_skill.stop_following() == "Stopped following."
+        finally:
+            resume.set()
+        assert "cancelled" in result.result(timeout=5.0)
+    assert ready_skill._thread is None
+    assert "follow_person" not in ready_skill._tools
+
+
+def test_a_failed_stop_can_be_retried_and_releases_the_tool(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture
+) -> None:
+    driving = Event()
+    received: list[Twist] = []
+    offline = True
+
+    def publish(command: Twist) -> None:
+        if command.is_zero() and offline:
+            raise OSError("velocity transport is offline")
+        received.append(command)
+        driving.set()
+
+    mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
+    ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
+    assert driving.wait(timeout=5.0)
+    with pytest.raises(OSError, match="offline"):
+        ready_skill.stop_following()
+    assert "follow_person" not in ready_skill._tools
+    offline = False
+    assert ready_skill.stop_following() == "Stopped following."
+    assert not received[0].is_zero()
+    assert received[-1].is_zero()
 
 
 @pytest.mark.parametrize(

@@ -83,6 +83,8 @@ class PersonFollowSkillContainer(Module):
         self._tracker: EdgeTAMProcessor | None = None
         self._thread: Thread | None = None
         self._should_stop = Event()
+        self._request_id = 0
+        self._stop_pending = False
         self._stop_reason = ""
         self._motion_deadline = 0.0
         self._lock = RLock()
@@ -138,7 +140,7 @@ class PersonFollowSkillContainer(Module):
             follow_person("person in the doorway")
         """
 
-        self._stop_and_join()
+        request = self._stop_and_join()
 
         # Open the tool-stream up front so every early-return path can release
         # the `movement` capability via the matching `stop_tool` below. The
@@ -147,11 +149,13 @@ class PersonFollowSkillContainer(Module):
         self.start_tool("follow_person")
         background_launched = False
         try:
-            if self._thread is not None:
-                # Never reuse the tracker or clear the stop while inference is still running.
-                return "The previous tracker is still stopping."
-            self._should_stop.clear()
             with self._lock:
+                # Joining an old tracker and opening the tool can both take time.
+                if request != self._request_id:
+                    return "Following was cancelled."
+                if self._thread is not None:
+                    return "The previous tracker is still stopping."
+                self._should_stop.clear()
                 latest_image = self._latest_image
                 camera_info = self._latest_camera_info
 
@@ -180,7 +184,7 @@ class PersonFollowSkillContainer(Module):
                     return f"Could not find '{query}' in the current view."
                 bbox = detected
 
-            result = self._follow_person(query, bbox, camera_info, detection_image)
+            result = self._follow_person(request, query, bbox, camera_info, detection_image)
             background_launched = self._thread is not None
             return result
         finally:
@@ -194,7 +198,11 @@ class PersonFollowSkillContainer(Module):
         Returns:
             Confirmation message.
         """
-        self._stop_and_join()
+        request = self._stop_and_join()
+        with self._lock:
+            if request == self._request_id:
+                # Retry a failed watchdog publish and let the caller know if it still fails.
+                self._publish_stop()
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
@@ -212,6 +220,7 @@ class PersonFollowSkillContainer(Module):
 
     def _follow_person(
         self,
+        request: int,
         query: str,
         initial_bbox: Bbox,
         camera_info: CameraInfo,
@@ -221,6 +230,8 @@ class PersonFollowSkillContainer(Module):
         box = np.array([x1, y1, x2, y2], dtype=np.float32)
 
         with self._lock:
+            if request != self._request_id:
+                return "Following was cancelled."
             if self._tracker is None:
                 # Here to prevent unwanted imports in the file.
                 from dimos.models.segmentation.edge_tam import EdgeTAMProcessor
@@ -240,19 +251,22 @@ class PersonFollowSkillContainer(Module):
             obj_id=1,
         )
 
-        if len(initial_detections) == 0:
-            self.cmd_vel.publish(Twist.zero())
-            return f"EdgeTAM failed to segment '{query}'."
-
-        logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
-
         # The tool-stream was opened in the parent `follow_person` skill;
         # leaving `self._thread` set is the signal the parent uses to keep it
         # open for the background loop instead of closing on early return.
-        self._thread = Thread(
-            target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
-        )
-        self._thread.start()
+        with self._lock:
+            if request != self._request_id:
+                return "Following was cancelled."
+            if len(initial_detections) == 0:
+                self.cmd_vel.publish(Twist.zero())
+                return f"EdgeTAM failed to segment '{query}'."
+
+            logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
+            self._stop_pending = True
+            self._thread = Thread(
+                target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
+            )
+            self._thread.start()
 
         message = (
             "Found the person. Starting to follow. You can stop following by calling "
@@ -364,21 +378,38 @@ class PersonFollowSkillContainer(Module):
                 self._stop_reason = reason
                 self._should_stop.set()
 
-    def _stop_and_join(self) -> None:
-        self._stop_following("it was requested to stop following")
-        thread = self._thread
+    def _stop_and_join(self) -> int:
+        with self._lock:
+            self._request_id += 1
+            request = self._request_id
+            self._stop_following("it was requested to stop following")
+            thread = self._thread
         if thread is not None:
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            if not thread.is_alive():
-                self._thread = None
+            with self._lock:
+                if self._thread is thread and not thread.is_alive():
+                    self._thread = None
+        return request
+
+    def _publish_stop(self) -> None:
+        with self._lock:
+            if self._stop_pending:
+                self.cmd_vel.publish(Twist.zero())
+                self._stop_pending = False
 
     def _send_stop_reason(self, query: str, reason: str) -> None:
-        self.cmd_vel.publish(Twist.zero())
-        self.tool_update(
-            "follow_person",
-            f"Person follow stopped for '{query}'. Reason: {reason}.",
-        )
-        self.stop_tool("follow_person")
+        try:
+            self._publish_stop()
+        except Exception:
+            logger.exception("Could not publish zero velocity while stopping person follow")
+            reason += ". Could not publish zero velocity"
+        try:
+            self.tool_update(
+                "follow_person",
+                f"Person follow stopped for '{query}'. Reason: {reason}.",
+            )
+        finally:
+            self.stop_tool("follow_person")
         logger.info("Person follow stopped", query=query, reason=reason)
 
 
