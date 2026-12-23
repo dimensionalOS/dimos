@@ -432,6 +432,33 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     assert planner.get_state() == NavigationState.IDLE
 
 
+def test_odometry_expires_during_the_obstacle_check(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
+    clock.monotonic.return_value = 0.0
+
+    def check_path() -> bool:
+        clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.1
+        return False
+
+    mocker.patch.object(PathClearance, "is_obstacle_ahead", side_effect=check_path)
+    twists: list[Twist] = []
+    outcomes: list[bool] = []
+    planner.start()
+    with (
+        planner.cmd_vel.subscribe(twists.append),
+        planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)),
+    ):
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        wait_until(lambda: outcomes == [False], timeout=5.0)
+
+    assert twists and all(twist.is_zero() for twist in twists)
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
+
+
 def test_a_failed_stop_publish_still_reports_the_goal_outcome(
     planner_with_map: GlobalPlanner,
 ) -> None:

@@ -188,27 +188,23 @@ class LocalPlanner(Resource):
             start_time = time.perf_counter()
 
             with self._lock:
-                odom_received = self._odom_received
-            if odom_received is None or time.monotonic() - odom_received > self._max_odom_age:
-                logger.warning(
-                    "Odometry stopped arriving, stopping local planner.",
-                    limit=self._max_odom_age,
-                )
-                return "odometry_lost"
-
-            with self._lock:
+                if self._odometry_lost():
+                    return "odometry_lost"
                 path_clearance.update_costmap(self._navigation_map.binary_costmap)
                 path_clearance.update_pose_index(self._pose_index)
 
             self._send_navigation_costmap(path, path_clearance)
-
-            if path_clearance.is_obstacle_ahead():
-                logger.info("Obstacle detected ahead, stopping local planner.")
-                return "obstacle_found"
+            obstacle_ahead = path_clearance.is_obstacle_ahead()
 
             with self._lock:
                 if stop_event.is_set():
                     return None
+                # The pose can expire or be replaced while checking the path.
+                if self._odometry_lost():
+                    return "odometry_lost"
+                if obstacle_ahead:
+                    logger.info("Obstacle detected ahead, stopping local planner.")
+                    return "obstacle_found"
                 if self._state == "initial_rotation":
                     self.cmd_vel.on_next(self._compute_initial_rotation())
                 elif self._state == "path_following":
@@ -223,6 +219,18 @@ class LocalPlanner(Resource):
             stop_event.wait(sleep_time)
 
         return None
+
+    def _odometry_lost(self) -> bool:
+        if (
+            self._odom_received is None
+            or time.monotonic() - self._odom_received > self._max_odom_age
+        ):
+            logger.warning(
+                "Odometry stopped arriving, stopping local planner.",
+                limit=self._max_odom_age,
+            )
+            return True
+        return False
 
     def _initial_state(self, path: Path) -> PlannerState:
         current_odom = self._current_odom
