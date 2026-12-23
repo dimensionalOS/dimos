@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import errno
 from multiprocessing.connection import wait
@@ -22,13 +23,13 @@ from pathlib import Path
 import signal
 import subprocess
 import threading
-import time
 from typing import Any, cast
 
 import pytest
 from pytest_mock import MockerFixture
 from structlog.testing import capture_logs
 
+from dimos.core.coordination import python_worker
 from dimos.core.coordination.python_worker import PythonWorker
 from dimos.core.coordination.test_worker import SimpleModule
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
@@ -220,25 +221,31 @@ def test_starting_a_worker_leaves_the_exit_code_of_another_alone(mocker: MockerF
         _kill(dead)
         read_signed = multiprocessing.forkserver.read_signed
         reading = threading.Event()
+        contended = threading.Event()
+        lock = python_worker._exit_code_lock
 
-        def read_slowly_at_first(fd: int) -> int:
-            # The exit code is in a pipe. Whoever reads it second finds the pipe empty.
-            if not reading.is_set():
+        def acquire() -> None:
+            if not lock.acquire(blocking=False):
+                contended.set()
+                lock.acquire()
+
+        def read_during_start(fd: int) -> int:
+            # Keep the exit code in the pipe until startup tries to take the same lock.
+            if fd == dead.sentinel:
                 reading.set()
-                time.sleep(0.3)
+                assert contended.wait(timeout=5)
             return read_signed(fd)
 
-        mocker.patch("multiprocessing.forkserver.read_signed", side_effect=read_slowly_at_first)
-        codes: list[int | None] = []
-        reader = threading.Thread(target=lambda: codes.append(dead.exit_code))
-        reader.start()
-        assert reading.wait(timeout=5)
-
-        # Python looks at every other process when it starts one.
-        other.start_process()
-        reader.join()
-
-        assert codes == [-signal.SIGKILL]
+        observed = mocker.patch.object(python_worker, "_exit_code_lock")
+        observed.__enter__.side_effect = acquire
+        observed.__exit__.side_effect = lambda *_: lock.release()
+        mocker.patch("multiprocessing.forkserver.read_signed", side_effect=read_during_start)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            code = pool.submit(lambda: dead.exit_code)
+            assert reading.wait(timeout=5)
+            # Python looks at every other process when it starts one.
+            other.start_process()
+            assert code.result(timeout=5) == -signal.SIGKILL
     finally:
         dead.shutdown()
         other.shutdown()
