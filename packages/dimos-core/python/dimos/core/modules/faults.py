@@ -143,6 +143,12 @@ class Faulty(LoggedModule):
     def _print_to_stderr(self) -> None:
         print("Faulty prints to stderr", file=sys.stderr, flush=True)
 
+    @rpc
+    def print_and_raise_in_thread(self) -> None:
+        """Trigger both output faults once the caller knows the daemon is ready."""
+        self._print_to_stderr()
+        threading.Thread(target=self._raise_in_thread, daemon=True).start()
+
     def _exit(self) -> None:
         os._exit(self.config.exit_code)
 

@@ -148,8 +148,12 @@ class Run:
 
     def call_coordinator(self, method: str, **kwargs: Any) -> None:
         """Call `Coordinator/<method>` and wait until it returns."""
+        self.run_python(_CALL_COORDINATOR, method, json.dumps(kwargs))
+
+    def run_python(self, code: str, *args: str) -> None:
+        """Run a separate client on this daemon's transport bus."""
         client = run_in_workspace(
-            [sys.executable, "-c", _CALL_COORDINATOR, method, json.dumps(kwargs)],
+            [sys.executable, "-c", code, *args],
             cwd=self.folder,
             env=self._env,
             timeout=100,

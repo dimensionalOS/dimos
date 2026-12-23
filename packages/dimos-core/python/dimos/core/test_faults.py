@@ -31,7 +31,7 @@ from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK
 from dimos.core.process_output import OUTPUT_LIMIT
 from dimos.core.run_state import RunState
 from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
-from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run, terminal_run
+from dimos.utils.testing.daemon_run import DIMOS, Run, daemon_env, daemon_run, terminal_run
 from dimos.utils.testing.waiting import wait_until
 
 # The watchdog looks for a dead coordinator twice a second, then waits, then sweeps.
@@ -229,27 +229,16 @@ def test_a_daemon_that_cannot_keep_its_output_reports_it(tmp_path: Path) -> None
 
 
 def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
-    # The delay is longer than the rest of the startup, which prints to the terminal.
-    with daemon_run(
-        tmp_path,
-        "demo-faults",
-        *("--faulty.stderr-after", "5"),
-        *("--faulty.thread-exception-after", "5"),
-    ) as run:
-        first = run.worker_pid("Faulty")
+    with daemon_run(tmp_path, "demo-faults") as run:
         first_file = run.worker_output("Faulty")
-        _wait_for_output(first_file)
+        _check_worker_output(run, first_file)
 
         run.call_coordinator("restart_module_by_name", name="faulty")
 
-        restarted = run.worker_pid("Faulty")
         restarted_file = run.worker_output("Faulty")
         assert restarted_file != first_file
-        _wait_for_output(restarted_file)
+        _check_worker_output(run, restarted_file)
 
-        # Each worker logged ticks after it let go of the terminal.
-        assert run.records(TICK_RECEIVED, pid=first)
-        assert run.records(TICK_RECEIVED, pid=restarted)
         output_files = set(run.log_dir.glob("stdio-*.log"))
         assert {first_file, restarted_file, run.log_dir / "stdio-coordinator.log"} <= output_files
         events = {record["event"] for record in run.records()}
@@ -258,7 +247,17 @@ def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
             assert [event for event in events if event in output] == []
 
 
-def _wait_for_output(path: Path) -> None:
+def _check_worker_output(run: Run, path: Path) -> None:
+    # Startup output goes to the terminal. Trigger the faults after redirection.
+    run.run_python("""
+from dimos.porcelain.dimos import Dimos
+app = Dimos.connect(timeout=30)
+try:
+    app.Faulty.print_and_raise_in_thread()
+finally:
+    app.stop()
+""")
+    run.wait_for_record(TICK_RECEIVED, pid=run.worker_pid("Faulty"))
     wait_until(
         lambda: (
             "Faulty prints to stderr" in path.read_text()
