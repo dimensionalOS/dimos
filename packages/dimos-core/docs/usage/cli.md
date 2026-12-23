@@ -365,9 +365,9 @@ A foreground run prints to the terminal and has no such files, unless its termin
 
 A run that is ready deletes old logs in the background. The folder of a run goes when nothing in
 it changed for 14 days. After that the oldest folders go until the rest is under 2 GB. The folder
-of a live run stays, and its size is not counted. A folder that changed in the last hour stays
-too, because its run may be starting. `dimos log` no longer finds a deleted run. Recordings are
-not touched. A Host does the same when it starts a fragment.
+of a live run and any folder containing MCAP or SQLite recordings stay and do not count toward
+the limit. A folder that changed in the last hour stays too, because its run may be starting.
+`dimos log` no longer finds a deleted run. A Host does the same when it starts a fragment.
 
 ### `dimos list`
 

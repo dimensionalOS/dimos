@@ -71,8 +71,11 @@ def _prune(log_root: Path) -> None:
             path = Path(entry.path)
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    if blueprint_from_run_id(entry.name) is not None and path not in in_use:
-                        folders.append((*_changed_and_size(path), path))
+                    if blueprint_from_run_id(entry.name) is None or path in in_use:
+                        continue
+                    stats = _changed_and_size(path)
+                    if stats is not None:
+                        folders.append((*stats, path))
                 elif loose := _LOOSE_FILE.fullmatch(entry.name):
                     stat = entry.stat(follow_symlinks=False)
                     if now - stat.st_mtime > LOOSE_LOG_MAX_AGE and int(loose[1]) not in live_pids:
@@ -132,11 +135,14 @@ def _folders_in_use() -> set[Path]:
     return in_use
 
 
-def _changed_and_size(folder: Path) -> tuple[float, int]:
-    """When the folder or a file in it last changed, and the bytes in it."""
+def _changed_and_size(folder: Path) -> tuple[float, int] | None:
+    """Return the newest change and total bytes, or skip a folder containing recordings."""
     changed, size = folder.stat().st_mtime, 0
     for parent, _, names in os.walk(folder):
         for name in names:
+            # The recordings directory may have been the log root when this run was recorded.
+            if name.endswith((".mcap", ".db")):
+                return None
             try:
                 stat = os.lstat(os.path.join(parent, name))
             except OSError:

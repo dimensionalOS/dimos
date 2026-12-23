@@ -108,6 +108,27 @@ def test_a_run_folder_is_as_old_as_its_newest_file(logs: Path) -> None:
     assert folder.exists()
 
 
+@pytest.mark.parametrize(
+    "recording, age",
+    [("memory.mcap", OLD_RUN), ("memory-123456.mcap", DAY), ("memory.db", OLD_RUN)],
+)
+def test_recordings_in_the_log_folder_are_preserved_and_do_not_count_toward_the_limit(
+    logs: Path, monkeypatch: pytest.MonkeyPatch, recording: str, age: float
+) -> None:
+    monkeypatch.setattr(log_pruning, "RUN_LOGS_MAX_BYTES", 50)
+    recorded = _run_folder(logs, "20260101-000000-aaaa-recorded", age=age)
+    (recorded / recording).write_bytes(b"x" * 100)
+    _age(recorded / recording, age)
+    _age(recorded, age)
+    _run_folder(logs, "20260102-000000-bbbb-expired", age=OLD_RUN)
+    recent = _run_folder(logs, "20260103-000000-cccc-recent", age=2 * DAY)
+
+    prune_logs(logs)
+
+    assert (recorded / recording).read_bytes() == b"x" * 100
+    assert _names(logs) == {recorded.name, recent.name}
+
+
 def test_over_the_size_limit_the_oldest_go_first(
     logs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
