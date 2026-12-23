@@ -32,7 +32,7 @@ from dimos.utils.testing.domain_process import clean_env, run_in_workspace
 from dimos.utils.testing.install import link_dimos
 from dimos.utils.testing.waiting import wait_until
 
-_DIMOS = [sys.executable, "-m", "dimos.cli.dimos"]
+DIMOS = [sys.executable, "-m", "dimos.cli.dimos"]
 _LAUNCH_TIMEOUT_S = 120
 
 # A subprocess, because zenoh must not be opened in the pytest process.
@@ -49,27 +49,32 @@ finally:
 """
 
 
+def daemon_env(folder: Path) -> dict[str, str]:
+    """An environment that keeps the state, config and logs of a run below `folder`."""
+    return clean_env(
+        {
+            "DIMOS_TRANSPORT": "zenoh",
+            "HOME": str(folder / "home"),
+            "XDG_STATE_HOME": str(folder / "state"),
+            "XDG_CONFIG_HOME": str(folder / "config"),
+            # Not run from the checkout, so the logs go to the state folder.
+            "PYTHONPATH": os.pathsep.join([link_dimos(folder), *sys.path]),
+        }
+    )
+
+
 class DaemonRun:
     """One `dimos run --daemon`. Its state, config and logs are all below `folder`."""
 
     def __init__(self, folder: Path, *run_args: str) -> None:
         self.folder = folder
-        self._env = clean_env(
-            {
-                "DIMOS_TRANSPORT": "zenoh",
-                "HOME": str(folder / "home"),
-                "XDG_STATE_HOME": str(folder / "state"),
-                "XDG_CONFIG_HOME": str(folder / "config"),
-                # Not run from the checkout, so the logs go to the state folder.
-                "PYTHONPATH": os.pathsep.join([link_dimos(folder), *sys.path]),
-            }
-        )
+        self._env = daemon_env(folder)
         # A file, because the forkserver of the daemon keeps the output of the launcher open.
         output_path = folder / "run.log"
         try:
             with output_path.open("w") as output:
                 launcher = subprocess.run(
-                    [*_DIMOS, "run", *run_args, "--daemon", "--viewer", "none"],
+                    [*DIMOS, "run", *run_args, "--daemon", "--viewer", "none"],
                     cwd=folder,
                     env=self._env,
                     stdin=subprocess.DEVNULL,
@@ -136,7 +141,7 @@ class DaemonRun:
 
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run a command such as `dimos status` on this run."""
-        return run_in_workspace([*_DIMOS, *args], cwd=self.folder, env=self._env, timeout=60)
+        return run_in_workspace([*DIMOS, *args], cwd=self.folder, env=self._env, timeout=60)
 
     def call_coordinator(self, method: str, **kwargs: Any) -> None:
         """Call `Coordinator/<method>` and wait until it returns."""

@@ -521,6 +521,8 @@ def run(
             nonlocal started
             # Workers let go of the terminal they inherited, and print to files.
             coordinator.suppress_console()
+            # Before the status, so that the launcher can report a failure.
+            detach_stdio()
             write_daemon_status(
                 status_fd,
                 {
@@ -532,7 +534,6 @@ def run(
                 },
             )
             os.close(status_fd)
-            detach_stdio()
             started = True
 
         entry.pid = os.getpid()

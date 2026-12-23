@@ -14,12 +14,16 @@
 
 """Break a real `dimos run demo-faults --daemon` and check what is left of it."""
 
+import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 
+from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
+from dimos.core.daemon import DAEMON_STATUS_FD_ENV
 from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
-from dimos.utils.testing.daemon_run import daemon_run
+from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run
 from dimos.utils.testing.waiting import wait_until
 
 # The watchdog looks for a dead coordinator twice a second, then waits, then sweeps.
@@ -77,6 +81,35 @@ def test_a_start_that_raises_fails_the_run(tmp_path: Path) -> None:
         assert run.records(START_BEGINS, module="SlowStart")
         assert run.registry_entries() == []
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+
+def test_a_daemon_that_cannot_keep_its_output_reports_it(tmp_path: Path) -> None:
+    # This is the process that the launcher starts, so that the run id is known in advance.
+    run_id = f"no-output-{os.getpid()}"
+    (tmp_path / "state/dimos/logs" / run_id / "stdio-coordinator.log").mkdir(parents=True)
+    read_fd, write_fd = os.pipe()
+    env = daemon_env(tmp_path) | {DIMOS_RUN_ID_ENV: run_id, DAEMON_STATUS_FD_ENV: str(write_fd)}
+    try:
+        with (tmp_path / "run.log").open("w") as output:
+            daemon = subprocess.run(
+                [*DIMOS, "run", "demo-faults", "--daemon", "--viewer", "none"],
+                cwd=tmp_path,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                pass_fds=(write_fd,),
+                timeout=120,
+            )
+    finally:
+        os.close(write_fd)
+        kill_run_processes(run_id)
+    with os.fdopen(read_fd) as pipe:
+        status = json.loads(pipe.readline())
+
+    assert daemon.returncode == 1
+    assert status["ok"] is False
+    assert "IsADirectoryError" in status["error"]
 
 
 def test_a_worker_prints_to_its_file_in_the_run_folder(tmp_path: Path) -> None:
