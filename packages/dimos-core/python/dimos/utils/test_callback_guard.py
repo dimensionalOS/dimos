@@ -18,32 +18,61 @@ from typing import Any
 import pytest
 
 from dimos.utils import callback_guard
-from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S, CallbackGuard
+from dimos.utils.callback_guard import (
+    CALLBACK_RAISED,
+    REPORT_PERIOD_S,
+    CallbackCounts,
+    CallbackGuard,
+)
 
 
-def _fail(guard: CallbackGuard) -> None:
-    try:
-        raise ValueError("No")
-    except ValueError:
-        guard.failed(stream="tick")
-
-
-def test_failures_after_the_first_are_summed_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    records: list[dict[str, Any]] = []
+@pytest.fixture
+def records(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    logged: list[dict[str, Any]] = []
     logger = SimpleNamespace(
-        error=lambda event, **fields: records.append({"event": event, **fields})
+        error=lambda event, **fields: logged.append({"event": event, **fields})
     )
     monkeypatch.setattr(callback_guard, "logger", logger)
+    return logged
+
+
+def _raise(value: int) -> None:
+    raise ValueError(f"No {value}")
+
+
+def test_failures_after_the_first_are_summed_up(
+    monkeypatch: pytest.MonkeyPatch, records: list[dict[str, Any]]
+) -> None:
     now = 100.0
     monkeypatch.setattr(callback_guard, "time", SimpleNamespace(monotonic=lambda: now))
-    guard = CallbackGuard()
+    counts = CallbackCounts()
+    guard = CallbackGuard(counts, stream="tick")
+    received: list[int] = []
 
-    for _ in range(3):
-        _fail(guard)
+    for value in range(3):
+        guard.call(_raise, value)
     now += REPORT_PERIOD_S
-    _fail(guard)
-    _fail(guard)
+    guard.call(_raise, 3)
+    guard.call(_raise, 4)
+    guard.call(received.append, 5)
 
     record = {"event": CALLBACK_RAISED, "stream": "tick", "exc_info": True}
     assert records == [record | {"failures": 1}, record | {"failures": 3}]
-    assert guard.failures == 5
+    assert received == [5]
+    assert (counts.calls, counts.failures) == (6, 5)
+
+
+def test_each_subscription_logs_its_first_failure(records: list[dict[str, Any]]) -> None:
+    counts = CallbackCounts()
+    first = CallbackGuard(counts, callback="first")
+    second = CallbackGuard(counts, callback="second")
+
+    for value in range(2):
+        first.call(_raise, value)
+        second.call(_raise, value)
+
+    assert [(record["callback"], record["failures"]) for record in records] == [
+        ("first", 1),
+        ("second", 1),
+    ]
+    assert (counts.calls, counts.failures) == (4, 4)

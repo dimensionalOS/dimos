@@ -34,10 +34,10 @@ from reactivex.scheduler import TimeoutScheduler
 
 from dimos.core.resource import Resource
 from dimos.utils import colors
-from dimos.utils.callback_guard import CallbackGuard
+from dimos.utils.callback_guard import CallbackCounts, CallbackGuard
 from dimos.utils.logging_config import setup_logger
 import dimos.utils.reactive as reactive
-from dimos.utils.reactive import backpressure
+from dimos.utils.reactive import backpressure, to_observable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -81,9 +81,7 @@ class ObservableMixin(Generic[T]):
     # default return is backpressured because most
     # use cases will want this by default
     def observable(self) -> Observable[T]:
-        # A stream logs a subscriber that raises with its own name. A transport has no name.
-        on_callback_error = getattr(self, "_callback_failed", None)
-        return backpressure(self.pure_observable(), on_callback_error=on_callback_error)
+        return backpressure(self.pure_observable())
 
 
 class State(enum.Enum):
@@ -172,7 +170,6 @@ class Stream(Generic[T]):
             self._transport = transport
         if not hasattr(self, "_transport"):
             self._transport = None
-        self.callbacks = CallbackGuard()
 
     @property
     def type_name(self) -> str:
@@ -201,30 +198,45 @@ class Stream(Generic[T]):
         if self._transport is not None:
             self._transport.stop()
 
-    def _call(self, callback: Callable[[T], Any], msg: T) -> None:
-        """Call a subscriber. What it raises is logged, and does not reach the caller."""
-        self.callbacks.count_call()
-        try:
-            callback(msg)
-        except Exception:
-            self._callback_failed(callback)
-
-    def _callback_failed(self, callback: Callable[[T], Any] | None = None) -> None:
-        """Count and log the exception that is being handled, raised by a subscriber."""
-        fields = {"module": _module_name(self.owner), "stream": self.name}
-        if callback is not None:
-            fields["callback"] = getattr(callback, "__qualname__", None) or repr(callback)
-        self.callbacks.failed(**fields)
-
 
 def _module_name(owner: Any) -> str | None:
-    if owner is None:  # no module, or one that has stopped
+    if owner is None:
         return None
     config = getattr(owner, "config", None)
     return getattr(config, "instance_name", None) or type(owner).__name__
 
 
-class Out(Stream[T], ObservableMixin[T]):
+class ModuleStream(Stream[T], ObservableMixin[T]):
+    """A stream as its module sees it. Its subscribers are called through a guard each.
+
+    `callbacks` has the calls and the failures of all of them.
+    """
+
+    def __init__(self, *argv, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(*argv, **kwargs)
+        self.callbacks = CallbackCounts()
+
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        """Subscribe `cb` as it is. Returns the unsubscribe function."""
+        raise NotImplementedError
+
+    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        """Subscribe `cb`. Returns the unsubscribe function."""
+        name = getattr(cb, "__qualname__", None) or repr(cb)
+        return self._subscribe(partial(self._guard(callback=name).call, cb))
+
+    def observable(self) -> Observable[T]:
+        # The guard is where the subscriber runs, on the thread of its subscription. rx
+        # stands between that thread and the subscriber, so its name is not known.
+        return backpressure(to_observable(self._subscribe), make_guard=self._guard)
+
+    def _guard(self, **fields: str) -> CallbackGuard:
+        return CallbackGuard(
+            self.callbacks, module=_module_name(self.owner), stream=self.name, **fields
+        )
+
+
+class Out(ModuleStream[T]):
     _transport: Transport[T]
     _subscribers: list[Callable[[T], Any]]
 
@@ -257,9 +269,9 @@ class Out(Stream[T], ObservableMixin[T]):
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):
-            self._call(cb, msg)
+            cb(msg)
 
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
         self._subscribers.append(cb)
 
         def unsubscribe() -> None:
@@ -316,7 +328,7 @@ class RemoteOut(RemoteStream[T]):
         return self.transport.subscribe(cb, self)
 
 
-class IO(Stream[T], ObservableMixin[T]):
+class IO(ModuleStream[T]):
     """Bidirectional stream: publishes to and subscribes on the same topic.
 
     An IO port sees the whole topic, including its own publishes (delivered
@@ -347,9 +359,8 @@ class IO(Stream[T], ObservableMixin[T]):
     def publish(self, msg: T) -> None:
         self._transport.broadcast(self, msg)
 
-    # returns unsubscribe function
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
-        return self.transport.subscribe(partial(self._call, cb), self)
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        return self.transport.subscribe(cb, self)
 
 
 # representation of an IO port outside of the module
@@ -363,7 +374,7 @@ class RemoteIO(RemoteStream[T]):
 
 # representation of Input
 # as views from inside of the module
-class In(Stream[T], ObservableMixin[T]):
+class In(ModuleStream[T]):
     connection: RemoteOut[T] | None = None
     _transport: Transport[T]
 
@@ -399,9 +410,8 @@ class In(Stream[T], ObservableMixin[T]):
     def state(self) -> State:
         return State.UNBOUND if self.owner is None else State.READY
 
-    # returns unsubscribe function
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
-        return self.transport.subscribe(partial(self._call, cb), self)
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        return self.transport.subscribe(cb, self)
 
 
 # representation of input outside of module

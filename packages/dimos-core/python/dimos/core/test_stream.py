@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.core.coordination.python_worker import Actor
 from dimos.core.core import rpc
@@ -344,27 +345,35 @@ def _raise(msg: int) -> None:
     raise ValueError(f"No {msg}")
 
 
-def test_out_publish_survives_a_subscriber_that_raises(
+def _raise_too(msg: int) -> None:
+    raise KeyError(msg)
+
+
+def test_out_publish_survives_subscribers_that_raise(
     callback_records: list[dict[str, Any]],
 ) -> None:
     out: Out[int] = Out(int, "numbers")
     received: list[int] = []
     out.subscribe(_raise)
+    out.subscribe(_raise_too)
     out.subscribe(received.append)
 
     out.publish(1)
+    out.publish(2)
 
-    assert received == [1]
-    assert (out.callbacks.calls, out.callbacks.failures) == (2, 1)
+    assert received == [1, 2]
+    assert (out.callbacks.calls, out.callbacks.failures) == (6, 4)
+    # Each subscriber has its record, also the one that fails second every time.
+    record = {
+        "event": CALLBACK_RAISED,
+        "module": None,
+        "stream": "numbers",
+        "failures": 1,
+        "exc_info": True,
+    }
     assert callback_records == [
-        {
-            "event": CALLBACK_RAISED,
-            "module": None,
-            "stream": "numbers",
-            "callback": "_raise",
-            "failures": 1,
-            "exc_info": True,
-        }
+        record | {"callback": "_raise"},
+        record | {"callback": "_raise_too"},
     ]
 
 
@@ -386,6 +395,28 @@ def test_in_logs_a_subscriber_that_raises_and_calls_the_next_one(
     assert [(r["module"], r["stream"], r["failures"]) for r in callback_records] == [
         ("left/camera", "numbers", 1)
     ]
+
+
+def test_subscribers_of_one_observable_count_a_call_each(
+    callback_records: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler = ThreadPoolScheduler(max_workers=2)
+    monkeypatch.setattr("dimos.utils.threadpool.scheduler", scheduler)
+    out: Out[int] = Out(int, "numbers")
+    numbers = out.observable()
+    subscriptions = [numbers.subscribe(_raise), numbers.subscribe(_raise_too)]
+    try:
+        out.publish(1)
+        wait_until(lambda: len(callback_records) == 2, timeout=5)
+    finally:
+        for subscription in subscriptions:
+            subscription.dispose()
+        scheduler.executor.shutdown(wait=True)
+
+    assert (out.callbacks.calls, out.callbacks.failures) == (2, 2)
+    assert [(r["stream"], r["failures"], "callback" in r) for r in callback_records] == [
+        ("numbers", 1, False)
+    ] * 2
 
 
 def test_module_stream_crosses_processes_as_a_remote_handle() -> None:

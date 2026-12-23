@@ -40,9 +40,8 @@ class _LatestBackpressureObserver(ObserverBase[Any], DisposableBase):
     Delivery happens on a single resident worker thread per subscription,
     started on the first message and kept waiting across input gaps until
     disposal or termination. Disposal discards pending work and lets any
-    running callback finish before the worker exits. A callback that raises is
-    reported to ``on_callback_error`` from its ``except`` block, and the worker
-    goes on to the next message.
+    running callback finish before the worker exits. The worker calls through
+    ``guard``, which logs a callback that raises, and goes on to the next message.
     The previous implementation (inlined from the abandoned `rxpy_backpressure`
     package, MIT, Mark Haynes, 2019) started a new ``threading.Thread`` for
     every delivered message. Each short-lived thread that touches CUDA leaves
@@ -51,11 +50,9 @@ class _LatestBackpressureObserver(ObserverBase[Any], DisposableBase):
     graph within 15 minutes. One worker thread keeps the memory flat.
     """
 
-    def __init__(
-        self, wrapped: ObserverBase[Any], on_callback_error: Callable[[], None] | None = None
-    ) -> None:
+    def __init__(self, wrapped: ObserverBase[Any], guard: CallbackGuard | None = None) -> None:
         self._wrapped: ObserverBase[Any] | None = wrapped
-        self._on_callback_error = on_callback_error or CallbackGuard().failed
+        self._guard = guard or CallbackGuard()
         self._cond = threading.Condition()
         self._pending: tuple[str, Any] | None = None  # ("next" | "error", payload)
         self._worker: threading.Thread | None = None
@@ -87,14 +84,12 @@ class _LatestBackpressureObserver(ObserverBase[Any], DisposableBase):
                 try:
                     assert wrapped is not None
                     if kind == "next":
-                        wrapped.on_next(payload)
+                        self._guard.call(wrapped.on_next, payload)
                     else:
                         try:
-                            wrapped.on_error(payload)
+                            self._guard.call(wrapped.on_error, payload)
                         finally:
                             self.dispose()
-                except Exception:
-                    self._on_callback_error()
                 finally:
                     # Do not retain the delivered value or callback owner while waiting.
                     payload = None
@@ -135,8 +130,9 @@ def backpressure(
     observable: Observable[T],
     scheduler: ThreadPoolScheduler | None = None,
     drop_unprocessed: bool = True,
-    on_callback_error: Callable[[], None] | None = None,
+    make_guard: Callable[[], CallbackGuard] | None = None,
 ) -> Observable[T]:
+    """`make_guard` gives each subscription the guard that its worker calls through."""
     if scheduler is None:
         scheduler = get_scheduler()
 
@@ -156,7 +152,7 @@ def backpressure(
             return base
 
         def _subscribe(observer, sch=None):  # type: ignore[no-untyped-def]
-            latest = _LatestBackpressureObserver(observer, on_callback_error)
+            latest = _LatestBackpressureObserver(observer, make_guard and make_guard())
             return CompositeDisposable(latest, base.subscribe(latest, scheduler=sch))
 
         return rx.create(_subscribe)
