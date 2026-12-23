@@ -138,6 +138,7 @@ When `--daemon` is used, the process:
 2. Runs a health check (polls worker PIDs)
 3. Forks to background, writes a run registry entry
 4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
+5. Lets go of the terminal. From then on, what a process prints goes to its own file in the log folder of the run. See [`dimos log`](#dimos-log).
 
 #### Adding a New Blueprint
 
@@ -334,6 +335,15 @@ All processes (main + workers) write to the same `main.jsonl`. Filter by module:
 ```bash
 dimos log --json | jq 'select(.logger | contains("RerunBridge"))'
 ```
+
+`main.jsonl` holds only log records. What the processes of a daemon print is in the same folder,
+in `stdio-coordinator.log` and one `stdio-worker-<id>.log` per worker. Look there for `print()`
+output, Python warnings, uncaught exceptions of threads, and crash messages of native code. The
+`Deployed module.` records of `main.jsonl` give the `worker_id` of each module. `dimos log` does
+not show these files.
+
+When such a file passes 20 MiB, its newest 20 MiB move to `stdio-<name>.log.1` and it starts over.
+A foreground run prints to the terminal and has no such files.
 
 ### `dimos list`
 
@@ -562,5 +572,6 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 |------|----------|
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
+| `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
 | The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |
