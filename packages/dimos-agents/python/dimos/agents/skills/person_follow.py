@@ -84,7 +84,6 @@ class PersonFollowSkillContainer(Module):
         self._thread: Thread | None = None
         self._should_stop = Event()
         self._request_id = 0
-        self._stop_pending = False
         self._stop_reason = ""
         self._motion_deadline = 0.0
         self._lock = RLock()
@@ -201,8 +200,9 @@ class PersonFollowSkillContainer(Module):
         request = self._stop_and_join()
         with self._lock:
             if request == self._request_id:
-                # Retry a failed watchdog publish and let the caller know if it still fails.
-                self._publish_stop()
+                # Zenoh can log and drop a failed publish. Every explicit stop
+                # must send zero even if the watchdog already tried.
+                self.cmd_vel.publish(Twist.zero())
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
@@ -262,7 +262,6 @@ class PersonFollowSkillContainer(Module):
                 return f"EdgeTAM failed to segment '{query}'."
 
             logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
-            self._stop_pending = True
             self._thread = Thread(
                 target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
             )
@@ -391,15 +390,9 @@ class PersonFollowSkillContainer(Module):
                     self._thread = None
         return request
 
-    def _publish_stop(self) -> None:
-        with self._lock:
-            if self._stop_pending:
-                self.cmd_vel.publish(Twist.zero())
-                self._stop_pending = False
-
     def _send_stop_reason(self, query: str, reason: str) -> None:
         try:
-            self._publish_stop()
+            self.cmd_vel.publish(Twist.zero())
         except Exception:
             logger.exception("Could not publish zero velocity while stopping person follow")
             reason += ". Could not publish zero velocity"

@@ -32,6 +32,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
@@ -225,8 +226,9 @@ def test_stop_during_startup_cancels_the_follow(
     assert "follow_person" not in ready_skill._tools
 
 
+@pytest.mark.parametrize("zenoh", [False, True], ids=["raising_transport", "zenoh"])
 def test_a_failed_stop_can_be_retried_and_releases_the_tool(
-    ready_skill: FollowWithoutModels, mocker: MockerFixture
+    ready_skill: FollowWithoutModels, mocker: MockerFixture, zenoh: bool
 ) -> None:
     driving = Event()
     received: list[Twist] = []
@@ -238,15 +240,28 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
         received.append(command)
         driving.set()
 
-    mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
+    if zenoh:
+        # Zenoh logs a failed put and returns normally. Exercise that path without a session.
+        transport = ZenohTransport[Twist]("cmd_vel", Twist)
+        mocker.patch.object(transport.zenoh, "start")
+        publisher = mocker.patch.object(transport.zenoh, "_get_publisher").return_value
+        publisher.put.side_effect = lambda data: publish(Twist.lcm_decode(data))
+        ready_skill.cmd_vel.transport = transport
+    else:
+        mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
+
     ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
     assert driving.wait(timeout=5.0)
-    with pytest.raises(OSError, match="offline"):
+    if zenoh:
         ready_skill.stop_following()
+    else:
+        with pytest.raises(OSError, match="offline"):
+            ready_skill.stop_following()
+    assert not received[-1].is_zero()
     assert "follow_person" not in ready_skill._tools
+
     offline = False
     assert ready_skill.stop_following() == "Stopped following."
-    assert not received[0].is_zero()
     assert received[-1].is_zero()
 
 
