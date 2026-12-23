@@ -113,6 +113,23 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
         assert published[-1].is_zero()
 
 
+def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(
+    module: PhoneTeleopModule, mocker: MockerFixture
+) -> None:
+    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
+    phone = phone_teleop_module._PhoneInput()
+    pressed = Bool(True).lcm_encode()
+    clock.monotonic.return_value = 10.0
+    module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
+    clock.monotonic.return_value = 11.0
+    module._on_button_bytes(phone, pressed)
+    assert module._driver is None
+
+    module._on_sensors_bytes(phone, TwistStamped(ts=2.0).lcm_encode())
+    module._on_button_bytes(phone, pressed)
+    assert module._driver is phone
+
+
 def test_a_timeout_requires_a_new_press_before_driving(
     module: PhoneTeleopModule, published: list[TwistStamped], mocker: MockerFixture
 ) -> None:

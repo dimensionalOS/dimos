@@ -116,6 +116,7 @@ class PhoneTeleopModule(Module):
         """Register teleop routes on the embedded web server."""
 
         @self._web_server.app.get("/teleop", response_class=HTMLResponse)
+        @self._web_server.app.get("/static/index.html", response_class=HTMLResponse)
         async def teleop_index() -> HTMLResponse:
             index_path = STATIC_DIR / "index.html"
             gyro = "on" if self._uses_gyro else "off"
@@ -214,11 +215,14 @@ class PhoneTeleopModule(Module):
             # After a timeout, the same held button must not set a new neutral tilt.
             if held == phone.held:
                 return
-            phone.held = held
-            if held and self._driver is None and phone.is_fresh(self.config.input_timeout_s):
+            if held and self._driver is None:
+                # A delayed first press can try again with the next fresh pair.
+                if not phone.is_fresh(self.config.input_timeout_s):
+                    return
                 self._driver = phone
             elif not held and self._driver is phone:
                 self._drop_input()
+            phone.held = held
 
     def _start_server(self) -> None:
         """Start the embedded FastAPI server with HTTPS in a daemon thread."""

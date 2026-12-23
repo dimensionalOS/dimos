@@ -38,6 +38,7 @@ export const geometry_msgs = { TwistStamped: Message, Twist: Message, Vector3: M
 """
 
 
+@pytest.mark.parametrize("route", ["/teleop", "/static/index.html"])
 @pytest.mark.parametrize(
     "module_type, expected",
     [
@@ -46,12 +47,12 @@ export const geometry_msgs = { TwistStamped: Message, Twist: Message, Vector3: M
     ],
 )
 def test_phone_sends_only_fresh_samples_and_always_releases(
-    chromium_page: Page, module_type: type[PhoneTeleopModule], expected: list[int]
+    chromium_page: Page, module_type: type[PhoneTeleopModule], expected: list[int], route: str
 ) -> None:
     module = module_type(input_timeout_s=0.1)
     try:
         with TestClient(module._web_server.app) as client:
-            html = client.get("/teleop").text
+            html = client.get(route).text
     finally:
         module.stop()
 
