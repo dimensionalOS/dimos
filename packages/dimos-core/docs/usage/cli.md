@@ -314,8 +314,10 @@ dimos log [OPTIONS]
 | `--follow`, `-f` | Follow log output (like `tail -f`) |
 | `--lines`, `-n` | Number of lines to show (default: 50) |
 | `--all`, `-a` | Show full log |
-| `--json` | Raw JSONL output (for piping to `jq`) |
+| `--json` | Raw JSONL output |
 | `--run`, `-r` | Specific run ID (defaults to most recent) |
+
+Run `dimos log --json` for unfiltered JSONL. The filtering examples below use `jq` (on Ubuntu, install it with `sudo apt install jq`).
 
 ```bash
 dimos log                    # last 50 lines, human-readable
@@ -329,10 +331,10 @@ dimos log -r 20260306-143022-a3f1-unitree-go2  # specific run
 log directory for stopped runs and failed starts across all domains and shows the one with
 the latest start time. Use `--run` to select a specific run.
 
-All processes (main + workers) write to the same `main.jsonl`. Filter by module:
+All processes (main + workers) write to the same `main.jsonl`. Filter by source file:
 
 ```bash
-dimos log --json | jq 'select(.logger | contains("RerunBridge"))'
+dimos log --json | jq 'select(.logger | contains("rerun/bridge.py"))'
 ```
 
 ### `dimos list`

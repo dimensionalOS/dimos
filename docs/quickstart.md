@@ -40,7 +40,7 @@ dimos --replay run unitree-go2
 
 !!! note
 
-    On the first run, roughly **75 MB** of recorded session data is downloaded before anything appears, so the Rerun window may stay black for a minute or two. That is normal. If it stays black well beyond the download, check the terminal output for errors.
+    On the first run, dimOS downloads the Go2 recording (about **84 MB**). The Rerun window may stay black for a minute or two during the download. That is normal. If it stays black well beyond the download, check the terminal output for errors.
 
 Replay runs the navigation stack on a fixed recording. To send commands that move a virtual robot, try [MuJoCo](#simulation-mujoco). To send natural-language instructions, try the [LLM agent](#llm-agent) in simulation.
 
@@ -138,7 +138,7 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/
 | `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
 | `dimos --replay run drone-basic` | Drone video and telemetry replay |
 | `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
-| `dimos run demo-camera` | Webcam demo, no robot needed |
+| `dimos run demo-camera` | Live video from a connected webcam |
 | `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agent using a local LLM (needs Ollama running via `ollama serve`) |
