@@ -16,6 +16,7 @@
 
 import platform
 
+from dimos.core.global_config import global_config
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
 from dimos.protocol.service.system_configurator.zenoh import MemlockConfiguratorLinux
 
@@ -25,6 +26,6 @@ def zenoh_configurators() -> list[SystemConfigurator]:
 
     macOS has no RLIMIT_MEMLOCK equivalent gating POSIX shm, so it needs none.
     """
-    if platform.system() == "Linux":
+    if platform.system() == "Linux" and global_config.zenoh_shm:
         return [MemlockConfiguratorLinux()]
     return []

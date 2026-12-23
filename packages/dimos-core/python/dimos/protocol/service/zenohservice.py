@@ -34,6 +34,7 @@ from dimos.core.global_config import (
     global_config,
 )
 from dimos.protocol.service.spec import Service, SessionConfig
+from dimos.protocol.service.zenoh_memlock import memlock_shortfall
 from dimos.protocol.service.zenoh_wire import (
     ALL_INTERFACES as ALL_INTERFACES,
     LOOPBACK_INTERFACE as LOOPBACK_INTERFACE,
@@ -231,9 +232,16 @@ class ZenohConfig(SessionConfig):
             "interface": self.multicast_interface,
             "connect_timeout_ms": int(self.connect_timeout * 1000),
         }
-        # Sent only when off, so native modules built before this setting keep starting.
+        # Native launch settings omit SHM when enabled and use the existing
+        # shm=false field to negotiate socket transport in both directions.
         if not self.shm:
             wire["shm"] = False
+            return wire
+        required = global_config.zenoh_memlock_bytes
+        soft = memlock_shortfall(required)
+        if soft is not None:
+            wire["shm"] = False
+            logger.info("Zenoh shared memory disabled", memlock_bytes=soft, required_bytes=required)
         return wire
 
 

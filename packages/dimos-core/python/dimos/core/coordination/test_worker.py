@@ -65,6 +65,10 @@ class SimpleModule(Module):
         return global_config.robot_ip
 
     @rpc
+    def read_memlock_budget(self) -> int:
+        return global_config.zenoh_memlock_bytes
+
+    @rpc
     def unencodable(self) -> threading.Lock:
         return threading.Lock()
 
@@ -300,10 +304,12 @@ def test_unencodable_pipe_response_raises_without_killing_the_worker(create_work
 def test_worker_inherits_host_global_config(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=1)
     host_config = GlobalConfig(robot_ip="10.11.12.13")
+    host_config.set_deployment_memlock(512 * 1024 * 1024)
     module = worker_manager.deploy(SimpleModule, host_config, {})
     module.start()
 
     assert module.read_global_robot_ip() == "10.11.12.13"
+    assert module.read_memlock_budget() == 512 * 1024 * 1024
 
     module.stop()
 

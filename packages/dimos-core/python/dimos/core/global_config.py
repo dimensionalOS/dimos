@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, PrivateAttr
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -37,6 +37,7 @@ from dimos.core.domain_id import (
     domain_env_alias,
     workspace_dotenv_paths,
 )
+from dimos.protocol.service.zenoh_memlock import required_memlock_bytes
 from dimos.visualization.rerun.constants import ViewerBackend, viewer_installed
 
 TransportBackend: TypeAlias = Literal["lcm", "zenoh"]
@@ -99,8 +100,9 @@ class GlobalConfig(BaseSettings):
     # Seconds ZenohService.start() blocks for the configured connect endpoints to
     # link before giving up and continuing. 0 disables the wait.
     zenoh_connect_timeout: float = Field(default=1.0, ge=0, le=86400)
-    # Turn off when the locked-memory limit is low: shared memory then silently drops large messages.
+    # Allow shared memory when the local process can lock the deployment's pools.
     zenoh_shm: bool = True
+    _deployment_memlock_bytes: int = PrivateAttr(default=0)
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True
     # Transport-agnostic domain identifier isolating streams and RPCs across
@@ -174,6 +176,13 @@ class GlobalConfig(BaseSettings):
                     normalized.setdefault(domain_env_alias(name) or name, value)
             source.env_vars = normalized
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
+
+    @property
+    def zenoh_memlock_bytes(self) -> int:
+        return max(self._deployment_memlock_bytes, required_memlock_bytes(self.n_workers))
+
+    def set_deployment_memlock(self, size: int) -> None:
+        self._deployment_memlock_bytes = size
 
     def update(self, **kwargs: object) -> None:
         """Update config fields in place."""

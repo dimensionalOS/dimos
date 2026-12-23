@@ -267,8 +267,10 @@ def _global_config_guard():
 
     snapshot = global_config.model_dump()
     fields_set = set(global_config.model_fields_set)
+    deployment_memlock = global_config._deployment_memlock_bytes
     yield
     global_config.update(**snapshot)
+    global_config.set_deployment_memlock(deployment_memlock)
     global_config.model_fields_set.clear()
     global_config.model_fields_set.update(fields_set)
 
