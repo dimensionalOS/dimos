@@ -3,20 +3,23 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-lfs_auth=()
-if [[ -n "${GH_TOKEN:-}" ]]; then
-  config_count=${GIT_CONFIG_COUNT:-0}
-  lfs_auth=(
-    "GIT_CONFIG_COUNT=$((config_count + 1))"
-    "GIT_CONFIG_KEY_$config_count=http.https://github.com/.extraheader"
-    "GIT_CONFIG_VALUE_$config_count=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-  )
+# Pull the assets that still live in Git LFS (e.g. robot meshes and scenes). Not
+# with --no-lfs: bin/ci/review has pulled them by then, and runs this script in a
+# sandbox where .git is read-only.
+if [[ ${1:-} != --no-lfs ]]; then
+  lfs_auth=()
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    config_count=${GIT_CONFIG_COUNT:-0}
+    lfs_auth=(
+      "GIT_CONFIG_COUNT=$((config_count + 1))"
+      "GIT_CONFIG_KEY_$config_count=http.https://github.com/.extraheader"
+      "GIT_CONFIG_VALUE_$config_count=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+    )
+  fi
+  env "${lfs_auth[@]}" git lfs pull
+  unset lfs_auth
 fi
 unset GH_TOKEN
-
-# Pull the assets that still live in Git LFS (e.g. robot meshes and scenes).
-env "${lfs_auth[@]}" git lfs pull
-unset lfs_auth
 
 # Every group, then every extra of the application (the root has none), except:
 # - dds: cyclonedds has no wheel for Python 3.14 (the tests group leaves it out

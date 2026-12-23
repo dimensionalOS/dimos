@@ -2,6 +2,11 @@ name: review template
 
 # review.yml's job, on the gpu-warm runners. The gpu-ci runner group admits only
 # main's copy of this file, so a PR cannot change what runs there.
+#
+# The runners trust this workflow with the review agents' login (bin/ci/review
+# explains). Keep the PR's code inside that script's sandbox: no step may run
+# anything from the checkout directly, and no step may follow the script, because
+# by then the checkout and the home directory hold what the PR's code wrote.
 
 on:
   workflow_call:
@@ -10,24 +15,31 @@ permissions:
   contents: read
 
 jobs:
-  full-env:
-    name: full test environment
+  review:
+    name: full test environment and review
     # Self-hosted runners must not run code from forks.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, gpu-warm]
-    timeout-minutes: 60
-    env:
-      DISPLAY: ":0"       # the host's X server, on the GPU
-      DIMSIM_RENDER: gpu  # DimSim renders on the CPU under CI otherwise
-      UV_NO_SYNC: "1"     # see bin/ci/full-env
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: write  # the review comment
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          # Keep the warm copy's untracked files: .venv, builds, LFS content.
-          clean: false
-          persist-credentials: false
-      - name: Install and build everything
+      # No actions/checkout: its post-job step would run after the PR's code has,
+      # holding this job's token. bin/ci/review checks the PR out itself, over the
+      # runner's warm copy of main.
+      - name: Set up the pull request and review it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bin/ci/full-env
+        run: |
+          # main's reviewer, never the PR's. Fetch main and the PR's merge commit
+          # into the warm copy, then run main's bin/ci/review on it. Git gets the
+          # token in its environment: a command line is there for every user to read.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main \
+            "+$GITHUB_SHA:refs/remotes/${GITHUB_REF#refs/}"
+          unset auth
+          git show origin/main:bin/ci/review > "$RUNNER_TEMP/review.py"
+          exec python3 -I "$RUNNER_TEMP/review.py"
