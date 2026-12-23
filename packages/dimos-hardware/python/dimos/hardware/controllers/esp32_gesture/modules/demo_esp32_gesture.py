@@ -72,15 +72,21 @@ class DemoEsp32GestureConfig(ModuleConfig):
     retry_max_s: float = Field(default=30.0, gt=0, allow_inf_nan=False)
 
 
-def gesture_joy(packet: GesturePacket) -> tuple[Joy, Joy]:
-    """The press and the release for one gesture."""
-    cm = packet.distance_cm or FULL_SCALE_CM  # 0 means no echo: as far as it gets
-    axes = [min(cm, FULL_SCALE_CM) / FULL_SCALE_CM]
+def gesture_axes(packet: GesturePacket) -> list[float]:
+    """Hand distance scaled 0..1 over 0..1 m (0 means no echo: full scale)."""
+    cm = packet.distance_cm or FULL_SCALE_CM
+    return [min(cm, FULL_SCALE_CM) / FULL_SCALE_CM]
+
+
+def gesture_press(packet: GesturePacket) -> Joy:
+    """The press message for one gesture, stamped at call time."""
     pressed = [int(name == packet.gesture) for name in GESTURES]
-    return (
-        Joy(frame_id=FRAME_ID, axes=axes, buttons=pressed),
-        Joy(frame_id=FRAME_ID, axes=axes, buttons=[0] * len(GESTURES)),
-    )
+    return Joy(frame_id=FRAME_ID, axes=gesture_axes(packet), buttons=pressed)
+
+
+def gesture_release(axes: list[float]) -> Joy:
+    """The release message for a held gesture, stamped at send time."""
+    return Joy(frame_id=FRAME_ID, axes=list(axes), buttons=[0] * len(GESTURES))
 
 
 class DemoEsp32Gesture(Module):
@@ -97,7 +103,7 @@ class DemoEsp32Gesture(Module):
         self._last_warning: str | None = None
         self._release_lock = threading.Lock()
         self._release_timer: threading.Timer | None = None
-        self._pending_release: Joy | None = None
+        self._pending_release_axes: list[float] | None = None
 
     @rpc
     def start(self) -> None:
@@ -174,21 +180,21 @@ class DemoEsp32Gesture(Module):
         self._warn(warning)
         if not is_new:
             return
-        press, release = gesture_joy(packet)
-        self._publish_tap(press, release)
+        self._publish_tap(packet)
         logger.info(f"[esp32] {packet.gesture} count={packet.count} cm={packet.distance_cm}")
 
-    def _publish_tap(self, press: Joy, release: Joy) -> None:
+    def _publish_tap(self, packet: GesturePacket) -> None:
         with self._release_lock:
             if self._stop_event.is_set():
                 return  # stopping: publish nothing new
             # A still-pending release from the previous gesture goes out first, so taps never overlap.
             self._flush_release_locked()
+            press = gesture_press(packet)
             self.gesture_joy.publish(press)
             if self.config.press_hold_s <= 0:
-                self.gesture_joy.publish(release)
+                self.gesture_joy.publish(gesture_release(press.axes))
                 return
-            self._pending_release = release
+            self._pending_release_axes = press.axes
             timer = threading.Timer(
                 self.config.press_hold_s, lambda: self._release_after_hold(timer)
             )
@@ -210,9 +216,9 @@ class DemoEsp32Gesture(Module):
         if self._release_timer is not None:
             self._release_timer.cancel()
             self._release_timer = None
-        release, self._pending_release = self._pending_release, None
-        if release is not None:
-            self.gesture_joy.publish(release)
+        axes, self._pending_release_axes = self._pending_release_axes, None
+        if axes is not None:
+            self.gesture_joy.publish(gesture_release(axes))
 
     def _warn(self, warning: str | None) -> None:
         if warning is not None and warning != self._last_warning:

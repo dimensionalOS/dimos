@@ -15,6 +15,8 @@ dimos run demo-esp32-gesture --demoesp32gesture.address AA:BB:CC:DD:EE:FF
 ```
 
 The address is the board's Bluetooth MAC. Tested on Linux (BlueZ, Raspberry Pi 5).
+The address is a filter, not authentication: BLE advertisements are unauthenticated, so anyone in
+radio range can spoof that address. Account for that before wiring `gesture_joy` to robot motion.
 
 ## Output
 
@@ -53,7 +55,9 @@ robot-specific code. Every pin, timing and distance threshold is a top-level con
 set from the build command, so it runs on any ESP32 and any wiring:
 
 ```bash
-arduino-cli core install esp32:esp32
+ESP32_URL="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
+arduino-cli core update-index --additional-urls "$ESP32_URL"
+arduino-cli core install esp32:esp32 --additional-urls "$ESP32_URL"
 arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_gesture
 arduino-cli upload --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 firmware/esp32_gesture
 ```
@@ -70,7 +74,9 @@ One sketch covers every board. The chip is picked with `--fqbn` and the wiring w
 
 On the C3, GPIO18/19 are the USB pins, so the defaults can't be used there.
 
-The default sensor is an HC-SR04-style ultrasonic module (VCC to 3V3, TRIG to GPIO5, ECHO to GPIO18).
+The default sensor is a 3.3 V-compatible HC-SR04-style ultrasonic module such as an HC-SR04P or TK50
+(VCC to 3V3, TRIG to GPIO5, ECHO to GPIO18). Standard 5 V-only HC-SR04 modules need 5 V on VCC and a
+voltage divider on ECHO so they do not drive 5 V into an ESP32 input pin.
 For a different distance sensor, replace `readCm()`. At boot the board prints its Bluetooth address (the `address` setting) on the serial port.
 
 What A and B do is up to whatever subscribes to `gesture_joy`; a robot blueprint can map them

@@ -50,8 +50,8 @@ def test_repeated_advertisements_publish_once(module: DemoEsp32Gesture, mocker) 
     publish = mocker.patch.object(module.gesture_joy, "publish")
 
     module._on_payload(bytes([0, 0, 2, 20, 1]), now=0.0)
-    for i in range(5):
-        module._on_payload(bytes([0, i, 1, 20, 2]), now=0.1 + i / 10)
+    for seq in range(5):
+        module._on_payload(bytes([0, seq, 1, 20, 2]), now=0.1 + seq / 10)
 
     assert [msg.buttons for msg in published(publish)] == [[1, 0], [0, 0]]
 
@@ -139,3 +139,22 @@ def test_stale_timer_does_not_release_a_newer_tap(mocker) -> None:
         assert [msg.buttons for msg in published(publish)] == [[0, 1], [0, 0], [1, 0]]
     finally:
         module.stop()
+
+
+def test_release_is_stamped_when_sent(mocker) -> None:
+    module = DemoEsp32Gesture(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
+    publish = mocker.patch.object(module.gesture_joy, "publish")
+    mocker.patch("dimos.msgs.sensor_msgs.Joy.time.time", side_effect=[100.0, 100.5])
+    try:
+        module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
+        module._on_payload(bytes([0, 1, 2, 35, 2]), now=0.1)  # B pressed at t=100.0
+        timer = module._release_timer
+        assert timer is not None
+        module._release_after_hold(timer)  # B released at t=100.5
+    finally:
+        module.stop()
+
+    press, release = published(publish)
+    assert press.ts == 100.0
+    assert release.ts == 100.5
+    assert release.axes == pytest.approx([0.35])
