@@ -5,8 +5,10 @@ name: review template
 #
 # The runners trust this workflow with the review agents' login (bin/ci/review
 # explains). Keep the PR's code inside that script's sandbox: no step may run
-# anything from the checkout directly, and no step may follow the script, because
-# by then the checkout and the home directory hold what the PR's code wrote.
+# anything from the checkout directly. The PR's code runs in the first step, and
+# from then on the checkout and the home directory hold what it wrote. So a step
+# after the first starts nothing from them, and nothing by its name alone: only
+# what the first step fetched from main, by absolute paths.
 
 on:
   workflow_call:
@@ -28,9 +30,12 @@ jobs:
       # No actions/checkout: its post-job step would run after the PR's code has,
       # holding this job's token. bin/ci/review checks the PR out itself, over the
       # runner's warm copy of main.
-      - name: Set up the pull request and review it
+      #
+      # Two steps, so that the job's page times the PR's setup apart from its review.
+      - name: Set up the pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEW_JOB_ID: ${{ job.check_run_id }}  # for the comment's link to this job's log
         run: |
           # main's reviewer, never the PR's. Fetch main and the PR's merge commit
           # into the warm copy, then run main's bin/ci/review on it. Git gets the
@@ -42,4 +47,12 @@ jobs:
             "+$GITHUB_SHA:refs/remotes/${GITHUB_REF#refs/}"
           unset auth
           git show origin/main:bin/ci/review > "$RUNNER_TEMP/review.py"
-          exec python3 -I "$RUNNER_TEMP/review.py"
+          exec python3 -I "$RUNNER_TEMP/review.py" setup
+      - name: Review the pull request
+        # After the PR's code: the first step's copy of the script, which the sandbox
+        # hid from that code, and a shell and a Python by their absolute paths.
+        shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_JOB_ID: ${{ job.check_run_id }}
+        run: exec /usr/bin/python3 -I "$RUNNER_TEMP/review.py" review
