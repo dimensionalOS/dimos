@@ -55,4 +55,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_JOB_ID: ${{ job.check_run_id }}
-        run: exec /usr/bin/python3 -I "$RUNNER_TEMP/review.py" review
+        run: |
+          # A job run again after main went back to a script from before the two steps:
+          # that script did everything in the first step, and would do it all again here.
+          if [ ! -e "$RUNNER_TEMP/review/setup.json" ]; then
+            echo "::notice::Nothing to do: the first step ran a bin/ci/review that sets up and reviews in one."
+            exit 0
+          fi
+          exec /usr/bin/python3 -I "$RUNNER_TEMP/review.py" review

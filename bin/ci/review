@@ -1236,7 +1236,8 @@ def keep(job: Job, config: Config, change: Change, comment: Comment) -> None:
     """Leave the review step what the setup step learned from git and GitHub, and its comment.
 
     The review step is a process of its own, and may not ask git. The file is among
-    this script's own, which the sandbox hides from the pull request's code.
+    this script's own, which the sandbox hides from the pull request's code. Without
+    it, the workflow's review step goes no further.
     """
     state = {
         "head": job.head,
