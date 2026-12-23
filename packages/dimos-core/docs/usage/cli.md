@@ -252,7 +252,7 @@ dimos status [--all]
 |--------|-------------|
 | `--all`, `-a` | Show all running dimOS instances across all domains |
 
-Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
+Reads the run registry, verifies that each PID is alive and still belongs to the run, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
 
 A worker process that exited without being asked to is listed as `Dead:`, with its PID, the signal or exit code, and its modules. `dimos status` then exits with status 1:
 
@@ -582,7 +582,7 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 
 | Path | Contents |
 |------|----------|
-| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
+| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and kills the processes of that run. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
 | `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints |
 | `state.json` next to `main.jsonl`, or `state-<host id>.json` for a fragment of a hosted run | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |

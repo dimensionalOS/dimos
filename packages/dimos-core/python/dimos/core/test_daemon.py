@@ -30,7 +30,11 @@ import psutil
 import pytest
 
 from dimos.core import run_registry
-from dimos.core.coordination.process_lifecycle import kill_run_processes, process_identity
+from dimos.core.coordination.process_lifecycle import (
+    DIMOS_RUN_ID_ENV,
+    kill_run_processes,
+    process_identity,
+)
 from dimos.core.run_registry import (
     RunEntry,
     blueprint_from_run_id,
@@ -253,6 +257,31 @@ class TestCleanupStale:
 
         assert cleanup_stale() == 1
         assert not entry.registry_path.exists()
+
+    def test_listing_leaves_a_dead_entry_for_the_sweep(self, tmp_registry: Path):
+        entry = _make_entry(run_id=f"test-{uuid.uuid4().hex[:12]}", pid=2_000_000_000)
+        entry.save()
+        with subprocess.Popen(
+            ["sleep", "300"], env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id}
+        ) as leftover:
+            try:
+                assert list_runs(alive_only=True) == []
+                assert entry.registry_path.exists()
+                assert leftover.poll() is None
+
+                assert cleanup_stale() == 1
+                # The sweep collects the exit status, so only that it ended is known here.
+                leftover.wait(timeout=5)
+                assert not entry.registry_path.exists()
+            finally:
+                leftover.kill()
+
+    def test_listing_leaves_a_corrupt_file(self, tmp_registry: Path):
+        bad = tmp_registry / "corrupt.json"
+        bad.write_text("not json{{{")
+
+        assert list_runs(alive_only=True) == []
+        assert bad.exists()
 
     def test_cleanup_corrupt_file(self, tmp_registry: Path):
         bad = tmp_registry / "corrupt.json"

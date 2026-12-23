@@ -217,22 +217,21 @@ def list_runs(
     domain_id: str | None = None,
     include_legacy: bool = False,
 ) -> list[RunEntry]:
-    """List registered runs, optionally filtering to alive processes and/or *domain_id*."""
+    """List registered runs, optionally filtering to alive processes and/or *domain_id*.
+
+    Removes nothing. The entry of a dead run stays until cleanup_stale() has
+    killed what the run left behind.
+    """
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[RunEntry] = []
     for registry_path in sorted(REGISTRY_DIR.glob("*.json")):
         try:
             entry = RunEntry.load(registry_path)
-        except FileNotFoundError:
-            continue
         except Exception:
-            logger.warning("Corrupt registry entry, removing", path=str(registry_path))
-            registry_path.unlink(missing_ok=True)
+            # Gone, or corrupt. cleanup_stale() removes a corrupt one.
             continue
 
         if alive_only and not entry.is_alive():
-            logger.info("Cleaning stale run entry", run_id=entry.run_id, pid=entry.pid)
-            entry.remove()
             continue
         if _matches_domain(entry, domain_id, include_legacy=include_legacy):
             entries.append(entry)
