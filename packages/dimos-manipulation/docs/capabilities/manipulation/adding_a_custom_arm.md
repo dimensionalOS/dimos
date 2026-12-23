@@ -337,8 +337,7 @@ base_model = RobotModel.from_root_link("mount_link", name="dual_arm")
 ```
 
 This requires no URDF file. Its `source_path` is `None`, including after loading;
-each attached model still resolves assets relative to its own source. Automatic
-SRDF discovery is skipped for an in-memory root, but explicit SRDF paths work.
+each attached model still resolves assets relative to its own source.
 
 The named fixed joint connects the parent's specified link to the child's root.
 The optional prefix namespaces the child's links, joints, materials, and mimic
@@ -479,7 +478,6 @@ yourarm_planner = autoconnect(
 |-------|-------------|
 | `model` | Lazy `RobotModel` created from a `.urdf` or `.xacro` source |
 | `joint_names` | Ordered canonical model joint set (must match the URDF and coordinator); not itself a planning group |
-| `planning_groups` / `srdf_path` | Explicit planning groups or SRDF source; direct `RobotModelConfig(...)` helpers should pass explicit groups, while shared config helpers can discover groups from SRDF/fallback |
 | `base_pose` / `base_link` | Optional robot placement: `base_pose` places `base_link` in the world for weld/strip behavior |
 | `collision_exclusion_pairs` | List of `(link_a, link_b)` tuples for links that may legitimately touch (e.g., gripper fingers) |
 
