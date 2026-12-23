@@ -220,6 +220,36 @@ def test_stop_during_startup_cancels_the_follow(
     assert "follow_person" not in ready_skill._tools
 
 
+def test_cancelled_detection_leaves_the_new_follow_tool_open(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture
+) -> None:
+    detecting = {"first": Event(), "second": Event()}
+    resume = {"first": Event(), "second": Event()}
+
+    def detect(model: Any, image: Image, query: str) -> tuple[int, int, int, int]:
+        detecting[query].set()
+        assert resume[query].wait(timeout=10.0)
+        return (270, 50, 370, 250)
+
+    mocker.patch("dimos.agents.skills.person_follow.get_object_bbox_from_image", side_effect=detect)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            first = pool.submit(ready_skill.follow_person, "first")
+            assert detecting["first"].wait(timeout=5.0)
+            second = pool.submit(ready_skill.follow_person, "second")
+            assert detecting["second"].wait(timeout=5.0)
+            resume["first"].set()
+            assert "cancelled" in first.result(timeout=5.0)
+            assert "follow_person" in ready_skill._tools
+        finally:
+            resume["first"].set()
+            resume["second"].set()
+        assert "Starting to follow" in second.result(timeout=5.0)
+    assert "follow_person" in ready_skill._tools
+    ready_skill.stop_following()
+    assert "follow_person" not in ready_skill._tools
+
+
 @pytest.mark.parametrize("zenoh", [False, True], ids=["raising_transport", "zenoh"])
 def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     ready_skill: FollowWithoutModels, mocker: MockerFixture, zenoh: bool

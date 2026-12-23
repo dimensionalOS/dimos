@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import base64
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -84,6 +84,8 @@ class PersonFollowSkillContainer(Module):
         self._thread: Thread | None = None
         self._should_stop = Event()
         self._request_id = 0
+        self._tool_request = 0
+        self._follow_tool_lock = Lock()
         self._stop_reason = ""
         self._motion_deadline = 0.0
         self._lock = RLock()
@@ -141,11 +143,13 @@ class PersonFollowSkillContainer(Module):
 
         request = self._stop_and_join()
 
-        # Open the tool-stream up front so every early-return path can release
-        # the `movement` capability via the matching `stop_tool` below. The
-        # success path (background thread launched) leaves the stream open;
-        # `_follow_loop`'s teardown closes it.
-        self.start_tool("follow_person")
+        # A new invocation takes over the same movement stream. An older request
+        # returning from a join or detection must neither reclaim nor close it.
+        with self._follow_tool_lock:
+            if request < self._tool_request:
+                return "Following was cancelled."
+            self.start_tool("follow_person")
+            self._tool_request = request
         background_launched = False
         try:
             with self._lock:
@@ -188,7 +192,9 @@ class PersonFollowSkillContainer(Module):
             return result
         finally:
             if not background_launched:
-                self.stop_tool("follow_person")
+                with self._follow_tool_lock:
+                    if self._tool_request == request:
+                        self.stop_tool("follow_person")
 
     @skill
     def stop_following(self) -> str:
