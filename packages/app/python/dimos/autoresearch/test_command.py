@@ -12,17 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import suppress
 import json
+import os
 from pathlib import Path
 import shlex
+import signal
+import subprocess
 import sys
 
 import click
 import pytest
 from typer.testing import CliRunner
 
-from dimos.autoresearch.session import Session
+from dimos.autoresearch.session import Session, Split
 from dimos.autoresearch.subcommands.autoresearch import app as autoresearch_app
+from dimos.core.coordination.process_lifecycle import is_pid_alive
+from dimos.utils.testing.waiting import wait_until
 
 runner = CliRunner()
 
@@ -123,14 +129,86 @@ def test_evaluator_failure_keeps_output_and_index_pending(
     )
     Path("candidate.json").write_text("{}")
     invoke("submit", "s", "candidate.json", "--hypothesis", "initial")
+    previous = signal.getsignal(signal.SIGTERM)
     with pytest.raises(error, match=message):
         runner.invoke(autoresearch_app, ["run", "s", "1"], catch_exceptions=False)
+    assert signal.getsignal(signal.SIGTERM) == previous
     session = Session(Path("s"))
     assert session.pending(1, "dev") == [0]
     attempt = session.candidate_dir(1) / "trials/dev-00"
     assert (attempt / "stderr.log").read_text() == "missing input"
     if error is ValueError:
         assert (attempt / "evaluation.json").read_text().strip() == "missing score"
+
+
+@pytest.mark.parametrize(
+    ("command", "split", "after_stop", "after_retry"),
+    [("run", "dev", "idle", "idle"), ("freeze", "heldout", "frozen", "scored")],
+)
+def test_sigterm_stops_evaluator_group_and_retry_keeps_completed_trials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    split: Split,
+    after_stop: str,
+    after_retry: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("evaluate.py").write_text(
+        """import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+trial = json.load(sys.stdin)
+if trial["index"] == 1 and not Path("ready").exists():
+    worker = subprocess.Popen([sys.executable, "-c", "import signal\\nsignal.pause()"])
+    Path("pids").write_text(f"{os.getpid()} {worker.pid}")
+    Path("pids").rename("ready")
+    worker.wait()
+print(json.dumps({"score": trial["index"]}))
+"""
+    )
+    invoke(
+        "init",
+        "s",
+        "--task=Measure",
+        "--metric=quality",
+        "--evaluator=evaluate.py",
+        f"--{split}-trials=2",
+    )
+    Path("item").write_text("baseline")
+    invoke("submit", "s", "item", "--hypothesis", "baseline")
+    session = Session(Path("s"))
+    ready = Path("ready")
+    args = [command, "s", "1"]
+    cli = subprocess.Popen([sys.executable, "-m", "dimos.cli.dimos", "autoresearch", *args])
+    try:
+        wait_until(lambda: ready.exists() or cli.poll() is not None, timeout=15)
+        assert cli.poll() is None
+        evaluator, worker = map(int, ready.read_text().split())
+        cli.terminate()
+        assert cli.wait(timeout=10) == 128 + signal.SIGTERM
+        wait_until(lambda: not is_pid_alive(evaluator) and not is_pid_alive(worker), timeout=3)
+    finally:
+        if cli.poll() is None:
+            cli.kill()
+            cli.wait()
+        if ready.exists():
+            evaluator, worker = map(int, ready.read_text().split())
+            if is_pid_alive(evaluator) or is_pid_alive(worker):
+                with suppress(ProcessLookupError):
+                    os.killpg(evaluator, signal.SIGKILL)
+
+    assert session.info().status == after_stop
+    assert session.pending(1, split) == [1]
+    (completed,) = session.results(1)
+    invoke(*args)
+    first, retried = session.results(1)
+    assert first == completed
+    assert (retried.index, retried.score) == (1, 1.0)
+    assert session.info().status == after_retry
 
 
 @pytest.mark.parametrize("command", [" ", "'unterminated", "''"])

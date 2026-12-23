@@ -16,10 +16,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import shlex
+import signal
 import sys
+from types import FrameType
 from typing import Annotated
 
 import typer
@@ -89,11 +93,27 @@ def submit(
     typer.echo(session.submit(artifact.name, artifact.read_bytes(), hypothesis))
 
 
+@contextmanager
+def _sigterm_exit() -> Iterator[None]:
+    """Let the evaluator clean up its process group before the session releases its lock."""
+
+    def stop(_signum: int, _frame: FrameType | None) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise typer.Exit(code=128 + signal.SIGTERM)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 @app.command()
 def run(session_dir: Path, candidate: int) -> None:
     """Evaluate pending development trials and print the recorded scores and evidence."""
     session = Session(session_dir)
-    session.evaluate(candidate, "dev", CommandEvaluator.from_session(session.info()))
+    with _sigterm_exit():
+        session.evaluate(candidate, "dev", CommandEvaluator.from_session(session.info()))
     results(session_dir, candidate)
 
 
@@ -103,7 +123,8 @@ def freeze(session_dir: Path, candidate: int) -> None:
     session = Session(session_dir)
     backend = CommandEvaluator.from_session(session.info())
     session.freeze(candidate)
-    session.evaluate(candidate, "heldout", backend)
+    with _sigterm_exit():
+        session.evaluate(candidate, "heldout", backend)
     status(session_dir)
 
 

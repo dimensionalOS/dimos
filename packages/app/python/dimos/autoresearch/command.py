@@ -55,10 +55,11 @@ class CommandEvaluator(BaseModel):
                 process.communicate(trial.model_dump_json().encode(), timeout=self.timeout_s)
             except BaseException:
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    if process.returncode is None:
+                        os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                process.wait()
+                process.communicate()
                 raise
             if process.returncode:
                 raise RuntimeError(f"evaluator exited with code {process.returncode}; see {log}")
