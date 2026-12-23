@@ -57,8 +57,10 @@ class BodyCloudDepth(Module):
 
     The depth image is stamped with the color timestamp so the live builder can
     pair depth to that exact color frame when the LIO clock and the camera clock differ.
-    Body-frame points are moved from the pose at cloud receipt to the pose at
-    color receipt before projection. Raw lidar is not an input.
+    Body-frame points are moved from the pose at the cloud stamp to the pose at
+    the color frame before projection. Cloud and LIO poses share one clock;
+    the color pose is chosen by arrival so a host camera stamp need not match
+    LIO time. Raw lidar is not an input.
     """
 
     config: BodyCloudDepthConfig
@@ -77,7 +79,7 @@ class BodyCloudDepth(Module):
         self._cloud_received_mono = 0.0
         self._info: CameraInfo | None = None
         self._tf_lookup: Any = None
-        self._poses: deque[tuple[float, NDArray[np.float64]]] = deque(maxlen=_POSE_BUFFER)
+        self._poses: deque[tuple[float, float, NDArray[np.float64]]] = deque(maxlen=_POSE_BUFFER)
         self._mono: Callable[[], float] = time.monotonic
 
     @rpc
@@ -104,7 +106,7 @@ class BodyCloudDepth(Module):
     def _on_odom(self, odom: Odometry) -> None:
         pose = pose_matrix(pose_from_odom(odom))
         with self._lock:
-            self._poses.append((self._mono(), pose))
+            self._poses.append((float(odom.ts), self._mono(), pose))
 
     def _on_info(self, info: CameraInfo) -> None:
         with self._lock:
@@ -138,7 +140,13 @@ class BodyCloudDepth(Module):
         if width <= 0 or height <= 0:
             return None
         points = np.asarray(cloud.as_numpy()[0], dtype=np.float64)
-        points = _motion_align_points(points, cloud_frame, poses, received, now)
+        points = _motion_align_points(
+            points,
+            cloud_frame,
+            poses,
+            float(cloud.ts),
+            now,
+        )
         depth = project_points_to_depth(
             points,
             transform.to_matrix(),
@@ -173,15 +181,15 @@ class BodyCloudDepth(Module):
 def _motion_align_points(
     points: NDArray[np.float64],
     cloud_frame: str,
-    poses: list[tuple[float, NDArray[np.float64]]],
-    cloud_mono: float,
+    poses: list[tuple[float, float, NDArray[np.float64]]],
+    cloud_ts: float,
     color_mono: float,
 ) -> NDArray[np.float64]:
-    """Move body-frame points from the cloud pose to the color pose."""
+    """Move body-frame points from the cloud-stamp pose to the color pose."""
     if cloud_frame not in _BODY_FRAMES or points.size == 0 or len(poses) < 2:
         return points
-    pose_then = _nearest_pose(poses, cloud_mono)
-    pose_now = _nearest_pose(poses, color_mono)
+    pose_then = _nearest_pose_by_stamp(poses, cloud_ts)
+    pose_now = _nearest_pose_by_receive(poses, color_mono)
     if pose_then is None or pose_now is None:
         return points
     if np.allclose(pose_then, pose_now):
@@ -193,16 +201,32 @@ def _motion_align_points(
     return aligned[:, :3]
 
 
-def _nearest_pose(
-    poses: list[tuple[float, NDArray[np.float64]]],
+def _nearest_pose_by_stamp(
+    poses: list[tuple[float, float, NDArray[np.float64]]],
     stamp: float,
 ) -> NDArray[np.float64] | None:
     if not poses:
         return None
-    best_pose = poses[0][1]
+    best_pose = poses[0][2]
     best_dt = abs(poses[0][0] - stamp)
-    for mono, pose in poses[1:]:
-        dt = abs(mono - stamp)
+    for msg_ts, _recv, pose in poses[1:]:
+        dt = abs(msg_ts - stamp)
+        if dt < best_dt:
+            best_dt = dt
+            best_pose = pose
+    return best_pose
+
+
+def _nearest_pose_by_receive(
+    poses: list[tuple[float, float, NDArray[np.float64]]],
+    recv_mono: float,
+) -> NDArray[np.float64] | None:
+    if not poses:
+        return None
+    best_pose = poses[0][2]
+    best_dt = abs(poses[0][1] - recv_mono)
+    for _msg_ts, recv, pose in poses[1:]:
+        dt = abs(recv - recv_mono)
         if dt < best_dt:
             best_dt = dt
             best_pose = pose

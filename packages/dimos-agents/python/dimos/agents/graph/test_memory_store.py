@@ -142,6 +142,54 @@ def test_save_writes_index_before_deleting_stale_jpeg(
     assert order.index("replace:retrieval_index.json") < order.index("unlink:0.jpg")
 
 
+def test_stop_before_restore_keeps_existing_bank_and_jpegs(tmp_path: Path) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    jpeg_path = tmp_path / "frames" / "0.jpg"
+    before_index = (tmp_path / "retrieval_index.json").read_text(encoding="utf-8")
+    before_jpeg = jpeg_path.read_bytes()
+
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    builder.stop()
+
+    assert (tmp_path / "retrieval_index.json").read_text(encoding="utf-8") == before_index
+    assert jpeg_path.read_bytes() == before_jpeg
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.search("oven")[0]["id"] == 0
+    assert restored.look_frames(oid=0, k=1)[0]["image_b64"]
+
+
+def test_stop_after_restore_still_saves_the_bank(tmp_path: Path) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    try:
+        assert builder.restore_memory() is True
+        builder.ingest_observation(_oven_observation(1))
+    finally:
+        builder.stop()
+
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 2
+    assert (tmp_path / "frames" / "0.jpg").is_file()
+    assert (tmp_path / "frames" / "1.jpg").is_file()
+
+
 def test_builder_reload_keeps_updating_and_skills_read_disk(
     builder: LiveGraphBuilder,
     restarted: LiveGraphBuilder,

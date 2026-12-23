@@ -59,8 +59,8 @@ class _Clock:
         return self.now
 
 
-def _odom(x: float) -> Odometry:
-    return Odometry(ts=1.0, frame_id="map", child_frame_id="body", pose=Pose(x, 0.0, 0.0))
+def _odom(x: float, ts: float = 1.0) -> Odometry:
+    return Odometry(ts=ts, frame_id="map", child_frame_id="body", pose=Pose(x, 0.0, 0.0))
 
 
 @pytest.fixture
@@ -112,7 +112,7 @@ def test_skips_depth_when_cloud_is_older_than_half_a_second(
 def test_motion_aligns_body_cloud_to_the_color_pose(projector: BodyCloudDepth) -> None:
     clock = _Clock()
     projector.set_clock(clock)
-    projector._on_odom(_odom(0.0))
+    projector._on_odom(_odom(0.0, ts=1.0))
     cloud = PointCloud2.from_numpy(
         np.array([[0.0, 0.0, 1.2]], dtype=np.float64),
         frame_id="body",
@@ -120,8 +120,29 @@ def test_motion_aligns_body_cloud_to_the_color_pose(projector: BodyCloudDepth) -
     )
     projector._on_cloud(cloud)
     clock.now = 10.2
-    projector._on_odom(_odom(0.5))
+    projector._on_odom(_odom(0.5, ts=1.2))
     depth = projector.project_for_color(_color(2.0))
     assert depth is not None
     assert int(depth.data[4, 4]) == 0
     assert int(depth.data[4, 1]) == 1200
+
+
+def test_delayed_cloud_keeps_a_stationary_point_while_the_robot_moves(
+    projector: BodyCloudDepth,
+) -> None:
+    clock = _Clock()
+    projector.set_clock(clock)
+    projector._on_odom(_odom(0.0, ts=1.0))
+    clock.now = 10.2
+    projector._on_odom(_odom(0.5, ts=1.2))
+    cloud = PointCloud2.from_numpy(
+        np.array([[0.0, 0.0, 1.2]], dtype=np.float64),
+        frame_id="body",
+        timestamp=1.0,
+    )
+    projector._on_cloud(cloud)
+    depth = projector.project_for_color(_color(1_700_000_000.0))
+    assert depth is not None
+    assert int(depth.data[4, 4]) == 0
+    assert int(depth.data[4, 1]) == 1200
+    assert depth.ts == pytest.approx(1_700_000_000.0)

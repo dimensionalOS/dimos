@@ -143,6 +143,7 @@ class LiveGraphBuilder(Module):
         self._ready = threading.Event()
         self._camera_mount = optical_mount(self.config.camera_xyz)
         self._restore_failed = False
+        self._restore_completed = False
         self._ingest_generation = 0
         self._last_ingest_mono = 0.0
         self._last_enrich_mono = 0.0
@@ -204,7 +205,8 @@ class LiveGraphBuilder(Module):
             and (enrich is None or not enrich.is_alive())
         ):
             self.enrich_memory()
-        self._persist()
+        if self._restore_completed or self._index.has_frames():
+            self._persist()
         super().stop()
 
     @rpc
@@ -220,6 +222,7 @@ class LiveGraphBuilder(Module):
     def restore_memory(self) -> bool:
         """Reload the persisted memory bank, if one exists."""
         if not self.config.persist:
+            self._restore_completed = True
             return False
         try:
             loaded = load_memory(self._index, self._memory_dir)
@@ -227,6 +230,7 @@ class LiveGraphBuilder(Module):
             self._restore_failed = True
             logger.exception("graph memory reload failed from %s", self._memory_dir)
             return False
+        self._restore_completed = True
         if loaded:
             self._frame_id = self._index.next_frame_id()
             self._index.mark_restored()
