@@ -149,6 +149,10 @@ def test_another_tab_cannot_change_or_disconnect_the_driver(
         with client.websocket_connect("/ws") as other:
             other.send_bytes(TwistStamped(linear=[0.0, 30.0, 0.0]).lcm_encode())
             other.send_bytes(Bool(False).lcm_encode())
+        # Observe a control tick before the driver can overwrite the other tab's tilt.
+        after_disconnect = len(published)
+        wait_until(lambda: len(published) > after_disconnect, timeout=2.0, interval=0.01)
+        assert published[-1].linear.x == 0.5
         phone.send_bytes(TwistStamped(linear=[0.0, -30.0, 0.0]).lcm_encode())
         phone.send_bytes(Bool(True).lcm_encode())
         wait_until(lambda: published[-1].linear.x == 1.0, timeout=2.0, interval=0.01)
