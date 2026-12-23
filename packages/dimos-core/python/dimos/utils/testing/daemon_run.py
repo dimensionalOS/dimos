@@ -102,7 +102,12 @@ class Run:
 
     def registry_entries(self) -> list[dict[str, Any]]:
         runs = self.folder / "state/dimos/runs"
-        return [json.loads(path.read_text()) for path in runs.glob("*.json")]
+        entries = []
+        for path in runs.glob("*.json"):
+            # A run can exit between listing its entry and reading it.
+            with suppress(FileNotFoundError):
+                entries.append(json.loads(path.read_text()))
+        return entries
 
     def records(self, event: str | None = None, **fields: Any) -> list[dict[str, Any]]:
         """The records of main.jsonl, or those with this event and these fields."""
@@ -191,13 +196,13 @@ class DaemonRun(Run):
                     stderr=output,
                     timeout=_LAUNCH_TIMEOUT_S,
                 )
+            self.exit_status = launcher.returncode
+            self.output = output_path.read_text(errors="replace")
+            entries = self.registry_entries()
+            self._coordinator_pid: int | None = entries[0]["pid"] if entries else None
         except BaseException:
             self.kill()
             raise
-        self.exit_status = launcher.returncode
-        self.output = output_path.read_text()
-        entries = self.registry_entries()
-        self._coordinator_pid: int | None = entries[0]["pid"] if entries else None
 
     @property
     def coordinator_pid(self) -> int:

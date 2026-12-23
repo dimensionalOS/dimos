@@ -1,0 +1,47 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import json
+from pathlib import Path
+import sys
+
+import pytest
+from pytest_mock import MockerFixture
+
+from dimos.utils.testing import daemon_run
+
+
+def test_a_daemon_can_print_non_utf8_bytes(tmp_path: Path, mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        daemon_run, "DIMOS", [sys.executable, "-c", "import os; os.write(1, b'\\xff')"]
+    )
+
+    with daemon_run.daemon_run(tmp_path) as run:
+        assert run.output == "\ufffd"
+
+
+def test_a_bad_registry_entry_still_sweeps_the_run(tmp_path: Path, mocker: MockerFixture) -> None:
+    mocker.patch.object(daemon_run, "DIMOS", [sys.executable, "-c", "pass"])
+    sweep = mocker.patch.object(daemon_run, "kill_run_processes")
+    state = tmp_path / "state/dimos"
+    logs = state / "logs/run-id"
+    logs.mkdir(parents=True)
+    (logs / "main.jsonl").touch()
+    (state / "runs").mkdir()
+    (state / "runs/run-id.json").write_text("bad entry")
+
+    with pytest.raises(json.JSONDecodeError):
+        daemon_run.DaemonRun(tmp_path)
+
+    sweep.assert_called_once_with("run-id")
