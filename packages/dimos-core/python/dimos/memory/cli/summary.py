@@ -68,8 +68,8 @@ def _largest_gap(ordered: Iterable[float]) -> float | None:
 
 
 def _mcap_timing(path: Path) -> tuple[dict[str, float | None], int | None]:
-    """Read the data section once, keeping only observation times per original topic."""
-    from mcap.records import Channel, DataEnd, Message, Metadata
+    """Scan the MCAP once, including idle channels declared only in the summary."""
+    from mcap.records import Channel, Message, Metadata
     from mcap.stream_reader import StreamReader
 
     channels: dict[int, Channel] = {}
@@ -77,8 +77,6 @@ def _mcap_timing(path: Path) -> tuple[dict[str, float | None], int | None]:
     drops = None
     with path.open("rb") as source:
         for record in StreamReader(source).records:
-            if isinstance(record, DataEnd):
-                break
             if isinstance(record, Channel):
                 channels[record.id] = record
                 times.setdefault(record.topic, [])

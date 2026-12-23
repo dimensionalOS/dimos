@@ -122,6 +122,20 @@ def test_timing_without_store_or_index(
     assert f"Recorder queue drops\t{drops or 'unrecorded'}" in result.output
 
 
+def test_timing_includes_idle_mcap_channel(tmp_path: Path) -> None:
+    path = tmp_path / "idle.mcap"
+    with path.open("wb") as output:
+        writer = Writer(output)
+        writer.start()
+        writer.register_channel("idle", "raw", 0)
+        writer.finish()
+
+    result = CliRunner().invoke(mem_app, ["summary", str(path), "--timing"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines().count("idle\tunavailable") == 1
+
+
 def test_sqlite_timing_reads_only_timestamps(tmp_path: Path) -> None:
     path = tmp_path / "timing.db"
     with closing(sqlite3.connect(path)) as database:
