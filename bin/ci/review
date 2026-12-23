@@ -72,6 +72,7 @@ PASSED_ON = (
     "RUNNER_ARCH",
     "RUNNER_NAME",
     "RUNNER_OS",
+    "RUNNER_TRACKING_ID",  # by which the runner finds, and ends, what a job left running
 )
 # For the git that Codex itself runs in the checkout, outside the sandbox: no
 # program named by the repository's configuration, no stepping into a submodule
@@ -452,7 +453,8 @@ async def start(
 
 def stop(process: asyncio.subprocess.Process) -> None:
     """Kill a process's group. What it ran in the sandbox ends with it, in whatever session:
-    a sandbox is a process namespace of its own, and dies with the Codex that made it."""
+    a sandbox is a process namespace of its own (see check_box), and dies with the Codex
+    that made it."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -485,7 +487,8 @@ async def in_box(
 
 
 async def check_box(job: Job, config: Config) -> None:
-    """Refuse to go on unless the sandbox hides what it must. Runs before the pull request's code."""
+    """Refuse to go on unless the sandbox hides what it must, in a process namespace of its
+    own (stop counts on that). Runs before the pull request's code."""
     (job.own / "canary").write_text("canary\n")
     hidden = [job.own / "canary", job.workspace / ".git" / "config"]
     if job.login is not None:
@@ -496,15 +499,18 @@ async def check_box(job: Job, config: Config) -> None:
         { [ -w "$2" ] || [ -w "$(dirname "$2")" ]; } && fail "it can write .git"
         [ -n "$3" ] && [ -r "$3" ] && fail "it can read the Codex login"
         [ -n "$3" ] && { [ -w "$3" ] || [ -w "$(dirname "$3")" ]; } && fail "it can write the Codex home"
+        [ "$(readlink /proc/self/ns/pid 2>/dev/null)" = "$4" ] &&
+            fail "it shares the job's process namespace: what a command leaves running would outlive it"
         touch .review-box-probe 2>/dev/null || fail "it cannot write the checkout"
         rm -f .review-box-probe
         touch "$HOME/.review-box-probe" 2>/dev/null || fail "it cannot write the home ($HOME)"
         rm -f "$HOME/.review-box-probe"
-        shift 3
+        shift 4
         for device; do { [ -c "$device" ] && ( : < "$device" ); } 2>/dev/null || echo "no $device"; done
         echo holds
     """
-    arguments = [str(path) for path in hidden] + [""] * (3 - len(hidden)) + config.devices
+    arguments = [str(path) for path in hidden] + [""] * (3 - len(hidden))
+    arguments += [os.readlink("/proc/self/ns/pid"), *config.devices]
     process = await in_box(
         job,
         config,
