@@ -156,10 +156,11 @@ def process_identity(pid: int) -> str | None:
             # Not the wall-clock start time: it is computed from the boot time,
             # which moves when the clock is stepped.
             boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-            stat = Path(f"/proc/{pid}/stat").read_text()
+            # Bytes, because the kernel can cut the command name inside a character.
+            stat = Path(f"/proc/{pid}/stat").read_bytes()
             # The fields after the command name, which may hold spaces and
             # parentheses. The 20th is the start time in clock ticks since boot.
-            return f"{boot_id}:{stat.rpartition(')')[2].split()[19]}"
+            return f"{boot_id}:{stat.rpartition(b')')[2].split()[19].decode()}"
         return str(psutil.Process(pid).create_time())
     except (OSError, psutil.Error):
         return None
