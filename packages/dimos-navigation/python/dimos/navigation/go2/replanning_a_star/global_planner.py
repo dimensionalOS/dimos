@@ -91,9 +91,13 @@ class GlobalPlanner(Resource):
         self._robot_rotation_diameter = robot_rotation_diameter
         self._navigation_map = NavigationMap(robot_width, "voronoi")
         self._navigation_map_near = NavigationMap(robot_width, "gradient")
+        # A synchronous velocity subscriber can read the goal while cancellation
+        # stops the controller. Use one reentrant lock for both directions.
+        self._lock = RLock()
         self._local_planner = LocalPlanner(
             self._navigation_map,
             self._goal_tolerance,
+            goal_lock=self._lock,
             robot_width=robot_width,
             nerf_speed=nerf_speed,
             simulation=simulation,
@@ -109,7 +113,6 @@ class GlobalPlanner(Resource):
         self._stop_planner = Event()
         self._replan_event = Event()
         self._replan_reason = None
-        self._lock = RLock()
         self._reset_safe_goal_clearance()
 
     def start(self) -> None:
@@ -137,8 +140,7 @@ class GlobalPlanner(Resource):
     def handle_odom(self, msg: PoseStamped) -> None:
         with self._lock:
             self._current_odom = msg
-
-        self._local_planner.handle_odom(msg)
+            self._local_planner.handle_odom(msg)
         self._position_tracker.add_position(msg)
 
     def handle_global_costmap(self, msg: OccupancyGrid) -> None:

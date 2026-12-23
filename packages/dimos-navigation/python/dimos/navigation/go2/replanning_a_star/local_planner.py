@@ -76,6 +76,7 @@ class LocalPlanner(Resource):
         navigation_map: NavigationMap,
         goal_tolerance: float,
         *,
+        goal_lock: RLock,
         robot_width: float,
         nerf_speed: float = 1.0,
         simulation: bool = False,
@@ -85,7 +86,7 @@ class LocalPlanner(Resource):
         self.navigation_costmap = Subject()
 
         self._pose_index = 0
-        self._lock = RLock()
+        self._lock = goal_lock
         self._stop_planning_event = Event()
         self._state = "idle"
         self._state_unique_id = 0

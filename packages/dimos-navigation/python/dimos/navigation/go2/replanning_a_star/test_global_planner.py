@@ -432,6 +432,44 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     assert planner.get_state() == NavigationState.IDLE
 
 
+def test_velocity_subscriber_can_read_goal_status_during_cancellation(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    publishing, cancelling = Event(), Event()
+    twists: list[Twist] = []
+    reached: list[bool] = []
+
+    def observe(twist: Twist) -> None:
+        twists.append(twist)
+        if twist.is_zero():
+            return
+        publishing.set()
+        assert cancelling.wait(timeout=5.0)
+        # Fail the assertion below instead of deadlocking on the goal lock.
+        if planner._lock.acquire(blocking=False):
+            try:
+                reached.append(planner.is_goal_reached())
+            finally:
+                planner._lock.release()
+
+    with planner.cmd_vel.subscribe(observe):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        assert publishing.wait(timeout=5.0)
+        # Give cancellation the chance to acquire the goal lock before the subscriber.
+        acquired = planner._lock.acquire(blocking=False)
+        try:
+            cancelling.set()
+            planner.cancel_goal()
+        finally:
+            if acquired:
+                planner._lock.release()
+
+    assert reached == [False]
+    assert twists[-1].is_zero()
+
+
 def test_odometry_expires_during_the_obstacle_check(
     planner_with_map: GlobalPlanner, mocker: MockerFixture
 ) -> None:
