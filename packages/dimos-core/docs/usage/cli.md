@@ -254,6 +254,14 @@ dimos status [--all]
 
 Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
 
+A worker process that exited without being asked to is listed as `Dead:`, with its PID, the signal or exit code, and its modules. `dimos status` then exits with status 1:
+
+```
+  Dead:      worker 1 (PID 733015), SIGSEGV, 0m 12s ago, modules: Faulty
+```
+
+`main.jsonl` has the same exit as a `Worker died` record. A worker that was replaced, for example by a restart of its module, is no longer listed. The list comes from `state.json` in the log folder of the run, so it does not need a coordinator that answers.
+
 ### `dimos stop`
 
 Stop the running dimOS instance.
@@ -573,5 +581,6 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
 | `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints |
+| `state.json` next to `main.jsonl` | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
 | The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |

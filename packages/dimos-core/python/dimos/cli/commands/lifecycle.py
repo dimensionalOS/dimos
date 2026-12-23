@@ -43,6 +43,7 @@ from dimos.core.daemon import (
 from dimos.core.global_config import global_config
 from dimos.core.packages import install_command, missing_package
 from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
+from dimos.core.run_state import RunState
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 
@@ -582,25 +583,37 @@ def _print_other_domain_runs(others: list[RunEntry], *, err: bool = False) -> No
         )
 
 
-def _print_run_status(entry: RunEntry) -> None:
+def _age(since: str) -> str:
+    """How long ago an ISO time was, as `7m 30s` or `3h 22m`."""
     try:
-        started = datetime.fromisoformat(entry.started_at)
-        age = datetime.now(timezone.utc) - started
-        hours, remainder = divmod(int(age.total_seconds()), 3600)
-        minutes, seconds = divmod(remainder, 60)
-        uptime = f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m {seconds}s"
-    except Exception:
-        uptime = "unknown"
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        return "unknown"
+    hours, remainder = divmod(int(age.total_seconds()), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m {seconds}s"
 
+
+def _print_run_status(entry: RunEntry) -> bool:
+    """Print what is known about a run. False if one of its workers died."""
     typer.echo(f"  Run ID:    {entry.run_id}")
     _print_process_details(entry.pid, entry.mcp_url, entry.domain_id)
     typer.echo(f"  Blueprint: {entry.blueprint}")
-    typer.echo(f"  Uptime:    {uptime}")
+    typer.echo(f"  Uptime:    {_age(entry.started_at)}")
     typer.echo(f"  Log:       {entry.log_dir}")
     from dimos.experimental.memory.rust_cli_recorder import recorder_state, run_recorders
 
     for recorder in run_recorders(entry):
         typer.echo(f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}")
+
+    state = RunState.load(Path(entry.log_dir))
+    dead = [(worker, worker.exit) for worker in (state.workers if state else []) if worker.exit]
+    for worker, how in dead:
+        typer.echo(
+            f"  Dead:      worker {worker.id} (PID {worker.pid}), {how.cause},"
+            f" {_age(how.time)} ago, modules: {', '.join(worker.modules) or 'none'}"
+        )
+    return not dead
 
 
 def _argv_has_domain_flag(argv: list[str]) -> bool:
@@ -618,16 +631,22 @@ def status(
         False, "--all", "-a", help="Show all running DimOS instances across all domains"
     ),
 ) -> None:
-    """Show the running DimOS instance for the active domain, or all running instances."""
+    """Show the running DimOS instance for the active domain, or all running instances.
+
+    Exits with status 1 if a worker of a shown run died.
+    """
     if all_runs:
         entries = list_runs(alive_only=True)
         if not entries:
             typer.echo("No running DimOS instance")
             return
+        healthy = True
         for idx, run_entry in enumerate(entries):
             if idx:
                 typer.echo("")
-            _print_run_status(run_entry)
+            healthy &= _print_run_status(run_entry)
+        if not healthy:
+            raise typer.Exit(1)
         return
 
     include_legacy = "domain_id" not in global_config.model_fields_set
@@ -646,7 +665,8 @@ def status(
         typer.echo("No running DimOS instance")
         return
 
-    _print_run_status(entry)
+    if not _print_run_status(entry):
+        raise typer.Exit(1)
 
 
 def stop(

@@ -292,7 +292,7 @@ Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|di
 |---------|-------------|
 | `dimos run <blueprint> [--daemon]` | Start a blueprint |
 | `dimos shell` | Open an attached IPython session for live module/RPC discovery and calls |
-| `dimos status` | Show running instance (run ID, PID, blueprint, uptime, log path) |
+| `dimos status` | Show running instance (run ID, PID, blueprint, uptime, log path, dead workers); exits 1 if a worker died |
 | `dimos stop [--force]` | SIGTERM → SIGKILL after 30s; `--force` = immediate SIGKILL |
 | `dimos restart [--force]` | Stop + re-exec with original args |
 | `dimos list` | List all non-demo blueprints |
