@@ -51,8 +51,9 @@ without writing. External blueprints use [entry points](packages/dimos-core/docs
 
 - `async def handle_<input>` subscribes to an `In[T]` stream on startup and keeps
   only the latest pending message. See [synchronous subscriptions](packages/dimos-core/docs/usage/modules.md#sync-input-handlers)
-  when every message matters. In lifecycle overrides, call `super().start()` and
-  `super().stop()` to bind handlers and dispose subscriptions.
+  when every message matters.
+- If you override `start()` or `stop()`, keep `@rpc` so the coordinator can call it.
+  Call `super().start()` to bind handlers and `super().stop()` to dispose subscriptions.
 - Keep [blueprint](packages/dimos-core/docs/usage/blueprints.md) imports free of
   downloads, hardware access and startup work. Even `dimos run ... --help` imports
   them. Put device settings on the [module config](packages/dimos-core/docs/usage/configuration.md).
@@ -72,11 +73,15 @@ without writing. External blueprints use [entry points](packages/dimos-core/docs
   `uv run pytest packages/app/python/dimos/codebase_checks`, which takes about 30 seconds.
   See [testing](docs/development/testing.md) for other suites.
 - For type checks, run `uv run --group lint mypy` without paths. For dependency,
-  web, TypeScript agent or Rust changes, follow the corresponding `lint`, `web`,
-  `agent` or `rust` job in [CI](.github/workflows/ci.yml).
+  web or TypeScript agent changes, follow the corresponding `lint`, `web` or
+  `agent` job in [CI](.github/workflows/ci.yml).
+- For Rust changes, follow the `rust` job for formatting and the `cachix-build`
+  job for native module checks. With Nix installed, run `python3 bin/native-modules --lint`
+  and `python3 bin/native-modules --test`.
 - Branch from `main` as `<who>/<type>/<topic>` and target `main`. Run `source .venv/bin/activate`
   before committing. CI rejects commits with AI co-author trailers or `Generated with` lines.
 - Before pushing, run `uv run pytest --numprocesses=auto` and `pre-commit run --all-files`.
+  The hooks need Cargo, rustfmt and Deno on `PATH` even if you only changed Python.
   Each push starts about an hour of CI, so batch commits into one push and avoid force-pushes.
 - When preparing a PR, follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [AI policy](AI_POLICY.md),
   and fill in the [PR template](.github/pull_request_template.md). The submitter must understand the change.
