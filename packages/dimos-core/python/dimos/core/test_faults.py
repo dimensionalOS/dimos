@@ -24,9 +24,11 @@ import pytest
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
+from dimos.core.coordination.worker_watcher import WORKER_DIED
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
 from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
 from dimos.core.process_output import OUTPUT_LIMIT
+from dimos.core.run_state import RunState
 from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
 from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run
 from dimos.utils.testing.waiting import wait_until
@@ -219,3 +221,49 @@ def test_later_failures_of_a_callback_are_summed_up(tmp_path: Path) -> None:
         assert first["failures"] == 1
         assert second["failures"] > 1
         assert "ValueError: Faulty raises in its callback on tick" in second["exception"]
+
+
+def test_a_worker_that_dies_is_logged_and_shown_by_status(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults") as run:
+        worker = run.worker_pid("Faulty")
+        os.kill(worker, signal.SIGSEGV)
+
+        death = run.wait_for_record(WORKER_DIED, timeout=2)
+        assert (death["pid"], death["signal"], death["modules"]) == (worker, "SIGSEGV", ["Faulty"])
+        status = run.cli("status")
+        assert status.returncode == 1, status.stdout
+        assert f"worker {death['worker_id']} (PID {worker}), SIGSEGV" in status.stdout
+        assert "modules: Faulty" in status.stdout
+        state = RunState.load(run.log_dir)
+        assert state is not None
+        assert {tuple(w.modules): w.exit is not None for w in state.workers} == {
+            ("Ticker",): False,
+            ("Faulty",): True,
+            ("SlowStop",): False,
+            ("SlowStart",): False,
+        }
+
+        # The restart replaces the dead worker.
+        run.call_coordinator("restart_module_by_name", name="faulty")
+        wait_until(
+            lambda: run.cli("status").returncode == 0,
+            timeout=HUNG_TEST_TIMEOUT,
+            message="dimos status still reports a dead worker",
+        )
+        assert len(run.records(WORKER_DIED)) == 1
+
+
+def test_exits_that_were_asked_for_are_not_logged_as_deaths(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults") as run:
+        first = run.worker_pid("Faulty")
+        run.call_coordinator("restart_module_by_name", name="faulty")
+        assert run.worker_pid("Faulty") != first
+        status = run.cli("status")
+        assert status.returncode == 0, status.stdout
+        assert "Dead:" not in status.stdout
+
+        stop = run.cli("stop")
+        assert stop.returncode == 0, stop.stdout
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        assert run.records(WORKER_DIED) == []
