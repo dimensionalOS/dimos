@@ -88,7 +88,7 @@ def prune_logs(log_root: Path) -> None:
 
 
 def prune_logs_in_background(log_root: Path) -> None:
-    """Call it when the run is ready. The first prune of a machine can take minutes."""
+    """Call it when the run is ready. The first prune on a machine can delete 100,000 files."""
     threading.Thread(target=prune_logs, args=(log_root,), name="prune-logs", daemon=True).start()
 
 
