@@ -88,13 +88,23 @@ def _raw_writer(path, types):
                 writer.finish()
 
 
-@pytest.mark.parametrize(("start", "source_id"), [(20, "ep_000001"), (10, "ep_000000")])
+@pytest.mark.parametrize(
+    ("ranges", "populated", "source_ids"),
+    [
+        ([(10, 11), (20, 21)], [(20, 21)], ("ep_000001",)),
+        ([(10, 11), (20, 21)], [(10, 11)], ("ep_000000",)),
+        ([(10, 11), (20, 21), (30, 32)], [(20, 21), (30, 32)], ("ep_000001", "ep_000002")),
+    ],
+)
 def test_written_episode_joins_source_quality_report(
-    tmp_path: Path, start: int, source_id: str
+    tmp_path: Path,
+    ranges: list[tuple[float, float]],
+    populated: list[tuple[int, int]],
+    source_ids: tuple[str, ...],
 ) -> None:
     schema = RecordingSchema(
         payload="recording.db",
-        episodes=EpisodeExtractor(extractor="ranges", ranges=[(10, 11), (20, 21)]),
+        episodes=EpisodeExtractor(extractor="ranges", ranges=ranges),
         observation={
             "state": FeatureSpec(
                 stream="js", field="position", dtype="float32", shape=(1,), names=["joint"]
@@ -102,29 +112,52 @@ def test_written_episode_joins_source_quality_report(
         },
         sync=SyncConfig(anchor="state", rate_hz=1, tolerance_ms=20),
     )
-    # Only one of the two ranges contains data.
+    # Only the populated ranges contain data; omitted ranges fail validation.
     with _raw_writer(tmp_path / schema.payload, {"js": JointState}) as append:
-        for ts in (start, start + 1):
-            append("js", JointState(ts=ts, name=["joint"], position=[ts]))
+        for start, end in populated:
+            for ts in range(start, end + 1):
+                append("js", JointState(ts=ts, name=["joint"], position=[ts]))
     config = schema.dataprep_config(
         tmp_path, OutputConfig(format="hdf5", path=tmp_path / "data.h5")
     )
 
     result = run_dataprep(config)
     meta = json.loads(result.with_suffix(".dimos_meta.json").read_text())
-    (row,) = meta["episodes"]
-    assert row["id"] == "ep_000000"
-    assert row["source_episode_id"] == source_id
+    expected_ids = [f"ep_{index:06d}" for index in range(len(populated))]
+    assert [(row["id"], row["source_episode_id"]) for row in meta["episodes"]] == list(
+        zip(expected_ids, source_ids, strict=True)
+    )
     reports = {report["episode_id"]: report for report in meta["quality_reports"]}
-    assert set(reports) == {"ep_000000", "ep_000001"}
-    assert reports[row["source_episode_id"]]["valid"]
-    assert sum(report["valid"] for report in reports.values()) == 1
+    expected_frames = dict(
+        zip(source_ids, (end - start + 1 for start, end in populated), strict=True)
+    )
+    assert {
+        episode_id: (report["valid"], report["emitted_frames"])
+        for episode_id, report in reports.items()
+    } == {
+        f"ep_{index:06d}": (
+            f"ep_{index:06d}" in expected_frames,
+            expected_frames.get(f"ep_{index:06d}", 0),
+        )
+        for index in range(len(ranges))
+    }
     with h5py.File(result, "r") as dataset:
-        assert dataset["episodes/episode_000000"].attrs["start_ts"] == row["start_ts"] == start
+        assert list(dataset["episodes"]) == [
+            f"episode_{index:06d}" for index in range(len(populated))
+        ]
+        for index, (row, (start, end)) in enumerate(zip(meta["episodes"], populated, strict=True)):
+            report = reports[row["source_episode_id"]]
+            group = dataset[f"episodes/episode_{index:06d}"]
+            assert report["valid"]
+            assert group.attrs["start_ts"] == row["start_ts"] == start
+            assert group.attrs["length"] == report["emitted_frames"] == end - start + 1
+            np.testing.assert_array_equal(
+                group["observation/state"][:], [[ts] for ts in range(start, end + 1)]
+            )
 
     info = inspect_recording(config.source, config=config)
     assert info["status_stream"] is None
-    assert info["saved_episodes"] == 2
+    assert info["saved_episodes"] == len(ranges)
     assert info["quality"] == meta["quality_reports"]
 
 
@@ -173,7 +206,10 @@ def test_single_frame_range_omits_unmeasurable_gap(
         assert dataset.attrs["num_frames"] == (3 if accepted else 2)
 
 
-def test_inspect_recording_configured_and_explicit_status_stream(tmp_path: Path) -> None:
+@pytest.mark.parametrize("with_default_status", [True, False])
+def test_inspect_recording_configured_and_explicit_status_stream(
+    tmp_path: Path, with_default_status: bool
+) -> None:
     schema = RecordingSchema(
         payload="recording.db", episodes=EpisodeExtractor(status_stream="marks")
     )
@@ -181,20 +217,24 @@ def test_inspect_recording_configured_and_explicit_status_stream(tmp_path: Path)
     start = EpisodeStatus(
         ts=1, state="recording", last_event="start", episodes_saved=0, episodes_discarded=0
     )
-    with _raw_writer(tmp_path / schema.payload, {"status": String, "marks": String}) as append:
-        append("status", start)
+    types = {"marks": String} | ({"status": String} if with_default_status else {})
+    with _raw_writer(tmp_path / schema.payload, types) as append:
+        if with_default_status:
+            append("status", start)
         append("marks", start)
         append("marks", start.model_copy(update={"ts": 2, "state": "idle", "last_event": "save"}))
 
     info = inspect_recording(config.source, config=config)
+    assert set(info["streams"]) == ({"marks", "status"} if with_default_status else {"marks"})
     assert info["status_stream"] == "marks"
     assert info["saved_episodes"] == 1
     assert info["incomplete_episodes"] == []
     override = inspect_recording(config.source, status_stream="status", config=config)
-    assert override["status_stream"] == "status"
+    assert override["status_stream"] == ("status" if with_default_status else None)
     assert override["saved_episodes"] == 0
     default = inspect_recording(config.source)
-    assert len(default["incomplete_episodes"]) == 1
+    assert default["status_stream"] == override["status_stream"]
+    assert len(default["incomplete_episodes"]) == int(with_default_status)
     assert override["incomplete_episodes"] == default["incomplete_episodes"]
     assert config.recording_schema.episodes.status_stream == "marks"
 

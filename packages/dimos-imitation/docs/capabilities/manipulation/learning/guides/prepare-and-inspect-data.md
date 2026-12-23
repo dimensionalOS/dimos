@@ -34,7 +34,9 @@ format; use `--json` explicitly for scripts. `--json` takes precedence over
 `--verbose` when both are supplied.
 
 Preparation requires a new output directory. Without `--output`, it writes to
-`~/.local/state/dimos/datasets/<recording-directory-name>` by default.
+`~/.local/state/dimos/datasets/<recording-directory-name>` by default. In the
+exported dataset metadata (`dimos_meta.json`), join each output episode's
+`source_episode_id` to `quality_reports[].episode_id`, not its renumbered `id`.
 
 Before training, view an episode in Rerun:
 
