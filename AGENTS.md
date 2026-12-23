@@ -77,8 +77,10 @@ without writing. External blueprints use [entry points](packages/dimos-core/docs
   `agent` job in [CI](.github/workflows/ci.yml).
 - For Rust changes, the `rust` job checks formatting. To run the `cachix-build`
   checks locally, enable `nix-command` and `flakes` in Nix. Run
-  `python3 bin/native-modules --build` to refresh the binaries pytest uses,
+  `python3 bin/native-modules --build` to refresh native executables before pytest,
   then `python3 bin/native-modules --lint` and `python3 bin/native-modules --test`.
+- For Rust changes that affect Python bindings, follow the `pyo3` job. Run
+  `uv run python bin/pyo3-extensions --build`, then `uv run python bin/pyo3-extensions --test`.
 - Branch from `main` as `<who>/<type>/<topic>` and target `main`. Run `source .venv/bin/activate`
   before committing. CI rejects commits with AI co-author trailers or `Generated with` lines.
 - Before pushing, run `uv run pytest --numprocesses=auto` and `pre-commit run --all-files`.
