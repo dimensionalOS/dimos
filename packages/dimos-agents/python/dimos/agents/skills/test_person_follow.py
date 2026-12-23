@@ -210,6 +210,9 @@ def test_a_blocked_tracker_stops_before_it_returns_and_cannot_resume_driving(
 
     # Observe the publishes synchronously, without a separate worker's transport delay.
     mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    # Keep the first frame fresh until the tracker is blocked, even on a busy runner.
+    clock = mocker.patch("dimos.agents.skills.person_follow.time")
+    clock.monotonic.return_value = 0.0
     mocker.patch.object(skill, "_transforms", create=True)
     mocker.patch.object(skill._tracker, "process_image", side_effect=track)
     skill.register_disposable(Disposable(skill.cmd_vel.subscribe(record)))
@@ -221,12 +224,11 @@ def test_a_blocked_tracker_stops_before_it_returns_and_cannot_resume_driving(
         )
         assert blocked.wait(timeout=5.0)
 
-        def stop_observed() -> bool:
-            if camera_live:
-                skill._on_color_image(image)
-            return stopped.is_set()
-
-        wait_until(stop_observed, timeout=3.0, interval=0.01)
+        if camera_live:
+            clock.monotonic.return_value = skill._max_image_age / 2
+            skill._on_color_image(image)
+        clock.monotonic.return_value = skill._max_image_age
+        assert stopped.wait(timeout=3.0)
         skill._on_color_image(image)
         resume.set()
         assert skill._thread is not None
