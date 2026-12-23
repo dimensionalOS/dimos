@@ -175,6 +175,8 @@
         // Raw sensor values
         let orientation = { roll: 0, pitch: 0, yaw: 0 };   // from DeviceOrientation (degrees)
         let gyro = { x: 0, y: 0, z: 0 };                   // from DeviceMotion rotationRate (deg/s)
+        let newOrientation = false;
+        let newMotion = false;
 
         // Teleop button (sent as Bool, module handles engagement)
         let teleopActive = false;
@@ -220,10 +222,12 @@
         }
 
         function stopSensors() {
+            stopTeleop();
             window.removeEventListener('deviceorientation', onOrientation);
             window.removeEventListener('devicemotion', onMotion);
 
             sensorsActive = false;
+            newOrientation = newMotion = false;
             $('sensor-status').textContent = 'Sensors: off';
             $('sensor-status').className = 'status-badge';
             $('start-btn').textContent = 'Start Sensors';
@@ -238,18 +242,22 @@
         // ============================================
         function onOrientation(e) {
             // gamma = roll (-90 to 90), beta = pitch (-180 to 180), alpha = yaw (0 to 360)
-            orientation.roll = e.gamma || 0;
-            orientation.pitch = e.beta || 0;
+            if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+            orientation.roll = e.gamma;
+            orientation.pitch = e.beta;
             orientation.yaw = e.alpha || 0;
+            newOrientation = true;
         }
 
         function onMotion(e) {
             // rotationRate in deg/s
-            if (e.rotationRate) {
-                gyro.x = e.rotationRate.beta || 0;   // pitch rate
-                gyro.y = e.rotationRate.gamma || 0;   // roll rate
-                gyro.z = e.rotationRate.alpha || 0;   // yaw rate
-            }
+            if (!e.rotationRate) return;
+            const { alpha, beta, gamma } = e.rotationRate;
+            if (![alpha, beta, gamma].some(Number.isFinite)) return;
+            gyro.x = beta || 0;   // pitch rate
+            gyro.y = gamma || 0;  // roll rate
+            gyro.z = alpha || 0;  // yaw rate
+            newMotion = true;
         }
 
         // ============================================
@@ -257,12 +265,17 @@
         // ============================================
         function startTeleop() {
             if (!sensorsActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+            newOrientation = newMotion = false;
             teleopActive = true;
             $('teleop-btn').textContent = 'TRACKING...';
             $('teleop-btn').classList.add('active');
         }
 
         function stopTeleop() {
+            // A release must get through even if a sensor stopped.
+            if (teleopActive && ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(new std_msgs.Bool({ data: 0 }).encode());
+            }
             teleopActive = false;
             $('teleop-btn').textContent = 'HOLD TO TELEOP';
             $('teleop-btn').classList.remove('active');
@@ -290,6 +303,7 @@
                 };
 
                 ws.onclose = () => {
+                    stopTeleop();
                     wsConnected = false;
                     $('ws-status').textContent = 'WS: disconnected';
                     $('ws-status').className = 'status-badge';
@@ -314,6 +328,9 @@
 
         function sendData() {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            // The timer limits the send rate. Only sensor events make a new sample.
+            if (!newOrientation || !newMotion) return;
+            newOrientation = newMotion = false;
 
             const nowMs = Date.now();
             const header = new std_msgs.Header({

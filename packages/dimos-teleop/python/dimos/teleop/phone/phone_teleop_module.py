@@ -22,6 +22,7 @@ deltas from an initial orientation captured on engage, converts to TwistStamped
 velocity commands via configurable gains, and publishes.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 import threading
 import time
@@ -48,6 +49,17 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 STATIC_DIR = Path(__file__).parent / "web" / "static"
+
+
+@dataclass
+class _PhoneInput:
+    """The last sensor sample from one WebSocket."""
+
+    sensors: TwistStamped | None = None
+    received_at: float = 0.0
+
+    def is_fresh(self, timeout: float) -> bool:
+        return self.sensors is not None and time.monotonic() - self.received_at <= timeout
 
 
 class PhoneTeleopConfig(ModuleConfig):
@@ -78,10 +90,8 @@ class PhoneTeleopModule(Module):
         super().__init__(**kwargs)
 
         self._is_engaged: bool = False
-        self._teleop_button: bool = False
-        self._current_sensors: TwistStamped | None = None
+        self._driver: _PhoneInput | None = None
         self._initial_sensors: TwistStamped | None = None
-        self._last_input: float | None = None  # time.monotonic() of the last message
         self._lock = threading.RLock()
 
         # Control loop
@@ -116,6 +126,7 @@ class PhoneTeleopModule(Module):
         @self._web_server.app.websocket("/ws")
         async def websocket_endpoint(ws: WebSocket) -> None:
             await ws.accept()
+            phone = _PhoneInput()
             logger.info("Phone client connected")
             try:
                 while True:
@@ -123,7 +134,7 @@ class PhoneTeleopModule(Module):
                     fingerprint = data[:8]
                     decoder = self._decoders.get(fingerprint)
                     if decoder:
-                        decoder(data)
+                        decoder(phone, data)
                     else:
                         logger.warning(f"Unknown message fingerprint: {fingerprint.hex()}")
             except WebSocketDisconnect:
@@ -132,7 +143,8 @@ class PhoneTeleopModule(Module):
                 logger.exception("WebSocket error")
             finally:
                 with self._lock:
-                    self._drop_input("the phone disconnected")
+                    if self._driver is phone:
+                        self._drop_input("the phone disconnected")
 
     @rpc
     def start(self) -> None:
@@ -148,10 +160,10 @@ class PhoneTeleopModule(Module):
 
     def _engage(self) -> bool:
         """Engage: capture current sensors as initial"""
-        if self._current_sensors is None:
+        if self._driver is None or self._driver.sensors is None:
             logger.error("Engage failed: no sensor data yet")
             return False
-        self._initial_sensors = self._current_sensors
+        self._initial_sensors = self._driver.sensors
         self._is_engaged = True
         logger.info("Phone teleop engaged")
         return True
@@ -162,33 +174,36 @@ class PhoneTeleopModule(Module):
         self._initial_sensors = None
         logger.info("Phone teleop disengaged")
 
-    def _drop_input(self, reason: str) -> None:
+    def _drop_input(self, reason: str | None = None) -> None:
         """Forget what the phone sent and stop the robot. Assumes self._lock is held.
 
         The held button would otherwise keep its last value, and the control loop
         would keep publishing the last twist.
         """
-        self._teleop_button = False
-        self._current_sensors = None
-        self._last_input = None
+        self._driver = None
         if self._is_engaged:
-            logger.warning("Phone teleop stops the robot", reason=reason)
+            if reason:
+                logger.warning("Phone teleop stops the robot", reason=reason)
             self._disengage()
             self._publish_msg(TwistStamped(frame_id="phone"))
 
-    def _on_sensors_bytes(self, data: bytes) -> None:
+    def _on_sensors_bytes(self, phone: _PhoneInput, data: bytes) -> None:
         """Decode raw LCM bytes into TwistStamped and update sensor state."""
         msg = TwistStamped.lcm_decode(data)
         with self._lock:
-            self._current_sensors = msg
-            self._last_input = time.monotonic()
+            # Use local time for the timeout. The phone's clock only identifies new samples.
+            if phone.sensors is None or msg.ts != phone.sensors.ts:
+                phone.sensors = msg
+                phone.received_at = time.monotonic()
 
-    def _on_button_bytes(self, data: bytes) -> None:
-        """Decode raw LCM bytes into Bool and update button state."""
-        msg = Bool.lcm_decode(data)
+    def _on_button_bytes(self, phone: _PhoneInput, data: bytes) -> None:
+        """Only the phone holding the button controls the robot."""
+        held = Bool.lcm_decode(data).data
         with self._lock:
-            self._teleop_button = bool(msg.data)
-            self._last_input = time.monotonic()
+            if held and self._driver is None and phone.is_fresh(self.config.input_timeout_s):
+                self._driver = phone
+            elif not held and self._driver is phone:
+                self._drop_input()
 
     def _start_server(self) -> None:
         """Start the embedded FastAPI server with HTTPS in a daemon thread."""
@@ -240,10 +255,8 @@ class PhoneTeleopModule(Module):
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
             with self._lock:
-                last_input = self._last_input
-                if (
-                    last_input is not None
-                    and time.monotonic() - last_input > self.config.input_timeout_s
+                if self._driver is not None and not self._driver.is_fresh(
+                    self.config.input_timeout_s
                 ):
                     self._drop_input(f"no input for {self.config.input_timeout_s} s")
                 self._handle_engage()
@@ -263,19 +276,15 @@ class PhoneTeleopModule(Module):
         Override to customize engagement logic.
         Default: button hold = engaged, release = disengaged.
         """
-        if self._teleop_button:
-            if not self._is_engaged:
-                self._engage()
-        else:
-            if self._is_engaged:
-                self._disengage()
+        if self._driver is not None and not self._is_engaged:
+            self._engage()
 
     def _get_output_twist(self) -> TwistStamped | None:
         """Compute twist from orientation delta.
         Override to customize twist computation (e.g., apply scaling, filtering).
         Default: Computes delta angles from initial orientation, applies gains.
         """
-        current = self._current_sensors
+        current = self._driver.sensors if self._driver is not None else None
         initial = self._initial_sensors
         if current is None or initial is None:
             return None

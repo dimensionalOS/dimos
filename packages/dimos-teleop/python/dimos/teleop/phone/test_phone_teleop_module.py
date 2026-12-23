@@ -41,13 +41,22 @@ def module() -> Iterator[PhoneTeleopModule]:
         module.stop()
 
 
-def _hold_and_tilt(phone: WebSocketTestSession, published: list[TwistStamped]) -> None:
+@pytest.fixture
+def published(module: PhoneTeleopModule, mocker: MockerFixture) -> list[TwistStamped]:
+    twists: list[TwistStamped] = []
+    mocker.patch.object(module, "_publish_msg", side_effect=twists.append)
+    return twists
+
+
+def _hold_and_tilt(phone: WebSocketTestSession, published: list[TwistStamped]) -> bytes:
     """Engage level, then pitch the phone forward until the module drives."""
     phone.send_bytes(TwistStamped(linear=[0.0, 0.0, 0.0]).lcm_encode())
     phone.send_bytes(Bool(True).lcm_encode())
     wait_until(lambda: len(published) > 0, timeout=2.0, interval=0.01)
-    phone.send_bytes(TwistStamped(linear=[0.0, -15.0, 0.0]).lcm_encode())
+    tilted = TwistStamped(linear=[0.0, -15.0, 0.0]).lcm_encode()
+    phone.send_bytes(tilted)
     wait_until(lambda: published[-1].linear.x > 0.0, timeout=2.0, interval=0.01)
+    return tilted
 
 
 @pytest.mark.parametrize(
@@ -60,14 +69,13 @@ def _hold_and_tilt(phone: WebSocketTestSession, published: list[TwistStamped]) -
 )
 def test_a_phone_that_goes_away_stops_the_robot(
     module: PhoneTeleopModule,
+    published: list[TwistStamped],
     mocker: MockerFixture,
     disconnect: bool,
     limit_s: float,
     reason: str,
 ) -> None:
     warning = mocker.patch.object(phone_teleop_module.logger, "warning")
-    published: list[TwistStamped] = []
-    mocker.patch.object(module, "_publish_msg", side_effect=published.append)
 
     with (
         TestClient(module._web_server.app) as client,
@@ -79,10 +87,45 @@ def test_a_phone_that_goes_away_stops_the_robot(
             phone.close()
         wait_until(lambda: published[-1].is_zero(), timeout=2.0, interval=0.01)
         stopped_after = time.monotonic() - left_at
-        count = len(published)
-        time.sleep(0.1)
 
     # One control period and the scheduling of the threads come on top of the limit.
     assert stopped_after < limit_s + 0.2
-    assert len(published) == count
+    driving = next(index for index, twist in enumerate(published) if not twist.is_zero())
+    assert sum(twist.is_zero() for twist in published[driving:]) == 1
     warning.assert_called_once_with("Phone teleop stops the robot", reason=reason)
+
+
+def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
+    module: PhoneTeleopModule, published: list[TwistStamped]
+) -> None:
+    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+        tilted = _hold_and_tilt(phone, published)
+
+        def stopped_while_repeating() -> bool:
+            phone.send_bytes(tilted)
+            phone.send_bytes(Bool(True).lcm_encode())
+            return published[-1].is_zero()
+
+        wait_until(stopped_while_repeating, timeout=2.0, interval=0.01)
+        assert published[-1].is_zero()
+
+
+def test_another_tab_cannot_change_or_disconnect_the_driver(
+    module: PhoneTeleopModule, published: list[TwistStamped], mocker: MockerFixture
+) -> None:
+    # Only a release or disconnect can stop the robot in this test.
+    clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
+    clock.monotonic.return_value = 10.0
+    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+        _hold_and_tilt(phone, published)
+        driving = len(published)
+        with client.websocket_connect("/ws") as other:
+            other.send_bytes(TwistStamped(linear=[0.0, 30.0, 0.0]).lcm_encode())
+            other.send_bytes(Bool(False).lcm_encode())
+        phone.send_bytes(TwistStamped(linear=[0.0, -30.0, 0.0]).lcm_encode())
+        phone.send_bytes(Bool(True).lcm_encode())
+        wait_until(lambda: published[-1].linear.x == 1.0, timeout=2.0, interval=0.01)
+        assert all(twist.linear.x > 0.0 for twist in published[driving:])
+        phone.send_bytes(Bool(False).lcm_encode())
+        wait_until(lambda: published[-1].is_zero(), timeout=2.0, interval=0.01)
+        assert published[-1].is_zero()

@@ -18,7 +18,10 @@ dimos run teleop-phone         # Generic ground robot
 
 Open `https://<host-ip>:8444/teleop` on phone. Accept cert, allow sensors, connect, hold to drive.
 
-The robot stops when the phone disconnects, or sends nothing for `input_timeout_s` (0.5 s). The module disengages and publishes a zero twist.
+The first phone holding the button controls the robot. Other tabs can connect and disconnect without taking control.
+Releasing the button or disconnecting that phone stops the robot immediately. The browser sends a sample only after
+both orientation and motion have updated. If no new sample arrives for `input_timeout_s` (0.5 s), the module
+disengages and publishes a zero twist.
 
 ## Subclassing
 
