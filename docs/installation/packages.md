@@ -46,7 +46,7 @@ own. They are extras of the application:
 | Extra | Adds | Left out because |
 |---|---|---|
 | `cuda` | The GPU build of ONNX Runtime, mesh generation on the GPU | It needs Linux x86_64 with an NVIDIA GPU |
-| `dds` | The DDS transport (CycloneDDS) | cyclonedds lacks a wheel for some Python versions |
+| `dds` | The DDS transport (CycloneDDS) | The default test group includes it except on [Linux arm64](/packages/dimos-core/docs/usage/transports/dds.md#linux-arm64), which needs a source build |
 | `scene` | USD scenes | `usd-core` has no wheel for Linux ARM64 below Python 3.11 |
 | `spot` | The SDK of the Boston Dynamics Spot | Only a Spot needs it |
 | `yolo` | The YOLO detectors | Ultralytics is [AGPL-3.0](/docs/requirements.md#yolo-is-opt-in) |
