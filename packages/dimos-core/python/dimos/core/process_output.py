@@ -46,7 +46,7 @@ def redirect_output(process_name: str) -> None:
     This replaces the file descriptors, so it covers native code and child processes too.
     Log records are in `main.jsonl` already, so they no longer go to stdout.
     """
-    path = Path(os.environ["DIMOS_RUN_LOG_DIR"]) / f"stdio-{process_name}.log"
+    path = _output_path(process_name)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
     turn_console_off()
     sys.stdout.flush()
@@ -68,17 +68,35 @@ def _open_stream(fd: int) -> io.TextIOWrapper:
     )
 
 
-def _limit_size(fd: int, path: Path) -> None:
-    """Keep the file below the limit, and the newest part of what was cut in one older file.
+def limit_output_of_exited(process_name: str) -> None:
+    """Apply the limit to what a process printed after its own last check."""
+    path = _output_path(process_name)
+    # The restart of a module goes through here, and must not fail because of a log file.
+    with contextlib.suppress(OSError), path.open("r+b") as file:
+        _cut(file.fileno(), path)
 
-    The file is emptied and not replaced, because child processes write to it as well.
-    """
-    older = path.with_name(f"{path.name}.1")
+
+def _output_path(process_name: str) -> Path:
+    return Path(os.environ["DIMOS_RUN_LOG_DIR"]) / f"stdio-{process_name}.log"
+
+
+def _limit_size(fd: int, path: Path) -> None:
     while True:
         time.sleep(CHECK_PERIOD_S)
-        size = os.fstat(fd).st_size
-        if size > OUTPUT_LIMIT:
-            # On a full disk the copy fails, and emptying the file matters most.
-            with contextlib.suppress(OSError):
-                older.write_bytes(os.pread(fd, OUTPUT_LIMIT, size - OUTPUT_LIMIT))
-            os.ftruncate(fd, 0)
+        _cut(fd, path)
+
+
+def _cut(fd: int, path: Path) -> None:
+    """Empty the file if it passed the limit, and keep its newest part in one older file.
+
+    The file is not replaced, because child processes write to it as well.
+    """
+    size = os.fstat(fd).st_size
+    if size <= OUTPUT_LIMIT:
+        return
+    # On a full disk the copy fails, and emptying the file matters most.
+    with contextlib.suppress(OSError), path.with_name(f"{path.name}.1").open("wb") as older:
+        older.write(os.pread(fd, OUTPUT_LIMIT, size - OUTPUT_LIMIT))
+        # What was printed during that copy, which takes some milliseconds.
+        older.write(os.pread(fd, OUTPUT_LIMIT, size))
+    os.ftruncate(fd, 0)

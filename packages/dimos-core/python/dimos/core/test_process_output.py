@@ -94,6 +94,29 @@ print("after the cut")
     assert (tmp_path / "stdio-x.log").read_text() == "after the cut\n"
 
 
+def test_output_printed_during_a_cut_is_kept(tmp_path: Path) -> None:
+    _run(
+        tmp_path,
+        """
+process_output.OUTPUT_LIMIT = 1000
+process_output.CHECK_PERIOD_S = 0.05
+pread = os.pread
+def print_after_the_first_read(*args):
+    data = pread(*args)
+    os.pread = pread
+    os.write(1, b"during the cut\\n")
+    return data
+os.pread = print_after_the_first_read
+process_output.redirect_output("x")
+os.write(1, b"x" * 2000)
+deadline = time.monotonic() + 30
+while os.fstat(1).st_size and time.monotonic() < deadline:
+    time.sleep(0.05)
+""",
+    )
+    assert (tmp_path / "stdio-x.log.1").read_text() == "x" * 1000 + "during the cut\n"
+
+
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 def test_print_does_not_raise_on_a_full_disk(tmp_path: Path) -> None:
     (tmp_path / "stdio-x.log").symlink_to("/dev/full")

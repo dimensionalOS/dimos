@@ -36,7 +36,7 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.process_output import redirect_output
+from dimos.core.process_output import limit_output_of_exited, redirect_output
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -197,6 +197,7 @@ class PythonWorker:
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
         self.dedicated: bool = False
+        self._console_off = False
 
     @property
     def module_count(self) -> int:
@@ -242,6 +243,7 @@ class PythonWorker:
 
     def start_process(self, *, console_off: bool = False) -> None:
         """Start the worker. With `console_off` it prints to its file from the beginning."""
+        self._console_off = console_off
         ctx = get_forkserver_context()
         parent_conn, child_conn = ctx.Pipe()
         self._conn = parent_conn
@@ -317,6 +319,7 @@ class PythonWorker:
         """Send what the worker prints to its file in the run folder."""
         if self._conn is None:
             return
+        self._console_off = True
         try:
             with self._lock:
                 _send(self._conn, SuppressConsoleRequest())
@@ -370,6 +373,8 @@ class PythonWorker:
                         raise RuntimeError(f"Worker {self._worker_id} did not exit after SIGKILL")
             self._process.close()
             self._process = None
+            if self._console_off:
+                limit_output_of_exited(_output_name(self._worker_id))
         self._modules.clear()
         self._reserved = 0
 
@@ -381,14 +386,14 @@ class _WorkerState:
     should_stop: bool = False
 
 
-def _redirect_worker_output(worker_id: int) -> None:
-    redirect_output(f"worker-{worker_id}")
+def _output_name(worker_id: int) -> str:
+    return f"worker-{worker_id}"
 
 
 def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
     if console_off:
-        _redirect_worker_output(worker_id)
+        redirect_output(_output_name(worker_id))
     state = _WorkerState(instances={}, worker_id=worker_id)
 
     try:
@@ -498,7 +503,7 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             return WorkerResponse(result=True)
 
         case SuppressConsoleRequest():
-            _redirect_worker_output(state.worker_id)
+            redirect_output(_output_name(state.worker_id))
             return WorkerResponse(result=True)
 
         case ShutdownRequest():

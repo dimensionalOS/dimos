@@ -23,6 +23,7 @@ import subprocess
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
 from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
+from dimos.core.process_output import OUTPUT_LIMIT
 from dimos.utils.testing.daemon_run import DIMOS, daemon_env, daemon_run
 from dimos.utils.testing.waiting import wait_until
 
@@ -151,3 +152,18 @@ def _wait_for_output(path: Path) -> None:
         timeout=30,
         message=f"The output of the faults is not in {path}",
     )
+
+
+def test_the_output_of_a_dead_worker_is_cut(tmp_path: Path) -> None:
+    with daemon_run(tmp_path, "demo-faults") as run:
+        worker = run.worker_pid("Faulty")
+        path = run.output_file(worker)
+        os.kill(worker, signal.SIGKILL)
+        # What it could have printed after its last check.
+        with path.open("ab") as file:
+            file.write(b"x" * (OUTPUT_LIMIT + 1))
+
+        run.call_coordinator("restart_module_by_name", name="faulty")
+
+        assert path.stat().st_size == 0
+        assert path.with_name(f"{path.name}.1").stat().st_size == OUTPUT_LIMIT
