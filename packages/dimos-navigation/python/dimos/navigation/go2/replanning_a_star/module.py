@@ -27,6 +27,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.raw.std_msgs.String import String
 from dimos.navigation.base import NavigationInterface, NavigationState
@@ -131,34 +132,36 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             )
 
     @rpc
-    def set_goal(self, goal: PoseStamped) -> bool:
-        self._planner.handle_goal_request(goal)
+    def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
+        self._planner.handle_goal_request(goal, goal_id)
         return True
+
+    @rpc
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        return self._planner.get_goal_status(goal_id)
 
     @rpc
     def get_state(self) -> NavigationState:
         return self._planner.get_state()
 
     @rpc
-    def is_goal_reached(self, goal: PoseStamped | None = None) -> bool:
-        return self._planner.is_goal_reached(goal)
+    def is_goal_reached(self) -> bool:
+        return self._planner.is_goal_reached()
 
     @rpc
-    def is_goal_cancelled(self, goal: PoseStamped | None = None) -> bool:
-        return self._planner.is_goal_cancelled(goal)
+    def is_goal_cancelled(self) -> bool:
+        return self._planner.is_goal_cancelled()
 
     @rpc
-    def get_goal_cancel_reason(self, goal: PoseStamped | None = None) -> str | None:
-        return self._planner.get_goal_cancel_reason(goal)
+    def get_goal_cancel_reason(self) -> str | None:
+        return self._planner.get_goal_cancel_reason()
 
     @rpc
     def cancel_goal(
-        self,
-        reason: str = "cancel_goal RPC: cancellation requested",
-        goal: PoseStamped | None = None,
+        self, reason: str = "cancel_goal RPC: cancellation requested", goal_id: str | None = None
     ) -> bool:
-        cancelled = self._planner.cancel_goal(reason=reason, goal=goal)
-        return cancelled if goal is not None else True
+        cancelled = self._planner.cancel_goal(reason=reason, goal_id=goal_id)
+        return cancelled if goal_id is not None else True
 
     @rpc
     def set_replanning_enabled(self, enabled: bool) -> None:

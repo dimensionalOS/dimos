@@ -13,12 +13,10 @@
 # limitations under the License.
 
 import math
-import threading
 from typing import Any
 
 from langchain_core.messages import HumanMessage
 import pytest
-from pytest_mock import MockerFixture
 from reactivex import Subject
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
@@ -32,7 +30,7 @@ from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, make_vector3
-from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
@@ -66,30 +64,32 @@ class StubSpatialMemory(Module):
 
 class StubNavigation(Module):
     @rpc
-    def set_goal(self, goal: PoseStamped) -> bool:
+    def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
         return True
+
+    @rpc
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        return GoalStatus(status=GoalStatus.LOST)
 
     @rpc
     def get_state(self) -> NavigationState:
         return NavigationState.IDLE
 
     @rpc
-    def is_goal_reached(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_reached(self) -> bool:
         return False
 
     @rpc
-    def get_goal_cancel_reason(self, goal: PoseStamped | None = None) -> str | None:
+    def get_goal_cancel_reason(self) -> str | None:
         return None
 
     @rpc
-    def is_goal_cancelled(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_cancelled(self) -> bool:
         return False
 
     @rpc
     def cancel_goal(
-        self,
-        reason: str = "cancel_goal RPC: cancellation requested",
-        goal: PoseStamped | None = None,
+        self, reason: str = "cancel_goal RPC: cancellation requested", goal_id: str | None = None
     ) -> bool:
         return True
 
@@ -190,24 +190,21 @@ def test_go_to_semantic_location(agent_setup) -> None:
 
 
 @pytest.fixture
-def goal_ticks(mocker: MockerFixture) -> Subject[int]:
-    ticks = Subject[int]()
-    mocker.patch.object(navigation, "interval", return_value=ticks)
-    return ticks
+def goal_timer(mocker: Any) -> Any:
+    return mocker.patch.object(navigation, "interval", return_value=Subject[int]())
 
 
 @pytest.fixture
-def container(mocker, goal_ticks):
+def container(mocker, goal_timer):
     """A started container on a mocked planner, spatial memory and tool-stream
     helpers, with a tagged location 'bed' 1 m from the robot."""
     module = NavigationSkillContainer()
     try:
         module._skill_started = True
-        mocker.patch.object(
+        planner = mocker.patch.object(
             module, "_navigation", mocker.Mock(spec=NavigationInterfaceSpec), create=True
         )
-        module._navigation.is_goal_reached.return_value = False
-        module._navigation.get_goal_cancel_reason.return_value = None
+        planner.get_goal_status.return_value = GoalStatus(status=GoalStatus.SUCCEEDED)
         mocker.patch.object(
             module, "_spatial_memory", mocker.Mock(spec=SpatialMemorySpec), create=True
         )
@@ -225,7 +222,7 @@ def container(mocker, goal_ticks):
 def test_navigate_with_text_keeps_the_tool_open_while_the_goal_is_under_way(container) -> None:
     message = container.navigate_with_text("bed")
 
-    assert "A tool update reports when the robot stops" in message
+    assert "A tool update reports how this goal ends" in message
     goal = container._navigation.set_goal.call_args.args[0]
     assert (goal.position.x, goal.position.y) == (1.0, 2.0)
     container.start_tool.assert_called_once_with("navigate_with_text")
@@ -254,26 +251,27 @@ def test_tag_location_round_trips_heading(container: Any, yaw_deg: float) -> Non
     assert goal.orientation.angle_to(orientation) == pytest.approx(0.0, abs=1e-6)
 
 
-def test_goal_reached_reports_where_the_robot_stopped_and_closes_the_tool(container) -> None:
+def test_a_failure_reports_its_reason_and_distance(container: Any) -> None:
+    container._navigation.get_goal_status.return_value = GoalStatus(
+        status=GoalStatus.ABORTED, text="no path"
+    )
     container.navigate_with_text("bed")
-    container._navigation.get_goal_cancel_reason.return_value = "no path"
 
-    container._on_goal_reached(Bool(False))
+    container._check_goal_outcome()
 
     container.tool_update.assert_called_once_with(
         "navigate_with_text",
-        "Navigation to 'bed' stopped short of the target: robot at (0.00, 2.00), 1.00 m from it.",
+        "Navigation to 'bed' ended (no path): robot at (0.00, 2.00), 1.00 m from it.",
     )
     container.stop_tool.assert_called_once_with("navigate_with_text")
 
 
 def test_arrival_is_reported(container) -> None:
     container.navigate_with_text("bed")
-    container._navigation.is_goal_reached.return_value = True
     # Odometry is at body height. The distance to the goal is measured in the plane.
     container._latest_odom = PoseStamped(position=make_vector3(1.0, 2.0, 0.3))
 
-    container._on_goal_reached(Bool(True))
+    container._check_goal_outcome()
 
     container.tool_update.assert_called_once_with(
         "navigate_with_text", "Arrived at 'bed': robot at (1.00, 2.00), 0.00 m from it."
@@ -281,55 +279,28 @@ def test_arrival_is_reported(container) -> None:
     container.stop_tool.assert_called_once_with("navigate_with_text")
 
 
-def test_replaced_text_goal_closes_once_without_a_terminal_frame(
-    container: Any, goal_ticks: Subject[int]
-) -> None:
-    container.navigate_with_text("bed")
+@pytest.mark.parametrize(
+    "status, reason",
+    [(GoalStatus.PREEMPTED, "replaced by another goal"), (GoalStatus.LOST, "outcome unavailable")],
+)
+def test_text_goal_closes_once(container: Any, goal_timer: Any, status: int, reason: str) -> None:
     planner = container._navigation
-    goal = planner.set_goal.call_args.args[0]
-    planner.set_goal.assert_called_once_with(goal)
-
-    # Late frames from a previous goal cannot end this one.
-    container._on_goal_reached(Bool(False))
-    container._on_goal_reached(Bool(True))
-    planner.get_goal_cancel_reason.assert_called_with(goal)
-    planner.is_goal_reached.assert_called_with(goal)
-    container.tool_update.assert_not_called()
-    container.stop_tool.assert_not_called()
-
-    planner.get_goal_cancel_reason.return_value = "replaced by a newer goal"
-    goal_ticks.on_next(0)
-    container.stop_tool.assert_called_once()
-    assert not goal_ticks.observers
-
-    container._on_goal_reached(Bool(True))
-    container.tool_update.assert_called_once()
-    assert "stopped short" in container.tool_update.call_args.args[1]
-    container.stop_tool.assert_called_once()
-
-
-def test_goal_reached_without_a_navigation_under_way_is_ignored(container) -> None:
-    container._on_goal_reached(Bool(True))
-
-    container.tool_update.assert_not_called()
-    container.stop_tool.assert_not_called()
-
-
-def test_a_planner_giving_up_inside_set_goal_still_ends_the_navigation(container) -> None:
-    # The planner finds no path inside set_goal and publishes goal_reached before
-    # the call returns. The frame arrives on the transport's thread.
-    frame = threading.Thread(target=container._on_goal_reached, args=(Bool(False),))
-    container._navigation.get_goal_cancel_reason.return_value = "no path"
-    container._navigation.set_goal.side_effect = lambda _goal: frame.start()
-
+    planner.get_goal_status.return_value = GoalStatus(status=GoalStatus.ACTIVE)
+    planner.set_goal.side_effect = lambda *a, **kw: goal_timer.assert_not_called()
     container.navigate_with_text("bed")
-    frame.join()
+    goal_timer.return_value.on_next(0)
+    planner.get_goal_status.assert_called_once_with(planner.set_goal.call_args.kwargs["goal_id"])
+    container.stop_tool.assert_not_called()
 
+    text = reason if status == GoalStatus.PREEMPTED else ""
+    planner.get_goal_status.return_value = GoalStatus(status=status, text=text)
+    goal_timer.return_value.on_next(0)
+    assert not goal_timer.return_value.observers
+    container._check_goal_outcome()
     container.tool_update.assert_called_once()
-    assert "stopped short" in container.tool_update.call_args.args[1]
-    # The call's own stop_tool can run as well, a no-op on the closed stream.
-    container.stop_tool.assert_called_with("navigate_with_text")
-    assert container._active is None
+    update = container.tool_update.call_args.args[1]
+    assert reason in update and "stopped" not in update
+    container.stop_tool.assert_called_once()
 
 
 def test_a_second_call_while_a_goal_is_under_way_is_refused(container) -> None:
@@ -343,8 +314,7 @@ def test_a_second_call_while_a_goal_is_under_way_is_refused(container) -> None:
     assert container.start_tool.call_count == 2
     container.stop_tool.assert_not_called()
 
-    container._navigation.is_goal_reached.return_value = True
-    container._on_goal_reached(Bool(True))
+    container._check_goal_outcome()
 
     assert "Arrived at 'bed'" in container.tool_update.call_args.args[1]
     container.stop_tool.assert_called_once_with("navigate_with_text")
@@ -362,15 +332,21 @@ def test_an_exception_during_the_lookup_closes_the_tool(container) -> None:
     assert "Started navigating" in container.navigate_with_text("bed")
 
 
-def test_an_exception_from_set_goal_closes_the_tool(container) -> None:
-    container._navigation.set_goal.side_effect = RuntimeError("planner down")
+def test_an_exception_from_set_goal_closes_the_tool(container: Any) -> None:
+    planner = container._navigation
+    planner.set_goal.side_effect = RuntimeError("planner down")
+    locked: list[bool] = []
+    planner.cancel_goal.side_effect = lambda **kw: locked.append(container._active_lock.locked())
 
     with pytest.raises(RuntimeError):
         container.navigate_with_text("bed")
 
+    assert locked == [False]
+    goal_id = planner.set_goal.call_args.kwargs["goal_id"]
+    assert goal_id and planner.cancel_goal.call_args.kwargs["goal_id"] == goal_id
     container.stop_tool.assert_called_once_with("navigate_with_text")
     assert container._active is None
-    container._on_goal_reached(Bool(False))
+    container._check_goal_outcome()
     container.tool_update.assert_not_called()
 
 
@@ -393,8 +369,7 @@ def test_stop_navigation_during_a_lookup_leaves_the_stream_to_that_call(containe
     # The stop left the stream to the call, and the goal it sent keeps it open.
     container.stop_tool.assert_not_called()
 
-    container._navigation.is_goal_reached.return_value = True
-    container._on_goal_reached(Bool(True))
+    container._check_goal_outcome()
 
     container.stop_tool.assert_called_once_with("navigate_with_text")
 
@@ -419,9 +394,21 @@ def test_stop_navigation_cancels_the_goal_and_closes_the_tool(container) -> None
         reason="NavigationSkillContainer.stop_navigation: stop requested"
     )
     container.stop_tool.assert_called_once_with("navigate_with_text")
-    # The cancel's own goal_reached frame is not reported as a stop short of the target.
-    container._on_goal_reached(Bool(False))
+    # The cancel is not also reported as an update.
+    container._check_goal_outcome()
     container.tool_update.assert_not_called()
+
+
+def test_a_stop_leaves_a_newer_goal_its_tool(container: Any) -> None:
+    container.navigate_with_text("bed")
+    # A new goal goes out while the stop still waits for the planner.
+    container._navigation.cancel_goal.side_effect = lambda **_: container.navigate_with_text("bed")
+
+    container.stop_navigation()
+
+    container.stop_tool.assert_not_called()
+    container._check_goal_outcome()
+    assert "Arrived at 'bed'" in container.tool_update.call_args.args[1]
 
 
 def test_stop_navigation_with_nothing_under_way(container) -> None:

@@ -26,36 +26,39 @@ from dimos.agents._agent_test_helpers import agent_runner
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.navigation.base import NavigationState
 from dimos.robot.unitree.unitree_skill_container import UnitreeSkillContainer
 
 
 class StubNavigation(Module):
     @rpc
-    def set_goal(self, goal: PoseStamped) -> bool:
+    def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
         return True
+
+    @rpc
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        return GoalStatus(status=GoalStatus.LOST)
 
     @rpc
     def get_state(self) -> NavigationState:
         return NavigationState.IDLE
 
     @rpc
-    def is_goal_reached(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_reached(self) -> bool:
         return False
 
     @rpc
-    def get_goal_cancel_reason(self, goal: PoseStamped | None = None) -> str | None:
+    def get_goal_cancel_reason(self) -> str | None:
         return None
 
     @rpc
-    def is_goal_cancelled(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_cancelled(self) -> bool:
         return False
 
     @rpc
     def cancel_goal(
-        self,
-        reason: str = "cancel_goal RPC: cancellation requested",
-        goal: PoseStamped | None = None,
+        self, reason: str = "cancel_goal RPC: cancellation requested", goal_id: str | None = None
     ) -> bool:
         return True
 

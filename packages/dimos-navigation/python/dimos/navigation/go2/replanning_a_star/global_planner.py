@@ -13,11 +13,9 @@
 # limitations under the License.
 
 from collections import OrderedDict
-from dataclasses import dataclass
 import math
 from threading import Event, RLock, Thread, current_thread
 import time
-from typing import TypeAlias
 
 import numpy as np
 from reactivex import Subject
@@ -31,6 +29,8 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
@@ -44,29 +44,8 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 
-_MAX_GOAL_OUTCOMES = 32
-_GoalKey: TypeAlias = tuple[int, str, float, float, float, float, float, float, float]
-
-
-@dataclass
-class _GoalOutcome:
-    reached: bool = False
-    cancelled: bool = False
-    reason: str | None = None
-
-
-def _goal_key(goal: PoseStamped) -> _GoalKey:
-    return (
-        round(goal.ts * 1_000_000),
-        goal.frame_id,
-        round(goal.position.x, 6),
-        round(goal.position.y, 6),
-        round(goal.position.z, 6),
-        round(goal.orientation.x, 6),
-        round(goal.orientation.y, 6),
-        round(goal.orientation.z, 6),
-        round(goal.orientation.w, 6),
-    )
+# 1,000 named goals cover Zenoh's 120 s retry window at normal navigation rates.
+_GOAL_HISTORY_SIZE = 1_000
 
 
 class GlobalPlanner(Resource):
@@ -79,7 +58,7 @@ class GlobalPlanner(Resource):
     _goal_reached: bool = False
     _goal_cancel_reason: str | None = None
     _goal_cancelled: bool = False
-    _goal_outcomes: OrderedDict[_GoalKey, _GoalOutcome]
+    _goal_id: str | None = None
     _thread: Thread | None = None
 
     _navigation_map: NavigationMap
@@ -137,7 +116,7 @@ class GlobalPlanner(Resource):
         self._stop_planner = Event()
         self._replan_event = Event()
         self._replan_reason = None
-        self._goal_outcomes = OrderedDict()
+        self._goal_statuses: OrderedDict[str, tuple[int, str]] = OrderedDict()
         self._lock = RLock()
         self._reset_safe_goal_clearance()
 
@@ -174,25 +153,29 @@ class GlobalPlanner(Resource):
         self._navigation_map.update(msg)
         self._navigation_map_near.update(msg)
 
-    def _record_goal_outcome(self, goal: PoseStamped, outcome: _GoalOutcome) -> None:
-        key = _goal_key(goal)
-        self._goal_outcomes[key] = outcome
-        self._goal_outcomes.move_to_end(key)
-        while len(self._goal_outcomes) > _MAX_GOAL_OUTCOMES:
-            self._goal_outcomes.popitem(last=False)
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        with self._lock:
+            status, text = self._goal_statuses.get(goal_id, (GoalStatus.LOST, "unknown goal ID"))
+        return GoalStatus(goal_id=GoalID(id=goal_id), status=status, text=text)
 
-    def handle_goal_request(self, goal: PoseStamped) -> None:
+    def _record_status(self, goal_id: str | None, status: int, text: str = "") -> None:
+        if goal_id is None:
+            return
+        self._goal_statuses[goal_id] = (status, text)
+        if len(self._goal_statuses) > _GOAL_HISTORY_SIZE:
+            # Early cancels can fill the history while a goal is still active.
+            oldest = next(key for key in self._goal_statuses if key != self._goal_id)
+            del self._goal_statuses[oldest]
+
+    def handle_goal_request(self, goal: PoseStamped, goal_id: str | None = None) -> None:
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
-            if self._current_goal is not None and _goal_key(self._current_goal) != _goal_key(goal):
-                # Only the displaced caller should see this. Patrol can already
-                # be waiting on goal_reached for the incoming waypoint.
-                self._record_goal_outcome(
-                    self._current_goal,
-                    _GoalOutcome(cancelled=True, reason="replaced by a newer goal"),
-                )
+            if goal_id in self._goal_statuses:
+                return
+            self._record_status(self._goal_id, GoalStatus.PREEMPTED, "replaced by another goal")
+            self._goal_id = goal_id
+            self._record_status(goal_id, GoalStatus.ACTIVE)
             self._current_goal = goal
-            self._record_goal_outcome(goal, _GoalOutcome())
             self._goal_reached = False
             self._goal_cancel_reason = None
             self._goal_cancelled = False
@@ -215,13 +198,13 @@ class GlobalPlanner(Resource):
         arrived: bool = False,
         reason: str = "GlobalPlanner.cancel_goal: cancellation requested",
         failed: bool = False,
-        goal: PoseStamped | None = None,
+        goal_id: str | None = None,
     ) -> bool:
         """Stop motion, retaining whether the goal failed or was externally cancelled."""
         with self._lock:
-            if goal is not None and (
-                self._current_goal is None or _goal_key(self._current_goal) != _goal_key(goal)
-            ):
+            if goal_id is not None and goal_id != self._goal_id:
+                if goal_id not in self._goal_statuses:
+                    self._record_status(goal_id, GoalStatus.PREEMPTED, reason)
                 return False
 
             # Claim the terminal outcome once, even while the local controller
@@ -243,19 +226,16 @@ class GlobalPlanner(Resource):
             self._position_tracker.reset_data()
 
             if not but_will_try_again:
-                active_goal = self._current_goal
+                if arrived:
+                    self._record_status(self._goal_id, GoalStatus.SUCCEEDED, "reached")
+                else:
+                    status = GoalStatus.ABORTED if failed else GoalStatus.PREEMPTED
+                    self._record_status(self._goal_id, status, reason)
+                self._goal_id = None
                 self._current_goal = None
                 self._goal_reached = arrived
                 self._goal_cancel_reason = None if arrived else reason
                 self._goal_cancelled = not arrived and not failed
-                self._record_goal_outcome(
-                    active_goal,
-                    _GoalOutcome(
-                        reached=arrived,
-                        cancelled=self._goal_cancelled,
-                        reason=self._goal_cancel_reason,
-                    ),
-                )
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
@@ -272,26 +252,17 @@ class GlobalPlanner(Resource):
     def get_state(self) -> NavigationState:
         return self._local_planner.get_state()
 
-    def is_goal_reached(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_reached(self) -> bool:
         with self._lock:
-            if goal is None:
-                return self._goal_reached
-            outcome = self._goal_outcomes.get(_goal_key(goal))
-            return False if outcome is None else outcome.reached
+            return self._goal_reached
 
-    def is_goal_cancelled(self, goal: PoseStamped | None = None) -> bool:
+    def is_goal_cancelled(self) -> bool:
         with self._lock:
-            if goal is None:
-                return self._goal_cancelled
-            outcome = self._goal_outcomes.get(_goal_key(goal))
-            return False if outcome is None else outcome.cancelled
+            return self._goal_cancelled
 
-    def get_goal_cancel_reason(self, goal: PoseStamped | None = None) -> str | None:
+    def get_goal_cancel_reason(self) -> str | None:
         with self._lock:
-            if goal is None:
-                return self._goal_cancel_reason
-            outcome = self._goal_outcomes.get(_goal_key(goal))
-            return None if outcome is None else outcome.reason
+            return self._goal_cancel_reason
 
     @property
     def cmd_vel(self) -> Subject[Twist]:
@@ -318,11 +289,11 @@ class GlobalPlanner(Resource):
             if replanning_wanted:
                 self._replan_event.clear()
                 with self._lock:
-                    pending = self._replan_reason
+                    reason = self._replan_reason
                     self._replan_reason = None
 
-                if pending is not None:
-                    self._handle_stop_message(*pending)
+                if reason is not None:
+                    self._handle_stop_message(*reason)
                     last_stuck_check = time.perf_counter()
                     continue
 
@@ -342,7 +313,10 @@ class GlobalPlanner(Resource):
                 )
                 < self._rotation_tolerance
             ):
-                self._handle_stop_message("arrived", plan_id)
+                with self._lock:
+                    if self._is_current_plan(plan_id):
+                        logger.info("Close enough to goal. Accepting as arrived.")
+                        self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
                 continue
 
             # Check if robot has veered too far off the path
@@ -367,9 +341,11 @@ class GlobalPlanner(Resource):
             elapsed = time.perf_counter() - last_stuck_check
             if state in ("initial_rotation", "final_rotation") and elapsed > self._rotation_timeout:
                 with self._lock:
-                    if not self._is_current_plan(plan_id):
-                        continue
-                    if self._local_planner.get_unique_state() == (state, new_id):
+                    if (
+                        self._current_goal is current_goal
+                        and self._plan_id == plan_id
+                        and self._local_planner.get_unique_state() == (state, new_id)
+                    ):
                         phase = state.replace("_", " ")
                         self.cancel_goal(reason=f"GlobalPlanner: {phase} timed out", failed=True)
                 continue
@@ -395,19 +371,22 @@ class GlobalPlanner(Resource):
         self._replan_event.set()
 
     def _handle_stop_message(self, stop_message: StopMessage, plan_id: int) -> None:
-        # Replanning checks ownership under the lock, then searches outside it.
-        if stop_message == "obstacle_found":
+        # Note, this runs in the monitoring thread.
+        if stop_message == "arrived":
+            with self._lock:
+                if self._is_current_plan(plan_id):
+                    logger.info("Arrived at goal.")
+                    self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
+        elif stop_message == "obstacle_found":
+            logger.info("Replanning path due to obstacle found.")
             self._replan_path("Obstacle found", plan_id)
         elif stop_message == "error":
+            logger.info("Failure in navigation.")
             self._replan_path("Local planner error", plan_id)
         else:
             with self._lock:
-                if not self._is_current_plan(plan_id):
-                    return
-                if stop_message == "arrived":
-                    logger.info("Close enough to goal. Accepting as arrived.")
-                    self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
-                else:
+                if self._is_current_plan(plan_id):
+                    logger.error(f"No code to handle '{stop_message}'.")
                     self.cancel_goal(
                         reason=f"Unhandled local planner stop: {stop_message}", failed=True
                     )
@@ -461,12 +440,9 @@ class GlobalPlanner(Resource):
 
     def _plan_path(self, plan_id: int, goal: PoseStamped, current_odom: PoseStamped | None) -> None:
         # Route calculation can be slow. Stops and newer plans can supersede it.
-        with self._lock:
-            if not self._is_current_plan(plan_id):
-                return
         result = self._calculate_path(goal, current_odom)
         with self._lock:
-            if not self._is_current_plan(plan_id):
+            if self._current_goal is None or self._plan_id != plan_id:
                 return
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)

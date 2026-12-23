@@ -17,9 +17,8 @@ from __future__ import annotations
 import datetime
 import difflib
 import math
-import threading
 import time
-from typing import Any
+from uuid import uuid4
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
@@ -28,8 +27,8 @@ from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.robot.unitree.go2.connection_spec import GO2ConnectionSpec
 from dimos.robot.unitree.webrtc_connect import RTC_TOPIC
@@ -221,15 +220,8 @@ class UnitreeSkillContainer(Module):
 
     _navigation: NavigationInterfaceSpec
     _connection: GO2ConnectionSpec
-    _goal_lock: threading.Lock
-    _last_goal_ts: float
 
     tf: In[TFMessage]
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._goal_lock = threading.Lock()
-        self._last_goal_ts = 0.0
 
     @rpc
     def start(self) -> None:
@@ -274,17 +266,14 @@ class UnitreeSkillContainer(Module):
             return "Failed to get the position of the robot."
 
         goal = _goal_pose(tf.to_pose(), x, y, degrees, relative)
-        with self._goal_lock:
-            goal.ts = max(float(goal.ts), self._last_goal_ts + 1e-3)
-            self._last_goal_ts = goal.ts
-        # set_goal searches synchronously. A newer call must be able to supersede it.
+        goal_id = uuid4().hex
         try:
-            self._navigation.set_goal(goal)
-            outcome = self._wait_for_goal(goal)
+            self._navigation.set_goal(goal, goal_id=goal_id)
+            outcome = self._wait_for_goal(goal_id)
         except BaseException:
             try:
                 self._navigation.cancel_goal(
-                    reason="UnitreeSkillContainer.move_to: navigation interrupted", goal=goal
+                    reason="UnitreeSkillContainer.move_to: navigation interrupted", goal_id=goal_id
                 )
             except Exception:
                 logger.exception("Could not cancel the interrupted navigation goal")
@@ -294,43 +283,28 @@ class UnitreeSkillContainer(Module):
         now = "unknown" if tf is None else _pose_text(tf.to_pose())
         return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
 
-    def _goal_outcome(self, goal: PoseStamped) -> str | None:
-        if self._navigation.is_goal_reached(goal):
-            return "Navigation goal reached"
-        reason = self._navigation.get_goal_cancel_reason(goal)
-        if reason is None:
-            return None
-        outcome = "cancelled" if self._navigation.is_goal_cancelled(goal) else "failed"
-        return f"Navigation {outcome}: {reason}"
-
-    def _wait_for_goal(self, goal: PoseStamped, timeout: float = 100.0, settle: float = 2.0) -> str:
-        """Allow brief idle periods while replanning. Cancel before giving up."""
-        time.sleep(1.0)
+    def _wait_for_goal(self, goal_id: str, timeout: float = 100.0) -> str:
         deadline = time.monotonic() + timeout
-        idle_since: float | None = None
         while time.monotonic() < deadline:
-            outcome = self._goal_outcome(goal)
-            if outcome is not None:
-                return outcome
-            if self._navigation.get_state() == NavigationState.FOLLOWING_PATH:
-                idle_since = None
-            elif idle_since is None:
-                idle_since = time.monotonic()
-            elif time.monotonic() - idle_since > settle:
-                reason = "planner stayed idle"
-                result = "Navigation was cancelled or failed"
+            report = self._navigation.get_goal_status(goal_id)
+            if report.status != GoalStatus.ACTIVE:
                 break
             time.sleep(0.1)
         else:
-            reason = "navigation timed out"
-            result = "Navigation timed out"
+            if self._navigation.cancel_goal(
+                reason="UnitreeSkillContainer.move_to: navigation timed out", goal_id=goal_id
+            ):
+                return "Navigation timed out"
+            # The goal ended between the last poll and cancellation.
+            report = self._navigation.get_goal_status(goal_id)
 
-        if self._navigation.cancel_goal(
-            reason=f"UnitreeSkillContainer.move_to: {reason}", goal=goal
-        ):
-            return result
-        # A terminal outcome won the race with the final poll.
-        return self._goal_outcome(goal) or "Navigation outcome unavailable"
+        if report.status == GoalStatus.SUCCEEDED:
+            return "Navigation goal reached"
+        if report.status == GoalStatus.PREEMPTED:
+            return f"Navigation cancelled: {report.text}"
+        if report.status == GoalStatus.ABORTED:
+            return f"Navigation failed: {report.text}"
+        return "Navigation outcome unavailable"
 
     @skill
     def wait(self, seconds: float) -> str:

@@ -13,9 +13,10 @@
 # limitations under the License.
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from itertools import count
 import math
-from threading import Event
+from threading import Event, current_thread
 
 import numpy as np
 import pytest
@@ -25,9 +26,11 @@ from reactivex import operators as ops
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star import global_planner
 from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
@@ -97,7 +100,7 @@ def planner():
 
 
 @pytest.fixture
-def mapped_planner(planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlanner:
+def driving_planner(planner: GlobalPlanner) -> GlobalPlanner:
     planner.handle_global_costmap(
         OccupancyGrid(
             grid=np.zeros((50, 50), dtype=np.int8),
@@ -106,9 +109,14 @@ def mapped_planner(planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlann
             frame_id="world",
         )
     )
+    return planner
+
+
+@pytest.fixture
+def mapped_planner(driving_planner: GlobalPlanner, mocker: MockerFixture) -> GlobalPlanner:
     # Exercise path planning without starting the local controller thread.
     mocker.patch.object(LocalPlanner, "start_planning")
-    return planner
+    return driving_planner
 
 
 @pytest.mark.parametrize("distance", [0.0, 0.3], ids=["in_place", "near_goal"])
@@ -380,45 +388,105 @@ def test_stop_during_route_search_discards_its_result(
     assert outcomes == [False]
 
 
-def test_superseded_goal_is_marked_replaced_and_stale_cancel_is_ignored(
-    planner: GlobalPlanner,
-    mocker: MockerFixture,
-) -> None:
-    mocker.patch.object(planner, "_calculate_path", return_value=Path())
-    mocker.patch.object(LocalPlanner, "start_planning")
+def test_replaced_goal_cannot_stop_an_identical_copy(mapped_planner: GlobalPlanner) -> None:
+    planner = mapped_planner
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
-    first = PoseStamped(ts=100.0, position=[3.0, 1.0, 0.3], frame_id="world")
-    second = PoseStamped(ts=101.0, position=[1.0, 4.0, 0.3], frame_id="world")
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    frames: list[bool] = []
+    planner.goal_reached.subscribe(lambda msg: frames.append(msg.data))
+    planner.handle_goal_request(goal, "first")
+    old_plan = planner._plan_id
+    planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))  # Unnamed waypoint.
+    planner.handle_goal_request(deepcopy(goal), "copy")
+    planner._replan_path()
+    planner._handle_stop_message("arrived", old_plan)
+    assert not planner.cancel_goal(goal_id="first", reason="late timeout")
+    first = planner.get_goal_status("first")
+    assert first.goal_id.id == "first"
+    assert (first.status, first.text) == (GoalStatus.PREEMPTED, "replaced by another goal")
+    assert frames == []
+    assert planner.get_goal_status("copy").status == GoalStatus.ACTIVE
 
-    outcomes: list[bool] = []
-    planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data))
-    planner.handle_goal_request(first)
-    planner._local_planner._change_state("path_following")
-    mocker.patch.object(planner._local_planner, "_thread", global_planner.current_thread())
-    planner._on_stopped_navigating("arrived")
-    pending = planner._replan_reason
-    assert pending is not None
-    planner.handle_goal_request(second)
-    planner._local_planner._change_state("path_following")
 
-    cleared = mocker.spy(planner.path, "on_next")
-    log = mocker.patch.object(global_planner.logger, "info")
-    planner._handle_stop_message(*pending)
-    cleared.assert_not_called()
-    log.assert_not_called()
-    # Patrol waits on either Boolean from the moment it submits the second goal.
-    assert outcomes == []
-    assert not planner.is_goal_reached(first)
-    assert planner.is_goal_cancelled(first)
-    assert planner.get_goal_cancel_reason(first) == "replaced by a newer goal"
-    assert not planner.cancel_goal(reason="Stale timeout", goal=first)
-    assert planner.get_state() == NavigationState.FOLLOWING_PATH
-    assert planner.get_goal_cancel_reason(second) is None
+def test_late_controller_exit_preserves_the_replacement_path(
+    driving_planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = driving_planner
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    local = planner._local_planner
+    paused, replaced, arrived = Event(), Event(), Event()
 
-    planner._handle_stop_message("arrived", planner._plan_id)
+    def pause_until_replaced(*args: object) -> None:
+        if paused.is_set():
+            replaced.set()
+        else:
+            paused.set()
+            assert replaced.wait(5)
 
-    log.assert_any_call("Close enough to goal. Accepting as arrived.")
-    assert outcomes == [True]
-    assert planner.is_goal_reached(second)
-    assert not planner.is_goal_reached(first)
-    assert planner.get_goal_cancel_reason(first) == "replaced by a newer goal"
+    mocker.patch.object(local, "_send_navigation_costmap", side_effect=pause_until_replaced)
+    planner.goal_reached.subscribe(lambda msg: arrived.set() if msg.data else None)
+    planner.start()
+    planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]), "A")
+    assert paused.wait(5)
+    old = local._thread
+    assert old is not None
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    planner.handle_goal_request(goal, "B")
+    old.join(timeout=5)
+    assert not old.is_alive()
+    assert local._path is not None and planner.get_goal_status("B").status == GoalStatus.ACTIVE
+    # Only the controller sees the arrival, so the monitor cannot mask a lost path.
+    local.handle_odom(goal)
+    assert arrived.wait(5)
+    assert planner.get_goal_status("B").status == GoalStatus.SUCCEEDED
+
+
+def test_a_late_command_is_followed_by_a_stop(driving_planner: GlobalPlanner) -> None:
+    planner = driving_planner
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    sending, resume = Event(), Event()
+    sent: list[Twist] = []
+
+    def send(command: Twist) -> None:
+        if not command.is_zero() and not sending.is_set():
+            sending.set()
+            assert resume.wait(5)
+        sent.append(command)
+
+    with planner.cmd_vel.subscribe(send):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        assert sending.wait(5)
+        older = planner._local_planner._thread
+        # Neither the replacement nor the stop waits for the older command.
+        planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))
+        newer = planner._local_planner._thread
+        planner.cancel_goal()
+        assert older is not None and newer is not None
+        newer.join(timeout=5)
+        resume.set()
+        older.join(timeout=5)
+    assert sent[-1].is_zero()
+
+
+def test_a_stop_that_cannot_be_sent_still_ends_the_run(
+    driving_planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = driving_planner
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]), "goal")
+    worker = planner._local_planner._thread
+    assert worker is not None
+    send = planner.cmd_vel.on_next
+
+    def fail_the_stop(command: Twist) -> None:
+        if current_thread() is not worker:
+            raise OSError
+        send(command)
+
+    mocker.patch.object(planner.cmd_vel, "on_next", side_effect=fail_the_stop)
+
+    with pytest.raises(OSError):
+        planner.cancel_goal(goal_id="goal")
+
+    worker.join(timeout=5)
+    assert not worker.is_alive()

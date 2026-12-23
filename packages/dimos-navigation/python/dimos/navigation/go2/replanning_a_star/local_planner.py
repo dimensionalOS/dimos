@@ -120,12 +120,15 @@ class LocalPlanner(Resource):
             self._path_clearance = PathClearance(self._robot_width, self._path)
             self._path_distancer = PathDistancer(self._path)
             self._pose_index = 0
-            self._thread = Thread(target=self._thread_entrypoint, daemon=True)
+            self._thread = Thread(
+                target=self._thread_entrypoint, args=(self._stop_planning_event,), daemon=True
+            )
             self._thread.start()
 
     def stop_planning(self) -> None:
-        self.cmd_vel.on_next(Twist())
+        # Set first, so a send that fails still ends the run.
         self._stop_planning_event.set()
+        self.cmd_vel.on_next(Twist())
 
         with self._lock:
             self._thread = None
@@ -148,15 +151,18 @@ class LocalPlanner(Resource):
         with self._lock:
             return (self._state, self._state_unique_id)
 
-    def _thread_entrypoint(self) -> None:
+    def _thread_entrypoint(self, stop_event: Event) -> None:
         try:
-            self._loop()
+            self._loop(stop_event)
         except Exception as e:
             traceback.print_exc()
             logger.exception("Error in local planning", exc_info=e)
             self.stopped_navigating.on_next("error")
         finally:
-            self._reset_state()
+            # A newer run may have taken over, so clear the state only if it is still ours.
+            with self._lock:
+                if self._stop_planning_event is stop_event:
+                    self._reset_state()
             self.cmd_vel.on_next(Twist())
 
     def _change_state(self, new_state: PlannerState) -> None:
@@ -166,10 +172,10 @@ class LocalPlanner(Resource):
         self._state_unique_id += 1
         logger.info("changed state", state=new_state)
 
-    def _loop(self) -> None:
-        stop_event = self._stop_planning_event
-
+    def _loop(self, stop_event: Event) -> None:
         with self._lock:
+            if stop_event.is_set():
+                return
             path = self._path
             path_clearance = self._path_clearance
             current_odom = self._current_odom
@@ -195,6 +201,8 @@ class LocalPlanner(Resource):
                     new_state = "path_following"
 
         with self._lock:
+            if stop_event.is_set():
+                return
             self._change_state(new_state)
 
         while not stop_event.is_set():
@@ -212,19 +220,21 @@ class LocalPlanner(Resource):
                 break
 
             with self._lock:
+                if stop_event.is_set():
+                    break
                 state: PlannerState = self._state
+                if state == "initial_rotation":
+                    cmd_vel = self._compute_initial_rotation()
+                elif state == "path_following":
+                    cmd_vel = self._compute_path_following()
+                elif state == "final_rotation":
+                    cmd_vel = self._compute_final_rotation()
+                else:
+                    cmd_vel = None
 
-            if state == "initial_rotation":
-                cmd_vel = self._compute_initial_rotation()
-            elif state == "path_following":
-                cmd_vel = self._compute_path_following()
-            elif state == "final_rotation":
-                cmd_vel = self._compute_final_rotation()
-            elif state == "arrived":
+            if state == "arrived":
                 self.stopped_navigating.on_next("arrived")
                 break
-            elif state == "idle":
-                cmd_vel = None
 
             if cmd_vel is not None:
                 self.cmd_vel.on_next(cmd_vel)
