@@ -18,10 +18,8 @@ about it. If a client didn't send a `progressToken` (raw curl, older tools), the
 stream falls back to `notifications/message` log frames so updates still arrive,
 just without the per-call UI affordance.
 
-Skills never touch the wire format. `Module` exposes four helpers:
-`start_tool`, `tool_update`, `stop_tool` and `redirect_tool`. The framework
-handles the rest. You only need `redirect_tool` if calls of the same skill can
-overlap. They share one stream, and it sends later updates to the current call.
+Skills never touch the wire format. `Module` exposes three helpers:
+`start_tool`, `tool_update`, `stop_tool`. The framework handles the rest.
 
 ## Quick example: inline updates
 

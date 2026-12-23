@@ -575,25 +575,6 @@ def test_start_tool_restamp_updates_stop_frame_token(tool_helper_module, skill_c
     assert stop_frames[0]["params"] == {"tool_name": "job", "token": "T2"}
 
 
-def test_redirect_tool_moves_updates_but_not_the_hold(tool_helper_module, skill_context) -> None:
-    module, mock_transport = tool_helper_module
-    first = {"progress_token": "P1", "acquire_token": "T1"}
-    second = {"progress_token": "P2", "acquire_token": "T2"}
-    for call in (first, second):
-        skill_context(call)
-        module.start_tool("job")
-    module.tool_update("job", "to the call that opened it")
-    for call in (second, first):
-        skill_context(call)
-        module.redirect_tool("job")
-        module.tool_update("job", "to this call")
-    module.stop_tool("job")
-
-    *updates, stop = [c.args[0]["params"] for c in mock_transport.publish.call_args_list]
-    assert [update["progressToken"] for update in updates] == ["P1", "P2", "P1"]
-    assert stop["token"] == "T2"
-
-
 def test_rebind_acquire_token_noops_when_closed_or_no_context(mocker, skill_context) -> None:
     """`rebind_acquire_token` updates the live token, but is a no-op outside a
     skill context or once the stream is closed."""

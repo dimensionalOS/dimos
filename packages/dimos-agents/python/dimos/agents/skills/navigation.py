@@ -15,11 +15,8 @@
 import threading
 import time
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
-from reactivex import interval
-from reactivex.disposable import Disposable, SerialDisposable
-from reactivex.scheduler import NewThreadScheduler
+from reactivex.disposable import Disposable
 
 from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CAP_MOVEMENT
@@ -31,7 +28,6 @@ from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, make_vector3
-from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.navigation.base import NavigationState
@@ -61,14 +57,11 @@ class NavigationSkillContainer(Module):
     _latest_odom: PoseStamped | None = None
     _skill_started: bool = False
     _similarity_threshold: float = 0.23
-    # Query, target pose, caller-assigned ID and call number of the active text goal.
-    _active: tuple[str, PoseStamped, str, int] | None = None
-    # When the planner last said that a goal is still active.
-    _last_active: float = 0.0
-    # navigate_with_text calls that have opened the tool stream and not returned yet, as
-    # thread and call number. A higher number is newer.
-    _calls: dict[int, int]
-    _last_call: int = 0
+    # The navigate_with_text goal under way, as (query, goal), until the planner's
+    # goal_reached ends it or stop_navigation cancels it.
+    _active: tuple[str, PoseStamped] | None = None
+    # navigate_with_text calls that have opened the tool stream and not returned yet.
+    _calls: int = 0
     _active_lock: threading.Lock
 
     _spatial_memory: SpatialMemorySpec
@@ -82,9 +75,7 @@ class NavigationSkillContainer(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._skill_started = False
-        self._calls = {}
         self._active_lock = threading.Lock()
-        self._goal_watch = self.register_disposable(SerialDisposable())
 
         self._vl_model = _qwen_model()()
 
@@ -151,10 +142,10 @@ class NavigationSkillContainer(Module):
 
         Looks for a tagged location with that name first, then for a matching object in
         the camera view, then for a match in the semantic map.
-        Returns as soon as the robot sets off. A tool update then reports how the goal
-        ended and how far from the target the robot is, which can be short of it. Calling
-        this skill again after that plans a fresh route from where the robot stands. While
-        the robot is on its way, call stop_navigation before sending another goal.
+        Returns as soon as the robot sets off. A tool update then reports when the robot
+        stops and how far from the target it is, which can be short of it. Calling this
+        skill again after that plans a fresh route from where the robot stands. While the
+        robot is on its way, call stop_navigation before sending another goal.
         CALL THIS SKILL FOR ONE SUBJECT AT A TIME. For example: "Go to the person wearing a blue shirt in the living room",
         you should call this skill twice, once for the person wearing a blue shirt and once for the living room.
         Args:
@@ -165,19 +156,18 @@ class NavigationSkillContainer(Module):
             raise ValueError(f"{self} has not been started.")
 
         # Opened before any return so the movement hold always has a stream to release
-        # it. It stays open until the planner reports an outcome for this goal.
+        # it. It stays open while a goal is under way and closes in _on_goal_reached.
         with self._active_lock:
             self.start_tool("navigate_with_text")
             if self._active is not None:
                 return f"Already navigating to '{self._active[0]}'. Call stop_navigation first."
-            self._last_call += 1
-            self._calls[threading.get_ident()] = self._last_call
+            self._calls += 1
         try:
             return self._navigate(query)
         finally:
             with self._active_lock:
-                del self._calls[threading.get_ident()]
-                if self._active is None and not self._calls:
+                self._calls -= 1
+                if self._active is None:
                     self.stop_tool("navigate_with_text")
 
     def _navigate(self, query: str) -> str:
@@ -218,104 +208,49 @@ class NavigationSkillContainer(Module):
         logger.info(
             f"Navigating to pose: ({pose.position.x:.2f}, {pose.position.y:.2f}, {pose.position.z:.2f})"
         )
-        goal_id = uuid4().hex
-        try:
-            with self._active_lock:
-                # Another call can find its target first. The newest of them gets the robot.
-                call = self._calls[threading.get_ident()]
-                other = self._active
-                if other is not None and other[3] > call:
-                    return f"Already navigating to '{other[0]}'. Call stop_navigation first."
-                if other is not None:
-                    # A single RPC, because stop_navigation has to wait for it.
-                    self._report(other, self._navigation.replace_goal(pose, goal_id, other[2]))
-                elif not self._navigation.set_goal(pose, goal_id=goal_id):
-                    return "Navigation is unavailable."
-                self.redirect_tool("navigate_with_text")
-                # Start checking only once the planner knows this ID. goal_reached is
-                # faster, but it isn't sent for a goal that another one replaced.
-                ticks = interval(1.0, scheduler=NewThreadScheduler())
-                self._goal_watch.disposable = ticks.subscribe(lambda _: self._check_goal_outcome())
-                self._active = (query, pose, goal_id, call)
-        except BaseException:
-            self._cancel_unwatched(goal_id)
-            raise
+        # Recorded before set_goal: a planner that finds no path gives up inside the
+        # call, and its goal_reached frame must find this navigation active. Both under
+        # the lock so a concurrent call cannot slip its own goal between them.
+        with self._active_lock:
+            self._active = (query, pose)
+            try:
+                self._navigation.set_goal(pose)
+            except BaseException:
+                self._active = None
+                raise
 
         return (
-            f"{message} Started navigating to that position. A tool update reports how "
-            "this goal ends. To cancel movement call the 'stop_navigation' tool."
+            f"{message} Started navigating to that position. A tool update reports when "
+            f"the robot stops. To cancel movement call the 'stop_navigation' tool."
         )
 
-    def _clear_active(self) -> None:
-        self._active = None
-        self._goal_watch.disposable = Disposable()
-
-    def _cancel_unwatched(self, goal_id: str) -> None:
-        def cancel() -> None:
-            try:
-                self._navigation.cancel_goal(
-                    reason="NavigationSkillContainer: navigation interrupted", goal_id=goal_id
+    def _on_goal_reached(self, msg: Bool) -> None:
+        # Held throughout so a call that starts meanwhile cannot take the stream over
+        # before it is closed here. The frame names no goal, so one from a goal that
+        # stop_navigation cancelled can land after the next goal is recorded and end
+        # that one instead. Only the planner can tell them apart.
+        with self._active_lock:
+            if self._active is None:
+                # A goal another module set, or one stop_navigation already ended.
+                return
+            query, goal = self._active
+            self._active = None
+            odom = self._latest_odom
+            if odom is None:
+                where = "robot position unknown"
+            else:
+                # In the plane: a semantic map goal is at z=0, odometry is at body height.
+                distance = goal.position.to_2d().distance(odom.position.to_2d())
+                where = (
+                    f"robot at ({odom.position.x:.2f}, {odom.position.y:.2f}), "
+                    f"{distance:.2f} m from it"
                 )
-            except Exception:
-                logger.exception("Could not cancel the interrupted navigation goal")
-
-        # Not waited for. If the planner is gone, this takes the full RPC timeout.
-        threading.Thread(target=cancel, daemon=True).start()
-
-    def _on_goal_reached(self, _msg: Bool) -> None:
-        # The frame can belong to another goal, so ask the planner. Not on this thread,
-        # because shutdown waits for it. A planner that is being unloaded sends a last
-        # frame and may be gone before it can answer, so don't wait long.
-        threading.Thread(target=self._check_goal_outcome, args=(5.0,), daemon=True).start()
-
-    def _check_goal_outcome(self, rpc_timeout: float | None = None) -> None:
-        with self._active_lock:
-            active = self._active
-        if active is None:
-            return
-        asked = time.monotonic()
-        # Don't block stop_navigation on a status RPC.
-        try:
-            get_status = self._navigation.get_goal_status
-            report = get_status.call_with_timeout(rpc_timeout, active[2])  # type: ignore[attr-defined]
-        except Exception:
-            logger.warning("Could not read navigation outcome", exc_info=True)
-            report = GoalStatus(status=GoalStatus.LOST)
-
-        with self._active_lock:
-            if self._active is not active:
-                return
-            if report.status == GoalStatus.ACTIVE:
-                self._last_active = time.monotonic()
-                return
-            if report.status == GoalStatus.LOST:
-                if self._last_active >= asked:
-                    return  # Only this reply got lost. The planner has answered since.
-                # The robot may still be on its way there.
-                self._cancel_unwatched(active[2])
-            self._clear_active()
-            self._report(active, report)
-            if not self._calls:
-                self.stop_tool("navigate_with_text")
-
-    def _report(self, active: tuple[str, PoseStamped, str, int], report: GoalStatus) -> None:
-        query, goal, *_ = active
-        odom = self._latest_odom
-        if odom is None:
-            where = "robot position unknown"
-        else:
-            # In the plane: a semantic map goal is at z=0, odometry is at body height.
-            distance = goal.position.to_2d().distance(odom.position.to_2d())
-            where = (
-                f"robot at ({odom.position.x:.2f}, {odom.position.y:.2f}), {distance:.2f} m from it"
-            )
-        if report.status == GoalStatus.SUCCEEDED:
-            outcome = f"Arrived at '{query}'"
-        elif report.status == GoalStatus.LOST:
-            outcome = f"Navigation outcome unavailable for '{query}'"
-        else:
-            outcome = f"Navigation to '{query}' ended ({report.text})"
-        self.tool_update("navigate_with_text", f"{outcome}: {where}.")
+            if msg.data:
+                outcome = f"Arrived at '{query}'"
+            else:
+                outcome = f"Navigation to '{query}' stopped short of the target"
+            self.tool_update("navigate_with_text", f"{outcome}: {where}.")
+            self.stop_tool("navigate_with_text")
 
     def _navigate_to_object(self, query: str) -> str | None:
         if self._object_tracking is None:
@@ -404,16 +339,16 @@ class NavigationSkillContainer(Module):
         if not self._skill_started:
             raise ValueError(f"{self} has not been started.")
 
-        # Cleared first so the cancel is not also reported as an update.
+        # Cleared first so the cancel's goal_reached frame is not reported as a stop
+        # short of the target.
         with self._active_lock:
-            self._clear_active()
-        try:
-            self._cancel_goal_and_stop()
-        finally:
-            # A pending call or a newer goal still owns the stream.
-            with self._active_lock:
-                if not self._calls and self._active is None:
-                    self.stop_tool("navigate_with_text")
+            self._active = None
+        self._cancel_goal_and_stop()
+        # A call still looking its goal up keeps the stream: it closes it itself if it
+        # ends with no goal, or hands it to the goal it sends.
+        with self._active_lock:
+            if self._calls == 0:
+                self.stop_tool("navigate_with_text")
 
         return "Stopped"
 

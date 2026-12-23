@@ -331,21 +331,6 @@ def test_a_retry_learns_that_the_goal_failed_to_start(
     assert report.status == GoalStatus.ABORTED and "no map" in report.text
 
 
-@pytest.mark.parametrize("arrived", [False, True])
-def test_replace_goal_says_how_the_old_goal_ended(
-    navigation: ReplanningAStarPlanner, move_clock: Mock, arrived: bool
-) -> None:
-    goal = PoseStamped(position=[3.0, 1.0, 0.3])
-    navigation.set_goal(goal, "old")
-    if arrived:
-        navigation._planner.cancel_goal(arrived=True)
-
-    report = navigation.replace_goal(goal, "new", "old")
-
-    assert report.status == (GoalStatus.SUCCEEDED if arrived else GoalStatus.PREEMPTED)
-    assert navigation.get_goal_status("new").status == GoalStatus.ACTIVE
-
-
 @pytest.mark.parametrize("step", [1, 51], ids=["poll", "at_deadline"])
 def test_move_to_reports_replacement(
     skill: UnitreeSkillContainer, navigation: ReplanningAStarPlanner, move_clock: Mock, step: int

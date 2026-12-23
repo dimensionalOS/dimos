@@ -145,12 +145,6 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         return True
 
     @rpc
-    def replace_goal(self, goal: PoseStamped, goal_id: str, old_goal_id: str) -> GoalStatus:
-        """Start `goal`, and say how `old_goal_id` ended. It may have been over already."""
-        self.set_goal(goal, goal_id)
-        return self._planner.get_goal_status(old_goal_id)
-
-    @rpc
     def get_goal_status(self, goal_id: str) -> GoalStatus:
         return self._planner.get_goal_status(goal_id)
 
