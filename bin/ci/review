@@ -1285,6 +1285,8 @@ async def say(comment: Comment, change: Change, stage: str, only_if_there: bool 
 async def setup_step(job: Job, token: str, review_follows: bool) -> int:
     """The job's first step: check the pull request out, then run its setup in the sandbox."""
     global git_allowed
+    # An earlier setup's state must not outlive a setup that fails.
+    (job.own / "setup.json").unlink(missing_ok=True)
     config = load_config(job)
     comment = Comment(job, token)
     command(f"::group::Check out pull request #{job.number} at {job.merge}")
