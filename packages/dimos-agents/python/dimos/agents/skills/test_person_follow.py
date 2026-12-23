@@ -15,11 +15,13 @@
 """Following a person with a tracker that always sees them in the center of the picture."""
 
 from collections.abc import Iterator
+from threading import Event
 import time
 from typing import Any
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 from reactivex.disposable import Disposable
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
@@ -78,13 +80,10 @@ class Base(Module):
 
 
 class CenterTracker:
-    inference_s = 0.0
-
     def init_track(self, image: Image, **_: Any) -> ImageDetections2D[Detection2DBBox]:
         return self.process_image(image)
 
     def process_image(self, image: Image) -> ImageDetections2D[Detection2DBBox]:
-        time.sleep(self.inference_s)
         center = image.width / 2
         person = Detection2DBBox(
             bbox=(center - 50, 50, center + 50, 250),
@@ -120,10 +119,6 @@ class FollowWithoutModels(PersonFollowSkillContainer):
     @rpc
     def updates(self) -> list[str]:
         return list(self._updates)
-
-    @rpc
-    def slow_tracker(self, inference_s: float) -> None:
-        self._tracker.inference_s = inference_s  # type: ignore[union-attr]
 
 
 @pytest.fixture
@@ -188,21 +183,60 @@ def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
     wait_until(lambda: base.twists()[-1].is_zero(), timeout=5.0, interval=0.05)
 
 
-def test_a_slow_tracker_does_not_drive_from_a_camera_that_froze_meanwhile(app: Dimos) -> None:
-    """The image is new when the tracker starts on it. The tracker takes longer than
-    the limit, and no image arrives in that time. Its result must not move the robot."""
+@pytest.mark.parametrize(
+    "camera_live, reason",
+    [(False, "the camera stopped sending images"), (True, "the tracker fell behind the camera")],
+    ids=["frozen_camera", "newer_images"],
+)
+def test_a_blocked_tracker_stops_before_it_returns_and_cannot_resume_driving(
+    camera_live: bool, reason: str, mocker: MockerFixture
+) -> None:
+    skill = FollowWithoutModels()
+    image = Image.from_numpy(np.zeros((360, 640, 3), dtype=np.uint8))
+    blocked, resume, stopped = Event(), Event(), Event()
+    commands: list[Twist] = []
+    tracker = CenterTracker()
 
-    skill, base = app.FollowWithoutModels, app.Base
-    _follow_until_the_robot_drives(app)
+    def track(frame: Image) -> ImageDetections2D[Detection2DBBox]:
+        if commands:
+            blocked.set()
+            assert resume.wait(timeout=10.0)
+        return tracker.process_image(frame)
 
-    skill.slow_tracker(0.8)
-    # The pass that was running with the fast tracker has published by now.
-    time.sleep(0.2)
-    before_the_slow_pass = len(base.twists())
-    wait_until(lambda: len(skill.updates()) > 0, timeout=5.0, interval=0.05)
-    wait_until(lambda: len(base.twists()) > before_the_slow_pass, timeout=5.0, interval=0.05)
+    def record(twist: Twist) -> None:
+        commands.append(twist)
+        if twist.is_zero():
+            stopped.set()
 
-    assert skill.updates() == [
-        "Person follow stopped for 'person'. Reason: the camera stopped sending images."
-    ]
-    assert all(twist.is_zero() for twist in base.twists()[before_the_slow_pass:])
+    # Observe the publishes synchronously, without a separate worker's transport delay.
+    mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    mocker.patch.object(skill, "_transforms", create=True)
+    mocker.patch.object(skill._tracker, "process_image", side_effect=track)
+    skill.register_disposable(Disposable(skill.cmd_vel.subscribe(record)))
+    try:
+        skill._on_camera_info(CameraInfo.from_fov(fov_deg=60, width=640, height=360))
+        skill._on_color_image(image)
+        assert "Starting to follow" in skill.follow_person(
+            "person", initial_bbox=[270, 50, 370, 250]
+        )
+        assert blocked.wait(timeout=5.0)
+
+        def stop_observed() -> bool:
+            if camera_live:
+                skill._on_color_image(image)
+            return stopped.is_set()
+
+        wait_until(stop_observed, timeout=3.0, interval=0.01)
+        skill._on_color_image(image)
+        resume.set()
+        assert skill._thread is not None
+        skill._thread.join(timeout=5.0)
+        assert not skill._thread.is_alive()
+    finally:
+        resume.set()
+        skill.stop()
+
+    assert len(commands) == 2
+    assert not commands[0].is_zero()
+    assert commands[1].is_zero()
+    assert skill.updates() == [f"Person follow stopped for 'person'. Reason: {reason}."]

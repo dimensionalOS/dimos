@@ -71,7 +71,7 @@ class PersonFollowSkillContainer(Module):
 
     _frequency: float = 20.0  # Hz - control loop frequency
     _max_lost_frames: int = 15  # number of frames to wait before declaring person lost
-    _max_image_age: float = 1.0  # seconds without a new image before following stops
+    _max_image_age: float = 1.0  # seconds a tracked image may drive the robot
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -82,7 +82,9 @@ class PersonFollowSkillContainer(Module):
         self._vl_model: VlModel = create("qwen")
         self._tracker: EdgeTAMProcessor | None = None
         self._thread: Thread | None = None
-        self._should_stop: Event = Event()
+        self._should_stop = Event()
+        self._stop_reason = ""
+        self._motion_deadline = 0.0
         self._lock = RLock()
 
     @rpc
@@ -97,12 +99,7 @@ class PersonFollowSkillContainer(Module):
 
     @rpc
     def stop(self) -> None:
-        self._stop_following()
-
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            self._thread = None
+        self._stop_and_join()
 
         with self._lock:
             if self._tracker is not None:
@@ -141,13 +138,7 @@ class PersonFollowSkillContainer(Module):
             follow_person("person in the doorway")
         """
 
-        self._stop_following()
-
-        if self._thread is not None:
-            self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            self._thread = None
-
-        self._should_stop.clear()
+        self._stop_and_join()
 
         # Open the tool-stream up front so every early-return path can release
         # the `movement` capability via the matching `stop_tool` below. The
@@ -156,6 +147,10 @@ class PersonFollowSkillContainer(Module):
         self.start_tool("follow_person")
         background_launched = False
         try:
+            if self._thread is not None:
+                # Never reuse the tracker or clear the stop while inference is still running.
+                return "The previous tracker is still stopping."
+            self._should_stop.clear()
             with self._lock:
                 latest_image = self._latest_image
                 camera_info = self._latest_camera_info
@@ -199,14 +194,7 @@ class PersonFollowSkillContainer(Module):
         Returns:
             Confirmation message.
         """
-        self._stop_following()
-
-        self.cmd_vel.publish(Twist.zero())
-
-        if self._thread is not None:
-            self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-            self._thread = None
-
+        self._stop_and_join()
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
@@ -275,6 +263,33 @@ class PersonFollowSkillContainer(Module):
     def _follow_loop(
         self, tracker: "EdgeTAMProcessor", query: str, camera_info: CameraInfo
     ) -> None:
+        with self._lock:
+            assert self._image_received is not None
+            self._motion_deadline = self._image_received + self._max_image_age
+        watchdog = Thread(target=self._watch_tracking, args=(query,), daemon=True)
+        watchdog.start()
+        try:
+            self._track(tracker, camera_info)
+        finally:
+            self._stop_following("tracking failed")
+            watchdog.join()
+
+    def _watch_tracking(self, query: str) -> None:
+        # A tracker or a transform lookup can block indefinitely. Only a command based on
+        # a newer frame can extend the deadline, even when the camera is still sending.
+        while not self._should_stop.is_set():
+            with self._lock:
+                remaining = self._motion_deadline - time.monotonic()
+                if remaining <= 0:
+                    self._stop_for_stale_image()
+                    break
+            self._should_stop.wait(remaining)
+
+        with self._lock:
+            reason = self._stop_reason
+        self._send_stop_reason(query, reason)
+
+    def _track(self, tracker: "EdgeTAMProcessor", camera_info: CameraInfo) -> None:
         visual_servo = VisualServoing2D(camera_info, bool(self.config.g.simulation))
         detection_navigation = DetectionNavigation(self._transforms, camera_info)
         lost_count = 0
@@ -286,26 +301,19 @@ class PersonFollowSkillContainer(Module):
 
             with self._lock:
                 latest_image = self._latest_image
-                assert latest_image is not None
+                image_received = self._image_received
+                assert latest_image is not None and image_received is not None
 
             detections = tracker.process_image(latest_image)
 
-            # The tracker finds the person in an old image as well as in a new one. The
-            # check comes after the tracker, so that a slow pass cannot publish a twist
-            # when the camera went silent in the meantime.
-            with self._lock:
-                image_received = self._image_received
-                assert image_received is not None
-            if time.monotonic() - image_received > self._max_image_age:
-                self._send_stop_reason(query, "the camera stopped sending images")
+            if self._should_stop.is_set():
                 return
 
             if len(detections) == 0:
-                self.cmd_vel.publish(Twist.zero())
-
+                twist = Twist.zero()
                 lost_count += 1
                 if lost_count > self._max_lost_frames:
-                    self._send_stop_reason(query, "lost track of the person")
+                    self._stop_following("lost track of the person")
                     return
             else:
                 lost_count = 0
@@ -315,32 +323,54 @@ class PersonFollowSkillContainer(Module):
                     with self._lock:
                         pointcloud = self._latest_pointcloud
                     if pointcloud is None:
-                        self._send_stop_reason(query, "no pointcloud available for 3D navigation")
+                        self._stop_following("no pointcloud available for 3D navigation")
                         return
-                    twist = detection_navigation.compute_twist_for_detection_3d(
+                    navigation_twist = detection_navigation.compute_twist_for_detection_3d(
                         pointcloud,
                         best_detection,
                         latest_image,
                     )
-                    if twist is None:
-                        self._send_stop_reason(query, "3D navigation failed")
+                    if navigation_twist is None:
+                        self._stop_following("3D navigation failed")
                         return
+                    twist = navigation_twist
                 else:
                     twist = visual_servo.compute_twist(
                         best_detection.bbox,
                         latest_image.width,
                     )
+            with self._lock:
+                if self._should_stop.is_set():
+                    return
+                deadline = image_received + self._max_image_age
+                if time.monotonic() >= deadline:
+                    self._stop_for_stale_image()
+                    return
+                self._motion_deadline = deadline
                 self.cmd_vel.publish(twist)
 
-            now = time.monotonic()
-            sleep_duration = next_time - now
-            if sleep_duration > 0:
-                time.sleep(sleep_duration)
+            self._should_stop.wait(max(0.0, next_time - time.monotonic()))
 
-        self._send_stop_reason(query, "it was requested to stop following")
+    def _stop_for_stale_image(self) -> None:
+        assert self._image_received is not None
+        if time.monotonic() - self._image_received >= self._max_image_age:
+            self._stop_following("the camera stopped sending images")
+        else:
+            self._stop_following("the tracker fell behind the camera")
 
-    def _stop_following(self) -> None:
-        self._should_stop.set()
+    def _stop_following(self, reason: str) -> None:
+        with self._lock:
+            if not self._should_stop.is_set():
+                self._stop_reason = reason
+                self._should_stop.set()
+
+    def _stop_and_join(self) -> None:
+        self._stop_following("it was requested to stop following")
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+            if not thread.is_alive():
+                self._thread = None
 
     def _send_stop_reason(self, query: str, reason: str) -> None:
         self.cmd_vel.publish(Twist.zero())
