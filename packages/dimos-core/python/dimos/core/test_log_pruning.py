@@ -110,7 +110,12 @@ def test_a_run_folder_is_as_old_as_its_newest_file(logs: Path) -> None:
 
 @pytest.mark.parametrize(
     "recording, age",
-    [("memory.mcap", OLD_RUN), ("memory-123456.mcap", DAY), ("memory.db", OLD_RUN)],
+    [
+        ("memory.mcap", OLD_RUN),
+        ("memory-123456.mcap", DAY),
+        ("memory.db", OLD_RUN),
+        ("rerun.rrd", OLD_RUN),
+    ],
 )
 def test_recordings_in_the_log_folder_are_preserved_and_do_not_count_toward_the_limit(
     logs: Path, monkeypatch: pytest.MonkeyPatch, recording: str, age: float

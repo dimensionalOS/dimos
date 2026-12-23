@@ -141,7 +141,7 @@ def _changed_and_size(folder: Path) -> tuple[float, int] | None:
     for parent, _, names in os.walk(folder):
         for name in names:
             # The recordings directory may have been the log root when this run was recorded.
-            if name.endswith((".mcap", ".db")):
+            if name.endswith((".mcap", ".db", ".rrd")):
                 return None
             try:
                 stat = os.lstat(os.path.join(parent, name))
