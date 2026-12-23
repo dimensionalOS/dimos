@@ -36,6 +36,7 @@ import psutil
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.daemon import run_coordinator
+from dimos.core.log_pruning import prune_logs_in_background
 from dimos.core.run_state import set_state_host
 from dimos.hosted.config import HostConfig
 from dimos.hosted.fragment import HostFragment
@@ -277,6 +278,8 @@ class HostDaemon:
                 self._fail_locked(deployment, error)
             else:
                 deployment.state = "running"
+                # A Host can run for months, and no `dimos run` may ever start on its machine.
+                prune_logs_in_background(self._log_root)
             return self._status_locked(fragment.run_id)
 
     def status(self, run_id: str) -> DeploymentStatus:

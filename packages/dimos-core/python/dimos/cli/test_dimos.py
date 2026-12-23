@@ -1032,6 +1032,29 @@ def test_run_registered_keeps_the_entry_from_readiness_until_exit(
     assert not entry.registry_path.exists()
 
 
+def test_a_ready_run_prunes_the_log_folder_after_it_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", 1, "bp", "now", str(tmp_path / "logs" / "run-1"))
+    order: list[object] = []
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "prune_logs_in_background", order.append)
+    lifecycle._run_registered(
+        "bp",  # type: ignore[arg-type]
+        "cfg",  # type: ignore[arg-type]
+        entry,
+        on_ready=lambda _: order.append("reported"),
+    )
+
+    assert order == ["reported", tmp_path / "logs"]
+
+
 def test_a_run_finishes_the_recordings_started_while_it_ran(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:

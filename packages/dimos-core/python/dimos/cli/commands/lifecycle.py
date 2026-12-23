@@ -41,6 +41,7 @@ from dimos.core.daemon import (
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
+from dimos.core.log_pruning import prune_logs_in_background
 from dimos.core.packages import install_command, missing_package
 from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
 from dimos.core.run_state import RunState
@@ -90,6 +91,7 @@ def _run_registered(
         entry.save()
         if on_ready is not None:
             on_ready(coordinator)
+        prune_logs_in_background(Path(entry.log_dir).parent)
 
     try:
         run_coordinator(
@@ -209,6 +211,7 @@ def _run_hosted(
                     typer.echo(f"{host:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
+                prune_logs_in_background(Path(entry.log_dir).parent)
                 served = None
                 if global_config.serve_coordinator_rpc:
                     global_config.update(transport="zenoh", domain_id=entry.run_id)

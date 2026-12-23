@@ -363,6 +363,11 @@ not show these files.
 When such a file passes 20 MiB, its newest 20 MiB move to `stdio-<name>.log.1` and it starts over.
 A foreground run prints to the terminal and has no such files, unless its terminal goes away.
 
+A run that is ready deletes old logs in the background. The folder of a run goes when nothing in
+it changed for 14 days. After that the oldest folders go until the rest is under 2 GB. The folder
+of a live run stays, and its size is not counted. `dimos log` no longer finds a deleted run.
+Recordings are not touched. A Host does the same when it starts a fragment.
+
 ### `dimos list`
 
 List all available blueprints. Built-in and external blueprints are grouped separately;
@@ -589,7 +594,8 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 | Path | Contents |
 |------|----------|
 | `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and ends the processes of that run. They get 10 s to stop their modules. |
-| `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
+| `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers). A later run deletes the folder after 14 days, or sooner when the logs pass 2 GB |
+| `dimos_<time>_<pid>.jsonl` in the same `logs` folder | Structured logs of a command outside a run, when it logged something. A run deletes the file after 7 days |
 | `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints, or of a foreground run after its terminal went away |
 | `state.json` next to `main.jsonl`, or `state-<host id>.json` for a fragment of a hosted run | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
