@@ -15,6 +15,7 @@
 import math
 from threading import Event, RLock, Thread, current_thread
 import time
+from typing import NamedTuple
 
 import numpy as np
 from reactivex import Subject
@@ -42,6 +43,14 @@ from dimos.utils.trigonometry import angle_diff
 logger = setup_logger()
 
 
+class _GoalStatus(NamedTuple):
+    """Replace all three fields together so readers never wait for a velocity send."""
+
+    reached: bool = False
+    cancelled: bool = False
+    reason: str | None = None
+
+
 class GlobalPlanner(Resource):
     path: Subject[Path]
     goal_reached: Subject[Bool]
@@ -49,9 +58,7 @@ class GlobalPlanner(Resource):
     _current_odom: PoseStamped | None = None
     _current_goal: PoseStamped | None = None
     _plan_id: int = 0
-    _goal_reached: bool = False
-    _goal_cancel_reason: str | None = None
-    _goal_cancelled: bool = False
+    _goal_status = _GoalStatus()
     _thread: Thread | None = None
 
     _navigation_map: NavigationMap
@@ -91,8 +98,7 @@ class GlobalPlanner(Resource):
         self._robot_rotation_diameter = robot_rotation_diameter
         self._navigation_map = NavigationMap(robot_width, "voronoi")
         self._navigation_map_near = NavigationMap(robot_width, "gradient")
-        # A synchronous velocity subscriber can read the goal while cancellation
-        # stops the controller. Use one reentrant lock for both directions.
+        # Serialize motion with cancellation, including cancellation from a subscriber.
         self._lock = RLock()
         self._local_planner = LocalPlanner(
             self._navigation_map,
@@ -151,9 +157,7 @@ class GlobalPlanner(Resource):
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
             self._current_goal = goal
-            self._goal_reached = False
-            self._goal_cancel_reason = None
-            self._goal_cancelled = False
+            self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
             current_odom = self._current_odom
             plan_id = self._begin_plan()
@@ -196,9 +200,11 @@ class GlobalPlanner(Resource):
 
             if not but_will_try_again:
                 self._current_goal = None
-                self._goal_reached = arrived
-                self._goal_cancel_reason = None if arrived else reason
-                self._goal_cancelled = not arrived and not failed
+                self._goal_status = _GoalStatus(
+                    reached=arrived,
+                    cancelled=not arrived and not failed,
+                    reason=None if arrived else reason,
+                )
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
@@ -215,16 +221,13 @@ class GlobalPlanner(Resource):
         return self._local_planner.get_state()
 
     def is_goal_reached(self) -> bool:
-        with self._lock:
-            return self._goal_reached
+        return self._goal_status.reached
 
     def is_goal_cancelled(self) -> bool:
-        with self._lock:
-            return self._goal_cancelled
+        return self._goal_status.cancelled
 
     def get_goal_cancel_reason(self) -> str | None:
-        with self._lock:
-            return self._goal_cancel_reason
+        return self._goal_status.reason
 
     @property
     def cmd_vel(self) -> Subject[Twist]:

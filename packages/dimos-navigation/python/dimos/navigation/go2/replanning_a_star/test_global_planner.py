@@ -470,6 +470,40 @@ def test_velocity_subscriber_can_read_goal_status_during_cancellation(
     assert twists[-1].is_zero()
 
 
+def test_goal_status_is_available_while_a_velocity_send_is_blocked(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    sending, resume = Event(), Event()
+
+    def publish(twist: Twist) -> None:
+        if not twist.is_zero():
+            sending.set()
+            assert resume.wait(timeout=10.0)
+
+    def status() -> tuple[bool, bool, str | None, NavigationState]:
+        return (
+            planner.is_goal_reached(),
+            planner.is_goal_cancelled(),
+            planner.get_goal_cancel_reason(),
+            planner.get_state(),
+        )
+
+    with planner.cmd_vel.subscribe(publish), ThreadPoolExecutor(max_workers=1) as reader:
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        try:
+            assert sending.wait(timeout=5.0)
+            assert reader.submit(status).result(timeout=5.0) == (
+                False,
+                False,
+                None,
+                NavigationState.FOLLOWING_PATH,
+            )
+        finally:
+            resume.set()
+
+
 def test_odometry_expires_during_the_obstacle_check(
     planner_with_map: GlobalPlanner, mocker: MockerFixture
 ) -> None:

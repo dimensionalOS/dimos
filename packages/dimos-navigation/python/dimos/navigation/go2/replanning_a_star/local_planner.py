@@ -138,9 +138,8 @@ class LocalPlanner(Resource):
             self._reset_and_stop()
 
     def get_state(self) -> NavigationState:
-        with self._lock:
-            state = self._state
-
+        # Status RPCs only need this one value, even during a blocking send.
+        state = self._state
         match state:
             case "idle" | "arrived":
                 return NavigationState.IDLE
