@@ -158,3 +158,24 @@ print("printed")
 """,
     )
     assert (tmp_path / "stdio-x.log").read_text() == "printed\n"
+
+
+def test_without_a_file_the_output_is_thrown_away_on_request(tmp_path: Path) -> None:
+    (tmp_path / "stdio-x.log").mkdir()
+    _run(
+        tmp_path,
+        """
+try:
+    process_output.redirect_output("x")
+except IsADirectoryError:
+    pass
+else:
+    raise AssertionError("redirected to a folder")
+assert not process_output.is_redirected()
+process_output.redirect_output("x", or_devnull=True)
+assert process_output.is_redirected()
+print("lost")
+print("lost too", file=sys.stderr, flush=True)
+assert os.path.samestat(os.fstat(1), os.stat(os.devnull))
+""",
+    )

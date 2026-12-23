@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import time
 
 import pytest
 
@@ -89,6 +90,41 @@ def test_a_hangup_of_the_terminal_lets_a_slow_stop_finish(tmp_path: Path) -> Non
         # What the module printed after the hangup.
         outputs = [path.read_text() for path in run.log_dir.glob("stdio-worker-*.log")]
         assert "SlowStop stops\n" in outputs
+
+
+def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
+    tmp_path: Path,
+) -> None:
+    flags = ("--faulty.hold-gil-after", "2", "--faulty.hold-gil-seconds", "60")
+    with terminal_run(tmp_path, "demo-faults", *flags) as run:
+        faulty = run.worker_pid("Faulty")
+
+        def is_silent() -> bool:
+            ticks = len(run.records(TICK_RECEIVED, pid=faulty))
+            time.sleep(1)
+            return len(run.records(TICK_RECEIVED, pid=faulty)) == ticks
+
+        wait_until(is_silent, timeout=HUNG_TEST_TIMEOUT, message="Faulty still receives ticks")
+        run.hang_up()
+
+        for module in ("Ticker", "SlowStop", "SlowStart"):
+            run.wait_for_record(STOP_ENDS, timeout=5, module=module)
+        assert run.records(STOP_BEGINS, module="Faulty") == []
+
+
+def test_a_hangup_does_not_need_the_output_files(tmp_path: Path) -> None:
+    with terminal_run(tmp_path, "demo-faults") as run:
+        [slow_stop] = run.records("Deployed module.", module="SlowStop")
+        # Neither process can open its file.
+        for name in ("coordinator", f"worker-{slow_stop['worker_id']}"):
+            (run.log_dir / f"stdio-{name}.log").mkdir()
+        run.hang_up()
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+
+        assert len(run.records(STOP_ENDS)) == 4
+        # The other workers have theirs.
+        outputs = list(run.log_dir.glob("stdio-worker-*.log"))
+        assert sorted(path.is_file() for path in outputs) == [False, True, True, True]
 
 
 def test_a_run_under_nohup_survives_a_hangup(tmp_path: Path) -> None:

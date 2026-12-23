@@ -21,7 +21,6 @@ import json
 import os
 import signal
 import sys
-import threading
 from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
@@ -103,11 +102,14 @@ def fork_daemon(log_dir: Path) -> tuple[int, int]:
     os.execve(sys.executable, exec_argv, exec_env)
 
 
-def detach_stdio() -> None:
-    """Let go of the terminal. What the coordinator prints goes to a file of the run."""
+def detach_stdio(*, or_devnull: bool = False) -> None:
+    """Let go of the terminal. What the coordinator prints goes to a file of the run.
+
+    With `or_devnull` it is thrown away if that file cannot be opened.
+    """
     with open(os.devnull) as devnull:
         os.dup2(devnull.fileno(), 0)
-    redirect_output("coordinator")
+    redirect_output("coordinator", or_devnull=or_devnull)
 
 
 def write_daemon_status(fd: int, status: dict[str, Any]) -> None:
@@ -147,22 +149,13 @@ def install_signal_handlers(
         logger.info("Received signal, shutting down", signal=signum, run_id=run_id)
         coordinator.shutdown()
 
-    def _leave_terminal_and_shutdown(signum: int) -> None:
-        try:
-            detach_stdio()
-            coordinator.suppress_console()
-        finally:
-            _shutdown(signum, None)
-
     def _hangup(signum: int, frame: object) -> None:
         # A shell sends one more as it exits.
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         # The terminal is gone, and a print() to it raises. In a stop() that would be the end
-        # of the stop. On a thread, because the code that this signal interrupted may be
-        # waiting for a worker, and a request to that worker from here would wait for it.
-        threading.Thread(
-            target=_leave_terminal_and_shutdown, args=(signum,), name="hangup", daemon=True
-        ).start()
+        # of the stop. Each worker is told with its shutdown request.
+        detach_stdio(or_devnull=True)
+        _shutdown(signum, frame)
 
     signal.signal(signal.SIGTERM, _shutdown)
     if sigint:

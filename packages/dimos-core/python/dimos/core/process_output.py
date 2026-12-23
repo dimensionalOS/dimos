@@ -28,6 +28,8 @@ from dimos.utils.logging_config import turn_console_off
 OUTPUT_LIMIT = 20 * 1024 * 1024
 CHECK_PERIOD_S = 1.0
 
+_redirected = False
+
 
 class _LossyFile(io.FileIO):
     """Drops what it cannot write. On a full disk, a print() must not raise in a module."""
@@ -40,29 +42,45 @@ class _LossyFile(io.FileIO):
         return len(data)
 
 
-def redirect_output(process_name: str) -> None:
+def redirect_output(process_name: str, *, or_devnull: bool = False) -> None:
     """Send stdout and stderr of this process to `stdio-<process_name>.log` in the run folder.
 
     This replaces the file descriptors, so it covers native code and child processes too.
     Log records are in `main.jsonl` already, so they no longer go to stdout. A second call
     does nothing.
+
+    With `or_devnull`, the output is thrown away if the file cannot be opened. That is for
+    a process whose terminal is gone, where a print() must not raise.
     """
-    path = _output_path(process_name)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
-    if os.path.sameopenfile(fd, 1) and os.path.sameopenfile(fd, 2):
-        os.close(fd)
+    global _redirected
+    if _redirected:
         return
+    path = _output_path(process_name)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+    except OSError:
+        if not or_devnull:
+            raise
+        path = Path(os.devnull)
+        fd = os.open(path, os.O_RDWR)
+    _redirected = True
     turn_console_off()
-    # A terminal that hung up takes nothing more.
-    with contextlib.suppress(OSError):
+    # A terminal that hung up takes nothing more. A signal handler that calls this may have
+    # interrupted a print(), and the flush then raises RuntimeError.
+    with contextlib.suppress(OSError, RuntimeError):
         sys.stdout.flush()
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, RuntimeError):
         sys.stderr.flush()
     os.dup2(fd, 1)
     os.dup2(fd, 2)
     sys.stdout = _open_stream(1)
     sys.stderr = _open_stream(2)
     threading.Thread(target=_limit_size, args=(fd, path), name="stdio-limit", daemon=True).start()
+
+
+def is_redirected() -> bool:
+    """Whether `redirect_output` took the output of this process away from its terminal."""
+    return _redirected
 
 
 def _open_stream(fd: int) -> io.TextIOWrapper:

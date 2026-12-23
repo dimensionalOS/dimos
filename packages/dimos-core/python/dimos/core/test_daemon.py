@@ -560,17 +560,14 @@ class TestSignalHandler:
         mocker.patch("dimos.core.daemon.detach_stdio", steps.detach_stdio)
         register = mocker.patch("signal.signal")
         mocker.patch("signal.getsignal", return_value=signal.SIG_DFL)
-        done = threading.Event()
-        steps.coordinator.shutdown.side_effect = done.set
         install_signal_handlers("run-1", steps.coordinator)
         handler = register.call_args_list[-1].args[1]
 
         handler(signal.SIGHUP, None)
 
-        assert done.wait(5)
+        # Nothing here waits for a worker. Each is told with its shutdown request.
         assert steps.mock_calls == [
-            mocker.call.detach_stdio(),
-            mocker.call.coordinator.suppress_console(),
+            mocker.call.detach_stdio(or_devnull=True),
             mocker.call.coordinator.shutdown(),
         ]
         # One more hangup does nothing.

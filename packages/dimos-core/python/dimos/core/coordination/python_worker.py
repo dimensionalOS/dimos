@@ -36,7 +36,7 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.process_output import limit_output_of_exited, redirect_output
+from dimos.core.process_output import is_redirected, limit_output_of_exited, redirect_output
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -399,7 +399,9 @@ class PythonWorker:
         if self._conn is not None:
             try:
                 with self._lock:
-                    _send(self._conn, ShutdownRequest())
+                    # A coordinator that let go of its terminal, as after a hangup, takes
+                    # the worker along. With this request, so that it waits for no worker.
+                    _send(self._conn, ShutdownRequest(console_off=is_redirected()))
                     if self._conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
                         _recv(self._conn)
                     else:
@@ -583,8 +585,10 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             redirect_output(_output_name(state.worker_id))
             return WorkerResponse(result=True)
 
-        case ShutdownRequest():
+        case ShutdownRequest(console_off=console_off):
             state.should_stop = True
+            if console_off:
+                redirect_output(_output_name(state.worker_id), or_devnull=True)
             return WorkerResponse(result=True)
 
         case _:
