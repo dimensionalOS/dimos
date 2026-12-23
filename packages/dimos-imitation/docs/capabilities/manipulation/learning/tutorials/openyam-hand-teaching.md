@@ -98,10 +98,13 @@ dimos imitation train \
   --dataset.repo_id=local/openyam-teach \
   --dataset.root=datasets/session-001 \
   --policy.type=act \
+  --policy.push_to_hub=false \
   --output_dir=outputs/openyam-act
 ```
 
-The command streams LeRobot training output. Training writes its outputs under
+The command streams LeRobot training output. Without `--policy.push_to_hub=false`,
+LeRobot wants to upload the policy to Hugging Face and stops if `--policy.repo_id` is
+missing. Training writes its outputs under
 `outputs/openyam-act`; a last checkpoint's pretrained-model directory is
 `outputs/openyam-act/checkpoints/last/pretrained_model`. Training success does
 not establish task success or compatibility with another robot.

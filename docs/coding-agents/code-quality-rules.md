@@ -121,7 +121,7 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 
 ## Resource lifecycle and cleanup
 
-* Every `.subscribe()` returns a disposable that must be disposed -- usually `self.register_disposable(...)` so it's disposed on `self.stop`. When mypy sees a plain function, wrap it: `self.register_disposable.add(Disposable(stream.subscribe(handler)))`. Example/doc code must unsubscribe too, because people and LLMs copy it.
+* Dispose subscriptions on stop, including in examples. For Rx observables, use `self.register_disposable(observable.subscribe(handler))`. [Input streams](/packages/dimos-core/docs/usage/modules.md#sync-input-handlers) return an unsubscribe function. Wrap it with `Disposable` from `reactivex.disposable` as in `self.register_disposable(Disposable(stream.subscribe(handler)))`.
 * If `start()` opens subscriptions/threads/publishers, add a `stop()` that closes them. When you override `start`/`stop`/`__exit__`/etc. you almost always must call `super().<method>()`.
 * `_close_module` is a leftover; `Module.stop` now calls it, so move that code into `stop()` rather than calling `_close_module` directly.
 * During shutdown, keep stopping the other modules even if one errors.
