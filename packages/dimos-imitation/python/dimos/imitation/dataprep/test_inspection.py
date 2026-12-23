@@ -154,6 +154,25 @@ def test_verbose_shows_successful_episode_and_mode(recording_info):
     assert output.count("673 emitted / 673 expected") == 2
 
 
+def test_camera_misses_only_in_verbose_output(recording_info: dict[str, Any]) -> None:
+    recording_info["quality"][0].update(
+        camera_misses=[
+            dict(
+                feature="wrist",
+                stream="[left]",
+                target_ts=0.5,
+                nearest_error_ms=None,
+                tolerance_ms=12,
+            ),
+        ],
+        omitted_camera_misses=14,
+    )
+    assert "Camera misses" not in render(recording_info)
+    output = render(recording_info, verbose=True)
+    for value in ("Camera misses", "[left]", "0.500000", "unavailable", "12 ms", "14 omitted"):
+        assert value in output
+
+
 @pytest.mark.parametrize("empty", [False, True])
 def test_unassessed_recordings_never_report_pass(recording_info, empty):
     recording_info.pop("quality")

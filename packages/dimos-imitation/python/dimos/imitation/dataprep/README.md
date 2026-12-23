@@ -147,6 +147,13 @@ camera fails the configured source-rate/gap checks. Defaults are
 `min_source_rate_ratio=0.95`, `max_camera_gap_ms=100`, and
 `max_alignment_error_ms=20`. Camera checks use the requested dataset rate.
 
+`inspect --verbose` shows the first ten camera misses per episode. Each miss
+identifies a video feature, its stream and the target time in seconds. Inspect
+JSON and dataset sidecars retain these in `camera_misses` and count additional
+misses in `omitted_camera_misses`. Compare `nearest_error_ms` with `tolerance_ms`.
+The distance is `null` for an empty stream. Misses include targets resolved by
+fill and targets omitted from output. A miss alone does not establish its cause.
+
 In `fill` mode, an out-of-tolerance snapshot can reuse its latest sample at or
 before the target. Targets without an eligible source candidate are omitted
 rather than fabricated. Schema validation still applies: a selected target

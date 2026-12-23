@@ -94,6 +94,26 @@ def _quality_metrics(console: Console, reports: list[dict[str, Any]]) -> None:
         _table(console, ("Feature", "Rate", "Largest gap"), rows)
 
 
+def _camera_misses(console: Console, report: dict[str, Any]) -> None:
+    misses = report.get("camera_misses")
+    if not misses:
+        return
+    omitted = report["omitted_camera_misses"]
+    console.print(Text("Camera misses" + (f" ({omitted:,} omitted)" if omitted else "")))
+    for miss in misses:
+        camera = miss["feature"]
+        if camera != miss["stream"]:
+            camera += f" ({miss['stream']})"
+        error = miss["nearest_error_ms"]
+        nearest = "unavailable" if error is None else f"{error:.9g} ms"
+        console.print(
+            Text(
+                f"  {camera} at {miss['target_ts']:.6f} s"
+                f" · nearest {nearest} · tolerance {miss['tolerance_ms']:.9g} ms"
+            )
+        )
+
+
 def _recording(console: Console, info: dict[str, Any], verbose: bool) -> None:
     saved = info["saved_episodes"]
     discarded = info["discarded_episodes"]
@@ -130,6 +150,7 @@ def _recording(console: Console, info: dict[str, Any], verbose: bool) -> None:
                     Text(f"{report['episode_id']} · {result} · {report['mode']}", style="bold")
                 )
                 _quality_metrics(console, [report])
+                _camera_misses(console, report)
             if not report["valid"]:
                 reasons = "; ".join(report["rejection_reasons"]) or "Quality checks failed"
                 console.print(Text(f"{report['episode_id']}: {reasons}", style=theme.WARNING))

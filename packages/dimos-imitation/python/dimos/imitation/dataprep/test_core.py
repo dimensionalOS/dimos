@@ -454,6 +454,53 @@ def test_strict_quality_rejects_missing_fixed_rate_slot() -> None:
     assert len(samples) == report.emitted_frames
 
 
+@pytest.mark.parametrize("mode", ["strict", "fill"])
+def test_camera_misses_include_simultaneous_views(mode: str) -> None:
+    streams = {key: _video(f"{key}_cam") for key in ("front", "wrist", "overhead")}
+    store = _FakeStore(
+        {
+            "front_cam": _tagged_frames([0, 1, 2]),
+            "wrist_cam": _tagged_frames([0, 1.125, 2]),
+            "overhead_cam": _tagged_frames([0, 2]),
+        }
+    )
+    report = inspect_episode_quality(
+        store,
+        Episode(id="ep", start_ts=0, end_ts=2),
+        streams,
+        SyncConfig(anchor="front", rate_hz=1, tolerance_ms=50),
+        QualityConfig(mode=mode, max_camera_gap_ms=2000, min_source_rate_ratio=0.5),
+    )
+
+    fill = mode == "fill"
+    assert report.valid == fill
+    assert (report.emitted_frames, report.filled_frames) == ((3, 1) if fill else (2, 0))
+    # Strict alignment still stops measuring its maximum at the first failing view.
+    assert report.max_alignment_error_ms == (1000 if fill else 125)
+    misses = report.model_dump()["camera_misses"]
+    assert [(m["feature"], m["stream"], m["nearest_error_ms"]) for m in misses] == [
+        ("wrist", "wrist_cam", 125),
+        ("overhead", "overhead_cam", 1000),
+    ]
+    assert all(m["target_ts"] == 1 and m["tolerance_ms"] == 20 for m in misses)
+
+
+def test_camera_misses_cap_evidence_and_preserve_unknown_distance() -> None:
+    store = _FakeStore({"clock": _scalar_stream([(0, 0), (20, 0)]), "wrist": _tagged_frames([0])})
+    report = inspect_episode_quality(
+        store,
+        Episode(id="ep", start_ts=0, end_ts=20),
+        {"clock": _feature("clock"), "wrist": _video("wrist"), "empty": _video("empty")},
+        SyncConfig(anchor="clock", rate_hz=1, tolerance_ms=10),
+        QualityConfig(mode="fill"),
+    )
+    assert report.emitted_frames == 0
+    assert len(report.camera_misses) == 10
+    assert report.omitted_camera_misses == 21 + 20 - 10
+    assert report.camera_misses[0].nearest_error_ms is None
+    assert report.camera_misses[1].nearest_error_ms == 1000
+
+
 def test_fill_quality_accepts_gap_and_reports_filled_slot() -> None:
     store = _FakeStore(
         {
