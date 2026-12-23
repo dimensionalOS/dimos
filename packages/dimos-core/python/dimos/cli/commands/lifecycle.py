@@ -173,6 +173,8 @@ def _run_hosted(
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
 
     def hangup(*_: object) -> None:
+        # A shell sends one more as it exits.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
         # The terminal is gone, and a print() to it raises. The fragments still log as they stop.
         detach_stdio()
         stop.set()

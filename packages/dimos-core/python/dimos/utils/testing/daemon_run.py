@@ -44,8 +44,10 @@ _LAUNCH_TIMEOUT_S = 120
 
 # Stands in for a login shell: it leads a session on the terminal, and dies of the hangup.
 _SESSION_LEADER = """
-import fcntl, subprocess, sys, termios
+import fcntl, signal, subprocess, sys, termios
 
+# The tests may themselves run under nohup.
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 subprocess.run(sys.argv[1:])
 """

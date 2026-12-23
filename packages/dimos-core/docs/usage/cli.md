@@ -142,7 +142,7 @@ When `--daemon` is used, the process:
 
 A run stops its modules before it exits. That holds for Ctrl-C, for SIGTERM (`dimos stop`) and for SIGHUP. A foreground run gets SIGHUP when its terminal goes away, for example when an SSH connection drops. For the rest of the stop it prints to the files of a daemon. Under `nohup` it keeps running.
 
-If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. A worker that has not exited 10 s after the main process died is killed.
+If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. A worker that has not exited about 10 s after the main process died is killed.
 
 #### Adding a New Blueprint
 

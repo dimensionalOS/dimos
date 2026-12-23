@@ -30,9 +30,8 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# Give the main process's graceful-shutdown handler a head start after its
-# PID disappears. Without this we'd race the pipe-based worker shutdown and
-# kill workers that are about to exit on their own.
+# Give the workers a head start after the main PID disappears. They notice the
+# closed pipe and stop their modules, and most are gone before anything is signalled.
 _GRACE_PERIOD_SECONDS = 0.5
 
 

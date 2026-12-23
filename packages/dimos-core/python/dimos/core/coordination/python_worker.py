@@ -457,8 +457,8 @@ def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> N
     # The coordinator handles shutdown.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    # The coordinator blocks SIGHUP while it builds, and its children inherit that. Give the
-    # children of this worker an ignored signal instead, which they can still handle.
+    # The coordinator blocks SIGHUP while it builds, and its children inherit that. A child
+    # of this worker inherits an ignored signal instead, which it can still handle.
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGHUP})
     if console_off:
         redirect_output(_output_name(worker_id))

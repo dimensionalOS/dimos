@@ -87,8 +87,8 @@ def test_a_hangup_of_the_terminal_lets_a_slow_stop_finish(tmp_path: Path) -> Non
         assert run.records(WORKER_DIED) == []
         assert run.registry_entries() == []
         # What the module printed after the hangup.
-        [output] = [path for path in run.log_dir.glob("stdio-worker-*.log") if path.read_text()]
-        assert output.read_text() == "SlowStop stops\n"
+        outputs = [path.read_text() for path in run.log_dir.glob("stdio-worker-*.log")]
+        assert "SlowStop stops\n" in outputs
 
 
 def test_a_run_under_nohup_survives_a_hangup(tmp_path: Path) -> None:

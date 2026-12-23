@@ -561,6 +561,8 @@ from dimos.core.coordination._test_module import StopCountingModule
 from dimos.core.daemon import run_coordinator
 
 stop_file, ready_file, run_id, shutdown = sys.argv[1:]
+# The tests may themselves run under nohup.
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 blueprint = StopCountingModule.blueprint(stop_file=stop_file).global_config(
     n_workers=2, viewer="none",
 )
