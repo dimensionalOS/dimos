@@ -14,13 +14,12 @@
 
 """A phone that holds the button and then goes away must not keep the robot moving."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import time
 
 from fastapi.testclient import TestClient
 import pytest
 from pytest_mock import MockerFixture
-from starlette.testclient import WebSocketTestSession
 
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.std_msgs.Bool import Bool
@@ -48,13 +47,13 @@ def published(module: PhoneTeleopModule, mocker: MockerFixture) -> list[TwistSta
     return twists
 
 
-def _hold_and_tilt(phone: WebSocketTestSession, published: list[TwistStamped]) -> bytes:
+def _hold_and_tilt(send_bytes: Callable[[bytes], None], published: list[TwistStamped]) -> bytes:
     """Engage level, then pitch the phone forward until the module drives."""
-    phone.send_bytes(TwistStamped(linear=[0.0, 0.0, 0.0]).lcm_encode())
-    phone.send_bytes(Bool(True).lcm_encode())
+    send_bytes(TwistStamped(linear=[0.0, 0.0, 0.0]).lcm_encode())
+    send_bytes(Bool(True).lcm_encode())
     wait_until(lambda: len(published) > 0, timeout=2.0, interval=0.01)
     tilted = TwistStamped(linear=[0.0, -15.0, 0.0]).lcm_encode()
-    phone.send_bytes(tilted)
+    send_bytes(tilted)
     wait_until(lambda: published[-1].linear.x > 0.0, timeout=2.0, interval=0.01)
     return tilted
 
@@ -81,7 +80,7 @@ def test_a_phone_that_goes_away_stops_the_robot(
         TestClient(module._web_server.app) as client,
         client.websocket_connect("/ws") as phone,
     ):
-        _hold_and_tilt(phone, published)
+        _hold_and_tilt(phone.send_bytes, published)
         left_at = time.monotonic()
         if disconnect:
             phone.close()
@@ -99,7 +98,7 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
     module: PhoneTeleopModule, published: list[TwistStamped]
 ) -> None:
     with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
-        tilted = _hold_and_tilt(phone, published)
+        tilted = _hold_and_tilt(phone.send_bytes, published)
 
         def stopped_while_repeating() -> bool:
             phone.send_bytes(tilted)
@@ -117,7 +116,7 @@ def test_another_tab_cannot_change_or_disconnect_the_driver(
     clock = mocker.patch.object(phone_teleop_module, "time", wraps=time)
     clock.monotonic.return_value = 10.0
     with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
-        _hold_and_tilt(phone, published)
+        _hold_and_tilt(phone.send_bytes, published)
         driving = len(published)
         with client.websocket_connect("/ws") as other:
             other.send_bytes(TwistStamped(linear=[0.0, 30.0, 0.0]).lcm_encode())
