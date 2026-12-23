@@ -164,13 +164,41 @@ def test_camera_misses_only_in_verbose_output(recording_info: dict[str, Any]) ->
                 nearest_error_ms=None,
                 tolerance_ms=12,
             ),
+            dict(
+                feature="front",
+                stream="front",
+                target_ts=1.0,
+                nearest_error_ms=25,
+                tolerance_ms=20,
+            ),
+            dict(
+                feature="side",
+                stream="side",
+                target_ts=1.5,
+                nearest_error_ms=20.000000000000018,
+                tolerance_ms=20,
+            ),
+            dict(
+                feature="top",
+                stream="top",
+                target_ts=2.0,
+                nearest_error_ms=10.75,
+                tolerance_ms=10.75,
+            ),
         ],
         omitted_camera_misses=14,
     )
     assert "Camera misses" not in render(recording_info)
     output = render(recording_info, verbose=True)
-    for value in ("Camera misses", "[left]", "0.500000", "unavailable", "12 ms", "14 omitted"):
+    for value in (
+        "Camera misses (14 omitted)",
+        "wrist ([left]) at 0.500000 s · nearest unavailable · tolerance 12 ms",
+        "front at 1.000000 s · nearest 25 ms · tolerance 20 ms",
+        "side at 1.500000 s · nearest 20 ms (just over the limit) · tolerance 20 ms",
+        "top at 2.000000 s · nearest 10.75 ms (just over the limit) · tolerance 10.75 ms",
+    ):
         assert value in output
+    assert output.count("just over the limit") == 2
 
 
 @pytest.mark.parametrize("empty", [False, True])

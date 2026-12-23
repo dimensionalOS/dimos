@@ -478,11 +478,11 @@ def test_camera_misses_include_simultaneous_views(mode: str) -> None:
     # Strict alignment still stops measuring its maximum at the first failing view.
     assert report.max_alignment_error_ms == (1000 if fill else 125)
     misses = report.model_dump()["camera_misses"]
-    assert [(m["feature"], m["stream"], m["nearest_error_ms"]) for m in misses] == [
+    assert [(miss["feature"], miss["stream"], miss["nearest_error_ms"]) for miss in misses] == [
         ("wrist", "wrist_cam", 125),
         ("overhead", "overhead_cam", 1000),
     ]
-    assert all(m["target_ts"] == 1 and m["tolerance_ms"] == 20 for m in misses)
+    assert all(miss["target_ts"] == 1 and miss["tolerance_ms"] == 20 for miss in misses)
 
 
 def test_camera_misses_cap_evidence_and_preserve_unknown_distance() -> None:

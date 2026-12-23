@@ -104,12 +104,18 @@ def _camera_misses(console: Console, report: dict[str, Any]) -> None:
         camera = miss["feature"]
         if camera != miss["stream"]:
             camera += f" ({miss['stream']})"
+        tolerance = f"{miss['tolerance_ms']:.9g} ms"
         error = miss["nearest_error_ms"]
-        nearest = "unavailable" if error is None else f"{error:.9g} ms"
+        if error is None:
+            nearest = "unavailable"
+        else:
+            nearest = f"{error:.9g} ms"
+            if nearest == tolerance:
+                nearest = f"{nearest} (just over the limit)"
         console.print(
             Text(
                 f"  {camera} at {miss['target_ts']:.6f} s"
-                f" · nearest {nearest} · tolerance {miss['tolerance_ms']:.9g} ms"
+                f" · nearest {nearest} · tolerance {tolerance}"
             )
         )
 
