@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -237,12 +236,10 @@ class TestProcessState:
 
         assert entry.process_state() is ProcessState.GONE
 
-    def test_without_an_identity_an_older_process_is_running(self):
-        entry = _make_entry(started_at=datetime.now(timezone.utc).isoformat())
-        assert entry.process_state() is ProcessState.RUNNING
-
-    @pytest.mark.parametrize("started_at", ["2000-01-01T00:00:00+00:00", "not a time"])
-    def test_without_an_identity_a_younger_process_is_unverified(self, started_at):
+    @pytest.mark.parametrize(
+        "started_at", ["2000-01-01T00:00:00+00:00", "2100-01-01T00:00:00+00:00", "not a time"]
+    )
+    def test_without_an_identity_a_live_process_is_unverified(self, started_at):
         entry = _make_entry(started_at=started_at)
 
         assert entry.process_state() is ProcessState.UNVERIFIED

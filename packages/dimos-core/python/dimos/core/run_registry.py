@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
-from datetime import datetime
 import enum
 import json
 import os
@@ -27,8 +26,6 @@ import secrets
 import signal
 import time
 from typing import TYPE_CHECKING
-
-import psutil
 
 from dimos.constants import RUN_SHUTDOWN_TIMEOUT, STATE_DIR
 from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, without_secret_values
@@ -46,10 +43,6 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 REGISTRY_DIR = STATE_DIR / "runs"
-
-# How much later than its entry a process may seem to have started. psutil computes the
-# start time from the boot time, which moves a little whenever the clock is adjusted.
-_START_TIME_SLACK_S = 1.0
 
 
 class ProcessState(enum.Enum):
@@ -138,9 +131,7 @@ class RunEntry:
         if not is_pid_alive(self.pid):
             return ProcessState.GONE
         if self.pid_identity is None:
-            # An entry of an older version, or of a run that could not read its identity.
-            if self._process_is_older():
-                return ProcessState.RUNNING
+            # A wall clock adjustment or a reboot can make a reused PID look old enough.
             return ProcessState.UNVERIFIED
         identity = process_identity(self.pid)
         if identity == self.pid_identity:
@@ -153,18 +144,6 @@ class RunEntry:
     def is_alive(self) -> bool:
         """False only when the run is known to be gone."""
         return self.process_state() is not ProcessState.GONE
-
-    def _process_is_older(self) -> bool:
-        """Whether the process started before this entry was made, as the process of the run did.
-
-        Compares wall-clock times, so a clock that was stepped since then gives a wrong answer.
-        """
-        try:
-            registered = datetime.fromisoformat(self.started_at).timestamp()
-            started: float = psutil.Process(self.pid).create_time()
-            return started <= registered + _START_TIME_SLACK_S
-        except (TypeError, ValueError, psutil.Error):
-            return False
 
     @classmethod
     def load(cls, path: Path) -> RunEntry:

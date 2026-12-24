@@ -79,6 +79,7 @@ def sleeper():
 
 def _entry(run_id: str, pid: int, blueprint: str = "test", **kwargs) -> RunEntry:
     defaults = dict(
+        pid_identity=process_identity(pid),
         started_at=datetime.now(timezone.utc).isoformat(),
         log_dir="/tmp/dimos-test",
         cli_args=[blueprint],
@@ -365,9 +366,12 @@ class TestStopCLI:
         assert "No running DimOS instance" in result.output
         assert proc.poll() is None
 
-    def test_stop_leaves_the_process_of_an_older_entry_without_an_identity(self, sleeper):
+    @pytest.mark.parametrize("year", [2000, 2100])
+    def test_stop_leaves_the_process_of_an_entry_without_an_identity(self, sleeper, year: int):
         proc = sleeper()
-        entry = _entry("left-behind", proc.pid, started_at="2000-01-01T00:00:00+00:00")
+        entry = _entry(
+            "left-behind", proc.pid, pid_identity=None, started_at=f"{year}-01-01T00:00:00+00:00"
+        )
 
         result = CliRunner().invoke(main, ["stop"])
         assert result.exit_code == 1

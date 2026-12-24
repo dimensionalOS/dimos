@@ -33,6 +33,7 @@ from experimental.gateway.state import State, new_state
 
 FAKE_DIMOS = """#!{python}
 import datetime, json, os, pathlib, sys, time
+from dimos.core.coordination.process_lifecycle import process_identity
 print("args", *sys.argv[1:], flush=True)
 print("secret", os.environ.get("AGENT__API_KEY"), flush=True)
 print("dtop", os.environ.get("DTOP"), flush=True)
@@ -49,9 +50,9 @@ blueprint = sys.argv[sys.argv.index("run") + 1]
 run_id = time.strftime("%Y%m%d-%H%M%S-") + blueprint + "-" + str(os.getpid())
 registry = pathlib.Path(os.environ["FAKE_REGISTRY_DIR"])
 registry.mkdir(parents=True, exist_ok=True)
-# no pid_identity, so the start time has to be real: a process younger than its entry is not stopped
 started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-entry = dict(run_id=run_id, pid=os.getpid(), blueprint=blueprint, started_at=started_at, log_dir="/tmp")
+entry = dict(run_id=run_id, pid=os.getpid(), pid_identity=process_identity(os.getpid()),
+             blueprint=blueprint, started_at=started_at, log_dir="/tmp")
 # atomically, like RunEntry.save: the gateway's polling deletes an entry it reads half written
 (registry / (run_id + ".tmp")).write_text(json.dumps(entry))
 (registry / (run_id + ".tmp")).replace(registry / (run_id + ".json"))
