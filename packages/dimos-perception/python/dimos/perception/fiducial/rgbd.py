@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import lazy_loader
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -34,8 +35,6 @@ from dimos.perception.fiducial.registration import CameraIntrinsics, Corresponde
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 

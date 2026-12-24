@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import lazy_loader
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,8 +35,6 @@ if TYPE_CHECKING:
     import cv2
     import open3d as o3d
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
     o3d = lazy_loader.load("open3d")
 

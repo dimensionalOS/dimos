@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
+import lazy_loader
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -30,8 +31,6 @@ from dimos.perception.survey.landmarks import CameraView, Vec3
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 

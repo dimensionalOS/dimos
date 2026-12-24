@@ -23,6 +23,7 @@ from pathlib import Path
 import shutil
 from typing import TYPE_CHECKING, Any
 
+import lazy_loader
 import mujoco as mj
 import numpy as np
 from numpy.typing import NDArray
@@ -39,8 +40,6 @@ from dimos.simulation.scenes.usd_scene import compile_scene, scene_revision, sce
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 

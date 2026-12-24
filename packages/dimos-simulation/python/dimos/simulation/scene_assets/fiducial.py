@@ -17,6 +17,7 @@
 
 from typing import TYPE_CHECKING
 
+import lazy_loader
 import numpy as np
 from pydantic import Field
 
@@ -26,8 +27,6 @@ from dimos.utils.usd_utils.pxr import Prim, load_pxr
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 

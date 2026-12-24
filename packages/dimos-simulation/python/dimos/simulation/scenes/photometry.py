@@ -24,6 +24,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
+import lazy_loader
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -54,8 +55,6 @@ from dimos.utils.usd_utils.pxr import load_pxr
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 

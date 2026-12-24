@@ -353,6 +353,7 @@ module = [
     "cyclonedds.*",
     "depthai",
     "depthai.*",
+    "lazy_loader",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",

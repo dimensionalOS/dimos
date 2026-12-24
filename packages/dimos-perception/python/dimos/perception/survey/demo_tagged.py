@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import av
+import lazy_loader
 import numpy as np
 
 from dimos.perception.survey.calibration import Anchors
@@ -29,8 +30,6 @@ from dimos.perception.survey.calibration import Anchors
 if TYPE_CHECKING:
     import cv2
 else:
-    import lazy_loader
-
     cv2 = lazy_loader.load("cv2")
 
 
