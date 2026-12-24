@@ -62,8 +62,10 @@ ProgramStatus = Literal["completed", "raised", "timeout"]
 LIVE_BACKEND = "dimos.manipulation.code_policy.backend:backend"
 # How long a program may run before it is killed, seconds.
 DEFAULT_TIMEOUT_S = 120.0
-# How often the runner checks whether the caller asked it to stop, seconds.
+# How often the broker repeats a cancel until the interrupted call has returned, seconds.
 _STOP_POLL_S = 0.2
+# How often the runner checks whether the broker has exited, seconds. A stop wakes it at once.
+_EXIT_POLL_S = 0.05
 
 
 def validate_program(text: str) -> None:
@@ -137,6 +139,7 @@ def run_program(
         backend_factory,
     ]
     log_path = run_dir / "program.log"
+    stop = stop or threading.Event()
     started = time.monotonic()
     granted = False
     interrupted = False
@@ -155,7 +158,7 @@ def run_program(
         try:
             while broker.poll() is None:
                 remaining = timeout_s - (time.monotonic() - started)
-                if remaining <= 0 or (stop is not None and stop.is_set()):
+                if remaining <= 0 or stop.is_set():
                     interrupted = True
                     break
                 if not granted and trace.is_file():
@@ -163,10 +166,7 @@ def run_program(
                     granted = True
                     broker.stdin.write(b"G")
                     broker.stdin.flush()
-                try:
-                    broker.wait(timeout=min(remaining, _STOP_POLL_S))
-                except subprocess.TimeoutExpired:
-                    pass
+                stop.wait(min(remaining, _EXIT_POLL_S))
         finally:
             broker.stdin.close()
             if not granted and broker.poll() is None:
@@ -174,7 +174,7 @@ def run_program(
             broker.wait()
     if broker.returncode and (granted or not interrupted):
         raise RuntimeError(f"program broker failed (exit {broker.returncode}); see {log_path}")
-    if stop is not None and stop.is_set():
+    if stop.is_set():
         raise RunStoppedError("the run was stopped while the program was running")
     if outcome_path.is_file():
         return ProgramOutcome.model_validate_json(outcome_path.read_text())
@@ -274,13 +274,16 @@ def _run_candidate(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={}
     ) as process:
         with ThreadPoolExecutor(max_workers=1) as worker:
+            ended, end = os.pipe()
             serving = worker.submit(_serve, process, robot, program, task, stopped)
+            serving.add_done_callback(lambda _: os.close(end))
             try:
-                while not serving.done():
-                    if select.select([control], [], [], _STOP_POLL_S)[0]:
-                        return None
+                # Wakes when the candidate ends too: its last command may still be running.
+                if control in select.select([control, ended], [], [])[0]:
+                    return None
                 return serving.result()
             finally:
+                os.close(ended)
                 stopped.set()
                 process.kill()
                 process.wait()

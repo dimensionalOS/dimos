@@ -995,8 +995,10 @@ class ManipulationModule(Module):
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
+        *,
+        plan_only: bool = False,
     ) -> MoveResult:
-        """Move one end effector by a world-frame translation."""
+        """Translate in the world frame, or leave the plan pending for explicit execution."""
         delta = (float(dx), float(dy), float(dz))
         if not all(math.isfinite(value) for value in delta):
             plan_result = PlanResult(PlanStatus.INVALID_TARGET, "delta must be finite")
@@ -1028,6 +1030,8 @@ class ManipulationModule(Module):
             plan_result = self._planning_failure()
             return MoveResult(plan_result, None, delta, check_collision)
         plan_result = PlanResult(PlanStatus.SUCCEEDED, plan.message, plan)
+        if plan_only:
+            return MoveResult(plan_result, None, delta, check_collision)
         execution = self.execute(blocking=blocking, timeout=timeout, plan_id=plan.plan_id)
         return MoveResult(plan_result, execution, delta, check_collision)
 

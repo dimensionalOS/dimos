@@ -31,12 +31,15 @@ from uuid import uuid4
 
 from dimos.core.stream import RemoteOut
 from dimos.manipulation.code_policy.api import (
+    GRIPPER_CLOSED,
+    GRIPPER_OPEN,
     GRIPPER_TIMEOUT_S,
     CallStatus,
     Observer,
     Pose,
     RobotBackend,
     RobotCallError,
+    RunStoppedError,
     SceneObject,
 )
 from dimos.manipulation.code_policy.protocols.scene_spec import SCAN_WINDOW_S, ObjectSceneSpec
@@ -47,7 +50,7 @@ from dimos.manipulation.manipulation_spec import (
     MoveResult,
     PlanResult,
 )
-from dimos.manipulation.sdk import Arm, MotionError
+from dimos.manipulation.sdk import Arm, MotionError, PlannedMotion
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.geometry_msgs.Pose import Pose as PoseMsg
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -61,6 +64,8 @@ from dimos.porcelain.module_handle import ModuleHandle
 MAP_TIMEOUT_S = 2.0
 # How long the first camera frame may take to arrive, seconds.
 FRAME_TIMEOUT_S = 10.0
+# How long cancel waits for a motion command's reply before it stops the robot anyway, seconds.
+DISPATCH_TIMEOUT_S = 1.0
 
 
 PENDING_BOX_SUFFIX = ".pending-boxes.json"
@@ -171,8 +176,14 @@ class DimosBackend:
         self._pending = (
             run_dir / f"{self._run_id}{PENDING_BOX_SUFFIX}" if run_dir is not None else None
         )
+        # Serialize dispatch with stopping. Planning and completion waits run unlocked.
+        self._stop_lock = threading.Lock()
+        self._stopped = threading.Event()
         # A motion can still be running after an RPC times out or loses its response.
-        self._motion_pending = threading.Event()
+        self._motion_pending = False
+        self._gripper_pending = False
+        # Whether a call is waiting for the pending jaw to settle.
+        self._gripper_watched = False
 
     def joints(self) -> list[float]:
         return [float(value) for value in self._arm.joints()]
@@ -184,35 +195,61 @@ class DimosBackend:
         return Pose(grasp.to_tuple(), tip.orientation.to_tuple())
 
     def move_joints(self, positions: Sequence[float]) -> None:
-        self._motion(lambda: self._arm.move_joints(positions))
+        self._motion(lambda: self._arm.plan_joints(positions))
 
     def move_pose(
         self,
         position: tuple[float, float, float],
         orientation: tuple[float, float, float, float] | None,
     ) -> None:
-        rotation = self._arm.pose().orientation if orientation is None else Quaternion(*orientation)
-        # The tip goes where the grasp point lands on the target: target - rotation applied to the offset.
-        tip = Vector3(*position) - rotation.normalize().rotate_vector(self._grasp_point)
-        self._motion(lambda: self._arm.move_pose(tip.to_tuple(), orientation=rotation.to_tuple()))
+        def prepare() -> PlannedMotion:
+            rotation = (
+                self._arm.pose().orientation if orientation is None else Quaternion(*orientation)
+            )
+            # Offset the tip so the grasp point lands on the target.
+            tip = Vector3(*position) - rotation.normalize().rotate_vector(self._grasp_point)
+            return self._arm.plan_pose(tip.to_tuple(), orientation=rotation.to_tuple())
+
+        self._motion(prepare)
 
     def move_linear(self, dx: float, dy: float, dz: float) -> None:
         # A translation moves the tip and the grasp point by the same amount.
-        self._motion(lambda: self._arm.move_linear(dx, dy, dz))
+        self._motion(lambda: self._arm.plan_linear(dx, dy, dz))
 
     def home(self) -> None:
-        self._motion(self._arm.home)
+        self._motion(lambda: self._arm.plan_preset("home"))
 
     def open_gripper(self) -> None:
-        self._motion(lambda: self._arm.open_gripper(timeout=GRIPPER_TIMEOUT_S))
+        self.set_gripper(GRIPPER_OPEN)
 
     def close_gripper(self) -> None:
-        self._motion(lambda: self._arm.close_gripper(timeout=GRIPPER_TIMEOUT_S))
+        self.set_gripper(GRIPPER_CLOSED)
 
     def set_gripper(self, travel: float) -> None:
-        # The manipulation module takes the same 0 closed, 1 open travel and
-        # maps it onto the gripper joint's own limits.
-        self._motion(lambda: self._arm.set_gripper_position(travel, timeout=GRIPPER_TIMEOUT_S))
+        try:
+            with self._stop_lock:
+                self._check_running()
+                try:
+                    wait = self._arm.start_gripper(
+                        travel, timeout=GRIPPER_TIMEOUT_S, stop=self._stopped
+                    )
+                except TimeoutError:
+                    # The controller may have latched the target before the reply was lost.
+                    self._gripper_pending = True
+                    raise
+                self._gripper_pending = self._gripper_watched = True
+            try:
+                wait()
+            finally:
+                # A stop ends the wait while the jaw still moves.
+                self._gripper_watched = self._stopped.is_set()
+        except MotionError as error:
+            raise RobotCallError(_status_of(error.result), str(error)) from error
+        with self._stop_lock:
+            # A jaw held short of its target settles like one that arrived.
+            if self._stopped.is_set():
+                raise RunStoppedError("the run was stopped during this call")
+            self._gripper_pending = False
 
     def objects(self, words: Sequence[str]) -> list[SceneObject]:
         found = [
@@ -276,8 +313,22 @@ class DimosBackend:
             self._pending.unlink(missing_ok=True)
 
     def cancel(self) -> None:
-        if self._motion_pending.is_set():
-            self._arm.cancel()
+        self._stopped.set()
+        # A command whose reply is lost keeps the lock until its RPC times out.
+        locked = self._stop_lock.acquire(timeout=DISPATCH_TIMEOUT_S)
+        try:
+            # The gripper has its own target. Hold it once, leaving a settled grasp alone.
+            # A jaw that no call is watching may have closed on an object since.
+            if self._gripper_pending:
+                if self._gripper_watched or not self._arm.gripper_at_rest():
+                    self._arm.hold_gripper()
+                self._gripper_pending = False
+        finally:
+            if locked:
+                self._stop_lock.release()
+            # Once stopped, no motion can start or clear an unconfirmed command.
+            if self._motion_pending:
+                self._arm.cancel()
 
     def _wait_for_map(self, what: str) -> None:
         # Taken after the box filter changed, so any later capture reaches the planner with the change.
@@ -288,17 +339,36 @@ class DimosBackend:
     def capture(self, path: Path) -> None:
         self._observer.capture(path)
 
-    def _motion(self, action: Callable[[], object]) -> None:
-        # The broker issues one call at a time. If an earlier call lost its
-        # reply, cleanup must still cancel it even when this call succeeds.
-        previous_motion_pending = self._motion_pending.is_set()
-        self._motion_pending.set()
+    def _check_running(self) -> None:
+        if self._stopped.is_set():
+            raise RunStoppedError("the run was stopped before this call moved the robot")
+
+    def _motion(self, prepare: Callable[[], PlannedMotion]) -> None:
+        with self._stop_lock:
+            self._check_running()
+            # The broker issues one call at a time. If an earlier call lost its
+            # reply, cleanup must still cancel it even when this call succeeds.
+            previous_motion_pending = self._motion_pending
+            self._motion_pending = True
         try:
-            action()
+            plan = prepare()
+            with self._stop_lock:
+                if self._stopped.is_set():
+                    # A preset read can outlast cancel(), leaving a new plan on the server.
+                    cleared = self._arm.rpc.clear_planned_path()
+                    if not cleared.succeeded:
+                        raise MotionError("clear_planned_path", cleared)
+                    raise RunStoppedError("the run was stopped before execution")
+                result = self._arm.rpc.execute(blocking=False, plan_id=plan.plan_id)
+            if result.status is ExecutionStatus.ACCEPTED:
+                result = self._arm.rpc.wait_for_execution()
+            plan.require_completed(result)
         except MotionError as error:
             raise RobotCallError(_status_of(error.result), str(error)) from error
-        if not previous_motion_pending:
-            self._motion_pending.clear()
+        with self._stop_lock:
+            if self._stopped.is_set():
+                raise RunStoppedError("the run was stopped during this call")
+            self._motion_pending = previous_motion_pending
 
 
 def _status_of(result: PlanResult | ExecutionResult | MoveResult | CommandResult) -> CallStatus:

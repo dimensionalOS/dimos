@@ -31,17 +31,31 @@ from scipy.spatial.transform import Rotation
 from dimos.core.introspection.module.info import StreamInfo
 from dimos.manipulation.code_policy import backend, candidate, runner
 from dimos.manipulation.code_policy._test_helpers import FAKE_BACKEND, FakeBackend
-from dimos.manipulation.code_policy.api import Robot, RobotCallError, TraceLine
+from dimos.manipulation.code_policy.api import Robot, RobotCallError, RunStoppedError, TraceLine
 from dimos.manipulation.code_policy.backend import DimosBackend, MapStamps
 from dimos.manipulation.code_policy.protocols.scene_spec import ObjectSceneSpec
 from dimos.manipulation.code_policy.runner import _run_candidate, run_program
-from dimos.manipulation.manipulation_spec import PlanningGroupInfo
-from dimos.manipulation.sdk import Arm
+from dimos.manipulation.manipulation_spec import (
+    CommandResult,
+    CommandStatus,
+    ExecutionResult,
+    ExecutionStatus,
+    ManipulationSpec,
+    MoveResult,
+    PlanningGroupInfo,
+    PlanningGroupState,
+    PlanResult,
+    PlanStatus,
+)
+from dimos.manipulation.planning.spec.models import GeneratedPlan
+from dimos.manipulation.sdk import Arm, PlannedMotion
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 
 LIFT = """
 import math
@@ -238,17 +252,29 @@ def test_a_program_is_killed_at_the_timeout(tmp_path: Path) -> None:
     assert not (tmp_path / "trial" / "outcome.json").exists()
 
 
+def test_a_stop_reaches_the_broker_without_waiting_for_the_next_poll(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "_EXIT_POLL_S", 10.0)
+    path = tmp_path / "program.py"
+    path.write_text("def run(robot, task):\n    pass\n")
+    stop = threading.Event()
+    timer = threading.Timer(0.2, stop.set)
+    started = time.monotonic()
+    timer.start()
+    with pytest.raises(RunStoppedError):
+        run_program(path, tmp_path / "trial", "lift", 60.0, FAKE_BACKEND, stop=stop)
+    timer.join()
+    assert time.monotonic() - started < 5.0
+
+
 class Bench:
     """A scene holding a cube and a bowl, a box filter that keeps its boxes by
-    name and, while ``mapping``, sends a map captured after each change, and an
-    arm whose tip, tilted, goes wherever ``move_pose`` sends it."""
+    name and, while ``mapping``, sends a map captured after each change."""
 
-    info = PlanningGroupInfo("arm", (), "world", "tip", True, grasp_point=(0.0, 0.0, 0.08))
+    info = PlanningGroupInfo("arm", ("j0",), "world", "tip", True, grasp_point=(0.0, 0.0, 0.08))
 
     def __init__(self) -> None:
-        self.tip = PoseStamped(
-            position=[0.3, 0.1, 0.2], orientation=Quaternion.from_euler(Vector3(2.5, 0.3, -0.7))
-        )
         self.boxes: set[str] = set()
         self.maps = MapStamps()
         self.mapping = True
@@ -256,14 +282,6 @@ class Bench:
     def _send_map(self) -> None:
         if self.mapping:
             self.maps.on_map(PointCloud2(ts=time.time() + 1.0))
-
-    def pose(self) -> PoseStamped:
-        return self.tip
-
-    def move_pose(
-        self, position: tuple[float, float, float], *, orientation: tuple[float, ...]
-    ) -> None:
-        self.tip = PoseStamped(position=list(position), orientation=Quaternion(*orientation))
 
     def scan(self, names: list[str], window_s: float = 10.0) -> list[dict[str, Any]]:
         found = [("cube", 0.2), ("bowl", 0.36)]
@@ -467,17 +485,44 @@ def test_clearing_an_object_times_out_when_no_newer_map_arrives(
     assert raised.value.status == "TIMEOUT"
 
 
-def test_poses_are_the_grasp_point_and_round_trip_to_the_same_tip_pose() -> None:
+@pytest.fixture
+def motion_rpc(mocker):
+    rpc = mocker.Mock(spec=ManipulationSpec)
+    tip = PoseStamped(
+        position=[0.3, 0.1, 0.2], orientation=Quaternion.from_euler(Vector3(2.5, 0.3, -0.7))
+    )
+    home = JointState(name=["j0"], position=[0.2])
+    rpc.get_state.return_value = SimpleNamespace(
+        groups={"arm": PlanningGroupState(None, tip, 1.0, {"home": home})}
+    )
+    plan = PlanResult(PlanStatus.SUCCEEDED, plan=GeneratedPlan(("arm",), JointTrajectory()))
+    rpc.plan_to_joints.return_value = plan
+    rpc.plan_to_poses.return_value = plan
+    rpc.move_linear.return_value = MoveResult(plan, None, (0.0, 0.0, 0.1), True)
+    rpc.execute.return_value = ExecutionResult(ExecutionStatus.ACCEPTED)
+    rpc.wait_for_execution.return_value = ExecutionResult(ExecutionStatus.COMPLETED)
+    rpc.cancel.return_value = ExecutionResult(ExecutionStatus.ABORTED)
+    rpc.clear_planned_path.return_value = CommandResult(CommandStatus.SUCCEEDED)
+    rpc.set_gripper_position.return_value = CommandResult(CommandStatus.SUCCEEDED)
+    return rpc
+
+
+@pytest.fixture
+def live(motion_rpc):
     bench = Bench()
-    live = DimosBackend(bench, bench, bench, bench, bench.maps)
-    tip = bench.tip
+    return DimosBackend(Arm(motion_rpc, bench.info), bench, bench, FakeBackend(), bench.maps)
+
+
+def test_poses_are_the_grasp_point_and_round_trip_to_the_same_tip_pose(live, motion_rpc):
+    tip = motion_rpc.get_state.return_value.groups["arm"].end_effector_pose
     grasp = live.pose()
     expected = Rotation.from_quat(tip.orientation.to_tuple()).apply([0.0, 0.0, 0.08])
     assert grasp.position == pytest.approx(tuple(tip.position.to_tuple() + expected))
     live.move_pose((0.0, 0.0, 0.0), None)
     live.move_pose(grasp.position, grasp.orientation)
-    assert bench.tip.position.to_tuple() == pytest.approx(tip.position.to_tuple())
-    assert bench.tip.orientation.to_tuple() == pytest.approx(tip.orientation.to_tuple())
+    target = motion_rpc.plan_to_poses.call_args.args[0]["arm"]
+    assert target.position.to_tuple() == pytest.approx(tip.position.to_tuple())
+    assert target.orientation.to_tuple() == pytest.approx(tip.orientation.to_tuple())
 
 
 def test_live_backend_subscribes_to_the_map_from_the_filter_that_clears_objects(
@@ -566,12 +611,9 @@ def test_interrupted_motion_is_stopped_before_the_map_is_restored(tmp_path, cont
 
 
 def test_broker_cancels_unconfirmed_arm_motion_after_gripper_success(
-    tmp_path, control_pipe, mocker
+    tmp_path, control_pipe, live, motion_rpc
 ):
-    bench = Bench()
-    arm = mocker.Mock(spec=Arm, info=bench.info)
-    arm.move_linear.side_effect = TimeoutError("lost arm reply")
-    live = DimosBackend(arm, bench, bench, FakeBackend(), bench.maps)
+    motion_rpc.execute.side_effect = TimeoutError("lost arm reply")
     program = tmp_path / "recover.py"
     program.write_text(
         "def run(robot, task):\n"
@@ -584,8 +626,356 @@ def test_broker_cancels_unconfirmed_arm_motion_after_gripper_success(
     outcome = _run_candidate(program, "recover", Robot(live, tmp_path), live, control_pipe[0])
 
     assert outcome is not None and outcome.status == "completed"
-    arm.open_gripper.assert_called_once()
-    arm.cancel.assert_called_once_with()
+    motion_rpc.set_gripper_position.assert_called_once_with(1.0, planning_group="arm")
+    motion_rpc.cancel.assert_called_once_with()
+
+
+@pytest.mark.parametrize("call", ["arm.move_linear(dz=0.1)", "arm.home()", "gripper.close()"])
+def test_motion_waiting_for_its_keyframe_does_not_start_after_a_stop(
+    tmp_path, control_pipe, mocker, motion_rpc, call
+):
+    capturing, cancelled = threading.Event(), threading.Event()
+
+    class SlowCamera(FakeBackend):
+        def capture(self, path: Path) -> None:
+            capturing.set()
+            assert cancelled.wait(10)
+            super().capture(path)
+
+    bench = Bench()
+    live = DimosBackend(Arm(motion_rpc, bench.info), bench, bench, SlowCamera(), bench.maps)
+    cancel = live.cancel
+
+    def cancel_then_release_camera() -> None:
+        cancel()
+        cancelled.set()
+
+    mocker.patch.object(live, "cancel", side_effect=cancel_then_release_camera)
+    program = tmp_path / "move.py"
+    program.write_text(f"def run(robot, task):\n    robot.{call}\n")
+    control, caller = control_pipe
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(
+            _run_candidate, program, "lift", Robot(live, tmp_path), live, control
+        )
+        try:
+            assert capturing.wait(10)
+        finally:
+            caller.close()
+        assert result.result(timeout=10) is None
+
+    assert motion_rpc.method_calls == []
+    line = TraceLine.model_validate_json((tmp_path / "trace.jsonl").read_text())
+    assert line.status == "RAISED" and "stopped before" in line.result
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "blocked_rpc"),
+    [
+        ("home", (), "get_state"),
+        ("home", (), "plan_to_joints"),
+        ("move_joints", ([0.1],), "plan_to_joints"),
+        ("move_pose", ((0.1, 0.2, 0.3), None), "plan_to_poses"),
+        ("move_linear", (0.0, 0.0, 0.1), "move_linear"),
+    ],
+)
+def test_stop_during_preparation_prevents_execution(live, motion_rpc, method, args, blocked_rpc):
+    entered, resume = threading.Event(), threading.Event()
+    rpc = getattr(motion_rpc, blocked_rpc)
+
+    def prepare(*args, **kwargs):
+        entered.set()
+        assert resume.wait(5)
+        return rpc.return_value
+
+    rpc.side_effect = prepare
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        motion = worker.submit(getattr(live, method), *args)
+        try:
+            assert entered.wait(5)
+            live.cancel()
+        finally:
+            resume.set()
+        with pytest.raises(RunStoppedError):
+            motion.result(timeout=5)
+
+    motion_rpc.cancel.assert_called_once_with()
+    motion_rpc.execute.assert_not_called()
+    motion_rpc.clear_planned_path.assert_called_once_with()
+
+
+def test_stop_after_planning_discards_the_plan_before_dispatch(live, motion_rpc, mocker):
+    planned, resume = threading.Event(), threading.Event()
+    plan_preset = live._arm.plan_preset
+
+    def pause_after_planning(name: str) -> PlannedMotion:
+        motion = plan_preset(name)
+        planned.set()
+        assert resume.wait(5)
+        return motion
+
+    mocker.patch.object(live._arm, "plan_preset", side_effect=pause_after_planning)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        motion = worker.submit(live.home)
+        try:
+            assert planned.wait(5)
+            live.cancel()
+        finally:
+            resume.set()
+        with pytest.raises(RunStoppedError):
+            motion.result(timeout=5)
+
+    motion_rpc.execute.assert_not_called()
+    motion_rpc.clear_planned_path.assert_called_once_with()
+
+
+@pytest.mark.parametrize("method", ["home", "move_linear"])
+def test_stop_interrupts_active_execution_without_waiting_for_completion(live, motion_rpc, method):
+    waiting, cancelled = threading.Event(), threading.Event()
+
+    def wait_for_execution() -> ExecutionResult:
+        waiting.set()
+        assert cancelled.wait(5)
+        return ExecutionResult(ExecutionStatus.ABORTED)
+
+    def cancel() -> ExecutionResult:
+        cancelled.set()
+        return ExecutionResult(ExecutionStatus.ABORTED)
+
+    motion_rpc.wait_for_execution.side_effect = wait_for_execution
+    motion_rpc.cancel.side_effect = cancel
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        args = () if method == "home" else (0.0, 0.0, 0.1)
+        motion = worker.submit(getattr(live, method), *args)
+        assert waiting.wait(5)
+        live.cancel()
+        with pytest.raises(RobotCallError) as error:
+            motion.result(timeout=5)
+
+    assert error.value.status == "EXECUTION_FAILED"
+    motion_rpc.cancel.assert_called_once_with()
+    motion_rpc.set_gripper_position.assert_not_called()
+
+
+def test_home_executes_the_fresh_preset_and_waits_for_completion(live, motion_rpc):
+    home = motion_rpc.get_state.return_value.groups["arm"].joint_presets["home"]
+
+    live.home()
+    live.cancel()
+
+    motion_rpc.plan_to_joints.assert_called_once_with({"arm": home}, speed_scale=None)
+    motion_rpc.execute.assert_called_once_with(
+        blocking=False, plan_id=motion_rpc.plan_to_joints.return_value.plan.plan_id
+    )
+    motion_rpc.wait_for_execution.assert_called_once_with()
+    motion_rpc.cancel.assert_not_called()
+
+
+def test_rejected_dispatch_never_waits_for_an_old_execution(live, motion_rpc):
+    motion_rpc.execute.return_value = ExecutionResult(ExecutionStatus.REJECTED)
+
+    with pytest.raises(RobotCallError) as error:
+        live.home()
+
+    assert error.value.status == "EXECUTION_FAILED"
+    motion_rpc.wait_for_execution.assert_not_called()
+
+
+def test_execution_timeout_still_requires_cancellation(live, motion_rpc):
+    motion_rpc.wait_for_execution.return_value = ExecutionResult(ExecutionStatus.TIMED_OUT)
+
+    with pytest.raises(RobotCallError) as error:
+        live.home()
+    live.cancel()
+
+    assert error.value.status == "TIMEOUT"
+    motion_rpc.cancel.assert_called_once_with()
+
+
+def test_linear_move_plans_without_dispatch_then_executes_by_id(live, motion_rpc):
+    live.move_linear(0.0, 0.0, 0.1)
+
+    motion_rpc.move_linear.assert_called_once_with(
+        dx=0.0, dy=0.0, dz=0.1, planning_group="arm", plan_only=True
+    )
+    motion_rpc.execute.assert_called_once_with(
+        blocking=False, plan_id=motion_rpc.move_linear.return_value.plan.plan.plan_id
+    )
+    motion_rpc.wait_for_execution.assert_called_once_with()
+
+
+def test_stop_holds_an_active_gripper_once(tmp_path, control_pipe, live, motion_rpc, mocker):
+    moving, held = threading.Event(), threading.Event()
+
+    def set_gripper_position(position: float, planning_group: str) -> CommandResult:
+        if position == 0.6:
+            held.set()
+        return CommandResult(CommandStatus.SUCCEEDED)
+
+    def get_state() -> SimpleNamespace:
+        opening = 0.6
+        if not motion_rpc.set_gripper_position.called:
+            opening = 1.0
+        elif not moving.is_set():
+            # Keep the first poll in flight while the broker reads and holds the jaw.
+            moving.set()
+            assert held.wait(5)
+            opening = 0.9
+        return SimpleNamespace(groups={"arm": PlanningGroupState(None, None, opening)})
+
+    motion_rpc.set_gripper_position.side_effect = set_gripper_position
+    motion_rpc.get_state.side_effect = get_state
+    program = tmp_path / "program.py"
+    program.write_text("def run(robot, task):\n    robot.gripper.close()\n")
+    control, caller = control_pipe
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(
+            _run_candidate, program, "grasp", Robot(live, tmp_path), live, control
+        )
+        try:
+            assert moving.wait(10)
+        finally:
+            caller.close()
+        assert result.result(timeout=10) is None
+
+    assert motion_rpc.set_gripper_position.call_args_list == [
+        mocker.call(0.0, planning_group="arm"),
+        mocker.call(0.6, planning_group="arm"),
+    ]
+    line = TraceLine.model_validate_json((tmp_path / "trace.jsonl").read_text())
+    assert line.status == "EXECUTION_FAILED" and "ABORTED" in line.result
+
+
+def _jaw(opening: float) -> SimpleNamespace:
+    return SimpleNamespace(groups={"arm": PlanningGroupState(None, None, opening)})
+
+
+def test_stop_preserves_the_target_of_a_settled_grasp(live, motion_rpc):
+    motion_rpc.get_state.side_effect = [_jaw(opening) for opening in (1.0, 0.6, 0.6, 0.6)]
+
+    live.close_gripper()
+    live.cancel()
+
+    motion_rpc.set_gripper_position.assert_called_once_with(0.0, planning_group="arm")
+
+
+def test_stop_before_the_jaw_opens_keeps_the_held_object(live, motion_rpc):
+    motion_rpc.get_state.side_effect = [_jaw(opening) for opening in (1.0, 0.38, 0.38, 0.38)]
+    live.close_gripper()
+    polling, resume = threading.Event(), threading.Event()
+
+    def get_state() -> SimpleNamespace:
+        if motion_rpc.set_gripper_position.call_count == 2 and not polling.is_set():
+            polling.set()
+            assert resume.wait(5)
+        return _jaw(0.38)
+
+    motion_rpc.get_state.side_effect = get_state
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        opening = worker.submit(live.open_gripper)
+        try:
+            assert polling.wait(5)
+            live.cancel()
+        finally:
+            resume.set()
+        with pytest.raises((RobotCallError, RunStoppedError)):
+            opening.result(timeout=5)
+
+    targets = [call.args[0] for call in motion_rpc.set_gripper_position.call_args_list]
+    assert targets == [0.0, 1.0, 0.0]
+
+
+def test_stop_ends_the_wait_for_the_jaw(live, motion_rpc):
+    polling = threading.Event()
+
+    def get_state() -> SimpleNamespace:
+        if motion_rpc.set_gripper_position.called:
+            polling.set()
+        # A reading that never settles would otherwise hold the call for its whole timeout.
+        return _jaw(0.5 + 0.02 * (motion_rpc.get_state.call_count % 2))
+
+    motion_rpc.get_state.side_effect = get_state
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        closing = worker.submit(live.close_gripper)
+        assert polling.wait(5)
+        live.cancel()
+        with pytest.raises(RobotCallError, match="ABORTED"):
+            closing.result(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("openings", "holds"),
+    [
+        # Before the command, then at the stop: still closing.
+        ((1.0, 0.8, 0.6, 0.5), [0.5]),
+        # Closed on an object while the reply was missing: the grip stays.
+        ((1.0, 0.38, 0.38), []),
+    ],
+)
+def test_stop_after_a_lost_gripper_reply_holds_only_a_moving_jaw(
+    live, motion_rpc, mocker, openings, holds
+):
+    motion_rpc.set_gripper_position.side_effect = [TimeoutError("lost reply"), mocker.DEFAULT]
+    motion_rpc.get_state.side_effect = [_jaw(opening) for opening in openings]
+
+    with pytest.raises(TimeoutError, match="lost reply"):
+        live.close_gripper()
+    live.cancel()
+
+    targets = [call.args[0] for call in motion_rpc.set_gripper_position.call_args_list]
+    assert targets == [0.0, *holds]
+
+
+def test_a_program_that_ends_on_a_lost_reply_is_cleaned_up_at_once(
+    tmp_path, control_pipe, live, motion_rpc, mocker, monkeypatch
+):
+    monkeypatch.setattr(runner, "_STOP_POLL_S", 10.0)
+    motion_rpc.set_gripper_position.side_effect = [TimeoutError("lost reply"), mocker.DEFAULT]
+    program = tmp_path / "close.py"
+    program.write_text("def run(robot, task):\n    robot.gripper.close()\n")
+    started = time.monotonic()
+
+    outcome = _run_candidate(program, "grasp", Robot(live, tmp_path), live, control_pipe[0])
+
+    assert time.monotonic() - started < 5.0
+    assert outcome is not None and outcome.status == "raised"
+    assert motion_rpc.set_gripper_position.call_count == 2
+
+
+def test_stop_cancels_the_arm_while_the_dispatch_reply_is_missing(live, motion_rpc, monkeypatch):
+    monkeypatch.setattr(backend, "DISPATCH_TIMEOUT_S", 0.05, raising=False)
+    dispatched, cancelled = threading.Event(), threading.Event()
+
+    def lose_the_reply(**kwargs: object) -> ExecutionResult:
+        dispatched.set()
+        in_time = cancelled.wait(3)
+        raise TimeoutError("lost reply" if in_time else "the arm was never cancelled")
+
+    def cancel() -> ExecutionResult:
+        cancelled.set()
+        return ExecutionResult(ExecutionStatus.ABORTED)
+
+    motion_rpc.execute.side_effect = lose_the_reply
+    motion_rpc.cancel.side_effect = cancel
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        motion = worker.submit(live.home)
+        assert dispatched.wait(5)
+        live.cancel()
+        with pytest.raises(TimeoutError, match="lost reply"):
+            motion.result(timeout=5)
+
+
+def test_stop_holds_the_jaw_after_a_lost_gripper_reply(live, motion_rpc, mocker):
+    motion_rpc.set_gripper_position.side_effect = [TimeoutError("lost reply"), mocker.DEFAULT]
+
+    with pytest.raises(TimeoutError, match="lost reply"):
+        live.close_gripper()
+    live.cancel()
+
+    assert motion_rpc.set_gripper_position.call_args_list == [
+        mocker.call(0.0, planning_group="arm"),
+        mocker.call(1.0, planning_group="arm"),
+    ]
 
 
 def test_candidate_os_profile_denies_opening_a_host_file(tmp_path):

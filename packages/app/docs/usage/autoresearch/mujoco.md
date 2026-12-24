@@ -75,9 +75,12 @@ The `backend_factory` argument names a Python factory that accepts the trial dir
 Candidate prints go to `program.log`. On normal completion or a Python exception,
 `outcome.json` records the outcome and any traceback. On a timeout or stop, the
 backend kills the candidate, cancels any outstanding arm motion and waits for
-confirmation. Every exit restores this run's obstacle exclusions, including for
-exported skills. Setup or cleanup failures raise an error and leave the trial
-pending. A timeout after startup returns a timed-out outcome to the caller.
+confirmation. A gripper call still running is stopped at the measured opening.
+A grasp whose call has returned is kept, also when the interrupted call had not moved
+the jaw yet. Every exit restores this run's
+obstacle exclusions, including for exported skills. Setup or cleanup failures
+raise an error and leave the trial pending. A timeout after startup returns a
+timed-out outcome to the caller.
 
 ## One trial
 

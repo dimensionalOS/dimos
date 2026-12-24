@@ -175,7 +175,8 @@ class RobotBackend(Protocol):
     def restore(self) -> None: ...
 
     def cancel(self) -> None:
-        """Cancel outstanding motion and raise if the stop cannot be confirmed."""
+        """Stop for good: cancel outstanding motion, refuse any later one, and raise
+        if the stop cannot be confirmed."""
         ...
 
     def capture(self, path: Path) -> None: ...

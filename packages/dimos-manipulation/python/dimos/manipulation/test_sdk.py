@@ -455,6 +455,15 @@ def test_gripper_failure_retains_result(arm, rpc):
     assert error.value.result is failure
 
 
+@pytest.mark.parametrize(("measured", "target"), [(0.42, 0.42), (-0.06, 0.0), (1.02, 1.0)])
+def test_hold_gripper_commands_the_measured_opening(arm, rpc, measured, target):
+    _jaw_readings(rpc, [measured])
+
+    assert arm.hold_gripper() is rpc.set_gripper_position.return_value
+
+    rpc.set_gripper_position.assert_called_once_with(target, planning_group="arm")
+
+
 def test_home_uses_server_preset_and_preserves_names(arm, rpc):
     target = rpc.get_state.return_value.groups["arm"].joint_presets["home"]
 

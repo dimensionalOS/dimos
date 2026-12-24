@@ -214,7 +214,10 @@ class CommandResult:
 
 @dataclass(frozen=True, repr=False)
 class MoveResult:
-    """Planning and execution outcomes for an immediate linear move."""
+    """Outcomes for a linear move. A plan-only request leaves execution unset.
+
+    Check ``plan.succeeded`` for planning alone and ``succeeded`` for the whole move.
+    """
 
     plan: PlanResult
     execution: ExecutionResult | None
@@ -275,6 +278,8 @@ class ManipulationSpec(Spec, Protocol):
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
+        *,
+        plan_only: bool = False,
     ) -> MoveResult: ...
 
     def show_grasp_proposals(self, candidates: GraspCandidateArray) -> None: ...
