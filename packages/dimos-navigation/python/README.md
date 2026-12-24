@@ -9,8 +9,7 @@ The `dimos-*` packages share the `dimos` import namespace and one version number
 needs `dimos-core`, `dimos-contracts`, `dimos-mapping` and `dimos-astar`, the compiled A*
 search.
 
-- `dimos-navigation[pgo]` adds GTSAM for the loop closure of `PGOVoxelMapper`. It has no
-  wheel for Python 3.10 on Linux.
+- `dimos-navigation[pgo]` adds GTSAM for the loop closure of `PGOVoxelMapper`.
 - `dimos-navigation[bench]` adds MuJoCo and Jinja for `dimos nav-bench`, which also needs
   `dimos-simulation` and, for the default blueprint, `dimos-unitree`.
 - The native modules `MLSPlannerNative`, `LocalPlannerNative` and `TrajectoryFollowerNative`,

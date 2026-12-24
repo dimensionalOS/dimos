@@ -213,6 +213,27 @@ def test_only_the_root_configures_pytest() -> None:
     assert [path for path in members if "pytest" in read_toml(path).get("tool", {})] == []
 
 
+def test_linux_python310_pgo_extra_selects_one_gtsam_provider() -> None:
+    path = DIMOS_PROJECT_ROOT / "packages/dimos-navigation/python/pyproject.toml"
+    project = read_toml(path)["project"]
+    dependencies = [*project["dependencies"], *project["optional-dependencies"]["pgo"]]
+    target = {
+        "extra": "pgo",
+        "sys_platform": "linux",
+        "platform_system": "Linux",
+        "platform_machine": "x86_64",
+        "python_version": "3.10",
+        "python_full_version": "3.10.12",
+    }
+    providers = {
+        req.name
+        for req in map(Requirement, dependencies)
+        if req.name in {"gtsam", "gtsam-extended"}
+        and (not req.marker or req.marker.evaluate(target))
+    }
+    assert providers == {"gtsam"}
+
+
 def test_members_share_one_version() -> None:
     # The root is no package: it has no version, and the workspace gives it the members.
     members = pyprojects(DIMOS_PROJECT_ROOT)[1:]
