@@ -116,6 +116,10 @@ class Faulty(LoggedModule):
     config: FaultyConfig
     tick: In[str]
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._timers: list[threading.Timer] = []
+
     @rpc
     def start(self) -> None:
         super().start()
@@ -134,6 +138,13 @@ class Faulty(LoggedModule):
                 timer = threading.Timer(delay, fault)
                 timer.daemon = True
                 timer.start()
+                self._timers.append(timer)
+
+    def _before_stop(self) -> None:
+        for timer in self._timers:
+            timer.cancel()
+        for timer in self._timers:
+            timer.join()
 
     def _on_tick(self, tick: str) -> None:
         logger.info(TICK_RECEIVED, tick=tick, pid=os.getpid(), thread=threading.get_native_id())

@@ -283,6 +283,7 @@ class TerminalRun(Run):
             self._hung_up.set()
             self._reader.join()
             os.close(self._terminal)
+            self._leader.wait(timeout=HUNG_TEST_TIMEOUT)
 
     def processes(self) -> list[psutil.Process]:
         # The coordinator of a foreground run gives itself the run id, which is not in the
@@ -291,10 +292,14 @@ class TerminalRun(Run):
         return [*super().processes(), *coordinator]
 
     def kill(self) -> None:
-        # The session leader, the coordinator and its workers.
-        with suppress(ProcessLookupError):
-            os.killpg(self._leader.pid, signal.SIGKILL)
-        self._leader.wait()
+        if self._leader.poll() is None:
+            with suppress(ProcessLookupError):
+                os.killpg(self._leader.pid, signal.SIGKILL)
+            self._leader.wait()
+        elif self._hung_up.is_set() and is_pid_alive(self.coordinator.pid):
+            # The session leader is already gone. Under nohup the coordinator survives it.
+            with suppress(psutil.NoSuchProcess):
+                self.coordinator.kill()
         super().kill()
         self.hang_up()
 

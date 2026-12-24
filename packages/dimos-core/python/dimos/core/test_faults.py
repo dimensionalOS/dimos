@@ -22,12 +22,13 @@ import subprocess
 import time
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
 from dimos.core.coordination.worker_watcher import WORKER_DIED
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
-from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED
+from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED, Faulty
 from dimos.core.process_output import OUTPUT_LIMIT
 from dimos.core.run_state import RunState
 from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
@@ -122,7 +123,6 @@ def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) ->
             message="The modules did not begin to start",
         )
         run.hang_up()
-        run._leader.wait(timeout=HUNG_TEST_TIMEOUT)
         ready.touch()
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
 
@@ -202,10 +202,11 @@ def test_a_start_that_raises_fails_the_run(tmp_path: Path) -> None:
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
 
 
-def test_a_daemon_that_cannot_keep_its_output_reports_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("process", ["coordinator", "worker-2"])
+def test_a_daemon_that_cannot_keep_its_output_reports_it(tmp_path: Path, process: str) -> None:
     # This is the process that the launcher starts, so that the run id is known in advance.
-    run_id = f"no-output-{os.getpid()}"
-    (tmp_path / "state/dimos/logs" / run_id / "stdio-coordinator.log").mkdir(parents=True)
+    run_id = f"no-output-{process}-{os.getpid()}"
+    (tmp_path / "state/dimos/logs" / run_id / f"stdio-{process}.log").mkdir(parents=True)
     read_fd, write_fd = os.pipe()
     with os.fdopen(read_fd) as pipe:
         try:
@@ -344,6 +345,15 @@ def test_a_worker_that_dies_is_logged_and_shown_by_status(tmp_path: Path) -> Non
 
         death = run.wait_for_record(WORKER_DIED, pid=worker)
         assert (death["pid"], death["signal"], death["modules"]) == (worker, "SIGSEGV", ["Faulty"])
+        wait_until(
+            lambda: any(
+                entry.pid == worker and entry.exit is not None
+                for state in RunState.load_all(run.log_dir)
+                for entry in state.workers
+            ),
+            timeout=HUNG_TEST_TIMEOUT,
+            message="Worker exit was not saved to the state file",
+        )
         status = run.cli("status")
         assert status.returncode == 1, status.stdout
         assert f"worker {death['worker_id']} (PID {worker}), SIGSEGV" in status.stdout
@@ -421,3 +431,15 @@ def test_a_pid_that_went_to_another_process_is_not_a_run(tmp_path: Path) -> None
                 assert other.poll() is None
             finally:
                 other.kill()
+
+
+def test_unloading_faulty_cancels_pending_timers(mocker: MockerFixture) -> None:
+    faulty = Faulty(stderr_after=60)
+    mocker.patch.object(faulty.tick, "subscribe")
+    try:
+        faulty.start()
+        [timer] = faulty._timers
+        assert timer.is_alive()
+    finally:
+        faulty.stop()
+    assert not timer.is_alive()

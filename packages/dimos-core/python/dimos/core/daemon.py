@@ -188,6 +188,7 @@ def run_coordinator(
     from dimos.memory.tap import recording
 
     os.environ[DIMOS_RUN_ID_ENV] = run_id
+    os.environ["DIMOS_RUN_LOG_DIR"] = os.path.abspath(log_dir)
     hangups: list[int] = []
 
     def note_hangup(signum: int, frame: object) -> None:

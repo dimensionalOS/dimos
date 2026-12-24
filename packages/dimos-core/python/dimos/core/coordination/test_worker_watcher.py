@@ -103,9 +103,10 @@ def _kill(worker: PythonWorker) -> None:
 
 
 def test_a_killed_worker_is_logged_and_listed(
-    manager: WorkerManagerPython, state_dir: Path
+    manager: WorkerManagerPython, state_dir: Path, request: pytest.FixtureRequest
 ) -> None:
     proxy = manager.deploy(SimpleModule, global_config, {"instance_name": "left/counter"})
+    request.addfinalizer(proxy.stop_rpc_client)
     [worker] = manager.workers
     running = WorkerState(id=worker.worker_id, pid=worker.started_pid, modules=["left/counter"])
     _wait_for_workers(state_dir, [running])
@@ -114,7 +115,9 @@ def test_a_killed_worker_is_logged_and_listed(
         os.kill(worker.started_pid, signal.SIGKILL)
         # The file is written after the record.
         wait_until(lambda: _listed(state_dir) != [running], timeout=5)
-    proxy.stop_rpc_client()
+    with pytest.raises(BrokenPipeError):
+        worker.deploy_module(SimpleModule, kwargs={"instance_name": "never-deployed"})
+    assert worker.instance_names == ["left/counter"]
 
     [death] = _deaths(logs)
     assert "OOM killer" in death.pop("hint")
@@ -336,3 +339,29 @@ def test_a_fragment_of_a_hosted_run_keeps_its_own_state_file(
 
     assert [path.name for path in state_dir.iterdir()] == ["state-host-a.json"]
     assert RunState.load_all(state_dir) == [RunState(host="host-a")]
+
+
+def test_a_stalled_state_write_cannot_hold_up_worker_shutdown(
+    manager: WorkerManagerPython, mocker: MockerFixture
+) -> None:
+    saving, release = threading.Event(), threading.Event()
+
+    def save(state: RunState, log_dir: Path) -> None:
+        saving.set()
+        assert release.wait(timeout=10.0)
+
+    mocker.patch.object(RunState, "save", autospec=True, side_effect=save)
+    mocker.patch("dimos.core.coordination.worker_watcher.DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
+    manager.start()
+    manager.add_workers(1)
+    [worker] = manager.workers
+    watcher = manager._watcher
+    assert watcher is not None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert saving.wait(timeout=5.0)
+            pool.submit(manager.stop).result(timeout=5.0)
+            assert worker.pid is None
+        finally:
+            release.set()
+            watcher._thread.join(timeout=5.0)

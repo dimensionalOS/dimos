@@ -612,8 +612,7 @@ coordinators[0].stop()
     try:
         result = subprocess.run(
             [sys.executable, "-c", code, str(stop_file), str(ready_file), run_id, shutdown],
-            # A hangup sends the output to this folder.
-            env=os.environ | {"DIMOS_RUN_LOG_DIR": str(tmp_path)},
+            env={key: value for key, value in os.environ.items() if key != "DIMOS_RUN_LOG_DIR"},
             capture_output=True,
             text=True,
             timeout=20,
@@ -1018,6 +1017,7 @@ def stopping_coordinator(
     mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> ModuleCoordinator:
     monkeypatch.setenv(DIMOS_RUN_ID_ENV, "starting")
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", "")
     coordinator = ModuleCoordinator()
     mocker.patch.object(ModuleCoordinator, "build", return_value=coordinator)
     mocker.patch.object(coordinator, "health_check", return_value=True)
@@ -1062,6 +1062,7 @@ def test_run_coordinator_stops_the_build_when_the_health_check_fails(mocker, mon
     coordinator.health_check.return_value = False
     mocker.patch("dimos.core.coordination.process_lifecycle.spawn_watchdog")
     monkeypatch.setenv("DIMOS_RUN_ID", "run-y")
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", "")
     build = "dimos.core.coordination.module_coordinator.ModuleCoordinator.build"
     with (
         mock.patch(build, return_value=coordinator),

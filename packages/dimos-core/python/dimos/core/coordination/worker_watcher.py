@@ -24,6 +24,7 @@ import signal
 import threading
 from typing import TYPE_CHECKING
 
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.run_state import (
     UNKNOWN_EXIT_CODE,
@@ -58,7 +59,7 @@ class WorkerWatcher:
         self._workers = workers
         # Held for a look, which the manager also asks for from its own threads.
         self._lock = threading.Lock()
-        self._exits: dict[PythonWorker, WorkerExit] = {}
+        self._exits: dict[PythonWorker, WorkerState] = {}
         # The forkserver reports the exit of a worker. These outlived it.
         self._orphans: set[PythonWorker] = set()
         self._written: RunState | None = None
@@ -70,12 +71,10 @@ class WorkerWatcher:
         self._thread.start()
 
     def stop(self) -> None:
-        os.write(self._wake_w, b"\0")
-        self._thread.join()
-        os.close(self._wake_r)
+        # EOF wakes the thread. A stalled state file must not prevent the
+        # manager from sending shutdown requests to the workers.
         os.close(self._wake_w)
-        # For a worker that died since the last look, such as one that took the build with it.
-        self.look()
+        self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
     def look(self) -> list[int]:
         """Report the workers that died, and return what to wait on for the others.
@@ -108,10 +107,15 @@ class WorkerWatcher:
             return sentinels
 
     def _run(self) -> None:
-        while True:
-            sentinels = self.look()
-            if self._wake_r in wait([*sentinels, self._wake_r], timeout=POLL_PERIOD_S):
-                return
+        try:
+            while True:
+                sentinels = self.look()
+                if self._wake_r in wait([*sentinels, self._wake_r], timeout=POLL_PERIOD_S):
+                    # Include any worker that died since the last look.
+                    self.look()
+                    return
+        finally:
+            os.close(self._wake_r)
 
     def _exit_code(self, worker: PythonWorker) -> int | None:
         """The exit code of a worker that is gone. 255 can stand for one that still runs."""
@@ -130,7 +134,9 @@ class WorkerWatcher:
             signal=_signal_name(code),
             time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         )
-        self._exits[worker] = how
+        self._exits[worker] = WorkerState(
+            id=worker.worker_id, pid=worker.started_pid, modules=worker.instance_names, exit=how
+        )
         hint = {}
         if how.signal == "SIGKILL":
             hint["hint"] = _SIGKILL_HINT
@@ -142,7 +148,7 @@ class WorkerWatcher:
             pid=worker.started_pid,
             exit_code=code,
             signal=how.signal,
-            modules=worker.instance_names,
+            modules=self._exits[worker].modules,
             **hint,
         )
 
@@ -153,11 +159,9 @@ class WorkerWatcher:
         state = RunState(
             host=state_host(),
             workers=[
-                WorkerState(
-                    id=worker.worker_id,
-                    pid=worker.started_pid,
-                    modules=worker.instance_names,
-                    exit=self._exits.get(worker),
+                self._exits.get(worker)
+                or WorkerState(
+                    id=worker.worker_id, pid=worker.started_pid, modules=worker.instance_names
                 )
                 for worker in workers
             ],

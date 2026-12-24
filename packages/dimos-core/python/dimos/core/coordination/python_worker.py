@@ -323,7 +323,6 @@ class PythonWorker:
 
         kwargs = dict(kwargs or {})
         module_id = _module_ids.next()
-        self._instance_names[module_id] = kwargs.get("instance_name") or module_class.__name__
         kwargs["g"] = global_config
 
         request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
@@ -331,6 +330,11 @@ class PythonWorker:
             payload = encode(request)
             with self._lock:
                 self._conn.send_bytes(payload)
+                # Failed sends never reached the worker. A crash during initialization
+                # should still name the module in the worker's exit record.
+                self._instance_names[module_id] = (
+                    kwargs.get("instance_name") or module_class.__name__
+                )
                 reply = self._conn.recv_bytes()
             response: WorkerResponse = decode(reply)
 
@@ -386,18 +390,11 @@ class PythonWorker:
         if self._conn is None:
             return
         self._console_off = True
-        try:
-            with self._lock:
-                _send(self._conn, SuppressConsoleRequest())
-                response: WorkerResponse = _recv(self._conn)
-            if response.error:
-                logger.warning(
-                    "Worker still prints to the console",
-                    worker_id=self._worker_id,
-                    error=response.error,
-                )
-        except (BrokenPipeError, EOFError, ConnectionResetError):
-            pass
+        with self._lock:
+            _send(self._conn, SuppressConsoleRequest())
+            response: WorkerResponse = _recv(self._conn)
+        if response.error:
+            raise RuntimeError(f"Worker {self.worker_id} failed to detach output: {response.error}")
 
     def shutdown(self) -> None:
         # Before asking, so that nobody takes the exit for a death.
