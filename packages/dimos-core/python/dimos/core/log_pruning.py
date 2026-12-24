@@ -155,12 +155,12 @@ def _changed_and_size(folder: Path) -> tuple[float, int] | None:
             path = os.path.join(parent, name)
             try:
                 stat = os.lstat(path)
-                # A SQLite recording can have any name. Its smallest page is 512 bytes.
-                if S_ISREG(stat.st_mode) and stat.st_size >= 512:
+                # Both the SQLite and MCAP recorders accept arbitrary filenames.
+                if S_ISREG(stat.st_mode) and stat.st_size >= 8:
                     with os.fdopen(
                         os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
                     ) as file:
-                        if file.read(16) == b"SQLite format 3\x00":
+                        if file.read(16).startswith((b"SQLite format 3\x00", b"\x89MCAP0\r\n")):
                             return None
             except OSError:
                 return None

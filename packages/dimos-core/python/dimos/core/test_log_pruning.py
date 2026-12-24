@@ -110,6 +110,18 @@ def test_a_run_folder_is_as_old_as_its_newest_file(logs: Path) -> None:
     assert folder.exists()
 
 
+def test_an_extensionless_mcap_recording_is_preserved(logs: Path) -> None:
+    folder = _run_folder(logs, "20260101-000000-aaaa-recorded", age=OLD_RUN)
+    recording = folder / "session"
+    recording.write_bytes(b"\x89MCAP0\r\n" + bytes(64))
+    _age(recording, OLD_RUN)
+    _age(folder, OLD_RUN)
+
+    prune_logs(logs)
+
+    assert recording.is_file()
+
+
 @pytest.mark.parametrize("filename", ["recording.sqlite", "observations"])
 def test_a_sqlite_recording_can_have_any_filename(logs: Path, filename: str) -> None:
     recorded = _run_folder(logs, "20260101-000000-aaaa-recorded", age=OLD_RUN)
