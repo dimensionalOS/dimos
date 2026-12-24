@@ -32,9 +32,10 @@ from dimos.utils.usd_utils.pxr import (
     frame_name,
     frame_path,
     load_pxr,
-    open_stage,
+    read_stage,
     unused_name,
 )
+from dimos.utils.usd_utils.read_cache import content_cached
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -54,10 +55,11 @@ _OUT_OF_PLANE = ("transZ", "rotX", "rotY")
 _AXIS_TOKENS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 
 
+@content_cached
 def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescription, ...]:
     """Every joint of the layer, then a fixed joint for each nested body no joint holds."""
     pxr = load_pxr()
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     links = _links_of(pxr, stage)
     default_prim = stage.GetDefaultPrim()
     world = frame_path(default_prim) if default_prim else None
@@ -72,7 +74,7 @@ def rigid_body_root(usd: str, root: Path | str | None = None) -> str:
     """The robot's base body (e.g. Go2 base_link, G1 pelvis): the rigid body that no joint or enclosing body holds."""
     # With none, the one body every joint hangs off.
     pxr = load_pxr()
-    stage = open_stage(usd, root=root)
+    stage = read_stage(usd, root=root)
     links = _links_of(pxr, stage)
     joints = _joint_prims(pxr, stage)
     held = {joint_body_frame(prim, "physics:body1") for prim in joints}

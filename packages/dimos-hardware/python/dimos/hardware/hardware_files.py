@@ -21,7 +21,7 @@ import posixpath
 
 from dimos.msgs.files.File import File
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import URL_PATTERN
+from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 
@@ -30,6 +30,8 @@ logger = setup_logger()
 HARDWARE_USD = "root.usda"
 # The folder every other provided file is named under, so none can be named root.usda.
 FILES = "files"
+# root.usda's customLayerData key: each provided file's uri -> "sha256:<hex>" of its bytes.
+FILE_VERSIONS = "dimos:fileVersions"
 
 
 class HardwareFiles:
@@ -70,6 +72,12 @@ class HardwareFiles:
         pxr.UsdUtils.ModifyAssetPaths(
             root, lambda name: _served(name, folder) if os.path.isabs(name) else name
         )
+        # Every provided file's sha256, so a fetcher keeps what it already has and asks only for what changed (a scene of 856 files, 646 MB, was sent whole on every start).
+        data = dict(root.customLayerData)
+        data[FILE_VERSIONS] = {
+            name: asset_hash(path.read_bytes()) for name, path in self._files.items()
+        }
+        root.customLayerData = data
         self._usd = str(root.ExportToString()).encode()
 
     def announcement(self) -> File:

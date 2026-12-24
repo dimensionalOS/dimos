@@ -1,0 +1,195 @@
+#usda 1.0
+(
+    defaultPrim = "pedestrian"
+    doc = "A walking person for navigation tests: a 1.75 m tall, 0.45 m wide body (two legs, a torso, a head) that slides and turns on three velocity servos (x, y, yaw) off an anchor welded to its mount, which is the floor under its feet."
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "pedestrian" (
+    kind = "component"
+)
+{
+    def Scope "Geometry"
+    {
+        reorder nameChildren = ["anchor", "x_link", "y_link", "body"]
+
+        def Xform "anchor" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
+            float physics:mass = 1
+        }
+
+        def Xform "x_link" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
+            float physics:mass = 1
+
+            # Damping 2000 N s/m brings its 72 kg to a commanded speed in ~36 ms, one or two world ticks.
+            def PhysicsPrismaticJoint "x" (
+                prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+            )
+            {
+                float drive:linear:physics:damping = 2000
+                float drive:linear:physics:stiffness = 0
+                float drive:linear:physics:targetPosition = 0
+                uniform token physics:axis = "X"
+                rel physics:body0 = </pedestrian/Geometry/anchor>
+                rel physics:body1 = </pedestrian/Geometry/x_link>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+
+        def Xform "y_link" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            float3 physics:diagonalInertia = (0.01, 0.01, 0.01)
+            float physics:mass = 1
+
+            def PhysicsPrismaticJoint "y" (
+                prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+            )
+            {
+                float drive:linear:physics:damping = 2000
+                float drive:linear:physics:stiffness = 0
+                float drive:linear:physics:targetPosition = 0
+                uniform token physics:axis = "Y"
+                rel physics:body0 = </pedestrian/Geometry/x_link>
+                rel physics:body1 = </pedestrian/Geometry/y_link>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+
+        # Its origin on the floor between its feet, facing +x; every shape clears the floor by 2 cm so only its servos move it.
+        def Xform "body" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            point3f physics:centerOfMass = (0, 0, 1)
+            float3 physics:diagonalInertia = (18, 18, 1.4)
+            float physics:mass = 70
+
+            def Capsule "left_leg" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
+                color3f[] primvars:displayColor = [(0.18, 0.2, 0.28)] (
+                    interpolation = "constant"
+                )
+                double radius = 0.08
+                double height = 0.72
+                uniform token axis = "Z"
+                double3 xformOp:translate = (0, 0.1, 0.46)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Capsule "right_leg" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
+                color3f[] primvars:displayColor = [(0.18, 0.2, 0.28)] (
+                    interpolation = "constant"
+                )
+                double radius = 0.08
+                double height = 0.72
+                uniform token axis = "Z"
+                double3 xformOp:translate = (0, -0.1, 0.46)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            # Shoulders and arms as one box, 0.45 m across.
+            def Cube "torso" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
+                color3f[] primvars:displayColor = [(0.25, 0.45, 0.7)] (
+                    interpolation = "constant"
+                )
+                double size = 1
+                double3 xformOp:translate = (0, 0, 1.18)
+                float3 xformOp:scale = (0.26, 0.45, 0.58)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def Sphere "head" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                # Touches nothing (rays and cameras still see it): a walker passes over uneven ground, and a robot has to sense it to keep clear.
+                int mjc:conaffinity = 0
+                int mjc:contype = 0
+                color3f[] primvars:displayColor = [(0.87, 0.67, 0.53)] (
+                    interpolation = "constant"
+                )
+                double radius = 0.11
+                double3 xformOp:translate = (0, 0, 1.64)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def PhysicsRevoluteJoint "yaw" (
+                prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+            )
+            {
+                float drive:angular:physics:damping = 40
+                float drive:angular:physics:stiffness = 0
+                float drive:angular:physics:targetPosition = 0
+                uniform token physics:axis = "Z"
+                rel physics:body0 = </pedestrian/Geometry/y_link>
+                rel physics:body1 = </pedestrian/Geometry/body>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+    }
+
+    def Scope "Physics"
+    {
+        # Forces past what its damping needs at a walk, so it holds its pace against a robot leaning on it; walls still stop it.
+        def MjcActuator "x"
+        {
+            custom token mjc:forceLimited = "true"
+            custom double mjc:forceRange:max = 4000
+            custom double mjc:forceRange:min = -4000
+            custom rel mjc:target = </pedestrian/Geometry/x_link/x>
+        }
+
+        def MjcActuator "y"
+        {
+            custom token mjc:forceLimited = "true"
+            custom double mjc:forceRange:max = 4000
+            custom double mjc:forceRange:min = -4000
+            custom rel mjc:target = </pedestrian/Geometry/y_link/y>
+        }
+
+        def MjcActuator "yaw"
+        {
+            custom token mjc:forceLimited = "true"
+            custom double mjc:forceRange:max = 200
+            custom double mjc:forceRange:min = -200
+            custom rel mjc:target = </pedestrian/Geometry/body/yaw>
+        }
+    }
+}

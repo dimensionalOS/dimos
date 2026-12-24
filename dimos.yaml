@@ -1302,6 +1302,11 @@ provides:
           name:
             type: string
             title: Name
+          aliases:
+            items:
+              type: string
+            type: array
+            title: Aliases
           kind:
             type: string
             enum:
@@ -1587,6 +1592,11 @@ provides:
           name:
             type: string
             title: Name
+          aliases:
+            items:
+              type: string
+            type: array
+            title: Aliases
           kind:
             type: string
             enum:

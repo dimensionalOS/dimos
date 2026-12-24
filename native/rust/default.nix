@@ -48,8 +48,9 @@ let
       name = (builtins.fromTOML (builtins.readFile (dir + "/Cargo.toml"))).package.name;
       # A crate under a vendor folder is third-party code: built, never linted or tested.
       vendored = builtins.elem "vendor" (lib.splitString "/" path);
-      # The PyO3 bindings are maturin builds for the interpreter uv resolves, so none is built here.
-      python = builtins.pathExists (dir + "/pyproject.toml");
+      # The PyO3 bindings are maturin builds for the interpreter uv resolves, so none is built here (a package's own crate sits beside its setuptools pyproject.toml).
+      python = builtins.pathExists (dir + "/pyproject.toml")
+        && ((builtins.fromTOML (builtins.readFile (dir + "/pyproject.toml"))).build-system.build-backend or null) == "maturin";
       specifics =
         if builtins.pathExists (dir + "/crate.nix") then
           import (dir + "/crate.nix") {
@@ -71,9 +72,11 @@ let
       (name: builtins.elem name [ "target" "build" "__pycache__" ] || lib.hasPrefix "result" name)
       (builtins.attrNames (builtins.readDir crate.dir))))
     workspace);
-  sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) leftovers; };
+  # Python beside a crate (a package's modules and tests, and the bytecode running them leaves in any __pycache__) is never read by its build, so editing or running it rebuilds nothing.
+  python = fs.unions (map (crate: fs.fileFilter (file: lib.any file.hasExt [ "py" "pyi" "pyc" ]) crate.dir) workspace);
+  sourceOf = paths: fs.toSource { inherit root; fileset = fs.difference (fs.unions paths) (fs.union leftovers python); };
   lockFiles = [ (root + "/Cargo.toml") (root + "/Cargo.lock") (root + "/crate-hashes.json") ];
-  crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) leftovers;
+  crateFiles = fs.difference (fs.unions (map (crate: crate.dir) workspace)) (fs.union leftovers python);
   src = sourceOf (lockFiles ++ [ crateFiles ]);
 
   # What crate2nix reads: the manifests and the lock as they are, and every other file as an empty one of

@@ -1,9 +1,9 @@
 # Python package boundaries
 
 The repository is a uv workspace. Its members each have a folder below `packages/`.
-Twenty-one are public: core, agents, arms, astar, contracts, control, drone, hardware,
-imitation, manipulation, mapping, models, navigation, orchestration, perception, robots,
-simulation, teleop, unitree, visualization and web. The twenty-second is the application,
+Twenty-three are public: core, agents, arms, astar, contracts, control, drone, hardware,
+imitation, m20, manipulation, mapping, models, navigation, orchestration, perception, robots,
+sim2, simulation, teleop, unitree, visualization and web. The twenty-fourth is the application,
 `packages/app/`, which is private. The root holds no Python code.
 A file belongs to the package whose folder holds it, and a package requires what its
 `pyproject.toml` names. The boundary test reads both and applies the rules below.
@@ -150,15 +150,17 @@ that move.
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
-| `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
+| `dimos-simulation` | `simulation` without the Habitat blueprints, the world of the Go2 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
+| `dimos-sim2` | `sim2`: worlds composed as USD on MuJoCo or DimSim, and the simulated bodies and sensors | hardware, mapping, simulation | mujoco, usd-core |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper (extra `whisper`) |
 | `dimos-teleop` | `teleop` without the process of a keyboard window | control | fastapi, pygame |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
-| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
+| `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, sim2, simulation | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | web | pymavlink |
 | `dimos-arms` | `robot/manipulators`, `robot/raw_robot_bridge.py` | control, manipulation | xArm, Piper and CAN SDKs |
-| `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint, the two simulations of the M20 in `simulation` | arms, control, hardware, mapping, navigation, orchestration, simulation | |
+| `dimos-m20` | `m20`: the Deep Robotics M20, its modules, their twins on sim2 and its blueprints | hardware, mapping, navigation, orchestration, sim2, simulation | onnxruntime (extra `onnx`) |
+| `dimos-robots` | the rest of `robot/` without the FlowBase keyboard blueprint | arms, control, hardware, mapping, navigation | |
 | `app`, private | `cloud`, `evals`, `experimental`, `e2e_tests`, `codebase_checks`, `message_codegen`, the gateway, the blueprints and demos that join packages, such as the five `habitat-*` blueprints in `simulation` and `coordinator-flowbase-keyboard-teleop` in `robot/flowbase` | everything | |
 
 The table names folders. For a single file, the package folder that holds it decides.
@@ -188,7 +190,8 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | `dimos-drone` | `drone-basic` | agents, mapping, models |
 | `dimos-unitree` | `unitree-go2-basic`, `unitree-go2`, `unitree-g1` (with the DDS extra) | agents, imitation, manipulation, models, orchestration, teleop, visualization, web |
 | `dimos-arms` | every `coordinator-*` and `*-planner-coordinator` blueprint | agents, hardware, imitation, simulation, teleop, visualization |
-| `dimos-robots` | `alfred-nav`, `m20`, `r1pro-coordinator` | visualization |
+| `dimos-m20` | `m20` | visualization |
+| `dimos-robots` | `alfred-nav`, `r1pro-coordinator` | visualization |
 
 - The viewer is optional for every package. With `--viewer none` the default blueprints load
   without it. A blueprint that only shows the robot, such as `go2-nav-viewer`, does not start
@@ -368,10 +371,9 @@ machine does not disturb it.
 1. It builds each package with `uv build --no-sources`: the sdist, the wheel from the sdist
    and the wheel from the tree. Both wheels must list the same files. No sdist holds a
    `node_modules` folder, the recordings that tests replay, or more than 40 MB unpacked. No
-   wheel holds a pointer of Git LFS in place of a file. The wheel of `dimos-robots` holds
-   the meshes of the M20, so fetch them first:
-   `git lfs pull --include="packages/*/python/**" --exclude=""`. The AppImage build fetches
-   the meshes itself.
+   wheel holds a pointer of Git LFS in place of a file, so fetch the LFS files of the
+   packages first: `git lfs pull --include="packages/*/python/**" --exclude=""`. The
+   AppImage build fetches them itself.
 2. No path is in two wheels. No wheel holds a test file, a second `__init__.py`, a `.lcm`
    file, a crate or a docs page. The wheel of `dimos-core` holds the class of every message
    definition.

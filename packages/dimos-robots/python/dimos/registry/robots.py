@@ -21,7 +21,6 @@ all_blueprints: dict[str, str] = {
     "alfred-mls-nav-lidar": "dimos.robot.diy.alfred.blueprints.alfred_mls_nav_lidar:alfred_mls_nav_lidar",
     "alfred-nav": "dimos.robot.diy.alfred.blueprints.alfred_nav:alfred_nav",
     "coordinator-flowbase": "dimos.robot.flowbase.blueprints.flowbase:coordinator_flowbase",
-    "m20": "dimos.robot.deeprobotics.m20.blueprints.m20:m20",
     "mid360-pointlio-ray-trace": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_ray_trace",
     "mid360-pointlio-voxels": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_voxels",
     "mid360-realsense-record": "dimos.robot.assembly.mid360_realsense_30:mid360_realsense_record",
@@ -35,28 +34,18 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "alfred-mount-tf": "dimos.robot.diy.alfred.mount_tf.AlfredMountTf",
-    "echo": "dimos.robot.deeprobotics.m20.hosts_smoke.Echo",
     "flow-base-connection": "dimos.robot.flowbase.connection.FlowBaseConnection",
     "flow-base-coordinator": "dimos.robot.flowbase.modules.flowbase_coordinator.FlowBaseCoordinator",
     "head-camera-info": "dimos.robot.galaxea.r1pro.head_cameras.HeadCameraInfo",
     "head-left-camera": "dimos.robot.galaxea.r1pro.head_cameras.HeadLeftCamera",
     "head-right-camera": "dimos.robot.galaxea.r1pro.head_cameras.HeadRightCamera",
-    "m20-camera-relay": "dimos.robot.deeprobotics.m20.camera.M20CameraRelay",
-    "m20-connection": "dimos.robot.deeprobotics.m20.connection.M20Connection",
-    "m20-controller": "dimos.robot.deeprobotics.m20.controller.module.M20Controller",
-    "m20-controller-client": "dimos.robot.deeprobotics.m20.controller.service.M20ControllerClient",
-    "m20-ctrl-mcu": "dimos.robot.deeprobotics.m20.ctrlmcu.module.M20CtrlMcu",
-    "m20-dock-detector": "dimos.robot.deeprobotics.m20.controller.dock_detector.M20DockDetector",
-    "m20-standing-joint-state": "dimos.robot.deeprobotics.m20.model.M20StandingJointState",
     "mid360-realsense-recorder": "dimos.robot.assembly.mid360_realsense_30.Mid360RealsenseRecorder",
     "mid360-realsense-static-tf": "dimos.robot.assembly.mid360_realsense_30.Mid360RealsenseStaticTf",
-    "ping": "dimos.robot.deeprobotics.m20.hosts_smoke.Ping",
     "r1-pro-connection": "dimos.robot.galaxea.r1pro.connection.R1ProConnection",
     "r1-pro-coordinator": "dimos.robot.galaxea.r1pro.coordinator.R1ProCoordinator",
     "r1-pro-head-depth": "dimos.robot.galaxea.r1pro.head_depth.R1ProHeadDepth",
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
-    "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
 }
 
 

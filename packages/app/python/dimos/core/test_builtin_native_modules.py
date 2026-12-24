@@ -43,7 +43,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
     monkeypatch.setattr(depth2depth_cloud, "l4t_release", lambda: release)
     monkeypatch.setattr(v4l2, "l4t_release", lambda: release)
     configs = {
-        "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
+        "dim_slam": dim_slam.DimSlamConfig,
         "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
         "v4l2_camera": v4l2.V4L2CameraConfig,
     }

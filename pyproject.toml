@@ -163,8 +163,10 @@ required-version = ">=0.9.25"
 package = false
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false, lcm-loader = false }
 constraint-dependencies = [
+    # mujoco-usd pins usd-core 25.11 where it installs; Python 3.14 has no 25.11 wheel, so it needs the release that has one.
+    "usd-core>=26.5; python_version >= '3.14'",
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
     # user installing fresh would receive).
@@ -207,6 +209,7 @@ dimos-core = { workspace = true }
 dimos-drone = { workspace = true }
 dimos-hardware = { workspace = true }
 dimos-imitation = { workspace = true }
+dimos-m20 = { workspace = true }
 dimos-manipulation = { workspace = true }
 dimos-mapping = { workspace = true }
 dimos-models = { workspace = true }
@@ -214,6 +217,7 @@ dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
 dimos-robots = { workspace = true }
+dimos-sim2 = { workspace = true }
 dimos-simulation = { workspace = true }
 dimos-teleop = { workspace = true }
 dimos-unitree = { workspace = true }
@@ -420,6 +424,11 @@ module = ["dimos.msgs.raw.*"]
 follow_imports = "skip"
 
 [[tool.mypy.overrides]]
+# sim2's world_msgs type modules exist only at import time (lcm-loader), so mypy finds no file for them.
+module = ["dimos.sim2.protocols.world_msgs.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["pydrake", "pydrake.*"]
 follow_imports = "skip"
 
@@ -482,6 +491,7 @@ ignore = [
     "*/Cargo.lock",
     # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
     "packages/dimos-robots/python/dimos/robot/*/*/assets/*.usda",
+    "packages/dimos-m20/python/dimos/m20/assets/*.usda",
     "packages/dimos-manipulation/python/dimos/manipulation/manipulation_module.py",
     "packages/dimos-manipulation/python/dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

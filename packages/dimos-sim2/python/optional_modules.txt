@@ -1,0 +1,2 @@
+# The modules of dimos-sim2 that do not import with only what dimos-sim2 declares, each
+# with the module it misses. Every other module of the wheel has to import.

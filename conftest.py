@@ -86,6 +86,17 @@ with suppress(ImportError, ValueError, OSError):
     if soft < target:
         resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
 
+# Render MuJoCo offscreen on Linux where libEGL is there: its GLFW default needs a display, macOS has no EGL and renders headless anyway.
+if platform.system() == "Linux" and not os.environ.get("MUJOCO_GL"):
+    from ctypes.util import find_library
+
+    if find_library("EGL"):
+        os.environ["MUJOCO_GL"] = "egl"
+
+# Drake before MuJoCo: on Linux, mujoco 4 loaded first breaks Drake's URDF parsing, and every test shares one process.
+with suppress(ImportError):
+    import pydrake.multibody.parsing  # noqa: F401
+
 from _pytest.mark.expression import Expression
 from dotenv import dotenv_values
 import pytest

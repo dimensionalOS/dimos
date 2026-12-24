@@ -134,14 +134,6 @@ dimos/perception/localize/module.py
 dimos/perception/stereo/rgbd_mesh.py
 dimos/protocol/tf/static_tf_publisher.py
 dimos/robot/assembly/mid360_realsense_30.py
-dimos/robot/deeprobotics/m20/camera.py
-dimos/robot/deeprobotics/m20/connection.py
-dimos/robot/deeprobotics/m20/controller/dock_detector.py
-dimos/robot/deeprobotics/m20/controller/module.py
-dimos/robot/deeprobotics/m20/controller/service.py
-dimos/robot/deeprobotics/m20/ctrlmcu/module.py
-dimos/robot/deeprobotics/m20/hosts_smoke.py
-dimos/robot/deeprobotics/m20/model.py
 dimos/robot/diy/alfred/mount_tf.py
 dimos/robot/drone/camera_module.py
 dimos/robot/drone/connection_module.py
@@ -211,7 +203,6 @@ dimos/simulation/engines/spec.py
 dimos/simulation/go2_sim/world.py
 dimos/simulation/habitat/blueprints.py
 dimos/simulation/habitat/connection.py
-dimos/simulation/m20_sim/world.py
 dimos/simulation/sim_world/world_spec.py
 dimos/teleop/hosted/arm_command.py
 dimos/teleop/hosted/camera_mux.py

@@ -156,10 +156,10 @@
             });
           };
 
-          # robots is built from its own folder too, and its build hook copies the M20 controller's configuration out of the crate: put it where an sdist has it
-          robotsControllerConfig = final: prev: {
-            dimos-robots = prev.dimos-robots.overrideAttrs (old: {
-              postPatch = (old.postPatch or "") + "cp ${workspaceRoot + "/packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"} dimos/simulation/m20_policy_sim/m20_controller.toml\n";
+          # m20 is built from its own folder too, and its build hook copies the controller's configuration out of the crate: put it where an sdist has it
+          m20ControllerConfig = final: prev: {
+            dimos-m20 = prev.dimos-m20.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp ${workspaceRoot + "/packages/dimos-m20/crates/dimos-m20-controller/m20_controller.toml"} dimos/m20/modules/controller/m20_controller.toml\n";
             });
           };
 
@@ -185,7 +185,7 @@
               fixups
               coreMessages
               webRelay
-              robotsControllerConfig
+              m20ControllerConfig
             ]
           );
 

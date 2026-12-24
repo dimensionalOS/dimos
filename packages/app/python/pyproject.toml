@@ -30,6 +30,7 @@ dependencies = [
     "dimos-drone==0.1.0",
     "dimos-hardware[oak]==0.1.0", # the Luxonis OAK cameras
     "dimos-imitation==0.1.0",
+    "dimos-m20[onnx]==0.1.0",
     "dimos-manipulation==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-models==0.1.0",
@@ -39,6 +40,7 @@ dependencies = [
     # Runtime, and so does the speech to text above. So that build is in every install.
     "dimos-perception[apriltag,spatial-memory]==0.1.0",
     "dimos-robots==0.1.0",
+    "dimos-sim2==0.1.0",
     "dimos-simulation==0.1.0",
     "dimos-teleop==0.1.0",
     "dimos-unitree==0.1.0",
@@ -155,6 +157,7 @@ DEP002 = [
     "dimos-drone",
     "dimos-hardware",
     "dimos-imitation",
+    "dimos-m20",
     "dimos-manipulation",
     "dimos-mapping",
     "dimos-models",
@@ -162,6 +165,7 @@ DEP002 = [
     "dimos-orchestration",
     "dimos-perception",
     "dimos-robots",
+    "dimos-sim2",
     "dimos-simulation",
     "dimos-teleop",
     "dimos-unitree",

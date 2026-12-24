@@ -14,19 +14,21 @@
 
 """DimSlam: odometry from any mix of lidars, IMUs, cameras and other odometry sources, fused in one filter.
 
-Wiring. Every sensor of a kind shares one input and is told apart by the frame_id its messages carry; tf must
-place each sensor's frame relative to ``output_frame_id`` (the body being tracked).
+Wiring. Every sensor of a kind shares one input and is told apart by the frame_id its messages carry. Every frame is a
+tf role declared in ``tf_frames_local`` (under the module's namespace, so each robot's dimSLAM gets its own frames): ``odom`` (the odometry's parent), ``body`` (the body being
+tracked), each sensor's ``frame`` and the optional ``rig`` and ``body_root``; it publishes ``odom -> body`` when
+``tf_edges`` declares it, and tf must place each sensor's frame relative to the body.
 
 - Lidar-inertial (no camera, runs on CPU-only boards): connect ``lidar`` (PointCloud2 with float32 x/y/z and a
   uint32 ``offset_time`` in ns after the stamp) and ``imu``; list each lidar in ``lidars`` and each IMU in ``imus``;
   leave ``camera_mode`` unset.
 - Camera (visual odometry): connect ``image`` and ``camera_info`` (and ``depth_image``/``depth_camera_info`` for
-  depth); set ``camera_mode`` and list the rig in ``cameras`` (or leave it empty to discover it from camera_info).
+  depth); set ``camera_mode`` and list the rig in ``cameras``.
   Add ``imu`` and ``imus`` for visual-inertial.
 - Camera + lidar: both of the above at once.
 - Other odometry (wheels, another SLAM): connect ``odom_sources`` and list each in ``odom_sources``.
 
-Outputs: ``odometry`` (and ``odom_frame_id`` -> ``output_frame_id`` on tf unless ``publish_tf`` is off),
+Outputs: ``odometry`` (and ``odom -> body`` on tf when declared),
 ``depth_cloud`` from depth images, and with ``deskew.enabled`` each lidar scan motion-corrected on
 ``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from (or labeled in) each deskewed scan: the
 native process fetches every hardware module's USD at or below its own namespace over zenoh (``usd-hardware-compose``,
@@ -35,10 +37,16 @@ namespaces read off tf's frames), composes them as sim2 does, and ``joint_state`
 Example, two lidars and one IMU::
 
     DimSlam.blueprint(
-        odom_frame_id="map",
-        output_frame_id="base_link",
-        lidars=[LidarConfig(frame_id="front_lidar"), LidarConfig(frame_id="rear_lidar")],
-        imus=[ImuConfig(frame_id="rear_lidar_imu", gyro_variance=1e-6, accel_variance=1e-4)],
+        tf_frames_local={
+            "odom": "map",
+            "body": "base_link",
+            "front_lidar": "front_lidar",
+            "rear_lidar": "rear_lidar",
+            "rear_lidar_imu": "rear_lidar_imu",
+        },
+        tf_edges=[("odom", "body")],
+        lidars=[LidarConfig(frame="front_lidar"), LidarConfig(frame="rear_lidar")],
+        imus=[ImuConfig(frame="rear_lidar_imu", gyro_variance=1e-6, accel_variance=1e-4)],
         publish_every=4,
     )
 """
@@ -53,7 +61,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig
-from dimos.core.stream import IO, In, Out
+from dimos.core.stream import In, Out
+from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport_factory import zenoh_prefix
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -61,7 +70,6 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.nvidia_env import driver_env, sdk_variant
 
@@ -84,7 +92,8 @@ REMOVED_FIELDS = {
 class CameraConfig(_Strict):
     """One camera, identified by the frame_id its images carry; a depth stream is a camera of its own."""
 
-    frame_id: str = ""
+    # tf role of the frame its images carry
+    frame: str = ""
     # the rig's images are already rectified (one flag for the whole rig, so the rig's cameras must agree)
     rectified: bool = True
     # raw depth units per metre (16-bit millimetre depth is 1000)
@@ -115,7 +124,8 @@ class Covariance(_Strict):
 class ImuConfig(_Strict):
     """One IMU, identified by the frame_id its samples carry; each keeps its own noise figures and estimated biases."""
 
-    frame_id: str = ""
+    # tf role of the frame its samples carry
+    frame: str = ""
     # rad^2/s^2 and m^2/s^4: variance of one gyro / accelerometer reading
     gyro_variance: float = 0.01
     accel_variance: float = 0.01
@@ -142,7 +152,8 @@ class ImuConfig(_Strict):
 class LidarConfig(_Strict):
     """One lidar, identified by the frame_id its scans carry."""
 
-    frame_id: str
+    # tf role of the frame its scans carry
+    frame: str
     # m^2: variance of one point's distance to its plane
     point_variance: float = 0.01
     # in this lidar's own scan periods: how long another lidar's scan waits for it
@@ -168,9 +179,10 @@ class LidarConfig(_Strict):
 class SourceConfig(_Strict):
     """One external odometry source, identified by the transform its messages carry (header.frame_id, child_frame_id)."""
 
-    parent_frame_id: str = ""
-    child_frame_id: str = ""
-    # pose: non-drifting world; twist: body velocity; pose_delta: drifting pose fused by motion (unset: pose if parent is odom_frame_id)
+    # tf roles of its messages' header.frame_id and child_frame_id
+    parent: str = ""
+    child: str = ""
+    # pose: non-drifting world; twist: body velocity; pose_delta: drifting pose fused by motion (unset: pose if parent is the odom role)
     kind: Literal["pose", "twist", "pose_delta"] | None = None
     pose_variances: Covariance = Field(default_factory=Covariance)
     # body frame
@@ -224,7 +236,7 @@ class DeskewConfig(_Strict):
     """Each lidar scan's points moved to where they lie at the scan's end, by the filter's pose at each point's time."""
 
     enabled: bool = False
-    # output: the body (output_frame_id) at the scan's end; odom: odom_frame_id; lidar: the scan's own lidar frame
+    # output: the body at the scan's end; odom: the odometry's frame; lidar: the scan's own lidar frame
     frame: Literal["output", "odom", "lidar"] = "output"
     # m: one point per cube of this side; 0 keeps every point
     voxel: float = Field(default=0.0, ge=0)
@@ -244,7 +256,7 @@ class BodyMaskConfig(_Strict):
     keep_s: float = Field(default=3.0, gt=0)
 
 
-class DimSlamConfig(NativeModuleConfig):
+class DimSlamConfig(NativeModuleConfig, TfModuleConfig):
     source_dir: str | None = "packages/dimos-mapping/crates/dim-slam-module"
     executable: str = "result/bin/dim_slam"
     # A literal so bin/native-modules can read it: CI builds `default`, which needs
@@ -258,12 +270,10 @@ class DimSlamConfig(NativeModuleConfig):
 
     # unset: no camera tracking (camera messages are dropped); multisensor is experimental
     camera_mode: Literal["mono", "stereo", "rgbd", "multisensor"] | None = None
-    # rig cameras first, then settings-only streams like depth (empty: found from camera_info, except multisensor)
+    # rig cameras first, then settings-only streams like depth
     cameras: list[CameraConfig] = Field(default_factory=list)
     # track on the GPU; off uses the CPU backend
     use_gpu: bool = True
-    # frame the camera rig is built in; empty means output_frame_id
-    rig_frame_id: str = ""
     # parent frame name for consumers of a loop-closed pose (nothing here publishes map -> odom)
     map_frame_id: str = "map"
     # ms: how far apart one frame set's stamps may be
@@ -276,15 +286,13 @@ class DimSlamConfig(NativeModuleConfig):
     speed_gate_max_linear: float = 5.0
     speed_gate_max_angular: float = 12.0
 
-    # frame the odometry is expressed in (its parent)
-    odom_frame_id: str = "odom"
-    # the body being tracked (its child); every sensor is placed relative to it by tf
-    output_frame_id: str = "base_link"
-    # publish odom_frame_id -> output_frame_id on tf; off when something else owns that transform
-    publish_tf: bool = True
+    # odom: the odometry's frame (its parent); body: the body tracked, every sensor placed relative to it; rig: the frame the camera rig is built in (unset: the body); body_root: the robot USD's root link (unset: the body); and each sensor's role
+    tf_frames_local: dict[str, str] = {"odom": "odom", "body": "base_link"}
+    # odom -> body published on tf; leave it out when something else owns that transform
+    tf_edges: list[tuple[str, str]] = [("odom", "body")]
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)
     publish_every: int = Field(default=1, ge=1)
-    # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last recent_window messages
+    # publish the estimate at the stamp of each input message in this tf role's frame; "" picks the frame with the most of the last recent_window messages
     publish_with: str = ""
     # input messages that pick the busiest frame, and sweeps that set a lidar's usual latency; smaller reacts sooner, larger is steadier
     recent_window: int = Field(default=128, ge=1)
@@ -339,25 +347,25 @@ class DimSlamConfig(NativeModuleConfig):
         return data
 
     @model_validator(mode="after")
-    def _multisensor_lists_its_rig(self) -> DimSlamConfig:
-        if self.camera_mode == "multisensor" and not self.cameras:
+    def _a_camera_rig_is_listed(self) -> DimSlamConfig:
+        if self.camera_mode is not None and not self.cameras:
             raise ValueError(
-                "camera_mode='multisensor' requires cameras; auto-discovery cannot know "
-                "how many cameras the rig has"
+                f"camera_mode={self.camera_mode!r} needs its cameras listed in `cameras` (each image stream's frame role), "
+                "so the frames it looks up in tf are declared"
             )
         return self
 
     @model_validator(mode="after")
     def _sensors_are_named_once(self) -> DimSlamConfig:
         for kind, frames in (
-            ("imus", [imu.frame_id for imu in self.imus]),
-            ("lidars", [lidar.frame_id for lidar in self.lidars]),
+            ("imus", [imu.frame for imu in self.imus]),
+            ("lidars", [lidar.frame for lidar in self.lidars]),
         ):
             for index, frame in enumerate(frames):
                 if not frame.strip():
-                    raise ValueError(f"{kind}[{index}] needs a frame_id")
+                    raise ValueError(f"{kind}[{index}] needs a frame")
             if len(set(frames)) != len(frames):
-                raise ValueError(f"{kind} repeat a frame_id: {frames}")
+                raise ValueError(f"{kind} repeat a frame: {frames}")
         return self
 
     @model_validator(mode="after")
@@ -369,14 +377,12 @@ class DimSlamConfig(NativeModuleConfig):
                 "which fuses the tracker in no dimension at all"
             )
         for index, source in enumerate(self.odom_sources):
-            if not source.parent_frame_id.strip() or not source.child_frame_id.strip():
-                raise ValueError(
-                    f"odom_sources[{index}] needs both parent_frame_id and child_frame_id"
-                )
+            if not source.parent.strip() or not source.child.strip():
+                raise ValueError(f"odom_sources[{index}] needs both parent and child")
             if not source.pose_variances.any_set() and not source.twist_variances.any_set():
                 raise ValueError(
-                    f"odom_sources[{index}] ({source.parent_frame_id!r} -> "
-                    f"{source.child_frame_id!r}) has every pose and twist variance at zero, "
+                    f"odom_sources[{index}] ({source.parent!r} -> "
+                    f"{source.child!r}) has every pose and twist variance at zero, "
                     "which fuses nothing; use a positive variance or drop the source"
                 )
         return self
@@ -385,9 +391,7 @@ class DimSlamConfig(NativeModuleConfig):
     def _sources_have_a_kind(self) -> DimSlamConfig:
         for source in self.odom_sources:
             if source.kind is None:
-                source.kind = (
-                    "pose" if source.parent_frame_id == self.odom_frame_id else "pose_delta"
-                )
+                source.kind = "pose" if source.parent == "odom" else "pose_delta"
         return self
 
     # where the native process fetches the robot's USDs (set at start): the zenoh session, key prefix and namespace
@@ -416,6 +420,11 @@ class DimSlamConfig(NativeModuleConfig):
             "keep_s": body_mask.keep_s,
         }
 
+    def to_config_dict(self) -> dict[str, Any]:
+        """Its fields for the process, and publish_tf: whether tf_edges declares odom -> body, the edge it publishes."""
+        publish_tf = ("odom", "body") in {tuple(edge) for edge in self.tf_edges}
+        return {**super().to_config_dict(), "publish_tf": publish_tf}
+
     @field_serializer("camera_mode")
     def _no_camera_as_empty(self, camera_mode: str | None) -> str:
         # the module reads an empty camera_mode as no cameras
@@ -429,6 +438,7 @@ class DimSlamConfig(NativeModuleConfig):
             self.build_command = f"{default}.{sdk_variant()}"
 
 
+@native_tf_module
 class DimSlam(NativeModule):
     """Odometry from lidars, IMUs, cameras and odometry sources; see the module docstring for wiring and config."""
 
@@ -454,7 +464,6 @@ class DimSlam(NativeModule):
     depth_cloud: Out[PointCloud2]
     # with deskew.enabled: one cloud per input scan, stamped at its end
     deskewed_cloud: Out[PointCloud2]
-    tf: IO[TFMessage]
 
     @rpc
     def start(self) -> None:

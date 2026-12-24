@@ -1,0 +1,93 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dimos-sim2"
+version = "0.1.0"
+description = "sim2, the simulator of DimOS: worlds composed as USD, its MuJoCo and DimSim backends, and the simulated sensors and bodies that run on them"
+readme = "README.md"
+requires-python = ">=3.10.12,<3.16,!=3.11.0,!=3.11.1,!=3.11.2,!=3.11.3"
+license = "Apache-2.0"
+authors = [
+    {name = "Dimensional Team", email = "build@dimensionalOS.com"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+# A package that this one requires sets the range of a library that it imports too. Such a
+# library is named here without one.
+dependencies = [
+    "dimos-contracts==0.1.0",
+    "dimos-core==0.1.0",
+    "dimos-hardware==0.1.0",
+    "dimos-mapping==0.1.0",
+    "dimos-simulation==0.1.0",
+    "cbor2",
+    "imagecodecs",
+    "matplotlib", # the traffic plots (traffic/plot.py)
+    "lcm-loader>=0.2.0", # the world messages, made at import time (protocols/world_msgs)
+    "mcap",
+    "mcap-ros2-support", # utils/label_points.py
+    "mujoco",
+    # MuJoCo's USD reader: the worlds are composed as USD and loaded straight into MuJoCo (4.0 needs Python 3.11).
+    "mujoco>=4.0.0; python_version >= '3.11'",
+    # mujoco-usd pins usd-core 25.11, which has no linux-aarch64 or Python 3.14 wheel; a robot does not run a simulation.
+    "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+    "numba",
+    "numpy",
+    # The markers of dimos-core.
+    "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
+    "open3d; platform_system != 'Linux' or platform_machine != 'aarch64' or python_version >= '3.13'",
+    "pydantic",
+    "reactivex",
+    "scipy",
+    "trimesh", # the street assets (utils/street_assets.py)
+    "usd-core>=23.11; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    "usd-core>=26.11; python_version >= '3.11' and sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+[project.urls]
+Homepage = "https://dimensional.org"
+Documentation = "https://docs.dimensional.org/"
+Repository = "https://github.com/dimensionalOS/dimos"
+Issues = "https://github.com/dimensionalOS/dimos/issues"
+
+[tool.hatch.build.targets.wheel]
+# By file type: a data file that code loads needs its type here. They are the USD of the
+# environments, sensors and test scenes, the USD schema with its plugin file, and the DimSim
+# world (a Deno program).
+include = [
+    "dimos/**/*.py",
+    "dimos/**/*.usda",
+    "dimos/sim2/protocols/schema/plugInfo.json",
+    "dimos/sim2/modules/dimsim/world/*",
+]
+exclude = ["**/test_*.py", "**/conftest.py"]
+
+[tool.deptry]
+known_first_party = ["dimos"]
+
+[tool.deptry.per_rule_ignores]
+# deptry takes every dimos.* module for this package.
+# mujoco-usd is the USD plugin of MuJoCo, which nothing imports by name.
+DEP002 = ["dimos-contracts", "dimos-core", "dimos-hardware", "dimos-mapping", "dimos-simulation", "usd-core", "mujoco-usd"]
+# Ignore both codes, so that what is installed cannot change the result.
+# - The test tools of the root project, which the tests run with.
+# - ultralytics (AGPL-3.0) labels points only when it is installed (utils/label_points.py).
+DEP001 = ["pytest", "ultralytics"]
+# And a test reads video with the PyAV of dimos-core.
+DEP003 = ["pytest", "ultralytics", "av"]
+
+[tool.deptry.package_module_name_map]
+# Keys match dependency spelling, including case, in this deptry release.
+# Explicit mappings also work when an optional dependency is not installed.
+lcm-loader = "lcm_loader"
+mcap-ros2-support = "mcap_ros2"
+mujoco-usd = "mujoco_usd"
+open3d-unofficial-arm = "open3d"
+usd-core = "pxr"

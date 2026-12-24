@@ -1,0 +1,10 @@
+package world_msgs;
+
+// One key of an entity's CBOR data: its USD path ("path"), its robot mark ("robot", "odom_frame"), an action it refused ("refused"), or anything a module set.
+struct CborKeyValue {
+    // 0 is the world.
+    int64_t entity_id;
+    string key;
+    int32_t value_length;
+    byte value[value_length];
+}

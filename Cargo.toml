@@ -20,6 +20,12 @@ members = [
     "packages/dimos-hardware/crates/dimos-v4l2-camera",
     "packages/dimos-hardware/crates/dimos-virtual-mid360",
     "packages/dimos-hardware/crates/dimos-yesense-imu",
+    "packages/dimos-m20/crates/dimos-m20",
+    "packages/dimos-m20/crates/dimos-m20-airy",
+    "packages/dimos-m20/crates/dimos-m20-controller",
+    "packages/dimos-m20/crates/dimos-m20-ctrlmcu",
+    "packages/dimos-m20/crates/dimos-m20-yesense-imu",
+    "packages/dimos-m20/crates/dimos-rockchip-h264-camera",
     "packages/dimos-mapping/crates/dim-slam-module",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
@@ -29,9 +35,13 @@ members = [
     "packages/dimos-navigation/crates/dimos-trajectory-follower",
     "packages/dimos-perception/crates/dimos-depth2depth-cloud",
     "packages/dimos-perception/crates/dimos-fiducial-detector",
-    "packages/dimos-robots/crates/dimos-m20-controller",
-    "packages/dimos-robots/crates/dimos-m20-ctrlmcu",
     "packages/dimos-robots/crates/dimos-r1pro-floor-prior",
+    "packages/dimos-sim2/crates/dimos-sim2",
+    "packages/dimos-sim2/crates/dimos-sim2-camera",
+    "packages/dimos-sim2/crates/dimos-sim2-imu",
+    "packages/dimos-sim2/crates/dimos-sim2-l1",
+    "packages/dimos-sim2/crates/dimos-sim2-livox",
+    "packages/dimos-sim2/crates/dimos-sim2-ray-scene",
     "packages/dimos-unitree/crates/dimos-go2-dds",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
@@ -39,6 +49,7 @@ members = [
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]
+dimos-hardware-loader = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-hardware-loader" }
 dimos-module = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module" }
 dimos-module-macros = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module-macros" }
 ahash = "0.8"

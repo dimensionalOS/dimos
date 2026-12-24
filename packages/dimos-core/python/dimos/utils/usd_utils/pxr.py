@@ -110,9 +110,49 @@ def layer_from(pxr: Pxr, usd: str, what: str, root: Path | str | None) -> Layer:
     return layer
 
 
+# Stage opens in flight in this process (thread, what, start), logged with any open's error to show which opens overlapped.
+_opening: dict[int, tuple[str, str, float]] = {}
+_opening_lock = Lock()
+
+
 def open_stage(usd: str, what: str = "a layer", root: Path | str | None = None) -> Stage:
+    import os
+    import threading
+    import time
+
     pxr = load_pxr()
-    return pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
+    me = threading.get_ident()
+    started = time.time()
+    with _opening_lock:
+        _opening[me] = (threading.current_thread().name, what, started)
+        overlapping = [entry for key, entry in _opening.items() if key != me]
+    try:
+        stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
+    except Exception as error:
+        with _opening_lock:
+            overlapping += [
+                entry for key, entry in _opening.items() if key != me and entry not in overlapping
+            ]
+        from dimos.utils.logging_config import setup_logger
+
+        setup_logger().error(
+            "a USD stage failed to open",
+            what=what,
+            root=str(root),
+            pid=os.getpid(),
+            thread=threading.current_thread().name,
+            seconds=round(time.time() - started, 3),
+            concurrent_opens=[
+                {"thread": name, "what": other, "since_s": round(started - since, 3)}
+                for name, other, since in overlapping
+            ],
+            error=str(error),
+        )
+        raise
+    finally:
+        with _opening_lock:
+            _opening.pop(me, None)
+    return stage
 
 
 def unused_name(name: str, taken: Callable[[str], bool] | set[str]) -> str:
@@ -123,3 +163,26 @@ def unused_name(name: str, taken: Callable[[str], bool] | set[str]) -> str:
     if isinstance(taken, set):
         taken.add(chosen)
     return chosen
+
+
+# The last few stages read_stage opened, by (sha256 of the layer text, root): a module's checks read its USD's frames, joints and edges in turn, each a full open of a scene of ~136k prims.
+_read_stages: dict[tuple[str, str], Stage] = {}
+_read_stages_lock = Lock()
+
+
+def read_stage(usd: str, what: str = "a layer", root: Path | str | None = None) -> Stage:
+    """open_stage for a caller that only reads: the same layer text (under the same root) opened once and shared, so it must not be edited."""
+    import hashlib
+
+    key = (hashlib.sha256(usd.encode()).hexdigest(), str(root))
+    with _read_stages_lock:
+        stage = _read_stages.get(key)
+        if stage is not None:
+            return stage
+    stage = open_stage(usd, what, root)
+    with _read_stages_lock:
+        _read_stages[key] = stage
+        # Only a few held, so a process that reads many USDs once does not keep them all.
+        while len(_read_stages) > 4:
+            _read_stages.pop(next(iter(_read_stages)))
+    return stage

@@ -107,14 +107,12 @@ def test_a_skeleton_whose_prims_declare_their_files_passes(tmp_path: Path) -> No
     assert usd_skeleton_problems(model) == []
 
 
-def test_a_prim_with_no_version_or_a_stale_one_is_told_the_version_to_set(tmp_path: Path) -> None:
-    mesh = asset_hash(_MESH.encode())
-    (missing,) = usd_skeleton_problems(_robot(tmp_path / "missing", _BODY))
-    assert "/robot/hull" in missing and "no assetInfo version" in missing and mesh in missing
+def test_no_version_is_needed_but_a_missing_file_is_reported(tmp_path: Path) -> None:
+    assert usd_skeleton_problems(_robot(tmp_path / "plain", _BODY)) == []
 
-    stale = asset_hash(b"an older mesh")
-    (problem,) = usd_skeleton_problems(_robot(tmp_path / "stale", _versioned(_BODY, "hull", stale)))
-    assert stale in problem and mesh in problem
+    model = _robot(tmp_path / "missing", _BODY)
+    (tmp_path / "missing" / "mesh.usda").unlink()
+    assert any("mesh.usda" in problem for problem in usd_skeleton_problems(model))
 
 
 def test_a_prim_naming_several_files_lists_each_hex_ordered_by_path(tmp_path: Path) -> None:
@@ -156,7 +154,7 @@ def test_time_samples_and_face_subsets_in_a_skeleton_layer(tmp_path: Path) -> No
     assert any("indices on /robot/faces" in problem for problem in problems)
 
 
-def test_a_layer_with_joints_is_skeleton_so_its_prims_declare_and_it_may_not_inline(
+def test_a_layer_with_joints_is_skeleton_so_it_may_not_inline(
     tmp_path: Path,
 ) -> None:
     joints = _JOINTS.replace(
@@ -176,9 +174,6 @@ def test_a_layer_with_joints_is_skeleton_so_its_prims_declare_and_it_may_not_inl
     assert any(
         "joints.usda is a skeleton layer but holds points on /leg/shin" in p for p in problems
     )
-    assert any(p.startswith("/robot/leg/shin names") for p in problems)
-    # The leg names a skeleton layer, which its version lists too.
-    assert any(p.startswith("/robot/leg names") for p in problems)
 
 
 def test_physics_applied_over_a_prim_whose_geometry_is_an_extra_is_allowed(
@@ -205,13 +200,14 @@ def test_joints_reached_through_an_extra_are_refused(tmp_path: Path) -> None:
     assert "joints.usda is an extra" in problem and "/leg/knee" in problem
 
 
-def test_an_extra_sublayered_is_refused_since_no_prim_can_declare_it(tmp_path: Path) -> None:
-    model = _robot(tmp_path, _versioned(_BODY, "hull", asset_hash(_MESH.encode())))
+def test_an_extra_sublayered_is_allowed_and_must_be_there(tmp_path: Path) -> None:
+    model = _robot(tmp_path, _BODY)
     base = tmp_path / "robot.usda"
     base.write_text(base.read_text().replace("(\n", "(\n    subLayers = [@materials.usda@]\n", 1))
+    assert usd_skeleton_problems(model) == []
 
-    (problem,) = usd_skeleton_problems(model)
-    assert "sublayers" in problem and "materials.usda" in problem
+    (tmp_path / "materials.usda").unlink()
+    assert any("materials.usda" in problem for problem in usd_skeleton_problems(model))
 
 
 def test_a_url_is_skipped(tmp_path: Path) -> None:
@@ -220,19 +216,12 @@ def test_a_url_is_skipped(tmp_path: Path) -> None:
     assert usd_skeleton_problems(model) == []
 
 
-def test_with_hashes_writes_each_version_and_given_hashes_are_still_checked(
-    tmp_path: Path,
-) -> None:
+def test_with_hashes_writes_each_version_and_keeps_given_hashes(tmp_path: Path) -> None:
     model = _robot(tmp_path, _BODY)
-    assert usd_skeleton_problems(model) != []
-    hashed = model.with_hashes()
-    assert usd_skeleton_problems(UsdModel.from_layer(hashed.usd, model.source_path)) == []
+    assert asset_hash(_MESH.encode()) in model.with_hashes().usd
 
     given = asset_hash(b"what the generator thought the mesh was")
-    trusted = model.with_hashes({"mesh.usda": given})
-    assert given in trusted.usd
-    (problem,) = usd_skeleton_problems(UsdModel.from_layer(trusted.usd, model.source_path))
-    assert given in problem and asset_hash(_MESH.encode()) in problem
+    assert given in model.with_hashes({"mesh.usda": given}).usd
 
 
 def test_with_hashes_hashes_once_per_model_pickled_or_not(tmp_path: Path) -> None:
@@ -253,15 +242,17 @@ def test_enforce_reports_without_waiting_on_the_report_and_only_on_failure(tmp_p
         release.wait()
         reported.append(report)
 
-    passing = enforce_usd_is_skeleton(_robot(tmp_path / "ok", _BODY).with_hashes(), on_fail)
-    failing = enforce_usd_is_skeleton(_robot(tmp_path / "bad", _BODY), on_fail)
+    passing = enforce_usd_is_skeleton(_robot(tmp_path / "ok", _BODY), on_fail)
+    bad = _robot(tmp_path / "bad", _BODY)
+    (tmp_path / "bad" / "mesh.usda").unlink()
+    failing = enforce_usd_is_skeleton(bad, on_fail)
     # Returned while on_fail is still blocked: the check runs on a thread of its own.
     assert not failing.done() and reported == []
     release.set()
 
     assert passing.result() == [] and len(failing.result()) == 1
     (report,) = reported
-    assert "robot.usda is not a skeleton USD (1 problem(s))" in report and "/robot/hull" in report
+    assert "robot.usda is not a skeleton USD (1 problem(s))" in report and "mesh.usda" in report
 
 
 def test_the_usd_itself_is_named_by_its_file_or_as_inline(tmp_path: Path) -> None:
@@ -354,5 +345,7 @@ def test_enforce_completes_its_future_even_when_on_fail_raises(tmp_path: Path) -
     def on_fail(report: str) -> None:
         raise RuntimeError("on_fail broke")
 
-    failing = enforce_usd_is_skeleton(_robot(tmp_path, _BODY), on_fail)
+    model = _robot(tmp_path, _BODY)
+    (tmp_path / "mesh.usda").unlink()
+    failing = enforce_usd_is_skeleton(model, on_fail)
     assert len(failing.result()) == 1

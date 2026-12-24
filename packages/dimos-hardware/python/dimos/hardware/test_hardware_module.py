@@ -287,7 +287,9 @@ def _loop_atoms(publish_dynamic_tf: list[str]) -> "list[BlueprintAtom]":
 
 
 def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
-    with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
+    with pytest.raises(
+        ValueError, match="already joined by 'left/arm/base' - 'left/arm' - 'left/arm/base/forearm'"
+    ):
         TfModule.blueprint_checks(_loop_atoms(publish_dynamic_tf=["arm/base/forearm"]))
 
 
