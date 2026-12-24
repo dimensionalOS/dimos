@@ -133,12 +133,13 @@ and must be lowercase kebab-case, for example `keyboard-teleop`.
 
 Heavy replay workloads can be unreliable over LCM UDP, which is one reason `zenoh` is the default transport; you can still force either path explicitly with `--transport=lcm` or `--transport=zenoh`.
 
-When `--daemon` is used, the process:
-1. Builds and starts all modules (foreground, so you see errors)
-2. Runs a health check (polls worker PIDs)
-3. Forks to background, writes a run registry entry
-4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
-5. Lets go of the terminal. From then on, what a process prints goes to its own file in the log folder of the run. See [`dimos log`](#dimos-log).
+With `--daemon`, the launcher waits while the background process builds and starts
+the modules. Startup errors appear in the launching terminal. A failed start exits
+with an error and releases its temporary resources. After a successful health check,
+the daemon registers the run and detaches from the terminal. Each process then
+writes its output to its own file in the run's log folder. See [`dimos log`](#dimos-log).
+The launcher prints the run ID, daemon PID, domain, log path, and the MCP endpoint
+when the stack provides one.
 
 A run stops its modules before it exits. That holds for Ctrl-C, for SIGTERM (`dimos stop`) and for SIGHUP. A foreground run gets SIGHUP when its terminal goes away, for example when an SSH connection drops. For the rest of the stop it prints to the files of a daemon. Under `nohup` it keeps running.
 

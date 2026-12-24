@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timezone
+import io
 import os
 from pathlib import Path
 import signal
@@ -47,7 +49,7 @@ from dimos.core.packages import install_command, missing_package
 from dimos.core.process_output import close_output
 from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
 from dimos.core.run_state import RunState
-from dimos.utils.cache import cache_usage_guard, cache_usage_locked
+from dimos.utils.cache import cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -252,7 +254,9 @@ def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None
 def run(
     ctx: typer.Context,
     robot_types: list[str] | None = typer.Argument(None, help="Blueprints or modules to run"),
-    daemon: bool = typer.Option(False, "--daemon", "-d", help="Run in background"),
+    daemon: bool = typer.Option(
+        False, "--daemon", "-d", help="Run in background and report startup errors"
+    ),
     disable: list[str] = typer.Option([], "--disable", help="Module names to disable"),
     choice: list[str] = typer.Option(
         [], "--choice", help="Select a blueprint alternative as NAME=OPTION; may be repeated"
@@ -534,8 +538,20 @@ def run(
             typer.echo("  Status:    dimos status")
             return
 
-        # Daemon grandchild: stdio still attached so build output streams.
+        # The re-executed daemon holds its own cache guard through @cache_usage_locked.
         started = False
+        status_closed = False
+
+        def report_status(payload: dict[str, Any]) -> None:
+            nonlocal status_closed
+            if status_closed:
+                return
+            status_closed = True
+            try:
+                write_daemon_status(status_fd, payload)
+            finally:
+                with suppress(OSError):
+                    os.close(status_fd)
 
         def ready(coordinator: ModuleCoordinator) -> None:
             nonlocal started
@@ -543,39 +559,41 @@ def run(
             coordinator.suppress_console()
             # Before the status, so that the launcher can report a failure.
             detach_stdio()
-            write_daemon_status(
-                status_fd,
+            report_status(
                 {
                     "ok": True,
                     "n_modules": coordinator.n_modules,
                     "pid": entry.pid,
                     "mcp_url": entry.mcp_url,
                     "domain_id": entry.domain_id,
-                },
+                }
             )
-            os.close(status_fd)
             started = True
 
         try:
-            # The launcher's exit released the pre-fork cache-usage marker (shared
-            # flock); hold a fresh one for the daemon's lifetime.
-            with cache_usage_guard():
-                _record(entry)
-                _run_registered(blueprint, parsed_config, entry, on_ready=ready)
+            _record(entry)
+            _run_registered(blueprint, parsed_config, entry, on_ready=ready)
         except Exception as exc:
-            if started:
+            if status_closed:
                 raise
-            if isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError)):
-                startup_error = str(exc)
-            else:
-                traceback.print_exc()
-                startup_error = f"{type(exc).__name__}: {exc}"
-            write_daemon_status(status_fd, {"ok": False, "error": startup_error})
-            sys.stderr.flush()
-            close_output()
-            # os._exit: never unwind the launcher's typer/atexit state in a
-            # forked image.
-            os._exit(1)
+            expected_error = isinstance(exc, (CoordinatorAlreadyRunningError, RecorderStartError))
+            startup_error = str(exc) if expected_error else f"{type(exc).__name__}: {exc}"
+            if not expected_error and sys.stderr is not None:
+                try:
+                    traceback.print_exc(file=sys.stderr)
+                    sys.stderr.flush()
+                except Exception:
+                    # Replace a broken stderr so shutdown flushing cannot turn exit 1 into 120.
+                    sys.stderr = io.StringIO()
+            report_status({"ok": False, "error": startup_error})
+            raise typer.Exit(1) from exc
+        finally:
+            if not status_closed:
+                status_closed = True
+                with suppress(OSError):
+                    os.close(status_fd)
+            if not started:
+                close_output()
     else:
         try:
             _record(entry)
