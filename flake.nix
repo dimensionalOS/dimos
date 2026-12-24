@@ -490,6 +490,9 @@
               [ -e "$lib" ] && ln -sf "$lib" "$NVIDIA_LIBS_DIR/" 2>/dev/null
             done
           fi
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            export DIMOS_LIBSECCOMP="${lib.getLib pkgs.libseccomp}/lib/libseccomp.so.2"
+          ''}
           export LD_LIBRARY_PATH="$NVIDIA_LIBS_DIR:${pkgs.lib.makeLibraryPath ldLibraryPackages}:$LD_LIBRARY_PATH"
           export DISPLAY=:0
           export GI_TYPELIB_PATH="${giTypelibPackagesString}:$GI_TYPELIB_PATH"
@@ -604,6 +607,8 @@
             '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               # the system libraries pip wheels (numpy, opencv, ...) expect, same set as the dev shell
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath ldLibraryPackages}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              # the arm program's sandbox starts with an empty environment, so it needs the absolute path
+              export DIMOS_LIBSECCOMP="${lib.getLib pkgs.libseccomp}/lib/libseccomp.so.2"
             '' + ''
               exec pytest "$@"
             '';

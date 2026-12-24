@@ -16,6 +16,7 @@
 # Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
+    "autoresearch-metal-sim": "dimos.autoresearch.blueprints.autoresearch:autoresearch_metal_sim",
     "coordinator-flowbase-keyboard-teleop": "dimos.robot.flowbase.blueprints.flowbase_keyboard_teleop:coordinator_flowbase_keyboard_teleop",
     "demo-agent-camera": "dimos.agents.blueprints.demo_agent_camera:demo_agent_camera",
     "demo-dim-slam-realsense": "dimos.mapping.dim_slam.demo_dim_slam_realsense:demo_dim_slam_realsense",
@@ -36,18 +37,21 @@ all_blueprints: dict[str, str] = {
 
 
 all_modules: dict[str, str] = {
+    "autoresearch-module": "dimos.autoresearch.mujoco.modules.module.AutoresearchModule",
     "depth-camera-feed": "dimos.perception.localize.demo_blueprints.xarm_feed.DepthCameraFeed",
     "desk-static-tf-module": "dimos.perception.fiducial.blueprints.desk_marker_tf.DeskStaticTfModule",
     "eval-module": "dimos.evals.module.EvalModule",
     "security-module": "dimos.experimental.security_demo.security_module.SecurityModule",
     "spot-high-level": "dimos.experimental.robot.bosdyn.spot.effectors.high_level.SpotHighLevel",
     "spot-recorder": "dimos.experimental.robot.bosdyn.spot.recorder.SpotRecorder",
+    "truth-scene-module": "dimos.autoresearch.mujoco.modules.truth_scene.TruthSceneModule",
     "world-belief-module": "dimos.experimental.world_belief.worldbelief_module.WorldBeliefModule",
     "world-belief-recorder": "dimos.experimental.world_belief.worldbelief_recorder.WorldBeliefRecorder",
 }
 
 
 all_commands: dict[str, str] = {
+    "autoresearch": "dimos.autoresearch.subcommands.autoresearch",
     "data": "dimos.cloud.subcommands.data",
     "evals": "dimos.evals.subcommands.evals",
     "login": "dimos.cloud.subcommands.login",

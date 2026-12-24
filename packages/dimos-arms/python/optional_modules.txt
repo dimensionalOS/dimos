@@ -12,6 +12,8 @@ dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop dimos.hardware.co
 dimos.robot.manipulators.dual_openyam.blueprints.learning_collection dimos.hardware.sensors.camera.module
 dimos.robot.manipulators.dual_openyam.blueprints.teleop dimos.teleop.webxr.extensions
 dimos.robot.manipulators.fr5.blueprints.teleop dimos.teleop.keyboard.keyboard_teleop_module
+dimos.robot.manipulators.makermods_metal.blueprints.sim dimos.simulation
+dimos.robot.manipulators.makermods_metal.mjcf dimos.simulation
 dimos.robot.manipulators.openarm.blueprints.mini_collection dimos.hardware.sensors.camera.module
 dimos.robot.manipulators.openarm.blueprints.mini_teleop dimos.hardware.controllers
 dimos.robot.manipulators.openarm.blueprints.teleop dimos.teleop.webxr.extensions

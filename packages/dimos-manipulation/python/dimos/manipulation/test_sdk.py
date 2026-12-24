@@ -400,6 +400,15 @@ def test_invalid_gripper_position_never_commands(arm, rpc, position):
     rpc.set_gripper_position.assert_not_called()
 
 
+@pytest.mark.parametrize("timeout", [0.05, 0.0, -1.0, np.nan, np.inf])
+def test_invalid_gripper_timeout_never_commands(arm, rpc, timeout):
+    with pytest.raises(ValueError, match="timeout"):
+        arm.close_gripper(timeout=timeout)
+
+    rpc.set_gripper_position.assert_not_called()
+    rpc.get_state.assert_not_called()
+
+
 def test_gripperless_arm_rejects_gripper_command(rpc):
     arm = Arm(rpc, replace(rpc.list_planning_groups.return_value[0], has_gripper=False))
 
@@ -407,6 +416,33 @@ def test_gripperless_arm_rejects_gripper_command(rpc):
         arm.open_gripper()
 
     rpc.set_gripper_position.assert_not_called()
+
+
+def _jaw_readings(rpc, openings):
+    snapshot = rpc.get_state.return_value
+    group = snapshot.groups["arm"]
+    rpc.get_state.side_effect = [
+        replace(snapshot, groups={"arm": replace(group, gripper_position=value)})
+        for value in openings
+    ]
+
+
+def test_gripper_returns_when_the_jaw_stops_on_an_object(arm, rpc):
+    # Closing from open, the jaw stops at 0.42 on the object instead of reaching 0.
+    _jaw_readings(rpc, [1.0, 0.8, 0.6, 0.42, 0.42, 0.42, 0.42])
+
+    arm.close_gripper()
+
+    assert rpc.get_state.call_count == 6
+
+
+def test_gripper_raises_timeout_while_the_jaw_still_moves(arm, rpc):
+    _jaw_readings(rpc, [1.0 - 0.01 * step for step in range(100)])
+
+    with pytest.raises(MotionError, match="still moving") as error:
+        arm.close_gripper(timeout=0.3)
+
+    assert error.value.result.status is ExecutionStatus.TIMED_OUT
 
 
 def test_gripper_failure_retains_result(arm, rpc):
@@ -417,6 +453,15 @@ def test_gripper_failure_retains_result(arm, rpc):
         arm.set_gripper_position(0.5)
 
     assert error.value.result is failure
+
+
+@pytest.mark.parametrize(("measured", "target"), [(0.42, 0.42), (-0.06, 0.0), (1.02, 1.0)])
+def test_hold_gripper_commands_the_measured_opening(arm, rpc, measured, target):
+    _jaw_readings(rpc, [measured])
+
+    assert arm.hold_gripper() is rpc.set_gripper_position.return_value
+
+    rpc.set_gripper_position.assert_called_once_with(target, planning_group="arm")
 
 
 def test_home_uses_server_preset_and_preserves_names(arm, rpc):

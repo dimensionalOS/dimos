@@ -16,12 +16,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import math
+import threading
+import time
 from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from dimos.manipulation.grasp_verification import GraspVerificationConfig, await_gripper_settle
 from dimos.manipulation.manipulation_spec import (
     CommandResult,
     ExecutionResult,
@@ -41,6 +46,17 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 if TYPE_CHECKING:
     from dimos.porcelain.dimos import Dimos
 
+# How long a gripper call waits for the jaw to stop, seconds.
+GRIPPER_TIMEOUT_S = 15.0
+# Time between jaw readings, seconds; the jaw is still when a reading moves under 0.005 of travel.
+GRIPPER_POLL_S = 0.1
+# A jaw that has not moved this long after a command is already where it stops, seconds.
+GRIPPER_BLOCKED_AFTER_S = 0.5
+# Openings closer than this are the same opening, as a fraction of travel.
+GRIPPER_STILL = 0.005
+# Time between the two readings that tell a resting jaw from a moving one, seconds.
+GRIPPER_REST_S = 0.02
+
 
 class MotionError(RuntimeError):
     """An SDK action failed; the original RPC result is available as ``result``.
@@ -58,6 +74,30 @@ class MotionError(RuntimeError):
         super().__init__(f"{operation}: {result}")
 
 
+class PlannedMotion:
+    """A validated pending plan and the operation to report if execution fails."""
+
+    def __init__(self, operation: str, result: PlanResult) -> None:
+        if not result.succeeded or result.plan is None:
+            raise MotionError(operation, result)
+        self.operation = operation
+        self.plan_id = result.plan.plan_id
+
+    def require_completed(self, result: ExecutionResult) -> ExecutionResult:
+        if result.status is not ExecutionStatus.COMPLETED:
+            raise MotionError(self.operation, result)
+        return result
+
+
+@dataclass(frozen=True)
+class _JawCommand:
+    """The last gripper command, with the target it replaced and the opening it was sent at."""
+
+    target: float
+    previous: float | None
+    before: float | None
+
+
 def _vector(values: ArrayLike, size: int, name: str) -> NDArray[np.float64]:
     if np.iscomplexobj(values):
         raise ValueError(f"{name} must contain real numbers")
@@ -71,14 +111,15 @@ class Arm:
     """A selected arm, borrowing a motion RPC proxy without owning its lifecycle.
 
     Use ``from_app`` for discovery. Moves block until physical completion and
-    raise ``MotionError`` on failure. Explicit planning, preview, nonblocking
-    execution, and cancellation remain on ``rpc``. The runtime has one shared
+    raise ``MotionError`` on failure. The plan methods leave a trajectory pending
+    for explicit execution through ``rpc``. The runtime has one shared
     pending plan and execution, so use one motion-commanding client per module.
     """
 
     def __init__(self, rpc: ManipulationSpec, info: PlanningGroupInfo) -> None:
         self.rpc = rpc
         self.info = info
+        self._jaw: _JawCommand | None = None
 
     @classmethod
     def from_app(
@@ -137,19 +178,20 @@ class Arm:
         timeout: float | None = None,
     ) -> ExecutionResult:
         """Plan and move to positions in group joint order; angular units are radians."""
+        return self._execute(self.plan_joints(positions, speed_scale=speed_scale), timeout)
+
+    def plan_joints(
+        self, positions: ArrayLike, *, speed_scale: float | None = None
+    ) -> PlannedMotion:
         values = _vector(positions, len(self.info.joint_names), "positions")
         target = JointState(name=list(self.info.joint_names), position=values.tolist())
-        return self._move_joint_target("move_joints", target, speed_scale, timeout)
+        return self._plan_joint_target("move_joints", target, speed_scale)
 
-    def _move_joint_target(
-        self,
-        operation: str,
-        target: JointState,
-        speed_scale: float | None,
-        timeout: float | None,
-    ) -> ExecutionResult:
+    def _plan_joint_target(
+        self, operation: str, target: JointState, speed_scale: float | None
+    ) -> PlannedMotion:
         plan = self.rpc.plan_to_joints({self.info.id: target}, speed_scale=speed_scale)
-        return self._execute(operation, plan, timeout)
+        return PlannedMotion(operation, plan)
 
     def move_pose(
         self,
@@ -164,6 +206,16 @@ class Arm:
         Omitting orientation preserves the current end-effector orientation.
         This targets an endpoint; use ``move_linear`` for a straight translation.
         """
+        plan = self.plan_pose(position, orientation=orientation, speed_scale=speed_scale)
+        return self._execute(plan, timeout)
+
+    def plan_pose(
+        self,
+        position: ArrayLike,
+        *,
+        orientation: ArrayLike | None = None,
+        speed_scale: float | None = None,
+    ) -> PlannedMotion:
         xyz = _vector(position, 3, "position")
         rotation = (
             self.pose().orientation
@@ -174,15 +226,22 @@ class Arm:
             raise ValueError("orientation must have nonzero norm")
         target = PoseStamped(frame_id="world", position=xyz, orientation=rotation)
         plan = self.rpc.plan_to_poses({self.info.id: target}, speed_scale=speed_scale)
-        return self._execute("move_pose", plan, timeout)
+        return PlannedMotion("move_pose", plan)
 
-    def _execute(self, operation: str, plan: PlanResult, timeout: float | None) -> ExecutionResult:
-        if not plan.succeeded or plan.plan is None:
-            raise MotionError(operation, plan)
-        result = self.rpc.execute(blocking=True, timeout=timeout, plan_id=plan.plan.plan_id)
-        if result.status is not ExecutionStatus.COMPLETED:
-            raise MotionError(operation, result)
-        return result
+    def _execute(self, plan: PlannedMotion, timeout: float | None) -> ExecutionResult:
+        result = self.rpc.execute(blocking=True, timeout=timeout, plan_id=plan.plan_id)
+        return plan.require_completed(result)
+
+    def plan_linear(self, dx: float, dy: float, dz: float) -> PlannedMotion:
+        delta = _vector((dx, dy, dz), 3, "delta")
+        result = self.rpc.move_linear(
+            dx=float(delta[0]),
+            dy=float(delta[1]),
+            dz=float(delta[2]),
+            planning_group=self.info.id,
+            plan_only=True,
+        )
+        return PlannedMotion("move_linear", result.plan)
 
     def move_linear(
         self,
@@ -228,24 +287,114 @@ class Arm:
             raise MotionError("cancel", result)
         return result
 
-    def set_gripper_position(self, position: float) -> CommandResult:
-        """Set normalized gripper travel: 0 closed, 1 open."""
+    def set_gripper_position(
+        self, position: float, *, timeout: float = GRIPPER_TIMEOUT_S
+    ) -> CommandResult:
+        """Move the gripper to ``position`` (0 closed, 1 open) and return once the jaw stopped.
+
+        The jaw has stopped when its measured opening reaches ``position`` or holds
+        still short of it, as when it closes on an object. Raises ``MotionError``
+        with a ``TIMED_OUT`` result if it is still moving after ``timeout`` seconds.
+        """
+        wait = self.start_gripper(position, timeout=timeout)
+        return wait()
+
+    def start_gripper(
+        self,
+        position: float,
+        *,
+        timeout: float = GRIPPER_TIMEOUT_S,
+        stop: threading.Event | None = None,
+    ) -> Callable[[], CommandResult]:
+        """Send the target and return a function that waits for the jaw to settle.
+
+        Setting ``stop`` keeps an unsent target from going out and ends the wait. Both
+        raise ``MotionError`` with an ``ABORTED`` result. ``hold_gripper`` stops the jaw.
+        """
         if not math.isfinite(position) or not 0.0 <= position <= 1.0:
             raise ValueError("Gripper position must be finite and between 0 and 1")
         if not self.info.has_gripper:
             raise ValueError(f"Arm {self.info.id!r} has no gripper")
-        result = self.rpc.set_gripper_position(position, planning_group=self.info.id)
+        if not math.isfinite(timeout):
+            raise ValueError("Gripper timeout must be finite")
+        verification = GraspVerificationConfig(timeout=timeout, poll_interval=GRIPPER_POLL_S)
+        before = self.state().gripper_position
+        aborted = ExecutionResult(ExecutionStatus.ABORTED, "the gripper call was stopped")
+        if stop is not None and stop.is_set():
+            raise MotionError("set_gripper_position", aborted)
+        result = self._command_jaw("set_gripper_position", position, before)
+
+        def wait() -> CommandResult:
+            settle = await_gripper_settle(
+                lambda: self.state().gripper_position,
+                position,
+                verification,
+                blocked_after=GRIPPER_BLOCKED_AFTER_S,
+                before=before,
+                stop=stop,
+            )
+            if not settle.settled:
+                if stop is not None and stop.is_set():
+                    raise MotionError("set_gripper_position", aborted)
+                raise MotionError(
+                    "set_gripper_position",
+                    ExecutionResult(
+                        ExecutionStatus.TIMED_OUT,
+                        f"jaw still moving after {timeout} s, last opening {settle.position}",
+                    ),
+                )
+            return result
+
+        return wait
+
+    def _command_jaw(self, operation: str, target: float, before: float | None) -> CommandResult:
+        replaced = self._jaw
+        # Kept if the reply is lost, since the controller may have latched the target.
+        self._jaw = _JawCommand(target, None if replaced is None else replaced.target, before)
+        result = self.rpc.set_gripper_position(target, planning_group=self.info.id)
         if not result.succeeded:
-            raise MotionError("set_gripper_position", result)
+            self._jaw = replaced
+            raise MotionError(operation, result)
         return result
 
-    def open_gripper(self) -> CommandResult:
-        """Open the gripper."""
-        return self.set_gripper_position(1.0)
+    def _opening(self) -> float:
+        opening = self.state().gripper_position
+        if opening is None:
+            raise RuntimeError(f"Gripper position is unavailable for arm {self.info.id!r}")
+        return opening
 
-    def close_gripper(self) -> CommandResult:
-        """Close the gripper."""
-        return self.set_gripper_position(0.0)
+    def _jaw_moved(self, opening: float) -> bool:
+        before = None if self._jaw is None else self._jaw.before
+        return before is None or abs(opening - before) > GRIPPER_STILL
+
+    def gripper_at_rest(self) -> bool:
+        """Whether the jaw has moved on its last command and then stopped by itself."""
+        opening = self._opening()
+        if not self._jaw_moved(opening):
+            return False
+        time.sleep(GRIPPER_REST_S)
+        return abs(self._opening() - opening) <= GRIPPER_STILL
+
+    def hold_gripper(self) -> CommandResult:
+        """Stop the jaw at its measured opening, which also ends its squeeze on an object.
+
+        A jaw that has not moved on its last command gets the target before it back
+        instead, so an object it already held stays gripped.
+        """
+        opening = target = self._opening()
+        if self._jaw is not None and self._jaw.previous is not None:
+            if not self._jaw_moved(opening):
+                target = self._jaw.previous
+        # The jaw can read slightly past either end of its travel.
+        return self._command_jaw("hold_gripper", min(max(target, 0.0), 1.0), opening)
+
+    def open_gripper(self, *, timeout: float = GRIPPER_TIMEOUT_S) -> CommandResult:
+        """Open the gripper fully; see ``set_gripper_position``."""
+        return self.set_gripper_position(1.0, timeout=timeout)
+
+    def close_gripper(self, *, timeout: float = GRIPPER_TIMEOUT_S) -> CommandResult:
+        """Close the gripper, onto an object if one is in the jaw; see ``set_gripper_position``."""
+        return self.set_gripper_position(0.0, timeout=timeout)
 
     def home(
         self, *, speed_scale: float | None = None, timeout: float | None = None
@@ -261,9 +410,10 @@ class Arm:
         timeout: float | None = None,
     ) -> ExecutionResult:
         """Move to an existing preset; fetch fresh values on every call."""
+        return self._execute(self.plan_preset(name, speed_scale=speed_scale), timeout)
+
+    def plan_preset(self, name: str, *, speed_scale: float | None = None) -> PlannedMotion:
         presets = self.state().joint_presets
         if name not in presets:
             raise ValueError(f"Unknown joint preset {name!r}; available: {sorted(presets)}")
-        return self._move_joint_target(
-            f"move_to_preset({name!r})", presets[name], speed_scale, timeout
-        )
+        return self._plan_joint_target(f"move_to_preset({name!r})", presets[name], speed_scale)
