@@ -29,6 +29,9 @@ Keep geometry local to its fitted pose. A marker origin represents the printed
 square, not the centre of its supporting surface. Check the original fit photos
 and the individual residuals in survey.json before attributing errors to a mesh.
 
+Open overview.jpg for a labelled sample of fit images across the sweep.
+Inspect individual original images and crops for details and measurements.
+
 1. Survey the room and record the source inventory **before** constructing the USD.
    Save inventory.json as a JSON object keyed by stable instance IDs. For example:
    `{"bin":{"description":"open box","views":["frame_00000008.jpg"],"prim":"/world/bin","support":"/world/table","note":"underside inferred"}}`.

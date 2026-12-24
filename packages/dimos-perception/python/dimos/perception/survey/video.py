@@ -388,6 +388,29 @@ def _label(tile: NDArray[np.uint8], text: str, origin: tuple[int, int], size: fl
     cv2.putText(tile, text, origin, cv2.FONT_HERSHEY_SIMPLEX, size, (205, 228, 237), 1, cv2.LINE_AA)
 
 
+def write_overview(capture: Path, fit: tuple[str, ...], output: Path) -> None:
+    """Index the sweep in a single vision-model image. Never sample outside the fit."""
+    # A 4 by 4 sheet fits in a 1536-pixel image without resampling the captions.
+    selected = np.linspace(0, len(fit) - 1, min(len(fit), 16), dtype=int)
+    cols = min(4, len(selected))
+    rows = (len(selected) + cols - 1) // cols
+    sheet = np.full((rows * 360, cols * 384, 3), (29, 23, 19), dtype=np.uint8)
+    for i, index in enumerate(selected):
+        name = fit[index]
+        frame = np.asarray(
+            cv2.imread(str(capture / "images" / name), cv2.IMREAD_REDUCED_COLOR_4), dtype=np.uint8
+        )
+        height, width = frame.shape[:2]
+        scale = min(376 / width, 326 / height)
+        tile = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        h, w = tile.shape[:2]
+        x, y = 384 * (i % cols), 360 * (i // cols)
+        top, left = y + (330 - h) // 2, x + (384 - w) // 2
+        sheet[top : top + h, left : left + w] = tile
+        _label(sheet, name, (x + 8, y + 350), 0.6)
+    output.write_bytes(cv2.imencode(".jpg", sheet)[1].tobytes())
+
+
 def _patch(frame: cv2.typing.MatLike, center: tuple[int, int]) -> NDArray[np.uint8]:
     """Enlarge a local image crop with absolute pixel rulers in the margins."""
     x, y = center

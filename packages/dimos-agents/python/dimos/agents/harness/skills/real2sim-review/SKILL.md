@@ -11,6 +11,9 @@ you have inspected the evidence yourself. No robot, downloads, uploads or other 
 Leave all held-out images for a later audit. Do not edit the inventory history, survey,
 fit panel, camera calibration, probe definitions or a saved review.
 
+Open overview.jpg for a labelled sample of fit images across the sweep.
+Inspect individual original images and crops for details and measurements.
+
 1. Read workspace.json and reviews/initial/{inventory,review}.json. Survey the original fit
    photos by zone. Find omissions before reading the model's list of parts. Reconcile
    independent observations with stable inventory IDs. Check uncertain and occluded items.

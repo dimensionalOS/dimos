@@ -331,6 +331,7 @@ dimos real2sim audit work refined walk.mp4 independent
 
 | Workspace file | What persists |
 | --- | --- |
+| `overview.jpg` | A labelled sample of up to 16 registered fit images across the video. Open the originals for detail. |
 | `workspace.json`, `cameras.usda` | Relative survey and capture locations, input hashes, fit panel and a separate stage with all registered fit cameras. The USD cameras use rectified optics. Original distortion remains in the survey. |
 | `inventory.json` | Stable instance IDs with descriptions and fit image names. Include a target prim, intended support and uncertainty where known. |
 | `build.py`, `tools/*.py`, `scene.usda` | Editable working source. See [the authoring library](real2sim-authoring.md) for measurements, contact and visual geometry, and sharing local helpers. |

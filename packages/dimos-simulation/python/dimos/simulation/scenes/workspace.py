@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.check_views import check_views
 from dimos.perception.survey.landmarks import Name
-from dimos.perception.survey.video import sha256
+from dimos.perception.survey.video import sha256, write_overview
 from dimos.simulation.scenes.author import new_stage
 from dimos.simulation.scenes.package import pack_scene
 from dimos.simulation.scenes.passage import Passage, PrimPath, probe
@@ -118,6 +118,7 @@ def start_workspace(
     for folder in ("tools", "probes", "reviews"):
         (root / folder).mkdir()
     _starter(root / "cameras.usda", photos)
+    write_overview(capture, photos.fit, root / "overview.jpg")
     report = survey / "survey.json"
     if report.exists():
         objects = json.loads(report.read_bytes())["alignment"].get("objects", {})

@@ -100,6 +100,10 @@ def test_camera_projection_and_fit_only(work: Path) -> None:
     )
     assert ((ndc[0] + 1) * 32, (1 - ndc[1]) * 32) == pytest.approx((39, 39))
     assert workspace.Workspace.load(work).views == ("frame_00000000.jpg",)
+    # Both fit views are indexed even when only one is graded. Exclude the third check view.
+    overview = np.asarray(cv2.imread(str(work / "overview.jpg")))
+    assert overview.shape == (360, 768, 3)
+    np.testing.assert_allclose(overview[165, [192, 576], 0], [0, 50], atol=2)
 
 
 def test_inventory_must_cite_registered_fit_observations(work: Path) -> None:
