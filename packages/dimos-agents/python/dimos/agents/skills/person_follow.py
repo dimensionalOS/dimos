@@ -15,7 +15,7 @@
 import base64
 from threading import Event, Lock, RLock, Thread
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from reactivex.disposable import Disposable
@@ -85,7 +85,7 @@ class PersonFollowSkillContainer(Module):
         self._tracker: EdgeTAMProcessor | None = None
         self._thread: Thread | None = None
         self._should_stop = Event()
-        self._stop_pending = False
+        self._stop_status: Literal["idle", "watchdog", "failed", "retrying"] = "idle"
         self._request_id = 0
         self._tool_request = 0
         self._follow_tool_lock = Lock()
@@ -156,10 +156,15 @@ class PersonFollowSkillContainer(Module):
         background_launched = False
         try:
             with self._lock:
+                # A timed-out watchdog owns the rebound movement token until
+                # it finishes sending the stop and closes the stream.
+                if self._stop_status == "watchdog":
+                    background_launched = True
+                    return "The previous tracker is still stopping."
                 # Joining an old tracker and opening the tool can both take time.
                 if request != self._request_id:
                     return "Following was cancelled."
-                if self._thread is not None:
+                if self._thread is not None or self._stop_status == "retrying":
                     return "The previous tracker is still stopping."
                 self._should_stop.clear()
                 latest_image = self._latest_image
@@ -208,10 +213,17 @@ class PersonFollowSkillContainer(Module):
         """
         request = self._stop_and_join()
         with self._lock:
-            if request == self._request_id and self._stop_pending:
-                with raise_on_publish_error():
-                    self.cmd_vel.publish(Twist.zero())
-                self._stop_pending = False
+            if request != self._request_id:
+                return "A newer request superseded this stop."
+            if self._stop_status in ("watchdog", "retrying"):
+                return "Stop requested. Zero velocity publication is still pending."
+            retry = self._stop_status == "failed"
+            if retry:
+                self._stop_status = "retrying"
+        if retry:
+            self._publish_stop()
+        if isinstance(self.cmd_vel.transport, ZenohTransport):
+            return "Following is off. Zenoh does not confirm delivery of the stop command."
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
@@ -273,11 +285,11 @@ class PersonFollowSkillContainer(Module):
                 return f"EdgeTAM failed to segment '{query}'."
 
             logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
-            self._stop_pending = False
             self._thread = Thread(
                 target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
             )
             self._thread.start()
+            self._stop_status = "watchdog"
 
         message = (
             "Found the person. Starting to follow. You can stop following by calling "
@@ -402,9 +414,8 @@ class PersonFollowSkillContainer(Module):
                     self._thread = None
         return request
 
-    def _send_stop_reason(self, query: str, reason: str) -> None:
-        # The tracker has stopped issuing commands. Keep movement until both attempts
-        # finish, but let shutdown and camera callbacks acquire the tracker lock.
+    def _publish_stop(self) -> None:
+        # Keep the tracker lock available to shutdown and camera callbacks.
         try:
             with raise_on_publish_error():
                 self.cmd_vel.publish(Twist.zero())
@@ -415,7 +426,15 @@ class PersonFollowSkillContainer(Module):
                     self.cmd_vel.publish(Twist.zero())
         except Exception:
             with self._lock:
-                self._stop_pending = True
+                self._stop_status = "failed"
+            raise
+        with self._lock:
+            self._stop_status = "idle"
+
+    def _send_stop_reason(self, query: str, reason: str) -> None:
+        try:
+            self._publish_stop()
+        except Exception:
             logger.exception("Could not publish zero velocity while stopping person follow")
             reason += ". Could not publish zero velocity"
         try:

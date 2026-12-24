@@ -293,7 +293,7 @@ def test_stopping_an_idle_follow_leaves_other_motion_alone(
 
 
 def test_follow_repeats_a_dropped_zero_before_releasing_movement(
-    ready_skill: FollowWithoutModels, mocker: MockerFixture
+    ready_skill: FollowWithoutModels, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = mocker.Mock()
     session = pool.acquire.return_value
@@ -319,6 +319,11 @@ def test_follow_repeats_a_dropped_zero_before_releasing_movement(
         assert sending.wait(timeout=5.0)
         assert ready_skill._lock.acquire(timeout=1.0)
         ready_skill._lock.release()
+        with monkeypatch.context() as patch:
+            patch.setattr("dimos.agents.skills.person_follow.DEFAULT_THREAD_JOIN_TIMEOUT", 0)
+            assert "pending" in ready_skill.stop_following()
+            assert "still stopping" in ready_skill.follow_person("replacement")
+            ready_skill._tools["follow_person"].rebind_acquire_token.assert_called_once()
     finally:
         resume.set()
     ready_skill.stop_following()
@@ -335,10 +340,15 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     driving = Event()
     received: list[Twist] = []
     offline = True
+    drop_next = use_zenoh
 
     def publish(command: Twist) -> None:
+        nonlocal drop_next
         if command.is_zero() and offline:
             raise OSError("velocity transport is offline")
+        if command.is_zero() and drop_next:
+            drop_next = False
+            return
         received.append(command)
         driving.set()
 
@@ -359,7 +369,11 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     assert "follow_person" not in ready_skill._tools
 
     offline = False
-    assert ready_skill.stop_following() == "Stopped following."
+    result = ready_skill.stop_following()
+    if use_zenoh:
+        assert "does not confirm delivery" in result
+    else:
+        assert result == "Stopped following."
     assert received[-1].is_zero()
     ready_skill.stop_following()
     assert sum(command.is_zero() for command in received) == 1
