@@ -296,6 +296,14 @@ class PhoneTeleopModule(Module):
             if sleep_time > 0:
                 self._stop_event.wait(sleep_time)
 
+        # Disengage before the server closes the socket. There is no next
+        # control tick, so finish the pending attempts here, within the join.
+        with self._lock:
+            self._drop_input()
+            for _ in range(self._stops_remaining):
+                time.sleep(min(period, 0.05))
+                self._publish_stop()
+
     def _control_tick(self) -> None:
         if self._stops_remaining:
             self._publish_stop()

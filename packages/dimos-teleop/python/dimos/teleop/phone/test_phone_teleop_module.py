@@ -246,3 +246,28 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         ]
         assert drive.linear.x > 0.0
         assert stop.is_zero() and retry.is_zero() and repeat.is_zero()
+
+
+def test_shutdown_retries_a_failed_disconnect_stop(mocker: MockerFixture) -> None:
+    module = PhoneTeleopModule()
+    received: list[TwistStamped] = []
+    failed = False
+
+    def send(command: TwistStamped) -> None:
+        nonlocal failed
+        if command.is_zero() and received and not received[-1].is_zero() and not failed:
+            failed = True
+            raise OSError("transient failure")
+        received.append(command)
+
+    mocker.patch.object(module, "_publish_msg", side_effect=send)
+    module._start_control_loop()
+    try:
+        with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+            _hold_and_tilt(phone.send_bytes, received)
+            module._stop_control_loop()
+    finally:
+        module.stop()
+    assert failed
+    assert received[-1].is_zero()
+    assert module._stops_remaining == 0
