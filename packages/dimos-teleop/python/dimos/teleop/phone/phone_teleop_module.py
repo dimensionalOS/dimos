@@ -167,11 +167,10 @@ class PhoneTeleopModule(Module):
         super().stop()
 
     def _engage(self) -> bool:
-        """Engage: capture current sensors as initial"""
-        if self._driver is None or self._driver.sensors is None:
+        """Engage using the neutral orientation from the button press."""
+        if self._driver is None or self._initial_sensors is None:
             logger.error("Engage failed: no sensor data yet")
             return False
-        self._initial_sensors = self._driver.sensors
         self._is_engaged = True
         logger.info("Phone teleop engaged")
         return True
@@ -179,7 +178,6 @@ class PhoneTeleopModule(Module):
     def _disengage(self) -> None:
         """Disengage: stop publishing"""
         self._is_engaged = False
-        self._initial_sensors = None
         logger.info("Phone teleop disengaged")
 
     def _drop_input(self, reason: str | None = None) -> None:
@@ -189,6 +187,7 @@ class PhoneTeleopModule(Module):
         would keep publishing the last twist.
         """
         self._driver = None
+        self._initial_sensors = None
         if self._is_engaged:
             if reason:
                 logger.warning("Phone teleop stops the robot", reason=reason)
@@ -235,6 +234,8 @@ class PhoneTeleopModule(Module):
                 if not phone.is_fresh(self.config.input_timeout_s):
                     return
                 self._driver = phone
+                # A pending stop can delay the first control tick past the next tilt.
+                self._initial_sensors = phone.sensors
             elif not held and self._driver is phone:
                 self._drop_input()
             phone.held = held

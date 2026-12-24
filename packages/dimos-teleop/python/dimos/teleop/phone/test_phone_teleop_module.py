@@ -248,6 +248,30 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         assert stop.is_zero() and retry.is_zero() and repeat.is_zero()
 
 
+def test_a_press_during_stop_retries_keeps_its_neutral_pose(
+    module: PhoneTeleopModule, mocker: MockerFixture
+) -> None:
+    phone = phone_teleop_module._PhoneInput()
+    send = mocker.patch.object(module, "_publish_msg")
+    with module._lock:
+        module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
+        module._on_button_bytes(phone, Bool(True).lcm_encode())
+        module._control_tick()
+        send.side_effect = OSError("stop failed")
+        module._on_button_bytes(phone, Bool(False).lcm_encode())
+        module._on_sensors_bytes(phone, TwistStamped(ts=2.0).lcm_encode())
+        module._on_button_bytes(phone, Bool(True).lcm_encode())
+        module._on_sensors_bytes(phone, TwistStamped(ts=3.0, linear=[0, -15, 0]).lcm_encode())
+        send.side_effect = None
+        module._control_tick()
+        module._control_tick()
+        module._control_tick()
+        assert send.call_args.args[0].linear.x == 0.5
+        module._on_sensors_bytes(phone, TwistStamped(ts=4.0).lcm_encode())
+        module._control_tick()
+        assert send.call_args.args[0].is_zero()
+
+
 @pytest.mark.parametrize("disconnect_first", [False, True])
 def test_shutdown_retries_a_failed_stop(mocker: MockerFixture, disconnect_first: bool) -> None:
     module = PhoneTeleopModule()
@@ -266,9 +290,11 @@ def test_shutdown_retries_a_failed_stop(mocker: MockerFixture, disconnect_first:
     try:
         with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
             _hold_and_tilt(phone.send_bytes, received)
-            if disconnect_first:
-                # Leave the failed disconnect stop pending until shutdown.
+            # Only shutdown may retry a stop from here on.
+            with module._lock:
                 mocker.patch.object(module, "_control_tick")
+                assert module._is_engaged and not failed
+            if disconnect_first:
                 phone.close()
                 wait_until(lambda: failed, timeout=5.0)
                 assert module._stops_remaining == 2
