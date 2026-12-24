@@ -30,6 +30,7 @@ from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, make_vector3
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.navigation.base import NavigationState
@@ -64,8 +65,12 @@ class StubSpatialMemory(Module):
 
 class StubNavigation(Module):
     @rpc
-    def set_goal(self, goal: PoseStamped) -> bool:
+    def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
         return True
+
+    @rpc
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        return GoalStatus(status=GoalStatus.LOST)
 
     @rpc
     def get_state(self) -> NavigationState:
@@ -84,7 +89,9 @@ class StubNavigation(Module):
         return False
 
     @rpc
-    def cancel_goal(self, reason: str = "cancel_goal RPC: cancellation requested") -> bool:
+    def cancel_goal(
+        self, reason: str = "cancel_goal RPC: cancellation requested", goal_id: str | None = None
+    ) -> bool:
         return True
 
 

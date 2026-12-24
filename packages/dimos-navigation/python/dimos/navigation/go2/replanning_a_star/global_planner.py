@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections import OrderedDict
 import math
 from threading import Event, RLock, Thread, current_thread
 import time
@@ -29,6 +30,8 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
@@ -41,6 +44,9 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
+
+# Zenoh retries for up to 120 s. We expect fewer than 1,000 goals per robot in that time.
+_GOAL_HISTORY_SIZE = 1_000
 
 
 class _GoalStatus(NamedTuple):
@@ -60,6 +66,7 @@ class GlobalPlanner(Resource):
     _current_goal: PoseStamped | None = None
     _plan_id: int = 0
     _goal_status = _GoalStatus()
+    _goal_id: str | None = None
     _thread: Thread | None = None
 
     _navigation_map: NavigationMap
@@ -120,6 +127,7 @@ class GlobalPlanner(Resource):
         self._stop_planner = Event()
         self._replan_event = Event()
         self._replan_reason = None
+        self._goal_statuses: OrderedDict[str, tuple[int, str]] = OrderedDict()
         self._reset_safe_goal_clearance()
 
     def start(self) -> None:
@@ -156,18 +164,45 @@ class GlobalPlanner(Resource):
         self._navigation_map.update(msg)
         self._navigation_map_near.update(msg)
 
-    def handle_goal_request(self, goal: PoseStamped) -> None:
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        # No lock, so a caller never waits for a velocity send.
+        status, text = self._goal_statuses.get(goal_id, (GoalStatus.LOST, "unknown goal ID"))
+        return GoalStatus(goal_id=GoalID(id=goal_id), status=status, text=text)
+
+    def _record_status(self, goal_id: str | None, status: int, text: str = "") -> None:
+        if goal_id is None:
+            return
+        self._goal_statuses[goal_id] = (status, text)
+        self._goal_statuses.move_to_end(goal_id)
+        if len(self._goal_statuses) > _GOAL_HISTORY_SIZE:
+            # Early cancels can fill the history while a goal is driving or stopping.
+            oldest = next(
+                key
+                for key, (status, _) in self._goal_statuses.items()
+                if status != GoalStatus.ACTIVE
+            )
+            del self._goal_statuses[oldest]
+
+    def handle_goal_request(self, goal: PoseStamped, goal_id: str | None = None) -> None:
         # dimos.navigation.spec.cancel_goal encodes cancellation as a NaN position.
         if all(math.isnan(value) for value in (goal.x, goal.y, goal.z)):
             self.cancel_goal()
             return
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
+            if goal_id in self._goal_statuses:
+                return
+            replaced_id, self._goal_id = self._goal_id, goal_id
+            self._record_status(goal_id, GoalStatus.ACTIVE)
             self._current_goal = goal
             self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
             current_odom = self._current_odom
-            plan_id = self._begin_plan()
+            try:
+                plan_id = self._begin_plan()
+            finally:
+                # The old goal has stopped driving by now.
+                self._record_status(replaced_id, GoalStatus.PREEMPTED, "replaced by another goal")
         self._plan_path(plan_id, goal, current_odom)
 
     def set_safe_goal_clearance(self, clearance: float) -> None:
@@ -184,15 +219,21 @@ class GlobalPlanner(Resource):
         arrived: bool = False,
         reason: str = "GlobalPlanner.cancel_goal: cancellation requested",
         failed: bool = False,
-    ) -> None:
+        goal_id: str | None = None,
+    ) -> bool:
         """Stop motion, retaining whether the goal failed or was externally cancelled."""
         with self._lock:
+            if goal_id is not None and goal_id != self._goal_id:
+                if goal_id not in self._goal_statuses:
+                    self._record_status(goal_id, GoalStatus.PREEMPTED, reason)
+                return False
+
             # Claim the terminal outcome once, even while the local controller
             # is still stopping. Later stop requests must preserve its reason.
             if self._current_goal is None:
                 if self._local_planner.get_state() != NavigationState.IDLE:
                     self._local_planner.stop_planning()
-                return
+                return False
 
             if not but_will_try_again or self._local_planner.get_state() != NavigationState.IDLE:
                 logger.info(
@@ -206,15 +247,22 @@ class GlobalPlanner(Resource):
             self._position_tracker.reset_data()
 
             plan_id = self._plan_id
+            ended_id = None
             if not but_will_try_again:
                 self._goal_status = _GoalStatus(stopping=True)
                 self._current_goal = None
+                ended_id, self._goal_id = self._goal_id, None
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
+            if arrived:
+                self._record_status(ended_id, GoalStatus.SUCCEEDED, "reached")
+            else:
+                status = GoalStatus.ABORTED if failed else GoalStatus.PREEMPTED
+                self._record_status(ended_id, status, reason)
             # A velocity subscriber can submit a new goal during the stop.
             if plan_id != self._plan_id:
-                return
+                return True
             if not but_will_try_again:
                 self._goal_status = _GoalStatus(
                     reached=arrived,
@@ -225,6 +273,7 @@ class GlobalPlanner(Resource):
 
             if not but_will_try_again:
                 self.goal_reached.on_next(Bool(arrived))
+            return True
 
     def set_replanning_enabled(self, enabled: bool) -> None:
         with self._lock:
@@ -287,6 +336,7 @@ class GlobalPlanner(Resource):
                 if self._local_planner.monitor_odometry():
                     self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
                     continue
+                plan_id = self._plan_id
                 current_goal = self._current_goal
                 current_odom = self._current_odom
 
@@ -318,7 +368,7 @@ class GlobalPlanner(Resource):
                     deviation=round(deviation, 2),
                     threshold=self._max_path_deviation,
                 )
-                self._replan_path("Robot veered off track")
+                self._replan_path("Robot veered off track", stopped_plan=plan_id)
                 last_stuck_check = time.perf_counter()
                 continue
 
@@ -347,7 +397,7 @@ class GlobalPlanner(Resource):
                 and self._position_tracker.is_stuck()
             ):
                 logger.info("Robot is stuck. Replanning.")
-                self._replan_path("Robot is stuck")
+                self._replan_path("Robot is stuck", stopped_plan=plan_id)
                 last_stuck_check = time.perf_counter()
 
     def _on_stopped_navigating(self, stop: tuple[int, StopMessage]) -> None:
@@ -435,7 +485,12 @@ class GlobalPlanner(Resource):
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)
                 return
-            self._local_planner.start_planning(result, plan_id)
+            try:
+                self._local_planner.start_planning(result, plan_id)
+            except Exception:
+                logger.exception("Controller failed to start")
+                self.cancel_goal(reason="GlobalPlanner: controller failed to start", failed=True)
+                return
             self.path.on_next(result)
 
     def _calculate_path(

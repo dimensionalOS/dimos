@@ -16,11 +16,14 @@ from collections.abc import Iterator
 import difflib
 from itertools import count
 import math
+from threading import Event
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.coordination.blueprints import DisabledModuleProxy
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -28,6 +31,8 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star import global_planner
@@ -126,8 +131,8 @@ def test_move_to_reports_failed_turn_reason(
     log = mocker.spy(global_planner.logger, "info")
     set_goal = navigation.set_goal
 
-    def fail_turn(goal: PoseStamped) -> bool:
-        set_goal(goal)
+    def fail_turn(goal: PoseStamped, goal_id: str) -> bool:
+        set_goal(goal, goal_id)
         # Exercise both immediate cancellation and exhaustion of real retries.
         for _ in range(attempts):
             planner._handle_stop_message(planner._plan_id, stop_message)
@@ -199,7 +204,7 @@ def test_move_to_reports_external_cancellation(
     }
 
     def cancel_during_wait(seconds):
-        if seconds == 1.0:
+        if seconds == 0.1:
             planner._local_planner._change_state("path_following")
             assert navigation.get_state() == NavigationState.FOLLOWING_PATH
             navigation._on_stop_movement(Bool(False))
@@ -275,3 +280,148 @@ def test_move_to_relative_turn_in_place() -> None:
     goal = _goal_pose(_pose(0, 0, 90), 0, 0, -90, relative=True)
     assert _xy(goal) == pytest.approx((0, 0))
     assert _yaw_deg(goal) == pytest.approx(0)
+
+
+@pytest.fixture
+def move_clock(navigation: ReplanningAStarPlanner, mocker: MockerFixture) -> Mock:
+    mocker.patch.object(navigation._planner, "_calculate_path", return_value=Path())
+    mocker.patch.object(LocalPlanner, "start_planning")
+    tf = mocker.patch.object(UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock)
+    tf.return_value.get.return_value = Transform()
+    clock = mocker.patch.object(unitree_skill_container, "time")
+    clock.monotonic.side_effect = count()
+    return clock
+
+
+def test_move_to_with_disabled_planner(
+    skill: UnitreeSkillContainer, move_clock: Mock, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(skill, "_navigation", DisabledModuleProxy("NavigationInterfaceSpec"))
+    assert skill.move_to(x=3) == "Navigation is unavailable."
+    move_clock.sleep.assert_not_called()
+
+
+def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: Mock) -> None:
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    navigation.set_goal(goal, "current")
+    for i in range(1000):
+        assert not navigation.cancel_goal("stop", str(i))
+    assert navigation.get_goal_status("0").status == GoalStatus.LOST
+    report = navigation.get_goal_status("1")
+    assert (report.status, report.text) == (GoalStatus.PREEMPTED, "stop")
+    navigation.set_goal(goal, "1")
+    assert navigation.get_goal_status("current").status == GoalStatus.ACTIVE
+
+    during_stop: list[int] = []
+
+    def on_stop(twist: Twist) -> None:
+        navigation.cancel_goal("stop", "late")  # The history is full.
+        during_stop.append(navigation.get_goal_status("current").status)
+
+    with navigation._planner.cmd_vel.subscribe(on_stop):
+        navigation.set_goal(goal, "next")
+    assert during_stop == [GoalStatus.ACTIVE]  # Not replaced until it has stopped driving.
+    navigation.set_goal(goal, "current")  # Retry just after replacement at capacity.
+    assert navigation.get_goal_status("current").status == GoalStatus.PREEMPTED
+    assert navigation.get_goal_status("next").status == GoalStatus.ACTIVE
+
+
+def test_a_retry_learns_that_the_goal_failed_to_start(
+    navigation: ReplanningAStarPlanner, mocker: MockerFixture
+) -> None:
+    search = mocker.patch.object(navigation._planner, "_calculate_path", side_effect=OSError)
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    navigation.set_goal(goal, "goal")
+    # Zenoh sends a call again when its answer gets lost.
+    navigation.set_goal(goal, "goal")
+    search.assert_called_once()
+    report = navigation.get_goal_status("goal")
+    assert report.status == GoalStatus.ABORTED
+    assert report.text == "GlobalPlanner: route calculation failed"
+
+
+@pytest.mark.parametrize("step", [1, 51], ids=["poll", "at_deadline"])
+def test_move_to_reports_replacement(
+    skill: UnitreeSkillContainer, navigation: ReplanningAStarPlanner, move_clock: Mock, step: int
+) -> None:
+    def replace(seconds: float) -> None:
+        move_clock.sleep.side_effect = lambda _: navigation._planner.cancel_goal(arrived=True)
+        assert skill.move_to(x=3).startswith("Navigation goal reached")
+
+    move_clock.monotonic.side_effect = count(0, step)
+    move_clock.sleep.side_effect = replace
+    assert skill.move_to(x=3).startswith("Navigation cancelled: replaced by another goal")
+
+
+def test_move_to_lets_a_long_drive_carry_on(
+    skill: UnitreeSkillContainer,
+    navigation: ReplanningAStarPlanner,
+    move_clock: Mock,
+    mocker: MockerFixture,
+) -> None:
+    poll = mocker.spy(navigation, "get_goal_status")
+    cancel = mocker.spy(navigation, "cancel_goal")
+    tf = mocker.patch.object(UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock)
+    uphill = Transform(translation=Vector3(1.0, 0.0, 2.0))
+    tf.return_value.get.side_effect = [Transform(), uphill, Transform(), Transform()]
+    move_clock.monotonic.side_effect = [0.0, 99.0, 100.0]
+    assert skill.move_to(x=3) == (
+        "Navigation is still in progress, 2.0 m from the goal. "
+        "Robot is at x=1.00 y=0.00 heading=0deg; goal was x=3.00 y=0.00 heading=0deg."
+    )
+    cancel.assert_not_called()
+    first = poll.call_args.args[0]
+    assert navigation.get_goal_status(first).status == GoalStatus.ACTIVE
+
+    # A second call for the same goal takes over from the first.
+    move_clock.monotonic.side_effect = count()
+    move_clock.sleep.side_effect = lambda _: navigation._planner.cancel_goal(arrived=True)
+    assert skill.move_to(x=3).startswith("Navigation goal reached")
+
+
+@pytest.mark.parametrize("while_driving", [True, False], ids=["wait", "long_drive_answer"])
+def test_move_to_cancels_its_goal_when_interrupted(
+    skill: UnitreeSkillContainer,
+    navigation: ReplanningAStarPlanner,
+    move_clock: Mock,
+    mocker: MockerFixture,
+    while_driving: bool,
+) -> None:
+    poll = mocker.spy(navigation, "get_goal_status")
+    cancel_goal = navigation.cancel_goal
+    answered, cancelled = Event(), Event()
+
+    def cancel_after_answer(**kwargs: str) -> bool:
+        # The planner may be gone, so the call must not wait for this.
+        assert answered.wait(5)
+        result = cancel_goal(**kwargs)
+        cancelled.set()
+        return result
+
+    cancel = mocker.patch.object(navigation, "cancel_goal", side_effect=cancel_after_answer)
+    if while_driving:
+        move_clock.sleep.side_effect = KeyboardInterrupt
+    else:
+        move_clock.monotonic.side_effect = [0.0, 100.0]
+        skill.tfbuffer.get.side_effect = [Transform(), KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        skill.move_to(x=3)
+    answered.set()
+    assert cancelled.wait(5)
+    cancel.assert_called_once()
+    goal_id = cancel.call_args.kwargs["goal_id"]
+    poll.assert_called_once_with(goal_id)
+    # A retried set_goal after cancellation must not restart motion.
+    navigation.set_goal(PoseStamped(position=[3.0, 0.0, 0.0]), goal_id)
+    assert navigation.get_goal_status(goal_id).status == GoalStatus.PREEMPTED
+
+
+def test_move_to_waits_through_a_long_idle_replan(
+    skill: UnitreeSkillContainer, navigation: ReplanningAStarPlanner, move_clock: Mock
+) -> None:
+    def poll(seconds: float) -> None:
+        if move_clock.sleep.call_count == 5:  # One simulated second per poll, idle throughout.
+            navigation._planner.cancel_goal(arrived=True)
+
+    move_clock.sleep.side_effect = poll
+    assert skill.move_to(x=3).startswith("Navigation goal reached")
