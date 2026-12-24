@@ -14,7 +14,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Iterator
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 import logging
 from queue import Queue
 import threading
@@ -151,6 +151,38 @@ def test_concurrent_stops_let_main_tear_down():
     assert second_saw_teardown is True
 
 
+@pytest.mark.parametrize("late_yield", [False, True])
+def test_stop_interrupts_main_setup_and_waits_for_cleanup(late_yield: bool) -> None:
+    starting = threading.Event()
+    events: list[str] = []
+
+    class Waiting(Module):
+        async def main(self) -> AsyncIterator[None]:
+            try:
+                starting.set()
+                try:
+                    await asyncio.wait_for(asyncio.Event().wait(), timeout=10.0)
+                except asyncio.CancelledError:
+                    if not late_yield:
+                        raise
+                yield
+                events.append("teardown")
+            finally:
+                await asyncio.sleep(0)
+                events.append("closed")
+
+    module = Waiting()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        started = pool.submit(module.start)
+        try:
+            assert starting.wait(timeout=5.0)
+        finally:
+            module.stop()
+        with pytest.raises(CancelledError):
+            started.result(timeout=5.0)
+        assert events == (["teardown", "closed"] if late_yield else ["closed"])
+
+
 class NoYieldMain(Module):
     async def main(self) -> AsyncIterator[None]:
         # Lexically contains yield (so isasyncgenfunction is True), but runtime
@@ -243,7 +275,7 @@ def test_main_setup_error_propagates_from_start():
     m = SetupErrorMain()
     with pytest.raises(RuntimeError, match="setup failure"):
         m.start()
-    # Generator was never stored, so stop() should not try to drive teardown.
+    # A failed generator must not run the code after the yield.
     m.stop()
     assert m.teardown_ran is False
 

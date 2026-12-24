@@ -179,6 +179,8 @@ class ModuleBase(Configurable, CompositeResource):
     _loop_lock: threading.Lock
     _loop_thread_timeout: float = 2.0
     _main_gen: AsyncGenerator[None, None] | None = None
+    _main_setup: asyncio.Task[None] | None = None
+    _main_stopping: bool = False
     _tools: dict[str, Any]
     _tools_lock: threading.Lock
 
@@ -683,27 +685,37 @@ class ModuleBase(Configurable, CompositeResource):
                 f"{type(self).__name__}.main must be an `async def` with exactly "
                 "one `yield` (an async generator function)"
             )
-        loop = self._loop
-        if loop is None or not loop.is_running():
-            raise RuntimeError(f"{type(self).__name__}._loop is not running")
         gen = main_fn(self)
-        try:
-            asyncio.run_coroutine_threadsafe(gen.__anext__(), loop).result()
-        except StopAsyncIteration:
-            raise RuntimeError(
-                f"{type(self).__name__}.main must contain exactly one `yield` (found none)"
-            ) from None
-        except BaseException:
+
+        async def setup() -> None:
+            self._main_setup = asyncio.current_task()
             try:
-                asyncio.run_coroutine_threadsafe(gen.aclose(), loop).result()
-            except BaseException:
-                pass
-            raise
-        self._main_gen = gen
+                await gen.__anext__()
+                if self._main_stopping:
+                    # A generator can catch cancellation and still yield. Do not
+                    # bind handlers or continue the caller's startup in that case.
+                    raise asyncio.CancelledError
+            except StopAsyncIteration:
+                raise RuntimeError(
+                    f"{type(self).__name__}.main must contain exactly one `yield` (found none)"
+                ) from None
+            finally:
+                self._main_setup = None
+
+        # Register and schedule together. Never hold the lock while waiting for
+        # the first yield, as stop may need to interrupt a hardware wait.
+        with self._loop_lock:
+            loop = self._loop
+            if self._main_stopping or loop is None or not loop.is_running():
+                raise RuntimeError(f"{type(self).__name__}._loop is not running")
+            self._main_gen = gen
+            started = asyncio.run_coroutine_threadsafe(setup(), loop)
+        started.result()
 
     def _stop_main(self) -> None:
-        """Resume `main` past its yield so the teardown section runs."""
+        """Cancel unfinished setup or run teardown if main reached its yield."""
         with self._loop_lock:
+            self._main_stopping = True
             gen = self._main_gen
             if gen is None:
                 return
@@ -711,8 +723,18 @@ class ModuleBase(Configurable, CompositeResource):
             loop = self._loop
             if loop is None or not loop.is_running():
                 return
+
+            async def finish() -> None:
+                task = self._main_setup
+                if task is not None:
+                    task.cancel()
+                    # Wait for async finally blocks. Setup may catch cancellation
+                    # and yield anyway, in which case teardown still has to run.
+                    await asyncio.gather(task, return_exceptions=True)
+                await gen.__anext__()
+
             try:
-                asyncio.run_coroutine_threadsafe(gen.__anext__(), loop).result()
+                asyncio.run_coroutine_threadsafe(finish(), loop).result()
             except StopAsyncIteration:
                 return
             except BaseException as e:

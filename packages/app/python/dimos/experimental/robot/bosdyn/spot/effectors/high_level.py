@@ -38,8 +38,10 @@ discovery keeps working — on hosts where the SDK isn't installed.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
+from copy import copy
 from dataclasses import field
+from functools import partial
 import time
 from typing import Any
 
@@ -48,6 +50,7 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.experimental.robot.bosdyn.spot.config import (
     CAMERA_MAX_HZ,
+    CONTROL_RPC_TIMEOUT_S,
     FRONT_CAMERA_MIRROR_HALF_TURN,
     FRONT_CAMERA_ROTATE_UPRIGHT,
     IP_LABELS,
@@ -84,6 +87,25 @@ from dimos.protocol.tf.static_tf_publisher import StaticTfPublisher, StaticTfPub
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+
+def _control_client(client: Any) -> Any:
+    # force_simple_setup() has no timeout argument. Its synchronous RPCs all go
+    # through call(). Keep the shorter default local to this endpoint and lease.
+    local = copy(client)
+    local.call = partial(client.call, timeout=CONTROL_RPC_TIMEOUT_S)
+    return local
+
+
+async def _finish_on_cancel(operation: Coroutine[Any, Any, None]) -> None:
+    # A running SDK call outlives cancellation of to_thread. Preserve the order
+    # of motor commands and cleanup even if stop interrupts failure handling.
+    pending = asyncio.create_task(operation)
+    try:
+        await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        await pending
+        raise
 
 
 class SpotHighLevelConfig(StaticTfPublisherConfig):
@@ -252,19 +274,34 @@ class SpotHighLevel(StaticTfPublisher):
             await self.sync_clocks()
 
             if self.config.enable_estop:
-                estop_client = self._robot.ensure_client(EstopClient.default_service_name)
+                estop_client = _control_client(
+                    self._robot.ensure_client(EstopClient.default_service_name)
+                )
                 endpoint = EstopEndpoint(
                     client=estop_client,
                     name="dimos-spot",
                     estop_timeout=self.config.estop_timeout,
                 )
-                await asyncio.to_thread(endpoint.force_simple_setup)
-                self._estop_keepalive = EstopKeepAlive(endpoint)
+
+                def setup_estop() -> None:
+                    endpoint.force_simple_setup()
+                    self._estop_keepalive = EstopKeepAlive(
+                        endpoint,
+                        rpc_timeout_seconds=min(self.config.estop_timeout, CONTROL_RPC_TIMEOUT_S),
+                    )
+
+                await _finish_on_cancel(asyncio.to_thread(setup_estop))
 
             if self.config.acquire_lease:
-                lease_client = self._robot.ensure_client(LeaseClient.default_service_name)
-                await asyncio.to_thread(lease_client.take)
-                self._lease_keepalive = LeaseKeepAlive(lease_client)
+                lease_client = _control_client(
+                    self._robot.ensure_client(LeaseClient.default_service_name)
+                )
+
+                def take_lease() -> None:
+                    lease_client.take()
+                    self._lease_keepalive = LeaseKeepAlive(lease_client, return_at_exit=True)
+
+                await _finish_on_cancel(asyncio.to_thread(take_lease))
 
             self._command_client = self._robot.ensure_client(
                 RobotCommandClient.default_service_name
@@ -274,14 +311,18 @@ class SpotHighLevel(StaticTfPublisher):
 
             if self.config.power_on_at_start:
                 logger.info("Powering on Spot motors")
-                await asyncio.to_thread(self._robot.power_on, timeout_sec=POWER_ON_TIMEOUT_S)
+                await _finish_on_cancel(
+                    asyncio.to_thread(self._robot.power_on, timeout_sec=POWER_ON_TIMEOUT_S)
+                )
 
             if self.config.stand_at_start:
                 logger.info("Standing Spot")
-                await asyncio.to_thread(
-                    blocking_stand, self._command_client, timeout_sec=STAND_TIMEOUT_S
-                )
-                self._standing = True
+
+                def stand() -> None:
+                    blocking_stand(self._command_client, timeout_sec=STAND_TIMEOUT_S)
+                    self._standing = True
+
+                await _finish_on_cancel(asyncio.to_thread(stand))
 
             self._image_task = asyncio.create_task(self._poll_images())
             self._odom_task = asyncio.create_task(self._poll_odom())
@@ -289,7 +330,7 @@ class SpotHighLevel(StaticTfPublisher):
             self._ready.set()
             logger.info("Spot control + sensors ready")
         except BaseException:
-            await self._teardown()
+            await _finish_on_cancel(self._teardown())
             raise
 
         yield
