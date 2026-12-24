@@ -16,6 +16,7 @@
 # Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
 all_blueprints: dict[str, str] = {
+    "demo-faults": "dimos.core.blueprints.demo_faults:demo_faults",
     "replay": "dimos.memory.blueprints:replay",
 }
 

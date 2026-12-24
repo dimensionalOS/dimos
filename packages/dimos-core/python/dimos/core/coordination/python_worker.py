@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import logging
 import multiprocessing
 from multiprocessing.connection import Connection
 import os
@@ -24,7 +23,12 @@ import threading
 import traceback
 from typing import TYPE_CHECKING, Any
 
-from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
+from dimos.constants import (
+    DEFAULT_THREAD_JOIN_TIMEOUT,
+    WORKER_RESPONSE_TIMEOUT,
+    WORKER_SHUTDOWN_TIMEOUT,
+)
+from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
     DeployModuleRequest,
@@ -37,6 +41,13 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.process_output import (
+    begin_shutdown,
+    close_output,
+    is_redirected,
+    limit_output_of_exited,
+    redirect_output,
+)
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -187,16 +198,28 @@ def reset_forkserver_context() -> None:
 _worker_ids = SequentialIds()
 _module_ids = SequentialIds()
 
+# Two threads that read the exit code of one process at once can turn it into 255: the
+# second one finds the pipe from the forkserver empty. Starting a process reads the exit
+# codes of all the others (`multiprocessing.process._cleanup`), so it takes the lock too.
+_exit_code_lock = threading.Lock()
+
 
 class PythonWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
+        self._instance_names: dict[int, str] = {}
+        self._deployment_lock = threading.Lock()
+        self._sending_deployment = False
         self._reserved: int = 0
         self._process: Any = None
+        self._pid: int | None = None
+        self._sentinel: int | None = None
+        self._stop_requested = False
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
         self.dedicated: bool = False
+        self._console_off = False
 
     @property
     def module_count(self) -> int:
@@ -205,7 +228,35 @@ class PythonWorker:
     @property
     def has_exited(self) -> bool:
         """Whether the child is confirmed dead, including an unreaped exit."""
-        return self._process is not None and self._process.exitcode is not None
+        return self.exit_code is not None
+
+    @property
+    def exit_code(self) -> int | None:
+        """Negative for a signal. None while the process runs, and after `shutdown()`."""
+        process = self._process
+        if process is None:
+            return None
+        with _exit_code_lock:
+            try:
+                exit_code: int | None = process.exitcode
+            except ValueError:
+                # `shutdown()` closed the process on another thread.
+                return None
+        return exit_code
+
+    @property
+    def sentinel(self) -> int | None:
+        """A handle that is ready once the process has exited.
+
+        None once `shutdown()` asks for that exit. The handle is closed there.
+        """
+        return None if self._stop_requested else self._sentinel
+
+    @property
+    def started_pid(self) -> int:
+        """PID the process was started with. It stays when the process is gone."""
+        assert self._pid is not None, "Worker process not started"
+        return self._pid
 
     @property
     def pid(self) -> int | None:
@@ -229,28 +280,57 @@ class PythonWorker:
     @property
     def module_names(self) -> list[str]:
         names = []
-        for actor in self._modules.values():
+        # A copy, because a deploy on another thread adds to the dict.
+        for actor in list(self._modules.values()):
             # Parent-side actors always carry their class; only copies that crossed a
             # process boundary drop it.
             assert actor._cls is not None
             names.append(actor._cls.__name__)
         return names
 
+    @property
+    def instance_names(self) -> list[str]:
+        """The names its modules were deployed under.
+
+        A worker that died keeps the names of the modules that died with it, also when one
+        of them is undeployed or was only being deployed.
+        """
+        if self.has_exited and not is_pid_alive(self.started_pid):
+            # A send or a rejection may still be returning on the deployer's
+            # thread. Only the final snapshot needs to wait for its outcome.
+            while not self._deployment_lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
+                # An inherited pipe can keep a send blocked after the worker
+                # dies. A request still being written has no confirmed name.
+                if self._sending_deployment:
+                    return list(self._instance_names.values())
+            try:
+                return list(self._instance_names.values())
+            finally:
+                self._deployment_lock.release()
+        return list(self._instance_names.values())
+
     def reserve_slot(self) -> None:
         """Reserve a slot so _select_worker() sees the pending load."""
         self._reserved += 1
 
-    def start_process(self, settings: GlobalConfig = global_config) -> None:
+    def start_process(
+        self, settings: GlobalConfig = global_config, *, console_off: bool = False
+    ) -> None:
+        """Start the worker. With `console_off` it prints to its file from the beginning."""
+        self._console_off = console_off
         ctx = get_forkserver_context()
         parent_conn, child_conn = ctx.Pipe()
         self._conn = parent_conn
 
         self._process = ctx.Process(
             target=_worker_entrypoint,
-            args=(child_conn, self._worker_id, settings),
+            args=(child_conn, self._worker_id, settings, console_off),
             daemon=True,
         )
-        self._process.start()
+        with _exit_code_lock:
+            self._process.start()
+        self._pid = self._process.pid
+        self._sentinel = self._process.sentinel
         child_conn.close()
 
     def deploy_module(
@@ -263,21 +343,42 @@ class PythonWorker:
             raise RuntimeError("Worker process not started")
 
         kwargs = dict(kwargs or {})
-        kwargs["g"] = global_config
         module_id = _module_ids.next()
+        kwargs["g"] = global_config
 
         request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
         try:
             payload = encode(request)
             with self._lock:
-                self._conn.send_bytes(payload)
-                reply = self._conn.recv_bytes()
-            response: WorkerResponse = decode(reply)
+                if self._stop_requested:
+                    raise RuntimeError("Cannot deploy to a stopping worker")
+                # A constructor can kill the worker. Keep the name after a sent
+                # request unless the reply confirms that deployment failed.
+                with self._deployment_lock:
+                    conn = self._conn
+                    self._sending_deployment = True
+                    try:
+                        conn.send_bytes(payload)
+                        self._instance_names[module_id] = (
+                            kwargs.get("instance_name") or module_class.__name__
+                        )
+                    finally:
+                        self._sending_deployment = False
+                    # A forked descendant can hold the pipe open after a crash.
+                    # Check once more for a buffered reply after observing death.
+                    while not conn.poll(0.1):
+                        if (
+                            self.has_exited
+                            and not is_pid_alive(self.started_pid)
+                            and not conn.poll()
+                        ):
+                            raise EOFError
+                    response: WorkerResponse = _recv(conn)
+                    if response.error:
+                        del self._instance_names[module_id]
+                        raise RuntimeError(f"Failed to deploy module: {response.error}")
 
-            if response.error:
-                raise RuntimeError(f"Failed to deploy module: {response.error}")
-
-            actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
+            actor = Actor(conn, module_class, self._worker_id, module_id, self._lock)
             actor.set_ref(actor).result()
 
             self._modules[module_id] = actor
@@ -293,10 +394,9 @@ class PythonWorker:
 
     def undeploy_module(self, module_id: int) -> None:
         """Stop and remove a single module from the worker process."""
-        if self._conn is None:
-            raise RuntimeError("Worker process not started")
-
         with self._lock:
+            if self._conn is None:
+                raise RuntimeError("Worker process not started")
             # Only a confirmed exit permits removal without a teardown reply.
             # The child may exit before or during this request.
             if not self.has_exited:
@@ -311,42 +411,74 @@ class PythonWorker:
                         raise RuntimeError(f"Failed to undeploy module: {response.error}")
 
         self._modules.pop(module_id, None)
+        # A worker that died keeps the name, for the report of its death.
+        if not self.has_exited:
+            self._instance_names.pop(module_id, None)
 
     def suppress_console(self) -> None:
-        if self._conn is None:
-            return
-        try:
-            with self._lock:
-                _send(self._conn, SuppressConsoleRequest())
-                _recv(self._conn)
-        except (BrokenPipeError, EOFError, ConnectionResetError):
-            pass
-
-    def shutdown(self) -> None:
-        if self._conn is not None:
+        """Send what the worker prints to its file in the run folder."""
+        self._console_off = True
+        with self._lock:
+            if self._conn is None:
+                return
             try:
-                with self._lock:
-                    _send(self._conn, ShutdownRequest())
-                    if self._conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
-                        _recv(self._conn)
-                    else:
-                        logger.warning(
-                            "Worker did not respond to shutdown, closing pipe.",
-                            timeout=WORKER_SHUTDOWN_TIMEOUT,
-                            worker_id=self._worker_id,
-                        )
+                _send(self._conn, SuppressConsoleRequest())
+                response: WorkerResponse = _recv(self._conn)
             except (BrokenPipeError, EOFError, ConnectionResetError):
-                pass
-            finally:
+                # The watcher reports the death. Other workers still need to detach.
+                logger.warning(
+                    "Worker exited during console redirection", worker_id=self._worker_id
+                )
+                return
+        if response.error:
+            raise RuntimeError(f"Worker {self.worker_id} failed to detach output: {response.error}")
+
+    def _request_shutdown(self, conn: Connection) -> None:
+        _send(conn, ShutdownRequest(console_off=is_redirected()))
+        if conn.poll(timeout=WORKER_RESPONSE_TIMEOUT):
+            _recv(conn)
+            return
+        logger.warning(
+            "Worker did not respond to shutdown, closing pipe.",
+            timeout=WORKER_RESPONSE_TIMEOUT,
+            worker_id=self._worker_id,
+        )
+
+    def _close_busy_pipe(self) -> None:
+        with self._lock:
+            if self._conn is not None:
                 self._conn.close()
                 self._conn = None
 
+    def shutdown(self) -> None:
+        # Before asking, so that nobody takes the exit for a death.
+        self._stop_requested = True
+        conn = self._conn
+        if conn is not None:
+            if self._lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
+                try:
+                    self._request_shutdown(conn)
+                except (BrokenPipeError, EOFError, ConnectionResetError):
+                    # A worker already stopping on SIGTERM closes its pipe before cleanup.
+                    pass
+                finally:
+                    conn.close()
+                    self._conn = None
+                    self._lock.release()
+            else:
+                # A reader may still need the descriptor for the rest of a reply.
+                # Let it finish while the process join bounds the shutdown wait.
+                logger.warning("Worker pipe busy during shutdown", worker_id=self._worker_id)
+                threading.Thread(target=self._close_busy_pipe, daemon=True).start()
+
         if self._process is not None:
-            self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
+            # A busy worker starts cleanup on pipe closure after its current call.
+            timeout = WORKER_SHUTDOWN_TIMEOUT
+            self._process.join(timeout=timeout)
             if self._process.is_alive():
                 logger.warning(
                     "Worker still alive after shutdown timeout, terminating.",
-                    timeout=WORKER_SHUTDOWN_TIMEOUT,
+                    timeout=timeout,
                     worker_id=self._worker_id,
                 )
                 self._process.terminate()
@@ -362,25 +494,11 @@ class PythonWorker:
                         raise RuntimeError(f"Worker {self._worker_id} did not exit after SIGKILL")
             self._process.close()
             self._process = None
+            if self._console_off:
+                limit_output_of_exited(_output_name(self._worker_id))
         self._modules.clear()
+        self._instance_names.clear()
         self._reserved = 0
-
-
-def _suppress_console_output() -> None:
-    """Redirect stdout/stderr to /dev/null and strip console handlers."""
-    devnull = open(os.devnull, "w")
-    os.dup2(devnull.fileno(), sys.stdout.fileno())
-    os.dup2(devnull.fileno(), sys.stderr.fileno())
-    devnull.close()
-
-    # Remove StreamHandlers.
-    for name in list(logging.Logger.manager.loggerDict):
-        lg = logging.getLogger(name)
-        lg.handlers = [
-            h
-            for h in lg.handlers
-            if not isinstance(h, logging.StreamHandler) or isinstance(h, logging.FileHandler)
-        ]
 
 
 @dataclass
@@ -390,11 +508,33 @@ class _WorkerState:
     should_stop: bool = False
 
 
-def _worker_entrypoint(conn: Connection, worker_id: int, settings: GlobalConfig) -> None:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
+def _output_name(worker_id: int) -> str:
+    return f"worker-{worker_id}"
+
+
+def _worker_entrypoint(
+    conn: Connection, worker_id: int, settings: GlobalConfig, console_off: bool
+) -> None:
+    # The coordinator handles shutdown.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    # The coordinator blocks SIGHUP while it builds, and its children inherit that. A child
+    # of this worker inherits an ignored signal instead, which it can still handle.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGHUP})
+    if console_off:
+        redirect_output(_output_name(worker_id))
     # The first deploy request can import modules while it is being decoded.
     global_config.update(**settings.model_dump())
     state = _WorkerState(instances={}, worker_id=worker_id)
+
+    def stop_modules(signum: int, frame: object) -> None:
+        logger.info(
+            "Worker received signal, stopping its modules", signal=signum, worker_id=worker_id
+        )
+        state.should_stop = True
+
+    # The watchdog and systemd end a worker with SIGTERM. Its modules are stopped first.
+    signal.signal(signal.SIGTERM, stop_modules)
 
     try:
         _worker_loop(conn, state)
@@ -413,6 +553,8 @@ def _worker_entrypoint(conn: Connection, worker_id: int, settings: GlobalConfig)
             exc_info=True,
         )
     finally:
+        conn.close()
+        begin_shutdown()
         for module_id, instance in reversed(list(state.instances.items())):
             try:
                 logger.info(
@@ -435,6 +577,8 @@ def _worker_entrypoint(conn: Connection, worker_id: int, settings: GlobalConfig)
             shutdown_all_providers()
         except Exception:
             logger.error("Error during worker provider shutdown", exc_info=True)
+        # Forkserver workers can exit without running atexit handlers.
+        close_output()
 
 
 def _start_warm_up(instance: ModuleBase) -> None:
@@ -503,11 +647,13 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             return WorkerResponse(result=True)
 
         case SuppressConsoleRequest():
-            _suppress_console_output()
+            redirect_output(_output_name(state.worker_id))
             return WorkerResponse(result=True)
 
-        case ShutdownRequest():
+        case ShutdownRequest(console_off=console_off):
             state.should_stop = True
+            if console_off:
+                redirect_output(_output_name(state.worker_id), or_devnull=True)
             return WorkerResponse(result=True)
 
         case _:
@@ -515,7 +661,7 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
 
 
 def _worker_loop(conn: Connection, state: _WorkerState) -> None:
-    while True:
+    while not state.should_stop:
         try:
             if not conn.poll(timeout=0.1):
                 continue
@@ -549,6 +695,3 @@ def _worker_loop(conn: Connection, state: _WorkerState) -> None:
                 _send(conn, WorkerResponse(error=f"{e.__class__.__name__}: {e}"))
             except (BrokenPipeError, EOFError):
                 break
-
-        if state.should_stop:
-            break
