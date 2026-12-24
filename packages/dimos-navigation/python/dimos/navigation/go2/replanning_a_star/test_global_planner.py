@@ -861,12 +861,15 @@ def test_a_stalled_drive_expires_without_failing_a_goal_with_fresh_odometry(
         planner.navigation_costmap.subscribe(costmap_callback),
     ):
         planner.handle_odom(pose)
+        limit = planner._local_planner._max_odom_age
+        # The pose is still usable but has only a tenth of its lifetime left.
+        odometry_clock.monotonic.return_value = 0.9 * limit
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
         try:
             assert sending.wait(5)
             commands.clear()
             with planner._lock:
-                odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 1.0
+                odometry_clock.monotonic.return_value = (2.0 if between_sends else 1.1) * limit
                 planner.handle_odom(pose)
             wait_until(lambda: bool(commands), timeout=5)
             assert commands[-1].is_zero()

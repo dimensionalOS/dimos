@@ -85,8 +85,7 @@ class LocalPlanner(Resource):
         # blocked while another thread stopped or replaced this path.
         self._commands: Subject[Twist] = Subject()
         self._current_command: Twist | None = None
-        self._command_pose_time = 0.0
-        self._command_issued_at = 0.0
+        self._drive_since = 0.0
         self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
@@ -112,7 +111,7 @@ class LocalPlanner(Resource):
 
     def is_current_command(self, command: Twist) -> bool:
         # A newer pose cannot refresh a command still being encoded from an old one.
-        return not self._drive_expired(self._command_pose_time) and command is self._current_command
+        return not self._drive_expired() and command is self._current_command
 
     def monitor_odometry(self) -> bool:
         """Stop an expired drive, reporting failure only if odometry itself is stale."""
@@ -122,16 +121,16 @@ class LocalPlanner(Resource):
             if self._odometry_lost():
                 return True
             # A stalled controller can leave its last drive active even between sends.
-            if self._drive_expired(self._command_issued_at):
+            if self._drive_expired():
                 self._publish_stop()
             return False
 
-    def _drive_expired(self, since: float) -> bool:
+    def _drive_expired(self) -> bool:
         command = self._current_command
         return (
             command is not None
             and not command.is_zero()
-            and time.monotonic() - since > self._max_odom_age
+            and time.monotonic() - self._drive_since > self._max_odom_age
         )
 
     def start(self) -> None:
@@ -251,11 +250,19 @@ class LocalPlanner(Resource):
                     return None
                 arrived = self._state == "arrived"
                 assert self._odom_received is not None
-                self._command_pose_time = self._odom_received
-                self._command_issued_at = time.monotonic()
+                # During delivery the command expires with its source pose.
+                issued_at = time.monotonic()
+                self._drive_since = self._odom_received
                 self._current_command = command
 
             self._commands.on_next(command)
+            with self._lock:
+                if self._current_command is command:
+                    if self._drive_expired():
+                        self._publish_stop()
+                    else:
+                        # Between sends, watch for a stall in the controller itself.
+                        self._drive_since = issued_at
             if arrived and not stop_event.is_set():
                 return "arrived"
 
