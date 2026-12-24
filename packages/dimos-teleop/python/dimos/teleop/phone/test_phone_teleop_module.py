@@ -98,7 +98,7 @@ def test_a_phone_that_goes_away_stops_the_robot(
         wait_until(lambda: published[-1].is_zero(), timeout=2.0, interval=0.01)
 
     driving = next(index for index, twist in enumerate(published) if not twist.is_zero())
-    assert sum(twist.is_zero() for twist in published[driving:]) == 1
+    wait_until(lambda: sum(twist.is_zero() for twist in published[driving:]) == 2, timeout=2.0)
     warning.assert_called_once_with("Phone teleop stops the robot", reason=reason)
 
 
@@ -158,6 +158,7 @@ def test_a_timeout_requires_a_new_press_before_driving(
         assert module._driver is None
 
         phone.send_bytes(Bool(False).lcm_encode())
+        wait_until(lambda: not module._stops_remaining, timeout=2.0)
         published.clear()
         _hold_and_tilt(phone.send_bytes, published)
 
@@ -184,9 +185,9 @@ def test_another_tab_cannot_change_or_disconnect_the_driver(
         assert published[-1].is_zero()
 
 
-@pytest.mark.parametrize("use_zenoh", [True, False])
+@pytest.mark.parametrize("failure", ["zenoh_error", "zenoh_drop", "error"])
 def test_timeout_retries_a_failed_stop(
-    module: PhoneTeleopModule, clock: Mock, mocker: MockerFixture, use_zenoh: bool
+    module: PhoneTeleopModule, clock: Mock, mocker: MockerFixture, failure: str
 ) -> None:
     received: list[TwistStamped] = []
     failed = False
@@ -195,10 +196,12 @@ def test_timeout_retries_a_failed_stop(
         nonlocal failed
         if command.is_zero() and received and not received[-1].is_zero() and not failed:
             failed = True
+            if failure == "zenoh_drop":
+                return
             raise OSError("transient failure")
         received.append(command)
 
-    if use_zenoh:
+    if failure.startswith("zenoh"):
         pool = mocker.Mock()
         publisher = pool.acquire.return_value.declare_publisher.return_value
         publisher.put.side_effect = lambda data: send(TwistStamped.lcm_decode(data))
@@ -229,7 +232,7 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         module._on_button_bytes(phone, pressed)
         module._control_tick()
         publisher.reset_mock()
-        publisher.put.side_effect = [OSError("drive failed"), OSError("stop failed"), None]
+        publisher.put.side_effect = [OSError("drive failed"), OSError("stop failed"), None, None]
         module._on_sensors_bytes(phone, TwistStamped(ts=2.0, linear=[0, -15, 0]).lcm_encode())
         module._control_tick()
         assert module._driver is None
@@ -237,8 +240,9 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         module._on_button_bytes(phone, pressed)
         module._control_tick()
         assert module._driver is None
-        drive, stop, retry = [
+        module._control_tick()
+        drive, stop, retry, repeat = [
             TwistStamped.lcm_decode(call.args[0]) for call in publisher.put.call_args_list
         ]
         assert drive.linear.x > 0.0
-        assert stop.is_zero() and retry.is_zero()
+        assert stop.is_zero() and retry.is_zero() and repeat.is_zero()

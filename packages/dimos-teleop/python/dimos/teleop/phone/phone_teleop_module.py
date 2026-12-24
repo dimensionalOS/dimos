@@ -93,7 +93,7 @@ class PhoneTeleopModule(Module):
         super().__init__(**kwargs)
 
         self._is_engaged: bool = False
-        self._stop_pending = False
+        self._stops_remaining = 0
         self._driver: _PhoneInput | None = None
         self._initial_sensors: TwistStamped | None = None
         self._lock = threading.RLock()
@@ -193,17 +193,19 @@ class PhoneTeleopModule(Module):
             if reason:
                 logger.warning("Phone teleop stops the robot", reason=reason)
             self._disengage()
-            self._publish_stop()
+            # A congested Zenoh publisher can silently drop a zero. Repeat it
+            # on the next tick before another button press can drive.
+            self._stops_remaining = 2
+            self._publish_stop(first=True)
 
-    def _publish_stop(self) -> None:
+    def _publish_stop(self, *, first: bool = False) -> None:
         try:
             with raise_on_publish_error():
                 self._publish_msg(TwistStamped(frame_id="phone"))
-            self._stop_pending = False
+            self._stops_remaining -= 1
         except Exception:
-            if not self._stop_pending:
+            if first:
                 logger.exception("Could not stop phone teleop, retrying on the next control tick")
-            self._stop_pending = True
 
     def _expire_input(self) -> None:
         if self._driver is not None and not self._driver.is_fresh(self.config.input_timeout_s):
@@ -295,7 +297,7 @@ class PhoneTeleopModule(Module):
                 self._stop_event.wait(sleep_time)
 
     def _control_tick(self) -> None:
-        if self._stop_pending:
+        if self._stops_remaining:
             self._publish_stop()
             return
         self._expire_input()
