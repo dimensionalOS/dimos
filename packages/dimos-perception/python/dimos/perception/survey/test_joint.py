@@ -30,7 +30,15 @@ from dimos.perception.survey.joint import (
     observe_tags,
 )
 from dimos.perception.survey.landmarks import CameraView, Reconstruction
-from dimos.perception.survey.prepare import CameraArc, Tie, align_arc, arc_camera
+from dimos.perception.survey.prepare import (
+    Calibration,
+    CameraArc,
+    Tie,
+    _align,
+    align_arc,
+    arc_camera,
+)
+from dimos.perception.survey.video import Clip, VideoFrame
 
 
 def test_joint_fit_transfers_shared_pose_to_unobserved_camera() -> None:
@@ -106,6 +114,14 @@ def test_joint_fit_transfers_shared_pose_to_unobserved_camera() -> None:
             independent,
             {"item": item.model_copy(update={"tracks": tracks | {"other": track}})},
         )
+    with pytest.raises(ValueError, match="outside the original image"):
+        track = LandmarkTrack(local_m=(0, 0, 0), pixels={"0": (1, 2), "1": (1280, 2)})
+        adjust(
+            views,
+            indices,
+            independent,
+            {"item": item.model_copy(update={"tracks": tracks | {"other": track}})},
+        )
     with pytest.raises(ValueError, match="observe yaw"):
         adjust(
             views,
@@ -155,3 +171,57 @@ def test_ordered_metric_tag_tracks_from_registered_photos(tmp_path: Path) -> Non
         for name, view in views.items():
             actual = view.project(np.array(track.local_m) + np.array([0.02, 0, 0]))
             np.testing.assert_allclose(track.pixels[name], actual, atol=0.25)
+
+
+def test_check_tie_measures_the_exported_camera_solution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    views = {
+        f"frame_{i:08d}.jpg": CameraView(
+            center=(0.2 * (i - 2), 0.1, 1.5),
+            camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+            intrinsics=(900, 640, 480, 0),
+            width=1280,
+            height=960,
+        )
+        for i in range(5)
+    }
+    frames = tuple(
+        VideoFrame(image=name, sha256="b" * 64, frame_index=i, timestamp_s=i, sharpness=10)
+        for i, name in enumerate(views)
+    )
+    clip = Clip(
+        sha256="a" * 64, frames=frames, width=1280, height=960, rotation_deg=0, requested_hz=1
+    )
+    (tmp_path / "clip.json").write_text(clip.model_dump_json())
+    model = Reconstruction(
+        clip_sha256="b" * 64,
+        video_sha256=clip.sha256,
+        colmap="test",
+        model_id=0,
+        total_views=len(views),
+        points=0,
+        rms_point_error_px=None,
+        views=views,
+    )
+    (tmp_path / "cameras.json").write_text(model.model_dump_json())
+    points = np.array([[x, y, 0.0] for x in (-0.3, 0.3) for y in (-0.2, 0.2)])
+    monkeypatch.setattr("dimos.perception.survey.prepare.sparse_tracks", lambda *_: points)
+
+    def tie(xyz: np.ndarray, offset: float = 0) -> Tie:
+        return Tie(
+            lidar_m=tuple(xyz),
+            pixels={
+                name: tuple(v.project(xyz + np.array([offset, 0, 0]))) for name, v in views.items()
+            },
+        )
+
+    fixed = {f"p{i}": tie(p) for i, p in enumerate(points)}
+    biased = {f"p{i}": tie(p, 0.025) for i, p in enumerate(points)}
+    plan = Calibration(
+        fit=fixed, check={"probe": tie(np.zeros(3))}, arcs=(CameraArc(first=0, last=4, fit=biased),)
+    )
+    photos, report = _align(tmp_path, model, points, plan)
+    assert photos.views[frames[0].image].center[0] == pytest.approx(-0.425)
+    assert report["ties"]["probe"]["residual_m"] == pytest.approx(0.025)
+    assert report["ties"]["p0"]["residual_m"] == pytest.approx(0, abs=1e-10)

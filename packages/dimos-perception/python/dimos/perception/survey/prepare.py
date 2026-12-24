@@ -184,7 +184,7 @@ def _align(
     ties = plan.fit | plan.check
     if len({t.lidar_m for t in ties.values()}) != len(ties):
         raise ValueError("Repeated LiDAR position in fit or check")
-    tracked = {k: triangulate(model, t.pixels) for k, t in ties.items()}
+    tracked = {k: triangulate(model, t.pixels) for k, t in plan.fit.items()}
     frame = calibrate(capture, plan.anchors).frame if plan.anchors else None
     scale = frame.scale if frame else None
     alternatives: list[dict[str, Any]] = []
@@ -234,18 +234,6 @@ def _align(
         "sparse_track_distance_m": dict(
             zip(("p50", "p90", "p99"), np.percentile(distances, [50, 90, 99]).tolist(), strict=True)
         ),
-        "ties": {
-            k: {
-                "split": "fit" if k in plan.fit else "check",
-                "residual_m": float(
-                    np.linalg.norm(transform.apply(tracked[k].position) - tie.lidar_m)
-                ),
-                "nearest_return_m": float(tree.query(tie.lidar_m)[0]),
-                "max_reprojection_px": tracked[k].max_reprojection_px,
-                "leave_one_out_m": tracked[k].leave_one_out * transform.scale,
-            }
-            for k, tie in ties.items()
-        },
     }
     views = {name: transform.camera(view) for name, view in model.views.items()}
     if plan.arcs or plan.objects:
@@ -263,6 +251,22 @@ def _align(
             report["arcs"], report["objects"] = adjust(views, indices, report["arcs"], observed)
         views = {
             name: arc_camera(view, indices[name], report["arcs"]) for name, view in views.items()
+        }
+    # Fit ties describe the initialization. Check ties measure what an author
+    # actually receives, including any arc corrections, in the final metric frame.
+    calibrated = model.model_copy(update={"views": views})
+    report["ties"] = {}
+    for key, tie in ties.items():
+        fit = key in plan.fit
+        estimate = tracked[key] if fit else triangulate(calibrated, tie.pixels)
+        position = transform.apply(estimate.position) if fit else estimate.position
+        report["ties"][key] = {
+            "split": "fit" if fit else "check",
+            "basis": "global" if fit else "final",
+            "residual_m": float(np.linalg.norm(position - tie.lidar_m)),
+            "nearest_return_m": float(tree.query(tie.lidar_m)[0]),
+            "max_reprojection_px": estimate.max_reprojection_px,
+            "leave_one_out_m": estimate.leave_one_out * (transform.scale if fit else 1.0),
         }
     return PhotoSet(
         frame=_metric_frame(frame, transform) if frame else None,

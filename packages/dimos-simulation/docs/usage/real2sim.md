@@ -13,7 +13,7 @@ keeps the original inputs, decisions, layered sources, and reports separately.
 | Consumer | Use a selected revision in an ordinary simulation | A scene without a reconstruction dependency |
 
 A recording does not determine object identity, hidden anatomy, true mass
-or friction. The author makes those decisions. DimOS exposes the same
+or friction. The author makes those decisions. dimOS exposes the same
 operations to Python, the CLI and an agent. The system can also inspect
 an externally authored stage. It never needs a robot connection.
 
@@ -36,7 +36,7 @@ Use a fresh checkout for this author install. The default development group
 pulls in the repository’s wider robot test dependencies. This command installs
 only the runtime and author dependencies from the lock.
 
-The guide is the same `SKILL.md` loaded by the DimOS agent harness.
+The guide is the same `SKILL.md` loaded by the dimOS agent harness.
 Use an installed build of this revision when working outside the checkout.
 The consumer needs `dimos-simulation[usd]` from a revision with USDZ support.
 The native MuJoCo USD importer has wheels on macOS ARM64 and Linux x86-64.
@@ -81,7 +81,7 @@ matches outside the sequential neighbourhood.
 | `inspection/index.html` | Local point viewer with camera overlays, height cut and measurement. Pick two returns to obtain crop coordinates. |
 
 The shape of `lidar.npy` is N×3 in metres, Z up. PLY and PCD point clouds
-use the same contract. An existing closed DimOS SQLite or MCAP dataset
+use the same contract. An existing closed dimOS SQLite or MCAP dataset
 can supply the last registered map, or raw scans with odometry and a rig.
 Only read trusted recordings. For a raw walk first check channel names,
 timestamps, frames, overlap and pose gaps.
@@ -91,7 +91,7 @@ dimos real2sim inspect-walk walk.mcap --odometry-stream lio_sensor_odometry
 dimos real2sim prepare walk.mp4 walk.mcap survey --calibration rig.json
 ```
 
-`inspect-walk` inspects the full DimOS recording profile with `lidar_raw`,
+`inspect-walk` inspects the full dimOS recording profile with `lidar_raw`,
 `imu_raw`, odometry and `global_map`. A recording with only raw scans and
 odometry can go directly to `prepare` with its two stream names in the rig.
 
@@ -132,7 +132,7 @@ residual alone cannot certify the orientation.
 
 There are three independent ways to constrain a result.
 
-- **Known lens.** Optional `intrinsics` uses the existing DimOS
+- **Known lens.** Optional `intrinsics` uses the existing dimOS
   `CameraIntrinsics` fields at the extracted upright resolution.
   `width`, `height`, `fx`, `fy`, `cx`, `cy` use OpenCV pixel centres.
   SIMPLE_RADIAL accepts equal focal lengths and a first radial coefficient
@@ -142,7 +142,9 @@ There are three independent ways to constrain a result.
 - **Static ties.** Set `fit` to a map of three or more non-collinear
   named features. Each feature has `lidar_m` and `pixels` keyed by three
   or more original fit filenames. Give other features in `check` to
-  measure residuals independently. The top left pixel centre is
+  measure residuals independently. In `alignment.ties`, `basis` identifies
+  the global fit for initialization and the final corrected cameras for
+  check features. The top left pixel centre is
   `[0.5, 0.5]` in these original, distorted images.
 - **Known marker.** An optional `anchors` object supplies `family`,
   `reference`, `width_m`, `verify` and `verify_width_m` for two horizontal
@@ -286,7 +288,7 @@ dimos real2sim tools --workspace work
 dimos real2sim run work --task "Model the workshop, including the open tray and each loose part. Test insertion and release."
 ```
 
-Only `run` uses the DimOS agent. Its Node runtime requires the source checkout,
+Only `run` uses the dimOS agent. Its Node runtime requires the source checkout,
 Node 24 or 26 and npm 11.10 or later. Run `dimos agent version` in the
 activated environment to install the locked Node dependencies and build
 the agent before working offline. Configure a model capable of reading
@@ -301,10 +303,10 @@ the authoring environment.
 
 The first conversation invokes `/skill:real2sim`. The author inspects the
 fit images and laser returns, records observations and builds the scene.
-DimOS freezes the result as `initial` and measures the exported USDZ. The
+dimOS freezes the result as `initial` and measures the exported USDZ. The
 second conversation invokes `/skill:real2sim-review`. The reviewer inspects
 the photographs, renders, contact geometry and unexplained regions, records
-findings in `review.md`, edits the program and rebuilds. DimOS freezes and
+findings in `review.md`, edits the program and rebuilds. dimOS freezes and
 measures `refined` on the same fit views and passage plans. Read the
 differences before choosing a revision. The last scene need not be the best.
 Running again with the same brief reuses completed reviews and starts the

@@ -14,8 +14,10 @@
 
 """Run the installed optional feature extractor, PnP and metric transformation."""
 
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 
 import cv2
 import numpy as np
@@ -27,7 +29,7 @@ pc = pytest.importorskip("pycolmap")
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.alignment import Alignment
 from dimos.perception.survey.calibration import Anchors, PhotoSet, measure_markers
-from dimos.perception.survey.check_views import _neighbors, _pose, _track, check_views
+from dimos.perception.survey.check_views import _localize, _neighbors, _pose, _track, check_views
 from dimos.perception.survey.demo_tagged import fixture
 from dimos.perception.survey.prepare import Calibration, prepare
 from dimos.perception.survey.video import sha256
@@ -78,6 +80,55 @@ def test_tracked_fit_landmarks_recover_a_known_camera_displacement(tmp_path: Pat
     assert report["status"] == "registered"
     assert view is not None
     np.testing.assert_allclose(view.center, [-0.04, 0, 0], atol=0.005)
+
+
+def test_sift_and_flow_count_each_source_pixel_once(tmp_path: Path) -> None:
+    # Flow lands a fraction of a pixel away from the SIFT match in the query.
+    texture = np.random.default_rng(42).integers(0, 256, (320, 400), dtype=np.uint8)
+    source, query = tmp_path / "source.jpg", tmp_path / "query.jpg"
+    assert cv2.imwrite(str(source), texture)
+    assert cv2.imwrite(str(query), np.roll(texture, 8, axis=1))
+    extractor = pc.FeatureExtractor.create(device=pc.Device.cpu)
+    keys, descriptors = extractor.extract_from_uint8_array(
+        cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
+    )
+    locations: dict[tuple[float, float], list[int]] = {}
+    for i, key in enumerate(keys):
+        if 60 < key.x < 340 and 60 < key.y < 260:
+            locations.setdefault((key.x, key.y), []).append(i)
+
+    # Assign different 3D IDs to the two orientations at each of 18 locations.
+    pairs = [indices for indices in locations.values() if len(indices) == 2][:18]
+    model = pc.Reconstruction()
+    points = pc.Point2DList()
+    for pair in pairs:
+        for i in pair:
+            x, y = keys[i].x, keys[i].y
+            xyz = np.array([(x - 200) / 100, (y - 160) / 100, 4.0])
+            points.append(pc.Point2D([x, y], model.add_point3D(xyz, pc.Track())))
+    reference = pc.Image(name=source.name, camera_id=1, image_id=1, points2D=points)
+    camera = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 400.0, 400, 320)
+    reference.camera = camera
+    features = descriptors.data[np.ravel(pairs)]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE descriptors (image_id, rows, cols, data)")
+        db.execute(
+            "INSERT INTO descriptors VALUES (1, ?, ?, ?)", (*features.shape, features.tobytes())
+        )
+        view, report = _localize(
+            pc,
+            query,
+            [reference],
+            [reference],
+            tmp_path,
+            model,
+            db,
+            extractor,
+            cv2.BFMatcher(cv2.NORM_L2),
+        )
+
+    assert report["matches"] == 18
+    assert view is None
 
 
 @pytest.mark.self_hosted

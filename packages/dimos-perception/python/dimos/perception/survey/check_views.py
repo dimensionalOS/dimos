@@ -16,16 +16,15 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 import importlib
 import json
 from pathlib import Path
 import shutil
 import sqlite3
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 
@@ -35,6 +34,14 @@ from dimos.perception.survey.landmarks import CameraView, Pixel, Point
 from dimos.perception.survey.planes import cameras
 from dimos.perception.survey.prepare import arc_camera, basis_hashes
 from dimos.perception.survey.video import Clip, extract_views, sha256, thumbnail
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
+
 
 _REPROJECTION_PX = 3.0
 
@@ -152,10 +159,15 @@ def _localize(
         cv2.imread(str(image), cv2.IMREAD_GRAYSCALE)
     )
     votes: Counter[tuple[int, int]] = Counter()
+    sources: dict[int, list[tuple[int, float, float]]] = defaultdict(list)
     ratio = pc.SiftMatchingOptions().max_ratio
     # A query feature and a triangulated feature must both prefer each other.
     for reference in references:
-        tracked = [(i, p.point3D_id) for i, p in enumerate(reference.points2D) if p.has_point3D()]
+        tracked = []
+        for i, point in enumerate(reference.points2D):
+            if point.has_point3D():
+                tracked.append((i, point.point3D_id))
+                sources[point.point3D_id].append((reference.image_id, *point.xy))
         if len(tracked) < 2 or len(keypoints) < 2:
             continue
         features = _descriptors(database, reference.image_id)[[i for i, _ in tracked]]
@@ -171,15 +183,18 @@ def _localize(
             ):
                 votes[best.queryIdx, tracked[best.trainIdx][1]] += 1
 
-    # Multiple SIFT orientations at one pixel must only count once, even
-    # when the map has assigned them different landmark IDs.
+    # SIFT and flow can disagree by a fraction of a query pixel. Count each
+    # source pixel once even if its orientations have distinct landmark IDs.
     pixels: dict[int, Pixel] = {}
-    used: set[Pixel] = set()
+    used_query: set[Pixel] = set()
+    used_source: set[tuple[int, float, float]] = set()
 
     def add(landmark: int, pixel: Pixel) -> None:
-        if pixel not in used and landmark not in pixels:
-            used.add(pixel)
-            pixels[landmark] = pixel
+        if pixel in used_query or not used_source.isdisjoint(sources[landmark]):
+            return
+        used_query.add(pixel)
+        used_source.update(sources[landmark])
+        pixels[landmark] = pixel
 
     for (idx, landmark), _ in votes.most_common():
         feature = keypoints[idx]

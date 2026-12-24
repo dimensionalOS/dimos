@@ -125,6 +125,9 @@ def adjust(
             for image, uv in track.pixels.items():
                 if image not in views:
                     raise ValueError(f"{image} is outside the registered fit photographs")
+                view = views[image]
+                if not (0 <= uv[0] < view.width and 0 <= uv[1] < view.height):
+                    raise ValueError(f"{image} mark outside the original image")
                 rows.append((image, label, j, track.local_m, uv))
 
     cameras = [views[r[0]] for r in rows]
