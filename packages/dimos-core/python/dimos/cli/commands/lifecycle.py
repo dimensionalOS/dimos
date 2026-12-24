@@ -43,7 +43,7 @@ from dimos.core.daemon import (
 )
 from dimos.core.global_config import global_config
 from dimos.core.log_pruning import prune_logs_in_background
-from dimos.core.packages import install_command, missing_package
+from dimos.core.packages import MissingPackageError, install_command, missing_package
 from dimos.core.process_output import close_output
 from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
 from dimos.core.run_state import RunState
@@ -51,10 +51,10 @@ from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
-    from dimos.core.coordination.blueprints import Blueprint
+    from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.core.run_registry import RunEntry
 
@@ -347,12 +347,15 @@ def run(
     if run_overrides:
         global_option_overrides.update(run_overrides)
 
+    run_environ = dict(os.environ)
     try:
-        preparsed_global_config = BlueprintConfigParser.preparse_global_config(
-            config_tokens,
-            config_path=config_path,
-            environ=os.environ,
-            global_overrides=global_option_overrides,
+        preparsed_global_config, explicit_global_fields = (
+            BlueprintConfigParser.preparse_global_sources(
+                config_tokens,
+                config_path=config_path,
+                environ=run_environ,
+                global_overrides=global_option_overrides,
+            )
         )
     except BlueprintConfigError as error:
         typer.echo(f"Error: {error}", err=True)
@@ -360,37 +363,41 @@ def run(
     # Some blueprint modules select their composition at import time, so all
     # global sources must be visible before resolving the requested names.
     try:
-        global_config.update(**preparsed_global_config)
+        global_config.apply_resolved(preparsed_global_config, explicit_global_fields)
     except ValidationError as error:
         typer.echo(f"Error: {error.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from error
 
+    replay_placeholder = None
+    if "replay" in blueprint_names:
+        from dimos.memory import blueprints as replay_blueprints, replay as replay_worker
+
+        replay_placeholder = replay_blueprints.build_replay(discover=False)
+
+    resolved_blueprints = [
+        replay_placeholder
+        if name == "replay" and replay_placeholder is not None
+        else get_by_name_or_exit(name)
+        for name in blueprint_names
+    ]
+    disabled_classes = (
+        tuple(get_module_by_name_or_exit(name).blueprints[0].module for name in disable)
+        if disable
+        else ()
+    )
+
+    def compose_blueprint(parts: Sequence[Blueprint | MetaBlueprint]) -> Blueprint:
+        composed = autoconnect(*parts).solidify(choices=choices)
+        if disabled_classes:
+            composed = composed.disabled_modules(*disabled_classes)
+        return _with_relay_bridge(composed)
+
     try:
-        blueprint = autoconnect(*map(get_by_name_or_exit, blueprint_names)).solidify(
-            choices=choices
-        )
+        blueprint = compose_blueprint(resolved_blueprints)
     except ChoiceResolutionError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
 
-    if disable:
-        disabled_classes = tuple(
-            get_module_by_name_or_exit(name).blueprints[0].module for name in disable
-        )
-        blueprint = blueprint.disabled_modules(*disabled_classes)
-
-    blueprint = _with_relay_bridge(blueprint)
-    if global_config.record:
-        try:
-            if global_config.record == "mcap":
-                check_mcap_recording()
-                names = recorded_stream_names(blueprint)
-            else:
-                names = {name for name, _ in stream_name_types(blueprint)}
-            check_topics(global_config.record_topics, names)
-        except ValueError as error:
-            typer.echo(f"Error: {error}", err=True)
-            raise typer.Exit(2) from error
     parser = BlueprintConfigParser(blueprint)
 
     if show_help:
@@ -412,12 +419,50 @@ def run(
         parsed_config = parser.parse(
             config_tokens,
             config_path=config_path,
-            environ=os.environ,
+            environ=run_environ,
             global_overrides=global_option_overrides,
         )
-    except BlueprintConfigError as error:
+        if replay_placeholder is not None and any(
+            atom.module is replay_worker.Replay for atom in blueprint.active_blueprints
+        ):
+            replay_kwargs = parsed_config.module_kwargs("replay")
+            module_dataset = replay_kwargs.get("dataset", "")
+            discovered_replay = replay_blueprints.build_replay(
+                discover=True,
+                explicit=True,
+                dataset=module_dataset or global_config.replay_db,
+                topics=replay_kwargs.get("topics", "*"),
+                export_env=not module_dataset,
+            )
+            resolved_blueprints = [
+                discovered_replay if part is replay_placeholder else part
+                for part in resolved_blueprints
+            ]
+            blueprint = compose_blueprint(resolved_blueprints)
+            parsed_config = BlueprintConfigParser(blueprint).parse(
+                config_tokens,
+                config_path=config_path,
+                environ=run_environ,
+                global_overrides=global_option_overrides,
+            )
+    except MissingPackageError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    except (BlueprintConfigError, ValueError, FileNotFoundError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
+
+    if global_config.record:
+        try:
+            if global_config.record == "mcap":
+                check_mcap_recording()
+                names = recorded_stream_names(blueprint)
+            else:
+                names = {name for name, _ in stream_name_types(blueprint)}
+            check_topics(global_config.record_topics, names)
+        except ValueError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(2) from error
 
     # Hosted fragments check on their executing host, where dependencies live.
     if not blueprint.hosted_placements:

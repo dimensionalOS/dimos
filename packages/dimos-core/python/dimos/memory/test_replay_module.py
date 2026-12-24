@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
 import os
 from pathlib import Path
+import pickle
 import subprocess
 import sys
 import threading
@@ -28,8 +30,17 @@ from reactivex.disposable import Disposable
 from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.module import Module
 from dimos.core.stream import Out
-from dimos.memory.replay_module import recorded_rerun_config, replay_module
+from dimos.memory import blueprints, replay
+from dimos.memory.replay_module import (
+    ReplayModule,
+    dataset_path,
+    recorded_rerun_config,
+    recording_path,
+    replay_module,
+)
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
@@ -57,9 +68,21 @@ def test_ports_come_from_the_recording(recording: str) -> None:
     assert cls.__annotations__ == {"goal": Out[PoseStamped], "odom": Out[PoseStamped]}
     assert replay_module(recording, topics="odom").__annotations__ == {"odom": Out[PoseStamped]}
     assert cls.stream_types == {"goal": PoseStamped, "odom": PoseStamped}
+    directory = Path(recording).parent
+    (directory / "nested.db").mkdir()
+    assert replay_module(str(directory)).stream_types == cls.stream_types
     assert replay_module("").__annotations__ == {}
     with pytest.raises(ValueError, match="matched none of: goal, odom"):
         replay_module(recording, topics="nope")
+
+
+def test_reload_rebuilds_replay_ports_from_config(recording: str) -> None:
+    with mock.patch.object(replay, "Replay"), mock.patch.object(replay, "REPLAY_DB"):
+        replay.configure_replay(recording, "odom", export_env=False)
+        for topic in ("odom", "goal"):
+            cls = importlib.reload(replay).Replay
+            atom = cls.blueprint(dataset=recording, topics=topic).active_blueprints[0]
+            assert [stream.name for stream in atom.streams] == [topic]
 
 
 def test_module_publishes_recorded_messages(recording: str) -> None:
@@ -254,6 +277,61 @@ def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> Non
     assert [round(t, 3) for t in got["goal"]] == [1.05]
 
 
+def test_replay_layout_uses_selected_dataset(
+    recording: str, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    with SqliteStore(path=str(tmp_path / "custom.db")) as store:
+        store.stream("custom", PoseStamped).append(PoseStamped(ts=1.0), ts=1.0)
+    mocker.patch.object(blueprints, "global_config", viewer="rerun", replay_db=recording)
+    viewer = mocker.patch.object(blueprints, "vis_module", return_value=autoconnect())
+    layout = mocker.patch.object(blueprints, "rerun_layout")
+    mocker.patch.object(replay, "Replay")
+    mocker.patch.object(replay, "REPLAY_DB")
+
+    blueprints.build_replay(dataset=str(tmp_path / "custom"))
+    callback = viewer.call_args.kwargs["rerun_config"]["blueprint"]
+    layout.assert_not_called()
+    pickle.loads(pickle.dumps(callback))()
+    layout.assert_called_once_with({"custom": PoseStamped})
+
+
+def test_recorded_viewer_config_reaches_replay_by_file_or_run_folder(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A run folder replays with the viewer its recording file gets, not the default layout."""
+    run_dir = tmp_path / "20260910-135235-mybp"
+    run_dir.mkdir()
+    database = run_dir / "memory.db"
+    with SqliteStore(path=str(database)) as store:
+        store.stream("odom", PoseStamped).append(PoseStamped(ts=1.0), ts=1.0)
+    # The blueprint that made the run: its bridge has a setting the default layout lacks.
+    mocker.patch.dict(all_blueprints, {"mybp": "addon.blueprints:mybp"})
+    mocker.patch(
+        "dimos.robot.get_all_blueprints.get_blueprint_by_name",
+        return_value=Module.blueprint(tf_axes=0.123),
+    )
+    mocker.patch("dimos.memory.replay_module.is_rerun_bridge", return_value=True)
+    mocker.patch.object(blueprints, "global_config", viewer="rerun")
+    viewer = mocker.patch.object(blueprints, "vis_module", return_value=autoconnect())
+    mocker.patch.object(replay, "Replay")
+    mocker.patch.object(replay, "REPLAY_DB")
+
+    blueprints.build_replay(dataset=str(database))
+    from_file = viewer.call_args.kwargs["rerun_config"].get("tf_axes")
+    blueprints.build_replay(dataset=str(run_dir))
+    from_folder = viewer.call_args.kwargs["rerun_config"].get("tf_axes")
+
+    assert (from_file, from_folder) == (0.123, 0.123)
+
+
+def test_recorded_rerun_config_does_not_reenter_replay(tmp_path: Path) -> None:
+    with mock.patch(
+        "dimos.robot.get_all_blueprints.get_blueprint_by_name", return_value=autoconnect()
+    ) as lookup:
+        assert recorded_rerun_config(str(tmp_path / "20260910-135235-replay" / "memory.db")) == {}
+        lookup.assert_not_called()
+
+
 def test_recorded_rerun_config_is_empty_without_a_registered_blueprint(tmp_path: Path) -> None:
     assert recorded_rerun_config(str(tmp_path / "downloads" / "x.db")) == {}
     assert recorded_rerun_config(str(tmp_path / "20260910-135235-no-such-bp" / "m.db")) == {}
@@ -301,10 +379,14 @@ def test_headless_replay_runs_without_the_recording_blueprint(
 
 
 def test_dataset_path_resolves_names_and_skips_the_default(recording: str) -> None:
-    from dimos.memory.replay_module import dataset_path
-
     assert dataset_path(recording) == recording
     assert dataset_path(recording, explicit=False) == recording  # a real file always counts
+    home = Path(recording).parent
+    with mock.patch.dict(os.environ, HOME=str(home)):
+        assert dataset_path("~/memory.db") == str(recording_path("~/memory.db")) == recording
+        assert dataset_path("~/") == str(home)
+    with mock.patch.object(Path, "expanduser", side_effect=RuntimeError):
+        assert dataset_path("~unknown/memory.db") == ""
     assert (
         dataset_path("8a19846a0adf5755815fd039492c0255/go2_short", explicit=False) == ""
     )  # registry import: no download
@@ -393,3 +475,71 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
         ),
         mocker.call("Replay finished", source=recording),
     ]
+
+
+def test_invalid_speed_is_rejected_before_opening_the_dataset(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="speed"):
+        replay_module("")(dataset=str(tmp_path / "missing.db"), speed=0)
+
+
+def test_public_registry_replay_discovers_ports_and_delivers_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from dimos.cli.dimos import main
+    from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+    from dimos.core.global_config import global_config
+    from dimos.msgs.std_msgs.String import String
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    db_path = tmp_path / "go2_short.db"
+    with SqliteStore(path=str(db_path)) as store:
+        sentence = store.stream("sentence", String)
+        for idx in range(2):
+            sentence.append(String(f"hello{idx}"), ts=1.0 + idx * 0.04)
+    env_db = tmp_path / "other.db"
+    with SqliteStore(path=str(env_db)) as store:
+        env_stream = store.stream("environment", String)
+        for idx in range(2):
+            env_stream.append(String(f"env{idx}"), ts=1.0 + idx * 0.04)
+
+    def _run_registry_replay() -> tuple[list[str], list[str]]:
+        bp = autoconnect(get_by_name("replay")).solidify()
+        parsed = BlueprintConfigParser(bp).parse(
+            ["--replay.speed", "0.5"], environ=dict(os.environ)
+        )
+        atom = next(candidate for candidate in bp.active_blueprints if candidate.name == "replay")
+        ports = [stream.name for stream in atom.streams]
+        assert issubclass(atom.module, ReplayModule)
+        mod = atom.module(**parsed.module_kwargs("replay"))
+        delivered: list[str] = []
+        try:
+            for port_out in mod.outputs.values():
+                port_out.subscribe(lambda msg: delivered.append(msg.data))
+            mod.start()
+            mod.on_system_modules_ready([])
+            assert mod.replay_done.wait(2.0)
+        finally:
+            mod.stop()
+        return ports, delivered
+
+    saved_globals = global_config.model_dump()
+    saved_fields_set = set(global_config.model_fields_set)
+    try:
+        monkeypatch.delenv("REPLAY_DB", raising=False)
+        help_res = CliRunner().invoke(main, ["--viewer", "none", "run", "memory-module", "--help"])
+        assert help_res.exit_code == 0
+
+        monkeypatch.setenv("REPLAY_DB", str(env_db))
+        assert _run_registry_replay() == (["environment"], ["env0", "env1"])
+
+        global_config.update(replay_db=str(db_path))
+        assert _run_registry_replay() == (["sentence"], ["hello0", "hello1"])
+    finally:
+        if hasattr(global_config, "apply_resolved"):
+            global_config.apply_resolved(saved_globals, saved_fields_set)
+        else:
+            global_config.update(**saved_globals)

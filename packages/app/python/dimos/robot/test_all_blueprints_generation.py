@@ -58,6 +58,9 @@ BLUEPRINT_METHODS = {
     "requirements",
     "configurators",
 }
+# These blueprint attributes are supplied by module __getattr__ on lookup.
+_LAZY_BLUEPRINT_EXPORTS = {"dimos.memory.blueprints": ("replay",)}
+
 _EXCLUDED_MODULE_NAMES = {
     "AgentModule",
     "BaseAgent",
@@ -231,7 +234,9 @@ def find_definitions(roots: list[Path]) -> Iterator[tuple[str, Path, Path, list[
     )
     module_classes = _build_module_class_set([path for _, path, _ in files])
     for module_name, file_path, root in files:
-        blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
+        blueprint_vars, module_vars = _find_blueprints_in_file(
+            file_path, module_classes, _LAZY_BLUEPRINT_EXPORTS.get(module_name, ())
+        )
         # Only register modules from production files (skip test, deprecated, core)
         if not _is_production_module_file(file_path, root):
             module_vars = []
@@ -448,7 +453,7 @@ def _path_to_module_name(path: Path, root: Path) -> str:
 
 
 def _find_blueprints_in_file(
-    file_path: Path, module_classes: set[str] | None = None
+    file_path: Path, module_classes: set[str] | None = None, lazy_exports: tuple[str, ...] = ()
 ) -> tuple[list[str], list[str]]:
     blueprint_vars: list[str] = []
     module_vars: list[str] = []
@@ -474,6 +479,9 @@ def _find_blueprints_in_file(
                 # Check if it's a blueprint
                 if _is_autoconnect_call(node.value) or _ends_with_blueprint_method(node.value):
                     blueprint_vars.append(var_name)
+
+        elif isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
+            blueprint_vars.extend(lazy_exports)
 
         # Detect Module subclasses by checking base classes against the known set
         elif isinstance(node, ast.ClassDef) and module_classes:
@@ -532,6 +540,23 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
             {"host-contract": "dimos.mapping.contract.HostContract"},
             {},
         )
+    }
+
+
+def test_unbound_annotation_does_not_shadow_blueprint(tmp_path: Path) -> None:
+    root = _source_folder(tmp_path, "dimos-core")
+    root.mkdir(parents=True)
+    (root / "camera.py").write_text(
+        "from dimos.core.coordination.blueprints import autoconnect\n"
+        "camera_pipeline = autoconnect()\n"
+    )
+    (root / "state.py").write_text(
+        "from dimos.core.coordination.blueprints import MetaBlueprint\n"
+        "camera_pipeline: MetaBlueprint\n"
+    )
+
+    assert _scan_for_blueprints([root]) == {
+        root / "registry/core.py": ({"camera-pipeline": "dimos.camera:camera_pipeline"}, {}, {})
     }
 
 

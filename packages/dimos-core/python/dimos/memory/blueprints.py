@@ -12,32 +12,66 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``dimos --replay-db <memory.db> run replay`` republishes recorded streams with an optional viewer."""
+"""``dimos --replay-db <memory.db> run replay`` republishes recorded streams with an optional viewer.
 
-from typing import Any
+The CLI discovers ports after configuration validation. Python callers accessing
+``replay`` discover ports only when the configured recording is an existing file.
+"""
 
-from dimos.core.coordination.blueprints import autoconnect
+from functools import partial
+import os
+from typing import TYPE_CHECKING, Any
+
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
-from dimos.memory.replay import REPLAY_DB, Replay
+from dimos.memory import replay as replay_worker
 from dimos.memory.replay_module import (
+    dataset_path,
     recorded_rerun_config,
     rerun_layout,
     stream_types_of,
 )
 from dimos.visualization.vis_module import vis_module
 
-
-def _layout() -> Any:
-    # Fallback when the recording did not come from a registered blueprint.
-    # Runs in the bridge worker at start(), where the global config is already applied.
-    return rerun_layout(stream_types_of(global_config.replay_db))
+if TYPE_CHECKING:
+    replay: MetaBlueprint
 
 
-_rerun_config = None
-if global_config.viewer == "rerun":
-    _rerun_config = {"blueprint": _layout, **recorded_rerun_config(REPLAY_DB)}
+def _layout(dataset: str) -> Any:
+    # The bridge worker builds the fallback layout at start().
+    return rerun_layout(stream_types_of(dataset))
 
-replay = autoconnect(
-    vis_module(global_config.viewer, rerun_config=_rerun_config),
-    Replay.blueprint(dataset=REPLAY_DB),
-)
+
+def build_replay(
+    *,
+    discover: bool = True,
+    explicit: bool = True,
+    dataset: str = "",
+    topics: str = "*",
+    export_env: bool = False,
+) -> MetaBlueprint:
+    """Compose replay without opening a recording until discovery is requested."""
+    resolved = dataset_path(dataset, explicit=explicit) if discover else ""
+    replay_worker.configure_replay(resolved, topics, export_env=export_env)
+    rerun_config = None
+    if global_config.viewer == "rerun" and resolved:
+        rerun_config = {"blueprint": partial(_layout, resolved), **recorded_rerun_config(resolved)}
+    return autoconnect(
+        vis_module(global_config.viewer, rerun_config=rerun_config),
+        replay_worker.Replay.blueprint(dataset=resolved),
+    )
+
+
+def __getattr__(name: str) -> Any:
+    if name == "replay":
+        source = (
+            global_config.replay_db
+            if "replay_db" in global_config.model_fields_set
+            else os.environ.get("REPLAY_DB") or global_config.replay_db
+        )
+        return build_replay(discover=True, explicit=False, dataset=source)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted([*globals(), "replay"])
