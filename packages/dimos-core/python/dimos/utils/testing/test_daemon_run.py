@@ -31,13 +31,19 @@ def test_a_daemon_can_print_non_utf8_bytes(tmp_path: Path, mocker: MockerFixture
         assert run.output == "\ufffd"
 
 
-def test_a_bad_registry_entry_still_sweeps_the_run(tmp_path: Path, mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    "markers", [("main.jsonl",), ("main.jsonl.1",), ("main.jsonl", "main.jsonl.1")]
+)
+def test_a_bad_registry_entry_still_sweeps_the_run(
+    tmp_path: Path, mocker: MockerFixture, markers: tuple[str, ...]
+) -> None:
     mocker.patch.object(daemon_run, "DIMOS", [sys.executable, "-c", "pass"])
     sweep = mocker.patch.object(daemon_run, "kill_run_processes")
     state = tmp_path / "state/dimos"
     logs = state / "logs/run-id"
     logs.mkdir(parents=True)
-    (logs / "main.jsonl").touch()
+    for marker in markers:
+        (logs / marker).touch()
     (state / "runs").mkdir()
     (state / "runs/run-id.json").write_text("bad entry")
 

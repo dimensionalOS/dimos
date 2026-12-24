@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import closing
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -106,6 +108,19 @@ def test_a_run_folder_is_as_old_as_its_newest_file(logs: Path) -> None:
     prune_logs(logs)
 
     assert folder.exists()
+
+
+@pytest.mark.parametrize("filename", ["recording.sqlite", "observations"])
+def test_a_sqlite_recording_can_have_any_filename(logs: Path, filename: str) -> None:
+    recorded = _run_folder(logs, "20260101-000000-aaaa-recorded", age=OLD_RUN)
+    with closing(sqlite3.connect(recorded / filename)) as database:
+        database.execute("CREATE TABLE observations (value TEXT)")
+    _age(recorded / filename, OLD_RUN)
+    _age(recorded, OLD_RUN)
+
+    prune_logs(logs)
+
+    assert (recorded / filename).is_file()
 
 
 @pytest.mark.parametrize(

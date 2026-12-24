@@ -34,6 +34,7 @@ from dimos.core.coordination.process_lifecycle import (
     is_pid_alive,
     kill_run_processes,
 )
+from dimos.core.log_pruning import RUN_LOG
 from dimos.core.modules.faults import START_BEGINS
 from dimos.utils.testing.domain_process import clean_env, run_in_workspace
 from dimos.utils.testing.install import link_dimos
@@ -90,11 +91,18 @@ class Run:
         self.folder = folder
         self._env = daemon_env(folder)
 
+    def _log_dirs(self) -> set[Path]:
+        return {
+            log.parent
+            for log in (self.folder / "state/dimos/logs").glob("*/main.jsonl*")
+            if RUN_LOG.fullmatch(log.name) and log.is_file()
+        }
+
     @property
     def log_dir(self) -> Path:
-        logs = list((self.folder / "state/dimos/logs").glob("*/main.jsonl"))
+        logs = self._log_dirs()
         assert len(logs) == 1, f"Expected the log of one run, got {logs}:\n{self.output}"
-        return logs[0].parent
+        return logs.pop()
 
     @property
     def run_id(self) -> str:
@@ -181,8 +189,8 @@ class Run:
 
     def kill(self) -> None:
         """Kill whatever is left of the run."""
-        for log in (self.folder / "state/dimos/logs").glob("*/main.jsonl"):
-            kill_run_processes(log.parent.name)
+        for folder in self._log_dirs():
+            kill_run_processes(folder.name)
 
 
 class DaemonRun(Run):

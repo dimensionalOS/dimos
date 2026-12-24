@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from stat import S_ISREG
 import threading
 import time
 
@@ -37,7 +38,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-_RUN_LOG = re.compile(r"main\.jsonl(?:\.[1-9][0-9]*)?")
+RUN_LOG = re.compile(r"main\.jsonl(?:\.[1-9][0-9]*)?")
 # What a process outside a run logs to, and the files that its rotation leaves.
 _LOOSE_FILE = re.compile(r"dimos_\d{8}_\d{6}_(\d+)\.jsonl(\.\d+)?")
 
@@ -77,7 +78,7 @@ def _prune(log_root: Path) -> None:
                     # Rotation can leave only numbered backups if the writer dies.
                     with os.scandir(path) as files:
                         if not any(
-                            _RUN_LOG.fullmatch(file.name) and file.is_file(follow_symlinks=False)
+                            RUN_LOG.fullmatch(file.name) and file.is_file(follow_symlinks=False)
                             for file in files
                         ):
                             continue
@@ -149,12 +150,20 @@ def _changed_and_size(folder: Path) -> tuple[float, int] | None:
     for parent, _, names in os.walk(folder):
         for name in names:
             # The recordings directory may have been the log root when this run was recorded.
-            if name.endswith((".mcap", ".db", ".rrd")):
+            if name.lower().endswith((".mcap", ".db", ".rrd", ".sqlite", ".sqlite3")):
                 return None
+            path = os.path.join(parent, name)
             try:
-                stat = os.lstat(os.path.join(parent, name))
+                stat = os.lstat(path)
+                # A SQLite recording can have any name. Its smallest page is 512 bytes.
+                if S_ISREG(stat.st_mode) and stat.st_size >= 512:
+                    with os.fdopen(
+                        os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+                    ) as file:
+                        if file.read(16) == b"SQLite format 3\x00":
+                            return None
             except OSError:
-                continue
+                return None
             changed = max(changed, stat.st_mtime)
             size += stat.st_size
     return changed, size
