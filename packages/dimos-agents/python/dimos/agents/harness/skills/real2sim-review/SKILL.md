@@ -11,9 +11,6 @@ you have inspected the evidence yourself. No robot, downloads, uploads or other 
 Leave all held-out images for a later audit. Do not edit the inventory history, survey,
 fit panel, camera calibration, probe definitions or a saved review.
 
-Open overview.jpg for a labelled sample of fit images across the sweep.
-Inspect individual original images and crops for details and measurements.
-
 1. Read workspace.json and reviews/initial/{inventory,review}.json. Survey the original fit
    photos by zone. Find omissions before reading the model's list of parts. Reconcile
    independent observations with stable inventory IDs. Check uncertain and occluded items.
@@ -21,9 +18,6 @@ Inspect individual original images and crops for details and measurements.
    *.overlay.png files. Read fit/scores.json, especially unexplained, objects, proposals
    and support distances. Inspect different angles and close crops. A discrepancy common
    to many surfaces may indicate registration trouble. Separate it from object shape errors.
-   Read object_alignment in review.json. The signed translation and yaw errors
-   include parent transforms. Check any measured IDs without a matching prim.
-   Review the camera and object residuals before moving a measured object.
 3. Check gaps, penetration, contact proxies, blocked openings and every passage test. A
    render cannot certify a contact. Use dimos real2sim tools --workspace . for helpers.
 4. Save your initial findings in review.md, citing concrete view names and object IDs.

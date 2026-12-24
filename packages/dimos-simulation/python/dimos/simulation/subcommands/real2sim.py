@@ -453,7 +453,6 @@ def _summary(record: dict[str, Any]) -> None:
                     "name",
                     "scene_revision",
                     "missing",
-                    "object_alignment",
                     "unexplained_regions",
                     "mean_rgb_mae",
                     "probes",
@@ -505,12 +504,7 @@ def agent_run(
             if saved.exists():
                 _summary(json.loads(saved.read_bytes()))
                 continue
-            prompt = (
-                f"/skill:{skill} Your workspace is {workspace.resolve()}. "
-                "Start by checking pwd and reading brief.txt and workspace.json there. "
-                "Use relative paths and the installed dimos and python commands. "
-                f"The host will freeze and measure {name} after you return."
-            )
+            prompt = f"/skill:{skill} Work in the current workspace. Read brief.txt. The host will freeze and measure {name} after you return."
             subprocess.run(
                 [
                     sys.executable,

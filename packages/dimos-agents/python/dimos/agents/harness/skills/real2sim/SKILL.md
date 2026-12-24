@@ -23,38 +23,23 @@ capture relative to this directory. Use only its fit views, metric points and ta
 brief. Never examine excluded frames or prior scenes. The separate cameras.usda stage
 contains the rectified camera poses for inspection. Keep it out of the delivered model.
 
-If object_poses.json exists, load it as `poses`. Apply each measured pose once.
-For a group, use `author.transform(stage, "/world/bin", **poses["bin"])` and
-model its children in the local frame. For a fitted bin with a bottom-centre
-origin, `author.open_container` already creates that group. Pass the fitted
-`xyz` as `bottom_center` and `yaw` in radians. A marker origin locates the
-printed square. Check the original fit photos and individual residuals in
-survey.json before attributing errors to a mesh.
-
-Open overview.jpg for a labelled sample of fit images across the sweep.
-Inspect individual original images and crops for details and measurements.
+If object_poses.json exists, load it as `poses` and use
+`author.transform(stage, "/world/bin", **poses["bin"])` for that measured origin.
+Keep geometry local to its fitted pose. A marker origin represents the printed
+square, not the centre of its supporting surface. Check the original fit photos
+and the individual residuals in survey.json before attributing errors to a mesh.
 
 1. Survey the room and record the source inventory **before** constructing the USD.
    Save inventory.json as a JSON object keyed by stable instance IDs. For example:
    `{"bin":{"description":"open box","views":["frame_00000008.jpg"],"prim":"/world/bin","support":"/world/table","note":"underside inferred"}}`.
-   For fitted objects, use the ID from object_poses.json and point prim at
-   the corresponding origin. Check review.json object_alignment for signed
-   world-frame errors after export. Use actual registered fit image names in views. Cite observations for each instance.
+   Use actual registered fit image names in views. Cite observations for each instance.
    Omit prim for missing objects and support where unknown. One independently placed
    object per ID and prim. Keep uncertain, unresolved and partially seen items visible.
-2. Inspect the installed construction signatures before writing build.py.
-   The first entries of the tool list describe measurement functions.
-
-   ```sh
-   dimos real2sim tools --workspace . | grep -A2 '"dimos.simulation.scenes.author"'
-   ```
-
-   With `from dimos.simulation.scenes import author`, start with
-   `stage = author.new_stage()` and finish with
-   `stage.GetRootLayer().Export("scene.usda")`. Run the program on the
-   measured shell and supports before adding loose objects, finishes and
-   lights. Ordinary OpenUSD is also supported. Put reusable documented
-   functions in tools/*.py.
+2. Run `dimos real2sim tools --workspace .` to discover measurement and construction
+   helpers. Write build.py to generate scene.usda using dimos.simulation.scenes.author
+   or ordinary OpenUSD. Put reusable documented functions in tools/*.py. Start with
+   the measured shell and supports. Model the loose items individually. Use real
+   material finishes, appropriate contact shapes and lights.
 3. Specify repeatable interaction tests in probes/*.json before review. Each uses
    the existing Passage schema with subject, support and an array of 3D waypoints.
    Use actual world-space body origins. Keep them unchanged across compared revisions.

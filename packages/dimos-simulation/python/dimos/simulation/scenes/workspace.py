@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.check_views import check_views
 from dimos.perception.survey.landmarks import Name
-from dimos.perception.survey.video import sha256, write_overview
+from dimos.perception.survey.video import sha256
 from dimos.simulation.scenes.author import new_stage
 from dimos.simulation.scenes.package import pack_scene
 from dimos.simulation.scenes.passage import Passage, PrimPath, probe
@@ -95,35 +95,6 @@ def _starter(path: Path, photos: PhotoSet) -> None:
     stage.GetRootLayer().Export(str(path))
 
 
-def _object_poses(survey: Path) -> dict[str, Any]:
-    report = survey / "survey.json"
-    if not report.exists():
-        return {}
-    objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
-    return {k: {"xyz": v["position_m"], "yaw": v["yaw_rad"]} for k, v in objects.items()}
-
-
-def _object_alignment(archive: Path, inventory: Inventory, poses: dict[str, Any]) -> dict[str, Any]:
-    """Signed errors of the exported object frames relative to the survey, including parents."""
-    if not poses:
-        return {}
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(str(archive.resolve()))
-    transforms = pxr.UsdGeom.XformCache()
-    errors: dict[str, Any] = {}
-    for key, pose in poses.items():
-        item = inventory.get(key)
-        path = item.prim if item else None
-        row = errors[key] = {"prim": path, "fit": pose}
-        if path and (prim := stage.GetPrimAtPath(path)):
-            # USD uses row vectors. Row zero points along the object's local +X.
-            world = np.asarray(transforms.GetLocalToWorldTransform(prim))
-            row["delta_xyz_m"] = (world[3, :3] - pose["xyz"]).tolist()
-            yaw = np.arctan2(world[0, 1], world[0, 0]) - pose["yaw"]
-            row["delta_yaw_rad"] = float(np.arctan2(np.sin(yaw), np.cos(yaw)))
-    return errors
-
-
 def start_workspace(
     survey: Path, root: Path, *, capture: Path | None = None, views: int | None = None
 ) -> Workspace:
@@ -147,10 +118,14 @@ def start_workspace(
     for folder in ("tools", "probes", "reviews"):
         (root / folder).mkdir()
     _starter(root / "cameras.usda", photos)
-    write_overview(capture, photos.fit, root / "overview.jpg")
-    poses = _object_poses(survey)
-    if poses:
-        _save(root / "object_poses.json", poses)
+    report = survey / "survey.json"
+    if report.exists():
+        objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
+        if objects:
+            _save(
+                root / "object_poses.json",
+                {k: {"xyz": v["position_m"], "yaw": v["yaw_rad"]} for k, v in objects.items()},
+            )
     _save(root / "inventory.json", {})
     _save(root / "workspace.json", settings.model_dump(mode="json"))
     return settings
@@ -318,9 +293,6 @@ def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dic
             basis=basis,
             supports_sha256=sha256(folder / "supports.json"),
             coverage=measured,
-            object_alignment=_object_alignment(
-                archive, inventory, _object_poses(root / settings.survey)
-            ),
             missing=[k for k, v in measured.items() if v["status"] == "missing"],
             unexplained_regions=scores["unexplained_regions"],
             mean_rgb_mae=scores["mean_rgb_mae"],
