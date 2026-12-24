@@ -307,7 +307,13 @@ def _source_messages(
 ) -> Iterator[tuple[float, Any]]:
     """Read a recorded source once, independently of its feature projections."""
     start = -math.inf if source_kind == "joint_position_updates" else episode.start_ts
-    source: Stream[Any, Any] = store.stream(stream).time_range(start, episode.end_ts)
+    try:
+        recorded: Stream[Any, Any] = store.stream(stream)
+    except (TypeError, KeyError):
+        if stream not in store.list_streams():
+            return  # Never recorded, so callers report it like a stream with no messages.
+        raise
+    source = recorded.time_range(start, episode.end_ts)
     # Release observations as we consume them so inspection does not retain images.
     pending = deque(sorted(source, key=lambda observation: observation.ts))
     while pending:

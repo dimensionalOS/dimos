@@ -5,26 +5,42 @@ Memory2 recorder. It remains compatible with the existing Python readers while
 its API and operational behavior are evaluated. Experimental imports may change
 without compatibility aliases.
 
+A selected stream that never receives a message is left out of the recording.
+
 ## Build and runtime packaging
 
 The recorder is built as a locked Nix package. Nix supplies Rust, CMake, NASM,
 SQLite, and the native libraries used by TurboJPEG, so none of those tools or
 development packages need to be installed on the host.
 
-The Python module resolves the package through Nix before each launch, so its
-wire protocol always matches the Python checkout. Nix reuses the cached package
-when the native sources have not changed. To build it ahead of time, run:
+In a checkout, the recorder builds `result-streams/bin/dimos-memory-recorder`
+on first use and reuses it on later launches. The first run after upgrading
+needs Nix even if `result/bin/dimos-memory-recorder` exists. An older build
+there may rely on Python to register SQLite streams.
+To build ahead of time, run
 
 ```bash
 cd packages/dimos-core/crates/dimos-memory-recorder
 nix --extra-experimental-features 'nix-command flakes' \
-  build -L -f ../../../../native/rust dimos-memory-recorder
+  build -L -f ../../../../native/rust dimos-memory-recorder -o result-streams
 ```
 
-The resulting executable is available at
-`packages/dimos-core/crates/dimos-memory-recorder/result/bin/dimos-memory-recorder`. The blueprint
-module uses this executable. The global `--build-native` flag forces a rebuild
-through Nix.
+The native tests in `test_rust_recorder.py` and `collection/test_recorder.py`
+use `result/bin/dimos-memory-recorder`.
+`bin/pytest-all` and `bin/pytest-slow` refresh it through `bin/build-test-natives`.
+Before running those tests directly, run the command above without `-o result-streams`
+to refresh `result`.
+
+Use the global `--build-native` flag to refresh the checkout build after
+editing native sources. If the build fails, the recorder leaves the existing
+recording untouched.
+
+Packaged installations still use
+`$DIMOS_NATIVE_DIR/dimos-memory-recorder/bin/dimos-memory-recorder`.
+Upgrade the package or rebuild any custom executable with the matching Rust
+sources. Python trusts supplied binaries to register SQLite streams and create
+MCAP channels on first observation. An older writer can leave recorded rows
+unreadable because the SQLite registry is missing.
 
 `dimos --record mcap` runs a different program, `dimos-transport-recorder`,
 built the same way from `packages/dimos-core/crates/dimos-transport-recorder`. See
@@ -117,9 +133,8 @@ explicitly with `stream_timestamp_fields={"events": "ts"}` and select the codec
 with `stream_codecs={"events": "json"}`. Missing, nonnumeric or nonfinite selected
 timestamps fail recording. Without a selected field, JSON uses reception time.
 
-Unconfigured JSON options are omitted from the native launch configuration, so
-existing non-JSON streams remain compatible with older recorder binaries. JSON
-streams require a binary built with JSON codec support.
+Unconfigured JSON options are omitted from the native launch configuration.
+JSON streams require a binary built with JSON codec support.
 
 `stream_json_schemas={"events": schema}` embeds a JSON Schema in MCAP, whose
 channel uses `message_encoding="json"`. SQLite retains the same UTF-8 document

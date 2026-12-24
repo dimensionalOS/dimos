@@ -901,10 +901,7 @@ def test_source_config_is_lazy_and_subclass_location_independent(tmp_path, mocke
     root.assert_not_called()
     cwd, executable = config.resolve_paths()
     assert cwd == str(tmp_path / "packages/dimos-core/crates/dimos-memory-recorder")
-    assert executable == str(
-        tmp_path
-        / "packages/dimos-core/crates/dimos-memory-recorder/result/bin/dimos-memory-recorder"
-    )
+    assert executable == str(Path(cwd) / "result-streams/bin/dimos-memory-recorder")
     assert "source_dir" not in config.to_config_dict()
 
 

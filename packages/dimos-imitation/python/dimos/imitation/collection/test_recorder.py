@@ -28,6 +28,7 @@ from dimos.core.stream import Out, RemoteIn
 from dimos.imitation.collection import recorder as recorder_module
 from dimos.imitation.collection.profile import CollectionProfile
 from dimos.imitation.collection.recorder import CollectionModuleConfig, collect
+from dimos.imitation.dataprep.build import _open_recording
 from dimos.imitation.dataprep.schema import FeatureSpec, OutputConfig, RecordingSchema
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -179,11 +180,12 @@ def test_invalid_ports_fail_at_factory_boundary(stream, tmp_path):
         collect(profile=profile, recording=tmp_path / "invalid.mcap")
 
 
-def test_native_collection_uses_the_recorder_build_directory(recorder):
+def test_native_collection_uses_the_recorder_build_directory(recorder, monkeypatch):
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
     root = DIMOS_PROJECT_ROOT / "packages/dimos-core/crates/dimos-memory-recorder"
     cwd, executable = recorder.config.resolve_paths()
     assert Path(cwd) == root
-    assert Path(executable) == root / "result/bin/dimos-memory-recorder"
+    assert Path(executable) == root / "result-streams/bin/dimos-memory-recorder"
 
 
 @pytest.fixture
@@ -294,14 +296,17 @@ def test_same_ports_keep_independent_dataset_projections(tmp_path):
     assert second.kwargs["recording_schema"].observation["state"].names == ["other_joint"]
 
 
+# bin/native-modules builds the test binary under result.
 _RECORDER_DIR = "packages/dimos-core/crates/dimos-memory-recorder"
 _RECORDER = "result/bin/dimos-memory-recorder"
 
 
 @pytest.fixture
-def connected_recorder(tmp_path, mocker):
-    if not (get_project_root() / _RECORDER_DIR / _RECORDER).exists():
-        pytest.skip(f"the Rust recorder is not built; run nix build in {_RECORDER_DIR}")
+def connected_recorder(tmp_path, mocker, monkeypatch):
+    # An installed recorder would otherwise run instead of the one built here.
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    if not (get_project_root() / _RECORDER_DIR / _RECORDER).is_file():
+        pytest.skip(f"build {_RECORDER} in {_RECORDER_DIR} as described in the recorder README")
 
     def make(format="mcap", **kwargs):
         atom = collect(
@@ -359,6 +364,11 @@ def test_build_saves_portable_schema_before_native_capture(connected_recorder, f
         ]
     assert native_config["store"] == store
     assert native_config["streams"] == [spec.model_dump() for spec in recorder._stream_specs()]
+
+    recorder.stop()
+    # Nothing was published, so neither camera gets a stream.
+    with _open_recording(directory / payload) as store:
+        assert store.list_streams() == []
 
 
 def test_existing_directory_is_never_overwritten(connected_recorder):

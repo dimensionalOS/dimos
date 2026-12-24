@@ -35,6 +35,7 @@ from dimos.core.transport import ZenohTransport
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.dataprep.core import extract_episodes
 from dimos.imitation.dataprep.schema import EpisodeExtractor
+from dimos.memory.registry import InvalidRecordingError
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.protocol import DimosMsg
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -76,8 +77,12 @@ def native_recorder_executable() -> Path:
 
 
 def _stream_count(path: Path, name: str) -> int:
-    with SqliteStore(path=str(path), must_exist=True) as store:
-        return store.stream(name).count()
+    try:
+        store = SqliteStore(path=str(path), read_only=True)
+    except (FileNotFoundError, InvalidRecordingError):
+        return 0  # The native writer has not created the file or registry yet.
+    with store:
+        return store.stream(name).count() if name in store.list_streams() else 0
 
 
 def test_native_collection_records_typed_zenoh_streams(

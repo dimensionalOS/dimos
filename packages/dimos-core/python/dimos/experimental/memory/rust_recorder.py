@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -28,6 +29,7 @@ from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.recording import OnExisting
+from dimos.memory.utils.validation import validate_identifier
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -116,14 +118,9 @@ RustRecordingStoreConfig: TypeAlias = Annotated[
 
 
 class RustRecorderConfig(NativeModuleConfig):
-    """Configuration for :class:`RustRecorder`.
+    """Configuration for the native memory recorder and its input streams."""
 
-    Python owns artifact lifecycle and stream registration. The native process
-    receives only ``store``, ``encoding_threads``, and the internally resolved
-    ``streams`` list over stdin.
-    """
-
-    executable: str = "result/bin/dimos-memory-recorder"
+    executable: str = "result-streams/bin/dimos-memory-recorder"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-memory-recorder"
     source_dir: str | None = "packages/dimos-core/crates/dimos-memory-recorder"
     stdin_config: bool = True
@@ -172,6 +169,18 @@ class RustRecorderConfig(NativeModuleConfig):
         description="Resolved stream plan populated internally before native launch.",
     )
 
+    def model_post_init(self, context: Any, /) -> None:
+        super().model_post_init(context)
+        # bin/native-modules reads the literal command for AppImage's result/bin.
+        # A checkout's old result may still rely on Python to register streams.
+        defaults = RustRecorderConfig.model_fields
+        if (
+            self.executable == defaults["executable"].default
+            and self.build_command == defaults["build_command"].default
+            and self.prebuilt_executable() is None
+        ):
+            self.build_command = f"{self.build_command} -o {Path(self.executable).parts[0]}"
+
     @model_validator(mode="after")
     def _stdin_only(self) -> RustRecorderConfig:
         if self.extra_args:
@@ -218,12 +227,14 @@ class RustRecorder(NativeModule):
                 "Replay mode active; native recorder disabled",
                 artifact_path=self.config.store.path,
             )
-        specs = [] if self.config.g.replay else self._stream_specs()
-        # Before super().build(), which launches the process that opens the store.
-        if specs:
-            self._prepare_store(specs)
-        self.config.streams = specs
+        self.config.streams = [] if self.config.g.replay else self._stream_specs()
         super().build()
+
+    def _maybe_build(self) -> None:
+        # Prepare the store only after the build succeeds and before the process opens it.
+        super()._maybe_build()
+        if self.config.streams:
+            self._prepare_store(self.config.streams)
 
     def _stream_specs(self) -> list[RustStreamSpec]:
         specs: list[RustStreamSpec] = []
@@ -256,10 +267,21 @@ class RustRecorder(NativeModule):
                 )
             )
 
-        names = [spec.name for spec in specs]
-        duplicates = sorted({name for name in names if names.count(name) > 1})
+        names: set[str] = set()
+        duplicates: set[str] = set()
+        for spec in specs:
+            name = spec.name
+            if self.config.store.kind == "sqlite":
+                validate_identifier(name)
+                name = name.lower()
+                # SQLite folds table names and reserves sqlite_*, including sqlite_blob.
+                if name in {"_streams", "sqlite"} or name.startswith("sqlite_"):
+                    raise ValueError(f"Invalid stream name: {spec.name!r} is reserved")
+            if name in names:
+                duplicates.add(name)
+            names.add(name)
         if duplicates:
-            raise ValueError(f"Duplicate recorded stream names: {duplicates}")
+            raise ValueError(f"Duplicate recorded stream names: {sorted(duplicates)}")
         if not specs:
             logger.warning("Native recorder has no connected streams")
         return specs
@@ -300,6 +322,8 @@ class RustRecorder(NativeModule):
         path = writable_data_path(self.config.store.path)
         if self.config.store.kind == "mcap" and self.config.on_existing is OnExisting.APPEND:
             raise ValueError("MCAP append is unsupported; choose overwrite, backup, or error")
+        if self.config.store.kind == "sqlite":
+            self._check_sqlite_streams(specs)
         if path.exists():
             if self.config.on_existing is OnExisting.OVERWRITE:
                 path.unlink()
@@ -315,18 +339,23 @@ class RustRecorder(NativeModule):
                 raise FileExistsError(f"Recording already exists: {path}")
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        if self.config.store.kind == "mcap":
+        if self.config.store.kind != "sqlite":
             return
 
+        # Open the file even with nothing to delete: the native process opens it only after
+        # start() returns, too late to report a folder it can't write to.
         with SqliteStore(path=str(path)) as store:
             if self.config.on_existing is OnExisting.APPEND:
                 existing = set(store.list_streams())
                 for name in {spec.name for spec in specs}.intersection(existing):
                     store.delete_stream(name)
 
-            ports = self.inputs
+    def _check_sqlite_streams(self, specs: list[RustStreamSpec]) -> None:
+        """Create the streams in a scratch database, so one that can't be stored fails before capture."""
+        ports = self.inputs
+        tf_payload_type = f"{TFMessage.__module__}.{TFMessage.__qualname__}"
+        with TemporaryDirectory() as scratch, SqliteStore(path=f"{scratch}/streams.db") as store:
             for spec in specs:
-                tf_payload_type = f"{TFMessage.__module__}.{TFMessage.__qualname__}"
                 payload_type = (
                     TFMessage if spec.payload_type == tf_payload_type else ports[spec.port].type
                 )

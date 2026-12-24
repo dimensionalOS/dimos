@@ -14,10 +14,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+import sqlite3
 from typing import Any, TypeVar
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.core.global_config import GlobalConfig
 from dimos.core.stream import In
@@ -158,7 +161,7 @@ def test_unconfigured_json_options_are_omitted_from_native_streams(codec: str) -
     ]
 
 
-def test_store_preparation_creates_a_python_readable_registry(
+def test_store_preparation_leaves_selected_streams_unregistered(
     tmp_path: Path, make_recorder: Any
 ) -> None:
     path = tmp_path / "recording.db"
@@ -168,16 +171,47 @@ def test_store_preparation_creates_a_python_readable_registry(
         record_tf=False,
     )
     connect(recorder, color_image="/camera", odometry="/odom")
-    specs = recorder._stream_specs()
 
-    assert [spec.codec for spec in specs] == ["jpeg", "lcm"]
-
-    recorder._prepare_store(specs)
+    recorder._prepare_store(recorder._stream_specs())
 
     with SqliteStore(path=str(path), must_exist=True) as store:
-        assert store.list_streams() == ["color_image", "odometry"]
-        assert store.stream("color_image").count() == 0
-        assert store.stream("odometry").count() == 0
+        assert store.list_streams() == []
+
+
+def test_sqlite_file_that_cannot_be_opened_fails_before_capture(
+    tmp_path: Path, make_recorder: Any
+) -> None:
+    path = tmp_path / "recording.db"
+    path.symlink_to(tmp_path / "missing" / "recording.db")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        record_tf=False,
+    )
+    connect(recorder, odometry="/odom")
+
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        recorder._prepare_store(recorder._stream_specs())
+
+
+def test_colliding_sqlite_tables_fail_before_artifact_changes(
+    tmp_path: Path, make_recorder: Any
+) -> None:
+    path = tmp_path / "recording.db"
+    path.write_bytes(b"existing recording")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        on_existing=OnExisting.OVERWRITE,
+        record_tf=False,
+        stream_remapping={"color_image": "pose_rtree_node", "odometry": "pose"},
+    )
+    connect(recorder, color_image="/camera", odometry="/odom")
+
+    with pytest.raises(sqlite3.OperationalError, match="pose_rtree_node"):
+        recorder._prepare_store(recorder._stream_specs())
+
+    assert path.read_bytes() == b"existing recording"
 
 
 def test_append_replaces_only_the_recorded_streams(tmp_path: Path, make_recorder: Any) -> None:
@@ -197,7 +231,7 @@ def test_append_replaces_only_the_recorded_streams(tmp_path: Path, make_recorder
 
     with SqliteStore(path=str(path), must_exist=True) as store:
         assert store.stream("keep").count() == 1
-        assert store.stream("odometry").count() == 0
+        assert store.list_streams() == ["keep"]
 
 
 def test_unsupported_python_payload_fails_before_native_process_starts(
@@ -230,12 +264,46 @@ def test_relative_store_path_is_resolved_from_the_write_root(
     assert RustSqliteStoreConfig(path="/abs/a.db").path == "/abs/a.db"
 
 
-def test_native_recorder_is_built_and_run_from_the_nix_package() -> None:
-    config = RustRecorderConfig()
+# The gateway catalog reads defaults with model_construct(), which skips validators.
+@pytest.mark.parametrize("make_config", [RustRecorderConfig, RustRecorderConfig.model_construct])
+def test_native_recorder_is_built_and_run_from_the_nix_package(
+    make_config: Callable[[], RustRecorderConfig], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    config = make_config()
 
     assert config.source_dir == "packages/dimos-core/crates/dimos-memory-recorder"
-    assert config.build_command == "nix build -L -f ../../../../native/rust dimos-memory-recorder"
-    assert config.executable == "result/bin/dimos-memory-recorder"
+    assert config.build_command == (
+        "nix build -L -f ../../../../native/rust dimos-memory-recorder -o result-streams"
+    )
+    assert config.executable == "result-streams/bin/dimos-memory-recorder"
+
+
+def test_cached_recorder_requires_upgrade_before_overwrite(
+    tmp_path: Path, make_recorder: Any, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
+    mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
+    launch = mocker.patch.object(RustRecorder, "_launch_serving_process")
+    path = tmp_path / "recording.db"
+    path.write_bytes(b"existing recording")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        on_existing=OnExisting.OVERWRITE,
+    )
+    connect(recorder, odometry="/odom")
+    old = tmp_path / recorder.config.source_dir / "result/bin/dimos-memory-recorder"
+    old.parent.mkdir(parents=True)
+    old.touch()
+
+    with pytest.raises(FileNotFoundError, match="Nix"):
+        recorder.build()
+
+    launch.assert_not_called()
+    assert path.read_bytes() == b"existing recording"
+    assert old.exists()
 
 
 def test_invalid_codec_fails_during_preflight(tmp_path: Path, make_recorder: Any) -> None:
@@ -251,6 +319,32 @@ def test_invalid_codec_fails_during_preflight(tmp_path: Path, make_recorder: Any
         recorder._stream_specs()
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["odom/path", "odom\n", "sqlite_events", "Sqlite_Events", "SQLite", "_streams", "_STREAMS"],
+)
+def test_invalid_sqlite_name_fails_before_artifact_changes(
+    tmp_path: Path, make_recorder: Any, mocker: MockerFixture, name: str
+) -> None:
+    path = tmp_path / "recording.db"
+    path.write_bytes(b"existing recording")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        on_existing=OnExisting.OVERWRITE,
+        record_tf=False,
+        stream_remapping={"odometry": name},
+    )
+    connect(recorder, odometry="/odom")
+    build = mocker.patch("dimos.core.native_module.NativeModule.build")
+
+    with pytest.raises(ValueError, match="Invalid stream name"):
+        recorder.build()
+
+    assert path.read_bytes() == b"existing recording"
+    build.assert_not_called()
+
+
 def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> None:
     recorder = make_recorder(
         SampleRustRecorder,
@@ -264,19 +358,24 @@ def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> No
         recorder._stream_specs()
 
 
+# bin/native-modules builds the test binary under result.
+_RECORDER_DIR = "packages/dimos-core/crates/dimos-memory-recorder"
+_RECORDER = "result/bin/dimos-memory-recorder"
 _needs_recorder = pytest.mark.skipif(
-    not (
-        get_project_root()
-        / "packages/dimos-core/crates/dimos-memory-recorder/result/bin/dimos-memory-recorder"
-    ).exists(),
-    reason="the Rust recorder is not built; run nix build in packages/dimos-core/crates/dimos-memory-recorder",
+    not (get_project_root() / _RECORDER_DIR / _RECORDER).is_file(),
+    reason=f"build {_RECORDER} in {_RECORDER_DIR} as described in the recorder README",
 )
 
 
 @_needs_recorder
 def test_unconnected_recorder_never_touches_the_store(tmp_path: Path, make_recorder: Any) -> None:
     path = tmp_path / "recording.db"
-    recorder = make_recorder(SampleRustRecorder, store=RustSqliteStoreConfig(path=str(path)))
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        executable=_RECORDER,
+        build_command=None,
+    )
 
     recorder.build()
     recorder.start()
@@ -293,6 +392,7 @@ def test_mcap_store_uses_python_codec_defaults_and_does_not_precreate_the_artifa
         SampleRustRecorder,
         store=RustMcapStoreConfig(path=str(path)),
         record_tf=False,
+        stream_remapping={"odometry": "odom/path"},
     )
     connect(recorder, color_image="/camera", odometry="/odom")
 
@@ -300,6 +400,7 @@ def test_mcap_store_uses_python_codec_defaults_and_does_not_precreate_the_artifa
     recorder._prepare_store(specs)
 
     assert [spec.codec for spec in specs] == ["jpeg", "lcm"]
+    assert [spec.name for spec in specs] == ["color_image", "odom/path"]
     assert not path.exists()
     recorder.config.streams = specs
     assert recorder.config.to_config_dict()["store"] == {
@@ -348,14 +449,15 @@ def test_recorder_rejects_native_cli_arguments() -> None:
         RustRecorderConfig(extra_args=["--diagnostic"])
 
 
+@pytest.mark.parametrize("name", ["samples", "SAMPLES"])
 def test_duplicate_remapped_stream_names_fail_before_launch(
-    tmp_path: Path, make_recorder: Any
+    tmp_path: Path, make_recorder: Any, name: str
 ) -> None:
     recorder = make_recorder(
         SampleRustRecorder,
         store=RustSqliteStoreConfig(path=str(tmp_path / "recording.db")),
         record_tf=False,
-        stream_remapping={"color_image": "samples", "odometry": "samples"},
+        stream_remapping={"color_image": "samples", "odometry": name},
     )
     connect(recorder, color_image="/camera", odometry="/odom")
 
@@ -371,6 +473,8 @@ def test_replay_leaves_the_recording_alone(tmp_path, make_recorder):
         SampleRustRecorder,
         g=GlobalConfig(replay=True),
         store=RustSqliteStoreConfig(path=str(path)),
+        executable=_RECORDER,
+        build_command=None,
     )
     connect(recorder, color_image="/color", odometry="/odom")
     recorder.build()

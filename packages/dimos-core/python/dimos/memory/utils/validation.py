@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import re
 
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def validate_identifier(name: str) -> None:
     """Reject stream names that aren't safe SQL identifiers."""
-    if not _IDENT_RE.match(name):
+    if not _IDENT_RE.fullmatch(name):
         raise ValueError(f"Invalid stream name: {name!r}")

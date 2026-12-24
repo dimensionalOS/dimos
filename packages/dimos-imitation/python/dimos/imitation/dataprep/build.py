@@ -322,6 +322,8 @@ def inspect_recording(
         }
         if config is not None:
             streams = {**config.recording_schema.observation, **config.recording_schema.action}
+            for spec in streams.values():
+                stream_counts.setdefault(spec.stream, 0)  # Configured but never recorded.
             result["quality"] = [
                 inspect_episode_quality(
                     store,

@@ -50,6 +50,7 @@ from dimos.imitation.dataprep.schema import (
     RecordingSchema,
     SyncConfig,
 )
+from dimos.memory.registry import InvalidRecordingError
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.protocol import DimosMsg
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -156,10 +157,16 @@ def _record_session(db_path: Path, executable: Path) -> dict[str, int]:
         getattr(recorder, name).transport = transport
     counts = {name: 0 for name in transports}
 
-    def stream_count(name: str) -> int:
-        with SqliteStore(path=str(db_path), must_exist=True) as store:
+    def stream_count(name: str, *, include_init: bool = False) -> int:
+        try:
+            store = SqliteStore(path=str(db_path), read_only=True)
+        except (FileNotFoundError, InvalidRecordingError):
+            return 0  # The native writer has not created the file or registry yet.
+        with store:
+            if name not in store.list_streams():
+                return 0
             stream = store.stream(name)
-            if name == "status":
+            if name == "status" and not include_init:
                 return sum(
                     EpisodeStatus.from_json(obs.data.data).last_event != "init"
                     for obs in stream.to_list()
@@ -189,9 +196,8 @@ def _record_session(db_path: Path, executable: Path) -> dict[str, int]:
         ready = _status(1.0, "init", "idle", 0, 0, "")
 
         def received_probe() -> bool:
-            with SqliteStore(path=str(db_path), must_exist=True) as store:
-                if store.stream("status").count() > 0:
-                    return True
+            if stream_count("status", include_init=True) > 0:
+                return True
             transports["status"].broadcast(None, String(ready.to_json()))
             return False
 
