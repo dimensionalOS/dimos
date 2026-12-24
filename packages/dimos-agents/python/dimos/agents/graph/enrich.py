@@ -162,12 +162,11 @@ def enrich_captions(
     filled = 0
     errors = 0
     attempts = 0
-    # Caption newest frames first so live keyframes are described before a
-    # trim can evict an oldest-first result.
+    # Caption oldest retained frames first so a trim cannot drop a frame
+    # that newer arrivals kept pushing out of the batch.
     frames = sorted(
         snapshot.get("frames") or [],
         key=lambda frame: int(frame["frame_id"]),
-        reverse=True,
     )
     for frame in frames:
         if should_stop is not None and should_stop():

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+import json
 from pathlib import Path
 
 import numpy as np
@@ -549,6 +550,35 @@ def test_projection_pose_wins_over_a_later_odom_update(
     assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(0.0, abs=0.05)
 
 
+def test_newer_projection_pose_does_not_pair_depth_with_odom(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_odom(_pose_at(5.0, 1.0))
+    builder._on_depth(_depth(1.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1.0))
+    builder._on_projection_pose(_pose_at(2.0, 1.1))
+    assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+
+
+def test_depth_frame_drops_when_projection_pose_times_out(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._DEPTH_WAIT_S", 0.0)
+    builder._on_odom(_pose_at(5.0, 1.0))
+    builder._on_depth(_depth(1.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1.0))
+    assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+
+
 def test_restarted_pose_clock_replaces_a_future_sample(
     builder: LiveGraphBuilder,
 ) -> None:
@@ -601,6 +631,33 @@ def test_shutdown_still_runs_pending_captions(
     assert seen["captions"] is True
     assert callable(seen["should_stop"])
     assert seen["max_captions"] == 4
+
+
+def test_shutdown_reports_a_missing_caption_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=True,
+    )
+    monkeypatch.setattr("dimos.agents.graph.captions.openai_api_key", lambda: None)
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.openai_api_key", lambda: None)
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    builder.stop()
+    summary = json.loads(builder.enrich_status() or "{}")
+    assert summary["captions"]["reason"] == "missing_openai_api_key"
+    assert builder._index.frame_summary(0)["caption"] is None
 
 
 def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> None:

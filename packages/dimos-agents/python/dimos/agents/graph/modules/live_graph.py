@@ -28,7 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 from reactivex.disposable import Disposable
 
-from dimos.agents.graph.captions import caption_keyframe
+from dimos.agents.graph.captions import caption_keyframe, openai_api_key
 from dimos.agents.graph.enrich import CaptionFn, enrich_index
 from dimos.agents.graph.index import GraphIndex
 from dimos.agents.graph.memory_store import FRAMES_DIR, load_memory, resolve_memory_dir, save_memory
@@ -127,7 +127,6 @@ class LiveGraphBuilder(Module):
         self._poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
         self._depths: deque[tuple[float, Image]] = deque(maxlen=_BUFFER_LIMIT)
         self._projection_poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
-        self._saw_projection_pose = False
         self._persist_closed = False
         self._shutdown_complete = False
         self._color_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
@@ -218,6 +217,7 @@ class LiveGraphBuilder(Module):
         if enrich is not None:
             enrich.join(timeout=_ENRICH_JOIN_S)
         ingest_alive = ingest is not None and ingest.is_alive()
+        stop_error: Exception | None = None
         try:
             if (
                 self.config.enrich
@@ -232,9 +232,14 @@ class LiveGraphBuilder(Module):
                 logger.warning("graph ingest still running after stop; skip concurrent persist")
             elif self._restore_loaded or self._index.has_frames():
                 self._persist(force=True)
+        except Exception as exc:
+            stop_error = exc
         finally:
-            self._shutdown_complete = True
+            if stop_error is None:
+                self._shutdown_complete = True
             super().stop()
+        if stop_error is not None:
+            raise stop_error
 
     @rpc
     def index_snapshot(self) -> str:
@@ -273,7 +278,6 @@ class LiveGraphBuilder(Module):
             frames_dir = self._memory_dir / FRAMES_DIR
             leftover_jpegs = frames_dir.is_dir() and any(frames_dir.glob("*.jpg"))
             if leftover_jpegs:
-                self._restore_failed = True
                 logger.warning(
                     "graph memory index missing at %s; keeping existing jpegs",
                     self._memory_dir,
@@ -310,8 +314,9 @@ class LiveGraphBuilder(Module):
             should_stop = self._stop.is_set
             if shutdown:
                 shutdown_deadline = time.monotonic() + _ENRICH_SHUTDOWN_S
-                caption_fn = self._shutdown_caption(shutdown_deadline)
                 should_stop = self._shutdown_stopped(shutdown_deadline)
+                if openai_api_key():
+                    caption_fn = self._shutdown_caption(shutdown_deadline)
             summary = enrich_index(
                 self._index,
                 caption_fn=caption_fn,
@@ -516,7 +521,6 @@ class LiveGraphBuilder(Module):
             return
         optical = self._optical_pose(pose)
         with self._lock:
-            self._saw_projection_pose = True
             self._projection_poses.append((time.monotonic(), optical))
             self._drop_stale_locked()
         self._work.set()
@@ -559,10 +563,8 @@ class LiveGraphBuilder(Module):
             color_recv, color, bound_pose = self._colors[0]
             pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
             projected = _match_exact(self._projection_poses, float(color.ts))
-            depth_ready = _match_exact(self._depths, float(color.ts)) is not None
-            if projected is not None:
-                pose = projected
-            elif self._saw_projection_pose or depth_ready:
+            depth = _match_exact(self._depths, float(color.ts))
+            if depth is not None and projected is None:
                 later_projection = any(
                     float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
                     for item in self._projection_poses
@@ -570,9 +572,13 @@ class LiveGraphBuilder(Module):
                 waited_projection = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
                 if not later_projection and not waited_projection:
                     return None
+                self._colors.popleft()
+                _pop_exact(self._depths, float(color.ts))
+                return None
+            if projected is not None:
+                pose = projected
             if pose is None:
                 return None
-            depth = _match_exact(self._depths, float(color.ts))
             if depth is None:
                 _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
                 later_depth = any(
@@ -725,7 +731,13 @@ class LiveGraphBuilder(Module):
             remaining = deadline - time.monotonic()
             if remaining <= 0.0:
                 raise TimeoutError("graph caption shutdown deadline")
-            return caption_keyframe(frame_id, timestamp, jpeg_b64, timeout=remaining)
+            return caption_keyframe(
+                frame_id,
+                timestamp,
+                jpeg_b64,
+                timeout=remaining,
+                max_retries=0,
+            )
 
         return _caption
 

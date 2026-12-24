@@ -38,7 +38,6 @@ SCHEMA = "dimos.retrieval_index.v1"
 LOOK_K = 3
 _ASSOCIATE_M = 0.75
 _ASSOCIATE_IOU = 0.3
-_RESTORE_JUMP_M = 0.75
 _ASSOCIATE_RECENT_S = 2.0
 _ASSOCIATE_POSE_M = 0.75
 _ASSOCIATE_POSE_RAD = 0.35
@@ -56,8 +55,6 @@ class GraphIndex:
         self._jpegs: dict[int, str] = {}
         self._next_id = 0
         self._restored_ids: set[int] = set()
-        self._restore_pose: list[float] | None = None
-        self._restore_pending = False
         self._freeze_restored = False
         self._relations_applied = False
         self._captions_unavailable = False
@@ -75,7 +72,6 @@ class GraphIndex:
         detections = [self._resolve_center(observation, det) for det in observation.detections]
         jpeg = _jpeg_b64(observation)
         with self._lock:
-            self._note_restore_pose_locked(observation)
             visible: list[int] = []
             kept: list[GraphDetection] = []
             claimed: set[int] = set()
@@ -262,8 +258,6 @@ class GraphIndex:
             self._next_id = max_id + 1
             self._jpegs = {}
             self._restored_ids = set()
-            self._restore_pose = None
-            self._restore_pending = False
             self._freeze_restored = False
             self._relations_applied = any(
                 obj.get("relations") for obj in self._objects.values()
@@ -297,15 +291,10 @@ class GraphIndex:
             return int(frame_id) in self._caption_failed
 
     def mark_restored(self) -> None:
-        """Remember restored objects so a later pose jump does not merge into them."""
+        """Keep restored objects frozen so a restart cannot merge them into new detections."""
         with self._lock:
             self._restored_ids = set(self._objects)
-            last_pose = None
-            if self._frames:
-                last_pose = self._frames[max(self._frames)].get("pose")
-            self._restore_pose = [float(value) for value in last_pose] if last_pose else None
-            self._restore_pending = True
-            self._freeze_restored = False
+            self._freeze_restored = True
 
     def snapshot(self) -> dict[str, Any]:
         """Current ``retrieval_index.v1`` dict."""
@@ -758,19 +747,6 @@ class GraphIndex:
         if not region or len(region) < 4:
             return None
         return (int(region[0]), int(region[1]), int(region[2]), int(region[3]))
-
-    def _note_restore_pose_locked(self, observation: GraphObservation) -> None:
-        if not self._restore_pending:
-            return
-        self._restore_pending = False
-        pose = _pose_xyz(observation.pose)
-        if self._restore_pose is None or pose is None:
-            self._freeze_restored = True
-            return
-        if _distance(self._restore_pose, pose) > _RESTORE_JUMP_M:
-            self._freeze_restored = True
-            return
-        self._freeze_restored = False
 
     def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> None:
         obj = self._objects.get(oid)

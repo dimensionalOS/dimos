@@ -522,6 +522,34 @@ def test_color_only_boxes_do_not_merge_after_a_pose_jump() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
 
 
+def test_restore_does_not_merge_when_the_live_pose_stays_nearby() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[GraphDetection(label="oven", center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    nearby = np.eye(4, dtype=np.float64)
+    nearby[0, 3] = 0.2
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            pose=pose_stamped_from_matrix(nearby, ts=2.0),
+            detections=[GraphDetection(label="oven", center=[0.1, 0.0, 1.0])],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+    assert index.describe(0)["frames"] == [0]
+
+
 def test_restart_pose_shift_of_one_meter_does_not_merge_restored_objects() -> None:
     index = GraphIndex()
     pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)

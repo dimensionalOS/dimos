@@ -65,7 +65,12 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
         frames_dir.mkdir(parents=True, exist_ok=True)
         snapshot = index.snapshot()
         keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
+        previous_keep = _indexed_frame_ids(directory)
         token = uuid.uuid4().hex
+        path = index_path(directory)
+        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
+        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+        tmp_index.replace(path)
         dirty = index.dirty_jpeg_ids()
         for frame_id, payload in index.jpeg_items().items():
             if int(frame_id) not in keep or not payload:
@@ -79,21 +84,30 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
             tmp = frames_dir / f"{int(frame_id)}.{token}.jpg.tmp"
             tmp.write_bytes(raw)
             tmp.replace(target)
-        path = index_path(directory)
-        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
-        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
-        tmp_index.replace(path)
-        # An empty keep set is an unowned bank. Leave leftover JPEGs in place.
+        # Only frames that belonged to the previous index are owned by this bank.
         if keep:
             for stale in frames_dir.glob("*.jpg"):
                 try:
                     frame_id = int(stale.stem)
                 except ValueError:
                     continue
-                if frame_id not in keep:
+                if frame_id not in keep and frame_id in previous_keep:
                     stale.unlink(missing_ok=True)
         index.mark_jpegs_saved()
         return path
+
+
+def _indexed_frame_ids(directory: Path) -> set[int]:
+    path = index_path(directory)
+    if not path.is_file():
+        return set()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    if not isinstance(payload, dict):
+        return set()
+    return {int(frame["frame_id"]) for frame in payload.get("frames") or []}
 
 
 def load_memory(index: GraphIndex, directory: Path) -> bool:

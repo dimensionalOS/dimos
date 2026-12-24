@@ -56,6 +56,7 @@ def caption_keyframe(
     model: str = DEFAULT_CAPTION_MODEL,
     api_key: str | None = None,
     timeout: float | None = None,
+    max_retries: int | None = None,
 ) -> tuple[str, str]:
     """Caption one JPEG keyframe. Returns ``(frame_tag, caption_text)``."""
     key = api_key if api_key is not None else openai_api_key()
@@ -64,7 +65,13 @@ def caption_keyframe(
     from openai import OpenAI
 
     tag = f"frame_{int(frame_id)}_t{float(t):.2f}"
-    client = OpenAI(api_key=key, timeout=timeout) if timeout is not None else OpenAI(api_key=key)
+    client_kwargs: dict[str, Any] = {"api_key": key}
+    if timeout is not None:
+        client_kwargs["timeout"] = timeout
+        client_kwargs["max_retries"] = 0 if max_retries is None else max_retries
+    elif max_retries is not None:
+        client_kwargs["max_retries"] = max_retries
+    client = OpenAI(**client_kwargs)
     content: list[dict[str, str]] = [
         {"type": "input_text", "text": CAPTION_PROMPT},
         {"type": "input_text", "text": f"Frame {tag} at t={t}s"},

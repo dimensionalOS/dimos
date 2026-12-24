@@ -214,6 +214,37 @@ def test_builder_reload_keeps_updating_and_skills_read_disk(
     assert restored.frame_jpeg_b64(1)
 
 
+def test_stop_retries_the_final_save_after_a_disk_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    builder.ingest_observation(_oven_observation(0))
+    builder.ingest_observation(_oven_observation(1))
+    calls = {"n": 0}
+    original = save_memory
+
+    def _save(index: GraphIndex, directory: Path) -> Path:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("disk full")
+        return original(index, directory)
+
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.save_memory", _save)
+    with pytest.raises(OSError, match="disk full"):
+        builder.stop()
+    builder.stop()
+    assert calls["n"] == 2
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 2
+
+
 def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     frames = tmp_path / "frames"
     frames.mkdir()
@@ -234,8 +265,10 @@ def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
 
     assert (frames / "0.jpg").read_bytes() == b"jpeg-0"
     assert (frames / "1.jpg").read_bytes() == b"jpeg-1"
-    assert not (frames / "2.jpg").is_file()
-    assert not (tmp_path / "retrieval_index.json").is_file()
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 1
+    assert (frames / "2.jpg").is_file()
 
 
 def test_unreadable_jpeg_still_loads_and_allows_later_persist(
