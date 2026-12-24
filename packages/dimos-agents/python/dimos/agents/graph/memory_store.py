@@ -24,6 +24,9 @@ import uuid
 
 from dimos.agents.graph.index import SCHEMA, GraphIndex
 from dimos.agents.graph.paths import dimos_write_data
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 INDEX_NAME = "retrieval_index.json"
 FRAMES_DIR = "frames"
@@ -113,7 +116,12 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
                 frame_id = int(jpeg_path.stem)
             except ValueError:
                 continue
-            jpegs[frame_id] = base64.b64encode(jpeg_path.read_bytes()).decode("ascii")
+            try:
+                jpeg_bytes = jpeg_path.read_bytes()
+            except OSError:
+                logger.warning("graph memory skipped unreadable jpeg", path=str(jpeg_path))
+                continue
+            jpegs[frame_id] = base64.b64encode(jpeg_bytes).decode("ascii")
     index.load_snapshot(payload)
     index.restore_jpegs(jpegs)
     return True

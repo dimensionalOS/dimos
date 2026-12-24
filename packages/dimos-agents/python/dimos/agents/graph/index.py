@@ -62,6 +62,7 @@ class GraphIndex:
         self._relations_applied = False
         self._captions_unavailable = False
         self._caption_failed: set[int] = set()
+        self._caption_attempts: dict[int, int] = {}
         self._generation = 0
         self._jpeg_dirty: set[int] = set()
 
@@ -133,6 +134,7 @@ class GraphIndex:
                     continue
                 frame["caption"] = text
                 self._caption_failed.discard(int(frame_id))
+                self._caption_attempts.pop(int(frame_id), None)
                 filled += 1
             return filled
 
@@ -241,17 +243,29 @@ class GraphIndex:
             ) or not any(obj.get("box") for obj in self._objects.values())
             self._captions_unavailable = False
             self._caption_failed = set()
+            self._caption_attempts = {}
             self._generation += 1
             self._jpeg_dirty = set()
 
     def mark_caption_failed(self, frame_id: int) -> None:
-        """Stop retrying a frame whose caption call failed or returned empty text."""
+        """Stop retrying a frame whose caption call returned empty text."""
         with self._lock:
             if int(frame_id) in self._frames:
                 self._caption_failed.add(int(frame_id))
 
+    def note_caption_error(self, frame_id: int, *, limit: int) -> None:
+        """Count a caption exception and stop retrying after ``limit`` failures."""
+        with self._lock:
+            fid = int(frame_id)
+            if fid not in self._frames:
+                return
+            attempts = self._caption_attempts.get(fid, 0) + 1
+            self._caption_attempts[fid] = attempts
+            if attempts >= limit:
+                self._caption_failed.add(fid)
+
     def caption_failed(self, frame_id: int) -> bool:
-        """True when this retained frame already exhausted a caption attempt."""
+        """True when this retained frame already exhausted caption retries."""
         with self._lock:
             return int(frame_id) in self._caption_failed
 
@@ -776,6 +790,7 @@ class GraphIndex:
             self._jpegs.pop(frame_id, None)
             self._jpeg_dirty.discard(frame_id)
             self._caption_failed.discard(frame_id)
+            self._caption_attempts.pop(frame_id, None)
         if drop:
             self._generation += 1
             self._relations_applied = False

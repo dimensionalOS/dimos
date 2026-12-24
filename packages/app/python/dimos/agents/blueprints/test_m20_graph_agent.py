@@ -18,8 +18,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dimos.agents.blueprints.m20_graph_agent import m20_graph_agent
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder, LiveGraphBuilderConfig
+from dimos.core.coordination.blueprints import ChoiceResolutionError
+from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 
@@ -89,3 +93,12 @@ def test_navigation_blueprint_stays_separate() -> None:
     names = {atom.name for atom in m20.solidify().active_blueprints}
     assert "frontcameradecoder" not in names
     assert "livegraphbuilder" not in names
+
+
+def test_graph_preset_keeps_the_patrol_choice_and_pins_vendor() -> None:
+    default = m20_graph_agent.solidify()
+    without_patrol = m20_graph_agent.solidify(choices={"M20Orchestrator": "off"})
+    assert any(atom.module is Orchestrator for atom in default.active_blueprints)
+    assert not any(atom.module is Orchestrator for atom in without_patrol.active_blueprints)
+    with pytest.raises(ChoiceResolutionError, match="inactive choices: M20Mode"):
+        m20_graph_agent.solidify(choices={"M20Mode": "sim"})

@@ -230,6 +230,40 @@ def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     assert not (tmp_path / "retrieval_index.json").is_file()
 
 
+def test_unreadable_jpeg_still_loads_and_allows_later_persist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    jpeg_path = tmp_path / "frames" / "0.jpg"
+    original_read = Path.read_bytes
+
+    def _read(self: Path) -> bytes:
+        if self == jpeg_path:
+            raise OSError("unreadable jpeg")
+        return original_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _read)
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    try:
+        assert builder.restore_memory() is True
+        builder.ingest_observation(_oven_observation(1))
+    finally:
+        builder.stop()
+
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 2
+    assert (tmp_path / "frames" / "1.jpg").is_file()
+
+
 def test_incomplete_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     frames = tmp_path / "frames"
     frames.mkdir()

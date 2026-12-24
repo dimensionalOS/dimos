@@ -60,9 +60,12 @@ _SSE_KEEPALIVE_INTERVAL = 20.0  # seconds
 DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 
 _LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$", re.IGNORECASE)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_WILDCARD_BINDS = frozenset({"", "0.0.0.0", "::", "[::]"})
 
 app = FastAPI()
 app.state.trusted_origins = []
+app.state.listen_host = ""
 
 
 def _cors_headers(origin: str) -> dict[str, str]:
@@ -93,19 +96,46 @@ async def _allow_local_cors(
 
 
 def origin_allowed(origin: str | None, *, request_host: str | None = None) -> bool:
-    """Browser calls may read MCP from a loopback page, the request host, or a trusted origin.
+    """Browser calls may read MCP from a loopback page, a listen address, or a trusted origin.
 
     Clients may send no Origin. Hostname and address lookup are not used.
-    Same-origin pages match the request ``Host`` header.
+    Same-origin pages must present a ``Host`` that the server actually listens on.
     """
     if origin is None or origin == "":
         return True
     if _LOCAL_ORIGIN.fullmatch(origin) is not None:
         return True
-    if request_host and _origin_matches_host(origin, request_host):
+    if (
+        request_host
+        and _host_is_listen_address(request_host)
+        and _origin_matches_host(origin, request_host)
+    ):
         return True
     trusted = {str(item).rstrip("/").lower() for item in getattr(app.state, "trusted_origins", [])}
     return origin.rstrip("/").lower() in trusted
+
+
+def _listen_hostnames() -> set[str]:
+    hosts = set(_LOOPBACK_HOSTS)
+    bind = str(getattr(app.state, "listen_host", "") or "").strip().lower()
+    if bind.startswith("[") and bind.endswith("]"):
+        bind = bind[1:-1]
+    if bind and bind not in _WILDCARD_BINDS:
+        hosts.add(bind)
+    return hosts
+
+
+def _hostname_from_host_header(request_host: str) -> str | None:
+    host = request_host.strip()
+    if not host:
+        return None
+    hostname = urlparse(f"//{host}").hostname
+    return hostname.lower() if hostname else None
+
+
+def _host_is_listen_address(request_host: str) -> bool:
+    hostname = _hostname_from_host_header(request_host)
+    return hostname is not None and hostname in _listen_hostnames()
 
 
 def _origin_matches_host(origin: str, request_host: str) -> bool:
@@ -453,6 +483,7 @@ class McpServer(Module):
     def start(self) -> None:
         super().start()
         app.state.trusted_origins = list(self.config.trusted_origins)
+        app.state.listen_host = self.config.host
         self._start_server()
         self._tool_stream_cleanup = tool_stream.subscribe(_fan_out_to_sse_queues)
 
@@ -483,6 +514,7 @@ class McpServer(Module):
                 pass
             self._socket = None
         self._bound_port = None
+        app.state.listen_host = ""
         super().stop()
 
     @rpc

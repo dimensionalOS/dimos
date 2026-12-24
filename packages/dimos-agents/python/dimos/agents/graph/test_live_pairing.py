@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder
 from dimos.agents.graph.observation import (
@@ -25,6 +26,8 @@ from dimos.agents.graph.observation import (
     camera_info_from_intrinsic,
     pose_stamped_from_matrix,
 )
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 _K = np.array(
@@ -54,6 +57,14 @@ def _pose_at(x: float, ts: float):
     matrix = np.eye(4, dtype=np.float64)
     matrix[0, 3] = x
     return pose_stamped_from_matrix(matrix, ts)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_monotonic(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: 100.0,
+    )
 
 
 @pytest.fixture
@@ -172,6 +183,34 @@ def test_stop_rejects_later_ingest(builder: LiveGraphBuilder) -> None:
         )
     )
     assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+
+
+def test_stop_during_detection_does_not_mutate_the_index(
+    builder: LiveGraphBuilder,
+    mocker: MockerFixture,
+) -> None:
+    def _detect_then_stop(
+        image: Image | None,
+        detections: list[GraphDetection],
+        segmenter: object,
+    ) -> list[GraphDetection]:
+        del image, detections, segmenter
+        builder._stop.set()
+        return [GraphDetection(label="oven", kind="object", uv=(0, 0), bbox=(0, 0, 1, 1))]
+
+    mocker.patch(
+        "dimos.agents.graph.modules.live_graph.complete_detections",
+        side_effect=_detect_then_stop,
+    )
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[],
+        )
+    )
     assert builder._index.has_frames() is False
 
 
@@ -458,6 +497,22 @@ def test_stalled_odometry_holds_the_latest_pose(builder: LiveGraphBuilder) -> No
     frames = builder._index.snapshot()["frames"]
     assert frames[0]["pose"][0] == pytest.approx(1.0, abs=0.05)
     assert frames[1]["pose"][0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_delayed_odom_does_not_replace_a_newer_slam_pose(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_slam_odom(
+        Odometry(ts=2.0, frame_id="map", child_frame_id="body", pose=Pose(2.0, 0.0, 0.0))
+    )
+    builder._on_odom(_pose_at(0.0, 1.0))
+    builder._on_depth(_depth(2.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(2.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(2.0, abs=0.05)
 
 
 def test_rpc_ingest_advances_the_live_frame_id(builder: LiveGraphBuilder) -> None:

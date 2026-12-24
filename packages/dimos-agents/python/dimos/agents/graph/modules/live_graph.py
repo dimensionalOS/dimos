@@ -202,15 +202,19 @@ class LiveGraphBuilder(Module):
         enrich = self._enrich_thread
         if enrich is not None:
             enrich.join(timeout=_ENRICH_JOIN_S)
+        ingest_alive = ingest is not None and ingest.is_alive()
         try:
             if (
                 self.config.enrich
                 and self._index.has_frames()
                 and not self._enriched
                 and (enrich is None or not enrich.is_alive())
+                and not ingest_alive
             ):
                 self.enrich_memory()
-            if self._restore_loaded or self._index.has_frames():
+            if ingest_alive:
+                logger.warning("graph ingest still running after stop; skip concurrent persist")
+            elif self._restore_loaded or self._index.has_frames():
                 self._persist()
         finally:
             super().stop()
@@ -365,12 +369,16 @@ class LiveGraphBuilder(Module):
             observation.detections,
             self._labels(),
         )
+        if self._stop.is_set():
+            return
         self._index.ingest_observation(observation)
         with self._lock:
             self._frame_id = max(self._frame_id, int(observation.frame_id) + 1)
         self._ingest_generation += 1
         self._last_ingest_mono = time.monotonic()
         self._enriched = False
+        if self._stop.is_set():
+            return
         self._persist()
 
     def set_segmenter(self, segmenter: GraphSegmenter | None) -> None:
@@ -440,21 +448,24 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            optical = self._optical_pose(pose)
-            self._latest_pose = optical
-            self._poses.append((time.monotonic(), optical))
-            self._drop_stale_locked()
+            self._store_pose_locked(self._optical_pose(pose))
         self._work.set()
 
     def _on_slam_odom(self, odom: Odometry) -> None:
         if self._stop.is_set():
             return
         with self._lock:
-            optical = self._optical_pose(pose_from_odom(odom))
-            self._latest_pose = optical
-            self._poses.append((time.monotonic(), optical))
-            self._drop_stale_locked()
+            self._store_pose_locked(self._optical_pose(pose_from_odom(odom)))
         self._work.set()
+
+    def _store_pose_locked(self, optical: PoseStamped) -> None:
+        if self._latest_pose is not None and float(optical.ts) + _POSE_DUP_TS_S < float(
+            self._latest_pose.ts
+        ):
+            return
+        self._latest_pose = optical
+        self._poses.append((time.monotonic(), optical))
+        self._drop_stale_locked()
 
     def _on_depth(self, depth: Image) -> None:
         if self._stop.is_set():

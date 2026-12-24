@@ -40,6 +40,7 @@ RoomsBackend = Literal["stream", "skip"]
 
 
 _ROOM_LINK_M = 3.0
+_CAPTION_RETRY_LIMIT = 3
 
 
 def enrich_rooms(index: GraphIndex) -> dict[str, Any]:
@@ -160,13 +161,12 @@ def enrich_captions(
     filled = 0
     errors = 0
     attempts = 0
-    # When the bank is full, caption newest frames first so a trim cannot
-    # evict an oldest-first result before it is written back.
-    newest_first = index.frame_count() >= index.max_frames()
+    # Caption newest frames first so live keyframes are described before a
+    # trim can evict an oldest-first result.
     frames = sorted(
         snapshot.get("frames") or [],
         key=lambda frame: int(frame["frame_id"]),
-        reverse=newest_first,
+        reverse=True,
     )
     for frame in frames:
         if should_stop is not None and should_stop():
@@ -188,7 +188,7 @@ def enrich_captions(
         except Exception:
             errors += 1
             if index.has_frame(frame_id):
-                index.mark_caption_failed(frame_id)
+                index.note_caption_error(frame_id, limit=_CAPTION_RETRY_LIMIT)
             logger.exception("graph caption failed for frame %s", frame_id)
             continue
         if text:

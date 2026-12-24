@@ -139,8 +139,8 @@ def test_caption_failures_count_toward_the_batch_limit() -> None:
     )
     assert summary["n_attempts"] == 4
     assert summary["n_errors"] == 4
-    assert calls == [0, 1, 2, 3]
-    assert index.caption_failed(0) is True
+    assert calls == [5, 4, 3, 2]
+    assert index.caption_failed(5) is False
     retry: list[int] = []
 
     def retry_caption(i: int, t: float, b64: str) -> tuple[str, str]:
@@ -149,12 +149,12 @@ def test_caption_failures_count_toward_the_batch_limit() -> None:
         return f"f{i}", f"caption {i}"
 
     enrich_captions(index, caption_fn=retry_caption, require_api_key=False, max_frames=4)
-    assert retry == [4, 5]
-    assert index.frame_summary(4)["caption"] == "caption 4"
+    assert retry == [5, 4, 3, 2]
+    assert index.frame_summary(5)["caption"] == "caption 5"
     assert index.frame_summary(0)["caption"] is None
 
 
-def test_captions_finish_older_retained_frames_first() -> None:
+def test_captions_finish_newer_retained_frames_first() -> None:
     index = GraphIndex()
     for frame_id in range(2):
         index.ingest_observation(
@@ -173,12 +173,12 @@ def test_captions_finish_older_retained_frames_first() -> None:
         return f"f{i}", f"caption {i}"
 
     enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
-    assert seen == [0]
-    assert index.frame_summary(0)["caption"] == "caption 0"
-    assert index.frame_summary(1)["caption"] is None
-    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
-    assert seen == [0, 1]
+    assert seen == [1]
     assert index.frame_summary(1)["caption"] == "caption 1"
+    assert index.frame_summary(0)["caption"] is None
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert seen == [1, 0]
+    assert index.frame_summary(0)["caption"] == "caption 0"
 
 
 def test_captions_apply_before_the_next_request() -> None:
@@ -195,8 +195,8 @@ def test_captions_apply_before_the_next_request() -> None:
 
     def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
         del t, b64
-        if i == 1:
-            assert index.frame_summary(0)["caption"] == "caption 0"
+        if i == 0:
+            assert index.frame_summary(1)["caption"] == "caption 1"
         return f"f{i}", f"caption {i}"
 
     enrich_captions(index, caption_fn=fake_caption, require_api_key=False)
@@ -227,6 +227,33 @@ def test_full_bank_captions_newest_frames_first() -> None:
     assert index.frame_summary(1)["caption"] == "caption 1"
 
 
+def test_transient_caption_error_retries_the_same_frame() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    calls = {"n": 0}
+
+    def caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("timeout")
+        return f"f{i}", "caption 0"
+
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    assert index.caption_failed(0) is False
+    assert index.frame_summary(0)["caption"] is None
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    assert calls["n"] == 2
+    assert index.frame_summary(0)["caption"] == "caption 0"
+
+
 def test_failed_caption_does_not_block_later_frames() -> None:
     index = GraphIndex()
     for frame_id in range(2):
@@ -249,7 +276,10 @@ def test_failed_caption_does_not_block_later_frames() -> None:
 
     enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
     enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
-    assert calls == [0, 1]
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    enrich_captions(index, caption_fn=caption, require_api_key=False, max_frames=1)
+    assert calls == [1, 0, 0, 0]
+    assert index.caption_failed(0) is True
     assert index.frame_summary(0)["caption"] is None
     assert index.frame_summary(1)["caption"] == "caption 1"
     index.apply_rooms({0: {"id": 0, "name": "room_0"}})
