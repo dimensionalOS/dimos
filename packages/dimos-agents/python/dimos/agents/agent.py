@@ -163,7 +163,9 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         url = self._server_url()
         if url is None:
             raise RuntimeError("Agent has no MCP server")
-        resp = self._http_client.post(url, json=body, timeout=120.0)
+        # Discovery runs in a startup RPC that the worker drains during shutdown.
+        timeout = 3.0 if method in ("initialize", "tools/list") else 120.0
+        resp = self._http_client.post(url, json=body, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
 
@@ -202,6 +204,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
     def _fetch_tools(self, timeout: float = 60.0, interval: float = 1.0) -> list[StructuredTool]:
         result = self._try_fetch_tools(timeout=timeout, interval=interval)
+        if self._stop_event.is_set():
+            return []
         if result is None:
             raise RuntimeError(f"Failed to fetch tools from MCP server {self._server_url()}")
 
@@ -220,16 +224,17 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     def _try_fetch_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
         deadline = time.monotonic() + timeout
 
-        while True:
+        while not self._stop_event.is_set():
             try:
                 self._mcp_request("initialize")
-                break
-            except requests.ConnectionError:
-                if time.monotonic() >= deadline:
+                if self._stop_event.is_set():
                     return None
-                time.sleep(interval)
-
-        return self._mcp_request("tools/list")
+                return self._mcp_request("tools/list")
+            except (requests.ConnectionError, requests.Timeout):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or self._stop_event.wait(min(interval, remaining)):
+                    break
+        return None
 
     def _mcp_tool_to_langchain(self, mcp_tool: dict[str, Any]) -> StructuredTool:
         name = mcp_tool["name"]
@@ -286,9 +291,11 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             self._agent_tools = []
         else:
             self._agent_tools = self._fetch_tools()
+        if self._stop_event.is_set():
+            return
         self._rebuild_agent()
         with self._lock:
-            if not self._thread.is_alive():
+            if not self._stop_event.is_set() and not self._thread.is_alive():
                 self._thread.start()
 
     def _rebuild_agent(self) -> None:

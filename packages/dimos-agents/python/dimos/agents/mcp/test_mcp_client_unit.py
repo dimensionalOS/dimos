@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty
 from threading import Event, RLock, Thread
@@ -26,6 +27,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
 import pytest
+from pytest_mock import MockerFixture
 import requests
 
 from dimos.agents.agent import Agent, _append_image_to_history
@@ -148,6 +150,30 @@ def mcp_client() -> Agent:
         yield client
     finally:
         client.stop()
+
+
+def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture) -> None:
+    retrying = Event()
+    wait = mcp_client._stop_event.wait
+
+    def retry(timeout: float) -> bool:
+        retrying.set()
+        return wait(timeout)
+
+    mocker.patch.object(mcp_client._stop_event, "wait", side_effect=retry)
+    request = mocker.patch.object(mcp_client, "_mcp_request", side_effect=requests.ConnectionError)
+    rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
+    start = mocker.patch.object(mcp_client._thread, "start")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ready = pool.submit(mcp_client.on_system_modules_ready, [])
+        try:
+            assert retrying.wait(5)
+        finally:
+            mcp_client.stop()
+        ready.result(timeout=5)
+    request.assert_called_once_with("initialize")
+    rebuild.assert_not_called()
+    start.assert_not_called()
 
 
 def test_fetch_tools_from_mcp_server(mcp_client: Agent) -> None:
