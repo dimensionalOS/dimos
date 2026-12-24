@@ -33,6 +33,11 @@ _THING_SCORE = 0.45
 DEFAULT_SEGMENTER_BACKEND = "oneformer"
 
 
+def exclusive_bbox(xs: NDArray[np.integer], ys: NDArray[np.integer]) -> tuple[int, int, int, int]:
+    """XYXY box whose right and bottom edges sit one past the last mask pixel."""
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
 class GraphSegmenter(Protocol):
     """Offboard labeler. Live graph ingest calls this on each named-object pass."""
 
@@ -99,7 +104,7 @@ class OneFormerSegmenter:
                     label=label,
                     kind="object",
                     uv=(int(np.median(xs)), int(np.median(ys))),
-                    bbox=(int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
+                    bbox=exclusive_bbox(xs, ys),
                 )
             )
         return detections

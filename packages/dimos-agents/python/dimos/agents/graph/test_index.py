@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -19,9 +22,13 @@ from dimos.agents.graph.index import SCHEMA, GraphIndex
 from dimos.agents.graph.observation import (
     GraphDetection,
     GraphObservation,
+    lift_bbox,
+    lift_bbox_box,
     pose_stamped_from_matrix,
     sparsify_depth,
 )
+from dimos.agents.graph.relations import build_relations
+from dimos.agents.graph.segment import exclusive_bbox
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 
@@ -1018,6 +1025,137 @@ def test_relation_snapshot_reads_records_and_generation_together() -> None:
     assert generation == index.generation()
     assert records[0]["id"] == 0
     assert records[0]["box"] is not None
+
+
+def test_restart_does_not_relate_objects_from_different_map_sessions(tmp_path: Path) -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="table",
+                    object_id=1,
+                    center=[1.0, 1.0, 0.5],
+                    box=[[0.7, 0.7, 0.4], [1.3, 1.3, 0.7]],
+                )
+            ],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 1.0, 0.8],
+                    box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                )
+            ],
+        )
+    )
+    records, _generation = index.relation_snapshot()
+    sessions = {int(row["id"]): int(row["map_session"]) for row in records}
+    assert sessions[0] != sessions[1]
+    objects_dir = tmp_path / "objects"
+    places_dir = tmp_path / "places"
+    objects_dir.mkdir()
+    places_dir.mkdir()
+    (objects_dir / "objects.json").write_text(
+        json.dumps({"records": records}),
+        encoding="utf-8",
+    )
+    summary = build_relations(objects_dir, places_dir)
+    assert summary["n_edges"] == 0
+
+
+def test_later_explicit_id_does_not_overwrite_a_synthetic_live_object() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="oven", object_id=0)],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=2,
+            t=3.0,
+            color=_color(3.0),
+            detections=[GraphDetection(label="chair", object_id=1, center=[2.0, 0.0, 1.0])],
+        )
+    )
+    snapshot = index.snapshot()
+    labels = {int(obj["id"]): obj["label"] for obj in snapshot["objects"]}
+    assert labels[0] == "oven"
+    assert labels[1] == "oven"
+    chair_id = next(oid for oid, label in labels.items() if label == "chair")
+    assert chair_id != 1
+    assert index.describe(1)["frames"] == [1]
+    assert index.describe(1).get("center") in (None, [])
+    assert index.frame_summary(2)["objects"] == [chair_id]
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=3,
+            t=4.0,
+            color=_color(4.0),
+            detections=[GraphDetection(label="chair", object_id=1, center=[2.2, 0.0, 1.0])],
+        )
+    )
+    assert index.describe(chair_id)["frames"] == [2, 3]
+    assert index.describe(1)["label"] == "oven"
+
+
+def test_edge_depth_lifts_when_the_box_includes_the_last_mask_pixel() -> None:
+    depth = np.zeros((8, 8), dtype=np.uint16)
+    depth[4, 4] = 1500
+    image = Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=1.0)
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    color_k = np.array(
+        [[8.0, 0.0, 4.0, 0.0], [0.0, 8.0, 4.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    ys = np.array([2, 3, 4])
+    xs = np.array([2, 3, 4])
+    bbox = exclusive_bbox(xs, ys)
+    assert bbox == (2, 2, 5, 5)
+    center = lift_bbox(bbox, (8, 8), image, pose, color_k, max_search=0)
+    box = lift_bbox_box(bbox, (8, 8), image, pose, color_k, min_points=1, max_search=0)
+    assert center is not None
+    assert center[2] == pytest.approx(1.5, abs=0.01)
+    assert box is not None
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            sparse_depth=image,
+            color_intrinsic=color_k,
+            detections=[GraphDetection(label="cup", bbox=bbox)],
+        )
+    )
+    lifted = index.describe(0)["center"]
+    assert lifted is not None
+    assert lifted[2] == pytest.approx(1.5, abs=0.01)
 
 
 def test_sparsify_depth_keeps_strided_samples() -> None:

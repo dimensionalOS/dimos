@@ -635,6 +635,49 @@ def test_late_first_odometry_does_not_place_an_earlier_color(
     assert builder._index.has_frames() is False
 
 
+def test_second_queued_color_reuses_a_pose_inside_the_receive_window(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: clock["now"],
+    )
+    builder._on_color(_color(1.0))
+    clock["now"] = 100.2
+    builder._on_color(_color(1.2))
+    clock["now"] = 100.3
+    builder._on_odom(_pose_at(1.0, 1.3))
+    clock["now"] = 100.8
+    assert builder.process_pending() == 2
+    frames = builder._index.snapshot()["frames"]
+    assert [frame["t"] for frame in frames] == [pytest.approx(1.0), pytest.approx(1.2)]
+    assert frames[0]["pose"][0] == pytest.approx(1.0, abs=0.05)
+    assert frames[1]["pose"][0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_unmatched_startup_color_does_not_block_a_later_posed_frame(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: clock["now"],
+    )
+    builder._on_color(_color(0.0))
+    clock["now"] = 100.8
+    builder._on_color(_color(0.8))
+    clock["now"] = 101.1
+    builder._on_odom(_pose_at(1.0, 1.1))
+    clock["now"] = 101.3
+    assert builder.process_pending() == 1
+    frames = builder._index.snapshot()["frames"]
+    assert [frame["t"] for frame in frames] == [pytest.approx(0.8)]
+    assert len(builder._colors) == 0
+
+
 def test_projection_pose_after_one_second_still_binds_the_color(
     builder: LiveGraphBuilder,
     monkeypatch: pytest.MonkeyPatch,

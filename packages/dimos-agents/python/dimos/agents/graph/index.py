@@ -56,7 +56,9 @@ class GraphIndex:
         self._next_id = 0
         self._restored_ids: set[int] = set()
         self._restored_fallbacks: dict[tuple[int, str], int] = {}
+        self._explicit_remap: dict[int, int] = {}
         self._freeze_restored = False
+        self._map_session = 0
         self._relations_applied = False
         self._captions_unavailable = False
         self._caption_failed: set[int] = set()
@@ -228,6 +230,7 @@ class GraphIndex:
                 row["box"] = obj.get("box")
             if obj.get("room"):
                 row["room"] = dict(obj["room"])
+            row["map_session"] = int(obj.get("map_session") or 0)
             rows.append(row)
         return rows
 
@@ -277,7 +280,14 @@ class GraphIndex:
             self._jpegs = {}
             self._restored_ids = set()
             self._restored_fallbacks = {}
+            self._explicit_remap = {}
             self._freeze_restored = False
+            sessions = [int(obj.get("map_session") or 0) for obj in self._objects.values()]
+            self._map_session = max(sessions) if sessions else 0
+            for oid, obj in self._objects.items():
+                explicit = obj.get("explicit_id")
+                if explicit is not None and int(explicit) != int(oid):
+                    self._explicit_remap[int(explicit)] = int(oid)
             # A partial save can keep one pair's snippets and omit another.
             # Boxed objects need a fresh relation pass after reload.
             self._relations_applied = not any(obj.get("box") for obj in self._objects.values())
@@ -315,6 +325,8 @@ class GraphIndex:
         with self._lock:
             self._restored_ids = set(self._objects)
             self._freeze_restored = True
+            self._explicit_remap = {}
+            self._map_session += 1
 
     def snapshot(self) -> dict[str, Any]:
         """Current ``retrieval_index.v1`` dict."""
@@ -663,10 +675,14 @@ class GraphIndex:
         blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
+            remapped = self._explicit_remap.get(oid)
+            if remapped is not None and remapped not in taken and remapped in self._objects:
+                if not self._association_blocked(remapped):
+                    return remapped
             if oid in taken:
                 # The same explicit id twice in one frame is one object.
                 return oid
-            if not self._association_blocked(oid):
+            if not self._association_blocked(oid) and self._explicit_id_available(oid):
                 self._next_id = max(self._next_id, oid + 1)
                 return oid
             blocked_explicit = True
@@ -681,6 +697,7 @@ class GraphIndex:
                     pose=pose,
                 )
                 if recovered is not None:
+                    self._remember_explicit_binding(det, recovered, blocked_explicit)
                     return recovered
             candidates: list[tuple[float, int]] = []
             for oid, obj in self._objects.items():
@@ -696,7 +713,9 @@ class GraphIndex:
                     candidates.append((dist, oid))
             candidates.sort()
             if len(candidates) == 1:
-                return candidates[0][1]
+                matched = candidates[0][1]
+                self._remember_explicit_binding(det, matched, blocked_explicit)
+                return matched
             recovered = self._associate_recent_box(
                 det,
                 held,
@@ -705,8 +724,9 @@ class GraphIndex:
                 require_missing_center=True,
             )
             if recovered is not None:
+                self._remember_explicit_binding(det, recovered, blocked_explicit)
                 return recovered
-            return self._allocate_object_id(held)
+            return self._allocate_for_detection(det, held, blocked_explicit)
         recovered = self._associate_recent_box(
             det,
             held,
@@ -714,6 +734,7 @@ class GraphIndex:
             pose=None if observation is None else _pose_sample(observation.pose),
         )
         if recovered is not None:
+            self._remember_explicit_binding(det, recovered, blocked_explicit)
             return recovered
         if det.bbox is None and not blocked_explicit:
             return None
@@ -721,10 +742,31 @@ class GraphIndex:
             reused = self._reuse_restored_fallback(int(det.object_id), det.label, held)
             if reused is not None:
                 return reused
+        return self._allocate_for_detection(det, held, blocked_explicit)
+
+    def _allocate_for_detection(
+        self,
+        det: GraphDetection,
+        held: set[int],
+        blocked_explicit: bool,
+    ) -> int:
         oid = self._allocate_object_id(held)
-        if blocked_explicit and det.object_id is not None:
-            self._restored_fallbacks[(int(det.object_id), det.label)] = oid
+        self._remember_explicit_binding(det, oid, blocked_explicit)
         return oid
+
+    def _remember_explicit_binding(
+        self,
+        det: GraphDetection,
+        oid: int,
+        blocked_explicit: bool,
+    ) -> None:
+        if not blocked_explicit or det.object_id is None:
+            return
+        explicit = int(det.object_id)
+        if self._association_blocked(explicit):
+            self._restored_fallbacks[(explicit, det.label)] = oid
+        elif oid != explicit:
+            self._explicit_remap[explicit] = oid
 
     def _reuse_restored_fallback(self, frozen_id: int, label: str, taken: set[int]) -> int | None:
         oid = self._restored_fallbacks.get((int(frozen_id), label))
@@ -802,6 +844,18 @@ class GraphIndex:
     def _association_blocked(self, oid: int) -> bool:
         return self._freeze_restored and oid in self._restored_ids
 
+    def _explicit_id_available(self, oid: int) -> bool:
+        """True when this explicit id may create or update the object stored at oid."""
+        obj = self._objects.get(oid)
+        if obj is None:
+            return True
+        explicit = obj.get("explicit_id")
+        if explicit is not None:
+            return int(explicit) == int(oid)
+        # A live synthetic id after restart is a different object from a later
+        # detection that happens to reuse the same number.
+        return not self._freeze_restored
+
     def _object_bbox_locked(self, oid: int) -> tuple[int, int, int, int] | None:
         obj = self._objects.get(oid) or {}
         frames = list(obj.get("frames") or [])
@@ -832,7 +886,10 @@ class GraphIndex:
                 "last_pose": _pose_sample(observation.pose),
                 "first_seen": observation.t,
                 "last_seen": observation.t,
+                "map_session": int(self._map_session),
             }
+            if det.object_id is not None:
+                obj["explicit_id"] = int(det.object_id)
             self._objects[oid] = obj
         frames: list[int] = list(obj.get("frames") or [])
         if observation.frame_id not in frames:
@@ -864,6 +921,8 @@ class GraphIndex:
             obj["room"] = dict(det.room)
         if not obj.get("label"):
             obj["label"] = det.label
+        if det.object_id is not None and obj.get("explicit_id") is None:
+            obj["explicit_id"] = int(det.object_id)
         # Relations use boxes, labels, and kinds. A median-center shift alone
         # does not make a visible on/inside snippet stale.
         if box_changed and not created:
@@ -904,6 +963,9 @@ class GraphIndex:
         for oid in empty:
             self._objects.pop(oid, None)
             self._restored_ids.discard(oid)
+            stale = [explicit for explicit, mapped in self._explicit_remap.items() if mapped == oid]
+            for explicit in stale:
+                self._explicit_remap.pop(explicit, None)
         if deleted:
             self._drop_relations_locked(deleted)
 

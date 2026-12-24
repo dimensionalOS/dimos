@@ -647,7 +647,8 @@ class LiveGraphBuilder(Module):
             if projected is not None:
                 _pop_exact(self._projection_poses, float(color.ts))
             else:
-                _pop_pose(self._poses, pose)
+                # Keep the matched pose so a later queued color inside the
+                # receive window can bind the same sample.
                 _drop_older_poses(self._poses, float(pose.ts))
             if depth is not None:
                 _pop_exact(self._depths, float(color.ts))
@@ -791,8 +792,10 @@ class LiveGraphBuilder(Module):
         return (time.monotonic() - self._last_ingest_mono) < _ENRICH_INTERVAL_S
 
     def _later_color_ready_locked(self) -> bool:
-        for _recv, color, _bound in list(self._colors)[1:]:
+        for recv, color, bound in list(self._colors)[1:]:
             if _match_exact(self._projection_poses, float(color.ts)) is not None:
+                return True
+            if _match_pose(self._poses, recv, bound) is not None:
                 return True
         return False
 
@@ -858,24 +861,6 @@ def _match_pose(
             best_dt = dt
             best = pose
     return best
-
-
-def _pop_pose(buf: deque[tuple[float, PoseStamped]], pose: PoseStamped) -> None:
-    chosen_ts: float | None = None
-    for index, (_recv, item) in enumerate(buf):
-        if item is pose:
-            chosen_ts = float(item.ts)
-            del buf[index]
-            break
-    if chosen_ts is None:
-        return
-    keep: deque[tuple[float, PoseStamped]] = deque(maxlen=buf.maxlen)
-    for recv, item in buf:
-        if abs(float(item.ts) - chosen_ts) <= _POSE_DUP_TS_S:
-            continue
-        keep.append((recv, item))
-    buf.clear()
-    buf.extend(keep)
 
 
 def _drop_older_poses(buf: deque[tuple[float, PoseStamped]], chosen_ts: float) -> None:

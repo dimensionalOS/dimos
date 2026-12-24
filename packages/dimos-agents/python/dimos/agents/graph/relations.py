@@ -46,6 +46,8 @@ def build_relations(objects_dir: Path, places_dir: Path) -> dict[str, int]:
         for support in static:
             if supported["id"] == support["id"]:
                 continue
+            if int(supported.get("map_session") or 0) != int(support.get("map_session") or 0):
+                continue
             support_box = np.array(support["box"])
             xy_overlap = min(supported_box[1, 0], support_box[1, 0]) > max(
                 supported_box[0, 0], support_box[0, 0]
