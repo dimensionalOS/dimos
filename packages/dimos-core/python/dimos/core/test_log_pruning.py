@@ -230,15 +230,15 @@ def test_the_folder_of_a_live_run_in_the_registry_stays(
 def test_the_folder_that_a_process_logs_to_stays(logs: Path) -> None:
     """A fragment of a hosted run is not in the registry of its machine."""
     used = _run_folder(logs, "20260101-000000-aaaa-fragment", age=OLD_RUN)
-    worker = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"],
+    with subprocess.Popen(
+        [sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
         env=os.environ | {"DIMOS_RUN_LOG_DIR": str(used)},
-    )
-    try:
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as worker:
+        assert worker.stdout is not None
+        assert worker.stdout.readline() == b"ready\n"
         prune_logs(logs)
-    finally:
-        worker.kill()
-        worker.wait()
 
     assert used.exists()
 
