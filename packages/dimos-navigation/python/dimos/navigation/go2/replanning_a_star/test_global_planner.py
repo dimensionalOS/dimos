@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 import math
@@ -99,7 +100,7 @@ def test_replan_near_the_goal_ignores_the_height_of_the_robot() -> None:
 
 
 @pytest.fixture
-def planner():
+def planner() -> Iterator[GlobalPlanner]:
     planner = GlobalPlanner(robot_width=0.3, robot_rotation_diameter=0.6)
     yield planner
     planner.stop()
@@ -211,7 +212,9 @@ def test_stationary_robot_replans_on_path_and_times_out_during_long_turns(
     )
 
 
-def test_first_goal_does_not_log_cancellation_but_explicit_cancel_does(mapped_planner, mocker):
+def test_first_goal_does_not_log_cancellation_but_explicit_cancel_does(
+    mapped_planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
     planner = mapped_planner
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     log = mocker.patch.object(global_planner.logger, "info")
@@ -284,7 +287,9 @@ def test_goal_before_first_costmap_fails_and_can_be_retried(
         ("_find_wide_path", "GlobalPlanner: no path found to the goal"),
     ],
 )
-def test_path_failure_keeps_reason_after_repeated_stop(mapped_planner, mocker, boundary, reason):
+def test_path_failure_keeps_reason_after_repeated_stop(
+    mapped_planner: GlobalPlanner, mocker: MockerFixture, boundary: str, reason: str
+) -> None:
     planner = mapped_planner
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     mocker.patch.object(planner, boundary, return_value=None)
@@ -303,12 +308,14 @@ def test_path_failure_keeps_reason_after_repeated_stop(mapped_planner, mocker, b
 
 
 @pytest.mark.parametrize("failed", [False, True])
-def test_overlapping_stop_preserves_first_outcome(mapped_planner, mocker, failed):
+def test_overlapping_stop_preserves_first_outcome(
+    mapped_planner: GlobalPlanner, mocker: MockerFixture, failed: bool
+) -> None:
     planner = mapped_planner
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
     planner._local_planner._change_state("path_following")
-    outcomes = []
+    outcomes: list[bool] = []
     log = mocker.spy(global_planner.logger, "info")
 
     # A second stop arrives while the first is notifying path subscribers.
@@ -371,11 +378,14 @@ def test_stop_during_route_search_discards_its_result(
                 return None
         return find_path(target, position)
 
+    def has_poses(path: Path) -> bool:
+        return bool(path.poses)
+
     mocker.patch.object(planner, "_find_wide_path", side_effect=search)
     paths: list[Path] = []
     outcomes: list[bool] = []
     with (
-        planner.path.pipe(ops.filter(lambda path: bool(path.poses))).subscribe(paths.append),
+        planner.path.pipe(ops.filter(has_poses)).subscribe(paths.append),
         planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)),
         ThreadPoolExecutor(max_workers=1) as worker,
     ):
@@ -470,6 +480,32 @@ def test_velocity_subscriber_can_read_goal_status_during_cancellation(
 
     assert reached == [False]
     assert twists[-1].is_zero()
+
+
+def test_a_delayed_callback_cannot_replace_newer_odometry(
+    planner: GlobalPlanner, odometry_clock: MagicMock
+) -> None:
+    received = Event()
+    fresh = PoseStamped(position=[2.0, 0.0, 0.0])
+
+    def timestamp() -> float:
+        if received.is_set():
+            return 2.0
+        received.set()
+        return 0.0
+
+    odometry_clock.monotonic.side_effect = timestamp
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with planner._lock:
+            older = worker.submit(planner.handle_odom, PoseStamped())
+            assert received.wait(timeout=5.0)
+            planner.handle_odom(fresh)
+        older.result(timeout=5.0)
+
+    assert planner._current_odom is fresh
+    assert planner._local_planner._current_odom is fresh
+    assert not planner._local_planner._odometry_lost()
+    assert planner._position_tracker.is_stuck()
 
 
 def test_odometry_ages_while_waiting_for_a_velocity_send(
@@ -613,6 +649,47 @@ def test_a_failed_stop_publish_still_reports_the_goal_outcome(
         planner._local_planner._max_odom_age = 0.0
         assert failed.wait(timeout=5.0)
         wait_until(lambda: outcomes == [False], timeout=5.0)
+
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
+    assert planner.get_state() == NavigationState.IDLE
+
+
+@pytest.mark.parametrize("replanning", [True, False])
+def test_an_odometry_stop_wins_over_a_stuck_check(
+    planner_with_map: GlobalPlanner,
+    odometry_clock: MagicMock,
+    mocker: MockerFixture,
+    replanning: bool,
+) -> None:
+    planner = planner_with_map
+    mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.Thread")
+    planner.set_replanning_enabled(replanning)
+    pose = PoseStamped(position=[1.0, 1.0, 0.3])
+    planner.handle_odom(pose)
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    local = planner._local_planner
+    local._change_state("path_following")
+    planner.handle_odom(pose)
+    odometry_clock.perf_counter.side_effect = count(0, 10)
+    ticks = count()
+
+    def monitor_tick(timeout: float) -> bool:
+        tick = next(ticks)
+        if tick == 1:
+            # The wait timed out just before the controller stopped. Fresh input
+            # is back by the time the monitor acquires the lock.
+            odometry_clock.monotonic.return_value = 2.0
+            local._thread_entrypoint(planner._plan_id, local._stop_planning_event)
+            planner.handle_odom(pose)
+        if tick == 2:
+            return True
+        if tick == 3:
+            planner._stop_planner.set()
+        return False
+
+    mocker.patch.object(planner._replan_event, "wait", side_effect=monitor_tick)
+    with local.stopped_navigating.subscribe(planner._on_stopped_navigating):
+        planner._thread_entrypoint()
 
     assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
     assert planner.get_state() == NavigationState.IDLE

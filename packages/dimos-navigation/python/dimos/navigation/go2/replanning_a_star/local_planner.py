@@ -35,7 +35,7 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.trigonometry import angle_diff
 
 PlannerState: TypeAlias = Literal[
-    "idle", "initial_rotation", "path_following", "final_rotation", "arrived"
+    "idle", "initial_rotation", "path_following", "final_rotation", "arrived", "odometry_lost"
 ]
 StopMessage: TypeAlias = Literal["arrived", "obstacle_found", "odometry_lost", "error"]
 
@@ -110,10 +110,14 @@ class LocalPlanner(Resource):
     def stop(self) -> None:
         self.stop_planning()
 
-    def handle_odom(self, msg: PoseStamped, received_at: float) -> None:
+    def handle_odom(self, msg: PoseStamped, received_at: float) -> bool:
         with self._lock:
+            # The odom and odometry callbacks can acquire the lock in reverse order.
+            if self._odom_received is not None and received_at < self._odom_received:
+                return False
             self._current_odom = msg
             self._odom_received = received_at
+            return True
 
     def start_planning(self, path: Path, plan_id: int) -> None:
         self.stop_planning()
@@ -141,14 +145,9 @@ class LocalPlanner(Resource):
 
     def get_state(self) -> NavigationState:
         # Status RPCs only need this one value, even during a blocking send.
-        state = self._state
-        match state:
-            case "idle":
-                return NavigationState.IDLE
-            case "initial_rotation" | "path_following" | "final_rotation" | "arrived":
-                return NavigationState.FOLLOWING_PATH
-            case _:
-                raise ValueError(f"Unknown planner state: {state}")
+        if self._state == "idle":
+            return NavigationState.IDLE
+        return NavigationState.FOLLOWING_PATH
 
     def get_unique_state(self) -> tuple[PlannerState, int]:
         with self._lock:
@@ -190,7 +189,10 @@ class LocalPlanner(Resource):
             start_time = time.perf_counter()
 
             with self._lock:
+                if stop_event.is_set():
+                    return None
                 if self._odometry_lost():
+                    self._change_state("odometry_lost")
                     return "odometry_lost"
                 path_clearance.update_costmap(self._navigation_map.binary_costmap)
                 path_clearance.update_pose_index(self._pose_index)
@@ -203,6 +205,7 @@ class LocalPlanner(Resource):
                     return None
                 # The pose can expire or be replaced while checking the path.
                 if self._odometry_lost():
+                    self._change_state("odometry_lost")
                     return "odometry_lost"
                 if obstacle_ahead:
                     logger.info("Obstacle detected ahead, stopping local planner.")

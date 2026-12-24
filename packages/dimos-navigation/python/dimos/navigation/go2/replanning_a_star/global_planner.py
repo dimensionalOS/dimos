@@ -147,9 +147,9 @@ class GlobalPlanner(Resource):
         # A velocity send may be holding the lock when this sample arrives.
         received_at = time.monotonic()
         with self._lock:
-            self._current_odom = msg
-            self._local_planner.handle_odom(msg, received_at)
-        self._position_tracker.add_position(msg)
+            if self._local_planner.handle_odom(msg, received_at):
+                self._current_odom = msg
+                self._position_tracker.add_position(msg)
 
     def handle_global_costmap(self, msg: OccupancyGrid) -> None:
         self._navigation_map.update(msg)
@@ -279,8 +279,13 @@ class GlobalPlanner(Resource):
                 )
                 < self._rotation_tolerance
             ):
-                logger.info("Close enough to goal. Accepting as arrived.")
-                self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
+                with self._lock:
+                    if (
+                        self._current_goal is current_goal
+                        and self._local_planner.get_unique_state()[0] != "odometry_lost"
+                    ):
+                        logger.info("Close enough to goal. Accepting as arrived.")
+                        self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
                 continue
 
             # Check if robot has veered too far off the path
@@ -353,6 +358,9 @@ class GlobalPlanner(Resource):
         self, reason: str = "Replanning requested", *, stopped_plan: int | None = None
     ) -> None:
         with self._lock:
+            # A monitor tick can overlap the controller's stop and its notification.
+            if self._local_planner.get_unique_state()[0] == "odometry_lost":
+                return
             if stopped_plan is not None and stopped_plan != self._plan_id:
                 return
             current_odom = self._current_odom
