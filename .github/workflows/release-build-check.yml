@@ -27,7 +27,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
       - name: Build one wheel of the A* extension
-        uses: pypa/cibuildwheel@v4.2.1
+        uses: pypa/cibuildwheel@v4.4.0
         with:
           package-dir: packages/dimos-astar/python
           only: cp314-manylinux_x86_64
