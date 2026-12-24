@@ -14,6 +14,7 @@
 
 """Go2 recordings read with the replay tools of core."""
 
+from itertools import islice
 from pathlib import Path
 import pickle
 
@@ -46,3 +47,4 @@ def test_old_recordings_load_classes_from_the_deleted_unitree_webrtc_path(tmp_pa
 
     assert store.load_one(0) == (1.0, odometry)
     assert list(store.iterate_ts()) == [(1.0, odometry)]
+    assert list(islice(store.iterate_ts(loop=True), 2)) == [(1.0, odometry)] * 2

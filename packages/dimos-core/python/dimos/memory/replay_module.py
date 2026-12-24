@@ -23,6 +23,7 @@ class still ends up with the same ports.
 from __future__ import annotations
 
 from collections import deque
+from contextlib import closing
 from functools import partial
 import heapq
 from math import inf
@@ -46,10 +47,11 @@ from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.timeseries.base import LOOP_GAP, _playback_frames
 from dimos.visualization.rerun.constants import is_rerun_bridge
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from dimos.memory.stream import Stream
 
@@ -65,6 +67,7 @@ class ReplayModuleConfig(ModuleConfig):
     # Shut the run down once every replayed stream has ended.
     exit_on_end: bool = False
     # With ``loop``, recording seconds between the last frame of a pass and the first of the next.
+    # A zero-duration pass with no explicit gap waits 50 ms of wall time.
     loop_gap: float = Field(default=0.0, ge=0.0)
     seek: float | None = None
     duration: float | None = None
@@ -245,38 +248,53 @@ class ReplayModule(Module):
     def _read(self) -> None:
         try:
             if self._read_passes():
-                self._buffer.put((inf, "", _END))
+                self._buffer.put((inf, "", _END, False))
         finally:
             self._read_done.set()
             self._buffer.wake()
 
     def _read_passes(self) -> bool:
         """Buffer every pass of the recording. False once stopped or failed."""
-        offset = 0.0
-        while True:
-            rows = [self._rows_of(name) for name in self._rows]
-            first = last = None
-            try:
-                for ts, name, obs in heapq.merge(*rows, key=lambda row: row[0]):
-                    if obs is _FAILED:
-                        self._buffer.put((ts, name, _FAILED))
-                        return False
-                    first = ts if first is None else first
-                    last = ts
-                    try:
-                        value = obs.data
-                    except Exception as error:
-                        self._error = error
-                        self._buffer.put((ts, name, _FAILED))
-                        return False
-                    if not self._buffer.put((ts + offset, name, value)):
-                        return False
-            finally:
-                for stream_rows in rows:
-                    stream_rows.close()
-            if not self.config.loop or first is None or last is None:
-                return True
-            offset += last - first + self.config.loop_gap
+        with closing(_playback_frames(self._read_pass, self.config.loop)) as frames:
+            for ts, (name, value), wrapped in frames:
+                if not self._buffer.put((ts, name, value, wrapped)) or value is _FAILED:
+                    return False
+        return True
+
+    def _read_pass(
+        self,
+    ) -> Generator[tuple[float, tuple[str, Any], Callable[[], tuple[str, Any]] | None], None, None]:
+        rows = [self._rows_of(name) for name in self._rows]
+        first_row = self.config.loop
+        try:
+            for ts, name, obs in heapq.merge(*rows, key=lambda row: row[0]):
+                if obs is _FAILED:
+                    yield ts, (name, _FAILED), None
+                    return
+                reload: Callable[[], tuple[str, Any]] | None = None
+                try:
+                    if first_row:
+                        first_row = False
+                        prep = getattr(self._rows[name], "prepare_repeat", None)
+                        loader = prep(obs) if prep is not None else getattr(obs, "_loader", None)
+                        if loader is not None:
+                            reload = partial(self._reload_port, name, loader)
+                    value = obs.data
+                except Exception as error:
+                    self._error = error
+                    yield ts, (name, _FAILED), None
+                    return
+                yield ts, (name, value), reload
+        finally:
+            for stream_rows in rows:
+                stream_rows.close()
+
+    def _reload_port(self, name: str, loader: Callable[[], Any]) -> tuple[str, Any]:
+        try:
+            return name, loader()
+        except Exception as error:
+            self._error = error
+            return name, _FAILED
 
     def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
         """*name*'s rows in ts order; a read error ends it at once."""
@@ -295,9 +313,11 @@ class ReplayModule(Module):
 
     def _publish(self, wall_t0: float) -> None:
         first_ts: float | None = None
+        offset = 0.0
+        last_published = wall_t0
         behind = False
         while (item := self._buffer.get()) is not None:
-            ts, name, value = item
+            ts, name, value, wrapped = item
             if value is _END:
                 logger.info("Replay finished", source=self.config.dataset)
                 self.replay_done.set()
@@ -311,9 +331,17 @@ class ReplayModule(Module):
                 )
                 self.replay_done.set()
                 return
-            if first_ts is None:
+            if wrapped:
+                gap = self.config.loop_gap / self.config.speed
+                if offset == 0 and gap == 0:
+                    gap = LOOP_GAP
+                # A slow subscriber can leave several passes overdue. Measure a gap
+                # from the last actual publication, keeping gapless playback on schedule.
+                wall_t0 = last_published + gap if gap else wall_t0 + offset
+            if first_ts is None or wrapped:
                 first_ts = ts
-            early = wall_t0 + (ts - first_ts) / self.config.speed - time.monotonic()
+            offset = (ts - first_ts) / self.config.speed
+            early = wall_t0 + offset - time.monotonic()
             if early > 0:
                 behind = False  # back on schedule
                 if self._stopped.wait(early):
@@ -322,7 +350,10 @@ class ReplayModule(Module):
                 behind = True
                 logger.warning("Replay is behind schedule", lag_s=round(-early, 3), stream=name)
             try:
-                self.outputs[name].publish(value)
+                port = self.outputs[name]
+                if self.config.loop:
+                    last_published = time.monotonic()
+                port.publish(value)
             except Exception:
                 # A transport that cannot publish is logged, not allowed to stop the replay
                 # of the other streams. Out.publish logs a subscriber that raises itself.
@@ -342,8 +373,8 @@ class ReplayModule(Module):
             logger.error("Failed to request coordinator shutdown", exc_info=True)
 
 
-# A buffered item is (ts, port, value): ts is recording seconds plus the loop passes before
-# it, and value is a decoded frame or one of these.
+# Recorded timestamp, port, decoded value (or sentinel), and whether a repeat starts here.
+_BufferedFrame = tuple[float, str, Any, bool]
 _END = object()  # the recording has no more frames
 _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error says why
 
@@ -353,11 +384,11 @@ class _Buffer:
 
     def __init__(self, size: int, stopped: Event) -> None:
         self._size = size
-        self._items: deque[tuple[float, str, Any]] = deque()
+        self._items: deque[_BufferedFrame] = deque()
         self._stopped = stopped
         self._changed = Condition()
 
-    def put(self, item: tuple[float, str, Any]) -> bool:
+    def put(self, item: _BufferedFrame) -> bool:
         """False once stopped, without adding *item*."""
         with self._changed:
             self._changed.wait_for(lambda: len(self._items) < self._size or self._stopped.is_set())
@@ -367,7 +398,7 @@ class _Buffer:
             self._changed.notify_all()
             return True
 
-    def get(self) -> tuple[float, str, Any] | None:
+    def get(self) -> _BufferedFrame | None:
         """None once stopped."""
         with self._changed:
             self._changed.wait_for(lambda: self._items or self._stopped.is_set())
