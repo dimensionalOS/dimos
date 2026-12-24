@@ -118,6 +118,14 @@ def start_workspace(
     for folder in ("tools", "probes", "reviews"):
         (root / folder).mkdir()
     _starter(root / "cameras.usda", photos)
+    report = survey / "survey.json"
+    if report.exists():
+        objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
+        if objects:
+            _save(
+                root / "object_poses.json",
+                {k: {"xyz": v["position_m"], "yaw": v["yaw_rad"]} for k, v in objects.items()},
+            )
     _save(root / "inventory.json", {})
     _save(root / "workspace.json", settings.model_dump(mode="json"))
     return settings
@@ -250,7 +258,14 @@ def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dic
         folder = Path(temp)
         source = folder / "source"
         source.mkdir()
-        for pattern in ("*.py", "tools/*.py", "*.md", "brief.txt", "workspace.json"):
+        for pattern in (
+            "*.py",
+            "tools/*.py",
+            "*.md",
+            "brief.txt",
+            "workspace.json",
+            "object_poses.json",
+        ):
             for path in root.glob(pattern):
                 target = source / path.relative_to(root)
                 target.parent.mkdir(exist_ok=True)

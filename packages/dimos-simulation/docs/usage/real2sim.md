@@ -165,6 +165,57 @@ describes the original global alignment. Boundaries can be discontinuous.
 The audit applies the same frozen correction by decoded frame index without
 fitting to withheld views. Keep separate landmarks for independent checks.
 
+### Joint camera and object fit
+
+Use `objects` alongside the static ties when the same object is stationary
+throughout several views. Give the bottom centre or another measured origin
+in map metres and supply yaw in radians. A track pairs a known offset in
+the object's local frame with raw distorted pixels in two or more registered
+fit photos. Mark at least two points with different horizontal offsets.
+Alternatively supply a known printed square. The detector measures the four
+oriented corners in the fit images. The centre of the printed code is the
+origin, +X points right and +Y points up the page. A tag used this way
+participates in the fit and cannot serve as independent verification.
+
+Add a section like the following to the `prepare --calibration` file, using
+your own measurements and frame names.
+
+```json
+{
+  "objects": {
+    "crate": {
+      "position_m": [0.3, 0.6, 0.74], "yaw_rad": 0.15,
+      "tracks": {
+        "left": {"local_m": [-0.1, 0, 0.12], "pixels": {"frame_00000008.jpg": [301, 404], "frame_00000030.jpg": [352, 411]}},
+        "right": {"local_m": [0.1, 0, 0.12], "pixels": {"frame_00000008.jpg": [389, 420], "frame_00000030.jpg": [448, 429]}}
+      }
+    },
+    "label": {
+      "position_m": [-0.1, 0.5, 0.74], "yaw_rad": 0.0,
+      "tag": {"family": "DICT_4X4_50", "marker_id": 4, "width_m": 0.1}
+    }
+  }
+}
+```
+
+The solver starts from independent camera arc fits. Without explicit arcs
+the global `fit` ties anchor a single arc over the entire clip. One robust
+least-squares fit minimizes pixel residuals for both the surveyed points
+and the rigid objects. It varies one similarity per arc and one shared X, Y
+and yaw per object. Heights, object dimensions and lens parameters stay
+fixed. Views outside explicit arcs keep their global pose. Repeated features
+link passes, even when the object itself is absent from the laser survey.
+
+Inspect `alignment.arcs` and `alignment.objects` in survey.json. The
+`independent_px` residual uses the independent arc and starting object
+pose. The `after_px` residual uses the joint solution. These are training
+residuals. Reserve separate images or tracks for validation. A workspace
+exports the resulting poses in `object_poses.json` for direct use with
+`author.transform(stage, "/world/crate", **poses["crate"])`.
+Geometry, appearance, support and contact shapes still need authoring.
+
+### Independent marker measurements
+
 When LiDAR supplies the scale, measure the tags afterwards. This command
 takes no width prior. It saves the four lengths and corners per marker,
 original detections, rejected views and residuals. Use the actual family
@@ -485,7 +536,12 @@ Keep original source layers when composition history matters. Extract the
 archive together to edit the flattened scene, then repackage it.
 
 `check-views` localizes the excluded frames by matching them to frozen
-fit descriptors and triangulated points. It does not update the fit.
+fit descriptors and triangulated points. Reciprocal matches and forward
+and backward optical flow from neighboring fit images provide 2D–3D
+correspondences. The final pose must meet COLMAP's mapper support
+criteria after reprojection with positive depth. Inspect strict inliers,
+mapper support and image coverage alongside the residuals. The fit stays
+frozen. A missing pose contributes no image score.
 Report successful and requested counts from `reserved/registration.json`.
 Unregistered check views stay unresolved. Review the exported file from
 a clean location, including reset, movement and the exposed surfaces.

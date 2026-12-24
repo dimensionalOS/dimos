@@ -18,6 +18,8 @@ fit panel, camera calibration, probe definitions or a saved review.
    *.overlay.png files. Read fit/scores.json, especially unexplained, objects, proposals
    and support distances. Inspect different angles and close crops. A discrepancy common
    to many surfaces may indicate registration trouble. Separate it from object shape errors.
+   Compare object_poses.json, when present, with the authored origins and check
+   the camera and object residuals in the survey before moving a measured object.
 3. Check gaps, penetration, contact proxies, blocked openings and every passage test. A
    render cannot certify a contact. Use dimos real2sim tools --workspace . for helpers.
 4. Save your initial findings in review.md, citing concrete view names and object IDs.

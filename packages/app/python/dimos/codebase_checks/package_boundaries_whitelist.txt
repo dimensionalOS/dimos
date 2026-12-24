@@ -226,6 +226,7 @@ dimos/simulation/scenes/photometry.py -> dimos.perception.survey.lidar
 dimos/simulation/scenes/photometry.py -> dimos.perception.survey.stereo
 dimos/simulation/scenes/photometry.py -> dimos.perception.survey.video
 dimos/simulation/scenes/pose_fit.py -> dimos.perception.survey.calibration
+dimos/simulation/scenes/pose_fit.py -> dimos.perception.survey.joint
 dimos/simulation/scenes/pose_fit.py -> dimos.perception.survey.landmarks
 dimos/simulation/scenes/pose_fit.py -> dimos.perception.survey.planes
 dimos/simulation/scenes/pose_fit.py -> dimos.perception.survey.video

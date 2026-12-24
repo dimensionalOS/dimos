@@ -76,6 +76,20 @@ def work(tmp_path: Path) -> Path:
     return root
 
 
+def test_survey_poses_are_directly_usable_by_the_author(work: Path) -> None:
+    survey = work.parent / "survey"
+    xyz = [0.35, -0.2, 0.6]
+    pose = dict(position_m=xyz, yaw_rad=0.1, observations=[])
+    (survey / "survey.json").write_text(json.dumps({"alignment": {"objects": {"crate": pose}}}))
+    root = work.parent / "aligned"
+    workspace.start_workspace(survey, root)
+    objects = json.loads((root / "object_poses.json").read_bytes())
+    stage = author.new_stage()
+    crate = author.transform(stage, "/world/crate", **objects["crate"])
+    np.testing.assert_allclose(crate.GetAttribute("xformOp:translate").Get(), xyz)
+    assert np.deg2rad(crate.GetAttribute("xformOp:rotateZ").Get()) == pytest.approx(0.1)
+
+
 def test_camera_projection_and_fit_only(work: Path) -> None:
     stage = Usd.Stage.Open(str(work / "cameras.usda"))
     cameras = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
@@ -110,6 +124,7 @@ def test_independent_author_and_reviewer(work: Path, monkeypatch: pytest.MonkeyP
         assert check and args[1:5] == ["-m", "dimos.cli.entry", "agent", "run"]
         assert args[5:-1] == ["--profile", "general", "--cwd", str(work.resolve())]
         assert (work / "brief.txt").read_text() == "Fixture\n"
+        assert str(work.resolve()) in args[-1]
         events.append(args[-1].split()[0])
 
     def freeze(root: Path, name: str, parent: str | None) -> dict[str, str]:

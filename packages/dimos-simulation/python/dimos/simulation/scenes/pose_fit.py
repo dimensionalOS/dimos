@@ -27,20 +27,13 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from dimos.perception.survey.calibration import PhotoSet
-from dimos.perception.survey.landmarks import CameraView, Name, Pixel, Vec3
+from dimos.perception.survey.joint import LandmarkTrack as LandmarkTrack
+from dimos.perception.survey.landmarks import CameraView, Name
 from dimos.perception.survey.planes import Digest
 from dimos.perception.survey.video import sha256
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.scenes.usd_scene import scene_revision, scene_usd
 from dimos.utils.usd_utils.pxr import load_pxr
-
-
-class LandmarkTrack(BaseModel):
-    """Object-frame location in metres and the same feature marked in raw capture pixels."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    local_m: Vec3
-    pixels: dict[str, Pixel] = Field(min_length=2)
 
 
 class PosePlan(BaseModel):

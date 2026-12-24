@@ -30,6 +30,7 @@ from scipy.spatial.transform import Rotation
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.alignment import Alignment, fit_alignment, propose_alignment
 from dimos.perception.survey.calibration import Anchors, MetricFrame, PhotoSet, calibrate
+from dimos.perception.survey.joint import SupportedObject, adjust, observe_tags
 from dimos.perception.survey.landmarks import (
     CameraView,
     Name,
@@ -103,8 +104,15 @@ def align_arc(
         last=arc.last,
         correction=correction.model_dump(),
         observations=[
-            dict(label=k, view=name, before_px=float(before[i]), after_px=float(after[i]))
-            for i, (k, name, _, _) in enumerate(marks)
+            dict(
+                label=k,
+                view=name,
+                lidar_m=pos,
+                pixel=uv,
+                before_px=float(before[i]),
+                after_px=float(after[i]),
+            )
+            for i, (k, name, pos, uv) in enumerate(marks)
         ],
     )
 
@@ -127,6 +135,7 @@ class Calibration(BaseModel):
     fit: dict[Name, Tie] = Field(default_factory=dict)
     check: dict[Name, Tie] = Field(default_factory=dict)
     arcs: tuple[CameraArc, ...] = ()
+    objects: dict[Name, SupportedObject] = Field(default_factory=dict)
     rig: Rig | None = None
     map_stream: str | None = None
 
@@ -166,6 +175,8 @@ def _metric_frame(frame: MetricFrame, transform: Alignment) -> MetricFrame:
 def _align(
     capture: Path, model: Reconstruction, points: np.ndarray, plan: Calibration
 ) -> tuple[PhotoSet, dict[str, Any]]:
+    if plan.objects and not (plan.fit or plan.arcs):
+        raise ValueError("Joint alignment requires surveyed fit ties or camera arcs")
     if plan.fit.keys() & plan.check.keys() or any(
         arc.fit.keys() & plan.check.keys() for arc in plan.arcs
     ):
@@ -237,13 +248,19 @@ def _align(
         },
     }
     views = {name: transform.camera(view) for name, view in model.views.items()}
-    if plan.arcs:
+    if plan.arcs or plan.objects:
         clip = Clip.model_validate_json((capture / "clip.json").read_bytes())
         indices = {f.image: f.frame_index for f in clip.frames}
         arcs = sorted(plan.arcs, key=lambda arc: arc.first)
+        if not arcs:
+            extent = (*indices.values(), *(i for interval in clip.excluded for i in interval))
+            arcs = [CameraArc(first=min(extent), last=max(extent), fit=plan.fit)]
         if any(a.last >= b.first for a, b in pairwise(arcs)):
             raise ValueError("Choose disjoint camera arcs")
         report["arcs"] = [align_arc(arc, views, indices) for arc in arcs]
+        if plan.objects:
+            observed = observe_tags(capture, model, plan.objects)
+            report["arcs"], report["objects"] = adjust(views, indices, report["arcs"], observed)
         views = {
             name: arc_camera(view, indices[name], report["arcs"]) for name, view in views.items()
         }

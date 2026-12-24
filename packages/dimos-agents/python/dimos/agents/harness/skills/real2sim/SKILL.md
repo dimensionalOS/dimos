@@ -9,7 +9,8 @@ Deliver one editable USDZ with a text entry layer and local assets. Keep the
 capture, authoring code and evidence beside it. Treat an agent or engineer as
 the author. DimOS owns the measurements and independent simulator checks.
 
-Work locally in a new directory with Python 3.12 and `uv sync --only-group real2sim --python 3.12`.
+For a new installation use Python 3.12 and `uv sync --only-group real2sim --python 3.12`.
+In a prepared workspace use the installed Python and DimOS commands directly.
 Use `dimos real2sim COMMAND --help` for flags. No robot, deployment, model
 server or training loop is involved. If a compatible USD already exists,
 skip straight to its review. Keep private recordings and their derivatives local.
@@ -21,6 +22,12 @@ The prepared survey replaces the registration instructions below. Resolve survey
 capture relative to this directory. Use only its fit views, metric points and task
 brief. Never examine excluded frames or prior scenes. The separate cameras.usda stage
 contains the rectified camera poses for inspection. Keep it out of the delivered model.
+
+If object_poses.json exists, load it as `poses` and use
+`author.transform(stage, "/world/bin", **poses["bin"])` for that measured origin.
+Keep geometry local to its fitted pose. A marker origin represents the printed
+square, not the centre of its supporting surface. Check the original fit photos
+and the individual residuals in survey.json before attributing errors to a mesh.
 
 1. Survey the room and record the source inventory **before** constructing the USD.
    Save inventory.json as a JSON object keyed by stable instance IDs. For example:
