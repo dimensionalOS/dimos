@@ -14,12 +14,31 @@
 
 """Read-only SQLite store access."""
 
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 
 import pytest
 
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.raw.std_msgs.Int32 import Int32
+
+
+def test_reopen_legacy_lcm_message(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.db"
+    with SqliteStore(path=path) as store:
+        store.stream("ticks", Int32, codec="lz4+lcm").append(Int32(42), ts=1.0)
+
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "UPDATE _streams SET config = json_set(config, '$.payload_module', ?)",
+            ("dimos_lcm.std_msgs.Int32.Int32",),
+        )
+
+    with SqliteStore(path=path, read_only=True) as store:
+        tick = store.stream("ticks").first().data
+        assert isinstance(tick, Int32)
+        assert tick.data == 42
 
 
 def test_read_only_store_reads_data_and_rejects_writes(tmp_path: Path) -> None:

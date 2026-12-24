@@ -14,12 +14,24 @@
 
 from pathlib import Path
 import pickle
+from typing import Any
 
 import pytest
 
 from dimos.types.timestamped import Timestamped
 from dimos.utils import data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
+
+
+def test_load_legacy_lcm_frame(tmp_path: Path) -> None:
+    fixture = Path(__file__).parents[2] / "memory" / "codecs" / "fixtures" / "legacy_pose.pkl"
+    (tmp_path / "000.pickle").write_bytes(fixture.read_bytes())
+    store = LegacyPickleStore[Any](tmp_path)
+
+    assert store.load_one(0)["pose"].header.stamp.sec == 42
+    ((ts, frame),) = store.iterate_ts()
+    assert ts == 0.0
+    assert frame["pose"].header.stamp.sec == 42
 
 
 def test_save_after_read_keeps_packaged_frames_intact(
