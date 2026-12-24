@@ -805,6 +805,63 @@ def test_monitor_reports_arrival_only_after_stopping(mapped_planner: GlobalPlann
     assert planner.get_state() == NavigationState.IDLE
 
 
+@pytest.mark.usefixtures("odometry_clock")
+def test_cancellation_repeats_a_stop_if_the_first_zero_is_dropped(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    driving, dropped = Event(), Event()
+    received: list[Twist] = []
+
+    def deliver(command: Twist) -> None:
+        if command.is_zero() and driving.is_set() and not dropped.is_set():
+            dropped.set()
+            return
+        received.append(command)
+        if not command.is_zero():
+            driving.set()
+
+    with planner.cmd_vel.subscribe(deliver):
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        assert driving.wait(5)
+        planner.cancel_goal()
+        assert dropped.is_set()
+        assert received[-1].is_zero()
+
+
+def test_a_stalled_drive_expires_without_failing_a_goal_with_fresh_odometry(
+    planner_with_map: GlobalPlanner, odometry_clock: MagicMock
+) -> None:
+    planner = planner_with_map
+    sending, resume = Event(), Event()
+    commands: list[Twist] = []
+
+    def pause(command: Twist) -> None:
+        if not command.is_zero() and not sending.is_set():
+            sending.set()
+            assert resume.wait(10)
+
+    planner.start()
+    pose = PoseStamped(position=[1.0, 1.0, 0.3])
+    with planner.cmd_vel.subscribe(pause), planner.cmd_vel.subscribe(commands.append):
+        planner.handle_odom(pose)
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        try:
+            assert sending.wait(5)
+            commands.clear()
+            with planner._lock:
+                odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 1.0
+                planner.handle_odom(pose)
+            wait_until(lambda: bool(commands), timeout=5)
+            assert commands[-1].is_zero()
+            assert planner.get_goal_cancel_reason() is None
+            assert planner.get_state() == NavigationState.FOLLOWING_PATH
+        finally:
+            resume.set()
+        wait_until(lambda: commands[-1].linear.x > 0.0, timeout=5)
+
+
 @pytest.mark.parametrize("expire", [True, False])
 def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
     planner_with_map: GlobalPlanner, mocker: MockerFixture, odometry_clock: MagicMock, expire: bool

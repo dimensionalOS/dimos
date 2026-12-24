@@ -86,6 +86,7 @@ class LocalPlanner(Resource):
         self._commands: Subject[Twist] = Subject()
         self._current_command: Twist | None = None
         self._command_pose_time = 0.0
+        self._publishing: Twist | None = None
         self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
@@ -110,9 +111,20 @@ class LocalPlanner(Resource):
         )
 
     def is_current_command(self, command: Twist) -> bool:
-        return not self.drive_expired() and command is self._current_command
+        return not self._drive_expired() and command is self._current_command
 
-    def drive_expired(self) -> bool:
+    def monitor_odometry(self) -> bool:
+        """Stop an expired drive, reporting failure only if odometry itself is stale."""
+        with self._lock:
+            if self._path is None or self._state in ("idle", "arrived", "odometry_lost"):
+                return False
+            if self._odometry_lost():
+                return True
+            if self._publishing is self._current_command and self._drive_expired():
+                self._publish_stop()
+            return False
+
+    def _drive_expired(self) -> bool:
         # A newer pose cannot refresh a command still being encoded from an old one.
         command = self._current_command
         return (
@@ -240,8 +252,14 @@ class LocalPlanner(Resource):
                 assert self._odom_received is not None
                 self._command_pose_time = self._odom_received
                 self._current_command = command
+                self._publishing = command
 
-            self._commands.on_next(command)
+            try:
+                self._commands.on_next(command)
+            finally:
+                with self._lock:
+                    if self._publishing is command:
+                        self._publishing = None
             if arrived and not stop_event.is_set():
                 return "arrived"
 
@@ -360,12 +378,22 @@ class LocalPlanner(Resource):
         self._path_distancer = None
         self._pose_index = 0
         self._controller.reset_errors()
-        try:
-            self._current_command = Twist()
-            self._commands.on_next(self._current_command)
-        except Exception:
-            # The global planner must still receive the outcome and stop its goal.
-            logger.exception("Failed to publish the local planner's stop command")
+        self._publish_stop()
+
+    def _publish_stop(self) -> None:
+        previous = self._current_command
+        stop = self._current_command = Twist()
+        # A nonblocking publisher can silently drop a zero. A subscriber may
+        # also install a replacement plan during the first delivery.
+        attempts = 2 if previous is not None and not previous.is_zero() else 1
+        for _ in range(attempts):
+            if self._current_command is not stop:
+                break
+            try:
+                self._commands.on_next(stop)
+            except Exception:
+                # The global planner must still receive the outcome.
+                logger.exception("Failed to publish the local planner's stop command")
 
     def _send_navigation_costmap(self, path: Path, path_clearance: PathClearance) -> None:
         if "DEBUG_NAVIGATION" not in os.environ:
