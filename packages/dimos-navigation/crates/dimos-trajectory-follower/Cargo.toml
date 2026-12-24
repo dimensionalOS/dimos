@@ -1,0 +1,36 @@
+[package]
+name = "dimos-trajectory-follower"
+version = "0.1.0"
+edition = "2021"
+description = "The trajectory follower: the hinted law, and the native module behind the module feature"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_trajectory_follower"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "trajectory_follower"
+path = "src/bin/trajectory_follower.rs"
+required-features = ["module"]
+
+[dependencies]
+# The body the law is parameterized from.
+dimos-local-planner = { path = "../dimos-local-planner", default-features = false }
+serde = { workspace = true, features = ["derive"], optional = true }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
+validator = { workspace = true, features = ["derive"], optional = true }
+
+[features]
+# Nothing by default: the plain crate holds the law, and the module feature adds the native module.
+default = []
+module = ["dimos-local-planner/module", "dep:serde", "dep:dimos-module", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
+
+# `cargo test --features module` also runs the module's own tests.
+[dev-dependencies]
+dimos-local-planner = { path = "../dimos-local-planner", default-features = false, features = ["test-bodies"] }
+serde_json = { workspace = true }

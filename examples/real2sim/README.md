@@ -1,6 +1,6 @@
 # Rebuild a workbench from a video and a range survey
 
-The transferable part of this example is the [Real2Sim workflow](../../docs/usage/real2sim.md).
+The transferable part of this example is the [Real2Sim workflow](/packages/dimos-simulation/docs/usage/real2sim.md).
 The bench, the loose objects and the camera path belong to this example.
 A different site needs its own measurements, scene program and experiments.
 
@@ -34,7 +34,7 @@ python "$EX/simulate.py" run/workbench.usdz live --seconds 10
 
 A consumer can copy the package to another directory or machine and repeat
 the last command using just `preview.py`, `exercise.py` and `simulate.py` with
-`dimos[real2sim]` (or any environment with OpenUSD and MuJoCo 4 + `mujoco-usd`).
+`uv sync --only-group real2sim --python 3.12` (or any environment with OpenUSD and MuJoCo 4 + `mujoco-usd`).
 `preview.py` reads the authored preview camera intrinsics and mount from the
 USDZ. `simulate.py` steps the imported MuJoCo physics, renders the Filament
 camera stream, places free bodies and stops its own renderer worker.
@@ -55,7 +55,7 @@ camera stream, places free bodies and stops its own renderer worker.
    For both round objects the pictures show flat central caps. Fit a plane
    inside half of each measured radius. A high count of returns at one
    height may correspond to the vertical side of a cylinder.
-3. `author.py` uses the [installed authoring helpers](../../docs/usage/real2sim-authoring.md)
+3. `author.py` uses the [installed authoring helpers](/packages/dimos-simulation/docs/usage/real2sim-authoring.md)
    to write ordinary OpenUSD. The example defines object
    identities, openings, colliders, support relationships, texture
    regions, styles and light groups. Look there for assumptions about

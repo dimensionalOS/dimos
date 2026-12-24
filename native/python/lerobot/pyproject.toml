@@ -46,7 +46,11 @@ files = ["dimos_lerobot/"]
 python_version = "3.14"
 strict = true
 explicit_package_bases = true
-mypy_path = "../../.."
+
+[[tool.mypy.overrides]]
+module = ["dimos", "dimos.*"]
+# dimos ships annotated source without a py.typed marker.
+follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 module = [
@@ -58,6 +62,7 @@ module = [
     "lerobot.policies.pretrained",
     "lerobot.policies.utils",
     "lerobot.processor",
+    "lerobot.scripts.lerobot_train",
     "lerobot.types",
     "lerobot.utils.import_utils",
     "lerobot.utils.feature_utils",

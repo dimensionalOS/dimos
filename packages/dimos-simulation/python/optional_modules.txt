@@ -1,0 +1,16 @@
+# The modules of dimos-simulation that do not import with only what dimos-simulation declares,
+# each with the module it misses. Every other module of the wheel has to import. onnxruntime
+# is in the extra `onnx`: the policy of the MuJoCo process runs on it, and the two other
+# modules import that policy.
+dimos.simulation.mujoco.model onnxruntime
+dimos.simulation.mujoco.mujoco_process onnxruntime
+dimos.simulation.mujoco.policy onnxruntime
+# The offline Real2Sim commands use a registered survey from dimos-perception.
+dimos.simulation.scene_assets.fiducial dimos.perception.fiducial
+dimos.simulation.scenes.author pxr
+dimos.simulation.scenes.diagnosis dimos.perception.survey
+dimos.simulation.scenes.inspection dimos.perception.survey
+dimos.simulation.scenes.photometry dimos.perception.survey
+dimos.simulation.scenes.pose_fit dimos.perception.survey
+dimos.simulation.scenes.survey_review dimos.perception.survey
+dimos.simulation.scenes.workspace dimos.perception.survey
