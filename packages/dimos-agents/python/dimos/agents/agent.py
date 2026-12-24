@@ -270,7 +270,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
                 if item.get("type") != "text":
                     uuid_ = str(uuid.uuid4())
                     text += f"Tool call started with UUID: {uuid_}. You will be updated with the result soon."
-                    _append_image_to_history(self, name, uuid_, item)
+                    _append_image_to_history(self, name, uuid_, _image_block_for_model(item))
 
             return text
 
@@ -518,6 +518,17 @@ def _unanswered_tool_calls(messages: list[BaseMessage]) -> Iterator[str]:
             call_id = call["id"]
             if call_id is not None and call_id not in answered:
                 yield call_id
+
+
+def _image_block_for_model(item: Any) -> Any:
+    """Turn a standard MCP image block into the image_url block models accept."""
+    if not isinstance(item, dict) or item.get("type") != "image":
+        return item
+    data = item.get("data")
+    mime = item.get("mimeType") or "image/jpeg"
+    if not data:
+        return item
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
 
 
 def _append_image_to_history(agent: Agent, func_name: str, uuid_: str, result: Any) -> None:

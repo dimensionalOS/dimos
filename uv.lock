@@ -2710,6 +2710,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+graph = [
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers" },
+]
 whisper = [
     { name = "faster-whisper" },
 ]
@@ -2723,6 +2729,10 @@ requires-dist = [
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
     { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
+    { name = "transformers", marker = "extra == 'graph'" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "langchain", specifier = ">=1.2.11,<2" },
     { name = "langchain-core" },
@@ -2749,7 +2759,7 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
-provides-extras = ["whisper"]
+provides-extras = ["whisper", "graph"]
 
 [[package]]
 name = "dimos-arms"

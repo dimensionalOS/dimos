@@ -485,3 +485,12 @@ m20 = autoconnect(
         },
     )
 )
+
+
+def vendor_stack() -> MetaBlueprint:
+    """Vendor M20 stack with ``M20Orchestrator`` still unresolved.
+
+    Compositions that must stay on vendor streams include this so
+    ``--choice M20Orchestrator=off`` still removes the patrol.
+    """
+    return _m20_vendor
