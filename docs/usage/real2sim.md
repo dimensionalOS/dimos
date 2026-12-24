@@ -21,7 +21,8 @@ an externally authored stage. It never needs a robot connection.
 
 Use Python 3.12 with the checked-out revision. The author extra adds
 PyAV and CPU PyCOLMAP to the normal `sim` installation. No AHa checkout,
-GPU inference, model weights, token or cloud service is required.
+GPU inference, model weights, token or cloud service is required for
+the reconstruction tools. The optional agent command uses your configured model.
 
 ```sh skip
 uv sync --locked --extra real2sim --no-default-groups --python 3.12
@@ -151,6 +152,19 @@ There are three independent ways to constrain a result.
   top of the code and Z out of the paper. Do not mix a surveyed pose
   with fit ties.
 
+If a close pass drifts away from an otherwise aligned walkthrough, register
+that interval on its own observations. In the calibration JSON add
+`"arcs": [{"first": 240, "last": 380, "fit": {…}}]` with the same static
+feature format. Cite only fit frames inside the inclusive interval. Use
+disjoint intervals, multiple camera positions and at least three non-collinear
+points. One robust similarity maps the entire arc to metric space. It changes
+neither the measured lens nor the relative shape of the trajectory within
+the arc. Inspect all before and after reprojection errors in
+`survey.json → alignment.arcs`. The global sparse-track residual still
+describes the original global alignment. Boundaries can be discontinuous.
+The audit applies the same frozen correction by decoded frame index without
+fitting to withheld views. Keep separate landmarks for independent checks.
+
 When LiDAR supplies the scale, measure the tags afterwards. This command
 takes no width prior. It saves the four lengths and corners per marker,
 original detections, rejected views and residuals. Use the actual family
@@ -206,6 +220,95 @@ each feature’s measured 3D residual, reprojection and leave-one-out error in
 `aligned/survey.json`. The check features do not determine the transform.
 Keep reserved intervals untouched until the candidate is frozen. Then use
 `dimos real2sim check-views walk.mp4 aligned reserved --capture capture`.
+
+## Run an author and a reviewer
+
+After inspecting registration, initialize one workspace for the assignment.
+If you prepared from a separate registered capture, add `--capture capture`.
+Pick a number of views for each development round. Omitting `--views` uses
+all fit images. The panel is sampled over the walkthrough. Check its coverage
+and edit the filenames in `work/workspace.json` before the first review.
+
+```sh skip
+dimos real2sim workspace survey work --views 8
+dimos real2sim tools --workspace work
+dimos real2sim run work --task "Model the workshop, including the open tray and each loose part. Test insertion and release."
+```
+
+Only `run` uses the DimOS agent. Install the gateway dependencies in the
+source checkout before using it. Use Node 24 or 26 with npm and configure
+a model capable of reading images and using tools.
+
+```sh skip
+uv sync --locked --extra real2sim --extra web --no-default-groups --python 3.12
+```
+
+The runner calls
+`dimos agent run --profile general --cwd …` twice, with separate conversation
+IDs. The agent's provider receives its inputs. For private data use an approved
+local configuration. Separating conversations avoids shared chat history.
+It does not isolate a filesystem. Keep prior scenes and audit material outside
+the authoring environment.
+
+The first conversation invokes `/skill:real2sim`. The author inspects the
+fit images and laser returns, records observations and builds the scene.
+DimOS freezes the result as `initial` and measures the exported USDZ. The
+second conversation invokes `/skill:real2sim-review`. The reviewer inspects
+the photographs, renders, contact geometry and unexplained regions, records
+findings in `review.md`, edits the program and rebuilds. DimOS freezes and
+measures `refined` on the same fit views and passage plans. Read the
+differences before choosing a revision. The last scene need not be the best.
+Running again with the same brief reuses completed reviews and starts the
+first unfinished conversation. Use a new workspace for a different task.
+
+### Work with another client or resume a partial session
+
+Both sets of instructions and all the Python operations ship with the
+`real2sim` extra. With any local coding client, supply the brief and
+`dimos real2sim guide` in the workspace. Hand a second client the same
+directory and `dimos real2sim guide --reviewer`. Keep each export under
+a new revision name. The following commands show where each handoff occurs.
+
+```sh skip
+# After the author has built work/scene.usda
+dimos real2sim review work initial
+# After a different reviewer has inspected and edited the working scene
+dimos real2sim review work refined --parent initial
+# Only once a candidate has been selected
+dimos real2sim audit work refined walk.mp4 independent
+```
+
+| Workspace file | What persists |
+| --- | --- |
+| `workspace.json`, `cameras.usda` | Relative survey and capture locations, input hashes, fit panel and a separate stage with all registered fit cameras. The USD cameras use rectified optics. Original distortion remains in the survey. |
+| `inventory.json` | Stable instance IDs with descriptions and fit image names. Include a target prim, intended support and uncertainty where known. |
+| `build.py`, `tools/*.py`, `scene.usda` | Editable working source. See [the authoring library](real2sim-authoring.md) for measurements, contact and visual geometry, and sharing local helpers. |
+| `probes/*.json` | Named [passage tests](#verify-behaviour-and-ship-one-file) in world coordinates. An empty set means no physical test was requested. |
+| `reviews/NAME/` | Frozen USDZ, source scripts and notes, input snapshots, supports, tests and `review.json`. The packaged layer contains the texture assets. Keep the external survey and any other build inputs with the workspace. |
+| `reviews/NAME/fit/index.html` | Interactive full-resolution images, object selection, discrepancy overlays and suggested next views. |
+| `independent/audit.json` | Candidate identity, every reserved camera registration outcome, measured RGB if registered, and repeated physical tests. |
+
+For example, the author can enter a part before it has geometry.
+
+```json
+{
+  "tray": {"description":"open blue tray", "views":["frame_00000008.jpg"], "prim":"/world/tray", "support":"/world/table"},
+  "pin": {"description":"brass pin", "views":["frame_00000009.jpg"], "note":"tip occluded"}
+}
+```
+
+A child review retains parent IDs omitted from the working list. A missing
+instance has no matching imported geometry. An unseen instance has geometry
+but no visible pixels in the chosen panel. A visible instance still requires
+visual and physical review. The inventory reflects the author's observations.
+It cannot prove that the author noticed every object. Check the original views
+and unexplained regions independently. Negative RGB deltas indicate less error.
+Object masks can change between revisions, so inspect the full views too.
+
+An audit reopens the frozen package with the same survey, supports and tests,
+registers excluded intervals separately and scores registered views. Keep the
+registration count beside the score. If the audit prompts further edits, use
+new unseen footage for the next independent evaluation.
 
 ## Model explicitly
 

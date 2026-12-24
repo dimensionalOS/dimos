@@ -20,7 +20,9 @@ from contextlib import contextmanager
 from importlib import import_module
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+import subprocess
+import sys
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import TypeAdapter
 import typer
@@ -45,11 +47,14 @@ def _errors() -> Iterator[None]:
 
 
 @real2sim_app.command()
-def guide() -> None:
+def guide(reviewer: bool = False) -> None:
     """Print the same installed reconstruction instructions the DimOS agent uses."""
     typer.echo(
         (
-            Path(__file__).resolve().parents[2] / "agents/harness/skills/real2sim/SKILL.md"
+            Path(__file__).resolve().parents[2]
+            / "agents/harness/skills"
+            / ("real2sim-review" if reviewer else "real2sim")
+            / "SKILL.md"
         ).read_text()
     )
 
@@ -417,3 +422,104 @@ def fit_pose(folder: Path, calibration: Path, usd: Path, plan: Path, output: Pat
         solver = import_module("dimos.simulation.scenes.pose_fit")
         result = solver.propose_pose(folder, calibration, usd, plan, output)
         typer.echo(json.dumps(result))
+
+
+@real2sim_app.command(name="workspace", rich_help_panel="Authoring and review")
+def workspace_command(
+    survey: Path,
+    output: Path,
+    capture: Path | None = None,
+    views: int | None = typer.Option(None, min=1),
+) -> None:
+    """Start an editable workspace. --views sets the number of evenly sampled fit views per review."""
+    with _errors():
+        api = import_module("dimos.simulation.scenes.workspace")
+        settings = api.start_workspace(survey, output, capture=capture, views=views)
+        typer.echo(settings.model_dump_json(indent=2))
+
+
+@real2sim_app.command(rich_help_panel="Authoring and review")
+def tools(workspace: Path | None = None) -> None:
+    """Discover installed helpers and, optionally, a project's tools/*.py without executing them."""
+    with _errors():
+        library = import_module("dimos.simulation.scenes.author_tools")
+        typer.echo(json.dumps(library.list_tools(workspace), indent=2))
+
+
+def _summary(record: dict[str, Any]) -> None:
+    typer.echo(
+        json.dumps(
+            {
+                key: record[key]
+                for key in (
+                    "name",
+                    "scene_revision",
+                    "missing",
+                    "unexplained_regions",
+                    "mean_rgb_mae",
+                    "probes",
+                    "delta",
+                )
+                if key in record
+            },
+            indent=2,
+        )
+    )
+
+
+@real2sim_app.command(rich_help_panel="Authoring and review")
+def review(workspace: Path, name: str, parent: str | None = None) -> None:
+    """Freeze scene.usda, reconcile the source inventory and rerun matched views and physical probes."""
+    with _errors():
+        api = import_module("dimos.simulation.scenes.workspace")
+        _summary(api.review_workspace(workspace, name, parent=parent))
+
+
+@real2sim_app.command(rich_help_panel="Authoring and review")
+def audit(workspace: Path, name: str, video: Path, output: Path) -> None:
+    """Audit the selected frozen USDZ on excluded video intervals after fitting has ended."""
+    with _errors():
+        api = import_module("dimos.simulation.scenes.workspace")
+        result = api.audit_workspace(workspace, name, video, output)
+        typer.echo(json.dumps(result, indent=2))
+
+
+@real2sim_app.command(name="run", rich_help_panel="Authoring and review")
+def agent_run(
+    workspace: Path, task: str = typer.Option(..., help="Workspace and interaction to model.")
+) -> None:
+    """Run author and independent reviewer in fresh DimOS agent conversations. Uses the configured model."""
+    with _errors():
+        api = import_module("dimos.simulation.scenes.workspace")
+        api.Workspace.load(workspace)
+        brief = workspace / "brief.txt"
+        if brief.exists():
+            if brief.read_text().strip() != task.strip():
+                raise ValueError("Use a new workspace for a different brief")
+        else:
+            brief.write_text(task + "\n")
+        for skill, name, parent in (
+            ("real2sim", "initial", None),
+            ("real2sim-review", "refined", "initial"),
+        ):
+            saved = workspace / "reviews" / name / "review.json"
+            if saved.exists():
+                _summary(json.loads(saved.read_bytes()))
+                continue
+            prompt = f"/skill:{skill} Work in the current workspace. Read brief.txt. The host will freeze and measure {name} after you return."
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "dimos.cli.entry",
+                    "agent",
+                    "run",
+                    "--profile",
+                    "general",
+                    "--cwd",
+                    str(workspace.resolve()),
+                    prompt,
+                ],
+                check=True,
+            )
+            _summary(api.review_workspace(workspace, name, parent=parent))

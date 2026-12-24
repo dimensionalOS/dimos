@@ -14,6 +14,36 @@ Use `dimos real2sim COMMAND --help` for flags. No robot, deployment, model
 server or training loop is involved. If a compatible USD already exists,
 skip straight to its review. Keep private recordings and their derivatives local.
 
+## When a workspace.json is supplied
+
+You are the first author. Work locally in this workspace. Read brief.txt if present.
+The prepared survey replaces the registration instructions below. Resolve survey and
+capture relative to this directory. Use only its fit views, metric points and task
+brief. Never examine excluded frames or prior scenes. The separate cameras.usda stage
+contains the rectified camera poses for inspection. Keep it out of the delivered model.
+
+1. Survey the room and record the source inventory **before** constructing the USD.
+   Save inventory.json as a JSON object keyed by stable instance IDs. For example:
+   `{"bin":{"description":"open box","views":["frame_00000008.jpg"],"prim":"/world/bin","support":"/world/table","note":"underside inferred"}}`.
+   Use actual registered fit image names in views. Cite observations for each instance.
+   Omit prim for missing objects and support where unknown. One independently placed
+   object per ID and prim. Keep uncertain, unresolved and partially seen items visible.
+2. Run `dimos real2sim tools --workspace .` to discover measurement and construction
+   helpers. Write build.py to generate scene.usda using dimos.simulation.scenes.author
+   or ordinary OpenUSD. Put reusable documented functions in tools/*.py. Start with
+   the measured shell and supports. Model the loose items individually. Use real
+   material finishes, appropriate contact shapes and lights.
+3. Specify repeatable interaction tests in probes/*.json before review. Each uses
+   the existing Passage schema with subject, support and an array of 3D waypoints.
+   Use actual world-space body origins. Keep them unchanged across compared revisions.
+4. Inspect the model and compare fit views as described below. A scratch review is
+   `dimos real2sim review . draft`. Read reviews/draft/review.json, fit/index.html
+   and fit/scores.json. Repair errors and regenerate. Leave scene.usda, source, inventory
+   and assumptions in place. If the host will freeze initial, return without writing it.
+   Otherwise run `dimos real2sim review . initial`. Hand the workspace to a separate
+   conversation with /skill:real2sim-review or `dimos real2sim guide --reviewer`.
+   Do not use the reserved audit to tune any revision.
+
 ## Establish the coordinate frame
 
 1. Ask what must move, what touches and what needs to stay open if the task
@@ -45,10 +75,17 @@ skip straight to its review. Keep private recordings and their derivatives local
    `--calibration calibration.json` and a fresh destination. Review each
    residual. If needed, obtain a capture first with `register --max-size 0`.
    Use `recover` for missing cameras. Re-register for a changed lens.
+   If a close camera pass drifts, use a Calibration `arcs` entry (inclusive first
+   and last frame indices, plus fit ties within that interval). Check the shared
+   correction against fixed landmarks. Never fit a camera to an authored render.
 6. Measure independent tags with `dimos real2sim markers survey/capture
    survey/photos.json tags.json --family DICT_4X4_50 --id 4 --id 9`, substituting
    actual IDs and family. Retain every side and rejected observation. A length
    used to set scale cannot check that scale.
+
+For a new project start with `dimos real2sim workspace survey work --views 8`.
+Choose the fit panel to suit available time and disk. Enter work and follow the
+workspace instructions above. For an existing authored model you can use the tools directly.
 
 ## Write the model
 
