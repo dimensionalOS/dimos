@@ -205,35 +205,36 @@ class IsolatedPythonModule(NativeModule):
                 command=" ".join(command),
                 cwd=str(self.runtime_project),
             )
-            self._process = subprocess.Popen(
-                command,
-                cwd=self.runtime_project,
-                env=self._runtime_env(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                pass_fds=(child_write,),
-                start_new_session=True,
-            )
+            env = self._runtime_env()
+            with self._stop_lock:
+                if self._stop_requested or self._stopping:
+                    raise RuntimeError("Isolated Python runtime stopped before launch")
+                proc = subprocess.Popen(
+                    command,
+                    cwd=self.runtime_project,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    pass_fds=(child_write,),
+                    start_new_session=True,
+                )
+                self._process = proc
+                self._watchdog = threading.Thread(
+                    target=self._watch_process,
+                    daemon=True,
+                    name=f"isolated-python-watchdog-{type(self).__name__}",
+                )
+                self._watchdog.start()
             os.close(child_write)
             child_write = -1
 
-            assert self._process.stdin is not None
+            assert proc.stdin is not None
             kwargs = self.config.model_dump()
             kwargs["instance_name"] = self._runtime_name
             # The same codec as the worker pipe; the runtime reads stdin to EOF.
-            self._process.stdin.write(encode(kwargs))
-            self._process.stdin.close()
-
-            watchdog = threading.Thread(
-                target=self._watch_process,
-                daemon=True,
-                name=f"isolated-python-watchdog-{type(self).__name__}",
-            )
-            with self._stop_lock:
-                self._stopping = False
-                self._watchdog = watchdog
-            watchdog.start()
+            with proc.stdin:
+                proc.stdin.write(encode(kwargs))
 
             deadline = time.monotonic() + self.config.startup_timeout
             with os.fdopen(parent_read, "rb") as ready:
@@ -244,7 +245,7 @@ class IsolatedPythonModule(NativeModule):
                         if message == "READY":
                             return
                         raise RuntimeError(f"Isolated Python runtime failed to start: {message}")
-                    if self._process.poll() is not None:
+                    if proc.poll() is not None:
                         break
             raise RuntimeError("Isolated Python runtime exited before becoming ready")
         except BaseException:

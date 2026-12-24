@@ -2462,29 +2462,33 @@ wheels = [
 
 [[package]]
 name = "cyclonedds"
-version = "11.1.0"
+version = "11.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/01/0037ab0b885e97fd13950a78807a98d7628b6b9ae4eae6300b83a176de80/cyclonedds-11.1.0.tar.gz", hash = "sha256:28dc2b38e222e7a162506c8d58accf2c32cdeb23283da9de60200ac938cf0c7d", size = 194976, upload-time = "2026-11-09T15:13:50.97Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/6f/b535fd1eb2310f8399bd30c24f905df839efd3856b0d0a89c089b2d05364/cyclonedds-11.1.1.tar.gz", hash = "sha256:a64c2fa331ffa2928e1fbf912f447288727fc60be8d77ce0e2ab78f687c70c0b", size = 194938, upload-time = "2026-12-15T20:23:41.213Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/81/133e42b8d7182cdf320675323be188cfb25c89913b70c7232806096dc8b6/cyclonedds-11.1.0-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:a9ec7df04696db38e0003f095892e4e80d32cc71d8e422d070f4b93bd308c1ec", size = 990503, upload-time = "2026-11-09T15:13:53.767Z" },
-    { url = "https://files.pythonhosted.org/packages/51/99/4c7a6a8c9d9aa986a1c26da644f19bddab26b6ff78739ac167ea6b9be83a/cyclonedds-11.1.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:acc3153ae5830b11cb7d5d398420bff9ff24d74d648719020425ff9bf2e565e3", size = 915494, upload-time = "2026-11-09T15:13:55.298Z" },
-    { url = "https://files.pythonhosted.org/packages/16/33/0e1e1fc80da75021dd3cc4b45ae2f027ac0a445da040becbe3dd4bdd3b1e/cyclonedds-11.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:71d6159054433c8d7021f0915ab0a7d5921751d27c156e24b6b79ab605663633", size = 8332490, upload-time = "2026-11-09T15:13:57.437Z" },
-    { url = "https://files.pythonhosted.org/packages/74/3b/27f64743b75aaf935774c24d0cea5f57c45b5cf326557e3d977e5f9fb252/cyclonedds-11.1.0-cp310-cp310-win_amd64.whl", hash = "sha256:3a91edaac15ab753a0456df3f8904e27b0621acf5b0763de63d0632dc0ff876a", size = 1459549, upload-time = "2026-11-09T15:13:59.067Z" },
-    { url = "https://files.pythonhosted.org/packages/99/79/3b2f2f980b2a9d27c4f56a12a8087a963ab52fe46addda6ed0ebf657a3b0/cyclonedds-11.1.0-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:ffc6679a6dff3e7045bcecf53e0edd2c09054594b9357d174da01db055ed83b4", size = 990529, upload-time = "2026-11-09T15:14:00.656Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/fb/04592533b4a4fa4c17fd3e1300dc74f5bf62ee710ad4a117c8f5640fcd83/cyclonedds-11.1.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:9cc591178f7f889ec3100699879d9359bf5540cd9884f9ce39d13f8c2bd0fcdc", size = 915511, upload-time = "2026-11-09T15:14:01.977Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/ab/f2d6281e8d5d816fe8db46a97f7791d7c5667ff8f812de2a6d8739440f17/cyclonedds-11.1.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:616b1fb1cfc4bd7d5a7f5e884c20afe8a596ec38c8f5a097337d26e7e0f89d21", size = 8333416, upload-time = "2026-11-09T15:14:04.06Z" },
-    { url = "https://files.pythonhosted.org/packages/93/2a/cba65794959881324423f7ae610523fcd23ecb57f937b261c465ad9ac4fc/cyclonedds-11.1.0-cp311-cp311-win_amd64.whl", hash = "sha256:d514ca3194ba0e90e5ae6cbd32059a0493ff19d899e1aea0717678c51d7e6ec0", size = 1459550, upload-time = "2026-11-09T15:14:05.637Z" },
-    { url = "https://files.pythonhosted.org/packages/15/c3/4c9a890e8f89272adc3b0468495301e768244e8735b993a12539a73ed901/cyclonedds-11.1.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:53a86d7f3ea44cc7f81ec3068d7f66b5e6c6c25c0eeccff4d96154122befe460", size = 989873, upload-time = "2026-11-09T15:14:07.002Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/79/f604bc25653694baa79f3f90c1220b39cef13a5048c1533fb9331e58da53/cyclonedds-11.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:0333dd66e344cfdf483f776fb0ed0520ced61ddd4a6049acc3a61573812d1cba", size = 915407, upload-time = "2026-11-09T15:14:08.33Z" },
-    { url = "https://files.pythonhosted.org/packages/5c/1e/352c939e1e2e86494a1f79dc378c224034b84f6f943716a3bc156b238783/cyclonedds-11.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7651d6db1ce31e547894dc678fbb30dd3f0ba1131cc845499b0181a38873c401", size = 8335220, upload-time = "2026-11-09T15:14:10.386Z" },
-    { url = "https://files.pythonhosted.org/packages/90/b0/fb372da2270ebf98356651b8398c7e390c7b9fa7688155434e9afc18c511/cyclonedds-11.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:553b579ba1f2c9dafe2d9b16d721de7cc7110b2e915bd03d3f304739288324be", size = 1459679, upload-time = "2026-11-09T15:14:12.703Z" },
-    { url = "https://files.pythonhosted.org/packages/13/db/495902d606d247576ff7f6fcab9618190b5c414348fdbb46c1b424c05558/cyclonedds-11.1.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:72d5d7e6776faf500ac7e241ce0e2ee0f53a93bcc39230baea4ec46309aed2a7", size = 989871, upload-time = "2026-11-09T15:14:14.461Z" },
-    { url = "https://files.pythonhosted.org/packages/3d/28/ab975434b259c9a2a46aaa237c1b5b94b5875cec69c6418340989cb17330/cyclonedds-11.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:cc4b6bc87170c2422d70f8766011ff15d198b3a7fbc60e95cf9889db43135246", size = 915492, upload-time = "2026-11-09T15:14:15.986Z" },
-    { url = "https://files.pythonhosted.org/packages/47/0d/7f83fdd2c3555d60c081d43eeca8eab1880fc83414bba5854b9c64315dd1/cyclonedds-11.1.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:026c8533ad37203fc21917a6e49efdfe5bbe54f5157956d9b4758eb6f2385a90", size = 8335185, upload-time = "2026-11-09T15:14:18.072Z" },
-    { url = "https://files.pythonhosted.org/packages/6f/0d/6dae8aaafc5540c47462e69839aae0c557f6e48e3d8642d5551b2fa83f01/cyclonedds-11.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:8df9b300ddf990eb0f7576d99189dc1e46a494f93a14fefc48454ad87fdda88c", size = 1459675, upload-time = "2026-11-09T15:14:19.77Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/bb/fbf0176895c1bceb54c76fe7149505a5c1d96c057991943c368cd0e283d2/cyclonedds-11.1.1-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:4dbf46690aafac576713be6dfca4b407f62886da9041ac402c61e9665ea4855e", size = 1005049, upload-time = "2026-12-15T20:23:43.882Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/1b/0b87f5e917e521253fd1e4596b054b5c03725cd01689ab87acf7ea117e05/cyclonedds-11.1.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:d4f798bd456f8306a2ea717d3fc2558222fb4ec6be8863819493f047359f09e4", size = 923024, upload-time = "2026-12-15T20:23:45.277Z" },
+    { url = "https://files.pythonhosted.org/packages/94/2f/1bfcee724ce398dc34677d99e040c496774717be73e929c76a9fcf7d7a43/cyclonedds-11.1.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0aeb243c18c92b0c64d3f1709587b987e3752f14aa9bb31bf6e7f6019e27c3dd", size = 8416313, upload-time = "2026-12-15T20:23:47.019Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/be/87e3bcf784930af3774680f1e0c61bec96671caa6f1e5fc24fd222db14b1/cyclonedds-11.1.1-cp310-cp310-win_amd64.whl", hash = "sha256:552485e7ad8697c00c5e2d7485464f5a89133b312061dfed5ff186af9a06a9c9", size = 1484599, upload-time = "2026-12-15T20:23:49.404Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/56/3abe85c362415c92aee361e71b146d943ca59e81e1a1d3495edede7f8711/cyclonedds-11.1.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:c301fba6745548ef64a4d5bea77c024f13a40535c595538bb965d9103d482f50", size = 1005008, upload-time = "2026-12-15T20:23:50.969Z" },
+    { url = "https://files.pythonhosted.org/packages/15/e1/6e0ba7f4ca94bb3c63b3dd2e0d39f59db43305c8a2a6885e5e1256d4fcb9/cyclonedds-11.1.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:d20a5c44a8985bbff04b48e3700f5a09478b1c876abc0e6e16eb2829cbd87d19", size = 923001, upload-time = "2026-12-15T20:23:52.181Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/04/0cbd5a4e0a384af52f5acc902e6632f9dbd04b6bb8c8c7702fbd3c12bef6/cyclonedds-11.1.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2f67c6c0bbdf21b1dec3926b37dbe5e1ee59ef967689ccacd93ac5f8062d2020", size = 8417218, upload-time = "2026-12-15T20:23:53.884Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/44/a889671b12a49fabde6b83e56d28cef2141b3eb7416e16c744145703b44b/cyclonedds-11.1.1-cp311-cp311-win_amd64.whl", hash = "sha256:c1c16cde9d236617ae7704f279adbdd6c44175dae0810db479cb8d21708e02a9", size = 1484600, upload-time = "2026-12-15T20:23:55.982Z" },
+    { url = "https://files.pythonhosted.org/packages/53/2f/7ff49d32a5cf50f781021ca980f04df54c5c521ed78187fbdf9d465455da/cyclonedds-11.1.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:64838d4ed3fbc11b1e79f7cf42b38d6043b7cefd5d41de5702f81e5746069dc2", size = 1004574, upload-time = "2026-12-15T20:23:57.549Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/a1/baacc82bdf550639b71c08edef4ec146788a4b9d5c58dd8c0e88bb2ad7e2/cyclonedds-11.1.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:97d08b3ecd8f628cd63246002da5ddc0cfd50eb67eee31f1d7a011b6d249af05", size = 922920, upload-time = "2026-12-15T20:23:58.774Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/0d/18690cea90f2ad3e48242faf021bb567d4ab32b70a25663747e93de667f9/cyclonedds-11.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2df2f010482adc1a5543ae350d9a8afecf80afe31eaa7d04a67a2a7927b0fb2d", size = 8419269, upload-time = "2026-12-15T20:24:00.666Z" },
+    { url = "https://files.pythonhosted.org/packages/86/fc/634bb6878a06b1cdaf57d3fcaea4a4e600ca0c27a9cd34e94bb943b2f9cc/cyclonedds-11.1.1-cp312-cp312-win_amd64.whl", hash = "sha256:4c1f70d3a3c9e6d65506dcd827ec2d9bfcb2498dbaa3b4cb522ee9b0b4f8d9f4", size = 1484727, upload-time = "2026-12-15T20:24:02.531Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/66/3f699cb3210fe64274d5577fd5d2ff09e54de112c0edd1137ec5730b2cd4/cyclonedds-11.1.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:0dbe6ca7276078d648914700c145d3962bd0996c97d1213babd99119ffff50b9", size = 1004549, upload-time = "2026-12-15T20:24:03.724Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/34/3cd699cee8bc8dc2385a2ea628ce1131dea260c3b529c6164fd6505d37af/cyclonedds-11.1.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f880f1b102f08de6aa2fab1250b9ccc0057bb225b5cc439024b51ad2f9a073a2", size = 922895, upload-time = "2026-12-15T20:24:04.973Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/44/2dd9bd517d985e6696e68a0e427b0311a8326c6363fcb7df8829144fc7f0/cyclonedds-11.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6898d61bc1f3ba2527da7e8b5be9ecd87072de4a6a0255d0533d65e6f6b85c9e", size = 8419288, upload-time = "2026-12-15T20:24:06.789Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/92/2fc081c8281b9918c95817304e370d3c6db358a1311b99ef92c5b5006e35/cyclonedds-11.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:94ebd95057f55abfa0fc3ea258285820d6e40d476b625f1e3a804af2557d658c", size = 1484726, upload-time = "2026-12-15T20:24:09.301Z" },
+    { url = "https://files.pythonhosted.org/packages/89/8d/881ba08df156a634b6baff65f8a06a15c7e37cddfecd1be8cc7ead3f5da2/cyclonedds-11.1.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:ea2eeb12ad4a82151563a95cb89dd3419bc422d4602170b6b6e22af9f9e62e5c", size = 1004706, upload-time = "2026-12-15T20:24:10.87Z" },
+    { url = "https://files.pythonhosted.org/packages/20/8d/7424593a25504ba595c5b050169a7ab9a6027f5fd0856e1d2abf0e5702b4/cyclonedds-11.1.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:c4cb25ead4a6522e69f72f70d8a0248b2bf0b644f9400cfc5eedddd8886ac919", size = 922938, upload-time = "2026-12-15T20:24:13.18Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/58/ed7e957b336b48c886fe34ed1e795f9526f3a6d697c7e658a9cb63f2dc3f/cyclonedds-11.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cefc9ea7ef16dcfc1463bda39482bc8e5d3fc41e9e12f6a1ea95e37e50c1061b", size = 8419081, upload-time = "2026-12-15T20:24:15.258Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/26/8505607cd4d52261c5413d8805ea16348af0f3d44040aef2307b30c4403a/cyclonedds-11.1.1-cp314-cp314-win_amd64.whl", hash = "sha256:af75d8fe3110fffc8577212041f39ff8c4a586bf477190c57705cde829bf6537", size = 1532555, upload-time = "2026-12-15T20:24:17.135Z" },
 ]
 
 [[package]]
@@ -2985,7 +2989,7 @@ requires-dist = [
     { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
     { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
     { name = "cbor2", specifier = ">=6.1.5,<7" },
-    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
+    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.1" },
     { name = "eclipse-zenoh", specifier = "==1.10.2" },
     { name = "filelock", specifier = ">=3.20,<4" },
     { name = "gitpython", specifier = ">=3.1.45" },
@@ -3716,7 +3720,7 @@ requires-dist = [
     { name = "av", specifier = ">=16.1" },
     { name = "bleak", specifier = ">=3.0.2" },
     { name = "cryptography", specifier = ">=46.0.5" },
-    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
+    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.1" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
@@ -14718,10 +14722,10 @@ test-tools = [
 ]
 tests = [
     { name = "app", extra = ["cpu"] },
+    { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "build" },
     { name = "click" },
     { name = "coverage" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dimos-cdrgen" },
     { name = "httpx" },
     { name = "langchain" },
@@ -14759,10 +14763,10 @@ tests = [
 ]
 tests-self-hosted = [
     { name = "app", extra = ["cpu", "yolo"] },
+    { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "build" },
     { name = "click" },
     { name = "coverage" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "dim-odom" },
     { name = "dimos-cdrgen" },
     { name = "empy" },
@@ -14902,10 +14906,10 @@ test-tools = [
 tests = [
     { name = "app", editable = "packages/app/python" },
     { name = "app", extras = ["cpu"], editable = "packages/app/python" },
+    { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
     { name = "build", specifier = ">=1.2.2" },
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "httpx" },
     { name = "langchain", specifier = "==1.2.11" },
@@ -14944,11 +14948,11 @@ tests = [
 tests-self-hosted = [
     { name = "app", editable = "packages/app/python" },
     { name = "app", extras = ["cpu"], editable = "packages/app/python" },
+    { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
     { name = "app", extras = ["yolo"], editable = "packages/app/python" },
     { name = "build", specifier = ">=1.2.2" },
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
     { name = "dim-odom", specifier = ">=0.4.1" },
     { name = "dimos-cdrgen", specifier = "==0.1.0" },
     { name = "empy", specifier = ">=4" },

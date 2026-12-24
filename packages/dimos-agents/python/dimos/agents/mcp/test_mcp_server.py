@@ -19,6 +19,7 @@ import errno
 import json
 import socket
 import threading
+from typing import Any
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
@@ -346,6 +347,48 @@ def test_mcp_module_injects_acquire_token_for_capability_skill() -> None:
     finally:
         app.state.skills_by_name = saved_skills
         app.state.cap_registry = saved_registry
+
+
+async def test_overlapping_starts_cannot_reverse_the_background_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    follow = SkillInfo("Follower", "follow_person", "{}", ("movement",), "background")
+    registry = CapabilityRegistry()
+    monkeypatch.setattr(app.state, "skills_by_name", {follow.func_name: follow})
+    monkeypatch.setattr(app.state, "cap_registry", registry)
+    entered, resume = threading.Event(), threading.Event()
+    tokens: list[str] = []
+
+    def start(_mcp_context: dict[str, Any]) -> str:
+        tokens.append(_mcp_context["acquire_token"])
+        if len(tokens) == 1:
+            entered.set()
+            assert resume.wait(timeout=10)
+        return "started"
+
+    async def call(req_id: int) -> dict[str, Any]:
+        response = await handle_request(
+            {"id": req_id, "method": "tools/call", "params": {"name": follow.func_name}},
+            [follow],
+            {follow.func_name: start},
+        )
+        assert response is not None
+        return response["result"]
+
+    first = asyncio.create_task(call(1))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        second = await call(2)
+    finally:
+        resume.set()
+        await first
+    assert second.get("isError")
+    assert len(tokens) == 1
+    # A normal takeover after startup still works. Only the new stream can release it.
+    assert not (await call(3)).get("isError")
+    assert registry.release_by_token(tokens[0]) == []
+    assert registry.release_by_token(tokens[1]) == ["movement"]
+    assert registry.acquire(["movement"], "navigate_with_text", "next") is None
 
 
 def test_refusal_message_distinguishes_holder_lifecycle() -> None:
