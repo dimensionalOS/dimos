@@ -612,14 +612,23 @@ class ModuleCoordinator(Resource):
             remote_ref_proxies = coordinator._create_remote_module_ref_clients(
                 remote_module_refs or {}
             )
-            _deploy_all_modules(blueprint, coordinator, global_config, module_kwargs)
+
+            def deploy() -> None:
+                _deploy_all_modules(blueprint, coordinator, global_config, module_kwargs)
+
+            def wire() -> None:
+                coordinator._connect_streams(blueprint, transports)
+                _connect_module_refs(blueprint, coordinator, remote_module_refs=remote_ref_proxies)
+
+            if check_startup is None:
+                deploy()
+            else:
+                coordinator._startup_calls({"deploy": deploy}, check_startup)
             t1 = time.perf_counter()
-            coordinator._connect_streams(blueprint, transports)
-            _connect_module_refs(
-                blueprint,
-                coordinator,
-                remote_module_refs=remote_ref_proxies,
-            )
+            if check_startup is None:
+                wire()
+            else:
+                coordinator._startup_calls({"wire": wire}, check_startup)
             t2 = time.perf_counter()
             coordinator.build_all_modules(check_startup)
             t3 = time.perf_counter()

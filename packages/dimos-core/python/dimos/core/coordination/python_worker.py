@@ -23,7 +23,7 @@ import threading
 import traceback
 from typing import TYPE_CHECKING, Any
 
-from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
@@ -336,6 +336,8 @@ class PythonWorker:
         try:
             payload = encode(request)
             with self._lock:
+                if self._stop_requested:
+                    raise RuntimeError("Cannot deploy to a stopping worker")
                 # A constructor may exit before send_bytes returns. Commit the
                 # name with the send, never with a failed send or a pending reply.
                 with self._deployment_lock:
@@ -404,23 +406,33 @@ class PythonWorker:
         if response.error:
             raise RuntimeError(f"Worker {self.worker_id} failed to detach output: {response.error}")
 
+    def _request_shutdown(self, conn: Connection) -> None:
+        # A coordinator that let go of its terminal, as after a hangup, takes
+        # the worker along. With this request, so that it waits for no worker.
+        _send(conn, ShutdownRequest(console_off=is_redirected()))
+        if conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
+            _recv(conn)
+        else:
+            logger.warning(
+                "Worker did not respond to shutdown, closing pipe.",
+                timeout=WORKER_SHUTDOWN_TIMEOUT,
+                worker_id=self._worker_id,
+            )
+
     def shutdown(self) -> None:
         # Before asking, so that nobody takes the exit for a death.
         self._stop_requested = True
         if self._conn is not None:
             try:
-                with self._lock:
-                    # A coordinator that let go of its terminal, as after a hangup, takes
-                    # the worker along. With this request, so that it waits for no worker.
-                    _send(self._conn, ShutdownRequest(console_off=is_redirected()))
-                    if self._conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
-                        _recv(self._conn)
-                    else:
-                        logger.warning(
-                            "Worker did not respond to shutdown, closing pipe.",
-                            timeout=WORKER_SHUTDOWN_TIMEOUT,
-                            worker_id=self._worker_id,
-                        )
+                # A constructor or wiring call may never return its pipe reply.
+                # Close the pipe and let the normal process timeout handle that worker.
+                if self._lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
+                    try:
+                        self._request_shutdown(self._conn)
+                    finally:
+                        self._lock.release()
+                else:
+                    logger.warning("Worker pipe busy during shutdown", worker_id=self._worker_id)
             except (BrokenPipeError, EOFError, ConnectionResetError):
                 pass
             finally:

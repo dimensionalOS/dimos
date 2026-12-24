@@ -20,6 +20,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from multiprocessing.connection import wait
 import os
+from pathlib import Path
 import signal
 import threading
 from typing import TYPE_CHECKING
@@ -57,6 +58,9 @@ class WorkerWatcher:
 
     def __init__(self, workers: Callable[[], list[PythonWorker]]) -> None:
         self._workers = workers
+        # run_coordinator supplies this even when logging was configured for an earlier run.
+        folder = os.environ.get("DIMOS_RUN_LOG_DIR")
+        self._log_dir = Path(folder) if folder else get_run_log_dir()
         # Held for a look, which the manager also asks for from its own threads.
         self._lock = threading.Lock()
         self._exits: dict[PythonWorker, WorkerState] = {}
@@ -178,7 +182,7 @@ class WorkerWatcher:
         )
 
     def _write_state(self, state: RunState) -> None:
-        log_dir = get_run_log_dir()
+        log_dir = self._log_dir
         if log_dir is None or state == self._written:
             return
         try:

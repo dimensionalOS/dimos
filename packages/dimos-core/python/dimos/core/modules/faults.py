@@ -190,6 +190,7 @@ class SlowStop(LoggedModule):
 
 
 class SlowStartConfig(ModuleConfig):
+    construct_when_file_exists: str | None = None
     start_seconds: float = 0.0
     start_when_file_exists: str | None = None
     start_raises: bool = False
@@ -199,6 +200,14 @@ class SlowStart(LoggedModule):
     """Stands in for a driver that waits for its hardware in start(), or does not find it."""
 
     config: SlowStartConfig
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        if self.config.construct_when_file_exists:
+            self._log("Waiting in constructor")
+            wait_until(
+                Path(self.config.construct_when_file_exists).exists, timeout=HUNG_TEST_TIMEOUT
+            )
 
     @rpc
     def start(self) -> None:

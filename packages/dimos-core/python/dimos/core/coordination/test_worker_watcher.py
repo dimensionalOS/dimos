@@ -51,7 +51,8 @@ class DiesInInit(Module):
 
 
 @pytest.fixture
-def state_dir(tmp_path: Path, mocker: MockerFixture) -> Path:
+def state_dir(tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("DIMOS_RUN_LOG_DIR", raising=False)
     mocker.patch("dimos.core.coordination.worker_watcher.get_run_log_dir", return_value=tmp_path)
     # A new worker is watched from the next look on.
     mocker.patch("dimos.core.coordination.worker_watcher.POLL_PERIOD_S", 0.05)
@@ -100,6 +101,19 @@ def _wait_for_workers(state_dir: Path, expected: list[WorkerState]) -> None:
 def _kill(worker: PythonWorker) -> None:
     os.kill(worker.started_pid, signal.SIGKILL)
     assert wait([worker.sentinel], timeout=5)
+
+
+def test_worker_state_stays_in_the_coordinators_log_directory(
+    manager: WorkerManagerPython, state_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = state_dir / "current"
+    current.mkdir()
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", str(current))
+    manager.start()
+    monkeypatch.delenv("DIMOS_RUN_LOG_DIR")
+    _wait_for_workers(current, [])
+    manager.stop()
+    assert _listed(state_dir) is None
 
 
 def test_a_killed_worker_is_logged_and_listed(
@@ -230,7 +244,7 @@ def test_worker_death_during_a_deploy_only_names_a_sent_module(
     expected = ["DiesInInit"] if sent else []
     assert death["modules"] == expected
     assert death["exit_code"] == (3 if sent else -signal.SIGKILL)
-    wait_until(lambda: any(w.exit for w in _listed(state_dir) or []), timeout=5)
+    wait_until(lambda: any(worker.exit for worker in _listed(state_dir) or []), timeout=5)
     [listed] = _listed(state_dir) or []
     assert listed.modules == expected
 

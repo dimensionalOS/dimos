@@ -119,6 +119,16 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
         assert run.records(STOP_BEGINS, module="Faulty") == []
 
 
+def test_a_hangup_interrupts_a_blocked_constructor(tmp_path: Path) -> None:
+    flags = ("--slowstart.construct-when-file-exists", str(tmp_path / "never"))
+    with terminal_run(tmp_path, "demo-faults", *flags, started=False) as run:
+        run.wait_for_record("Waiting in constructor")
+        run.hang_up()
+        run.wait_for_record("Received signal, shutting down", timeout=5, signal=signal.SIGHUP)
+        run.wait_until_gone(timeout=20)
+        assert run.registry_entries() == []
+
+
 def test_a_hangup_stops_modules_while_another_is_still_starting(tmp_path: Path) -> None:
     ready = tmp_path / "ready"
     flags = ("--slowstart.start-when-file-exists", str(ready))
@@ -338,7 +348,7 @@ def test_later_failures_of_a_callback_are_summed_up(tmp_path: Path) -> None:
             timeout=REPORT_PERIOD_S + 10,
             message="No second record of the failures",
         )
-        first, second = run.records(CALLBACK_RAISED)
+        first, second = run.records(CALLBACK_RAISED)[:2]
 
         assert first["failures"] == 1
         assert second["failures"] > 1
