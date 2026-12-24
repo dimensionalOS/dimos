@@ -193,6 +193,8 @@ class LCMTransport(PubSubTransport[T]):
         encoded = self.lcm.encode(cast("DimosMsg", value), self.topic)
         with stream._send_lock:
             if not self._started:
+                if cancelled():
+                    return
                 self.start()
             if not cancelled():
                 self.lcm.publish_bytes(self.topic, encoded)

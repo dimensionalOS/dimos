@@ -932,7 +932,7 @@ class Module(ModuleBase):
         if not isinstance(stream, (In, Out, IO)):
             raise TypeError(f"Output {stream_name} is not a valid stream")
 
-        stream._transport = transport
+        stream.transport = transport
         return True
 
     @rpc
@@ -969,7 +969,7 @@ class Module(ModuleBase):
             raise ValueError(f"{input_name} not found in {self.__class__.__name__}")
         if not isinstance(input_stream, In):
             raise TypeError(f"Input {input_name} is not a valid stream")
-        input_stream.connection = remote_stream
+        input_stream._connect_remote(remote_stream)
 
 
 ModuleSpec = tuple[type[ModuleBase], GlobalConfig, dict[str, Any]]

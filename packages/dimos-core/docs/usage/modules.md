@@ -474,7 +474,9 @@ Most of the time this is a bad idea, but you can peak behind blueprints, autocon
 
 ### Connecting via transports
 
-`.connect` wires two modules living in the same process. Alternatively, you can assign a **transport** a typed pub/sub channel such as LCM or Zenoh. The modules never hold a reference to each other, so they can run as separate scripts.
+`input.connect(output)` wires two modules in one process. You can subscribe before or after connecting. If the input has no output or transport yet, it logs a warning and keeps the subscription. With no transport, the callback runs on the publisher's thread and receives the same message object. Stopping the input disconnects its outputs.
+
+To receive over a **transport** such as LCM or Zenoh, assign the input's transport. This moves any local subscriptions to the transport. Connected local outputs also publish to the input's current transport. If you connect to a remote output, it must provide a transport unless the input already has one.
 
 `camera_script.py`:
 
