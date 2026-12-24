@@ -268,15 +268,24 @@
         // ============================================
         // Teleop Button
         // ============================================
+        function fresh(time, now) {
+            return time !== null && now - time <= timeoutMs;
+        }
+
         function startTeleop() {
-            if (!sensorsActive || !ws || ws.readyState !== WebSocket.OPEN) return;
-            teleopActive = true;
-            // Capture the neutral pose before a tilt can overwrite it. If the
-            // last idle tick already sent it, only the button has changed.
-            if (orientationAt === null && lastSampleAt !== null && performance.now() - lastSampleAt <= timeoutMs) {
+            if (teleopActive || !sensorsActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+            // Capture the neutral pose now. A later tilt must never become neutral.
+            const now = performance.now();
+            if (orientationAt === null && fresh(lastSampleAt, now)) {
+                // The idle tick already sent this sample.
+                teleopActive = true;
                 ws.send(new std_msgs.Bool({ data: 1 }).encode());
+            } else if (fresh(orientationAt, now) && (!useGyro || fresh(motionAt, now))) {
+                teleopActive = true;
+                sendData(now);
             } else {
-                sendData();
+                $('teleop-btn').textContent = 'NO FRESH SAMPLE - PRESS AGAIN';
+                return;
             }
             $('teleop-btn').textContent = 'TRACKING...';
             $('teleop-btn').classList.add('active');
@@ -341,12 +350,14 @@
             socket.close();
         }
 
-        function sendData() {
+        function sendData(pressTime) {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            const now = pressTime ?? performance.now();
+            if (teleopActive && pressTime === undefined && !fresh(lastSampleAt, now)) {
+                stopTeleop();
+            }
             // Each required event must still be fresh when its partner arrives.
-            const now = performance.now();
-            const fresh = time => time !== null && now - time <= timeoutMs;
-            if (!fresh(orientationAt) || (useGyro && !fresh(motionAt))) return;
+            if (!fresh(orientationAt, now) || (useGyro && !fresh(motionAt, now))) return;
             lastSampleAt = useGyro ? Math.min(orientationAt, motionAt) : orientationAt;
             orientationAt = motionAt = null;
 

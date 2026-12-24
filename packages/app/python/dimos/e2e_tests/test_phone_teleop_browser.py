@@ -42,8 +42,8 @@ export const geometry_msgs = { TwistStamped: Message, Twist: Message, Vector3: M
 @pytest.mark.parametrize(
     "module_type, expected",
     [
-        (SimplePhoneTeleop, [-5, 1, -10, 1, -15, 1, -20, 1, 0]),
-        (PhoneTeleopModule, [-15, 1, 0]),
+        (SimplePhoneTeleop, [-5, 0, -10, 0, -15, 0, -20, 0]),
+        (PhoneTeleopModule, [-15, 0]),
     ],
 )
 def test_phone_sends_only_fresh_samples_and_always_releases(
@@ -90,12 +90,12 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.click("#start-btn")
     page.click("#ws-btn")
     button = page.locator("#teleop-btn")
-    button.dispatch_event("pointerdown")
     page.evaluate("""() => {
         let now = 0;
+        window.expire = () => { now += 200; };
         performance.now = () => now;
         Date.now = () => 1_700_000_000_000 + now;
-        function sensor(type, values) {
+        window.sensor = (type, values) => {
             const event = Object.assign(new Event(type), values);
             Object.defineProperty(event, "timeStamp", { value: now });
             dispatchEvent(event);
@@ -111,8 +111,12 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
             tick();  // A second timer tick alone must never resend an old sample.
         }
         // The orientation can expire before its first send, even without a gyro.
-        sensor("deviceorientation", { beta: -1, gamma: 0 });
-        now += 200;
+        readSensors(0, { alpha: 0 });
+        expire();
+    }""")
+    button.dispatch_event("pointerdown")
+    assert button.text_content() == "NO FRESH SAMPLE - PRESS AGAIN"
+    page.evaluate("""() => {
         tick();
         sample(-5, null);
         sample(-10, { alpha: null, beta: null, gamma: null });
@@ -120,33 +124,35 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
         // A fresh reading of one type cannot refresh an expired reading of the other.
         sensor("devicemotion", { rotationRate: { alpha: 60 } });
         tick();
-        now += 200;
+        expire();
         sensor("deviceorientation", { beta: -20, gamma: 0 });
         tick();
-        now += 200;
+        expire();
         sensor("devicemotion", { rotationRate: { alpha: 60 } });
         tick();
     }""")
     button.dispatch_event("pointerup")
     assert page.evaluate("sent") == expected
 
+    page.evaluate("readSensors(0, { alpha: 0 })")
     button.dispatch_event("pointerdown")
     page.click("#start-btn")  # Stop Sensors must release even without a fresh sample.
-    assert page.evaluate("sent") == [*expected, 0]
+    assert page.evaluate("sent") == [*expected, 0, 1, 0]
 
     page.click("#start-btn")
+    page.evaluate("readSensors(0, { alpha: 0 })")
     button.dispatch_event("pointerdown")
     page.click("#ws-btn")  # Disconnect while held, then reconnect without a new press.
     page.click("#ws-btn")
     page.evaluate("sample(-25, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0]
+    assert page.evaluate("sent") == [*expected, 0, 1, 0, 0, 1, 0, -25, 0]
 
     button.dispatch_event("pointerdown")
     # The latest idle sample is already on the server. Engage at that pose.
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1]
+    assert page.evaluate("sent") == [*expected, 0, 1, 0, 0, 1, 0, -25, 0, 1]
     page.evaluate("finishClose()")
     page.evaluate("sample(-30, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1, -30, 1]
+    assert page.evaluate("sent") == [*expected, 0, 1, 0, 0, 1, 0, -25, 0, 1, -30, 1]
 
     # Lose the active connection while held, without pressing Disconnect.
     page.evaluate("dropConnection()")
@@ -154,9 +160,9 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     assert button.text_content() == "HOLD TO TELEOP"
     page.click("#ws-btn")
     page.evaluate("sample(-35, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1, -30, 1, -35, 0]
+    assert page.evaluate("sent") == [*expected, 0, 1, 0, 0, 1, 0, -25, 0, 1, -30, 1, -35, 0]
     timestamps = page.evaluate("timestamps")
-    assert len(timestamps) == (len(expected) - 1) // 2 + 3
+    assert len(timestamps) == len(expected) // 2 + 5
     assert timestamps == sorted(set(timestamps))
 
     # Press between ticks. Tilting and returning to level must not reverse the robot.
@@ -165,3 +171,10 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.evaluate("sample(-15, { alpha: 0 }); sample(0, { alpha: 0 })")
     button.dispatch_event("pointerup")
     assert page.evaluate("sent.slice(-7)") == [0, 1, -15, 1, 0, 1, 0]
+
+    # Losing orientation updates must end tracking even while the button stays down.
+    button.dispatch_event("pointerdown")
+    assert button.text_content() == "TRACKING..."
+    page.evaluate("expire(); tick(); sample(-15, { alpha: 0 })")
+    assert button.text_content() == "HOLD TO TELEOP"
+    assert page.evaluate("sent.slice(-4)") == [1, 0, -15, 0]

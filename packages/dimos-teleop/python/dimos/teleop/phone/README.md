@@ -22,7 +22,9 @@ The first phone holding the button controls the robot. Other tabs can connect an
 The module sends a zero twist when it receives a button release or a WebSocket disconnect.
 `SimplePhoneTeleop` uses each fresh orientation event for tilt and yaw. It calculates yaw from the change
 in the phone's heading. The six-axis module also requires fresh gyroscope readings for angular velocity.
+Press with the phone at neutral while the sensors are updating. The page rejects a press without a fresh sample.
 If no new sample arrives for `input_timeout_s` (0.5 s), the module disengages and publishes a zero twist.
+Some browsers stop reporting orientation when the phone is held still. This also ends the drive and the page leaves tracking mode.
 A failed velocity publish also disengages control. The module retries failed stops on the next control tick.
 After a timeout or publish failure, release the button, return the phone to neutral and press again to resume.
 
