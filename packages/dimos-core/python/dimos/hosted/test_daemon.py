@@ -417,8 +417,16 @@ class HostConfiguredConfig(ModuleConfig):
     iface: str = "eth0"
 
 
+@pytest.mark.parametrize(
+    ("transport_alias", "domain_alias"),
+    [("DIMOS_TRANSPORT", "DIMOS_DOMAIN_ID"), ("DIMOS-TRANSPORT", "DIMOS-DOMAIN-ID")],
+)
 def test_fragment_config_is_host_env_then_root_values_then_pins(
-    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    transport_alias: str,
+    domain_alias: str,
 ) -> None:
     monkeypatch.setenv("HOSTCONFIGURED__MOUNT", "ATHENS")
     monkeypatch.setenv("HOSTCONFIGURED__IFACE", "wlan0")
@@ -430,7 +438,7 @@ def test_fragment_config_is_host_env_then_root_values_then_pins(
         payload=PythonFragmentPayload(
             blueprint=HostConfigured.blueprint(),
             overrides={"hostconfigured": {"iface": "eth1"}},
-            global_overrides={"viewer": "none"},
+            global_overrides={"viewer": "none", transport_alias: "lcm", domain_alias: "other"},
         ),
     )
     run = mocker.patch("dimos.hosted.daemon.run_coordinator")
@@ -442,6 +450,7 @@ def test_fragment_config_is_host_env_then_root_values_then_pins(
     assert config.module_kwargs("hostconfigured") == {"mount": "ATHENS", "iface": "eth1"}
     assert config.global_config["viewer"] == "none"
     assert config.global_config["transport"] == "zenoh"
+    assert config.global_config["domain_id"] == fragment.run_id
 
 
 def _free_port() -> int:

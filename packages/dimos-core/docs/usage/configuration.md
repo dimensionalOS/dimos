@@ -82,7 +82,11 @@ Python module construction and `.blueprint(...)` accept the same fields as keywo
 
 [`GlobalConfig`](/packages/dimos-core/python/dimos/core/global_config.py) owns process management, shared transport, and choices that affect stack composition. It retains robot addresses used by shared transport, simulation/replay selection, recording, Zenoh settings, coordinator RPC serving, viewer selection, workers, scene packages, robot models, robot geometry (`robot_width`, `robot_rotation_diameter`, which the navigation and patrol modules share), native builds, dtop, the default listen host, and relay composition (`local_relay`, `relay_url`).
 
-`dimos show-config` shows only these global settings. Global environment names are uppercase field names, such as `ROBOT_IP` and `N_WORKERS`; `transport` also accepts `DIMOS_TRANSPORT`, and `domain_id` accepts `DIMOS_DOMAIN_ID` (plus legacy `ZENOH_DOMAIN`). Use `dimos run <blueprint> --help` to inspect that stack's module settings.
+`dimos show-config` shows only these global settings. Use `dimos run <blueprint> --help` to inspect that stack's module settings.
+
+Global environment names are uppercase field names such as `ROBOT_IP` and `N_WORKERS`. An export such as `G__N_WORKERS=7` overrides `N_WORKERS=3` in any `.env` file. The CLI reads the dimOS checkout first, then the working directory, then its enclosing workspace. The first file to set a global wins across spellings.
+
+Within one source, `N_WORKERS` wins over `G__N_WORKERS`. Transport uses the first available name in this order: `DIMOS_TRANSPORT`, `TRANSPORT`, `G__DIMOS_TRANSPORT`, `G__TRANSPORT`. The flag `--transport zenoh` overrides either `transport` or `DIMOS_TRANSPORT` in the JSON `g` section. Domain settings retain their own order of `DIMOS_DOMAIN_ID`, `DOMAIN_ID`, then legacy `ZENOH_DOMAIN`. A `G__` prefix keeps the same domain rank, with the first spelling winning ties.
 
 `listen_host` defaults to `127.0.0.1`, but does not restrict Rerun's gRPC or
 web viewer listeners. They bind to all interfaces because the pinned SDK has

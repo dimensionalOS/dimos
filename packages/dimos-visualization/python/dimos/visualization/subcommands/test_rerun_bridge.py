@@ -28,9 +28,10 @@ from dimos.cli import environment
 from dimos.cli.dimos import main
 from dimos.core.coordination.blueprint_config import sources
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.protocol.service.lcmservice import LCMConfig
 import dimos.visualization.rerun.bridge as bridge
+from dimos.visualization.subcommands import rerun_bridge
 
 
 def test_rerun_bridge_resolves_its_settings_like_a_blueprint_module(
@@ -62,30 +63,39 @@ def test_rerun_bridge_respects_loaded_environment_and_global_overrides(
     dotenv = tmp_path / ".env"
     dotenv.write_text("G__DOMAIN_ID=file\nG__N_WORKERS=oops\n")
     shell = {"DOMAIN_ID": "shell", "N_WORKERS": "4"}
-    monkeypatch.setattr(os, "environ", shell)
     monkeypatch.setattr(environment, "IS_CHECKOUT", False)
     monkeypatch.setattr(environment, "workspace_dotenv_paths", lambda: (dotenv,))
     monkeypatch.setattr(sources, "ENV_FILE", str(dotenv))
-    environment.load_cli_dotenv()
-    monkeypatch.setattr(global_config, "robot_width", 5.75)
+
+    def load_settings() -> GlobalConfig:
+        # Each invocation starts from shell exports alone. Loading drops shadowed file aliases.
+        monkeypatch.setattr(os, "environ", shell.copy())
+        environment.load_cli_dotenv()
+        settings = GlobalConfig.model_construct(domain_id="", robot_width=5.75)
+        monkeypatch.setattr(rerun_bridge, "global_config", settings)
+        return settings
+
     monkeypatch.setattr(bridge, "LCM", LCMConfig)
     run_bridge = mocker.patch.object(bridge, "run_bridge")
     runner = CliRunner()
+    settings = load_settings()
     inherited = runner.invoke(main, ["rerun-bridge"])
     assert inherited.exit_code == 0, inherited.output
     run_bridge.assert_called_once()
-    assert (global_config.domain_id, global_config.n_workers) == ("shell", 4)
+    assert (settings.domain_id, settings.n_workers) == ("shell", 4)
 
     del shell["N_WORKERS"]
+    load_settings()
     run_bridge.reset_mock()
     failed = runner.invoke(main, ["rerun-bridge"])
     assert failed.exit_code == 2 and "n_workers" in failed.output
     run_bridge.assert_not_called()
 
+    settings = load_settings()
     result = runner.invoke(main, ["--n-workers", "3", "rerun-bridge", "--transport", "lcm"])
     assert result.exit_code == 0, result.output
     run_bridge.assert_called_once()
-    assert (global_config.transport, global_config.n_workers, global_config.robot_width) == (
+    assert (settings.transport, settings.n_workers, settings.robot_width) == (
         "lcm",
         3,
         5.75,

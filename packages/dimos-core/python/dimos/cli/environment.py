@@ -43,12 +43,28 @@ def set_domain_env(environment: MutableMapping[str, str], domain_id: str | None)
 def load_cli_dotenv() -> None:
     inherited = set(os.environ)
     loaded = dotenv_keys()
+    # load_dotenv keeps the first value set. The checkout precedes the working
+    # directory, which in turn precedes its enclosing workspace.
+    paths = list(reversed(workspace_dotenv_paths()))
     if IS_CHECKOUT:
-        load_dotenv(DIMOS_PROJECT_ROOT / ".env")
-    # Load current directory's .env before enclosing checkout/worktree root .env
-    # (load_dotenv keeps the first value set, so more specific directories win).
-    for dotenv_path in reversed(workspace_dotenv_paths()):
+        paths.insert(0, DIMOS_PROJECT_ROOT / ".env")
+    origins = dict.fromkeys(inherited, 0)
+    for priority, dotenv_path in enumerate(dict.fromkeys(paths), start=1):
         load_dotenv(dotenv_path)
+        for key in os.environ.keys() - origins.keys():
+            origins[key] = priority
+
+    # GlobalConfig imports the XDG paths, so load all files before importing it.
+    from dimos.core.global_config import global_environment_names, normalize_global_environment_name
+
+    names = global_environment_names()
+    # Keep competing spellings from the same source for the model to rank.
+    first_source: dict[str, int] = {}
+    for key, priority in origins.items():
+        field = names.get(normalize_global_environment_name(key))
+        if field is not None and first_source.setdefault(field, priority) < priority:
+            del os.environ[key]
+
     loaded.update(os.environ.keys() - inherited)
     if loaded:
         os.environ[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))

@@ -32,7 +32,7 @@ from dimos.cli.dimos import main
 from dimos.core import run_registry
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.domain_id import default_domain_id
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.run_registry import RunEntry
 
 
@@ -298,33 +298,65 @@ def test_node_environment_drops_what_either_env_file_loaded(
     assert child["EXPORTED_KEY"] == "kept"
 
 
-def test_node_environment_keeps_grouped_domain_from_dotenv(
+def test_node_environment_keeps_grouped_globals_from_dotenv(
     checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (checkout / ".env").write_text("g__zenoh-domain=alpha\nG__UNRELATED=secret\n")
+    (checkout / ".env").write_text(
+        "g__zenoh-domain=alpha\nG__Listen-Host=robot.invalid\n"
+        "LISTEN-HOST=ignored\nG__UNRELATED=secret\nG__LISTEN_HOST__EXTRA=ignored\n"
+    )
     monkeypatch.setattr(environment, "IS_CHECKOUT", False)
     environment.load_cli_dotenv()
 
     child = agent._node_environment(resolve_mcp=False)
 
     assert child["g__zenoh-domain"] == "alpha"
+    assert child["G__Listen-Host"] == "robot.invalid"
+    assert "LISTEN-HOST" not in child
     assert "G__UNRELATED" not in child
+    assert "G__LISTEN_HOST__EXTRA" not in child
 
 
-def test_node_environment_keeps_mcp_settings_from_the_working_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_gateway_forwards_resolved_settings_to_the_loader(
+    checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exec_node: MagicMock
 ) -> None:
-    (tmp_path / ".env").write_text("MCPSERVER__PORT=9000\nOPENAI_API_KEY=secret\n")
+    (tmp_path / ".env").write_text(
+        "MCPSERVER__PORT=9000\nOPENAI_API_KEY=secret\n"
+        "G__N_WORKERS=oops\nG__TRANSPORT=lcm\nG__RELAY_URL=stale\n"
+    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(environment, "IS_CHECKOUT", False)
-    monkeypatch.setattr(os, "environ", {})
     environment.load_cli_dotenv()
+    # CLI startup exports the transport before processing root flags.
+    monkeypatch.setenv("DIMOS_TRANSPORT", "lcm")
+    flags = [
+        "--n-workers=3",
+        "--transport=zenoh",
+        "--no-zenoh-multicast",
+        "--zenoh-connect-timeout=0",
+        "--relay-url=",
+    ]
 
-    child = agent._node_environment()
+    result = CliRunner().invoke(main, [*flags, "agent", "gateway"])
 
+    assert result.exit_code == 0, result.output
+    child = exec_node.call_args.args[2]
     assert child["DIMOS_MCP_URL"].endswith(":9000/mcp")
+    assert child["DIMOS_TRANSPORT"] == "zenoh"
+    assert os.environ["DIMOS_TRANSPORT"] == "lcm"
+    assert {"G__N_WORKERS", "G__TRANSPORT", "G__RELAY_URL"}.isdisjoint(child)
     assert "OPENAI_API_KEY" not in child
-    # The gateway starts `dimos agent load` in the checkout, where this .env is not read
-    # again. The loader has to dial the same endpoint as the gateway.
-    monkeypatch.setattr(os, "environ", child)
+    assert environment.DOTENV_KEYS_ENV not in child
+
+    # The loader starts in the checkout without the gateway's flags or working directory.
+    (checkout / ".env").write_text("G__N_WORKERS=9\nTRANSPORT=lcm\nROBOT_MODEL=loader\n")
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(os, "environ", child.copy())
+    environment.load_cli_dotenv()
+    settings = GlobalConfig()
+    assert (settings.n_workers, settings.transport) == (3, "zenoh")
+    assert settings.robot_model == "loader"
+    assert settings.zenoh_multicast is False
+    assert settings.zenoh_connect_timeout == 0
+    assert settings.relay_url == ""
     assert mcp_server_url() == child["DIMOS_MCP_URL"]

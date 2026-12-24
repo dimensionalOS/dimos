@@ -30,16 +30,14 @@ from dimos.core.coordination.blueprint_config.schema import (
     display_normalized_option,
     normalize_option_name,
 )
-from dimos.core.coordination.blueprint_config.sources import (
-    canonicalize_global_mapping,
-    global_environment_priority,
-)
 from dimos.core.coordination.blueprint_config.values import (
     deep_merge,
     deep_set,
+    normalize_global_keys,
     normalize_mapping_keys,
 )
 from dimos.core.coordination.blueprints import config_key
+from dimos.core.global_config import GlobalConfig
 
 
 def merge_root_source(
@@ -66,10 +64,11 @@ def merge_root_source(
             raise BlueprintConfigError(
                 f"{source} section {raw_root!r} must be an object, not {type(raw_value).__name__}."
             )
-        normalized = normalize_mapping_keys(raw_value)
         if root == "g":
-            deep_merge(global_values, canonicalize_global_mapping(normalized))
-        elif root == "transports":
+            deep_merge(global_values, normalize_global_keys(raw_value))
+            continue
+        normalized = normalize_mapping_keys(raw_value)
+        if root == "transports":
             deep_merge(transport_values, normalized)
         elif root in module_roots:
             deep_merge(module_values[module_roots[root]], normalized)
@@ -95,10 +94,8 @@ def merge_environment(
         roots[module.atom.name.lower()] = module.atom.name
 
     known_transports = {transport.name for transport in schema.transports}
-    global_env_priority = global_environment_priority()
     targets = {target.identity: target for target in schema.targets}
     env_source: dict[str, Any] = {}
-    applied_global_rank: dict[str, int] = {}
 
     def set_coerced(path: tuple[str, ...], raw_name: str, value: str) -> None:
         identity = _environment_identity(path)
@@ -120,29 +117,14 @@ def merge_environment(
         deep_set(env_source, path, coerced)
 
     for raw_name, value in environ.items():
-        lowered = raw_name.lower()
-        entry = global_env_priority.get(lowered)
-        if entry is not None:
-            global_field, rank = entry
-            if global_field not in applied_global_rank or rank < applied_global_rank[global_field]:
-                set_coerced(("g", global_field), raw_name, value)
-                applied_global_rank[global_field] = rank
+        if raw_name in GlobalConfig.model_fields:
+            set_coerced(("g", raw_name), raw_name, value)
             continue
 
         parts = tuple(part.lower().replace("-", "_") for part in raw_name.split("__"))
         if len(parts) < 2 or parts[0] not in roots:
             continue
         if parts[0] == "transports" and (len(parts) < 3 or parts[1] not in known_transports):
-            continue
-        if (
-            parts[0] == "g"
-            and len(parts) == 2
-            and (alias_entry := global_env_priority.get(parts[1])) is not None
-        ):
-            global_field, rank = alias_entry
-            if global_field not in applied_global_rank or rank < applied_global_rank[global_field]:
-                set_coerced(("g", global_field), raw_name, value)
-                applied_global_rank[global_field] = rank
             continue
         set_coerced((roots[parts[0]], *parts[1:]), raw_name, value)
 

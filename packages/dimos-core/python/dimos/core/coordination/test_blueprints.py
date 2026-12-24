@@ -535,3 +535,26 @@ def test_blueprint_roundtrip_keeps_checks_and_pinned_transports() -> None:
         assert [atom.module for atom in restored.blueprints] == [ModuleA, ModuleB]
     finally:
         pinned.stop()
+
+
+@pytest.mark.parametrize(
+    "first, second", [("DIMOS_TRANSPORT", "transport"), ("transport", "DIMOS_TRANSPORT")]
+)
+def test_later_global_pin_wins_across_aliases(first: str, second: str) -> None:
+    base = ModuleA.blueprint().global_config(**{first: "lcm"})
+    later = {second: "zenoh"}
+    composed = autoconnect(base, ModuleB.blueprint().global_config(**later)).solidify()
+    for blueprint in (base.global_config(**later), composed):
+        assert dict(blueprint.global_config_overrides) == {"transport": "zenoh"}
+        assert (
+            BlueprintConfigParser(blueprint).parse(environ={}).global_config["transport"] == "zenoh"
+        )
+
+
+def test_restored_global_pins_use_field_names_before_parsing() -> None:
+    state = ModuleA.blueprint().cbor_encode()
+    state["global_config_overrides"] = {"DIMOS_TRANSPORT": "lcm"}
+    blueprint = Blueprint.cbor_decode(state)
+
+    # A direct build applies these values without going through the parser.
+    assert blueprint.global_config_overrides == {"transport": "lcm"}

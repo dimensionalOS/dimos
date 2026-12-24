@@ -35,9 +35,12 @@ import dimos
 from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys, set_domain_env
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
-from dimos.core.coordination.blueprint_config.sources import global_environment_names
-from dimos.core.domain_id import domain_env_alias, resolve_workspace_dir
-from dimos.core.global_config import global_config
+from dimos.core.domain_id import resolve_workspace_dir
+from dimos.core.global_config import (
+    global_config,
+    global_environment_names,
+    normalize_global_environment_name,
+)
 from dimos.core.run_registry import REGISTRY_DIR
 
 SERVICE = "dimos-agent.service"
@@ -360,15 +363,33 @@ def _node_environment(*, resolve_mcp: bool = True) -> dict[str, str]:
     """Pass only global and McpServer settings from .env to Node and its child processes."""
     loaded = dotenv_keys() | {DOTENV_KEYS_ENV}
     settings = global_environment_names()
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in loaded
-        or name.lower() in settings
-        or domain_env_alias(name) is not None
-        # The loader starts in the checkout and cannot reread the caller's .env.
-        or name.lower().startswith("mcpserver__")
-    }
+    # The loader starts another CLI without the gateway's root flags. Forward
+    # validated settings only, leaving defaults and domain discovery alone.
+    resolved: dict[str, str] = {}
+    if resolve_mcp:
+        for field in global_config.model_fields_set - {"domain_id"}:
+            value = getattr(global_config, field)
+            if isinstance(value, str):
+                resolved[field] = value
+            elif value is None or isinstance(value, (bool, int, float)):
+                resolved[field] = json.dumps(value)
+
+    environment: dict[str, str] = {}
+    # Keep an unambiguous source spelling. Replace conflicting aliases together.
+    names: dict[str, str] = {}
+    for name, value in os.environ.items():
+        setting = settings.get(normalize_global_environment_name(name))
+        if setting is not None and setting in resolved:
+            if value != resolved[setting] or setting in names:
+                names[setting] = setting.upper()
+            else:
+                names[setting] = name
+        elif name not in loaded or setting is not None or name.lower().startswith("mcpserver__"):
+            environment[name] = value
+    # Native children read this key directly.
+    names["transport"] = "DIMOS_TRANSPORT"
+    for field, value in resolved.items():
+        environment[names.get(field, field.upper())] = value
     environment.update(
         DIMOS_ROOT=str(DIMOS_PROJECT_ROOT),
         DIMOS_PYTHON=sys.executable,

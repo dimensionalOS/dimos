@@ -35,6 +35,7 @@ import psutil
 
 from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprint_config.values import normalize_global_keys
 from dimos.core.daemon import run_coordinator
 from dimos.core.log_pruning import prune_logs_in_background
 from dimos.core.run_state import set_state_host
@@ -428,7 +429,10 @@ def _run_fragment(
         # This Host's own environment, the blueprint root's explicit values on top, the run's pins last.
         config = BlueprintConfigParser(payload.blueprint).parse(
             overrides=payload.overrides,
-            global_overrides={**(payload.global_overrides or {}), **_pins(fragment.run_id, router)},
+            global_overrides={
+                **normalize_global_keys(payload.global_overrides or {}),
+                **_pins(fragment.run_id, router),
+            },
         )
         run_coordinator(
             payload.blueprint,

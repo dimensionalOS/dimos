@@ -26,6 +26,7 @@ import threading
 
 import pytest
 
+from dimos.cli.environment import DOTENV_KEYS_ENV
 from dimos.cli.run_test_support import CLI_MUST_NOT_IMPORT, leaked_modules
 from dimos.robot.all_blueprints import all_commands
 
@@ -163,3 +164,94 @@ def test_cli_validates_environment_after_options(
     output = result.stdout + result.stderr
     assert result.returncode == exit_code, output
     assert expected in output
+
+
+@pytest.fixture
+def cli_env(tmp_path: Path) -> dict[str, str]:
+    (tmp_path / ".git").mkdir()
+    excluded = {"PYTEST_VERSION", "PYTHON_DOTENV_DISABLED", DOTENV_KEYS_ENV}
+    for name in ("DIMOS_TRANSPORT", "TRANSPORT", "N_WORKERS"):
+        excluded.update((name, f"G__{name}"))
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if name.upper().replace("-", "_") not in excluded
+    }
+
+
+def _cli_output(cwd: Path, env: dict[str, str], code: str, *args: str) -> list[str]:
+    # Exercise normal startup without loading the developer's checkout .env.
+    startup = (
+        "import subprocess, sys; import dimos.cli.environment as environment; "
+        "environment.IS_CHECKOUT = False; import dimos.cli.dimos; "
+    )
+    return subprocess.check_output(
+        [sys.executable, "-c", startup + code, *args], cwd=cwd, env=env, text=True, timeout=30
+    ).splitlines()
+
+
+@pytest.mark.parametrize(
+    ("field", "shell_name", "shell_value", "dotenv_name", "dotenv_value"),
+    [
+        ("transport", "TRANSPORT", "zenoh", "DIMOS_TRANSPORT", "lcm"),
+        ("transport", "G__TRANSPORT", "zenoh", "dimos_transport", "lcm"),
+        ("transport", "G__DIMOS_TRANSPORT", "zenoh", "TRANSPORT", "lcm"),
+        ("n_workers", "G__N_WORKERS", "7", "N_WORKERS", "invalid"),
+    ],
+)
+def test_cli_and_its_child_keep_the_exported_global(
+    tmp_path: Path,
+    cli_env: dict[str, str],
+    field: str,
+    shell_name: str,
+    shell_value: str,
+    dotenv_name: str,
+    dotenv_value: str,
+) -> None:
+    (tmp_path / ".env").write_text(f"{dotenv_name}={dotenv_value}\n")
+    cli_env[shell_name] = shell_value
+    read_global = (
+        "from dimos.core.global_config import global_config; "
+        "from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser; "
+        f"print(global_config.{field}, BlueprintConfigParser.preparse_global_config()[{field!r}], flush=True)"
+    )
+    if field == "transport":
+        # Native child processes select their backend directly from the environment.
+        read_global += f"; import os; assert os.environ['DIMOS_TRANSPORT'] == {shell_value!r}"
+    code = f"{read_global}; subprocess.run([sys.executable, '-c', {read_global!r}], check=True)"
+    assert _cli_output(tmp_path, cli_env, code) == [f"{shell_value} {shell_value}"] * 2
+
+
+@pytest.mark.parametrize("source", ["shell", "dotenv"])
+def test_cli_and_blueprint_prefer_bare_globals_in_either_order(
+    tmp_path: Path, cli_env: dict[str, str], source: str
+) -> None:
+    settings = [
+        ("DIMOS_TRANSPORT", "zenoh"),
+        ("G__DIMOS_TRANSPORT", "lcm"),
+        ("N_WORKERS", "3"),
+        ("G__N_WORKERS", "7"),
+    ]
+    read_config = """
+from dimos.core.global_config import global_config
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.module import Module
+
+parser = BlueprintConfigParser(Module.blueprint())
+for values in (global_config.model_dump(), parser.preparse_global_config(), parser.parse().global_config):
+    print(values["transport"], values["n_workers"])
+"""
+    code = (
+        f"subprocess.run([sys.executable, '-c', {read_config!r}], check=True); "
+        "dimos.cli.dimos.cli_main()"
+    )
+    for order in (settings, list(reversed(settings))):
+        env = cli_env.copy()
+        if source == "shell":
+            env.update(order)
+        else:
+            (tmp_path / ".env").write_text("".join(f"{name}={value}\n" for name, value in order))
+        output = _cli_output(tmp_path, env, code, "show-config")
+        assert output[:3] == ["zenoh 3"] * 3
+        assert "transport: zenoh" in output
+        assert "n_workers: 3" in output

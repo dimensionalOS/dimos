@@ -17,14 +17,16 @@
 Module and subsystem settings belong to their owners' configuration classes.
 """
 
+from collections.abc import Mapping
 import os
 from pathlib import Path
 from threading import RLock
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, get_args
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import (
     BaseSettings,
+    DotEnvSettingsSource,
     EnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
@@ -151,6 +153,7 @@ class GlobalConfig(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file_encoding="utf-8",
+        env_parse_none_str="null",
         extra="ignore",
         validate_assignment=True,
     )
@@ -172,11 +175,29 @@ class GlobalConfig(BaseSettings):
         for source in (env_settings, dotenv_settings):
             if not isinstance(source, EnvSettingsSource):
                 continue
-            # Keep the first spelling of each alias, then let AliasChoices rank them.
-            normalized: dict[str, str | None] = {}
-            for name, value in source.env_vars.items():
-                if value is not None:
-                    normalized.setdefault(domain_env_alias(name) or name, value)
+            normalized = _environment_values(source.env_vars)
+            # Pydantic combines files by spelling. Only collisions need another
+            # look at the later files to tell which one supplied the winning alias.
+            if (
+                isinstance(source, DotEnvSettingsSource)
+                and isinstance(source.env_file, (tuple, list))
+                and len(normalized) < len(source.env_vars)
+            ):
+                for path in source.env_file[1:]:
+                    layer = DotEnvSettingsSource(
+                        settings_cls,
+                        env_file=path,
+                        env_file_encoding=source.env_file_encoding,
+                        env_ignore_empty=source.env_ignore_empty,
+                        env_parse_none_str=source.env_parse_none_str,
+                    )
+                    normalized.update(_environment_values(layer.env_vars))
+            # Pydantic tags null tokens before alias resolution. Keep literal text
+            # for non-nullable fields, e.g. a domain named "null".
+            for name, info in settings_cls.model_fields.items():
+                value = normalized.get(name)
+                if value == "null" and type(None) not in get_args(info.annotation):
+                    normalized[name] = str(value)
             source.env_vars = normalized
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
@@ -253,6 +274,58 @@ def get_global_config(**overrides: Any) -> GlobalConfig:
             elif overrides:
                 global_config.update(**overrides)
     return global_config
+
+
+def global_environment_names(*, qualified: bool = True) -> dict[str, str]:
+    """Return spellings in model order, with bare names ahead of grouped names."""
+    names: dict[str, str] = {}
+    for field, info in GlobalConfig.model_fields.items():
+        alias = info.validation_alias
+        choices = alias.choices if isinstance(alias, AliasChoices) else (alias,)
+        for name in (*choices, field):
+            if isinstance(name, str):
+                names[name.lower()] = field
+    if qualified:
+        names.update({f"g__{name}": field for name, field in names.items()})
+    return names
+
+
+def normalize_global_environment_name(name: str) -> str:
+    """Normalize a lookup key for global_environment_names. Only grouped names allow hyphens."""
+    name = name.lower()
+    if name.startswith("g__"):
+        name = name.replace("-", "_")
+        # Domain aliases retain their historical rank and first-spelling tie break.
+        return domain_env_alias(name) or name
+    return name
+
+
+_Value = TypeVar("_Value")
+
+
+def canonicalize_global_mapping(
+    values: Mapping[str, _Value], *, qualified: bool = False
+) -> dict[str, _Value]:
+    """Resolve aliases in one source, preserving unrelated keys for their own parsers."""
+    names = global_environment_names(qualified=qualified)
+    present: dict[str, _Value] = {}
+    result: dict[str, _Value] = {}
+    for key, value in values.items():
+        name = normalize_global_environment_name(key) if qualified else key.lower()
+        if name in names:
+            present.setdefault(name, value)
+        else:
+            result[key] = value
+    for name, field in names.items():
+        if name in present:
+            result.setdefault(field, present[name])
+    return result
+
+
+def _environment_values(values: Mapping[str, str | None]) -> dict[str, str]:
+    return canonicalize_global_mapping(
+        {key: value for key, value in values.items() if value is not None}, qualified=True
+    )
 
 
 def require_robot_ips(ips: tuple[str, ...]) -> str | None:
