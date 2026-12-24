@@ -49,6 +49,11 @@ class Config(ModuleConfig):
     video_port: int = 5600
     outdoor: bool = False
 
+    def model_post_init(self, context: Any, /) -> None:
+        super().model_post_init(context)
+        if not self.connection_string.strip():
+            raise ValueError("MAVLink connection string cannot be blank")
+
 
 class DroneConnectionModule(Module):
     """Module that handles drone sensor data and movement commands."""
@@ -110,13 +115,9 @@ class DroneConnectionModule(Module):
             self.connection = MavlinkConnection(
                 self.config.connection_string, outdoor=self.config.outdoor
             )
-            self.connection.connect()
+            self.connection.connect_or_raise()
 
             self.video_stream = DJIDroneVideoStream(port=self.config.video_port)
-
-        if not self.connection.connected:
-            logger.error("Failed to connect to drone")
-            return
 
         # Start video stream (already created above)
         if self.video_stream.start():
