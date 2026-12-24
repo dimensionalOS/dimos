@@ -213,3 +213,32 @@ def test_timeout_retries_a_failed_stop(
         wait_until(lambda: received[-1].is_zero(), timeout=2.0)
         assert failed
         assert module._control_loop_thread is not None and module._control_loop_thread.is_alive()
+
+
+def test_a_failed_zenoh_drive_disengages_until_a_new_press(
+    module: PhoneTeleopModule, mocker: MockerFixture
+) -> None:
+    pool = mocker.Mock()
+    publisher = pool.acquire.return_value.declare_publisher.return_value
+    module.twist_output.transport = ZenohTransport("twist_output", TwistStamped, session_pool=pool)
+    phone = phone_teleop_module._PhoneInput()
+    pressed = Bool(True).lcm_encode()
+
+    with module._lock:
+        module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
+        module._on_button_bytes(phone, pressed)
+        module._control_tick()
+        publisher.reset_mock()
+        publisher.put.side_effect = [OSError("drive failed"), OSError("stop failed"), None]
+        module._on_sensors_bytes(phone, TwistStamped(ts=2.0, linear=[0, -15, 0]).lcm_encode())
+        module._control_tick()
+        assert module._driver is None
+        module._on_sensors_bytes(phone, TwistStamped(ts=3.0).lcm_encode())
+        module._on_button_bytes(phone, pressed)
+        module._control_tick()
+        assert module._driver is None
+        drive, stop, retry = [
+            TwistStamped.lcm_decode(call.args[0]) for call in publisher.put.call_args_list
+        ]
+        assert drive.linear.x > 0.0
+        assert stop.is_zero() and retry.is_zero()

@@ -305,7 +305,8 @@ class PhoneTeleopModule(Module):
         output_twist = self._get_output_twist()
         if output_twist is not None:
             try:
-                self._publish_msg(output_twist)
+                with raise_on_publish_error():
+                    self._publish_msg(output_twist)
             except Exception:
                 logger.exception("Failed to publish phone velocity")
                 self._drop_input("velocity publication failed")

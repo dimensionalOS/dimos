@@ -70,7 +70,7 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
         window.WebSocket = class {
             static OPEN = 1;
             constructor() { this.readyState = 1; queueMicrotask(() => this.onopen()); }
-            close() { this.readyState = 3; this.onclose(); }
+            close() { this.readyState = 2; window.finishClose = () => this.onclose(); }
             send(message) { sent.push(message.twist?.linear.y ?? message.data); }
         };
         window.setInterval = callback => { window.tick = callback; };
@@ -119,4 +119,9 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.click("#ws-btn")  # Disconnect while held, then reconnect without a new press.
     page.click("#ws-btn")
     page.evaluate("sample(-25, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, -25, 0]
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0]
+
+    button.dispatch_event("pointerdown")
+    page.evaluate("finishClose()")
+    page.evaluate("sample(-30, { alpha: 0, beta: 0, gamma: 0 })")
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1]

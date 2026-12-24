@@ -188,7 +188,6 @@
 
         // WebSocket
         let ws = null;
-        let wsConnected = false;
         let wsSendInterval = null;
         // ============================================
         // DOM
@@ -290,33 +289,30 @@
         // WebSocket + LCM Encoding
         // ============================================
         function connectWS() {
-            if (wsConnected) { disconnectWS(); return; }
+            if (ws) { disconnectWS(); return; }
 
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${protocol}//${window.location.host}/ws`;
 
             try {
-                ws = new WebSocket(wsUrl);
-                ws.binaryType = "arraybuffer";
+                const socket = new WebSocket(wsUrl);
+                ws = socket;
+                socket.binaryType = "arraybuffer";
 
-                ws.onopen = () => {
-                    wsConnected = true;
+                socket.onopen = () => {
+                    if (ws !== socket) return;
                     $('ws-status').textContent = 'WS: connected';
                     $('ws-status').className = 'status-badge ok';
                     $('ws-btn').textContent = 'Disconnect';
                     wsSendInterval = setInterval(sendData, 20);  // 50 Hz
                 };
 
-                ws.onclose = () => {
-                    stopTeleop();
-                    wsConnected = false;
-                    $('ws-status').textContent = 'WS: disconnected';
-                    $('ws-status').className = 'status-badge';
-                    $('ws-btn').textContent = 'Connect';
-                    if (wsSendInterval) clearInterval(wsSendInterval);
+                socket.onclose = () => {
+                    if (ws === socket) disconnectWS();
                 };
 
-                ws.onerror = () => {
+                socket.onerror = () => {
+                    if (ws !== socket) return;
                     $('ws-status').textContent = 'WS: error';
                     $('ws-status').className = 'status-badge error';
                 };
@@ -326,9 +322,15 @@
         }
 
         function disconnectWS() {
-            if (ws) ws.close();
+            // Release before reconnecting, even if the close event arrives later.
+            stopTeleop();
+            const socket = ws;
+            ws = null;
             if (wsSendInterval) clearInterval(wsSendInterval);
-            wsConnected = false;
+            $('ws-status').textContent = 'WS: disconnected';
+            $('ws-status').className = 'status-badge';
+            $('ws-btn').textContent = 'Connect';
+            socket.close();
         }
 
         function sendData() {
