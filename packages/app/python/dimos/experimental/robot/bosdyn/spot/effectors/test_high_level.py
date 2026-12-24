@@ -103,6 +103,7 @@ async def test_shutdown_waits_for_sdk_command(
         if interrupt == "estop":
             client.lease.LeaseKeepAlive.assert_not_called()
         else:
+            client.lease.LeaseKeepAlive.assert_called_once_with(mocker.ANY, return_at_exit=True)
             client.lease.LeaseKeepAlive.return_value.shutdown.assert_called_once()
         client.estop.EstopKeepAlive.return_value.shutdown.assert_called_once()
     finally:

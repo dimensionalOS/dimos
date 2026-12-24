@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -52,6 +53,20 @@ def test_a_bad_registry_entry_still_sweeps_the_run(
         daemon_run.DaemonRun(tmp_path)
 
     sweep.assert_called_once_with("run-id")
+
+
+def test_reader_start_failure_closes_the_terminal_and_reaps_the_leader(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(daemon_run, "DIMOS", [sys.executable, "-c", "pass"])
+    launch = mocker.spy(daemon_run.subprocess, "Popen")
+    terminal = mocker.spy(os, "openpty")
+    mocker.patch.object(daemon_run.threading.Thread, "start", side_effect=RuntimeError("no reader"))
+    with pytest.raises(RuntimeError, match="no reader"):
+        daemon_run.TerminalRun(tmp_path)
+    assert launch.spy_return.poll() is not None
+    with pytest.raises(OSError):
+        os.fstat(terminal.spy_return[0])
 
 
 def test_stop_can_report_escalation_before_the_cli_times_out(

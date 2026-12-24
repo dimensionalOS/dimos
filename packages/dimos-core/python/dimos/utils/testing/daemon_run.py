@@ -259,8 +259,8 @@ class TerminalRun(Run):
             os.close(slave)
         # A terminal that nobody reads fills up, and the run then waits in a print().
         self._reader = threading.Thread(target=self._read_terminal, daemon=True)
-        self._reader.start()
         try:
+            self._reader.start()
             wait_until(
                 lambda: self._is_up(started) or self._leader.poll() is not None,
                 timeout=_LAUNCH_TIMEOUT_S,
@@ -295,7 +295,8 @@ class TerminalRun(Run):
         """
         if not self._hung_up.is_set():
             self._hung_up.set()
-            self._reader.join()
+            if self._reader.ident is not None:
+                self._reader.join()
             os.close(self._terminal)
             self._leader.wait(timeout=HUNG_TEST_TIMEOUT)
 
