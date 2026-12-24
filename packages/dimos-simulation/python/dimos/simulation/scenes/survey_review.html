@@ -448,6 +448,7 @@
     <script>
       "use strict";
       const $ = (id) => document.getElementById(id);
+      const localImage = (filename) => "./" + encodeURIComponent(filename);
       const survey = JSON.parse($("data").textContent);
       const decode = (str) => Uint8Array.from(atob(str), (ch) => ch.charCodeAt(0));
       const floats = (str) => new Float32Array(decode(str).buffer);
@@ -539,8 +540,8 @@
           return;
         }
         view = survey.views[name];
-        $("photo").src = view.file;
-        $("full").href = view.file;
+        $("photo").src = localImage(view.file);
+        $("full").href = localImage(view.file);
         $("photo").hidden = false;
         $("full").hidden = false;
         for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", "false");
@@ -824,7 +825,7 @@
         }
         function changeFrame() {
           $("mark").hidden = true;
-          image.src = frames.value;
+          image.src = localImage(frames.value);
           $("plane").style.width = "100%";
         }
         function show(name) {
