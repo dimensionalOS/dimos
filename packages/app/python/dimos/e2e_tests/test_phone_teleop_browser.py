@@ -67,6 +67,7 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     )
     page.evaluate("""() => {
         window.sent = [];
+        window.timestamps = [];
         window.WebSocket = class {
             static OPEN = 1;
             constructor() {
@@ -75,7 +76,13 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
                 queueMicrotask(() => this.onopen());
             }
             close() { this.readyState = 2; window.finishClose = () => this.onclose(); }
-            send(message) { sent.push(message.twist?.linear.y ?? message.data); }
+            send(message) {
+                sent.push(message.twist?.linear.y ?? message.data);
+                if (message.twist) {
+                    const { sec, nsec } = message.header.stamp;
+                    timestamps.push(sec * 1000 + nsec / 1_000_000);
+                }
+            }
         };
         window.setInterval = callback => { window.tick = callback; };
     }""")
@@ -87,17 +94,23 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.evaluate("""() => {
         let now = 0;
         performance.now = () => now;
+        Date.now = () => 1_700_000_000_000 + now;
         function sensor(type, values) {
             const event = Object.assign(new Event(type), values);
             Object.defineProperty(event, "timeStamp", { value: now });
             dispatchEvent(event);
         }
         window.sample = (beta, rotationRate) => {
+            now += 20;
             sensor("deviceorientation", { beta, gamma: 0 });
             sensor("devicemotion", { rotationRate });
             tick();
             tick();  // A second timer tick alone must never resend an old sample.
         }
+        // The orientation can expire before its first send, even without a gyro.
+        sensor("deviceorientation", { beta: -1, gamma: 0 });
+        now += 200;
+        tick();
         sample(-5, null);
         sample(-10, { alpha: null, beta: null, gamma: null });
         sample(-15, { alpha: 0, beta: 0, gamma: 0 });
@@ -137,3 +150,6 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.click("#ws-btn")
     page.evaluate("sample(-35, { alpha: 0, beta: 0, gamma: 0 })")
     assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1, -35, 0]
+    timestamps = page.evaluate("timestamps")
+    assert len(timestamps) == (len(expected) - 1) // 2 + 3
+    assert timestamps == sorted(set(timestamps))

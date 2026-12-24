@@ -19,8 +19,9 @@ dimos run teleop-phone         # Generic ground robot
 Open `https://<host-ip>:8444/teleop` on phone. Accept cert, allow sensors, connect, hold to drive.
 
 The first phone holding the button controls the robot. Other tabs can connect and disconnect without taking control.
-The module sends a zero twist when it receives a button release or a WebSocket disconnect. Ground robots use fresh
-orientation readings for tilt and yaw. The six-axis module also requires a fresh gyroscope reading.
+The module sends a zero twist when it receives a button release or a WebSocket disconnect.
+`SimplePhoneTeleop` uses each fresh orientation event for tilt and yaw. It calculates yaw from the change
+in the phone's heading. The six-axis module also requires fresh gyroscope readings for angular velocity.
 If no new sample arrives for `input_timeout_s` (0.5 s), the module disengages and publishes a zero twist.
 A failed velocity publish also disengages control. The module retries failed stops on the next control tick.
 After a timeout or publish failure, release the button, return the phone to neutral and press again to resume.
