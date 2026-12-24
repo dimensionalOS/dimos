@@ -85,6 +85,12 @@ def test_lcm_round_trip_without_timestamp() -> None:
     np.testing.assert_array_equal(decoded.as_numpy()[0], points)
 
 
+@pytest.mark.parametrize("n_points", [0, 1])
+def test_a_cloud_from_the_first_second_keeps_its_time(n_points: int) -> None:
+    cloud = PointCloud2.from_numpy(np.ones((n_points, 3), np.float32), timestamp=0.5)
+    assert PointCloud2.lcm_decode(cloud.lcm_encode()).ts == 0.5
+
+
 def test_lcm_intensity_round_trip() -> None:
     """Test that intensity values survive an lcm_encode → lcm_decode round trip."""
     points = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]], dtype=np.float32)

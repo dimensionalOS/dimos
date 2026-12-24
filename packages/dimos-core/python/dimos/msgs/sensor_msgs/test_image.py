@@ -51,6 +51,14 @@ def test_lcm_encode_decode(img: Image) -> None:
     assert decoded_img == img
 
 
+@pytest.mark.parametrize("codec", ["lcm", "lcm_jpeg"])
+def test_a_picture_from_the_first_second_keeps_its_time(codec: str) -> None:
+    """A simulator's or player's clock can start at zero."""
+    image = Image(np.zeros((8, 8, 3), np.uint8), ImageFormat.RGB, ts=0.5)
+    decoded = getattr(Image, f"{codec}_decode")(getattr(image, f"{codec}_encode")())
+    assert decoded.ts == 0.5
+
+
 def test_rgb_bgr_conversion(img: Image) -> None:
     rgb = img.to_rgb()
     assert not rgb == img
