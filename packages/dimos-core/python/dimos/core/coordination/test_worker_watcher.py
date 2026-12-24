@@ -193,26 +193,46 @@ def test_a_dead_worker_is_logged_before_its_module_is_undeployed(
     assert death["modules"] == ["SimpleModule"]
 
 
-def test_a_worker_that_dies_of_a_deploy_is_logged_with_the_module(
-    manager: WorkerManagerPython, mocker: MockerFixture
+@pytest.mark.parametrize("sent", [False, True], ids=["before_send", "in_constructor"])
+def test_worker_death_during_a_deploy_only_names_a_sent_module(
+    manager: WorkerManagerPython,
+    state_dir: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    sent: bool,
 ) -> None:
     manager.start()
     manager.add_workers(1)
     [worker] = manager.workers
+    watcher = manager._watcher
+    assert watcher is not None
     assert worker._conn is not None
     send = worker._conn.send_bytes
+    reporting = mocker.spy(watcher, "_report")
 
-    def send_and_wait_for_report(payload: bytes) -> None:
-        send(payload)
+    def send_during_exit(payload: bytes) -> None:
+        if sent:
+            send(payload)
+        else:
+            _kill(worker)
+        # Take the exit snapshot while the sender still holds the request.
+        wait_until(lambda: reporting.called, timeout=5)
+        if not sent:
+            send(payload)
+
+    with capture_logs() as logs, monkeypatch.context() as patch:
+        patch.setattr(worker._conn, "send_bytes", send_during_exit)
+        with pytest.raises(EOFError if sent else BrokenPipeError):
+            manager.deploy(DiesInInit, global_config, {})
         wait_until(lambda: bool(_deaths(logs)), timeout=5)
 
-    with capture_logs() as logs:
-        mocker.patch.object(worker._conn, "send_bytes", side_effect=send_and_wait_for_report)
-        with pytest.raises(EOFError):
-            manager.deploy(DiesInInit, global_config, {})
-
     [death] = _deaths(logs)
-    assert (death["exit_code"], death["signal"], death["modules"]) == (3, None, ["DiesInInit"])
+    expected = ["DiesInInit"] if sent else []
+    assert death["modules"] == expected
+    assert death["exit_code"] == (3 if sent else -signal.SIGKILL)
+    wait_until(lambda: any(w.exit for w in _listed(state_dir) or []), timeout=5)
+    [listed] = _listed(state_dir) or []
+    assert listed.modules == expected
 
 
 def test_a_failed_deploy_leaves_no_module_name() -> None:
@@ -383,3 +403,20 @@ def test_a_stalled_state_write_cannot_hold_up_worker_shutdown(
     [listed] = _listed(state_dir) or []
     assert listed.pid == worker.started_pid
     assert listed.exit is not None and listed.exit.signal == "SIGKILL"
+
+
+def test_workers_receive_shutdown_before_waiting_for_the_last_write(
+    manager: WorkerManagerPython, unwatched_worker: PythonWorker, mocker: MockerFixture
+) -> None:
+    watcher = manager._watcher
+    assert watcher is not None
+    joined: list[bool] = []
+    join = watcher._thread.join
+
+    def wait_for_state(timeout: float) -> None:
+        joined.append(unwatched_worker.pid is None)
+        join(timeout=timeout)
+
+    mocker.patch.object(watcher._thread, "join", side_effect=wait_for_state)
+    manager.stop()
+    assert joined == [True]

@@ -205,6 +205,7 @@ class PythonWorker:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
         self._instance_names: dict[int, str] = {}
+        self._deployment_lock = threading.Lock()
         self._reserved: int = 0
         self._process: Any = None
         self._pid: int | None = None
@@ -289,6 +290,11 @@ class PythonWorker:
         A worker that died keeps the names of the modules that died with it, also when one
         of them is undeployed or was only being deployed.
         """
+        if self.has_exited and not is_pid_alive(self.started_pid):
+            # The pipe send may still be returning on the deployer's thread.
+            # Only the final snapshot needs to wait for its outcome.
+            with self._deployment_lock:
+                return list(self._instance_names.values())
         return list(self._instance_names.values())
 
     def reserve_slot(self) -> None:
@@ -330,18 +336,13 @@ class PythonWorker:
         try:
             payload = encode(request)
             with self._lock:
-                if self.has_exited and not is_pid_alive(self.started_pid):
-                    raise BrokenPipeError("Worker has exited")
-                # A constructor can kill the worker before send_bytes even returns.
-                # Make its name visible to the watcher before handing off the request.
-                self._instance_names[module_id] = (
-                    kwargs.get("instance_name") or module_class.__name__
-                )
-                try:
+                # A constructor may exit before send_bytes returns. Commit the
+                # name with the send, never with a failed send or a pending reply.
+                with self._deployment_lock:
                     self._conn.send_bytes(payload)
-                except OSError:
-                    self._instance_names.pop(module_id, None)
-                    raise
+                    self._instance_names[module_id] = (
+                        kwargs.get("instance_name") or module_class.__name__
+                    )
                 reply = self._conn.recv_bytes()
             response: WorkerResponse = decode(reply)
 

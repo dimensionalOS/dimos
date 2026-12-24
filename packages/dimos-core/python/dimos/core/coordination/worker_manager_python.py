@@ -223,11 +223,6 @@ class WorkerManagerPython:
             self._stats_monitor.stop()
             self._stats_monitor = None
 
-        # Before the workers are asked to exit, so that it takes none of them for dead.
-        if self._watcher is not None:
-            self._watcher.stop()
-            self._watcher = None
-
         logger.info("Shutting down all workers...")
 
         def _shutdown_worker(worker: PythonWorker) -> None:
@@ -236,8 +231,15 @@ class WorkerManagerPython:
             except Exception as e:
                 logger.error(f"Error shutting down worker: {e}", exc_info=True)
 
+        # Take the last look immediately before asking the workers to exit.
+        # Waiting for the state write here would leave live workers unwatched.
+        if self._watcher is not None:
+            self._watcher.request_stop()
         safe_thread_map(tuple(reversed(self._workers)), _shutdown_worker)
         self._workers.clear()
+        if self._watcher is not None:
+            self._watcher.join()
+            self._watcher = None
 
         logger.info("All workers shut down")
 

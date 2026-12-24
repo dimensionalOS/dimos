@@ -72,10 +72,16 @@ class WorkerWatcher:
         self._thread.start()
 
     def stop(self) -> None:
+        self.request_stop()
+        self.join()
+
+    def request_stop(self) -> None:
         # Freeze the last snapshot before shutdown clears the worker list. Only
         # the watcher writes it, even when a previous save outlasts the join.
         self.look(final=True)
         os.close(self._wake_w)
+
+    def join(self) -> None:
         self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
     def look(self, *, final: bool = False) -> tuple[RunState, list[int]]:
