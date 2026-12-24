@@ -20,8 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
-from dimos.simulation.scenes.filament_camera import PinholeCamera
-from dimos.simulation.scenes.usd_scene import scene_usd
+from dimos.real2sim.scenes.filament_camera import PinholeCamera
+from dimos.real2sim.scenes.usd_scene import scene_usd
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 

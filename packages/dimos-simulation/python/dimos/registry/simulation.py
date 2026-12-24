@@ -25,25 +25,8 @@ all_modules: dict[str, str] = {
 }
 
 
-all_commands: dict[str, str] = {
-    "real2sim": "dimos.simulation.subcommands.real2sim",
-}
+all_commands: dict[str, str] = {}
 
 
 # A module of a package that this one does not require, and that package.
-optional_imports: dict[str, str] = {
-    "dimos.perception.fiducial.rgbd": "dimos-perception",
-    "dimos.perception.survey.appearance": "dimos-perception",
-    "dimos.perception.survey.calibration": "dimos-perception",
-    "dimos.perception.survey.capture": "dimos-perception",
-    "dimos.perception.survey.check_views": "dimos-perception",
-    "dimos.perception.survey.depth": "dimos-perception",
-    "dimos.perception.survey.joint": "dimos-perception",
-    "dimos.perception.survey.landmarks": "dimos-perception",
-    "dimos.perception.survey.lidar": "dimos-perception",
-    "dimos.perception.survey.measure": "dimos-perception",
-    "dimos.perception.survey.planes": "dimos-perception",
-    "dimos.perception.survey.prepare": "dimos-perception",
-    "dimos.perception.survey.stereo": "dimos-perception",
-    "dimos.perception.survey.video": "dimos-perception",
-}
+optional_imports: dict[str, str] = {}

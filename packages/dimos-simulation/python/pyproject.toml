@@ -25,14 +25,11 @@ dependencies = [
     "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
-    "lazy-loader>=0.5",
     "dimos-mapping==0.1.0",
     "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
     "mjcf-to-urdf>=0.1.1", # robot/assets/mjcf.py
     "mujoco>=3.3.4",
     "numpy",
-    "opencv-contrib-python",
-    "typer",
     "Pillow",
     "pydantic",
     "reactivex",
@@ -42,14 +39,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# OpenUSD import, contact probes and the Filament camera.
-usd = [
-    "dimos-core[usd]==0.1.0",
-    "usd-core; python_version >= '3.11' or sys_platform != 'linux' or platform_machine != 'aarch64'",
-    "mujoco>=4.0.0; python_version >= '3.11'",
-    "mujoco-usd>=4.0.0; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-]
-
 # The learned gaits of the Go2 (go2_legged/policy.py, mujoco/policy.py). Not a requirement:
 # onnxruntime and onnxruntime-gpu install the same files, and the application picks one.
 onnx = [
@@ -58,7 +47,7 @@ onnx = [
 
 [dependency-groups]
 tests = [
-    "dimos-simulation[onnx,usd]==0.1.0",
+    "dimos-simulation[onnx]==0.1.0",
 ]
 
 [project.urls]
@@ -69,12 +58,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here.
-include = [
-    "dimos/**/*.py",
-    "dimos/simulation/scenes/*.html",
-    "dimos/simulation/scenes/schema/*.usda",
-    "dimos/simulation/scenes/schema/*.json",
-]
+include = ["dimos/**/*.py"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
 [tool.deptry]
@@ -95,9 +79,5 @@ DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog"]
 # Explicit mappings also work when an optional dependency is not installed.
 eclipse-zenoh = "zenoh"
 mjcf-to-urdf = "mjcf_to_urdf"
-opencv-contrib-python = "cv2"
-# mujoco-usd installs mujoco._usd alongside mujoco.
-mujoco-usd = "mujoco"
-usd-core = "pxr"
 Pillow = "PIL"
 websocket-client = "websocket"

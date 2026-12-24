@@ -8,5 +8,3 @@ dimos.perception.experimental.spatial_perception tokenizers
 dimos.perception.fiducial.apriltag reportlab
 dimos.perception.fiducial.apriltag3d trimesh
 dimos.perception.fiducial.fixture_verification reportlab
-# The demo writes a video with the scene-video extra.
-dimos.perception.survey.demo_tagged av

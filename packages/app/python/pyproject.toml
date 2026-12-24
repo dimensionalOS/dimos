@@ -38,6 +38,7 @@ dependencies = [
     # dimos apriltag, and the spatial memory. Its vector store runs on the CPU build of ONNX
     # Runtime, and so does the speech to text above. So that build is in every install.
     "dimos-perception[apriltag,spatial-memory]==0.1.0",
+    "dimos-real2sim==0.1.0",
     "dimos-robots==0.1.0",
     "dimos-simulation==0.1.0",
     "dimos-teleop==0.1.0",
@@ -161,6 +162,7 @@ DEP002 = [
     "dimos-navigation",
     "dimos-orchestration",
     "dimos-perception",
+    "dimos-real2sim",
     "dimos-robots",
     "dimos-simulation",
     "dimos-teleop",

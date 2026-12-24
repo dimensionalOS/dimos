@@ -27,8 +27,8 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.real2sim.scenes.usd_scene import compile_scene, scene_revision, scene_usd
 from dimos.robot.assets.model import UsdModel
-from dimos.simulation.scenes.usd_scene import compile_scene, scene_revision, scene_usd
 
 Array = NDArray[np.float64]
 

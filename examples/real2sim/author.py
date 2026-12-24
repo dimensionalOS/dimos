@@ -27,8 +27,7 @@ import numpy as np
 from pxr import Gf, UsdGeom, UsdRender
 from scipy.spatial.transform import Rotation
 
-from dimos.simulation.scene_assets.fiducial import PrintedTag
-from dimos.simulation.scenes.author import (
+from dimos.real2sim.scenes.author import (
     Vec,
     bind_solid_finishes,
     body,
@@ -41,6 +40,7 @@ from dimos.simulation.scenes.author import (
     transform,
     turned,
 )
+from dimos.real2sim.scenes.fiducial import PrintedTag
 
 # Material choices from fit photos, distinct from the measured shape.
 OAK = (0.485, 0.353, 0.236)
@@ -78,7 +78,7 @@ Data = dict[str, Any]
 
 
 def mounts(stage: Any, view: Data, floor: float) -> None:
-    """A floor start and a calibrated pinhole preview. Both use standard Sim2 mounts."""
+    """Author a floor spawn and a calibrated pinhole preview using scene mounts."""
     for name, point, size, offset in (
         ("spawn", (0, -1.17, floor), (0.8, 0.8, 1.9), 0.95),
         ("review", view["center"], (0.15, 0.15, 0.15), 0.0),

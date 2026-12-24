@@ -28,8 +28,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.perception.survey.calibration import Anchors, PhotoSet, measure_markers
-from dimos.perception.survey.measure import (
+from dimos.real2sim.survey.calibration import Anchors, PhotoSet, measure_markers
+from dimos.real2sim.survey.measure import (
     Arc,
     clusters,
     crop,

@@ -45,7 +45,6 @@ all_commands: dict[str, str] = {
 
 # A module of a package that this one does not require, and that package.
 optional_imports: dict[str, str] = {
-    "dimos.mapping.relocalization.utils": "dimos-mapping",
     "dimos.models.embedding.clip": "dimos-models",
     "dimos.models.embedding.siglip": "dimos-models",
     "dimos.models.segmentation.edge_tam": "dimos-models",

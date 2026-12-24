@@ -83,6 +83,7 @@ members = [
     "dimos-navigation",
     "dimos-orchestration",
     "dimos-perception",
+    "dimos-real2sim",
     "dimos-robots",
     "dimos-simulation",
     "dimos-teleop",
@@ -442,6 +443,7 @@ dependencies = [
     { name = "dimos-navigation", extra = ["bench"] },
     { name = "dimos-orchestration" },
     { name = "dimos-perception", extra = ["apriltag", "spatial-memory"] },
+    { name = "dimos-real2sim" },
     { name = "dimos-robots" },
     { name = "dimos-simulation" },
     { name = "dimos-teleop" },
@@ -539,6 +541,7 @@ requires-dist = [
     { name = "dimos-navigation", extras = ["bench"], editable = "packages/dimos-navigation/python" },
     { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
     { name = "dimos-perception", extras = ["apriltag", "spatial-memory"], editable = "packages/dimos-perception/python" },
+    { name = "dimos-real2sim", editable = "packages/dimos-real2sim/python" },
     { name = "dimos-robots", editable = "packages/dimos-robots/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
     { name = "dimos-teleop", editable = "packages/dimos-teleop/python" },
@@ -3426,7 +3429,6 @@ dependencies = [
     { name = "click" },
     { name = "dimos-contracts" },
     { name = "dimos-core" },
-    { name = "lazy-loader" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
@@ -3439,7 +3441,6 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "typer" },
-    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -3447,10 +3448,6 @@ apriltag = [
     { name = "manifold3d" },
     { name = "reportlab" },
     { name = "trimesh" },
-]
-scene-video = [
-    { name = "av" },
-    { name = "pycolmap" },
 ]
 spatial-memory = [
     { name = "chromadb" },
@@ -3461,17 +3458,15 @@ spatial-memory = [
 
 [package.dev-dependencies]
 tests = [
-    { name = "dimos-perception", extra = ["apriltag", "scene-video"] },
+    { name = "dimos-perception", extra = ["apriltag"] },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "av", marker = "extra == 'scene-video'", specifier = "==16.1.0" },
     { name = "chromadb", marker = "extra == 'spatial-memory'", specifier = ">=1.0.0" },
     { name = "click" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
-    { name = "lazy-loader", specifier = ">=0.5" },
     { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'spatial-memory'", specifier = ">=1.21" },
@@ -3479,7 +3474,6 @@ requires-dist = [
     { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "opencv-contrib-python" },
     { name = "pillow" },
-    { name = "pycolmap", marker = "extra == 'scene-video'", specifier = "==4.2.1" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "reactivex" },
@@ -3488,12 +3482,60 @@ requires-dist = [
     { name = "tokenizers", marker = "extra == 'spatial-memory'", specifier = ">=0.21" },
     { name = "trimesh", marker = "extra == 'apriltag'", specifier = ">=4.0.0" },
     { name = "typer" },
-    { name = "typing-extensions" },
 ]
-provides-extras = ["scene-video", "apriltag", "spatial-memory"]
+provides-extras = ["apriltag", "spatial-memory"]
 
 [package.metadata.requires-dev]
-tests = [{ name = "dimos-perception", extras = ["apriltag", "scene-video"], editable = "packages/dimos-perception/python" }]
+tests = [{ name = "dimos-perception", extras = ["apriltag"], editable = "packages/dimos-perception/python" }]
+
+[[package]]
+name = "dimos-real2sim"
+version = "0.1.0"
+source = { editable = "packages/dimos-real2sim/python" }
+dependencies = [
+    { name = "av" },
+    { name = "dimos-core", extra = ["usd"] },
+    { name = "dimos-mapping" },
+    { name = "dimos-perception" },
+    { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "mujoco", version = "4.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pycolmap", marker = "(python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "pydantic" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av", specifier = "==16.1.0" },
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "mujoco", marker = "python_full_version < '3.11'", specifier = ">=3.3.4" },
+    { name = "mujoco", marker = "python_full_version >= '3.11'", specifier = ">=4.0.0" },
+    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = ">=4.0.0" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pycolmap", marker = "(python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux')", specifier = "==4.2.1" },
+    { name = "pydantic" },
+    { name = "scipy" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "usd-core", marker = "python_full_version >= '3.11' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+]
 
 [[package]]
 name = "dimos-robots"
@@ -3582,19 +3624,16 @@ dependencies = [
     { name = "dimos-core" },
     { name = "dimos-mapping" },
     { name = "eclipse-zenoh" },
-    { name = "lazy-loader" },
     { name = "mjcf-to-urdf" },
     { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "mujoco", version = "4.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "opencv-contrib-python" },
     { name = "pillow" },
     { name = "pydantic" },
     { name = "reactivex" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "typer" },
     { name = "typing-extensions" },
     { name = "websocket-client" },
 ]
@@ -3604,18 +3643,10 @@ onnx = [
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-usd = [
-    { name = "dimos-core", extra = ["usd"] },
-    { name = "mujoco", version = "4.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
-]
 
 [package.dev-dependencies]
 tests = [
-    { name = "dimos-simulation", extra = ["onnx", "usd"] },
+    { name = "dimos-simulation", extra = ["onnx"] },
 ]
 
 [package.metadata]
@@ -3623,30 +3654,23 @@ requires-dist = [
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
-    { name = "dimos-core", extras = ["usd"], marker = "extra == 'usd'", editable = "packages/dimos-core/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "eclipse-zenoh" },
-    { name = "lazy-loader", specifier = ">=0.5" },
     { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
     { name = "mujoco", specifier = ">=3.3.4" },
-    { name = "mujoco", marker = "python_full_version >= '3.11' and extra == 'usd'", specifier = ">=4.0.0" },
-    { name = "mujoco-usd", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and extra == 'usd') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux' and extra == 'usd')", specifier = ">=4.0.0" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
-    { name = "opencv-contrib-python" },
     { name = "pillow" },
     { name = "pydantic" },
     { name = "reactivex" },
     { name = "scipy" },
-    { name = "typer" },
     { name = "typing-extensions" },
-    { name = "usd-core", marker = "(python_full_version >= '3.11' and extra == 'usd') or (platform_machine != 'aarch64' and extra == 'usd') or (sys_platform != 'linux' and extra == 'usd')" },
     { name = "websocket-client", specifier = ">=1.8" },
 ]
-provides-extras = ["usd", "onnx"]
+provides-extras = ["onnx"]
 
 [package.metadata.requires-dev]
-tests = [{ name = "dimos-simulation", extras = ["onnx", "usd"], editable = "packages/dimos-simulation/python" }]
+tests = [{ name = "dimos-simulation", extras = ["onnx"], editable = "packages/dimos-simulation/python" }]
 
 [[package]]
 name = "dimos-teleop"
@@ -6153,18 +6177,6 @@ wheels = [
 ]
 
 [[package]]
-name = "lazy-loader"
-version = "0.6"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "packaging" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/19/8c/0f2ff2a8b7513e68871a74740c17a504b0488c679b379e6445ebb7bd78dc/lazy_loader-0.6.tar.gz", hash = "sha256:2f4b7824d6401958639008a0cae20c776b61dff619accd6890693e2de8260167", size = 18438, upload-time = "2026-09-21T21:31:32.982Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/93/4e45e37f26c820216704b36b8e67cc55c490a7abd287a78a26a2c0e21386/lazy_loader-0.6-py3-none-any.whl", hash = "sha256:77253be3391b06124a0e16105bd663b6c54470af1a9ca8e1cf026f38d58ed056", size = 8791, upload-time = "2026-09-21T21:31:31.632Z" },
-]
-
-[[package]]
 name = "lcm"
 version = "1.5.3"
 source = { registry = "https://pypi.org/simple" }
@@ -7725,22 +7737,19 @@ name = "mujoco-usd"
 version = "4.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mujoco-core", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "newton-usd-schemas", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "mujoco-core", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "newton-usd-schemas", marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d1/69/57e863b595951ed92aca60dfeb0f58ec41a8dbed6c50d38e384c0a419b28/mujoco_usd-4.2.0.tar.gz", hash = "sha256:c7cc0cf136d8184f1c51becc71c568038b69dcc697ad2693a0afcec892da0f30", size = 87008, upload-time = "2026-12-16T20:13:48.732Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cf/f3/fd325cdf67b54dc78e35681a63b8d07c23affbfa6e9697f708f2dbbcc9a0/mujoco_usd-4.2.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:4ec2041dd7abe4d12fa6ee01b69d77cd637ecb2431b3f7f4b58628b111b32bc7", size = 791790, upload-time = "2026-12-16T20:13:36.676Z" },
     { url = "https://files.pythonhosted.org/packages/5a/e8/50733a0e63635415018d8ed2cf09b6eb2d9bc178960191d90213230d226e/mujoco_usd-4.2.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f86cec6a9fc51187781ad6fe8239741b54db9e0309d87e6d44d7abd903557b22", size = 865671, upload-time = "2026-12-16T20:13:38.038Z" },
-    { url = "https://files.pythonhosted.org/packages/fa/8c/afdb08702e4e925bf5c253c16970aba40ddfe506f843c5dc9f0c9c2a0a81/mujoco_usd-4.2.0-cp311-cp311-win_amd64.whl", hash = "sha256:c2bbd79d7b520c6953745ef745c964245e72a4a0efbfccd1a1072b1b8eadd5bd", size = 885415, upload-time = "2026-12-16T20:13:39.652Z" },
     { url = "https://files.pythonhosted.org/packages/4f/ed/6a82bb36c44bd544909d85ac2316d74e80b054b4bd0e35a6db345b5f4ad5/mujoco_usd-4.2.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:ba017813a072616c21b2e1ee9e67e8ac9ec590e7485c71a5009ecc7c0a40b844", size = 787945, upload-time = "2026-12-16T20:13:40.976Z" },
     { url = "https://files.pythonhosted.org/packages/30/c0/28c016a7e8166949775a15333d7f2c9ef154a80993af09d300843017caa4/mujoco_usd-4.2.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f166f1e001dd39593d6d15fbe780637cfe8ee947713a6c921e719d070ae9252f", size = 868964, upload-time = "2026-12-16T20:13:42.198Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/dc/b81f63c264f4562319fccd95652db9fc9423d7d98efaa13c688ded1e69c5/mujoco_usd-4.2.0-cp312-cp312-win_amd64.whl", hash = "sha256:bdea735ed047947346db3d369bfc1e889cf756671d46234a1c3034d986c1ac47", size = 889971, upload-time = "2026-12-16T20:13:43.809Z" },
     { url = "https://files.pythonhosted.org/packages/03/7f/7599c1a835c24ea756c4d5697eae2d045a557a4d9bf175f4d7a655d63a26/mujoco_usd-4.2.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:b572af6842e4b9fa3fbfc09c6f3c0b987e9c2597a1ba55e02b46c3d7a9f3fa8f", size = 788009, upload-time = "2026-12-16T20:13:45.039Z" },
     { url = "https://files.pythonhosted.org/packages/2c/05/aa4874cee7b43e01bd7c5cb05476ccc31f31baf17f8e084516cabff6b53a/mujoco_usd-4.2.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8a7c5c51883329cb22d917758d1af6059929d7db137adb93b80d5ba4cc6e33fa", size = 868965, upload-time = "2026-12-16T20:13:46.354Z" },
-    { url = "https://files.pythonhosted.org/packages/5b/77/67c96b0286ba68088726a812bcdfd9741b5322fe59f41c11a0fd235b01e6/mujoco_usd-4.2.0-cp313-cp313-win_amd64.whl", hash = "sha256:685042dc667595baa1d61ee54d69b4c1716a8a1d0cf560781764c9f58dcb14cb", size = 890011, upload-time = "2026-12-16T20:13:47.71Z" },
 ]
 
 [[package]]
@@ -10448,25 +10457,20 @@ name = "pycolmap"
 version = "4.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin') or (python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/45/64/0df767862af0df86021b9c3ab963c66359c9e3ff152c75be0c21d6c27ddf/pycolmap-4.2.1-cp310-cp310-macosx_14_0_arm64.whl", hash = "sha256:a5e55b2f1bae79c0e3cefe47d56d1efff800cb25223d38ec0ef186b6670835c3", size = 20711589, upload-time = "2026-09-29T17:04:12.055Z" },
     { url = "https://files.pythonhosted.org/packages/54/f7/4a76c54fdcb33cfff809f7718210d396a15c0cd01bcd4d3b0ef7f723c6cc/pycolmap-4.2.1-cp310-cp310-manylinux_2_28_x86_64.whl", hash = "sha256:5fb7c4100af76efb077cd0da3c78b3e5289a70de6131da0d816ad45e2e69d007", size = 38174040, upload-time = "2026-09-29T17:04:16.672Z" },
-    { url = "https://files.pythonhosted.org/packages/23/2b/6d18a22d59f88c315fc993c93136ce3b675c0bc35ad09ff7dc19b1ccc5e4/pycolmap-4.2.1-cp310-cp310-win_amd64.whl", hash = "sha256:ec6642d8ec11bb1dfeb9b6ed552a650c248ceb8887a0e8825be42cac27cf38ca", size = 23957424, upload-time = "2026-09-29T17:04:19.901Z" },
     { url = "https://files.pythonhosted.org/packages/4e/87/0ea99959c82ad918e2f4bd4bc41b2f97d3d061a83b267a2e3b8477171e69/pycolmap-4.2.1-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:73204e55c75ab637231d4ca559153d658ec7eda9dec39a1aacad96fbc0300cb9", size = 20715097, upload-time = "2026-09-29T17:04:22.759Z" },
     { url = "https://files.pythonhosted.org/packages/eb/b3/a8427abf840e4455611d7be99a47ddf1aab68f96b874ee0706c7e6d128bc/pycolmap-4.2.1-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:7627f0bab5746d04d94f91fec0dcb4b8ae0d5592853ab7b549cbd7dd021dd90f", size = 38173037, upload-time = "2026-09-29T17:04:25.932Z" },
-    { url = "https://files.pythonhosted.org/packages/ed/48/ca4793173198767e8e73757797346ac71e4a42d1ec5399cdf058cf5b4e22/pycolmap-4.2.1-cp311-cp311-win_amd64.whl", hash = "sha256:9db2c0fef05cf0f9ac981a30c62a01d6bd9c67dab0fbe60a0045ff968180752e", size = 23960818, upload-time = "2026-09-29T17:04:28.727Z" },
     { url = "https://files.pythonhosted.org/packages/5a/1c/a3a80bb2a2b705b2e94074498fcd8a9de031f16a14fedaeb9a3628e7abb0/pycolmap-4.2.1-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:1cacb57103909bb0adec666b06122add8ea8024682d83fc5903145e01297f243", size = 20785309, upload-time = "2026-09-29T17:04:33.333Z" },
     { url = "https://files.pythonhosted.org/packages/a5/9a/a76e54e33730eceecb5da7eca38ad939cd6c69633339b3a53cf7299f7ea9/pycolmap-4.2.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:711cef7bd0d30326a5d75967043371c98667f24db305b8cd5cd19339d02a7073", size = 38191187, upload-time = "2026-09-29T17:04:38.813Z" },
-    { url = "https://files.pythonhosted.org/packages/80/ab/bc60b841c8be56354bfad1b4c7b1f9b15ba92e4f2285f394b3a5dbaa27c7/pycolmap-4.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:b6a562b33bcbf0757c7b28c33b9166e095fa5451f9a4b38236018cf8a8d49380", size = 23973043, upload-time = "2026-09-29T17:04:42.469Z" },
     { url = "https://files.pythonhosted.org/packages/1e/33/37c56b31f8678e12453f82f661f587d62c7d1dd14884a75afc2026194ac4/pycolmap-4.2.1-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:a9bcc24a5980f34293f899d5bff2c0abfe4e33d9a73c54b7d2c748c224d20659", size = 20785214, upload-time = "2026-09-29T17:04:46.01Z" },
     { url = "https://files.pythonhosted.org/packages/93/e0/80777090908de12600f6179cde9f52e246e07fa6223a2efe1d890a2ae69a/pycolmap-4.2.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:e5cc476b6cf787b49b644b802a1790db3cb074039e903eb91197740e60f296c9", size = 38190144, upload-time = "2026-09-29T17:04:50.373Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/bb/f3c05e127281989ca7bb792a1acdbe788757d8cf2b029caad14288c001b4/pycolmap-4.2.1-cp313-cp313-win_amd64.whl", hash = "sha256:2aa586acd21154ed92c1d674d5da9b1b05e1dd9e2156627caf0ae42278423f02", size = 23974670, upload-time = "2026-09-29T17:04:54.394Z" },
     { url = "https://files.pythonhosted.org/packages/dd/af/d4595d1551ddb15b34180205fa2b2ffa77007de15114a7354ec41bc78da7/pycolmap-4.2.1-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:19a07d12d0e8a08f072d61161abed3898c96d618c3806c748b9e90c0f134e7bd", size = 20801481, upload-time = "2026-09-29T17:04:58.587Z" },
     { url = "https://files.pythonhosted.org/packages/aa/98/4dfb5f6a977376fa409d557d9c8df4c44c3e6398666a1dd9586a529068cf/pycolmap-4.2.1-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:7fe254ce4d810d3dfc1602fcf6773fc588778e44c54dfa9886266cfecf10d8c1", size = 38201358, upload-time = "2026-09-29T17:05:04.077Z" },
-    { url = "https://files.pythonhosted.org/packages/26/ed/c6dc48fc07fdbb83e78d2a659c8f97417def4b2e922a064078aa5a2b0428/pycolmap-4.2.1-cp314-cp314-win_amd64.whl", hash = "sha256:db0f5d7f3a90869bbaf798a726a9fac5850e114a3cc317c2ae915698c52316ce", size = 24685176, upload-time = "2026-09-29T17:05:08.477Z" },
 ]
 
 [[package]]
@@ -14975,8 +14979,7 @@ project-deps = [
 ]
 real2sim = [
     { name = "dimos-agents" },
-    { name = "dimos-perception", extra = ["scene-video"] },
-    { name = "dimos-simulation", extra = ["usd"] },
+    { name = "dimos-real2sim" },
 ]
 test-tools = [
     { name = "coverage" },
@@ -15163,8 +15166,7 @@ project-deps = [
 ]
 real2sim = [
     { name = "dimos-agents", editable = "packages/dimos-agents/python" },
-    { name = "dimos-perception", extras = ["scene-video"], editable = "packages/dimos-perception/python" },
-    { name = "dimos-simulation", extras = ["usd"], editable = "packages/dimos-simulation/python" },
+    { name = "dimos-real2sim", editable = "packages/dimos-real2sim/python" },
 ]
 test-tools = [
     { name = "coverage", specifier = ">=7.0" },

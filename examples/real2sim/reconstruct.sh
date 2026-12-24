@@ -1,7 +1,7 @@
 #!/bin/sh
 # Usage: sh reconstruct.sh INPUT_DIR NEW_RUN_DIR [RECORDED_SWEEPS_DIR]
 # Or:    sh reconstruct.sh INPUT_DIR PREPARED_RUN_DIR --capture CAPTURE_DIR
-# Workbench example only. Run from an installed uv sync --only-group real2sim --python 3.12.
+# Workbench example only. Activate the dimos-real2sim environment described in README.md.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 inputs=$(cd "$1" && pwd)

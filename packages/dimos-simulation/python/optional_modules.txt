@@ -5,12 +5,3 @@
 dimos.simulation.mujoco.model onnxruntime
 dimos.simulation.mujoco.mujoco_process onnxruntime
 dimos.simulation.mujoco.policy onnxruntime
-# Authoring uses the USD extra. Other Real2Sim modules use a survey from dimos-perception.
-dimos.simulation.scene_assets.fiducial dimos.perception.fiducial
-dimos.simulation.scenes.author mujoco._usd
-dimos.simulation.scenes.diagnosis dimos.perception.survey
-dimos.simulation.scenes.inspection dimos.perception.survey
-dimos.simulation.scenes.photometry dimos.perception.survey
-dimos.simulation.scenes.pose_fit dimos.perception.survey
-dimos.simulation.scenes.survey_review dimos.perception.survey
-dimos.simulation.scenes.workspace dimos.perception.survey

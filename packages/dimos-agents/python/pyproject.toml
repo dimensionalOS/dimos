@@ -83,7 +83,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 # By file type: a data file that code loads needs its type here. The Node package of the
 # on-robot agent in dimos/agents/ runs from a checkout and stays out, with what npm installs
 # and builds there.
-include = ["dimos/**/*.py", "dimos/agents/harness/skills/*/SKILL.md"]
+include = ["dimos/**/*.py"]
 exclude = [
     "**/test_*.py",
     "**/conftest.py",

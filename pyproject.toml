@@ -12,8 +12,7 @@ dependencies = ["app"]
 # Offline scene preparation and the DimOS agent harness, without robot drivers.
 real2sim = [
     "dimos-agents",
-    "dimos-perception[scene-video]",
-    "dimos-simulation[usd]",
+    "dimos-real2sim",
 ]
 
 # For autofix.yml
@@ -220,6 +219,7 @@ dimos-models = { workspace = true }
 dimos-navigation = { workspace = true }
 dimos-orchestration = { workspace = true }
 dimos-perception = { workspace = true }
+dimos-real2sim = { workspace = true }
 dimos-robots = { workspace = true }
 dimos-simulation = { workspace = true }
 dimos-teleop = { workspace = true }
@@ -325,6 +325,7 @@ mypy_path = [
     "packages/dimos-navigation/python",
     "packages/dimos-orchestration/python",
     "packages/dimos-perception/python",
+    "packages/dimos-real2sim/python",
     "packages/dimos-robots/python",
     "packages/dimos-simulation/python",
     "packages/dimos-teleop/python",
@@ -353,7 +354,6 @@ module = [
     "cyclonedds.*",
     "depthai",
     "depthai.*",
-    "lazy_loader",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",

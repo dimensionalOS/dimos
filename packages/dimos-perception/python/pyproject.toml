@@ -24,7 +24,6 @@ classifiers = [
 dependencies = [
     "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
-    "lazy-loader>=0.5",
     "click", # the arguments of dimos cameracalibrate. typer brings it and sets its range
     "numpy",
     # The markers of dimos-core.
@@ -37,13 +36,9 @@ dependencies = [
     "reactivex",
     "scipy",
     "typer",
-    "typing_extensions",
 ]
 
 [project.optional-dependencies]
-# Offline video registration and pose estimation.
-scene-video = ["av==16.1.0", "pycolmap==4.2.1"]
-
 apriltag = [
     # dimos apriltag: printable tags
     "reportlab>=4.5.0",
@@ -61,7 +56,7 @@ spatial-memory = [
 
 [dependency-groups]
 tests = [
-    "dimos-perception[apriltag,scene-video]==0.1.0",
+    "dimos-perception[apriltag]==0.1.0",
 ]
 
 [project.urls]
@@ -80,8 +75,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package. trimesh loads manifold3d.
-# The survey loads pycolmap with importlib only when registering video.
-DEP002 = ["dimos-contracts", "dimos-core", "manifold3d", "pycolmap"]
+DEP002 = ["dimos-contracts", "dimos-core", "manifold3d"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - rerun comes with the viewer, dimos-visualization, and torch and transformers with

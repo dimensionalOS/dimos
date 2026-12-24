@@ -1,20 +1,26 @@
 # Rebuild a workbench from a video and a range survey
 
-The transferable part of this example is the [Real2Sim workflow](/packages/dimos-simulation/docs/usage/real2sim.md).
+The transferable part of this example is the [Real2Sim workflow](/packages/dimos-real2sim/docs/usage/real2sim.md).
 The bench, the loose objects and the camera path belong to this example.
 A different site needs its own measurements, scene program and experiments.
 
 **What leaves the author’s machine?** Just `workbench.usdz`. It includes an
-editable `scene.usda` and the referenced textures. A colleague using the
-regular `sim` extra on this revision can run the camera blueprint on that
-single file. To change the design, keep the Python source and the loose
-USD layers too.
+editable `scene.usda` and the referenced textures. A colleague with
+`dimos-real2sim` installed can replay that file using the example scripts.
+To change the design, keep the Python source and the loose USD layers too.
 
 ## Try it
 
-Follow the installation steps in the workflow. Use a new directory for
-each run. If you have the handoff’s `inputs` directory, begin here. The
-example expects a working graphics context and runs locally.
+Install the tools from the checkout root and activate the environment.
+The example runs locally and needs a working graphics context for rendering.
+
+```sh
+uv sync --locked --package dimos-real2sim --python 3.12
+source .venv/bin/activate
+```
+
+If you have the handoff’s `inputs` directory, begin here. Use a new
+directory for each run.
 
 ```sh
 # From the root containing examples/ and inputs/
@@ -30,11 +36,11 @@ python "$EX/simulate.py" run/workbench.usdz live --seconds 10
 | `run/fit/index.html` | Inspect the repaired asset, select a shape by pixel, compare edges and direct range observations. |
 | `run/review/index.html` | Inspect the 12 views reserved before fitting. Check the coverage of the evaluated depths alongside the errors. |
 | `live/before.png`, `inside.png`, `after.png` | View a simulated release, then a different arrangement exposing the previous object footprints. |
-| `live/simulation.json` | Read the Sim2 scene revision, initial, landed and final poses, tag detections, frame delivery and worker statistics. |
+| `live/simulation.json` | Read the scene revision, initial, landed and final poses, tag detections and frame timings. |
 
-A consumer can copy the package to another directory or machine and repeat
-the last command using just `preview.py`, `exercise.py` and `simulate.py` with
-`uv sync --only-group real2sim --python 3.12` (or any environment with OpenUSD and MuJoCo 4 + `mujoco-usd`).
+To replay the USDZ in another directory or on another machine, install
+`dimos-real2sim` from the same revision and repeat the last command using
+just `preview.py`, `exercise.py` and `simulate.py`.
 `preview.py` reads the authored preview camera intrinsics and mount from the
 USDZ. `simulate.py` steps the imported MuJoCo physics, renders the Filament
 camera stream, places free bodies and stops its own renderer worker.
@@ -55,7 +61,7 @@ camera stream, places free bodies and stops its own renderer worker.
    For both round objects the pictures show flat central caps. Fit a plane
    inside half of each measured radius. A high count of returns at one
    height may correspond to the vertical side of a cylinder.
-3. `author.py` uses the [installed authoring helpers](/packages/dimos-simulation/docs/usage/real2sim-authoring.md)
+3. `author.py` uses the [installed authoring helpers](/packages/dimos-real2sim/docs/usage/real2sim-authoring.md)
    to write ordinary OpenUSD. The example defines object
    identities, openings, colliders, support relationships, texture
    regions, styles and light groups. Look there for assumptions about
@@ -63,7 +69,7 @@ camera stream, places free bodies and stops its own renderer worker.
    fixes are scripted edits to exercise diagnosis. No automatic object
    recognition or repair is claimed.
 4. The tools bake observed material patches, solve light intensities,
-   package the repaired scene and compare its imported Sim2 image and
+   package the repaired scene and compare its rendered image and
    contact geometry with observations. `check-views` localizes the other
    12 images against the fixed fit. Photo reports include raw range
    projections alongside the visibility-selected subset.
@@ -179,7 +185,7 @@ Blender geometry **after** the submission. From the directory containing
 `run/`, use the same generator seed as above (unset for the first layout).
 The first script regenerates the source scene with no rendering, checks its
 pose key and casts one ray per rectified pixel. The second compares that
-answer key with the delivered scene's actual Sim2 depth and shape IDs.
+answer key with the delivered scene's rendered depth and shape IDs.
 
 ```sh
 EX="$PWD/examples/real2sim"
@@ -210,7 +216,7 @@ extract the archive into a new directory and open `scene.usda` alongside
 its relative textures. The example uses explicit visual meshes, named
 Preview Surface materials and separate `guide` collision shapes. To edit
 geometry permanently, change the authoring program or the loose USD,
-update its colliders and recheck the published revision in Sim2. An
+update its colliders and recheck the published revision in MuJoCo. An
 editor import may drop physics metadata on re-export.
 
 This optional check opens an empty background Blender process, imports the

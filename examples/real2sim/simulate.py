@@ -27,8 +27,8 @@ from exercise import _Plant
 from PIL import Image as Photo
 from preview import review_camera
 
-from dimos.simulation.scenes.filament_camera import BodyPose, FilamentCameraRenderer
-from dimos.simulation.scenes.usd_scene import scene_revision, scene_usd
+from dimos.real2sim.scenes.filament_camera import BodyPose, FilamentCameraRenderer
+from dimos.real2sim.scenes.usd_scene import scene_revision, scene_usd
 
 
 def _poses(plant: _Plant) -> dict[str, list[float]]:

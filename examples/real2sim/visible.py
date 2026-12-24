@@ -15,7 +15,7 @@
 """Evaluate the synthetic bench against the Blender geometry.
 
 After reference/raycast.py, provide the completed run and the ray directory. Read only
-the public Sim2 outputs. No DimOS modules or scene code are imported.
+the public Real2Sim comparison outputs. No DimOS modules or scene code are imported.
 """
 
 from __future__ import annotations
