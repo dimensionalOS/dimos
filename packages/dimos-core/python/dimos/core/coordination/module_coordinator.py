@@ -446,6 +446,8 @@ class ModuleCoordinator(Resource):
         errors = [
             exc for call in pending.values() if isinstance(exc := call.exception(), Exception)
         ]
+        if len(errors) == 1:
+            raise errors[0]
         if errors:
             raise ExceptionGroup("Module startup failed", errors)
         return {name: call.result() for name, call in pending.items()}

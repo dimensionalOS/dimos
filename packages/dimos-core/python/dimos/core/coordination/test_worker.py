@@ -140,6 +140,27 @@ def create_worker_manager():
         manager.stop()
 
 
+@pytest.mark.parametrize("fresh", [False, True])
+def test_worker_spawned_during_shutdown_is_reaped_before_deployment(
+    mocker: MockerFixture, fresh: bool
+) -> None:
+    manager = WorkerManagerPython(g=GlobalConfig(n_workers=0))
+    manager.start()
+    worker = mocker.patch("dimos.core.coordination.worker_manager_python.PythonWorker").return_value
+    worker.start_process.side_effect = lambda **kwargs: manager.stop()
+    try:
+        with pytest.raises(RuntimeError, match="WorkerManager is closed"):
+            if fresh:
+                manager.deploy_fresh(SimpleModule, global_config, {})
+            else:
+                manager.add_workers(1)
+        worker.shutdown.assert_called_once()
+        worker.deploy_module.assert_not_called()
+        assert manager.workers == []
+    finally:
+        manager.stop()
+
+
 def test_worker_manager_basic(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=2)
     module = worker_manager.deploy(SimpleModule, global_config, {})

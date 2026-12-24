@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import threading
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -42,6 +43,7 @@ class WorkerManagerPython:
         self._module_rpc_namespace = module_rpc_namespace or f"runs/{uuid4().hex}/modules"
         self._n_workers = g.n_workers
         self._workers: list[PythonWorker] = []
+        self._pool_lock = threading.Lock()
         self._closed = False
         self._started = False
         self._console_off = False
@@ -49,6 +51,12 @@ class WorkerManagerPython:
         self._watcher: WorkerWatcher | None = None
 
     def start(self) -> None:
+        with self._pool_lock:
+            if self._closed:
+                raise RuntimeError("WorkerManager is closed")
+            self._start()
+
+    def _start(self) -> None:
         if self._started:
             return
         self._started = True
@@ -67,6 +75,19 @@ class WorkerManagerPython:
             self._stats_monitor.start()
             logger.info("Resource monitor started", topic=RESOURCE_STATS_TOPIC)
 
+    def _spawn_worker(self) -> PythonWorker:
+        worker = PythonWorker()
+        worker.start_process(console_off=self._console_off)
+        # Shutdown can take its snapshot while the forkserver starts the child.
+        # Either it owns this worker, or we reap it before accepting a deployment.
+        with self._pool_lock:
+            if not self._closed:
+                self._workers.append(worker)
+                self._n_workers += 1
+                return worker
+        worker.shutdown()
+        raise RuntimeError("WorkerManager is closed")
+
     def add_workers(self, n: int) -> None:
         """Spawn *n* additional worker processes into the pool."""
         if self._closed:
@@ -74,10 +95,7 @@ class WorkerManagerPython:
         if not self._started:
             raise RuntimeError("WorkerManager not started; call start() first")
         for _ in range(n):
-            worker = PythonWorker()
-            worker.start_process(console_off=self._console_off)
-            self._workers.append(worker)
-        self._n_workers += n
+            self._spawn_worker()
         logger.info("Added workers to pool.", added=n, total=self._n_workers)
 
     def deploy(
@@ -113,10 +131,7 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
-        worker = PythonWorker()
-        worker.start_process(console_off=self._console_off)
-        self._workers.append(worker)
-        self._n_workers += 1
+        worker = self._spawn_worker()
         if module_class.dedicated_worker:
             worker.dedicated = True
         return self._deploy_on(worker, (module_class, global_config, kwargs))
@@ -215,9 +230,11 @@ class WorkerManagerPython:
         return list(self._workers)
 
     def stop(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
+        with self._pool_lock:
+            if self._closed:
+                return
+            self._closed = True
+            workers = tuple(reversed(self._workers))
 
         if self._stats_monitor is not None:
             self._stats_monitor.stop()
@@ -235,7 +252,7 @@ class WorkerManagerPython:
         # Waiting for the state write here would leave live workers unwatched.
         if self._watcher is not None:
             self._watcher.request_stop()
-        safe_thread_map(tuple(reversed(self._workers)), _shutdown_worker)
+        safe_thread_map(workers, _shutdown_worker)
         self._workers.clear()
         if self._watcher is not None:
             self._watcher.join()
