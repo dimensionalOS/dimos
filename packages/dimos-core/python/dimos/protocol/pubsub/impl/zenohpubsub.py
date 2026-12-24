@@ -143,6 +143,7 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         super().__init__(**kwargs)
         self._publishers: dict[str, zenoh.Publisher] = {}
         self._publisher_lock = threading.Lock()
+        self._publish_errors = threading.local()
         self._subscribers: list[zenoh.Subscriber[Any]] = []
         self._drain_stops: list[Callable[[], None]] = []
         self._subscriber_lock = threading.Lock()
@@ -162,6 +163,11 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             self._publishers[key_expr] = self.session.declare_publisher(key_expr, **kwargs)
         return self._publishers[key_expr]
 
+    @property
+    def publish_errors(self) -> int:
+        """Number of rejected publishes on this instance in the calling thread."""
+        return int(getattr(self._publish_errors, "count", 0))
+
     def publish(self, topic: Topic, message: bytes) -> None:
         """Publish bytes to a Zenoh key expression.
 
@@ -178,6 +184,7 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
                 publisher = self._get_publisher(key_expr, qos)
                 publisher.put(message)
         except Exception:
+            self._publish_errors.count = self.publish_errors + 1
             logger.error(f"Error publishing to {key_expr}", exc_info=True)
 
     def subscribe(

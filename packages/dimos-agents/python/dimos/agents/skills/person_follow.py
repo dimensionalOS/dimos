@@ -30,6 +30,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.core.transport import ZenohTransport
 from dimos.models.vl.base import VlModel
 from dimos.models.vl.create import create
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -83,6 +84,7 @@ class PersonFollowSkillContainer(Module):
         self._tracker: EdgeTAMProcessor | None = None
         self._thread: Thread | None = None
         self._should_stop = Event()
+        self._stop_pending = False
         self._request_id = 0
         self._tool_request = 0
         self._follow_tool_lock = Lock()
@@ -205,10 +207,8 @@ class PersonFollowSkillContainer(Module):
         """
         request = self._stop_and_join()
         with self._lock:
-            if request == self._request_id:
-                # Zenoh can log and drop a failed publish. Every explicit stop
-                # must send zero even if the watchdog already tried.
-                self.cmd_vel.publish(Twist.zero())
+            if request == self._request_id and self._stop_pending:
+                self._publish_stop()
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
@@ -268,6 +268,7 @@ class PersonFollowSkillContainer(Module):
                 return f"EdgeTAM failed to segment '{query}'."
 
             logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
+            self._stop_pending = True
             self._thread = Thread(
                 target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
             )
@@ -396,9 +397,20 @@ class PersonFollowSkillContainer(Module):
                     self._thread = None
         return request
 
+    def _publish_stop(self) -> None:
+        # Zenoh logs rejected puts without raising. Retry only a failed stop,
+        # never a successful one after another skill has taken over movement.
+        transport = self.cmd_vel.transport
+        zenoh = transport.zenoh if isinstance(transport, ZenohTransport) else None
+        errors = zenoh.publish_errors if zenoh else 0
+        self.cmd_vel.publish(Twist.zero())
+        self._stop_pending = zenoh is not None and zenoh.publish_errors != errors
+
     def _send_stop_reason(self, query: str, reason: str) -> None:
         try:
-            self.cmd_vel.publish(Twist.zero())
+            with self._lock:
+                if self._stop_pending:
+                    self._publish_stop()
         except Exception:
             logger.exception("Could not publish zero velocity while stopping person follow")
             reason += ". Could not publish zero velocity"

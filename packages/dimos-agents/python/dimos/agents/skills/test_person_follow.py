@@ -250,6 +250,29 @@ def test_cancelled_detection_leaves_the_new_follow_tool_open(
     assert "follow_person" not in ready_skill._tools
 
 
+def test_stopping_an_idle_follow_leaves_other_motion_alone(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture
+) -> None:
+    driving = Event()
+    commands: list[Twist] = []
+
+    def publish(command: Twist) -> None:
+        assert "follow_person" in ready_skill._tools
+        commands.append(command)
+        driving.set()
+
+    mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
+    ready_skill.stop_following()
+    assert not commands
+    ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
+    assert driving.wait(timeout=5.0)
+    ready_skill.stop_following()
+    assert commands[-1].is_zero()
+    assert "follow_person" not in ready_skill._tools
+    ready_skill.stop_following()
+    assert sum(command.is_zero() for command in commands) == 1
+
+
 @pytest.mark.parametrize("zenoh", [False, True], ids=["raising_transport", "zenoh"])
 def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     ready_skill: FollowWithoutModels, mocker: MockerFixture, zenoh: bool
@@ -287,6 +310,8 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     offline = False
     assert ready_skill.stop_following() == "Stopped following."
     assert received[-1].is_zero()
+    ready_skill.stop_following()
+    assert sum(command.is_zero() for command in received) == 1
 
 
 @pytest.mark.parametrize(
