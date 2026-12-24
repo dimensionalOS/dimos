@@ -310,8 +310,10 @@ def test_inspect_reports_a_camera_that_was_never_recorded(format, tmp_path):
             )
     config = schema.dataprep_config(tmp_path, OutputConfig(path=tmp_path / "dataset"))
 
-    [report] = inspect_recording(source, config=config)["quality"]
+    inspected = inspect_recording(source, config=config)
 
+    assert inspected["streams"]["wrist"] == 0
+    [report] = inspected["quality"]
     assert not report["valid"]
     assert "wrist: stream 'wrist' has no episode data" in report["rejection_reasons"]
     assert report["source_rates_hz"]["front"] == pytest.approx(30)

@@ -5,6 +5,8 @@ Memory2 recorder. It remains compatible with the existing Python readers while
 its API and operational behavior are evaluated. Experimental imports may change
 without compatibility aliases.
 
+A selected stream that never receives a message is left out of the recording.
+
 ## Build and runtime packaging
 
 The recorder is built as a locked Nix package. Nix supplies Rust, CMake, NASM,
