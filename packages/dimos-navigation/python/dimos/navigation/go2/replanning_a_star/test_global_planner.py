@@ -208,9 +208,7 @@ def test_stationary_robot_replans_on_path_and_times_out_during_long_turns(
     assert planner._replan_limiter.get_attempt() == attempts
     assert planner.get_goal_cancel_reason() == failure
     assert planner.get_state() == (
-        NavigationState.FOLLOWING_PATH
-        if attempts == 0 and failure is None
-        else NavigationState.IDLE
+        NavigationState.FOLLOWING_PATH if failure is None else NavigationState.IDLE
     )
 
 
@@ -527,6 +525,33 @@ def test_odometry_ages_while_waiting_for_a_velocity_send(
             now = planner._local_planner._max_odom_age + 1.0
         delivery.result(timeout=5.0)
     assert planner._local_planner._odometry_lost()
+
+
+@pytest.mark.usefixtures("odometry_clock")
+def test_goal_remains_active_while_replanning(planner_with_map: GlobalPlanner) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    commands: list[Twist] = []
+    stopping, resume = Event(), Event()
+
+    def hold_stop(command: Twist) -> None:
+        if command.is_zero() and not stopping.is_set():
+            stopping.set()
+            assert resume.wait(10)
+
+    with planner.cmd_vel.subscribe(commands.append), ThreadPoolExecutor(max_workers=1) as pool:
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        wait_until(lambda: bool(commands) and commands[-1].linear.x > 0.0, timeout=5)
+        with planner.cmd_vel.subscribe(hold_stop):
+            retry = pool.submit(planner._replan_path)
+            try:
+                assert stopping.wait(5)
+                assert planner.get_state() == NavigationState.FOLLOWING_PATH
+                assert not planner.is_goal_cancelled()
+            finally:
+                resume.set()
+            retry.result(timeout=5)
+        wait_until(lambda: commands[-1].linear.x > 0.0, timeout=5)
 
 
 @pytest.mark.usefixtures("odometry_clock")

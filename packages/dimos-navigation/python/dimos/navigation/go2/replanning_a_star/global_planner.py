@@ -227,7 +227,9 @@ class GlobalPlanner(Resource):
             self._replanning_enabled = enabled
 
     def get_state(self) -> NavigationState:
-        if self._goal_status.stopping:
+        # Stopping the old path and calculating a replacement are both part
+        # of the active goal, even when the local controller is momentarily idle.
+        if self._current_goal is not None or self._goal_status.stopping:
             return NavigationState.FOLLOWING_PATH
         return self._local_planner.get_state()
 
