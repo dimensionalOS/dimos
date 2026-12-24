@@ -618,6 +618,23 @@ def test_startup_color_waits_for_a_pose_inside_the_pairing_window(
     assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.0)
 
 
+def test_late_first_odometry_does_not_place_an_earlier_color(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: clock["now"],
+    )
+    builder._on_color(_color(1.0))
+    clock["now"] = 101.1
+    builder._on_odom(_pose_at(2.0, 1.1))
+    assert builder.process_pending() == 0
+    assert len(builder._colors) == 1
+    assert builder._index.has_frames() is False
+
+
 def test_projection_pose_after_one_second_still_binds_the_color(
     builder: LiveGraphBuilder,
     monkeypatch: pytest.MonkeyPatch,

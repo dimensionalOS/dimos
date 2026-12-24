@@ -601,7 +601,7 @@ class LiveGraphBuilder(Module):
             if not self._colors:
                 return None
             color_recv, color, bound_pose = self._colors[0]
-            pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
+            pose = _match_pose(self._poses, color_recv, bound_pose)
             projected = _match_exact(self._projection_poses, float(color.ts))
             depth = _match_exact(self._depths, float(color.ts))
             dropped_unpaired_depth = False
@@ -842,7 +842,6 @@ def _match_pose(
     buf: deque[tuple[float, PoseStamped]],
     color_recv: float,
     bound_pose: PoseStamped | None,
-    latest_pose: PoseStamped | None = None,
 ) -> PoseStamped | None:
     if bound_pose is not None:
         for _recv, pose in buf:
@@ -858,9 +857,7 @@ def _match_pose(
         if dt <= best_dt:
             best_dt = dt
             best = pose
-    if best is not None:
-        return best
-    return latest_pose
+    return best
 
 
 def _pop_pose(buf: deque[tuple[float, PoseStamped]], pose: PoseStamped) -> None:
