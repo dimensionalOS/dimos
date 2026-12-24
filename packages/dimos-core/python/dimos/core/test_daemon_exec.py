@@ -27,12 +27,15 @@ from unittest import mock
 import pytest
 
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV, fork_daemon, write_daemon_status
+from dimos.utils.testing.install import link_dimos
 
 
 @pytest.mark.parametrize("broken_stderr", [False, True], ids=["stderr-open", "stderr-broken"])
 def test_failed_daemon_releases_startup_resources(tmp_path: Path, broken_stderr: bool) -> None:
     # Wait for the re-executed child itself: the launcher returns on the status reply.
     command = [sys.executable, "-m", "dimos.cli.dimos", "--viewer", "none", "--n-workers", "1"]
+    # Not tmp_path: the run keeps its state in tmp_path/dimos, where the link to the code would be.
+    install = tmp_path / "install"
     stderr_fd: int | None = None
     if broken_stderr:
         read_fd, stderr_fd = os.pipe()
@@ -41,12 +44,16 @@ def test_failed_daemon_releases_startup_resources(tmp_path: Path, broken_stderr:
         with TemporaryDirectory() as scratch, (tmp_path / "status").open("w+") as status:
             result = subprocess.run(
                 [*command, "run", "replay-module", "--replaymodule.dataset=", "--daemon"],
+                # `python -m` puts the working directory ahead of PYTHONPATH.
+                cwd=install,
                 env=os.environ
                 | {
                     DAEMON_STATUS_FD_ENV: str(status.fileno()),
                     "TMPDIR": scratch,
                     "XDG_STATE_HOME": str(tmp_path),
                     "XDG_CONFIG_HOME": str(tmp_path),
+                    # Not run from the checkout, so the logs go to the state folder.
+                    "PYTHONPATH": link_dimos(install),
                 },
                 pass_fds=(status.fileno(),),
                 stdout=subprocess.PIPE,
@@ -57,8 +64,11 @@ def test_failed_daemon_releases_startup_resources(tmp_path: Path, broken_stderr:
             status.seek(0)
             payload = json.load(status)
             assert result.returncode == 1, result.stderr
-            assert payload["ok"] is False
-            assert payload.get("error")
+            # The missing recording is reported by the worker, so startup got past the forkserver.
+            assert payload == {
+                "ok": False,
+                "error": "ValueError: no recording: pass --replay-db <memory.db>",
+            }
             if not broken_stderr:
                 assert "Traceback" in result.stderr
             assert not list((tmp_path / "dimos/cache-users").glob("*.lock"))
