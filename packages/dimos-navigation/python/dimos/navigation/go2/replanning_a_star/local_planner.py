@@ -85,6 +85,7 @@ class LocalPlanner(Resource):
         # blocked while another thread stopped or replaced this path.
         self._commands: Subject[Twist] = Subject()
         self._current_command: Twist | None = None
+        self._command_pose_time = 0.0
         self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
@@ -109,7 +110,16 @@ class LocalPlanner(Resource):
         )
 
     def is_current_command(self, command: Twist) -> bool:
-        return command is self._current_command
+        return not self.drive_expired() and command is self._current_command
+
+    def drive_expired(self) -> bool:
+        # A newer pose cannot refresh a command still being encoded from an old one.
+        command = self._current_command
+        return (
+            command is not None
+            and not command.is_zero()
+            and time.monotonic() - self._command_pose_time > self._max_odom_age
+        )
 
     def start(self) -> None:
         pass
@@ -127,8 +137,8 @@ class LocalPlanner(Resource):
             return True
 
     def start_planning(self, path: Path, plan_id: int) -> None:
-        self.stop_planning()
-
+        # GlobalPlanner already stopped the old path before route calculation.
+        # Another synchronous stop here could let a subscriber replace this plan.
         with self._lock:
             self._stop_planning_event = Event()
             self._path = path
@@ -227,6 +237,8 @@ class LocalPlanner(Resource):
                 else:
                     return None
                 arrived = self._state == "arrived"
+                assert self._odom_received is not None
+                self._command_pose_time = self._odom_received
                 self._current_command = command
 
             self._commands.on_next(command)

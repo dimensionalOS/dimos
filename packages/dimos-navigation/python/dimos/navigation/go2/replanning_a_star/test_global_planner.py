@@ -408,7 +408,7 @@ def test_stop_during_route_search_discards_its_result(
 
 @pytest.fixture
 def odometry_clock(mocker: MockerFixture) -> MagicMock:
-    # Planning and scheduling the controller must not age the test's only pose.
+    # Advance pose age explicitly so a busy test runner cannot trigger the watchdog.
     clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
     mocker.patch.object(global_planner, "time", clock)
     clock.monotonic.return_value = 0.0
@@ -805,9 +805,9 @@ def test_monitor_reports_arrival_only_after_stopping(mapped_planner: GlobalPlann
     assert planner.get_state() == NavigationState.IDLE
 
 
-@pytest.mark.usefixtures("odometry_clock")
+@pytest.mark.parametrize("expire", [True, False])
 def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
-    planner_with_map: GlobalPlanner, mocker: MockerFixture
+    planner_with_map: GlobalPlanner, mocker: MockerFixture, odometry_clock: MagicMock, expire: bool
 ) -> None:
     module = ReplanningAStarPlanner()
     planner = module._planner = planner_with_map
@@ -825,6 +825,7 @@ def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
 
     mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
     try:
+        planner.start()
         with planner.cmd_vel.subscribe(module._publish_velocity):
             planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
             planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
@@ -833,7 +834,17 @@ def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
             try:
                 assert encoding.wait(timeout=5.0)
                 put.reset_mock()
-                planner.cancel_goal()
+                if expire:
+                    odometry_clock.monotonic.return_value = (
+                        planner._local_planner._max_odom_age + 1.0
+                    )
+                    wait_until(lambda: planner.get_goal_cancel_reason() is not None, timeout=5.0)
+                    assert (
+                        planner.get_goal_cancel_reason()
+                        == "GlobalPlanner: odometry stopped arriving"
+                    )
+                else:
+                    planner.cancel_goal()
                 assert put.called
             finally:
                 resume.set()
@@ -843,3 +854,26 @@ def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
     finally:
         resume.set()
         module.stop()
+
+
+@pytest.mark.usefixtures("odometry_clock")
+def test_a_replacement_from_the_stop_callback_starts_only_one_controller(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    thread = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.Thread")
+    stops: list[Twist] = []
+
+    def replace(command: Twist) -> None:
+        if command.is_zero():
+            stops.append(command)
+            if len(stops) == 1:
+                planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))
+
+    with planner.cmd_vel.subscribe(replace):
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    assert len(stops) == 2
+    thread.return_value.start.assert_called_once()
+    path = planner._local_planner._path
+    assert path is not None and path.poses[-1].y == pytest.approx(3.0)

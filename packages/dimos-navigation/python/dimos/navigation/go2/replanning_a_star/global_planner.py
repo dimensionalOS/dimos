@@ -277,6 +277,10 @@ class GlobalPlanner(Resource):
                     continue
 
             with self._lock:
+                # The controller may be blocked delivering its previous command.
+                if self._local_planner.drive_expired():
+                    self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
+                    continue
                 current_goal = self._current_goal
                 current_odom = self._current_odom
 
