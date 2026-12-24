@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, wait
 from contextlib import contextmanager, suppress
 import dataclasses
+from functools import partial
 import importlib
 import inspect
 import shutil
@@ -385,20 +386,22 @@ class ModuleCoordinator(Resource):
                 self._instance_classes[name] = cls
         return results
 
-    def build_all_modules(self) -> None:
+    def build_all_modules(self, check_startup: Callable[[], None] | None = None) -> None:
         """Call build() on all deployed modules in parallel.
 
         build() handles heavy one-time work (docker builds, LFS downloads, etc.)
         with a very long timeout. Must be called after deploy and stream wiring
         but before start_all_modules().
         """
-        modules = list(self._deployed_modules.values())
-        if not modules:
+        if not self._deployed_modules:
             raise ValueError("No modules deployed. Call deploy() before build_all_modules().")
 
         try:
-            safe_thread_map(modules, lambda m: m.build())
-        except:
+            self._startup_calls(
+                {name: module.build for name, module in self._deployed_modules.items()},
+                check_startup,
+            )
+        except BaseException:
             self.stop()
             raise
 
@@ -406,24 +409,35 @@ class ModuleCoordinator(Resource):
         self, check_startup: Callable[[], None] | None = None
     ) -> dict[str, float]:
         """Start every deployed module in parallel and return each start() duration in seconds."""
-        modules = list(self._deployed_modules.items())
-        if not modules:
+        if not self._deployed_modules:
             raise ValueError("No modules deployed. Call deploy() before start_all_modules().")
 
-        # A start RPC may wait for hardware for minutes. On a hangup the workers
-        # must be shut down without waiting for those calls or joining their threads.
-        def start(module: ModuleProxyProtocol, duration: Future[float]) -> None:
+        durations = self._startup_calls(
+            {name: module.start for name, module in self._deployed_modules.items()}, check_startup
+        )
+        self._send_on_system_modules(check_startup)
+        return durations
+
+    @staticmethod
+    def _startup_calls(
+        calls: dict[str, Callable[[], Any]], check_startup: Callable[[], None] | None
+    ) -> dict[str, float]:
+        # Build, start and discovery RPCs may wait for hardware for minutes. On
+        # hangup, shut down the workers without joining blocked client threads.
+        def run(call: Callable[[], Any], duration: Future[float]) -> None:
             try:
                 t0 = time.perf_counter()
-                module.start()
+                call()
                 duration.set_result(time.perf_counter() - t0)
             except BaseException as error:
                 duration.set_exception(error)
 
+        if check_startup is not None:
+            check_startup()
         pending: dict[str, Future[float]] = {}
-        for name, module in modules:
+        for name, call in calls.items():
             pending[name] = Future()
-            threading.Thread(target=start, args=(module, pending[name]), daemon=True).start()
+            threading.Thread(target=run, args=(call, pending[name]), daemon=True).start()
         if check_startup is not None:
             while wait(pending.values(), timeout=0.1).not_done:
                 check_startup()
@@ -434,10 +448,7 @@ class ModuleCoordinator(Resource):
         ]
         if errors:
             raise ExceptionGroup("Module startup failed", errors)
-        durations = {name: call.result() for name, call in pending.items()}
-
-        self._send_on_system_modules()
-        return durations
+        return {name: call.result() for name, call in pending.items()}
 
     def _resolve_class(self, cls: type[ModuleBase]) -> type[ModuleBase]:
         return self._class_aliases.get(cls, cls)
@@ -499,7 +510,7 @@ class ModuleCoordinator(Resource):
             with self._modules_lock:
                 self._transport_observers.remove(callback)
 
-    def _send_on_system_modules(self) -> None:
+    def _send_on_system_modules(self, check_startup: Callable[[], None] | None = None) -> None:
         """Refresh module discovery, then notify consumers of the completed discovery.
 
         Both phases run on startup and whenever the deployed module list changes.
@@ -510,7 +521,11 @@ class ModuleCoordinator(Resource):
                 # Only an @rpc counts: a plain method would be fetched over the worker
                 # pipe as a bound method, which cannot cross it.
                 if hook in getattr(module, "rpcs", ()):
-                    getattr(module, hook)(modules)
+                    callback = partial(getattr(module, hook), modules)
+                    if check_startup is None:
+                        callback()
+                    else:
+                        self._startup_calls({hook: callback}, check_startup)
 
     def _connect_streams(
         self, blueprint: Blueprint, transports: Mapping[tuple[str, type], Transport[Any]]
@@ -606,10 +621,8 @@ class ModuleCoordinator(Resource):
                 remote_module_refs=remote_ref_proxies,
             )
             t2 = time.perf_counter()
-            coordinator.build_all_modules()
+            coordinator.build_all_modules(check_startup)
             t3 = time.perf_counter()
-            if check_startup is not None:
-                check_startup()
             start_durations = coordinator.start_all_modules(check_startup)
             t4 = time.perf_counter()
         except BaseException:
