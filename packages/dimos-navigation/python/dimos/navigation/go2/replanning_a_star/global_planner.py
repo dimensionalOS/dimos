@@ -157,6 +157,10 @@ class GlobalPlanner(Resource):
         self._navigation_map_near.update(msg)
 
     def handle_goal_request(self, goal: PoseStamped) -> None:
+        # dimos.navigation.spec.cancel_goal encodes cancellation as a NaN position.
+        if all(math.isnan(value) for value in (goal.x, goal.y, goal.z)):
+            self.cancel_goal()
+            return
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
             self._current_goal = goal
@@ -203,8 +207,8 @@ class GlobalPlanner(Resource):
 
             plan_id = self._plan_id
             if not but_will_try_again:
-                self._current_goal = None
                 self._goal_status = _GoalStatus(stopping=True)
+                self._current_goal = None
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
@@ -420,7 +424,11 @@ class GlobalPlanner(Resource):
 
     def _plan_path(self, plan_id: int, goal: PoseStamped, current_odom: PoseStamped | None) -> None:
         # Route calculation can be slow. Stops and newer plans can supersede it.
-        result = self._calculate_path(goal, current_odom)
+        try:
+            result = self._calculate_path(goal, current_odom)
+        except Exception:
+            logger.exception("Route calculation failed")
+            result = "GlobalPlanner: route calculation failed"
         with self._lock:
             if self._current_goal is None or self._plan_id != plan_id:
                 return

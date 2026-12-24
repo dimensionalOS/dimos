@@ -43,6 +43,7 @@ from dimos.navigation.go2.replanning_a_star.local_planner import (
 )
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.go2.replanning_a_star.path_clearance import PathClearance
+from dimos.navigation.spec import cancel_goal
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -210,6 +211,25 @@ def test_stationary_robot_replans_on_path_and_times_out_during_long_turns(
     assert planner.get_state() == (
         NavigationState.FOLLOWING_PATH if failure is None else NavigationState.IDLE
     )
+
+
+def test_failed_calculation_retires_the_goal(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    mocker.patch.object(planner, "_calculate_path", side_effect=ValueError("invalid map"))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    assert planner.get_state() == NavigationState.IDLE
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: route calculation failed"
+
+
+def test_cancel_pose_stops_the_current_goal(mapped_planner: GlobalPlanner) -> None:
+    mapped_planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    mapped_planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    mapped_planner.handle_goal_request(cancel_goal("map"))
+    assert mapped_planner.is_goal_cancelled()
+    assert mapped_planner.get_state() == NavigationState.IDLE
 
 
 def test_first_goal_does_not_log_cancellation_but_explicit_cancel_does(
@@ -925,32 +945,30 @@ def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
 
     mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
     try:
-        planner.start()
-        with planner.cmd_vel.subscribe(module._publish_velocity):
-            planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
-            planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
-            controller = planner._local_planner._thread
-            assert controller is not None
-            try:
-                assert encoding.wait(timeout=5.0)
-                put.reset_mock()
-                if expire:
-                    odometry_clock.monotonic.return_value = (
-                        planner._local_planner._max_odom_age + 1.0
-                    )
-                    wait_until(lambda: planner.get_goal_cancel_reason() is not None, timeout=5.0)
-                    assert (
-                        planner.get_goal_cancel_reason()
-                        == "GlobalPlanner: odometry stopped arriving"
-                    )
-                else:
-                    planner.cancel_goal()
-                assert put.called
-            finally:
-                resume.set()
-            controller.join(timeout=5.0)
-            assert not controller.is_alive()
-            assert all(Twist.lcm_decode(call.args[0]).is_zero() for call in put.call_args_list)
+        for stream in module.inputs.values():
+            stream.transport = mocker.Mock()
+        module.start()
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+        controller = planner._local_planner._thread
+        assert controller is not None
+        try:
+            assert encoding.wait(timeout=5.0)
+            put.reset_mock()
+            if expire:
+                odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 1.0
+                wait_until(lambda: planner.get_goal_cancel_reason() is not None, timeout=5.0)
+                assert (
+                    planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
+                )
+            else:
+                planner.cancel_goal()
+            assert put.called
+        finally:
+            resume.set()
+        controller.join(timeout=5.0)
+        assert not controller.is_alive()
+        assert all(Twist.lcm_decode(call.args[0]).is_zero() for call in put.call_args_list)
     finally:
         resume.set()
         module.stop()
