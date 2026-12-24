@@ -248,7 +248,8 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         assert stop.is_zero() and retry.is_zero() and repeat.is_zero()
 
 
-def test_shutdown_retries_a_failed_disconnect_stop(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize("disconnect_first", [False, True])
+def test_shutdown_retries_a_failed_stop(mocker: MockerFixture, disconnect_first: bool) -> None:
     module = PhoneTeleopModule()
     received: list[TwistStamped] = []
     failed = False
@@ -265,6 +266,12 @@ def test_shutdown_retries_a_failed_disconnect_stop(mocker: MockerFixture) -> Non
     try:
         with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
             _hold_and_tilt(phone.send_bytes, received)
+            if disconnect_first:
+                # Leave the failed disconnect stop pending until shutdown.
+                mocker.patch.object(module, "_control_tick")
+                phone.close()
+                wait_until(lambda: failed, timeout=5.0)
+                assert module._stops_remaining == 2
             module._stop_control_loop()
     finally:
         module.stop()
