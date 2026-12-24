@@ -205,6 +205,20 @@ def test_host_build_prepares_and_builds_runtime(mocker: MockerFixture) -> None:
         module.stop()
 
 
+def test_stop_during_preparation_prevents_runtime_launch(
+    project: Path, mocker: MockerFixture
+) -> None:
+    module = Contract()
+    mocker.patch.object(module, "_run_prepare", side_effect=module.stop)
+    spawn = mocker.patch("dimos.experimental.isolated_python.module.subprocess.Popen")
+    try:
+        with pytest.raises(RuntimeError, match="stopped before launch"):
+            module.build()
+        spawn.assert_not_called()
+    finally:
+        module.stop()
+
+
 def test_runtime_build_skips_environment_preparation(mocker: MockerFixture) -> None:
     module = Contract(_isolated_python_runtime=True)
     prepare = mocker.patch.object(module, "_run_prepare")

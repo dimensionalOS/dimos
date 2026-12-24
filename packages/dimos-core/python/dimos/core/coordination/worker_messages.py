@@ -59,7 +59,8 @@ class SuppressConsoleRequest:
 
 @dataclass(frozen=True)
 class ShutdownRequest:
-    pass
+    # The worker sends what it prints to its file before it stops its modules.
+    console_off: bool = False
 
 
 WorkerRequest = (

@@ -331,8 +331,9 @@ class ReplayModule(Module):
             try:
                 self.outputs[name].publish(value)
             except Exception:
-                # A subscriber's bug is logged, not allowed to stop the replay for the others.
-                logger.exception("Replay subscriber failed", stream=name)
+                # A transport that cannot publish is logged, not allowed to stop the replay
+                # of the other streams. Out.publish logs a subscriber that raises itself.
+                logger.exception("Replay publish failed", stream=name)
 
     def _request_shutdown(self) -> None:
         logger.info("Requesting coordinator shutdown after replay", source=self.config.dataset)
