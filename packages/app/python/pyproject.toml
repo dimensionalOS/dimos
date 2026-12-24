@@ -103,8 +103,7 @@ cuda = [
     "dimos-mapping[mesh]==0.1.0", # Warp, for the marching cubes of MeshModule
 ]
 
-# DDS transport. CycloneDDS has no wheel for Python 3.14 and none for Linux aarch64: there it
-# is built from source (packages/dimos-core/docs/usage/transports/dds.md).
+# DDS transport. Linux arm64 needs a source build (packages/dimos-core/docs/usage/transports/dds.md).
 dds = [
     "dimos-core[dds]==0.1.0",
 ]
