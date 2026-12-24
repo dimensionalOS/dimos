@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from starlette.datastructures import State
 
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
@@ -55,6 +56,71 @@ def test_explicit_port_in_use_fails_without_fallback() -> None:
             assert exc.value.errno == errno.EADDRINUSE
         finally:
             server.stop()
+
+
+@pytest.fixture
+def discovered_server(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    monkeypatch.setattr(app, "state", State())
+    app.state.starting_tools = set()
+    app.state.cap_acquire_timeout = 0.0
+    app.state.cap_registry = MagicMock(spec=CapabilityRegistry)
+    app.state.cap_registry.acquire.return_value = None
+    server = MagicMock()
+    server.rpc.call_sync.return_value = ("ok", lambda: None)
+
+    def module(name: str, *skills: SkillInfo) -> MagicMock:
+        proxy = MagicMock(instance_name=name, remote_name=f"runs/test/modules/{name}")
+        proxy.get_skills.return_value = list(skills)
+        return proxy
+
+    capture = SkillInfo("Camera", "capture", "{}", uses=("imaging",), lifecycle="background")
+    clock = SkillInfo("Clock", "now", "{}")
+    modules = [
+        module("left", capture),
+        module("right", capture),
+        module("Logger"),
+        module("Clock", clock),
+    ]
+    McpServer.on_system_modules(server, modules)
+    return server
+
+
+def test_discovery_lists_deployed_instances_and_empty_modules(
+    discovered_server: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "dimos.core.run_registry.get_most_recent", lambda domain_id: MagicMock(pid=7)
+    )
+    expected = {"left": ["capture"], "right": ["capture"], "Logger": [], "Clock": ["now"]}
+    assert json.loads(McpServer.list_modules(discovered_server))["modules"] == expected
+    assert json.loads(McpServer.server_status(discovered_server))["modules"] == list(expected)
+    response = asyncio.run(
+        handle_request({"method": "tools/list", "id": 1}, app.state.skills, app.state.rpc_calls)
+    )
+    assert response is not None
+    assert [tool["name"] for tool in response["result"]["tools"]] == ["now"]
+
+
+def test_ambiguous_skill_refused_before_acquire_or_dispatch(discovered_server: MagicMock) -> None:
+    def call(name: str) -> dict[str, Any]:
+        request = {"method": "tools/call", "id": 1, "params": {"name": name}}
+        response = asyncio.run(handle_request(request, app.state.skills, app.state.rpc_calls))
+        assert response is not None
+        return response
+
+    # The holder lookup still needs the lifecycle even when the bare name is ambiguous.
+    assert app.state.skills_by_name["capture"].lifecycle == "background"
+    result = call("capture")["result"]
+    discovered_server.rpc.call_sync.assert_not_called()
+    app.state.cap_registry.acquire.assert_not_called()
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert "ambiguous" in text.lower() and "left" in text and "right" in text
+
+    assert call("now")["result"]["content"] == [{"type": "text", "text": "ok"}]
+    discovered_server.rpc.call_sync.assert_called_once_with(
+        "runs/test/modules/Clock/now", ((), {"_mcp_context": {"meta": {}}}), rpc_timeout=None
+    )
 
 
 def test_mcp_module_request_flow() -> None:

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncGenerator, Callable
 import concurrent.futures
 import errno
@@ -66,6 +67,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.state.skills = []
+app.state.module_skills = {}
 app.state.skills_by_name = {}
 app.state.rpc_calls = {}
 app.state.sse_queues = []
@@ -153,6 +155,11 @@ async def _dispatch_tool(
 
     rpc_call = rpc_calls.get(name)
     if rpc_call is None:
+        owners = [owner for owner, names in app.state.module_skills.items() if name in names]
+        if len(owners) > 1:
+            return _jsonrpc_tool_error(
+                req_id, f"Ambiguous tool '{name}' provided by modules: {', '.join(owners)}"
+            )
         logger.warning("MCP tool not found", tool=name)
         return _jsonrpc_tool_error(req_id, f"Tool not found: {name}")
 
@@ -446,41 +453,49 @@ class McpServer(Module):
         # One RPC per module, in parallel: a worker still warming up blocks
         # its call on the langchain import.
         per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
-        app.state.skills = [skill_info for skills in per_module for skill_info in skills]
-        app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
-        app.state.rpc_calls = {
-            skill_info.func_name: RpcCall(
-                None, self.rpc, skill_info.func_name, module.remote_name, []
-            )
-            for module, skills in zip(modules, per_module, strict=True)
-            for skill_info in skills
-        }
+        # Keep every deployment in the inventory, but only advertise and route
+        # skills that a bare tool name identifies unambiguously.
+        counts = Counter(skill.func_name for skills in per_module for skill in skills)
+        module_skills = {}
+        skills_by_name = {}
+        rpc_calls = {}
+        for module, skills in zip(modules, per_module, strict=True):
+            module_skills[module.instance_name] = [skill.func_name for skill in skills]
+            for skill_info in skills:
+                name = skill_info.func_name
+                # Keep main's lifecycle lookup for skills already holding a capability.
+                skills_by_name[name] = skill_info
+                if counts[name] > 1:
+                    continue
+                rpc_calls[name] = RpcCall(
+                    None, self.rpc, name, module.remote_name, [], instance_name=module.instance_name
+                )
+
+        app.state.module_skills = module_skills
+        app.state.skills = [skills_by_name[name] for name in rpc_calls]
+        app.state.skills_by_name = skills_by_name
+        app.state.rpc_calls = rpc_calls
 
     @skill
     def server_status(self) -> str:
         """Get MCP server status: main process PID, deployed modules, and skill count."""
         from dimos.core.run_registry import get_most_recent
 
-        skills: list[SkillInfo] = app.state.skills
-        modules = list(dict.fromkeys(s.class_name for s in skills))
+        modules: dict[str, list[str]] = app.state.module_skills
         entry = get_most_recent(domain_id=self.config.g.domain_id)
         pid = entry.pid if entry else os.getpid()
         return json.dumps(
             {
                 "pid": pid,
-                "modules": modules,
-                "skills": [s.func_name for s in skills],
+                "modules": list(modules),
+                "skills": [name for names in modules.values() for name in names],
             }
         )
 
     @skill
     def list_modules(self) -> str:
         """List deployed modules and their skills."""
-        skills: list[SkillInfo] = app.state.skills
-        modules: dict[str, list[str]] = {}
-        for s in skills:
-            modules.setdefault(s.class_name, []).append(s.func_name)
-        return json.dumps({"modules": modules})
+        return json.dumps({"modules": app.state.module_skills})
 
     @skill
     def agent_send(self, message: str) -> str:
