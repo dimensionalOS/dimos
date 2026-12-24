@@ -258,6 +258,14 @@ class Backend(CompositeResource, Generic[T]):
         finally:
             sub.dispose()
 
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        """Delegate only when metadata alone can determine the selection."""
+        if query.search_vec is not None or query.search_text is not None:
+            return None
+        if any(isinstance(item, PredicateFilter) for item in query.filters):
+            return None
+        return self.metadata_store.try_time_range(query)
+
     def count(self, query: StreamQuery) -> int:
         if query.search_vec:
             return sum(1 for _ in self.iterate(query))

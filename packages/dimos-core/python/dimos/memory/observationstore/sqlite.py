@@ -152,6 +152,7 @@ def _compile_query(
     table: str,
     *,
     join_blob: bool = False,
+    timestamps_only: bool = False,
 ) -> tuple[str, list[Any], list[Filter]]:
     """Compile a StreamQuery to SQL.
 
@@ -160,12 +161,21 @@ def _compile_query(
     """
     prefix = "meta." if join_blob else ""
     if join_blob:
-        select = f'SELECT meta.id, meta.ts, meta.value, meta.pose_x, meta.pose_y, meta.pose_z, meta.pose_qx, meta.pose_qy, meta.pose_qz, meta.pose_qw, json(meta.tags), blob.data FROM "{table}" AS meta JOIN "{table}_blob" AS blob ON blob.id = meta.id'
+        columns = (
+            "meta.id, meta.ts, meta.value, meta.pose_x, meta.pose_y, meta.pose_z, "
+            "meta.pose_qx, meta.pose_qy, meta.pose_qz, meta.pose_qw, json(meta.tags), blob.data"
+        )
+        source = f'"{table}" AS meta JOIN "{table}_blob" AS blob ON blob.id = meta.id'
     else:
-        select = f'SELECT id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, json(tags) FROM "{table}"'
+        columns = (
+            "id, ts, value, pose_x, pose_y, pose_z, pose_qx, pose_qy, pose_qz, pose_qw, json(tags)"
+        )
+        source = f'"{table}"'
+    if timestamps_only:
+        columns = f"{prefix}ts"
 
     where, params, python_filters = _compile_where(query, table, prefix)
-    sql = select + where
+    sql = f"SELECT {columns} FROM {source}{where}"
 
     # ORDER BY
     if query.order_field:
@@ -443,6 +453,21 @@ class SqliteObservationStore(ObservationStore[T]):
         self._tls.query = q
 
         return observations()
+
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        selected, params, python_filters = _compile_query(
+            query, self._name, join_blob=self._join_blobs, timestamps_only=True
+        )
+        if python_filters:
+            return None
+        self.warn_if_unposed(query)
+        # Apply ordering and pagination inside the subquery, before aggregating.
+        sql = f"SELECT MIN(ts), MAX(ts) FROM ({selected})"
+        with self._lock:
+            row = self._conn.execute(sql, params).fetchone()
+        if row[0] is None:
+            raise LookupError("No matching observation")
+        return row[0], row[1]
 
     def count(self, q: StreamQuery) -> int:
         if q.search_vec:

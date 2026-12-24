@@ -536,10 +536,24 @@ class Stream(CompositeResource, Generic[T, O]):
         return next(iter(self.limit(1)), None) is not None
 
     def get_time_range(self) -> tuple[float, float]:
-        """Return (min_ts, max_ts) for matching observations."""
-        first = self.first()
-        last = self.last()
-        return (first.ts, last.ts)
+        """Return the earliest and latest timestamps in this selection, or raise LookupError."""
+        if self.is_live():
+            raise TypeError(".get_time_range() on a live stream would block forever.")
+        if isinstance(self._source, Backend):
+            bounds = self._source.try_time_range(self._query)
+            if bounds is not None:
+                return bounds
+
+        # Replaying or reordering the query can change which rows a predicate selects.
+        timestamps = (obs.ts for obs in self)
+        first = next(timestamps, None)
+        if first is None:
+            raise LookupError("No matching observation")
+        earliest = latest = first
+        for timestamp in timestamps:
+            earliest = min(earliest, timestamp)
+            latest = max(latest, timestamp)
+        return earliest, latest
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes, or None if unknown or the query narrows the stream."""

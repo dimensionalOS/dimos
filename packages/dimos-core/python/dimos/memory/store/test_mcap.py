@@ -765,6 +765,27 @@ def test_time_bound_stops_the_read_of_a_log_time_channel(
         newest = ticks.time_range(-inf, 3.0).last()
         assert (newest.id, newest.ts) == (3, 3.0)
 
+        read.clear()
+        assert ticks.order_by("ts", desc=True).get_time_range() == (0.0, 49.0)
+        assert sorted(read) == [0, 49 * 10**9]
+
+
+def test_get_time_range_preserves_mcap_query_order(tmp_path: Path) -> None:
+    path = tmp_path / "ticks.mcap"
+    _write_ticks(path, [(second * 10**9, 0) for second in range(6)], {})
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        newest_first = ticks.order_by("id", desc=True)
+        assert newest_first.offset(1).limit(2).get_time_range() == (3.0, 4.0)
+        seen: list[float] = []
+
+        def first_two(obs: Observation[bytes]) -> bool:
+            seen.append(obs.ts)
+            return len(seen) <= 2
+
+        assert newest_first.filter(first_two).get_time_range() == (4.0, 5.0)
+        assert seen == [5.0, 4.0, 3.0, 2.0, 1.0, 0.0]
+
 
 def test_time_bound_keeps_matches_that_round_onto_it(tmp_path: Path) -> None:
     path = tmp_path / "epoch.mcap"
@@ -793,3 +814,4 @@ def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
     with McapStore(path=str(path)) as store:
         ticks: Stream[bytes] = store.stream("ticks")
         assert [obs.ts for obs in ticks.time_range(-inf, 3.0)] == [1.0, 2.0]
+        assert ticks.offset(1).get_time_range() == (2.0, 5.0)
