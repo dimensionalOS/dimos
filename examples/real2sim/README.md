@@ -55,7 +55,8 @@ camera stream, places free bodies and stops its own renderer worker.
    For both round objects the pictures show flat central caps. Fit a plane
    inside half of each measured radius. A high count of returns at one
    height may correspond to the vertical side of a cylinder.
-3. `author.py` and `parts.py` author ordinary OpenUSD. They express object
+3. `author.py` uses the [installed authoring helpers](../../docs/usage/real2sim-authoring.md)
+   to write ordinary OpenUSD. The example defines object
    identities, openings, colliders, support relationships, texture
    regions, styles and light groups. Look there for assumptions about
    unseen portions and contact shapes. The initial broken variant and its

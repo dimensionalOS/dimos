@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""OpenUSD authoring functions shared by the pieces of the example bench.
+"""Build editable, named OpenUSD objects in a metric Z-up workspace.
 
 All dimensions are metres. These helpers write ordinary geometry and named
 physics prims. The consumer only needs the published USD and its textures.
@@ -20,34 +20,81 @@ physics prims. The consumer only needs the published USD and its textures.
 
 from __future__ import annotations
 
-from math import cos, pi, sin
-from typing import Any
+from collections.abc import Sequence
+from itertools import pairwise
+from math import cos, degrees, pi, sin
+from pathlib import Path
 
 import mujoco._usd  # noqa: F401  # Register the importer before importing USD.
 import numpy as np
-from pxr import Gf, Sdf, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
+
+from dimos.simulation.scenes.usd_scene import register_spawn_schema
+from dimos.utils.usd_utils.frames import SPAWN_API
+from dimos.utils.usd_utils.pxr import Prim, Stage
 
 Vec = tuple[float, float, float]
 
 
-def transform(stage: Any, path: str, xyz: Vec = (0, 0, 0), yaw: float = 0) -> Any:
+def new_stage() -> Stage:
+    """Start an in-memory Z-up stage in metres, with /world as its default prim."""
+    register_spawn_schema()
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/world").GetPrim())
+    return stage
+
+
+def transform(stage: Stage, path: str, xyz: Vec = (0, 0, 0), yaw: float = 0) -> Prim:
+    """Place an editable group in its parent frame. Yaw is in radians about local Z."""
     prim = UsdGeom.Xform.Define(stage, path)
     prim.AddTranslateOp().Set(Gf.Vec3d(*xyz))
     if yaw:
-        prim.AddRotateZOp().Set(float(np.degrees(yaw)))
+        prim.AddRotateZOp().Set(degrees(yaw))
     return prim.GetPrim()
 
 
-def body(prim: Any, mass_kg: float, center_z: float, inertia: Vec) -> None:
+def spawn(
+    stage: Stage, path: str, xyz: Vec, size: Vec, *, yaw: float = 0, offset: Vec = (0, 0, 0)
+) -> Prim:
+    """Add a Sim2 mount with a guide volume centered at offset in the mount frame."""
+    prim = transform(stage, path, xyz, yaw)
+    prim.AddAppliedSchema(SPAWN_API)
+    guide = UsdGeom.Cube.Define(stage, path + "/volume")
+    guide.CreatePurposeAttr(UsdGeom.Tokens.guide)
+    guide.CreateSizeAttr(1.0)
+    guide.AddTranslateOp().Set(Gf.Vec3d(*offset))
+    guide.AddScaleOp().Set(Gf.Vec3f(*size))
+    return prim
+
+
+def body(
+    prim: Prim,
+    mass_kg: float,
+    center_z: float,
+    inertia: Vec,
+    *,
+    center_xy: tuple[float, float] = (0, 0),
+    principal_axes: tuple[float, float, float, float] = (1, 0, 0, 0),
+) -> None:
+    """Make one free body with local COM (m), principal moments (kg m²) and WXYZ axes."""
     UsdPhysics.RigidBodyAPI.Apply(prim)
     mass = UsdPhysics.MassAPI.Apply(prim)
     mass.CreateMassAttr(mass_kg)
-    mass.CreateCenterOfMassAttr(Gf.Vec3f(0, 0, center_z))
+    mass.CreateCenterOfMassAttr(Gf.Vec3f(*center_xy, center_z))
     mass.CreateDiagonalInertiaAttr(Gf.Vec3f(*inertia))
-    mass.CreatePrincipalAxesAttr(Gf.Quatf(1, 0, 0, 0))
+    mass.CreatePrincipalAxesAttr(Gf.Quatf(*principal_axes))
 
 
-def finish(shape: Any, color: Vec | None) -> None:
+def bind_friction(prim: Prim, material_path: str, dynamic_friction: float) -> None:
+    """Bind a named physics material to a contact or to a group of contacts."""
+    material = UsdShade.Material.Define(prim.GetStage(), material_path)
+    UsdPhysics.MaterialAPI.Apply(material.GetPrim()).CreateDynamicFrictionAttr(dynamic_friction)
+    UsdShade.MaterialBindingAPI.Apply(prim).Bind(material, materialPurpose="physics")
+
+
+def _finish(shape: UsdGeom.Gprim, color: Vec | None) -> None:
     if color is None:
         # The rendering mesh and the contact model can have different detail.
         UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
@@ -56,15 +103,19 @@ def finish(shape: Any, color: Vec | None) -> None:
         shape.CreateDisplayColorAttr([Gf.Vec3f(*color)])
 
 
-def box(stage: Any, path: str, center: Vec, size: Vec, color: Vec | None) -> None:
+def box(stage: Stage, path: str, center: Vec, size: Vec, color: Vec | None) -> None:
+    """Add a full-size box at a local center. Pass linear RGB for a visual or None for contact."""
     prim = UsdGeom.Cube.Define(stage, path)
     prim.CreateSizeAttr(1.0)
     prim.AddTranslateOp().Set(Gf.Vec3d(*center))
     prim.AddScaleOp().Set(Gf.Vec3f(*size))
-    finish(prim, color)
+    _finish(prim, color)
 
 
-def cylinder(stage: Any, path: str, radius: float, lo: float, hi: float, color: Vec | None) -> None:
+def cylinder(
+    stage: Stage, path: str, radius: float, lo: float, hi: float, color: Vec | None
+) -> None:
+    """Add a Z cylinder between lo and hi. Pass linear RGB for a visual or None for contact."""
     if color is not None:
         turned(stage, path, [(lo, radius), (hi, radius)], color)
         return
@@ -73,13 +124,17 @@ def cylinder(stage: Any, path: str, radius: float, lo: float, hi: float, color: 
     prim.CreateHeightAttr(hi - lo)
     prim.CreateRadiusAttr(radius)
     prim.AddTranslateOp().Set(Gf.Vec3d(0, 0, (lo + hi) / 2))
-    finish(prim, color)
+    _finish(prim, color)
 
 
 def turned(
-    stage: Any, path: str, profile: list[tuple[float, float]], color: Vec, ribs: int = 0
+    stage: Stage,
+    path: str,
+    profile: Sequence[tuple[float, float]],
+    color: Vec | None,
+    ribs: int = 0,
 ) -> None:
-    """Surface of revolution, bottom to top as (height, radius) rings."""
+    """Revolve (height, radius) rings from bottom to top. None creates a convex contact."""
     count = 4 * ribs if ribs else 64
     angles = [i * 2 * pi / count for i in range(count)]
     points = []
@@ -112,11 +167,14 @@ def turned(
     mesh.CreateFaceVertexIndicesAttr(
         indices + list(reversed(range(count))) + list(range(len(points) - count, len(points)))
     )
-    finish(mesh, color)
+    _finish(mesh, color)
+    if color is None:
+        UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr("convexHull")
 
 
-def _panel_shape(prim: Any) -> None:
-    """Convert visible unit cubes to meshes for Blender material import."""
+def _panel_shape(prim: Prim) -> None:
+    """Convert visible cubes to meshes for Blender material import."""
+    half = UsdGeom.Cube(prim).GetSizeAttr().Get() / 2
     prim.SetTypeName("Mesh")
     prim.RemoveProperty("size")
     mesh = UsdGeom.Mesh(prim)
@@ -124,8 +182,8 @@ def _panel_shape(prim: Any) -> None:
     # A closed box with sharp edges. Face order is +Z, -Z, -Y, +X, +Y, -X.
     points = [
         (x, y, z)
-        for z in (0.5, -0.5)
-        for x, y in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))
+        for z in (half, -half)
+        for x, y in ((-half, -half), (half, -half), (half, half), (-half, half))
     ]
     axes = [(0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0)]
     mesh.CreatePointsAttr(points)
@@ -137,12 +195,13 @@ def _panel_shape(prim: Any) -> None:
     )
 
 
-def bind_solid_finishes(stage: Any, palette: dict[str, tuple[Vec, float, float]]) -> None:
-    """Share editable Preview Surface finishes, including paper and ink."""
+def bind_solid_finishes(stage: Stage, palette: dict[str, tuple[Vec, float, float]]) -> None:
+    """Bind Preview Surface to solids matching the palette of names to (RGB, roughness, metallic)."""
     materials = {}
-    UsdGeom.Scope.Define(stage, "/world/Looks")
+    looks = str(stage.GetDefaultPrim().GetPath()) + "/Looks"
+    UsdGeom.Scope.Define(stage, looks)
     for name, (color, roughness, metallic) in palette.items():
-        path = "/world/Looks/" + name
+        path = f"{looks}/{name}"
         rgb = Gf.Vec3f(*color)
         material = UsdShade.Material.Define(stage, path)
         shader = UsdShade.Shader.Define(stage, path + "/surface")
@@ -157,15 +216,28 @@ def bind_solid_finishes(stage: Any, palette: dict[str, tuple[Vec, float, float]]
         materials[rgb] = material
     for prim in list(stage.Traverse()):
         colors = prim.GetAttribute("primvars:displayColor").Get()
-        if not colors:
+        if not colors or len(colors) != 1 or colors[0] not in materials:
             continue
         if prim.IsA(UsdGeom.Cube):
             _panel_shape(prim)
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[colors[0]])
 
 
+def sphere_light(
+    stage: Stage, path: str, xyz: Vec, radius: float, exposure: float, color: Vec, *, shadows: bool
+) -> None:
+    """Place a named UsdLux sphere light with linear RGB, unit intensity and exposure in stops."""
+    lamp = UsdLux.SphereLight.Define(stage, path)
+    lamp.AddTranslateOp().Set(Gf.Vec3d(*xyz))
+    lamp.CreateRadiusAttr(radius)
+    lamp.CreateColorAttr(Gf.Vec3f(*color))
+    lamp.CreateIntensityAttr(1)
+    lamp.CreateExposureAttr(exposure)
+    UsdLux.ShadowAPI.Apply(lamp.GetPrim()).CreateShadowEnableAttr(shadows)
+
+
 def painted_face(
-    stage: Any,
+    stage: Stage,
     path: str,
     origin: Vec,
     right: Vec,
@@ -173,8 +245,8 @@ def painted_face(
     asset: str,
     repeat: tuple[float, float] = (1.0, 1.0),
 ) -> None:
-    """An observed, metrically sized surface with a standard UV material."""
-    root = path + "/" + asset.split(".")[0].capitalize() + "Finish"
+    """Add a textured face from its top left, two span vectors, image path and UV repeats."""
+    root = path + "/" + Tf.MakeValidIdentifier(Path(asset).stem.capitalize()) + "Finish"
     shader = UsdShade.Shader.Define(stage, root + "/preview")
     shader.CreateIdAttr("UsdPreviewSurface")
     shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.6)
@@ -221,3 +293,83 @@ def painted_face(
     u, v = repeat
     uv.Set([(0, 0), (u, 0), (u, v), (0, v)] * 2)
     UsdShade.MaterialBindingAPI.Apply(face.GetPrim()).Bind(material)
+
+
+def solid_box(stage: Stage, path: str, center: Vec, size: Vec, color: Vec) -> None:
+    """Pair a visible box with a guide collider at path + '_contact'. Use full side lengths."""
+    box(stage, path, center, size, color)
+    box(stage, path + "_contact", center, size, None)
+
+
+def support(
+    stage: Stage,
+    path: str,
+    top_center: Vec,
+    span: tuple[float, float],
+    thickness: float,
+    color: Vec,
+    *,
+    yaw: float = 0,
+) -> Prim:
+    """Place a slab below a measured top face. The returned frame has its origin on that face."""
+    prim = transform(stage, path, top_center, yaw)
+    solid_box(stage, path + "/top", (0, 0, -thickness / 2), (*span, thickness), color)
+    return prim
+
+
+def open_container(
+    stage: Stage,
+    path: str,
+    bottom_center: Vec,
+    size: Vec,
+    opening: tuple[float, float],
+    floor_thickness: float,
+    color: Vec,
+    *,
+    yaw: float = 0,
+) -> Prim:
+    """Build a flat base and four separate sides from outer XYZ and clear inner XY spans."""
+    prim = transform(stage, path, bottom_center, yaw)
+    width, depth, height = size
+    clear_x, clear_y = opening
+    wall_x, wall_y = (width - clear_x) / 2, (depth - clear_y) / 2
+    solid_box(
+        stage, path + "/base", (0, 0, floor_thickness / 2), (width, depth, floor_thickness), color
+    )
+    z = (floor_thickness + height) / 2
+    side_height = height - floor_thickness
+    for name, sign in (("minus", -1), ("plus", 1)):
+        x = sign * (width - wall_x) / 2
+        y = sign * (depth - wall_y) / 2
+        solid_box(stage, f"{path}/x_{name}", (x, 0, z), (wall_x, clear_y, side_height), color)
+        solid_box(stage, f"{path}/y_{name}", (0, y, z), (width, wall_y, side_height), color)
+    return prim
+
+
+def round_profile(
+    stage: Stage,
+    path: str,
+    xyz: Vec,
+    profile: Sequence[tuple[float, float]],
+    color: Vec,
+    *,
+    contacts: Sequence[tuple[float, float]] | None = None,
+) -> Prim:
+    """Revolve a solid (height, radius) profile with one convex contact per rising segment.
+
+    A second profile can simplify contact detail independently of the visible mesh.
+    Repeat a height to make a radial step. Use positive radii and increasing heights.
+    """
+    prim = transform(stage, path, xyz)
+    turned(stage, path + "/surface", profile, color)
+    for index, (lower, upper) in enumerate(pairwise(profile if contacts is None else contacts)):
+        lo, r0 = lower
+        hi, r1 = upper
+        if lo == hi:
+            continue
+        name = f"{path}/contact_{index}"
+        if r0 == r1:
+            cylinder(stage, name, r0, lo, hi, None)
+        else:
+            turned(stage, name, (lower, upper), None)
+    return prim

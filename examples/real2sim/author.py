@@ -22,13 +22,25 @@ from pathlib import Path
 import shutil
 from typing import Any
 
+import mujoco._usd  # noqa: F401  # Register the importer before importing USD.
 import numpy as np
-from parts import Vec, bind_solid_finishes, body, box, cylinder, painted_face, transform, turned
-from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender
+from pxr import Gf, UsdGeom, UsdRender
 from scipy.spatial.transform import Rotation
 
 from dimos.simulation.scene_assets.fiducial import PrintedTag
-from dimos.simulation.scenes.usd_scene import register_spawn_schema
+from dimos.simulation.scenes.author import (
+    Vec,
+    bind_solid_finishes,
+    body,
+    box,
+    cylinder,
+    new_stage,
+    painted_face,
+    spawn,
+    sphere_light,
+    transform,
+    turned,
+)
 
 # Material choices from fit photos, distinct from the measured shape.
 OAK = (0.485, 0.353, 0.236)
@@ -72,9 +84,7 @@ def mounts(stage: Any, view: Data, floor: float) -> None:
         ("review", view["center"], (0.15, 0.15, 0.15), 0.0),
     ):
         path = "/world/" + name
-        frame = UsdGeom.Xform.Define(stage, path)
-        frame.GetPrim().AddAppliedSchema("DimosSpawnAPI")
-        frame.AddTranslateOp().Set(Gf.Vec3d(*point))
+        frame = UsdGeom.Xform(spawn(stage, path, point, size, offset=(0, 0, offset)))
         if name == "spawn":
             frame.AddRotateZOp().Set(90.0)
         else:
@@ -82,11 +92,6 @@ def mounts(stage: Any, view: Data, floor: float) -> None:
             frame.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(
                 Gf.Quatd(*rot.as_quat(scalar_first=True))
             )
-        guide = UsdGeom.Cube.Define(stage, path + "/volume")
-        guide.CreatePurposeAttr(UsdGeom.Tokens.guide)
-        guide.CreateSizeAttr(1.0)
-        guide.AddTranslateOp().Set(Gf.Vec3d(0, 0, offset))
-        guide.AddScaleOp().Set(Gf.Vec3f(*size))
     fx, cx, cy, _ = view["intrinsics"]
     w, h = view["width"], view["height"]
     camera = UsdGeom.Camera.Define(stage, "/world/review/lens")
@@ -329,27 +334,13 @@ def containers(stage: Any, data: Data, errors: bool) -> None:
     cylinder(stage, path + "/push", r * 0.54, 0.92 * h, h, STEEL)
 
 
-def light(stage: Any, name: str, eye: Vec, exposure: float, color: Vec, shadow: bool) -> None:
-    lamp = UsdLux.SphereLight.Define(stage, "/world/" + name)
-    lamp.AddTranslateOp().Set(Gf.Vec3d(*eye))
-    lamp.CreateRadiusAttr(0.05)
-    lamp.CreateColorAttr(Gf.Vec3f(*color))
-    lamp.CreateIntensityAttr(1)
-    lamp.CreateExposureAttr(exposure)
-    UsdLux.ShadowAPI.Apply(lamp.GetPrim()).CreateShadowEnableAttr(shadow)
-
-
 def write(folder: Path, name: str, data: Data) -> None:
     (folder / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
 
 
 def author(data: Data, survey: Path, folder: Path, textures: Path | None, errors: bool) -> None:
     folder.mkdir(parents=True)
-    register_spawn_schema()
-    stage = Usd.Stage.CreateInMemory()
-    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
-    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/world").GetPrim())
+    stage = new_stage()
     surroundings(stage, data)
     bench(stage, data)
     tray(stage, data, errors)
@@ -368,9 +359,9 @@ def author(data: Data, survey: Path, folder: Path, textures: Path | None, errors
     ):
         groups[key] = []
         for i, eye in enumerate(eyes):
-            name = f"{key}_{i}"
-            light(stage, name, eye, exposure, tint, key == "Window")
-            groups[key].append("/world/" + name)
+            path = f"/world/{key}_{i}"
+            sphere_light(stage, path, eye, 0.05, exposure, tint, shadows=key == "Window")
+            groups[key].append(path)
 
     photos = json.loads((survey / "photos.json").read_bytes())
     fit = photos["fit"]
