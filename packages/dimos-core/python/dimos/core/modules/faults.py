@@ -20,6 +20,7 @@ Faults are set by config, so `dimos run demo-faults` takes them as flags. A dura
 
 import ctypes
 import faulthandler
+from functools import cache
 import os
 from pathlib import Path
 import sys
@@ -34,7 +35,11 @@ from dimos.core.stream import In, Out
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.testing.waiting import wait_until
 
-logger = setup_logger()
+
+@cache
+def _logger() -> Any:
+    return setup_logger()
+
 
 # The tests look for these events in the log of a run.
 START_BEGINS = "Demo module start begins"
@@ -50,7 +55,7 @@ class LoggedModule(Module):
     """Logs its PID when it starts, and when its stop() begins and ends."""
 
     def _log(self, event: str) -> None:
-        logger.info(event, module=type(self).__name__, pid=os.getpid())
+        _logger().info(event, module=type(self).__name__, pid=os.getpid())
 
     def _before_stop(self) -> None:
         """What a subclass does between the two records of stop()."""
@@ -148,7 +153,7 @@ class Faulty(LoggedModule):
             timer.join()
 
     def _on_tick(self, tick: str) -> None:
-        logger.info(TICK_RECEIVED, tick=tick, pid=os.getpid(), thread=threading.get_native_id())
+        _logger().info(TICK_RECEIVED, tick=tick, pid=os.getpid(), thread=threading.get_native_id())
         if self.config.callback_raises:
             raise ValueError(f"Faulty raises in its callback on {tick}")
 

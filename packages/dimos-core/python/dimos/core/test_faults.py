@@ -14,12 +14,14 @@
 
 """Break a real `dimos run demo-faults --daemon` and check what is left of it."""
 
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
 
+import psutil
 import pytest
 from pytest_mock import MockerFixture
 
@@ -110,12 +112,17 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
 ) -> None:
     flags = ("--faulty.hold-gil-after", "2", "--faulty.hold-gil-seconds", "60")
     with terminal_run(tmp_path, "demo-faults", *flags) as run:
-        run.wait_for_record(HOLDING_GIL, pid=run.worker_pid("Faulty"))
-        run.hang_up()
-
-        for module in ("Ticker", "SlowStop", "SlowStart"):
-            run.wait_for_record(STOP_ENDS, timeout=5, module=module)
-        assert run.records(STOP_BEGINS, module="Faulty") == []
+        faulty = psutil.Process(run.worker_pid("Faulty"))
+        run.wait_for_record(HOLDING_GIL, pid=faulty.pid)
+        try:
+            run.hang_up()
+            for module in ("Ticker", "SlowStop", "SlowStart"):
+                run.wait_for_record(STOP_ENDS, timeout=5, module=module)
+            assert run.records(STOP_BEGINS, module="Faulty") == []
+        finally:
+            # Release the deliberately stalled worker before the general cleanup wait.
+            with suppress(psutil.NoSuchProcess):
+                faulty.kill()
 
 
 def test_a_hangup_interrupts_a_blocked_constructor(tmp_path: Path) -> None:

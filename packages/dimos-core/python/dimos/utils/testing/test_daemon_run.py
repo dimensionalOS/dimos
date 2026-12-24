@@ -19,6 +19,7 @@ import sys
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import RUN_SHUTDOWN_TIMEOUT
 from dimos.utils.testing import daemon_run
 
 
@@ -51,3 +52,11 @@ def test_a_bad_registry_entry_still_sweeps_the_run(
         daemon_run.DaemonRun(tmp_path)
 
     sweep.assert_called_once_with("run-id")
+
+
+def test_stop_can_report_escalation_before_the_cli_times_out(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    launch = mocker.patch.object(daemon_run, "run_in_workspace")
+    daemon_run.Run(tmp_path).cli("stop")
+    assert launch.call_args.kwargs["timeout"] > RUN_SHUTDOWN_TIMEOUT

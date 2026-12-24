@@ -28,7 +28,7 @@ from typing import Any
 
 import psutil
 
-from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.constants import HUNG_TEST_TIMEOUT, RUN_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
@@ -152,7 +152,13 @@ class Run:
 
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run a command such as `dimos status` on this run."""
-        return run_in_workspace([*DIMOS, *args], cwd=self.folder, env=self._env, timeout=60)
+        # Allow stop to escalate and report the outcome before killing its CLI.
+        return run_in_workspace(
+            [*DIMOS, *args],
+            cwd=self.folder,
+            env=self._env,
+            timeout=RUN_SHUTDOWN_TIMEOUT + HUNG_TEST_TIMEOUT,
+        )
 
     def call_coordinator(self, method: str, **kwargs: Any) -> None:
         """Call `Coordinator/<method>` and wait until it returns."""
