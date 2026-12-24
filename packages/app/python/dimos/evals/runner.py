@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -123,29 +124,28 @@ class EvalRunner(Configurable):
         with (self.run_dir / "manifest.json").open("x") as stream:
             json.dump(manifest, stream, indent=2, allow_nan=False)
 
-        results: dict[str, EvalResult] = {}
-        runnable: list[EvalCase] = []
-        for case in selected:
-            error = self._preflight(case, agent)
-            if error:
-                results[case.id] = EvalResult(case_id=case.id, error=error)
-            else:
-                runnable.append(case)
-
-        for case in runnable:
-            result = self.run_case(case, agent)
-            logger.info(
-                "eval case done",
-                case=case.id,
-                score=round(result.score, 3),
-                ended_by=result.ended_by or None,
-                error=result.error or None,
-            )
-            results[case.id] = result
-
-        ordered = [results[case_id] for case_id in ids]
-        self._write_artifacts(ordered)
-        return ordered
+        errors = {case.id: self._preflight(case, agent) for case in selected}
+        results: list[EvalResult] = []
+        with (self.run_dir / "results.jsonl").open("w") as rows:
+            for case in selected:
+                if error := errors[case.id]:
+                    result = EvalResult(case_id=case.id, error=error)
+                else:
+                    result = self.run_case(case, agent)
+                results.append(result)
+                # Saved as each case ends, so that a run that is stopped keeps what it finished.
+                rows.write(json.dumps(asdict(result)) + "\n")
+                rows.flush()
+                if not error:
+                    logger.info(
+                        "eval case done",
+                        case=case.id,
+                        score=round(result.score, 3),
+                        ended_by=result.ended_by or None,
+                        error=result.error or None,
+                    )
+        self._write_summary(results)
+        return results
 
     def _preflight(self, case: EvalCase, agent: EvalSubject) -> str:
         """Both sides checked before anything starts: the failure text, or ``""``."""
@@ -232,10 +232,13 @@ class EvalRunner(Configurable):
         score: float = 0.0,
         error: str = "",
     ) -> EvalResult:
+        score = float(score)  # JSON takes no NumPy numbers
+        if not math.isfinite(score):
+            raise ValueError(f"the grade is {score}")
         result = EvalResult(
             case_id=case.id,
             score=score,
-            passed=score >= case.threshold and not error,
+            passed=bool(score >= case.threshold) and not error,
             duration_s=time.monotonic() - t0,
             agent_duration_s=agent_duration_s,
             error=error,
@@ -273,9 +276,7 @@ class EvalRunner(Configurable):
             path.chmod(0o777)
         return path
 
-    def _write_artifacts(self, results: list[EvalResult]) -> None:
-        lines = [json.dumps(asdict(r)) for r in results]
-        (self.run_dir / "results.jsonl").write_text("\n".join(lines) + "\n")
+    def _write_summary(self, results: list[EvalResult]) -> None:
         summary: dict[str, Any] = asdict(summarize(results))
         summary["manifest"] = "manifest.json"
         (self.run_dir / "summary.json").write_text(json.dumps(summary, indent=2))

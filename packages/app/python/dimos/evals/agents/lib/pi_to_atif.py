@@ -180,7 +180,7 @@ class PiToAtif:
         )
         # Pi's input excludes cache traffic: what was sent is the three together.
         self.trajectory.step(
-            message="".join(c["text"] for c in message.content if c["type"] == "text"),
+            message=" ".join(c["text"] for c in message.content if c["type"] == "text"),
             reasoning="\n\n".join(
                 c["thinking"] for c in message.content if c["type"] == "thinking"
             ),
