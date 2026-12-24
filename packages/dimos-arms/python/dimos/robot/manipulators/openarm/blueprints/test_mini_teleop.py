@@ -56,7 +56,8 @@ def test_split_blueprints_pin_default_namespace() -> None:
         teleop_openarm_mini_joycon_leader,
     ):
         solid = bp.solidify() if hasattr(bp, "solidify") else bp
-        assert BlueprintConfigParser(solid).parse([], environ={}).global_config["domain_id"] == ""
+        parsed = BlueprintConfigParser(solid).parse(["--mock-positions", "{}"], environ={})
+        assert parsed.global_config["domain_id"] == ""
 
     follower_parsed = BlueprintConfigParser(teleop_openarm_mini_follower.solidify()).parse(
         [

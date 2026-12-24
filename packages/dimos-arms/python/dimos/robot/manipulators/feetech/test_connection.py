@@ -16,13 +16,50 @@ from typing import Any
 
 import pytest
 
-from dimos.robot.manipulators.feetech.connection import GUARDED_JOINT_FRAME_ID, FeetechConnection
+from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprints import autoconnect
+from dimos.robot.get_all_blueprints import get_by_name
+from dimos.robot.manipulators.feetech.connection import (
+    GUARDED_JOINT_FRAME_ID,
+    DualFeetechConnectionConfig,
+    FeetechConnection,
+)
 from dimos.robot.manipulators.feetech.robot import (
     FeetechBus,
     FeetechMotor,
     FeetechRobot,
     FeetechTrigger,
 )
+
+
+def test_dual_feetech_config_requires_a_port_or_mock_positions() -> None:
+    with pytest.raises(ValueError, match="serial port"):
+        DualFeetechConnectionConfig()
+    with pytest.raises(ValueError, match="serial port"):
+        DualFeetechConnectionConfig(left_serial_port=" ")
+
+    left = DualFeetechConnectionConfig(left_serial_port="/dev/left")
+    assert left.configured_ports(left.serial_ports()) == {"left": "/dev/left"}
+    right = DualFeetechConnectionConfig(left_serial_port=" ", right_serial_port="/dev/right")
+    assert right.configured_ports(right.serial_ports()) == {"right": "/dev/right"}
+    mocked = DualFeetechConnectionConfig(mock_positions={})
+    assert mocked.configured_ports(mocked.serial_ports()) == {}
+
+
+@pytest.mark.parametrize(
+    ("blueprint", "valid"),
+    [
+        ("teleop-openarm-mini-leader", ["--right-serial-port", "/dev/example"]),
+        ("dual-open-yam-leader-connection", ["--mock-positions", "{}"]),
+    ],
+)
+def test_leader_requires_a_port_or_mock_positions(blueprint: str, valid: list[str]) -> None:
+    pytest.importorskip("dimos.registry.hardware", reason="dimos-hardware is not installed")
+    parser = BlueprintConfigParser(autoconnect(get_by_name(blueprint)).solidify())
+    with pytest.raises(BlueprintConfigError, match="serial port"):
+        parser.parse(["--left-serial-port", " "], environ={})
+    parser.parse(valid, environ={})
 
 
 class _Leaders(FeetechConnection):
