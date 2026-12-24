@@ -22,12 +22,20 @@ import pytest
 
 from dimos.agents.blueprints.m20_graph_agent import m20_graph_agent
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder, LiveGraphBuilderConfig
-from dimos.core.coordination.blueprints import ChoiceResolutionError
+from dimos.core.coordination.blueprints import Blueprint, ChoiceResolutionError
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 
 _BLUEPRINTS_PY = Path(__file__).resolve().parent / "m20_graph_agent.py"
+
+
+def _stream_topic(solid: Blueprint, module_name: str, stream_name: str) -> tuple[object, type]:
+    atom = next(item for item in solid.active_blueprints if item.name == module_name)
+    stream = next(item for item in atom.streams if item.name == stream_name)
+    topic = solid.remapping_map.get((module_name, stream_name), stream_name)
+    return topic, stream.type
 
 
 def test_composed_blueprint_joins_m20_and_graph_in_one_run() -> None:
@@ -63,6 +71,13 @@ def test_composed_blueprint_joins_m20_and_graph_in_one_run() -> None:
         == "projection_pose"
     )
     assert solid.remapping_map.get((builder, "color_image"), "color_image") == "color_image"
+    decoder_topic, decoder_type = _stream_topic(solid, "frontcameradecoder", "color_image")
+    assert decoder_topic == "color_image"
+    assert decoder_type is Image
+    for consumer in ("bodyclouddepth", "livegraphbuilder"):
+        topic, stream_type = _stream_topic(solid, consumer, "color_image")
+        assert topic == decoder_topic
+        assert stream_type is decoder_type
 
     names = {atom.name for atom in solid.active_blueprints}
     vendor_names = {atom.name for atom in vendor.active_blueprints}

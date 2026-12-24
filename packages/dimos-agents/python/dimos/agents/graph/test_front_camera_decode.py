@@ -73,6 +73,7 @@ def test_decode_error_recovers_for_the_next_keyframe(decoder: FrontCameraDecoder
     decoder.decode_packet(
         CompressedVideo(data=b"not-a-keyframe", format="h265", frame_id="", ts=1.0)
     )
+    decoder._on_decode_error(RuntimeError("forced decode recovery"))
     decoder.decode_packet(
         CompressedVideo(data=_h265_keyframe(64, 48), format="h265", frame_id="", ts=2.0)
     )

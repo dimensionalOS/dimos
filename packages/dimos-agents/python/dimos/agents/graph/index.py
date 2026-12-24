@@ -55,6 +55,7 @@ class GraphIndex:
         self._jpegs: dict[int, str] = {}
         self._next_id = 0
         self._restored_ids: set[int] = set()
+        self._restored_fallbacks: dict[tuple[int, str], int] = {}
         self._freeze_restored = False
         self._relations_applied = False
         self._captions_unavailable = False
@@ -268,10 +269,11 @@ class GraphIndex:
             self._next_id = max_id + 1
             self._jpegs = {}
             self._restored_ids = set()
+            self._restored_fallbacks = {}
             self._freeze_restored = False
-            self._relations_applied = any(
-                obj.get("relations") for obj in self._objects.values()
-            ) or not any(obj.get("box") for obj in self._objects.values())
+            # A partial save can keep one pair's snippets and omit another.
+            # Boxed objects need a fresh relation pass after reload.
+            self._relations_applied = not any(obj.get("box") for obj in self._objects.values())
             self._captions_unavailable = False
             self._caption_failed = set()
             self._caption_attempts = {}
@@ -650,7 +652,7 @@ class GraphIndex:
         blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
-            if not self._association_blocked(oid):
+            if oid not in taken and not self._association_blocked(oid):
                 self._next_id = max(self._next_id, oid + 1)
                 return oid
             blocked_explicit = True
@@ -703,6 +705,30 @@ class GraphIndex:
             return recovered
         if det.bbox is None and not blocked_explicit:
             return None
+        if blocked_explicit and det.object_id is not None:
+            reused = self._reuse_restored_fallback(int(det.object_id), det.label, taken)
+            if reused is not None:
+                return reused
+        oid = self._allocate_object_id(taken)
+        if blocked_explicit and det.object_id is not None:
+            self._restored_fallbacks[(int(det.object_id), det.label)] = oid
+        return oid
+
+    def _reuse_restored_fallback(self, frozen_id: int, label: str, taken: set[int]) -> int | None:
+        oid = self._restored_fallbacks.get((int(frozen_id), label))
+        if oid is None or oid in taken or oid not in self._objects:
+            return None
+        if self._association_blocked(oid):
+            return None
+        return oid
+
+    def _allocate_object_id(self, taken: set[int]) -> int:
+        while (
+            self._next_id in taken
+            or self._next_id in self._objects
+            or self._association_blocked(self._next_id)
+        ):
+            self._next_id += 1
         oid = self._next_id
         self._next_id += 1
         return oid
@@ -808,6 +834,7 @@ class GraphIndex:
         if obj.get("first_seen") is None:
             obj["first_seen"] = observation.t
         geometry_changed = created and (det.center is not None or det.box is not None)
+        box_changed = False
         if det.center is not None:
             center = _mean_center(obj.get("center"), det.center)
             if obj.get("center") != center:
@@ -817,6 +844,7 @@ class GraphIndex:
             box = _merge_box(obj.get("box"), det.box)
             if obj.get("box") != box:
                 geometry_changed = True
+                box_changed = True
             obj["box"] = box
         if det.bbox is not None:
             obj["bbox"] = [int(value) for value in det.bbox]
@@ -824,7 +852,9 @@ class GraphIndex:
             obj["room"] = dict(det.room)
         if not obj.get("label"):
             obj["label"] = det.label
-        if geometry_changed and not created:
+        # Relations use boxes, labels, and kinds. A median-center shift alone
+        # does not make a visible on/inside snippet stale.
+        if box_changed and not created:
             self._clear_relations_for_locked(oid)
         return geometry_changed
 

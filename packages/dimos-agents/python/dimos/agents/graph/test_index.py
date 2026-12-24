@@ -522,6 +522,50 @@ def test_color_only_boxes_do_not_merge_after_a_pose_jump() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
 
 
+def test_center_shift_keeps_a_relation_when_the_box_is_unchanged() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 1.0, 0.8],
+                    box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                ),
+                GraphDetection(
+                    label="table",
+                    object_id=1,
+                    center=[1.0, 1.0, 0.5],
+                    box=[[0.7, 0.7, 0.4], [1.3, 1.3, 0.7]],
+                ),
+            ],
+        )
+    )
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.02, 1.0, 0.8],
+                    box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                )
+            ],
+        )
+    )
+    assert index.related(0) == ["cup-0 on table-1"]
+    assert index.frame_summary(0)["relations"] == ["cup-0 on table-1"]
+    assert index.describe(0)["box"] == [[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]]
+
+
 def test_label_only_detection_survives_a_frozen_object_id() -> None:
     index = GraphIndex()
     index.ingest_observation(
@@ -544,6 +588,109 @@ def test_label_only_detection_survives_a_frozen_object_id() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
     assert index.describe(0)["frames"] == [0]
     assert index.frame_summary(1)["objects"] == [1]
+
+
+def test_repeated_label_only_detections_reuse_the_frozen_fallback() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    for frame_id in (1, 2, 3):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="oven", object_id=0)],
+            )
+        )
+    snapshot = index.snapshot()
+    assert snapshot["stats"]["n_objects"] == 2
+    assert index.describe(0)["frames"] == [0]
+    assert index.frame_summary(3)["objects"] == [1]
+    assert index.describe(1)["frames"] == [1, 2, 3]
+
+
+def test_frozen_fallback_does_not_take_another_detection_id() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(label="oven", object_id=0),
+                GraphDetection(label="chair", object_id=1, center=[2.0, 0.0, 1.0]),
+            ],
+        )
+    )
+    snapshot = index.snapshot()
+    labels = {int(obj["id"]): obj["label"] for obj in snapshot["objects"]}
+    assert labels[0] == "oven"
+    assert "chair" in labels.values()
+    assert snapshot["stats"]["n_objects"] == 3
+    assert len(snapshot["frames"][-1]["objects"]) == 2
+    chair_id = next(oid for oid, label in labels.items() if label == "chair")
+    assert labels[chair_id] == "chair"
+    assert index.describe(0)["label"] == "oven"
+
+
+def test_partial_relation_save_still_needs_enrichment_after_restore() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 1.0, 0.8],
+                    box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                ),
+                GraphDetection(
+                    label="table",
+                    object_id=1,
+                    center=[1.0, 1.0, 0.5],
+                    box=[[0.7, 0.7, 0.4], [1.3, 1.3, 0.7]],
+                ),
+                GraphDetection(
+                    label="bowl",
+                    object_id=2,
+                    center=[3.0, 1.0, 0.8],
+                    box=[[2.9, 0.9, 0.7], [3.1, 1.1, 0.9]],
+                ),
+                GraphDetection(
+                    label="shelf",
+                    object_id=3,
+                    center=[3.0, 1.0, 0.5],
+                    box=[[2.7, 0.7, 0.4], [3.3, 1.3, 0.7]],
+                ),
+            ],
+        )
+    )
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    restored = GraphIndex()
+    restored.load_snapshot(index.snapshot())
+    assert restored.related(0) == ["cup-0 on table-1"]
+    assert restored.related(2) == []
+    assert restored.needs_enrichment(captions=False, rooms=False) is True
 
 
 def test_caption_pin_keeps_the_newly_arrived_frame() -> None:

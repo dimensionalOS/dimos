@@ -597,6 +597,40 @@ def test_depth_frame_drops_when_projection_pose_times_out(
     assert builder.process_pending() == 1
     assert builder._index.has_frames() is True
     assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(5.0, abs=0.05)
+    assert builder._index.describe(0).get("center") in (None, [])
+
+
+def test_later_projection_pose_keeps_a_queued_color_until_its_pose_arrives(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_depth(_depth(1.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1.0))
+    builder._on_projection_pose(_pose_at(2.0, 2.0))
+    assert builder.process_pending() == 0
+    assert builder._index.has_frames() is False
+    assert len(builder._colors) == 1
+    builder._on_odom(_pose_at(0.0, 1.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.0)
+    assert builder._index.describe(0).get("center") in (None, [])
+
+
+def test_duplicate_delayed_odom_does_not_reset_the_pose_clock(
+    builder: LiveGraphBuilder,
+) -> None:
+    builder._on_slam_odom(
+        Odometry(ts=12.1, frame_id="map", child_frame_id="body", pose=Pose(1.0, 0.0, 0.0))
+    )
+    builder._on_slam_odom(
+        Odometry(ts=12.0, frame_id="map", child_frame_id="body", pose=Pose(0.2, 0.0, 0.0))
+    )
+    builder._on_odom(_pose_at(0.2, 12.0))
+    assert builder._latest_pose is not None
+    assert builder._latest_pose.ts == pytest.approx(12.1)
+    assert builder._latest_pose.x == pytest.approx(1.0, abs=0.05)
 
 
 def test_slam_clock_reset_from_three_seconds_is_accepted(
@@ -677,18 +711,21 @@ def test_shutdown_still_runs_pending_captions(
         }
 
     monkeypatch.setattr("dimos.agents.graph.modules.live_graph.enrich_index", _enrich)
-    builder.ingest_observation(
-        GraphObservation(
-            frame_id=0,
-            t=1.0,
-            color=_color(1.0),
-            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
         )
-    )
-    builder.stop()
-    assert seen["captions"] is True
-    assert callable(seen["should_stop"])
-    assert seen["max_captions"] == 4
+        builder.stop()
+        assert seen["captions"] is True
+        assert callable(seen["should_stop"])
+        assert seen["max_captions"] == 4
+    finally:
+        builder.stop()
 
 
 def test_shutdown_reports_a_missing_caption_key(
@@ -704,18 +741,21 @@ def test_shutdown_reports_a_missing_caption_key(
     )
     monkeypatch.setattr("dimos.agents.graph.captions.openai_api_key", lambda: None)
     monkeypatch.setattr("dimos.agents.graph.modules.live_graph.openai_api_key", lambda: None)
-    builder.ingest_observation(
-        GraphObservation(
-            frame_id=0,
-            t=1.0,
-            color=_color(1.0),
-            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
         )
-    )
-    builder.stop()
-    summary = json.loads(builder.enrich_status() or "{}")
-    assert summary["captions"]["reason"] == "missing_openai_api_key"
-    assert builder._index.frame_summary(0)["caption"] is None
+        builder.stop()
+        summary = json.loads(builder.enrich_status() or "{}")
+        assert summary["captions"]["reason"] == "missing_openai_api_key"
+        assert builder._index.frame_summary(0)["caption"] is None
+    finally:
+        builder.stop()
 
 
 def test_shutdown_saves_when_caption_key_lookup_fails(
@@ -727,26 +767,33 @@ def test_shutdown_saves_when_caption_key_lookup_fails(
         memory_dir=str(tmp_path),
         segment=False,
         enrich=True,
-        enrich_captions=False,
+        enrich_captions=True,
     )
+    lookups = {"n": 0}
 
     def _raise_key() -> str | None:
+        lookups["n"] += 1
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
 
     monkeypatch.setattr("dimos.agents.graph.modules.live_graph.openai_api_key", _raise_key)
-    builder.ingest_observation(
-        GraphObservation(
-            frame_id=0,
-            t=1.0,
-            color=_color(1.0),
-            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+    try:
+        builder.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
         )
-    )
-    builder.stop()
-    restored = builder._index.__class__()
-    assert load_memory(restored, tmp_path) is True
-    assert restored.snapshot()["stats"]["n_frames"] == 1
-    assert restored.search("oven")
+        (tmp_path / "retrieval_index.json").unlink()
+        builder.stop()
+        assert lookups["n"] >= 1
+        restored = builder._index.__class__()
+        assert load_memory(restored, tmp_path) is True
+        assert restored.snapshot()["stats"]["n_frames"] == 1
+        assert restored.search("oven")
+    finally:
+        builder.stop()
 
 
 def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> None:

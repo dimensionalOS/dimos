@@ -525,7 +525,9 @@ class LiveGraphBuilder(Module):
                     self._rollback_pose = optical
                     return
                 pending_ts = float(pending.ts)
-                continues_reset = new_ts + _POSE_DUP_TS_S >= pending_ts and abs(
+                # A second copy of the held sample has the same timestamp.
+                # Confirm a reset only when the next sample advances on that clock.
+                continues_reset = new_ts > pending_ts + _POSE_DUP_TS_S and abs(
                     new_ts - pending_ts
                 ) < abs(new_ts - latest_ts)
                 self._rollback_pose = None
@@ -616,7 +618,10 @@ class LiveGraphBuilder(Module):
                 pose = projected
             if pose is None:
                 later_ready = self._later_color_ready_locked()
-                if later_projection or later_ready:
+                waited_for_pose = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                # A later projection timestamp alone does not prove the later
+                # color arrived. Keep this image until its pose wait ends.
+                if later_ready or waited_for_pose:
                     # This head frame cannot bind, and a later frame can.
                     # Drop it so process_pending can advance with no more traffic.
                     self._colors.popleft()

@@ -22,6 +22,7 @@ from dimos.agents.graph.observation import camera_info_from_intrinsic
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -44,7 +45,15 @@ class _IdentityTf:
         warn: bool = True,
     ) -> Transform:
         del time_point, time_tolerance, forward_tolerance, warn
-        return Transform(frame_id=parent_frame, child_frame_id=child_frame)
+        # Only the optical-from-body lookup is identity. A reversed lookup
+        # shifts the point so a swapped TF call cannot keep the same pixel.
+        if parent_frame == "front_camera_optical" and child_frame == "body":
+            return Transform(frame_id=parent_frame, child_frame_id=child_frame)
+        return Transform(
+            translation=Vector3(10.0, 0.0, 0.0),
+            frame_id=parent_frame,
+            child_frame_id=child_frame,
+        )
 
 
 def _color(ts: float) -> Image:

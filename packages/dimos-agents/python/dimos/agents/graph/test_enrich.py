@@ -90,6 +90,10 @@ def test_apply_rooms_captions_relations_persist(tmp_path: Path) -> None:
     assert restored.frame_summary(0)["caption"] == "A cup sits near a bowl."
     assert restored.describe(0)["room"]["name"] == "room_0"
     assert restored.related(0)
+    assert restored.frame_summary(0)["caption"] == "A cup sits near a bowl."
+    assert restored.needs_enrichment(captions=True, rooms=True) is True
+    enrich_relations(restored, work_dir=tmp_path)
+    assert restored.related(0)
     assert restored.needs_enrichment() is False
 
 
