@@ -264,6 +264,19 @@ def test_unreadable_jpeg_still_loads_and_allows_later_persist(
     assert (tmp_path / "frames" / "1.jpg").is_file()
 
 
+def test_load_ignores_jpeg_for_a_frame_missing_from_the_index(tmp_path: Path) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    (tmp_path / "frames" / "9.jpg").write_bytes(b"leftover-jpeg")
+
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.look_frames(frame_ids=[9], k=1)[0]["error"] == "unknown frame_id 9"
+    assert restored.frame_jpeg_b64(9) == ""
+    assert restored.look_frames(oid=0, k=1)[0]["image_b64"]
+
+
 def test_incomplete_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     frames = tmp_path / "frames"
     frames.mkdir()

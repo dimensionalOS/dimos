@@ -30,6 +30,7 @@ from dimos.agents.graph.observation import intrinsic_from_camera_info, pose_from
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -71,6 +72,7 @@ class BodyCloudDepth(Module):
     color_image: In[Image]
     tf: In[TFMessage]
     sparse_depth: Out[Image]
+    projection_pose: Out[PoseStamped]
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)
@@ -80,6 +82,8 @@ class BodyCloudDepth(Module):
         self._info: CameraInfo | None = None
         self._tf_lookup: Any = None
         self._poses: deque[tuple[float, float, NDArray[np.float64]]] = deque(maxlen=_POSE_BUFFER)
+        self._pose_msgs: deque[tuple[float, PoseStamped]] = deque(maxlen=_POSE_BUFFER)
+        self._projection_pose: PoseStamped | None = None
         self._mono: Callable[[], float] = time.monotonic
 
     @rpc
@@ -104,9 +108,12 @@ class BodyCloudDepth(Module):
             self._cloud_received_mono = self._mono()
 
     def _on_odom(self, odom: Odometry) -> None:
-        pose = pose_matrix(pose_from_odom(odom))
+        stamped = pose_from_odom(odom)
+        pose = pose_matrix(stamped)
         with self._lock:
-            self._poses.append((float(odom.ts), self._mono(), pose))
+            received = self._mono()
+            self._poses.append((float(odom.ts), received, pose))
+            self._pose_msgs.append((received, stamped))
 
     def _on_info(self, info: CameraInfo) -> None:
         with self._lock:
@@ -114,8 +121,19 @@ class BodyCloudDepth(Module):
 
     def _on_color(self, color: Image) -> None:
         depth = self.project_for_color(color)
-        if depth is not None:
-            self.sparse_depth.publish(depth)
+        if depth is None:
+            return
+        self.sparse_depth.publish(depth)
+        pose = self._projection_pose
+        if pose is not None:
+            self.projection_pose.publish(
+                PoseStamped(
+                    float(color.ts),
+                    pose.frame_id,
+                    position=pose.position,
+                    orientation=pose.orientation,
+                )
+            )
 
     def project_for_color(self, color: Image) -> Image | None:
         """Return DEPTH16 millimetres for ``color``, or None when projection cannot run."""
@@ -125,6 +143,8 @@ class BodyCloudDepth(Module):
             info = self._info
             received = self._cloud_received_mono
             poses = list(self._poses)
+            pose_msgs = list(self._pose_msgs)
+        self._projection_pose = _nearest_pose_msg_by_receive(pose_msgs, now)
         if cloud is None or info is None:
             return None
         if (now - received) > float(self.config.cloud_max_age_s):
@@ -226,6 +246,22 @@ def _nearest_pose_by_receive(
     best_pose = poses[0][2]
     best_dt = abs(poses[0][1] - recv_mono)
     for _msg_ts, recv, pose in poses[1:]:
+        dt = abs(recv - recv_mono)
+        if dt < best_dt:
+            best_dt = dt
+            best_pose = pose
+    return best_pose
+
+
+def _nearest_pose_msg_by_receive(
+    poses: list[tuple[float, PoseStamped]],
+    recv_mono: float,
+) -> PoseStamped | None:
+    if not poses:
+        return None
+    best_pose = poses[0][1]
+    best_dt = abs(poses[0][0] - recv_mono)
+    for recv, pose in poses[1:]:
         dt = abs(recv - recv_mono)
         if dt < best_dt:
             best_dt = dt

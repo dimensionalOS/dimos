@@ -177,20 +177,37 @@ class GraphIndex:
     def objects_records(self) -> list[dict[str, Any]]:
         """Compact object rows for the offline places/relations writers."""
         with self._lock:
-            rows: list[dict[str, Any]] = []
-            for oid, obj in sorted(self._objects.items()):
-                row: dict[str, Any] = {
-                    "id": int(oid),
-                    "label": obj.get("label"),
-                    "kind": obj.get("kind") or "object",
-                    "center": obj.get("center"),
-                }
-                if obj.get("box") is not None:
-                    row["box"] = obj.get("box")
-                if obj.get("room"):
-                    row["room"] = dict(obj["room"])
-                rows.append(row)
-            return rows
+            return self._objects_records_locked()
+
+    def relation_snapshot(self) -> tuple[list[dict[str, Any]], int]:
+        """Object rows and generation captured in one lock."""
+        with self._lock:
+            return self._objects_records_locked(), int(self._generation)
+
+    def mark_relations_stale(self) -> None:
+        """Keep relation enrichment pending after a write raced with ingest."""
+        with self._lock:
+            self._relations_applied = False
+
+    def live_object_ids(self) -> set[int]:
+        with self._lock:
+            return set(self._objects)
+
+    def _objects_records_locked(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for oid, obj in sorted(self._objects.items()):
+            row: dict[str, Any] = {
+                "id": int(oid),
+                "label": obj.get("label"),
+                "kind": obj.get("kind") or "object",
+                "center": obj.get("center"),
+            }
+            if obj.get("box") is not None:
+                row["box"] = obj.get("box")
+            if obj.get("room"):
+                row["room"] = dict(obj["room"])
+            rows.append(row)
+        return rows
 
     def mark_captions_unavailable(self) -> None:
         """Stop requiring captions after captioning cannot run."""
@@ -206,7 +223,9 @@ class GraphIndex:
                 captions
                 and not self._captions_unavailable
                 and any(
-                    not frame.get("caption") and int(frame_id) not in self._caption_failed
+                    not frame.get("caption")
+                    and int(frame_id) not in self._caption_failed
+                    and int(frame_id) in self._jpegs
                     for frame_id, frame in self._frames.items()
                 )
             )
@@ -290,6 +309,8 @@ class GraphIndex:
 
     def frame_jpeg_b64(self, frame_id: int) -> str:
         with self._lock:
+            if int(frame_id) not in self._frames:
+                return ""
             return self._jpegs.get(int(frame_id), "")
 
     def jpeg_items(self) -> dict[int, str]:
@@ -485,7 +506,10 @@ class GraphIndex:
         out: list[dict[str, Any]] = []
         with self._lock:
             for frame_id in ids:
-                frame = self._frames.get(frame_id) or {}
+                frame = self._frames.get(frame_id)
+                if frame is None:
+                    out.append({"frame_id": frame_id, "error": f"unknown frame_id {frame_id}"})
+                    continue
                 jpeg = self._jpegs.get(frame_id)
                 row: dict[str, Any] = {
                     "frame_id": frame_id,

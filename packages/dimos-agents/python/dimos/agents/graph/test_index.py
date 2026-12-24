@@ -574,6 +574,60 @@ def test_trim_deletes_objects_with_no_remaining_frames() -> None:
     assert snapshot["objects"][0]["label"] == "bowl"
 
 
+def test_frames_without_jpegs_do_not_keep_captions_pending() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    index.apply_rooms({0: {"id": 0, "name": "room_0"}})
+    index.apply_relations([])
+    assert index.needs_enrichment(captions=True, rooms=True) is False
+
+
+def test_unknown_frame_does_not_return_a_leftover_jpeg() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    index.restore_jpegs({0: index.frame_jpeg_b64(0), 9: "bGVmdG92ZXI="})
+    looked = index.look_frames(frame_ids=[9], k=1)
+    assert looked[0]["error"] == "unknown frame_id 9"
+    assert "image_b64" not in looked[0]
+    assert index.frame_jpeg_b64(9) == ""
+
+
+def test_relation_snapshot_reads_records_and_generation_together() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 0.0, 1.0],
+                    box=[[0.9, -0.1, 0.9], [1.1, 0.1, 1.1]],
+                )
+            ],
+        )
+    )
+    records, generation = index.relation_snapshot()
+    assert generation == index.generation()
+    assert records[0]["id"] == 0
+    assert records[0]["box"] is not None
+
+
 def test_sparsify_depth_keeps_strided_samples() -> None:
     depth = np.arange(16, dtype=np.uint16).reshape(4, 4) + 1000
     image = Image.from_numpy(depth, format=ImageFormat.DEPTH16, ts=0.0)

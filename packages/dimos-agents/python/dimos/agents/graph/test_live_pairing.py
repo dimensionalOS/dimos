@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.agents.graph.memory_store import load_memory
 from dimos.agents.graph.modules.live_graph import LiveGraphBuilder
 from dimos.agents.graph.observation import (
     GraphDetection,
@@ -513,6 +514,124 @@ def test_delayed_odom_does_not_replace_a_newer_slam_pose(
     builder._on_color(_color(2.0))
     assert builder.process_pending() == 1
     assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(2.0, abs=0.05)
+
+
+def test_projection_pose_wins_over_a_later_odom_update(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_projection_pose(_pose_at(0.0, 1.0))
+    builder._on_odom(_pose_at(5.0, 1.1))
+    builder._on_depth(_depth(1.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(1.0))
+    assert builder.process_pending() == 1
+    assert builder._index.describe(0)["center"][0] == pytest.approx(0.0, abs=0.2)
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(0.0, abs=0.05)
+
+
+def test_restarted_pose_clock_replaces_a_future_sample(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_slam_odom(
+        Odometry(ts=100.0, frame_id="map", child_frame_id="body", pose=Pose(4.0, 0.0, 0.0))
+    )
+    builder._on_odom(_pose_at(1.0, 1.0))
+    builder._on_depth(_depth(2.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(2.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_shutdown_still_runs_pending_captions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=False,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=True,
+    )
+    seen: dict[str, object] = {}
+
+    def _enrich(index: object, **kwargs: object) -> dict[str, object]:
+        del index
+        seen.update(kwargs)
+        return {
+            "rooms": {"ran": True, "n_objects": 0},
+            "relations": {"ran": True, "n_edges": 0},
+            "captions": {"ran": True, "n_captions": 1},
+        }
+
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.enrich_index", _enrich)
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    builder.stop()
+    assert seen["captions"] is True
+    assert seen["should_stop"] is None
+    assert seen["max_captions"] == 0
+
+
+def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> None:
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    builder.stop()
+    newer = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    try:
+        assert newer.restore_memory() is True
+        newer.ingest_observation(
+            GraphObservation(
+                frame_id=1,
+                t=2.0,
+                color=_color(2.0),
+                detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+            )
+        )
+        builder._index.ingest_observation(
+            GraphObservation(
+                frame_id=2,
+                t=3.0,
+                color=_color(3.0),
+                detections=[GraphDetection(label="cup", object_id=2, center=[2.0, 0.0, 1.0])],
+            )
+        )
+        assert builder._persist() is None
+    finally:
+        newer.stop()
+    restored = builder._index.__class__()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 2
+    assert restored.search("bowl")
+    assert restored.search("cup") == []
 
 
 def test_rpc_ingest_advances_the_live_frame_id(builder: LiveGraphBuilder) -> None:

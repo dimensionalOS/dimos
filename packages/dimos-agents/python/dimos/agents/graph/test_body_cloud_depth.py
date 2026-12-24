@@ -20,6 +20,7 @@ import pytest
 from dimos.agents.graph.modules.body_cloud_depth import BodyCloudDepth
 from dimos.agents.graph.observation import camera_info_from_intrinsic
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -146,3 +147,25 @@ def test_delayed_cloud_keeps_a_stationary_point_while_the_robot_moves(
     assert int(depth.data[4, 4]) == 0
     assert int(depth.data[4, 1]) == 1200
     assert depth.ts == pytest.approx(1_700_000_000.0)
+
+
+def test_color_publishes_the_pose_used_for_projection(
+    projector: BodyCloudDepth,
+) -> None:
+    clock = _Clock()
+    projector.set_clock(clock)
+    projector._on_odom(_odom(0.0, ts=1.0))
+    cloud = PointCloud2.from_numpy(
+        np.array([[0.0, 0.0, 1.2]], dtype=np.float64),
+        frame_id="body",
+        timestamp=1.0,
+    )
+    projector._on_cloud(cloud)
+    clock.now = 10.2
+    projector._on_odom(_odom(0.5, ts=1.2))
+    poses: list[PoseStamped] = []
+    projector.projection_pose.subscribe(poses.append)
+    projector._on_color(_color(2.0))
+    assert len(poses) == 1
+    assert poses[0].ts == pytest.approx(2.0)
+    assert poses[0].x == pytest.approx(0.5)

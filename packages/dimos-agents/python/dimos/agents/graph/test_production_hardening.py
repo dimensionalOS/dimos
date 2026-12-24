@@ -97,6 +97,7 @@ def _stub_inputs(module: LiveGraphBuilder, monkeypatch: pytest.MonkeyPatch) -> N
         module.odom,
         module.slam_odom,
         module.sparse_depth,
+        module.projection_pose,
         module.color_camera_info,
         module.depth_camera_info,
     ):

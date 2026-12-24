@@ -41,6 +41,7 @@ RoomsBackend = Literal["stream", "skip"]
 
 _ROOM_LINK_M = 3.0
 _CAPTION_RETRY_LIMIT = 3
+_RELATION_RETRY_LIMIT = 3
 
 
 def enrich_rooms(index: GraphIndex) -> dict[str, Any]:
@@ -213,9 +214,6 @@ def enrich_relations(
     work_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run box relations on live object 3D boxes and copy snippets back."""
-    records = index.objects_records()
-    boxed = [row for row in records if row.get("box") is not None]
-    generation = index.generation()
     owns_dir = work_dir is None
     root = work_dir or Path(tempfile.mkdtemp(prefix="graph-enrich-rel-"))
     try:
@@ -223,10 +221,6 @@ def enrich_relations(
         places_dir = root / "moshi-places"
         objects_dir.mkdir(parents=True, exist_ok=True)
         places_dir.mkdir(parents=True, exist_ok=True)
-        (objects_dir / "objects.json").write_text(
-            json.dumps({"records": records}, indent=1),
-            encoding="utf-8",
-        )
         # build_relations optionally updates scene-both.json; seed an empty one.
         scene_path = places_dir / "scene-both.json"
         if not scene_path.is_file():
@@ -237,29 +231,63 @@ def enrich_relations(
                 ),
                 encoding="utf-8",
             )
-        if not boxed:
-            (objects_dir / "relations.json").write_text(
-                json.dumps({"edges": []}, indent=1),
+        records: list[dict[str, Any]] = []
+        boxed: list[dict[str, Any]] = []
+        generation = 0
+        edges: list[dict[str, Any]] = []
+        rel_sum: dict[str, Any] = {}
+        n_snippets = 0
+        for _attempt in range(_RELATION_RETRY_LIMIT):
+            records, generation = index.relation_snapshot()
+            boxed = [row for row in records if row.get("box") is not None]
+            (objects_dir / "objects.json").write_text(
+                json.dumps({"records": records}, indent=1),
                 encoding="utf-8",
             )
-            index.apply_relations([], generation=generation)
-            return {
-                "ran": True,
-                "n_edges": 0,
-                "n_boxed": 0,
-                "reason": "no_3d_boxes",
-                "work_dir": str(root),
-            }
-        rel_sum = build_relations(objects_dir, places_dir)
-        edges_path = objects_dir / "relations.json"
-        edges = []
-        if edges_path.is_file():
-            payload = json.loads(edges_path.read_text(encoding="utf-8"))
-            edges = list(payload.get("edges") or [])
-        n_snippets = index.apply_relations(edges, generation=generation)
+            if not boxed:
+                (objects_dir / "relations.json").write_text(
+                    json.dumps({"edges": []}, indent=1),
+                    encoding="utf-8",
+                )
+                n_snippets = index.apply_relations([], generation=generation)
+                if index.generation() == generation:
+                    return {
+                        "ran": True,
+                        "n_edges": 0,
+                        "n_boxed": 0,
+                        "reason": "no_3d_boxes",
+                        "work_dir": str(root),
+                    }
+                continue
+            rel_sum = build_relations(objects_dir, places_dir)
+            edges_path = objects_dir / "relations.json"
+            edges = []
+            if edges_path.is_file():
+                payload = json.loads(edges_path.read_text(encoding="utf-8"))
+                edges = list(payload.get("edges") or [])
+            n_snippets = index.apply_relations(edges, generation=generation)
+            if index.generation() == generation:
+                return {
+                    "ran": True,
+                    "n_edges": int(rel_sum.get("n_edges") or len(edges)),
+                    "n_snippets": n_snippets,
+                    "n_boxed": len(boxed),
+                    "work_dir": str(root) if owns_dir else str(work_dir),
+                }
+        live = index.live_object_ids()
+        kept = [
+            edge
+            for edge in edges
+            if all(
+                value is None or int(value) in live for value in (edge.get("a"), edge.get("b"))
+            )
+        ]
+        n_snippets = index.apply_relations(kept)
+        if index.generation() != generation:
+            index.mark_relations_stale()
         return {
             "ran": True,
-            "n_edges": int(rel_sum.get("n_edges") or len(edges)),
+            "n_edges": int(rel_sum.get("n_edges") or len(kept)),
             "n_snippets": n_snippets,
             "n_boxed": len(boxed),
             "work_dir": str(root) if owns_dir else str(work_dir),

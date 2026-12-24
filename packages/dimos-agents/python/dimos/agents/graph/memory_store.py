@@ -108,6 +108,7 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
         raise ValueError(f"unsupported index schema {payload.get('schema')!r}")
     if payload.get("schema") is None and not (payload.get("frames") or payload.get("objects")):
         raise ValueError("memory index is incomplete")
+    keep = {int(frame["frame_id"]) for frame in payload.get("frames") or []}
     jpegs: dict[int, str] = {}
     frames_dir = directory / FRAMES_DIR
     if frames_dir.is_dir():
@@ -115,6 +116,8 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
             try:
                 frame_id = int(jpeg_path.stem)
             except ValueError:
+                continue
+            if frame_id not in keep:
                 continue
             try:
                 jpeg_bytes = jpeg_path.read_bytes()

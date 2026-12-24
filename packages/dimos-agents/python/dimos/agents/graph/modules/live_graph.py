@@ -62,6 +62,7 @@ _DEPTH_TS_TOL_S = 1e-6
 _DEPTH_WAIT_S = 0.5
 _POSE_RECV_TOL_S = 1.0
 _POSE_DUP_TS_S = 1e-6
+_POSE_RESET_S = 1.0
 _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
@@ -107,6 +108,7 @@ class LiveGraphBuilder(Module):
     odom: In[PoseStamped]
     slam_odom: In[Odometry]
     sparse_depth: In[Image]
+    projection_pose: In[PoseStamped]
     color_camera_info: In[CameraInfo]
     depth_camera_info: In[CameraInfo]
     tf: In[TFMessage]
@@ -121,6 +123,9 @@ class LiveGraphBuilder(Module):
         self._colors: deque[tuple[float, Image, PoseStamped | None]] = deque(maxlen=_BUFFER_LIMIT)
         self._poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
         self._depths: deque[tuple[float, Image]] = deque(maxlen=_BUFFER_LIMIT)
+        self._projection_poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
+        self._saw_projection_pose = False
+        self._persist_closed = False
         self._color_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
         self._depth_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
         self._latest_color_k: NDArray[np.float64] | None = None
@@ -161,6 +166,7 @@ class LiveGraphBuilder(Module):
         self.register_disposable(Disposable(self.odom.subscribe(self._on_odom)))
         self.register_disposable(Disposable(self.slam_odom.subscribe(self._on_slam_odom)))
         self.register_disposable(Disposable(self.sparse_depth.subscribe(self._on_depth)))
+        self.register_disposable(Disposable(self.projection_pose.subscribe(self._on_projection_pose)))
         self.register_disposable(
             Disposable(self.color_camera_info.subscribe(self._on_color_camera_info))
         )
@@ -211,11 +217,12 @@ class LiveGraphBuilder(Module):
                 and (enrich is None or not enrich.is_alive())
                 and not ingest_alive
             ):
-                self.enrich_memory()
+                self._run_enrich(shutdown=True)
+            self._persist_closed = True
             if ingest_alive:
                 logger.warning("graph ingest still running after stop; skip concurrent persist")
             elif self._restore_loaded or self._index.has_frames():
-                self._persist()
+                self._persist(force=True)
         finally:
             super().stop()
 
@@ -263,6 +270,9 @@ class LiveGraphBuilder(Module):
     @rpc
     def enrich_memory(self) -> str:
         """Fill rooms, captions, and relations from the current index snapshot."""
+        return self._run_enrich(shutdown=False)
+
+    def _run_enrich(self, *, shutdown: bool) -> str:
         if not self.config.enrich:
             return json_dumps({"ran": False, "reason": "enrich_disabled"})
         with self._enrich_lock:
@@ -270,7 +280,9 @@ class LiveGraphBuilder(Module):
             if rooms_backend not in {"stream", "skip"}:
                 rooms_backend = "stream"
             generation = self._ingest_generation
-            captions_enabled = self.config.enrich_captions and not self._stop.is_set()
+            captions_enabled = self.config.enrich_captions and (
+                shutdown or not self._stop.is_set()
+            )
             rooms_enabled = rooms_backend != "skip"
             captions_only = (
                 captions_enabled
@@ -283,8 +295,8 @@ class LiveGraphBuilder(Module):
                 rooms=rooms_enabled and not captions_only,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
                 relations=not captions_only,
-                max_captions=_ENRICH_CAPTION_BATCH,
-                should_stop=self._stop.is_set,
+                max_captions=0 if shutdown else _ENRICH_CAPTION_BATCH,
+                should_stop=None if shutdown else self._stop.is_set,
             )
             self._last_enrich = summary
             self._last_enrich_mono = time.monotonic()
@@ -459,10 +471,10 @@ class LiveGraphBuilder(Module):
         self._work.set()
 
     def _store_pose_locked(self, optical: PoseStamped) -> None:
-        if self._latest_pose is not None and float(optical.ts) + _POSE_DUP_TS_S < float(
-            self._latest_pose.ts
-        ):
-            return
+        if self._latest_pose is not None:
+            skew = float(self._latest_pose.ts) - float(optical.ts)
+            if skew > _POSE_DUP_TS_S and skew <= _POSE_RESET_S:
+                return
         self._latest_pose = optical
         self._poses.append((time.monotonic(), optical))
         self._drop_stale_locked()
@@ -472,6 +484,16 @@ class LiveGraphBuilder(Module):
             return
         with self._lock:
             self._depths.append((time.monotonic(), depth))
+            self._drop_stale_locked()
+        self._work.set()
+
+    def _on_projection_pose(self, pose: PoseStamped) -> None:
+        if self._stop.is_set():
+            return
+        optical = self._optical_pose(pose)
+        with self._lock:
+            self._saw_projection_pose = True
+            self._projection_poses.append((time.monotonic(), optical))
             self._drop_stale_locked()
         self._work.set()
 
@@ -512,6 +534,17 @@ class LiveGraphBuilder(Module):
                 return None
             color_recv, color, bound_pose = self._colors[0]
             pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
+            projected = _match_exact(self._projection_poses, float(color.ts))
+            if projected is not None:
+                pose = projected
+            elif self._saw_projection_pose:
+                later_projection = any(
+                    float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
+                    for item in self._projection_poses
+                )
+                waited_projection = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                if not later_projection and not waited_projection:
+                    return None
             if pose is None:
                 return None
             depth = _match_exact(self._depths, float(color.ts))
@@ -524,8 +557,11 @@ class LiveGraphBuilder(Module):
                 if not later_depth and not waited:
                     return None
             self._colors.popleft()
-            _pop_pose(self._poses, pose)
-            _drop_older_poses(self._poses, float(pose.ts))
+            if projected is not None:
+                _pop_exact(self._projection_poses, float(color.ts))
+            else:
+                _pop_pose(self._poses, pose)
+                _drop_older_poses(self._poses, float(pose.ts))
             if depth is not None:
                 _pop_exact(self._depths, float(color.ts))
             color_info = _pop_match(self._color_infos, float(color.ts))
@@ -606,8 +642,10 @@ class LiveGraphBuilder(Module):
                 )
         return self._segmenter
 
-    def _persist(self) -> Path | None:
+    def _persist(self, *, force: bool = False) -> Path | None:
         if not self.config.persist or self._restore_failed:
+            return None
+        if self._persist_closed and not force:
             return None
         return save_memory(self._index, self._memory_dir)
 
@@ -616,6 +654,7 @@ class LiveGraphBuilder(Module):
         _drop_stale_buf(self._colors, now)
         _drop_stale_buf(self._poses, now)
         _drop_stale_buf(self._depths, now)
+        _drop_stale_buf(self._projection_poses, now)
         _drop_stale_buf(self._color_infos, now)
         _drop_stale_buf(self._depth_infos, now)
 
