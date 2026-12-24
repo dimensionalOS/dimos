@@ -192,10 +192,9 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             with self._publisher_lock:
                 # A stop may have overtaken this command during encoding. Check
                 # inside the same critical section that orders the puts.
-                if cancelled is not None and cancelled():
-                    return
                 publisher = self._get_publisher(key_expr, qos)
-                publisher.put(message)
+                if cancelled is None or not cancelled():
+                    publisher.put(message)
         except Exception:
             if _raise_on_error.get():
                 raise

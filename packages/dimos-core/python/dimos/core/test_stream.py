@@ -18,6 +18,7 @@ import threading
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -28,7 +29,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out, RemoteOut, Transport
 from dimos.core.testing import MockRobotClient
-from dimos.core.transport import LCMTransport, pLCMTransport
+from dimos.core.transport import LCMTransport, ZenohTransport, pLCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -459,6 +460,34 @@ def test_a_cancelled_drive_waiting_for_the_transport_is_skipped() -> None:
     finally:
         unsubscribe()
     assert sent == [0]
+
+
+def test_cancellation_during_transport_startup_skips_the_drive(mocker: MockerFixture) -> None:
+    stopped = threading.Event()
+    drive = Twist(linear=[1.0, 0.0, 0.0])
+    lcm = LCMTransport[Twist]("speed", Twist)
+    mocker.patch.object(lcm, "start", side_effect=stopped.set)
+    send = mocker.patch.object(lcm.lcm, "publish_bytes")
+    Out(Twist, "speed", transport=lcm).publish(drive, cancelled=stopped.is_set)
+    assert stopped.is_set()
+    send.assert_not_called()
+
+    stopped.clear()
+    pool = mocker.Mock()
+    publisher = mocker.Mock()
+
+    def declare(*args: object, **kwargs: object) -> MagicMock:
+        stopped.set()
+        return publisher
+
+    pool.acquire.return_value.declare_publisher.side_effect = declare
+    zenoh = ZenohTransport("speed", Twist, session_pool=pool)
+    try:
+        Out(Twist, "speed", transport=zenoh).publish(drive, cancelled=stopped.is_set)
+        assert stopped.is_set()
+        publisher.put.assert_not_called()
+    finally:
+        zenoh.stop()
 
 
 def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(mocker: MockerFixture) -> None:

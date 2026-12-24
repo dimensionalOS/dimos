@@ -192,9 +192,9 @@ class LCMTransport(PubSubTransport[T]):
         # A slow drive encoder must not hold up the watchdog's stop.
         encoded = self.lcm.encode(cast("DimosMsg", value), self.topic)
         with stream._send_lock:
+            if not self._started:
+                self.start()
             if not cancelled():
-                if not self._started:
-                    self.start()
                 self.lcm.publish_bytes(self.topic, encoded)
 
     def subscribe(
