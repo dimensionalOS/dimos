@@ -30,8 +30,9 @@ import typer
 
 from dimos.cli.commands.record import stop_recorders
 from dimos.cli.environment import set_domain_env
-from dimos.constants import CONFIG_DIR, LOG_DIR
+from dimos.constants import CONFIG_DIR, LOG_DIR, RUN_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
+from dimos.core.coordination.process_lifecycle import has_run_processes
 from dimos.core.daemon import (
     DAEMON_STATUS_FD_ENV,
     detach_stdio,
@@ -813,10 +814,12 @@ def restart(
     if not ok:
         raise typer.Exit(1)
 
-    # Wait for the old process to fully exit so ports are released.
-    for _ in range(20):  # up to 2s
-        if not entry.is_alive():
-            break
+    # After SIGKILL the watchdog may still be stopping hardware in the old workers.
+    deadline = time.monotonic() + RUN_SHUTDOWN_TIMEOUT
+    while entry.is_alive() or has_run_processes(entry.run_id):
+        if time.monotonic() >= deadline:
+            typer.echo(f"Cannot restart: processes from {entry.run_id} are still running", err=True)
+            raise typer.Exit(1)
         time.sleep(0.1)
 
     # Preserve the run's original working directory and domain ID so restarting from

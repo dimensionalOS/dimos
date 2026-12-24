@@ -295,10 +295,14 @@ class PythonWorker:
         of them is undeployed or was only being deployed.
         """
         if self.has_exited and not is_pid_alive(self.started_pid):
-            # The pipe send may still be returning on the deployer's thread.
-            # Only the final snapshot needs to wait for its outcome.
-            with self._deployment_lock:
-                return list(self._instance_names.values())
+            # A send or a rejection may still be returning on the deployer's
+            # thread. Only the final snapshot needs to wait for its outcome.
+            # A forked descendant could keep the dead worker's pipe open.
+            if self._deployment_lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
+                try:
+                    return list(self._instance_names.values())
+                finally:
+                    self._deployment_lock.release()
         return list(self._instance_names.values())
 
     def reserve_slot(self) -> None:
@@ -342,18 +346,17 @@ class PythonWorker:
             with self._lock:
                 if self._stop_requested:
                     raise RuntimeError("Cannot deploy to a stopping worker")
-                # A constructor may exit before send_bytes returns. Commit the
-                # name with the send, never with a failed send or a pending reply.
+                # A constructor can kill the worker. Keep the name after a sent
+                # request unless the reply confirms that deployment failed.
                 with self._deployment_lock:
                     self._conn.send_bytes(payload)
                     self._instance_names[module_id] = (
                         kwargs.get("instance_name") or module_class.__name__
                     )
-                reply = self._conn.recv_bytes()
-            response: WorkerResponse = decode(reply)
-
-            if response.error:
-                raise RuntimeError(f"Failed to deploy module: {response.error}")
+                    response: WorkerResponse = _recv(self._conn)
+                    if response.error:
+                        del self._instance_names[module_id]
+                        raise RuntimeError(f"Failed to deploy module: {response.error}")
 
             actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
             actor.set_ref(actor).result()
@@ -366,12 +369,6 @@ class PythonWorker:
                 module_id=module_id,
             )
             return actor
-        except (BrokenPipeError, EOFError, ConnectionResetError):
-            # The worker died of the deploy. It keeps the name, for the report of its death.
-            raise
-        except BaseException:
-            self._instance_names.pop(module_id, None)
-            raise
         finally:
             self._reserved = max(0, self._reserved - 1)
 
@@ -438,7 +435,8 @@ class PythonWorker:
                 else:
                     logger.warning("Worker pipe busy during shutdown", worker_id=self._worker_id)
             except (BrokenPipeError, EOFError, ConnectionResetError):
-                pass
+                # A worker already stopping on SIGTERM closes its pipe before cleanup.
+                acknowledged = True
             finally:
                 self._conn.close()
                 self._conn = None
@@ -520,6 +518,7 @@ def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> N
             exc_info=True,
         )
     finally:
+        conn.close()
         begin_shutdown()
         for module_id, instance in reversed(list(state.instances.items())):
             try:

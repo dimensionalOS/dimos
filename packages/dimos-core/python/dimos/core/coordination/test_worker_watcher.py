@@ -249,6 +249,34 @@ def test_worker_death_during_a_deploy_only_names_a_sent_module(
     assert listed.modules == expected
 
 
+def test_exit_during_a_deployment_rejection_excludes_the_rejected_module(
+    manager: WorkerManagerPython, mocker: MockerFixture
+) -> None:
+    manager.start()
+    manager.add_workers(1)
+    [worker] = manager.workers
+    worker.deploy_module(SimpleModule, kwargs={"instance_name": "working"})
+    assert manager._watcher is not None
+    reporting = mocker.spy(manager._watcher, "_report")
+    decode = python_worker.decode
+
+    def exit_before_processing(reply: bytes) -> Any:
+        response = decode(reply)
+        if response.error:
+            _kill(worker)
+            wait_until(lambda: reporting.called, timeout=5)
+        return response
+
+    mocker.patch.object(python_worker, "decode", side_effect=exit_before_processing)
+    with capture_logs() as logs:
+        with pytest.raises(RuntimeError, match="Failed to deploy module"):
+            worker.deploy_module(
+                SimpleModule, kwargs={"instance_name": "invalid", "no_such_setting": 1}
+            )
+        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+    assert _deaths(logs)[0]["modules"] == ["working"]
+
+
 def test_a_failed_deploy_leaves_no_module_name() -> None:
     worker = PythonWorker()
     worker.start_process()

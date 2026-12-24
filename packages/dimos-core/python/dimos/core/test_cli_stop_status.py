@@ -469,6 +469,22 @@ class TestRestartCLI:
         assert executed == [(sys.executable, command)]
         assert proc.wait(timeout=10) is not None
 
+    def test_force_restart_waits_for_the_old_workers(
+        self, sleeper: Callable[[], subprocess.Popen[bytes]], mocker: MockerFixture
+    ) -> None:
+        proc = sleeper()
+        _entry("old-run", proc.pid, original_argv=["dimos", "run", "test"])
+        live = mocker.patch(
+            "dimos.cli.commands.lifecycle.has_run_processes", side_effect=[True, False]
+        )
+        launch = mocker.patch.object(os, "execv")
+
+        result = CliRunner().invoke(main, ["restart", "--force"])
+
+        assert result.exit_code == 0
+        assert live.call_args_list == [mocker.call("old-run"), mocker.call("old-run")]
+        launch.assert_called_once()
+
     def test_restart_without_stored_arguments_leaves_the_run_alone(
         self, sleeper, monkeypatch: pytest.MonkeyPatch
     ):

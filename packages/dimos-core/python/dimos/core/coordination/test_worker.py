@@ -267,16 +267,22 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     assert worker.pid is None
 
 
-def test_worker_shutdown_allows_slow_cleanup(mocker, monkeypatch):
+@pytest.mark.parametrize("already_stopping", [False, True])
+def test_worker_shutdown_allows_slow_cleanup(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, already_stopping: bool
+) -> None:
     worker = PythonWorker()
     process = mocker.Mock()
     conn = mocker.Mock()
-    conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
+    if already_stopping:
+        conn.recv_bytes.side_effect = EOFError
+    else:
+        conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
     monkeypatch.setattr(worker, "_conn", conn)
     # A power-on still in progress at shutdown can take 20 s, then power-off takes another 20 s.
     remaining = 40.0
 
-    def join(timeout):
+    def join(timeout: float) -> None:
         nonlocal remaining
         remaining = max(0.0, remaining - timeout)
 

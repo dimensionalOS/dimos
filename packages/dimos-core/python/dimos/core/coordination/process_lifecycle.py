@@ -65,6 +65,14 @@ def _iter_matching_processes(
     return matches
 
 
+def has_run_processes(run_id: str) -> bool:
+    """Whether any live processes still carry the old run's environment tag."""
+    return any(
+        is_pid_alive(proc.pid)
+        for proc in _iter_matching_processes(run_id, frozenset({os.getpid()}))
+    )
+
+
 def kill_run_processes(
     run_id: str,
     *,
