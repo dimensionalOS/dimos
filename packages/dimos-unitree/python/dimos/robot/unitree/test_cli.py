@@ -48,9 +48,9 @@ def test_run_rejects_missing_robot_addresses_before_build(
     monkeypatch.setenv("REPLAY", "false")
     monkeypatch.setenv("SIMULATION", "")
 
-    result = CliRunner().invoke(
-        main, ["run", "robot", "--config", str(tmp_path / "absent.json"), *options]
-    )
+    config = tmp_path / "robot.json"
+    config.write_text("{}")
+    result = CliRunner().invoke(main, ["run", "robot", "--config", str(config), *options])
 
     assert result.exit_code == 2, result.output
     assert "Invalid blueprint configuration" in result.output

@@ -19,7 +19,6 @@ from structlog.testing import capture_logs
 
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprint_config.sources import read_config_file
 from dimos.core.global_config import global_config as process_global_config
 from dimos.core.module import Module, ModuleConfig
 
@@ -71,23 +70,43 @@ def test_preparse_environment_null_coerces_to_none() -> None:
     assert values["relay_url"] is None
 
 
-def test_config_file_errors_are_clear_but_missing_file_is_optional(tmp_path: Path) -> None:
+def test_config_file_errors_are_clear(tmp_path: Path) -> None:
     parser = BlueprintConfigParser(PrimaryModule.blueprint())
-    parser.parse(config_path=tmp_path / "missing.json", environ={})
+    for path in (tmp_path / "missing.json", tmp_path):
+        with pytest.raises(BlueprintConfigError, match="Could not read config file") as exc:
+            parser.parse(config_path=path, environ={})
+        assert str(path) in str(exc.value)
+
+    parser.parse(config_path=tmp_path / "missing.json", missing_config_ok=True, environ={})
+    with pytest.raises(BlueprintConfigError, match="Could not read config file"):
+        parser.parse(config_path=tmp_path, missing_config_ok=True, environ={})
+
+    undecodable = tmp_path / "encoded.json"
+    prefix, suffix = '{"g":{"robot_ips":"', '"}}'
+    for raw in (
+        b"\xff\xfe{\xfd}",
+        b'{"g":{"robot_ips":"\xed\xa0\x80"}}',
+        b"\xff\xfe" + prefix.encode("utf-16-le") + b"\x00\xd8" + suffix.encode("utf-16-le"),
+        prefix.encode("utf-16-be") + b"\xd8\x00" + suffix.encode("utf-16-be"),
+        b"\xff\xfe\x00\x00"
+        + prefix.encode("utf-32-le")
+        + b"\x00\xd8\x00\x00"
+        + suffix.encode("utf-32-le"),
+        prefix.encode("utf-32-be") + b"\x00\x00\xd8\x00" + suffix.encode("utf-32-be"),
+    ):
+        undecodable.write_bytes(raw)
+        with pytest.raises(BlueprintConfigError, match="Invalid JSON encoding"):
+            parser.parse(config_path=undecodable, environ={})
 
     invalid = tmp_path / "invalid.json"
-    invalid.write_text("{")
-    with pytest.raises(BlueprintConfigError, match="Invalid JSON"):
+    invalid.write_bytes(b'{\r\n"a": 1,\r"b": }')
+    with pytest.raises(BlueprintConfigError, match=r"Invalid JSON.*\(line 3, column 6\)"):
         parser.parse(config_path=invalid, environ={})
 
     not_an_object = tmp_path / "array.json"
     not_an_object.write_text("[]")
     with pytest.raises(BlueprintConfigError, match="must contain a JSON object"):
         parser.parse(config_path=not_an_object, environ={})
-
-
-def test_config_path_that_is_a_directory_reads_as_absent(tmp_path: Path) -> None:
-    assert read_config_file(tmp_path) == {}
 
 
 @pytest.mark.parametrize("parse_method", ["parse", "preparse_global_config"])
