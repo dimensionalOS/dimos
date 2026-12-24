@@ -103,6 +103,7 @@ class PhoneTeleopModule(Module):
         self._stop_event = threading.Event()
         self._stop_thread: threading.Thread | None = None
         self._drive_sample_at = 0.0
+        self._last_control_tick = 0.0
 
         # Embedded web server — TeleopWebServer provides FastAPI app + run()/shutdown()
         self._web_server = TeleopWebServer(port=self.config.server_port)
@@ -223,7 +224,12 @@ class PhoneTeleopModule(Module):
     def _expire_input(self) -> None:
         if self._driver is not None and not self._driver.is_fresh(self.config.input_timeout_s):
             self._drop_input(f"no input for {self.config.input_timeout_s} s")
-        elif self._is_engaged and self._drive_cancelled():
+        # A newer sample may have arrived just before the previous one expired.
+        # Measure a stalled controller separately from the age of its input.
+        elif (
+            self._is_engaged
+            and time.monotonic() - self._last_control_tick > self.config.input_timeout_s
+        ):
             self._drop_input("the control loop stalled")
 
     def _on_sensors_bytes(self, phone: _PhoneInput, data: bytes) -> None:
@@ -344,6 +350,7 @@ class PhoneTeleopModule(Module):
             self._handle_engage()
             if not self._is_engaged or self._driver is None:
                 return
+            self._last_control_tick = time.monotonic()
             self._drive_sample_at = self._driver.received_at
             output_twist = self._get_output_twist()
         if output_twist is not None:

@@ -126,6 +126,24 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
     wait_until(lambda: published[-1].is_zero(), timeout=2.0)
 
 
+def test_a_sample_just_before_expiry_keeps_the_phone_engaged(
+    module: PhoneTeleopModule, published: list[TwistStamped], clock: Mock
+) -> None:
+    phone = phone_teleop_module._PhoneInput()
+    with module._lock:
+        module._on_sensors_bytes(phone, TwistStamped(ts=1.0).lcm_encode())
+        module._on_button_bytes(phone, Bool(True).lcm_encode())
+        module._control_tick()
+        clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.9
+        module._control_tick()
+        module._on_sensors_bytes(phone, TwistStamped(ts=2.0, linear=[0, -15, 0]).lcm_encode())
+        clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.2
+        module._stop_tick()
+        module._control_tick()
+        assert published[-1].linear.x == 0.5
+        assert module._driver is phone
+
+
 def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(
     module: PhoneTeleopModule, clock: Mock
 ) -> None:
@@ -337,6 +355,8 @@ def test_stop_overtakes_a_stalled_encoder(
         phone.send_bytes(TwistStamped(linear=[0, -30, 0]).lcm_encode())
         try:
             assert entered.wait(5)
+            # The next drive tick can only start once the stalled send has returned.
+            next_tick = mocker.spy(module, "_control_tick")
             if release_button:
                 phone.send_bytes(Bool(False).lcm_encode())
             else:
@@ -344,5 +364,5 @@ def test_stop_overtakes_a_stalled_encoder(
             wait_until(lambda: received[-1].is_zero(), timeout=2.0)
         finally:
             resume.set()
-        module._stop_control_loop()
+        wait_until(lambda: next_tick.called, timeout=2.0)
         assert all(command.linear.x != 1.0 for command in received)
