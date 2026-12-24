@@ -226,6 +226,18 @@ def test_failed_calculation_retires_the_goal(
     assert planner.get_goal_cancel_reason() == "GlobalPlanner: route calculation failed"
 
 
+def test_a_controller_that_cannot_start_fails_the_goal(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    mocker.patch.object(LocalPlanner, "start_planning", side_effect=RuntimeError("no more threads"))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]), "goal")
+    report = planner.get_goal_status("goal")
+    assert report.status == GoalStatus.ABORTED
+    assert report.text == "GlobalPlanner: controller failed to start"
+
+
 def test_cancel_pose_stops_the_current_goal(mapped_planner: GlobalPlanner) -> None:
     mapped_planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     mapped_planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
@@ -1004,14 +1016,14 @@ def test_replaced_goal_cannot_stop_an_identical_copy(mapped_planner: GlobalPlann
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     goal = PoseStamped(position=[3.0, 1.0, 0.3])
     outcomes: list[bool] = []
-    planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data))
-    planner.handle_goal_request(goal, "first")
-    old_plan = planner._plan_id
-    planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))  # Unnamed waypoint.
-    planner.handle_goal_request(deepcopy(goal), "copy")
-    planner._replan_path()
-    planner._handle_stop_message(old_plan, "arrived")
-    assert not planner.cancel_goal(goal_id="first", reason="late timeout")
+    with planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)):
+        planner.handle_goal_request(goal, "first")
+        old_plan = planner._plan_id
+        planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]))  # Unnamed waypoint.
+        planner.handle_goal_request(deepcopy(goal), "copy")
+        planner._replan_path()
+        planner._handle_stop_message(old_plan, "arrived")
+        assert not planner.cancel_goal(goal_id="first", reason="late timeout")
     first = planner.get_goal_status("first")
     assert first.goal_id.id == "first"
     assert (first.status, first.text) == (GoalStatus.PREEMPTED, "replaced by another goal")
@@ -1053,4 +1065,31 @@ def test_a_goal_sent_during_a_stop_leaves_the_outcome_alone(mapped_planner: Glob
     with planner.cmd_vel.subscribe(send_next):
         planner.cancel_goal(arrived=True)
     assert planner.get_goal_status("first").status == GoalStatus.SUCCEEDED
+    assert planner.get_goal_status("next").status == GoalStatus.ACTIVE
+
+
+@pytest.mark.parametrize("check", ["off_track", "stuck"])
+def test_a_late_replan_leaves_the_next_goal_alone(
+    mapped_planner: GlobalPlanner, mocker: MockerFixture, check: str
+) -> None:
+    planner = mapped_planner
+    local = planner._local_planner
+    local._max_odom_age = 30.0
+    planner._stuck_time_window = 0.0
+    planner.set_replanning_enabled(False)  # A replan now fails its goal.
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]), "first")
+    local._change_state("path_following")
+
+    def replace_goal() -> float:
+        planner.handle_goal_request(PoseStamped(position=[1.0, 3.0, 0.3]), "next")
+        planner._stop_planner.set()
+        return 99.0
+
+    if check == "off_track":
+        mocker.patch.object(local, "get_distance_to_path", side_effect=replace_goal)
+    else:
+        mocker.patch.object(planner._position_tracker, "is_stuck", side_effect=replace_goal)
+    planner._thread_entrypoint()
+    assert planner.get_goal_status("first").status == GoalStatus.PREEMPTED
     assert planner.get_goal_status("next").status == GoalStatus.ACTIVE

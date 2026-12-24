@@ -275,6 +275,14 @@ class UnitreeSkillContainer(Module):
             if not self._navigation.set_goal(goal, goal_id=goal_id):
                 return "Navigation is unavailable."
             outcome = self._wait_for_goal(goal_id)
+
+            tf = self.tfbuffer.get("world", "base_link")
+            robot = None if tf is None else tf.to_pose()
+            now = "unknown" if robot is None else _pose_text(robot)
+            if outcome == _STILL_DRIVING and robot is not None:
+                distance = robot.position.to_2d().distance(goal.position.to_2d())
+                outcome += f", {distance:.1f} m from the goal"
+            return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
         except BaseException:
 
             def cancel() -> None:
@@ -289,14 +297,6 @@ class UnitreeSkillContainer(Module):
             # Not waited for. If the planner is gone, this takes the full RPC timeout.
             Thread(target=cancel, daemon=True).start()
             raise
-
-        tf = self.tfbuffer.get("world", "base_link")
-        robot = None if tf is None else tf.to_pose()
-        now = "unknown" if robot is None else _pose_text(robot)
-        if outcome == _STILL_DRIVING and robot is not None:
-            distance = robot.position.to_2d().distance(goal.position.to_2d())
-            outcome += f", {distance:.1f} m from the goal"
-        return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
 
     def _wait_for_goal(self, goal_id: str, timeout: float = 100.0) -> str:
         deadline = time.monotonic() + timeout

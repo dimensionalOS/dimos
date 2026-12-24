@@ -313,10 +313,13 @@ def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: 
     assert navigation.get_goal_status("current").status == GoalStatus.ACTIVE
 
     during_stop: list[int] = []
-    navigation._planner.cmd_vel.subscribe(
-        lambda _: during_stop.append(navigation.get_goal_status("current").status)
-    )
-    navigation.set_goal(goal, "next")
+
+    def on_stop(twist: Twist) -> None:
+        navigation.cancel_goal("stop", "late")  # The history is full.
+        during_stop.append(navigation.get_goal_status("current").status)
+
+    with navigation._planner.cmd_vel.subscribe(on_stop):
+        navigation.set_goal(goal, "next")
     assert during_stop == [GoalStatus.ACTIVE]  # Not replaced until it has stopped driving.
     navigation.set_goal(goal, "current")  # Retry just after replacement at capacity.
     assert navigation.get_goal_status("current").status == GoalStatus.PREEMPTED
@@ -376,11 +379,13 @@ def test_move_to_lets_a_long_drive_carry_on(
     assert skill.move_to(x=3).startswith("Navigation goal reached")
 
 
+@pytest.mark.parametrize("while_driving", [True, False], ids=["wait", "long_drive_answer"])
 def test_move_to_cancels_its_goal_when_interrupted(
     skill: UnitreeSkillContainer,
     navigation: ReplanningAStarPlanner,
     move_clock: Mock,
     mocker: MockerFixture,
+    while_driving: bool,
 ) -> None:
     poll = mocker.spy(navigation, "get_goal_status")
     cancel_goal = navigation.cancel_goal
@@ -394,7 +399,11 @@ def test_move_to_cancels_its_goal_when_interrupted(
         return result
 
     cancel = mocker.patch.object(navigation, "cancel_goal", side_effect=cancel_after_answer)
-    move_clock.sleep.side_effect = KeyboardInterrupt
+    if while_driving:
+        move_clock.sleep.side_effect = KeyboardInterrupt
+    else:
+        move_clock.monotonic.side_effect = [0.0, 100.0]
+        skill.tfbuffer.get.side_effect = [Transform(), KeyboardInterrupt]
     with pytest.raises(KeyboardInterrupt):
         skill.move_to(x=3)
     answered.set()

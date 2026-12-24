@@ -175,8 +175,12 @@ class GlobalPlanner(Resource):
         self._goal_statuses[goal_id] = (status, text)
         self._goal_statuses.move_to_end(goal_id)
         if len(self._goal_statuses) > _GOAL_HISTORY_SIZE:
-            # Early cancels can fill the history while a goal is still active.
-            oldest = next(key for key in self._goal_statuses if key != self._goal_id)
+            # Early cancels can fill the history while a goal is driving or stopping.
+            oldest = next(
+                key
+                for key, (status, _) in self._goal_statuses.items()
+                if status != GoalStatus.ACTIVE
+            )
             del self._goal_statuses[oldest]
 
     def handle_goal_request(self, goal: PoseStamped, goal_id: str | None = None) -> None:
@@ -188,9 +192,8 @@ class GlobalPlanner(Resource):
         with self._lock:
             if goal_id in self._goal_statuses:
                 return
-            # Recorded before the switch, so a full history can't drop the old goal yet.
-            self._record_status(goal_id, GoalStatus.ACTIVE)
             replaced_id, self._goal_id = self._goal_id, goal_id
+            self._record_status(goal_id, GoalStatus.ACTIVE)
             self._current_goal = goal
             self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
@@ -482,7 +485,12 @@ class GlobalPlanner(Resource):
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)
                 return
-            self._local_planner.start_planning(result, plan_id)
+            try:
+                self._local_planner.start_planning(result, plan_id)
+            except Exception:
+                logger.exception("Controller failed to start")
+                self.cancel_goal(reason="GlobalPlanner: controller failed to start", failed=True)
+                return
             self.path.on_next(result)
 
     def _calculate_path(
