@@ -47,13 +47,26 @@ def _quality_metrics(console: Console, reports: list[dict[str, Any]]) -> None:
     emitted = sum(report["emitted_frames"] for report in reports)
     filled = sum(report["filled_frames"] for report in reports)
     alignment = max(report["max_alignment_error_ms"] for report in reports)
-    _fields(
-        console,
-        [
-            ("Reported frames", f"{emitted:,} emitted / {expected:,} expected · {filled:,} filled"),
-            ("Alignment", f"{alignment:.2f} ms maximum error"),
-        ],
+    metrics = [
+        ("Reported frames", f"{emitted:,} emitted / {expected:,} expected · {filled:,} filled"),
+        ("Alignment", f"{alignment:.2f} ms maximum error"),
+    ]
+    spread = max(
+        (value for report in reports if (value := report.get("max_camera_spread_ms")) is not None),
+        default=None,
     )
+    if spread is not None:
+        metrics.append(("Camera spread", f"{spread:.2f} ms maximum"))
+    if any(report.get("reused_video_frames") for report in reports):
+        reused = sum(sum(report.get("reused_video_frames", {}).values()) for report in reports)
+        metrics.append(("Video reuse", f"{reused:,}"))
+    age = max(
+        (value for report in reports for value in report.get("max_command_age_ms", {}).values()),
+        default=None,
+    )
+    if age is not None:
+        metrics.append(("Command age", f"{age:.2f} ms maximum"))
+    _fields(console, metrics)
     names = sorted(
         {
             name
@@ -79,6 +92,32 @@ def _quality_metrics(console: Console, reports: list[dict[str, Any]]) -> None:
     if rows:
         console.print()
         _table(console, ("Feature", "Rate", "Largest gap"), rows)
+
+
+def _camera_misses(console: Console, report: dict[str, Any]) -> None:
+    misses = report.get("camera_misses")
+    if not misses:
+        return
+    omitted = report["omitted_camera_misses"]
+    console.print(Text("Camera misses" + (f" ({omitted:,} omitted)" if omitted else "")))
+    for miss in misses:
+        camera = miss["feature"]
+        if camera != miss["stream"]:
+            camera += f" ({miss['stream']})"
+        tolerance = f"{miss['tolerance_ms']:.9g} ms"
+        error = miss["nearest_error_ms"]
+        if error is None:
+            nearest = "unavailable"
+        else:
+            nearest = f"{error:.9g} ms"
+            if nearest == tolerance:
+                nearest = f"{nearest} (just over the limit)"
+        console.print(
+            Text(
+                f"  {camera} at {miss['target_ts']:.6f} s"
+                f" · nearest {nearest} · tolerance {tolerance}"
+            )
+        )
 
 
 def _recording(console: Console, info: dict[str, Any], verbose: bool) -> None:
@@ -117,6 +156,7 @@ def _recording(console: Console, info: dict[str, Any], verbose: bool) -> None:
                     Text(f"{report['episode_id']} · {result} · {report['mode']}", style="bold")
                 )
                 _quality_metrics(console, [report])
+                _camera_misses(console, report)
             if not report["valid"]:
                 reasons = "; ".join(report["rejection_reasons"]) or "Quality checks failed"
                 console.print(Text(f"{report['episode_id']}: {reasons}", style=theme.WARNING))

@@ -27,7 +27,7 @@ from __future__ import annotations
 import bisect
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 import math
 from typing import TYPE_CHECKING, Any
@@ -37,6 +37,7 @@ from numpy.typing import NDArray
 
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.imitation.dataprep.schema import (
+    CameraMiss,
     Episode,
     EpisodeExtractor,
     EpisodeQualityReport,
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
 
 
 _SOURCE_TIMESTAMP_RESOLUTION_S = 1e-9
+_MAX_CAMERA_MISSES = 10
 
 
 def _joint_values(msg: JointState, field: str) -> dict[str, float]:
@@ -219,12 +221,16 @@ class _AlignmentPlan:
     frames: list[_AlignedFrame]
     first_incomplete: float | None
     max_error_s: float
+    camera_misses: list[CameraMiss]
+    omitted_camera_misses: int
 
 
 def _alignment_plan(
     features: dict[str, _FeatureSeries],
     sync: SyncConfig,
     quality: QualityConfig,
+    *,
+    cameras: dict[str, str] | None = None,
 ) -> _AlignmentPlan:
     """Select source indices once for both validation and sample emission."""
     timestamps = {key: series.timestamps for key, series in features.items()}
@@ -244,20 +250,52 @@ def _alignment_plan(
     else:
         targets = list(anchor)
 
-    tolerance_s = min(sync.tolerance_ms, quality.max_alignment_error_ms) / 1000.0
+    tolerance_ms = min(sync.tolerance_ms, quality.max_alignment_error_ms)
+    tolerance_s = tolerance_ms / 1000.0
+    misses: list[CameraMiss] = []
+    omitted = 0
+
+    def record_miss(key: str, target: float, error_s: float | None) -> None:
+        nonlocal omitted
+        if not cameras or key not in cameras:
+            return
+        if len(misses) >= _MAX_CAMERA_MISSES:
+            omitted += 1
+            return
+        misses.append(
+            CameraMiss(
+                feature=key,
+                stream=cameras[key],
+                target_ts=target,
+                nearest_error_ms=None if error_s is None else error_s * 1000.0,
+                tolerance_ms=tolerance_ms,
+            )
+        )
+
     frames: list[_AlignedFrame] = []
     first_incomplete: float | None = None
     max_error_s = 0.0
     for target in targets:
         indices: dict[str, int] = {}
         filled = False
+        incomplete = False
         for key, values in timestamps.items():
+            # After the first failure, only inspect remaining cameras. Preserve
+            # the original short circuit for selection and maximum error.
+            if incomplete:
+                if not cameras:
+                    break
+                if key not in cameras:
+                    continue
             if not values:
-                break
+                record_miss(key, target, None)
+                incomplete = True
+                continue
             if features[key].source_kind == "joint_position_updates":
                 previous = bisect.bisect_right(values, target) - 1
                 if previous < 0:
-                    break
+                    incomplete = True
+                    continue
                 indices[key] = previous
                 continue
             index = bisect.bisect_left(values, target)
@@ -271,8 +309,13 @@ def _alignment_plan(
                 )
             error = abs(values[nearest] - target)
             if error <= tolerance_s:
+                if incomplete:
+                    continue
                 indices[key] = nearest
                 max_error_s = max(max_error_s, error)
+                continue
+            record_miss(key, target, error)
+            if incomplete:
                 continue
             previous = bisect.bisect_right(values, target) - 1
             if quality.mode == "fill" and previous >= 0:
@@ -281,7 +324,7 @@ def _alignment_plan(
                 filled = True
                 continue
             max_error_s = max(max_error_s, error)
-            break
+            incomplete = True
         if len(indices) == len(timestamps):
             frames.append(_AlignedFrame(ts=target, indices=indices, filled=filled))
         elif first_incomplete is None:
@@ -291,6 +334,8 @@ def _alignment_plan(
         frames=frames,
         first_incomplete=first_incomplete,
         max_error_s=max_error_s,
+        camera_misses=misses,
+        omitted_camera_misses=omitted,
     )
 
 
@@ -298,6 +343,7 @@ def _alignment_plan(
 class _FeatureSeries:
     source_kind: SourceKind
     timestamps: list[float]
+    oldest_command_ts: list[float | None] = field(default_factory=list, init=False)
     values: list[NDArray[Any] | None]
     errors: list[str | None]
 
@@ -316,13 +362,18 @@ def _source_messages(
 
 
 def _joint_position_updates(
-    messages: Iterator[tuple[float, Any]], start_ts: float, stream: str
+    messages: Iterator[tuple[float, Any]],
+    start_ts: float,
+    stream: str,
+    *,
+    last_update_ts: dict[str, float] | None = None,
 ) -> Iterator[tuple[float, JointState]]:
-    """Reconstruct effective targets; omitted joints retain their last command."""
+    """Reconstruct targets and, for inspection, track each joint's last update at each yield."""
     targets: dict[str, float] = {}
     seeded = False
     for timestamp, message in messages:
-        if not seeded and timestamp >= start_ts:
+        in_episode = timestamp >= start_ts
+        if not seeded and in_episode:
             yield (
                 start_ts,
                 JointState(ts=start_ts, name=list(targets), position=list(targets.values())),
@@ -337,7 +388,10 @@ def _joint_position_updates(
         except (TypeError, ValueError) as error:
             raise ValueError(f"{stream}: invalid update at {timestamp}: {error}") from error
         targets.update(update)
-        if timestamp >= start_ts:
+        if last_update_ts is not None:
+            for name in update:
+                last_update_ts[name] = timestamp
+        if in_episode:
             yield (
                 timestamp,
                 JointState(ts=timestamp, name=list(targets), position=list(targets.values())),
@@ -361,8 +415,13 @@ def _episode_features(
     for stream, specs in projections.items():
         source_kind = next(iter(specs.values())).source_kind
         messages = _source_messages(store, episode, stream, source_kind)
+        last_update_ts: dict[str, float] | None = None
         if source_kind == "joint_position_updates":
-            messages = _joint_position_updates(messages, episode.start_ts, stream)
+            if not retain_values:
+                last_update_ts = {}
+            messages = _joint_position_updates(
+                messages, episode.start_ts, stream, last_update_ts=last_update_ts
+            )
         for timestamp, message in messages:
             for key, spec in specs.items():
                 series = result[key]
@@ -376,6 +435,11 @@ def _episode_features(
                 series.errors.append(error)
                 if retain_values and spec.dtype != "video":
                     series.values.append(value)
+                elif last_update_ts is not None:
+                    oldest = (
+                        min(last_update_ts[name] for name in spec.names) if error is None else None
+                    )
+                    series.oldest_command_ts.append(oldest)
     return result
 
 
@@ -502,12 +566,22 @@ def inspect_episode_quality(
         report.valid = False
         return report
     timestamps = {key: series.timestamps for key, series in features.items()}
+    command_times = {
+        key: series.oldest_command_ts
+        for key, series in features.items()
+        if series.oldest_command_ts
+    }
+    cameras: dict[str, str] = {}
+    video_keys: dict[str, str] = {}
     for key, spec in streams.items():
         values = timestamps[key]
         if not values:
             report.rejection_reasons.append(f"{key}: stream {spec.stream!r} has no episode data")
 
         if spec.dtype == "video":
+            cameras[key] = spec.stream
+            # Projections of one source share timestamps and selected indices.
+            video_keys[spec.stream] = key
             if len(values) > 1:
                 duration = values[-1] - values[0]
                 rate = (len(values) - 1) / duration if duration > 0 else 0.0
@@ -528,8 +602,12 @@ def inspect_episode_quality(
                     f"{quality.max_camera_gap_ms:.1f}ms"
                 )
 
-    plan = _alignment_plan(features, sync, quality)
+    plan = _alignment_plan(features, sync, quality, cameras=cameras)
+    report.camera_misses = plan.camera_misses
+    report.omitted_camera_misses = plan.omitted_camera_misses
     report.expected_frames = len(plan.targets)
+    report.reused_video_frames = dict.fromkeys(video_keys, 0)
+    previous: _AlignedFrame | None = None
     reported_frame_error = False
     for frame in plan.frames:
         errors = _frame_errors(frame, features)
@@ -538,9 +616,30 @@ def inspect_episode_quality(
             if not reported_frame_error:
                 report.rejection_reasons.extend(errors)
                 reported_frame_error = True
-        else:
-            report.emitted_frames += 1
-            report.filled_frames += frame.filled
+            continue
+        report.emitted_frames += 1
+        report.filled_frames += frame.filled
+
+        for key, times in command_times.items():
+            oldest = times[frame.indices[key]]
+            if oldest is not None:
+                age_ms = (frame.ts - oldest) * 1000.0
+                report.max_command_age_ms[key] = max(
+                    report.max_command_age_ms.get(key, 0.0), age_ms
+                )
+
+        selected_times = []
+        for stream, key in video_keys.items():
+            index = frame.indices[key]
+            selected_times.append(timestamps[key][index])
+            if previous is not None and previous.indices[key] == index:
+                report.reused_video_frames[stream] += 1
+        previous = frame
+        if len(selected_times) > 1:
+            spread_ms = (max(selected_times) - min(selected_times)) * 1000.0
+            if report.max_camera_spread_ms is None or spread_ms > report.max_camera_spread_ms:
+                report.max_camera_spread_ms = spread_ms
+
     report.max_alignment_error_ms = plan.max_error_s * 1000.0
     if quality.mode == "strict" and plan.first_incomplete is not None:
         report.rejection_reasons.append(

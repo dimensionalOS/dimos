@@ -14,6 +14,7 @@
 
 
 from io import StringIO
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -74,6 +75,43 @@ def test_recording_summary_rounds_metrics_and_omits_successful_episode_details(r
         assert value in output
     assert "ep_000000" not in output
     assert "30.000210029462686" not in output
+    assert "Camera spread" not in output
+    assert "Video reuse" not in output
+    assert "Command age" not in output
+
+
+def test_timing_metrics_summarize_measured_episodes(recording_info: dict[str, Any]) -> None:
+    first = recording_info["quality"][0]
+    first.update(max_camera_spread_ms=0.0, reused_video_frames={"top": 1, "side": 2})
+    first["max_command_age_ms"] = {"action": 0.0}
+    recording_info.update(saved_episodes=3, episodes=3)
+    recording_info["quality"].extend(
+        [
+            dict(
+                first,
+                episode_id="ep_000001",
+                max_camera_spread_ms=30.0,
+                max_command_age_ms={"arm": 3.0, "grip": 30.333},
+            ),
+            dict(
+                first,
+                episode_id="ep_000002",
+                max_camera_spread_ms=None,
+                reused_video_frames={"top": 0},
+                max_command_age_ms={},
+            ),
+        ]
+    )
+
+    output = " ".join(render(recording_info, verbose=True, width=80).split())
+
+    assert output.count("Camera spread 30.00 ms") == 2
+    assert output.count("Camera spread 0.00 ms") == 1
+    assert "Video reuse 6" in output
+    assert output.count("Video reuse 3") == 2
+    assert "Video reuse 0" in output
+    assert output.count("Command age 30.33 ms") == 2
+    assert output.count("Command age 0.00 ms") == 1
 
 
 def test_summary_aggregates_metrics_and_always_shows_issues(recording_info):
@@ -114,6 +152,53 @@ def test_verbose_shows_successful_episode_and_mode(recording_info):
     output = render(recording_info, verbose=True)
     assert "ep_000000 · PASS · strict" in output
     assert output.count("673 emitted / 673 expected") == 2
+
+
+def test_camera_misses_only_in_verbose_output(recording_info: dict[str, Any]) -> None:
+    recording_info["quality"][0].update(
+        camera_misses=[
+            dict(
+                feature="wrist",
+                stream="[left]",
+                target_ts=0.5,
+                nearest_error_ms=None,
+                tolerance_ms=12,
+            ),
+            dict(
+                feature="front",
+                stream="front",
+                target_ts=1.0,
+                nearest_error_ms=25,
+                tolerance_ms=20,
+            ),
+            dict(
+                feature="side",
+                stream="side",
+                target_ts=1.5,
+                nearest_error_ms=20.000000000000018,
+                tolerance_ms=20,
+            ),
+            dict(
+                feature="top",
+                stream="top",
+                target_ts=2.0,
+                nearest_error_ms=10.75,
+                tolerance_ms=10.75,
+            ),
+        ],
+        omitted_camera_misses=14,
+    )
+    assert "Camera misses" not in render(recording_info)
+    output = render(recording_info, verbose=True)
+    for value in (
+        "Camera misses (14 omitted)",
+        "wrist ([left]) at 0.500000 s · nearest unavailable · tolerance 12 ms",
+        "front at 1.000000 s · nearest 25 ms · tolerance 20 ms",
+        "side at 1.500000 s · nearest 20 ms (just over the limit) · tolerance 20 ms",
+        "top at 2.000000 s · nearest 10.75 ms (just over the limit) · tolerance 10.75 ms",
+    ):
+        assert value in output
+    assert output.count("just over the limit") == 2
 
 
 @pytest.mark.parametrize("empty", [False, True])
