@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import type { DimosRun } from "#dimos/agents/shared/protocol/runtime/runs.ts";
-import { RunWatcher, readRuns } from "#dimos/agents/harness/dimos/runs.ts";
+import { RunWatcher, isRunAlive, readRuns } from "#dimos/agents/harness/dimos/runs.ts";
 import { join } from "node:path";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 
@@ -44,6 +44,21 @@ test("a pid that went to another process is not a live run", { skip: process.pla
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an unreaped coordinator is dead even with a matching identity", { skip: process.platform !== "linux" }, () => {
+  // Keep the event loop from reaping the child until the liveness checks finish.
+  const child = spawn("true", { stdio: "ignore" });
+  assert.ok(child.pid);
+  const deadline = Date.now() + 5000;
+  let fields: string[];
+  do {
+    assert.ok(Date.now() < deadline, "child did not exit");
+    fields = readFileSync(`/proc/${child.pid}/stat`, "latin1").split(") ").at(-1)!.split(" ");
+  } while (fields[0] !== "Z");
+  const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  assert.equal(isRunAlive(child.pid, `${bootId}:${fields[19]}`), false);
+  assert.equal(isRunAlive(child.pid, null), false);
 });
 
 test("run files are read with pid liveness, and a new file reaches listeners", async () => {

@@ -33,34 +33,27 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** `process_identity()` of dimos/core/coordination/process_lifecycle.py; null where it cannot be read, as off Linux. */
-function processIdentity(pid: number): string | null {
-  if (process.platform !== "linux") return null;
+/** Match RunEntry.is_alive(), including unreaped children and pids reused after a reboot. */
+export function isRunAlive(pid: number, pidIdentity: string | null | undefined): boolean {
+  if (!isAlive(pid)) return false;
+  if (process.platform !== "linux") return true;
   try {
-    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    // Bytes, because the kernel can cut the command name inside a character; the name may hold spaces and parentheses.
+    // The kernel can truncate a command name inside a character. It may also contain spaces and parentheses.
     const stat = readFileSync(`/proc/${pid}/stat`);
-    const startTicks = stat
+    const fields = stat
       .subarray(stat.lastIndexOf(")") + 1)
       .toString("latin1")
       .trim()
-      .split(/\s+/)[19];
-    return startTicks === undefined ? null : `${bootId}:${startTicks}`;
+      .split(/\s+/);
+    if (fields[0] === "Z" || fields[0] === "X") return false;
+    const startTicks = fields[19];
+    if (pidIdentity == null || startTicks === undefined) return true;
+    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return pidIdentity === `${bootId}:${startTicks}`;
   } catch {
-    return null;
+    // The process may have exited after the first check, or /proc may be restricted.
+    return isAlive(pid);
   }
-}
-
-/**
- * Whether the process a run file names is up, as `RunEntry.is_alive()` of dimos/core/run_registry.py has it. After a
- * reboot the pid can belong to another process, which `pid_identity` tells apart. A file without one, or a process
- * whose identity cannot be read, counts as up.
- */
-export function isRunAlive(pid: number, pidIdentity: string | null | undefined): boolean {
-  if (!isAlive(pid)) return false;
-  if (pidIdentity === undefined || pidIdentity === null) return true;
-  const identity = processIdentity(pid);
-  return identity === null || identity === pidIdentity;
 }
 
 /** A file still being written does not parse yet; it is left out until a later read. */
