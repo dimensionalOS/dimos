@@ -85,21 +85,6 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         self.register_disposable(
             Disposable(self.global_costmap.subscribe(self._planner.handle_global_costmap))
         )
-        self.register_disposable(
-            Disposable(self.goal_request.subscribe(self._planner.handle_goal_request))
-        )
-        self.register_disposable(
-            Disposable(self.target.subscribe(self._planner.handle_goal_request))
-        )
-
-        self.register_disposable(
-            Disposable(
-                self.clicked_point.subscribe(
-                    lambda pt: self._planner.handle_goal_request(pt.to_pose_stamped())
-                )
-            )
-        )
-
         if self.stop_movement.transport is not None:
             self.register_disposable(
                 Disposable(self.stop_movement.subscribe(self._on_stop_movement))
@@ -117,6 +102,22 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             )
 
         self._planner.start()
+
+        # A subscription can deliver a goal immediately, including its failure.
+        self.register_disposable(
+            Disposable(self.goal_request.subscribe(self._planner.handle_goal_request))
+        )
+        self.register_disposable(
+            Disposable(self.target.subscribe(self._planner.handle_goal_request))
+        )
+
+        self.register_disposable(
+            Disposable(
+                self.clicked_point.subscribe(
+                    lambda pt: self._planner.handle_goal_request(pt.to_pose_stamped())
+                )
+            )
+        )
 
     @rpc
     def stop(self) -> None:
