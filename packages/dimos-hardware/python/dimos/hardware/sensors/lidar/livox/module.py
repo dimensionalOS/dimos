@@ -27,12 +27,18 @@ Usage::
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field, field_validator
 
-from dimos.core.native_module import NativeModule, NativeModuleConfig
+from dimos.core.core import rpc
+from dimos.core.native_module import (
+    NativeModule,
+    NativeModuleConfig,
+    require_readable_input,
+)
 from dimos.core.stream import Out
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
@@ -97,7 +103,7 @@ class Mid360Config(NativeModuleConfig):
     def _pcap_path_present(cls, value: str | None) -> str | None:
         if value == "":
             raise ValueError("pcap is empty; set DIMOS_MID360_PCAP or pass a path")
-        return value
+        return value if value is None else str(Path(value).absolute())
 
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
@@ -112,6 +118,16 @@ class Mid360(NativeModule, perception.Lidar, perception.IMU):
 
     lidar: Out[PointCloud2]
     imu: Out[Imu]
+
+    @rpc
+    def build(self) -> None:
+        require_readable_input(self.config.pcap)
+        super().build()
+
+    @rpc
+    def start(self) -> None:
+        require_readable_input(self.config.pcap)
+        super().start()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)
