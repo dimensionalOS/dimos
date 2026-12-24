@@ -147,21 +147,19 @@ def test_stop_from_a_callback_closes_the_recording(play: Any) -> None:
     assert module._store is None
 
 
-def test_failing_subscriber_leaves_the_other_streams_playing(
-    play: Any, mocker: MockerFixture
-) -> None:
-    log = mocker.patch("dimos.memory.replay_module.logger")
+def test_failing_subscriber_leaves_the_other_streams_playing(play: Any) -> None:
     module, published = play(speed=10.0)
 
     def broken(_frame: float) -> None:
         raise RuntimeError("subscriber bug")
 
-    module.outputs["lidar"].subscribe(broken)
+    lidar = module.outputs["lidar"]
+    lidar.subscribe(broken)
     module.on_system_modules_ready([])
     assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
 
     assert [frame for name, frame in published if name == "odom"] == _RECORDING["odom"]
-    assert log.exception.call_count == len(_RECORDING["lidar"])
+    assert lidar.callbacks.failures == len(_RECORDING["lidar"])
 
 
 @pytest.mark.parametrize("frames", [("first",), ("first", "second")])

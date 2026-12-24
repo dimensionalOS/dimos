@@ -119,7 +119,7 @@ def test_single_frame_pointcloud_loop_preserves_fields(
 def test_replay_does_not_change_the_recording(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    path = tmp_path / "recording.db"
+    path = tmp_path / "nested" / "recording.db"
     with SqliteStore(path=path) as store:
         store.stream("odom", int).append(17, ts=1.0)
     # Rollback mode: a writable open would switch the file to WAL.
@@ -130,7 +130,14 @@ def test_replay_does_not_change_the_recording(
     monkeypatch.setattr("dimos.utils.testing.replay._stores", {})
 
     try:
-        assert list(MemoryReplayAdapter("recording.db/odom").iterate_ts()) == [(1.0, 17)]
+        name = "nested/recording.db/odom"
+        assert list(MemoryReplayAdapter(name).iterate_ts()) == [(1.0, 17)]
+        other = tmp_path / "other"
+        with SqliteStore(path=other / "nested" / "recording.db") as store:
+            store.stream("odom", int).append(23)
+        monkeypatch.chdir(other)
+        assert MemoryReplayAdapter(name).first() == 23
+        assert MemoryReplayAdapter(path / "odom").first() == 17
     finally:
         _close_all()
 
