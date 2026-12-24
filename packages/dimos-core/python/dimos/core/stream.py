@@ -17,7 +17,8 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import enum
-import threading
+from functools import partial
+from threading import RLock
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -35,9 +36,10 @@ from reactivex.scheduler import TimeoutScheduler
 
 from dimos.core.resource import Resource
 from dimos.utils import colors
+from dimos.utils.callback_guard import CallbackCounts, CallbackGuard
 from dimos.utils.logging_config import setup_logger
 import dimos.utils.reactive as reactive
-from dimos.utils.reactive import backpressure
+from dimos.utils.reactive import backpressure, to_observable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -101,6 +103,13 @@ class Transport(Resource, ObservableMixin[T]):
     # publishing without a source stream
     def broadcast(self, selfstream: Stream[T] | None, value: T) -> None:
         raise NotImplementedError
+
+    def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
+        # Keep a stop behind a drive already in the transport. Local subscribers
+        # run outside this lock so that a stalled callback cannot block a stop.
+        with stream._send_lock:
+            if not cancelled():
+                self.broadcast(stream, value)
 
     # used by local Input
     def subscribe(
@@ -199,13 +208,51 @@ class Stream(Generic[T]):
             self._transport.stop()
 
 
-class Out(Stream[T], ObservableMixin[T]):
+def _module_name(owner: Any) -> str | None:
+    if owner is None:
+        return None
+    config = getattr(owner, "config", None)
+    return getattr(config, "instance_name", None) or type(owner).__name__
+
+
+class ModuleStream(Stream[T], ObservableMixin[T]):
+    """A stream as its module sees it. Its subscribers are called through a guard each.
+
+    `callbacks` has the calls and the failures of all of them.
+    """
+
+    def __init__(self, *argv, **kwargs) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(*argv, **kwargs)
+        self.callbacks = CallbackCounts()
+
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        """Subscribe `cb` as it is. Returns the unsubscribe function."""
+        raise NotImplementedError
+
+    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        """Subscribe `cb`. Returns the unsubscribe function."""
+        name = getattr(cb, "__qualname__", None) or repr(cb)
+        return self._subscribe(partial(self._guard(callback=name).call, cb))
+
+    def observable(self) -> Observable[T]:
+        # The guard is where the subscriber runs, on the thread of its subscription. rx
+        # stands between that thread and the subscriber, so its name is not known.
+        return backpressure(to_observable(self._subscribe), make_guard=self._guard)
+
+    def _guard(self, **fields: str) -> CallbackGuard:
+        return CallbackGuard(
+            self.callbacks, module=_module_name(self.owner), stream=self.name, **fields
+        )
+
+
+class Out(ModuleStream[T]):
     _transport: Transport[T]
-    _subscribers: list[Callable[[T], Any]]
+    _subscribers: list[Callable[[T, Callable[[], bool] | None], None]]
 
     def __init__(self, *argv, **kwargs) -> None:  # type: ignore[no-untyped-def]
         super().__init__(*argv, **kwargs)
         self._subscribers = []
+        self._send_lock = RLock()
 
     @property
     def transport(self) -> Transport[T]:
@@ -226,15 +273,28 @@ class Out(Stream[T], ObservableMixin[T]):
     def cbor_decode(cls, data: dict[str, Any]) -> RemoteOut[Any]:
         return RemoteOut(**data)
 
-    def publish(self, msg: T) -> None:
+    def publish(self, msg: T, *, cancelled: Callable[[], bool] | None = None) -> None:
+        """Skip remaining deliveries if the sender cancels during a callback."""
+        if cancelled is not None and cancelled():
+            return
         if hasattr(self, "_transport") and self._transport is not None:
-            self._transport.broadcast(self, msg)
+            if cancelled is None:
+                self._transport.broadcast(self, msg)
+            else:
+                self._transport.broadcast_if_current(self, msg, cancelled)
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):
-            cb(msg)
+            if cancelled is not None and cancelled():
+                return
+            cb(msg, cancelled)
 
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        return self._subscribe_with_cancel(lambda msg, _: cb(msg))
+
+    def _subscribe_with_cancel(
+        self, cb: Callable[[T, Callable[[], bool] | None], None]
+    ) -> Callable[[], None]:
         self._subscribers.append(cb)
 
         def unsubscribe() -> None:
@@ -291,7 +351,7 @@ class RemoteOut(RemoteStream[T]):
         return self.transport.subscribe(cb, self)
 
 
-class IO(Stream[T], ObservableMixin[T]):
+class IO(ModuleStream[T]):
     """Bidirectional stream: publishes to and subscribes on the same topic.
 
     An IO port sees the whole topic, including its own publishes (delivered
@@ -322,8 +382,7 @@ class IO(Stream[T], ObservableMixin[T]):
     def publish(self, msg: T) -> None:
         self._transport.broadcast(self, msg)
 
-    # returns unsubscribe function
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
         return self.transport.subscribe(cb, self)
 
 
@@ -338,7 +397,7 @@ class RemoteIO(RemoteStream[T]):
 
 # representation of Input
 # as views from inside of the module
-class In(Stream[T], ObservableMixin[T]):
+class In(ModuleStream[T]):
     connection: RemoteOut[T] | None = None
     _transport: Transport[T]
 
@@ -353,7 +412,7 @@ class In(Stream[T], ObservableMixin[T]):
         self._local: dict[SerialDisposable, Callable[[T], Any]] = {}
         self._migrated: set[SerialDisposable] = set()
         self._connections = CompositeDisposable()
-        self._forward_lock = threading.RLock()
+        self._forward_lock = RLock()
         self._binding = False
 
     def __str__(self) -> str:
@@ -483,20 +542,36 @@ class In(Stream[T], ObservableMixin[T]):
     def connect(self, value: Out[T]) -> None:
         """Forward a local output until this input stops."""
 
-        def forward(message: T) -> None:
+        def forward(message: T, cancelled: Callable[[], bool] | None) -> None:
+            def stopped() -> bool:
+                return (cancelled is not None and cancelled()) or self._connections.is_disposed
+
             # Out.publish may have copied this callback before the input stopped.
             with self._forward_lock:
                 if self._connections.is_disposed:
                     return
-                if (transport := self.transport) is not None:
+                transport = self.transport
+                callbacks = list(self._local.items()) if transport is None else ()
+
+            # A stop must be able to overtake a stalled encoder or listener.
+            if transport is not None:
+                if cancelled is None:
                     transport.publish(message)
-                    return
-                callbacks = list(self._local.items())
+                else:
+                    transport.broadcast_if_current(value, message, stopped)
+                return
             for subscription, callback in callbacks:
-                if not subscription.is_disposed and not self._connections.is_disposed:
+                if stopped():
+                    return
+                if not subscription.is_disposed:
                     callback(message)
 
-        self._connections.add(Disposable(value.subscribe(forward)))
+        guard = value._guard(callback=forward.__qualname__)
+
+        def guarded(message: T, cancelled: Callable[[], bool] | None) -> None:
+            guard.call(partial(forward, cancelled=cancelled), message)
+
+        self._connections.add(Disposable(value._subscribe_with_cancel(guarded)))
 
     def stop(self) -> None:
         with self._forward_lock:
@@ -515,8 +590,7 @@ class In(Stream[T], ObservableMixin[T]):
     def state(self) -> State:
         return State.UNBOUND if self.owner is None else State.READY
 
-    # returns unsubscribe function
-    def subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+    def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
         with self._forward_lock:
             if (transport := self.transport) is None:
                 if self.connection is not None:

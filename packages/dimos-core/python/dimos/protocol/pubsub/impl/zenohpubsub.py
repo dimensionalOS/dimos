@@ -14,7 +14,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -31,6 +33,19 @@ from dimos.protocol.service.zenohservice import ZenohService
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_raise_on_error = ContextVar("zenoh_raise_on_error", default=False)
+
+
+@contextmanager
+def raise_on_publish_error() -> Iterator[None]:
+    """Let a caller retry a failed put without changing the publisher's congestion policy."""
+    token = _raise_on_error.set(True)
+    try:
+        yield
+    finally:
+        _raise_on_error.reset(token)
+
 
 # Every stream lives under `dimos/`, or under `dimos-domains/<domain>/` for a domain-scoped run.
 KEY_PREFIX = re.compile(r"^(?:dimos|dimos-domains/[^/]+)/")
@@ -163,21 +178,26 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         return self._publishers[key_expr]
 
     def publish(self, topic: Topic, message: bytes) -> None:
-        """Publish bytes to a Zenoh key expression.
+        """Publish bytes, logging transport errors by default."""
+        self.publish_bytes(topic, message)
 
-        Transport-level errors (session closed, invalid key expression) are
-        logged but not raised. Delivery guarantees are handled by Zenoh's
-        reliability protocol (RELIABLE mode retransmits at each hop).
-        """
+    def publish_bytes(
+        self, topic: Topic, message: bytes, cancelled: Callable[[], bool] | None = None
+    ) -> None:
         key_expr = _topic_to_key_expr(topic)
         qos = topic.qos if isinstance(topic, Topic) else None
         try:
             # put() releases the GIL while borrowing the native publisher. Keep
             # stop() from undeclaring it until that borrow has been released.
             with self._publisher_lock:
+                # A stop may have overtaken this command during encoding. Check
+                # inside the same critical section that orders the puts.
                 publisher = self._get_publisher(key_expr, qos)
-                publisher.put(message)
+                if cancelled is None or not cancelled():
+                    publisher.put(message)
         except Exception:
+            if _raise_on_error.get():
+                raise
             logger.error(f"Error publishing to {key_expr}", exc_info=True)
 
     def subscribe(
