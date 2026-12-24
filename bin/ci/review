@@ -11,6 +11,10 @@ script, never the pull request's. It:
    reads the change and may run the code, in the same sandbox;
 4. keeps one comment on the pull request, rewritten as each agent finishes.
 
+The job runs it as two steps, which GitHub times apart: `setup` for 1 and 2, then
+`review` for 3 and 4. With no argument it does all four: `ci-agent review-try` on a
+runner, and a job from before there were two steps that is run again.
+
 Everything in .agents/review/ is read from main too: a pull request cannot change
 what reviews it.
 
@@ -19,11 +23,12 @@ It runs only in the runner's "pr" sandbox (Codex's, configured by the runner's
 ci-agent): no Codex login, no runner credentials, a read-only .git, and writes only
 to the checkout, the job's home and /tmp. This script and Codex run outside it. So
 once the pull request's code has run, they use nothing it could have written: their
-own home, a PATH of system directories, and no git. The job's token stays in this
-process: it is taken out of the environment before anything else starts, and is
-used for the comment only.
+own home, a PATH of system directories, and no git. That holds for the whole review
+step: what it needs from git, the setup step has left it (see keep). The job's token
+stays in this process: it is taken out of the environment before anything else
+starts, and is used for the comment only.
 
-Standard library only (Python 3.11+): the step runs it with the runner's own
+Standard library only (Python 3.11+): the steps run it with the runner's own
 Python, as `python3 -I`.
 """
 
@@ -31,7 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import http.client
 import json
 import os
@@ -108,18 +113,20 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def command(text: str) -> None:
-    """Give the runner one workflow command, and have it take no other.
+def command(text: str = "") -> None:
+    """Give the runner one workflow command, or none, and have it take no other.
 
-    It takes them from the job's output: a line that starts with "::", or "##[" anywhere
+    It takes them from a step's output: a line that starts with "::", or "##[" anywhere
     in one. The pull request can word most of that output: its files' names in git's
     messages, its setup's output, an agent's commands and findings.
     """
     global pause
-    # The resume starts a line of its own: output that ended mid-line would swallow it.
-    resume = f"\n::{pause}::\n" if pause else ""
+    lines = [text] if text else []
+    if pause:
+        # The resume starts a line of its own: output that ended mid-line would swallow it.
+        lines.insert(0, f"\n::{pause}::")
     pause = secrets.token_hex(16)
-    log(f"{resume}{text}\n::stop-commands::{pause}")
+    log("\n".join([*lines, f"::stop-commands::{pause}"]))
 
 
 def annotate(level: str, message: str) -> None:
@@ -163,7 +170,7 @@ class Job:
     login: Path | None  # the Codex home holding the review agents' login, if this runner has one
     api: str
     server: str
-    run_url: str
+    log_url: str
     dry_run: bool
 
     @classmethod
@@ -181,6 +188,10 @@ class Job:
         if login is not None and not os.access(login / "auth.json", os.R_OK):
             login = None
         repo = env["GITHUB_REPOSITORY"]
+        log_url = f"{server}/{repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
+        # The workflow passes the job's id (job.check_run_id). Without it, the link is the run's.
+        if re.fullmatch("[0-9]+", env.get("REVIEW_JOB_ID", "")):
+            log_url += f"/job/{env['REVIEW_JOB_ID']}"
         return cls(
             repo=repo,
             number=int(pull["number"]),
@@ -195,7 +206,7 @@ class Job:
             login=login,
             api=api,
             server=server,
-            run_url=f"{server}/{repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}",
+            log_url=log_url,
             dry_run=bool(env.get("REVIEW_DRY_RUN")),
         )
 
@@ -487,19 +498,30 @@ async def in_box(
     )
 
 
-async def check_box(job: Job, config: Config) -> None:
+async def check_box(job: Job, config: Config, review_follows: bool) -> None:
     """Refuse to go on unless the sandbox hides what it must, in a process namespace of its
     own (stop counts on that). Runs before the pull request's code."""
+    # What is trusted after the pull request's code has run: this script's own files, with
+    # what the setup step keeps; the files that the runner makes a later step's environment
+    # from; and this script itself, where a review step starts it again.
     (job.own / "canary").write_text("canary\n")
-    hidden = [job.own / "canary", job.workspace / ".git" / "config"]
-    if job.login is not None:
-        hidden.append(job.login / "auth.json")
+    trusted = [job.own / "canary"]
+    trusted += [
+        Path(os.environ[name]) for name in ("GITHUB_ENV", "GITHUB_PATH") if name in os.environ
+    ]
+    if review_follows:
+        trusted.append(Path(__file__).resolve())
     probe = r"""
         fail() { echo "$1"; exit 1; }
-        [ -r "$1" ] && fail "it can read this script's files ($1), next to the runner's own"
-        { [ -w "$2" ] || [ -w "$(dirname "$2")" ]; } && fail "it can write .git"
+        writable() { [ -w "$1" ] || [ -w "$(dirname "$1")" ]; }
+        while [ "$1" != -- ]; do
+            [ -r "$1" ] && fail "it can read $1, one of this script's files or of the runner's"
+            writable "$1" && fail "it can write $1, one of this script's files or of the runner's"
+            shift
+        done
+        writable "$2" && fail "it can write .git"
         [ -n "$3" ] && [ -r "$3" ] && fail "it can read the Codex login"
-        [ -n "$3" ] && { [ -w "$3" ] || [ -w "$(dirname "$3")" ]; } && fail "it can write the Codex home"
+        [ -n "$3" ] && writable "$3" && fail "it can write the Codex home"
         namespace=$(readlink /proc/self/ns/pid 2>/dev/null)
         [ -n "$namespace" ] ||
             fail "its process namespace cannot be read: what a command leaves running may outlive it"
@@ -513,7 +535,8 @@ async def check_box(job: Job, config: Config) -> None:
         for device; do { [ -c "$device" ] && ( : < "$device" ); } 2>/dev/null || echo "no $device"; done
         echo holds
     """
-    arguments = [str(path) for path in hidden] + [""] * (3 - len(hidden))
+    arguments = [*map(str, trusted), "--", str(job.workspace / ".git" / "config")]
+    arguments.append(str(job.login / "auth.json") if job.login is not None else "")
     arguments += [os.readlink("/proc/self/ns/pid"), *config.devices]
     process = await in_box(
         job,
@@ -560,18 +583,13 @@ class Run:
 
     code: int | str  # exit status, or "timeout"
     last_message: str
-    commands: list[tuple[str, int | None]]
     error: str
     seconds: float
 
 
-async def follow(
-    process: asyncio.subprocess.Process,
-    name: str,
-    prompt: str,
-    commands: list[tuple[str, int | None]],
-) -> str:
-    """Give an agent its prompt and read its events to their end. Returns the last error among them."""
+async def follow(process: asyncio.subprocess.Process, name: str, prompt: str) -> str:
+    """Give an agent its prompt and read its events to their end, logging each command it
+    starts. Returns the last error among them."""
     assert process.stdin and process.stdout
     try:
         process.stdin.write(prompt.encode())
@@ -596,8 +614,6 @@ async def follow(
         item = event.get("item") or {}
         if event.get("type") == "item.started" and item.get("type") == "command_execution":
             log(f"[{name}] $ {one_line(shell_command(item.get('command', '')), 300)}")
-        elif event.get("type") == "item.completed" and item.get("type") == "command_execution":
-            commands.append((shell_command(item.get("command", "")), item.get("exit_code")))
         elif event.get("type") == "turn.failed":
             error = str((event.get("error") or {}).get("message") or error)
         elif event.get("type") == "error":
@@ -648,13 +664,12 @@ async def codex_exec(
             stderr=stderr,
             limit=LINE_LIMIT,
         )
-    commands: list[tuple[str, int | None]] = []
     error = ""
     timed_out = False
     try:
         try:
             async with asyncio.timeout(timeout):
-                error = await follow(process, name, prompt, commands)
+                error = await follow(process, name, prompt)
                 await process.wait()
         except TimeoutError:
             timed_out = True
@@ -669,7 +684,6 @@ async def codex_exec(
     return Run(
         code="timeout" if timed_out else status,
         last_message=last.read_text() if last.exists() else "",
-        commands=commands,
         error="" if status == 0 else error,
         seconds=time.monotonic() - began,
     )
@@ -843,7 +857,6 @@ class Review:
     seconds: float = 0
     summary: str = ""
     findings: list[Finding] = field(default_factory=list)
-    commands: list[tuple[str, int | None]] = field(default_factory=list)
     problem: str = ""
 
 
@@ -909,7 +922,7 @@ async def review(
     except OSError as error:  # no process for it: the other reviewers go on
         result.status, result.problem = "failed", f"Codex did not start: {error}"
         return result
-    result.seconds, result.commands = run.seconds, run.commands
+    result.seconds = run.seconds
     if run.code == "timeout":
         result.status = "timed out"
         result.problem = f"stopped after {duration(config.timeout)}"
@@ -1020,12 +1033,11 @@ def duration(seconds: float) -> str:
     return f"{minutes}m {rest:02d}s" if minutes else f"{rest}s"
 
 
-def render(
-    job: Job, change: Change | None, stage: str, reviews: list[Review], commands: bool = True
-) -> str:
-    """The whole comment, for the state the review is in. Too long with every reviewer's
-    list of commands, it leaves the lists out before it cuts findings: the job log has them."""
+def render(job: Job, change: Change | None, stage: str, reviews: list[Review]) -> str:
+    """The whole comment, for the state the review is in: a table of the reviewers, then
+    a section for each that has findings or did not finish."""
     out = [MARKER, "### Review agents", ""]
+    out += ["This comment is rewritten on every CI run: look at it again after each one.", ""]
     out.append(
         f"Commit {code(job.head[:10])}, merged into {code(job.base_ref, 80)}. {stage}".rstrip()
     )
@@ -1042,10 +1054,12 @@ def render(
                 for level in SEVERITIES
                 if (count := sum(finding.severity == level for finding in item.findings))
             ]
-            found = ", ".join(counts) or ("none" if item.status == "done" else "")
+            found = "none" if item.status == "done" else ""
+            if counts:
+                found = f"**{', '.join(counts)}**"
             out.append(f"| {one_line(item.reviewer.title, 60)} | {status} | {found} |")
     for item in reviews:
-        if item.status == "running":
+        if item.status == "running" or (item.status == "done" and not item.findings):
             continue
         out += ["", f"#### {one_line(item.reviewer.title, 60)}", ""]
         if item.problem:
@@ -1068,28 +1082,15 @@ def render(
             out += [prose(finding.body, 3000), ""]
         if len(item.findings) > 25:
             out += [f"And {len(item.findings) - 25} more findings, not shown.", ""]
-        if item.commands:
-            failed = sum(1 for _, status in item.commands if status not in (0, None))
-            ran = f"Commands run: {len(item.commands)}, of which {failed} exited non-zero"
-            if commands:
-                out += [f"<details><summary>{ran}</summary>", ""]
-                out += [
-                    f"- exit {status}: {code(command)}" for command, status in item.commands[:60]
-                ]
-                out += ["", "</details>"]
-            else:
-                out.append(f"{ran}.")
     out += ["", "---", ""]
     rules_url = f"{job.server}/{job.repo}/tree/{MAIN.removeprefix('origin/')}/{RULES}"
     out.append(
         f"<sub>Advisory: the agents can be wrong, and nothing here blocks a merge. "
-        f"[Job log]({job.run_url}). What they look for: [{RULES}]({rules_url}).</sub>"
+        f"[Job log]({job.log_url}). What they look for: [{RULES}]({rules_url}).</sub>"
     )
     body = "\n".join(out)
     if len(body) <= COMMENT_LIMIT:
         return body
-    if commands:
-        return render(job, change, stage, reviews, commands=False)
     return body[:COMMENT_LIMIT].rsplit("\n", 1)[0] + "\n\n(Cut short: too long for one comment.)"
 
 
@@ -1226,7 +1227,8 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
         counts = ", ".join(
             f"{sum(finding.severity == level for finding in found)} {level}" for level in SEVERITIES
         )
-        log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {result.problem}")
+        said = result.problem or one_line(result.summary, 1500)
+        log(f"[{name}] {result.status} in {duration(result.seconds)}: {counts}. {said}")
         if result.status != "done":
             annotate("warning", f"Reviewer {name} {result.status}: {result.problem}")
         await comment.write(render(job, change, "", reviews))
@@ -1242,66 +1244,51 @@ async def run_reviews(job: Job, config: Config, change: Change, comment: Comment
         await refresher  # a renewal in flight finishes
 
 
-async def set_up_and_review(job: Job, config: Config, change: Change, comment: Comment) -> int:
-    """The part of the job that runs the pull request's code, and the agents."""
+def keep(job: Job, config: Config, change: Change, comment: Comment) -> None:
+    """Leave the review step what the setup step learned from git and GitHub, and its comment.
+
+    The review step is a process of its own, and may not ask git. The file is among
+    this script's own, which the sandbox hides from the pull request's code. Without
+    it, the workflow's review step goes no further.
+    """
+    state = {
+        "head": job.head,
+        "dry_run": job.dry_run,
+        "comment": comment.id,
+        "config": asdict(config),
+        "change": asdict(change),
+    }
+    (job.own / "setup.json").write_text(json.dumps(state))
+
+
+def kept(job: Job, token: str) -> tuple[Config, Change, Comment]:
+    """What the setup step left (see keep). The job gets the head and the dry run it found."""
+    try:
+        state = json.loads((job.own / "setup.json").read_text())
+    except FileNotFoundError:
+        sys.exit("Nothing to review: the setup step has not finished in this job.")
+    job.head = state["head"]
+    job.dry_run = job.dry_run or state["dry_run"]
+    config = state["config"]
+    config["reviewers"] = [Reviewer(**reviewer) for reviewer in config["reviewers"]]
+    comment = Comment(job, token)
+    if state["comment"] is not None:  # the one the setup step wrote: no need to look for it
+        comment.id, comment.looked = state["comment"], True
+    return Config(**config), Change(**state["change"]), comment
+
+
+async def say(comment: Comment, change: Change, stage: str, only_if_there: bool = False) -> None:
+    """Rewrite the comment as a stage of the job that has no reviews to show."""
+    await comment.write(render(comment.job, change, stage, []), only_if_there)
+
+
+async def setup_step(job: Job, token: str, review_follows: bool) -> int:
+    """The job's first step: check the pull request out, then run its setup in the sandbox."""
     global git_allowed
-    setup = shlex.join(config.setup)
-
-    async def say(stage: str, only_if_there: bool = False) -> None:
-        await comment.write(render(job, change, stage, []), only_if_there)
-
-    await check_box(job, config)
-    git_allowed = False  # from here on, the checkout and the job's home are the pull request's
-    if job.login:
-        await say(f"Setting up the environment ({code(setup)}).")
-    status = await set_up(job, config)
-    if status != 0:
-        annotate(
-            "error", f"{setup} exited with {status}: the pull request's environment does not build."
-        )
-        await say(
-            f"The environment did not build: {code(setup)} exited with {status}, so nothing was "
-            "reviewed. See the job log.",
-            only_if_there=not job.login,
-        )
-        publish(comment)
-        return status or 1
-    if not job.login:
-        annotate(
-            "notice", "The environment builds. Not reviewed: this runner has no review agents."
-        )
-        await say(
-            "Not reviewed: the runner that took this job has no review agents.", only_if_there=True
-        )
-        return 0
-    problem = await check_login(job, config)
-    if problem:
-        annotate(
-            "warning", f"Not reviewed: Codex could not use its login on this runner: {problem}"
-        )
-        await say(f"Not reviewed: the review agents are unavailable ({prose(problem, 300)}).")
-    else:
-        await choose_models(job, config)
-        await run_reviews(job, config, change, comment)
-    publish(comment)
-    return 0
-
-
-def main() -> int:
-    token = take_token()
-    signal.signal(signal.SIGTERM, stop_everything)
-    signal.signal(signal.SIGINT, stop_everything)
-    job = Job.from_environment()
-    if not token and not job.dry_run:
-        sys.exit("No GH_TOKEN: the comment cannot be written.")
-    for directory in ("home", "codex-home", "out", "logs"):
-        (job.own / directory).mkdir(parents=True, exist_ok=True)
+    # An earlier setup's state must not outlive a setup that fails.
+    (job.own / "setup.json").unlink(missing_ok=True)
     config = load_config(job)
     comment = Comment(job, token)
-
-    # One stream from here on. The runner reads standard error apart from standard output,
-    # and may take a line of git's there ahead of the command() written before it.
-    os.dup2(1, 2)
     command(f"::group::Check out pull request #{job.number} at {job.merge}")
     change = check_out(job)
     command("::endgroup::")
@@ -1315,7 +1302,80 @@ def main() -> int:
             f"{job.head[:10]} is no longer the pull request's head: this review is not posted.",
         )
         job.dry_run = True
-    return asyncio.run(set_up_and_review(job, config, change, comment))
+    setup = shlex.join(config.setup)
+    await check_box(job, config, review_follows)
+    git_allowed = False  # from here on, the checkout and the job's home are the pull request's
+    if job.login:
+        await say(comment, change, f"Setting up the environment ({code(setup)}).")
+    status = await set_up(job, config)
+    if status != 0:
+        annotate(
+            "error", f"{setup} exited with {status}: the pull request's environment does not build."
+        )
+        await say(
+            comment,
+            change,
+            f"The environment did not build: {code(setup)} exited with {status}, so nothing was "
+            "reviewed. See the job log.",
+            only_if_there=not job.login,
+        )
+        publish(comment)
+        return status or 1
+    keep(job, config, change, comment)
+    return 0
+
+
+async def review_step(job: Job, token: str) -> int:
+    """The job's second step: the agents' reviews. It starts after the pull request's code has run."""
+    global git_allowed
+    git_allowed = False
+    # In a step of its own, the runner takes commands from every line until the first command().
+    if not pause:
+        command()
+    config, change, comment = kept(job, token)
+    if not job.login:
+        annotate(
+            "notice", "The environment builds. Not reviewed: this runner has no review agents."
+        )
+        stage = "Not reviewed: the runner that took this job has no review agents."
+        await say(comment, change, stage, only_if_there=True)
+        return 0
+    problem = await check_login(job, config)
+    if problem:
+        annotate(
+            "warning", f"Not reviewed: Codex could not use its login on this runner: {problem}"
+        )
+        stage = f"Not reviewed: the review agents are unavailable ({prose(problem, 300)})."
+        await say(comment, change, stage)
+    else:
+        await choose_models(job, config)
+        await run_reviews(job, config, change, comment)
+    publish(comment)
+    return 0
+
+
+def main() -> int:
+    step = sys.argv[1] if len(sys.argv) > 1 else ""
+    if step not in ("", "setup", "review"):
+        sys.exit("usage: review [setup | review]")
+    token = take_token()
+    signal.signal(signal.SIGTERM, stop_everything)
+    signal.signal(signal.SIGINT, stop_everything)
+    job = Job.from_environment()
+    if not token and not job.dry_run:
+        sys.exit("No GH_TOKEN: the comment cannot be written.")
+    for directory in ("home", "codex-home", "out", "logs"):
+        (job.own / directory).mkdir(parents=True, exist_ok=True)
+
+    # One stream from here on. The runner reads standard error apart from standard output,
+    # and may take a line of git's there ahead of the command() written before it.
+    os.dup2(1, 2)
+    status = 0
+    if step != "review":
+        status = asyncio.run(setup_step(job, token, step == "setup"))
+    if status == 0 and step != "setup":
+        status = asyncio.run(review_step(job, token))
+    return status
 
 
 if __name__ == "__main__":
