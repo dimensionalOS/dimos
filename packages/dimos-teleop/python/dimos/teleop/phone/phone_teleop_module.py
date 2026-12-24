@@ -43,6 +43,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
 from dimos.msgs.raw.std_msgs.Bool import Bool as LCMBool
 from dimos.msgs.std_msgs.Bool import Bool
+from dimos.protocol.pubsub.impl.zenohpubsub import raise_on_publish_error
 from dimos.teleop.utils.web_server import TeleopWebServer
 from dimos.utils.logging_config import setup_logger
 
@@ -92,6 +93,7 @@ class PhoneTeleopModule(Module):
         super().__init__(**kwargs)
 
         self._is_engaged: bool = False
+        self._stop_pending = False
         self._driver: _PhoneInput | None = None
         self._initial_sensors: TwistStamped | None = None
         self._lock = threading.RLock()
@@ -191,7 +193,17 @@ class PhoneTeleopModule(Module):
             if reason:
                 logger.warning("Phone teleop stops the robot", reason=reason)
             self._disengage()
-            self._publish_msg(TwistStamped(frame_id="phone"))
+            self._publish_stop()
+
+    def _publish_stop(self) -> None:
+        try:
+            with raise_on_publish_error():
+                self._publish_msg(TwistStamped(frame_id="phone"))
+            self._stop_pending = False
+        except Exception:
+            if not self._stop_pending:
+                logger.exception("Could not stop phone teleop, retrying on the next control tick")
+            self._stop_pending = True
 
     def _expire_input(self) -> None:
         if self._driver is not None and not self._driver.is_fresh(self.config.input_timeout_s):
@@ -199,6 +211,7 @@ class PhoneTeleopModule(Module):
 
     def _on_sensors_bytes(self, phone: _PhoneInput, data: bytes) -> None:
         """Decode raw LCM bytes into TwistStamped and update sensor state."""
+        received_at = time.monotonic()
         msg = TwistStamped.lcm_decode(data)
         with self._lock:
             # A resumed sample can arrive between control ticks.
@@ -206,7 +219,7 @@ class PhoneTeleopModule(Module):
             # Use local time for the timeout. The phone's clock only identifies new samples.
             if phone.sensors is None or msg.ts != phone.sensors.ts:
                 phone.sensors = msg
-                phone.received_at = time.monotonic()
+                phone.received_at = received_at
 
     def _on_button_bytes(self, phone: _PhoneInput, data: bytes) -> None:
         """Only the phone holding the button controls the robot."""
@@ -274,18 +287,28 @@ class PhoneTeleopModule(Module):
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
             with self._lock:
-                self._expire_input()
-                self._handle_engage()
-
-                if self._is_engaged:
-                    output_twist = self._get_output_twist()
-                    if output_twist is not None:
-                        self._publish_msg(output_twist)
+                self._control_tick()
 
             elapsed = time.perf_counter() - loop_start
             sleep_time = period - elapsed
             if sleep_time > 0:
                 self._stop_event.wait(sleep_time)
+
+    def _control_tick(self) -> None:
+        if self._stop_pending:
+            self._publish_stop()
+            return
+        self._expire_input()
+        self._handle_engage()
+        if not self._is_engaged:
+            return
+        output_twist = self._get_output_twist()
+        if output_twist is not None:
+            try:
+                self._publish_msg(output_twist)
+            except Exception:
+                logger.exception("Failed to publish phone velocity")
+                self._drop_input("velocity publication failed")
 
     def _handle_engage(self) -> None:
         """

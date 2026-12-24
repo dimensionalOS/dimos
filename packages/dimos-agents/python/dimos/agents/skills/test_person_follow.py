@@ -23,7 +23,6 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 from reactivex.disposable import Disposable
-import zenoh
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
 
@@ -164,13 +163,25 @@ def _follow_until_the_robot_drives(modules: FollowModules) -> None:
     camera, skill, base = modules
     wait_until(lambda: camera.publish_image() or skill.has("image"), timeout=5.0)
     wait_until(lambda: camera.publish_camera_info() or skill.has("camera_info"), timeout=5.0)
-    camera.publish_image()
-    assert "Starting to follow" in skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
-    wait_until(
-        lambda: camera.publish_image() or any(twist.linear.x > 0.0 for twist in base.twists()),
-        timeout=5.0,
-        interval=0.05,
-    )
+    done, first_frame = Event(), Event()
+
+    def feed_camera() -> None:
+        while not done.is_set():
+            camera.publish_image()
+            first_frame.set()
+            done.wait(0.05)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        feeding = pool.submit(feed_camera)
+        try:
+            assert first_frame.wait(timeout=5.0)
+            assert "Starting to follow" in skill.follow_person(
+                "person", initial_bbox=[270, 50, 370, 250]
+            )
+            wait_until(lambda: any(twist.linear.x > 0.0 for twist in base.twists()), timeout=5.0)
+        finally:
+            done.set()
+        feeding.result()
 
 
 def test_a_frozen_camera_stops_the_follow(modules: FollowModules) -> None:
@@ -281,26 +292,40 @@ def test_stopping_an_idle_follow_leaves_other_motion_alone(
     assert sum(command.is_zero() for command in commands) == 1
 
 
-def test_follow_stop_waits_for_space_in_the_zenoh_queue(
+def test_follow_repeats_a_dropped_zero_before_releasing_movement(
     ready_skill: FollowWithoutModels, mocker: MockerFixture
 ) -> None:
     pool = mocker.Mock()
     session = pool.acquire.return_value
-    driving = Event()
-    session.declare_publisher.return_value.put.side_effect = lambda data: driving.set()
-    transport = ZenohTransport[Twist]("cmd_vel", Twist, session_pool=pool)
-    ready_skill.cmd_vel.transport = transport
+    driving, sending, resume = Event(), Event(), Event()
+    received: list[Twist] = []
 
+    def put(data: bytes) -> None:
+        twist = Twist.lcm_decode(data)
+        if twist.is_zero() and not sending.is_set():
+            sending.set()
+            assert resume.wait(timeout=5.0)
+            return
+        assert "follow_person" in ready_skill._tools
+        received.append(twist)
+        driving.set()
+
+    session.declare_publisher.return_value.put.side_effect = put
+    ready_skill.cmd_vel.transport = ZenohTransport("cmd_vel", Twist, session_pool=pool)
     ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
     assert driving.wait(timeout=5.0)
+    try:
+        ready_skill._stop_following("stop")
+        assert sending.wait(timeout=5.0)
+        assert ready_skill._lock.acquire(timeout=1.0)
+        ready_skill._lock.release()
+    finally:
+        resume.set()
     ready_skill.stop_following()
     ready_skill.stop_following()
-
-    session.put.assert_called_once_with(
-        transport.channel,
-        Twist.zero().lcm_encode(),
-        congestion_control=zenoh.CongestionControl.BLOCK,
-    )
+    assert received[-1].is_zero()
+    assert sum(twist.is_zero() for twist in received) == 1
+    session.put.assert_not_called()
 
 
 @pytest.mark.parametrize("use_zenoh", [False, True], ids=["raising_transport", "zenoh"])
@@ -322,7 +347,6 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
         session = pool.acquire.return_value
         publisher = session.declare_publisher.return_value
         publisher.put.side_effect = lambda data: publish(Twist.lcm_decode(data))
-        session.put.side_effect = lambda key, data, **kwargs: publish(Twist.lcm_decode(data))
         ready_skill.cmd_vel.transport = ZenohTransport("cmd_vel", Twist, session_pool=pool)
     else:
         mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
@@ -400,3 +424,32 @@ def test_a_blocked_tracker_stops_before_it_returns_and_cannot_resume_driving(
     assert not commands[0].is_zero()
     assert commands[1].is_zero()
     assert skill.updates() == [f"Person follow stopped for 'person'. Reason: {reason}."]
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_camera_receipt_precedes_waiting_for_the_tracker_lock(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture, superseded: bool
+) -> None:
+    received = Event()
+    clock = mocker.patch("dimos.agents.skills.person_follow.time")
+
+    def timestamp() -> float:
+        if received.is_set():
+            return 2.0
+        received.set()
+        return 1.0
+
+    clock.monotonic.side_effect = timestamp
+    older, newer = (
+        Image.from_numpy(np.zeros((2, 2, 3), dtype=np.uint8)),
+        Image.from_numpy(np.ones((2, 2, 3), dtype=np.uint8)),
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with ready_skill._lock:
+            delivery = pool.submit(ready_skill._on_color_image, older)
+            assert received.wait(timeout=2.0)
+            if superseded:
+                ready_skill._on_color_image(newer)
+        delivery.result(timeout=2.0)
+    assert ready_skill._latest_image is (newer if superseded else older)
+    assert ready_skill._image_received == (2.0 if superseded else 1.0)

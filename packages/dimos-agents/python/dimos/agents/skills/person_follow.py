@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import base64
-from contextlib import nullcontext
 from threading import Event, Lock, RLock, Thread
 import time
 from typing import TYPE_CHECKING, Any
@@ -40,6 +39,7 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.detection.type.detection2d.bbox import Bbox
+from dimos.protocol.pubsub.impl.zenohpubsub import raise_on_publish_error
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -209,13 +209,17 @@ class PersonFollowSkillContainer(Module):
         request = self._stop_and_join()
         with self._lock:
             if request == self._request_id and self._stop_pending:
-                self._publish_stop()
+                with raise_on_publish_error():
+                    self.cmd_vel.publish(Twist.zero())
+                self._stop_pending = False
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
+        received = time.monotonic()
         with self._lock:
-            self._latest_image = image
-            self._image_received = time.monotonic()
+            if self._image_received is None or received >= self._image_received:
+                self._latest_image = image
+                self._image_received = received
 
     def _on_camera_info(self, camera_info: CameraInfo) -> None:
         with self._lock:
@@ -269,7 +273,7 @@ class PersonFollowSkillContainer(Module):
                 return f"EdgeTAM failed to segment '{query}'."
 
             logger.info(f"EdgeTAM initialized with {len(initial_detections)} detections")
-            self._stop_pending = True
+            self._stop_pending = False
             self._thread = Thread(
                 target=self._follow_loop, args=(tracker, query, camera_info), daemon=True
             )
@@ -398,24 +402,20 @@ class PersonFollowSkillContainer(Module):
                     self._thread = None
         return request
 
-    def _publish_stop(self) -> None:
-        # Only the final zero should wait for queue space. A failed send leaves
-        # the stop pending for the next explicit stop_following call.
-        transport = self.cmd_vel.transport
-        with (
-            transport.zenoh.block_on_congestion()
-            if isinstance(transport, ZenohTransport)
-            else nullcontext()
-        ):
-            self.cmd_vel.publish(Twist.zero())
-        self._stop_pending = False
-
     def _send_stop_reason(self, query: str, reason: str) -> None:
+        # The tracker has stopped issuing commands. Keep movement until both attempts
+        # finish, but let shutdown and camera callbacks acquire the tracker lock.
         try:
-            with self._lock:
-                if self._stop_pending:
-                    self._publish_stop()
+            with raise_on_publish_error():
+                self.cmd_vel.publish(Twist.zero())
+                if isinstance(self.cmd_vel.transport, ZenohTransport):
+                    # A congested queue can silently drop a put. Repeat on the next
+                    # control tick without blocking the shared Zenoh session.
+                    time.sleep(1.0 / self._frequency)
+                    self.cmd_vel.publish(Twist.zero())
         except Exception:
+            with self._lock:
+                self._stop_pending = True
             logger.exception("Could not publish zero velocity while stopping person follow")
             reason += ". Could not publish zero velocity"
         try:

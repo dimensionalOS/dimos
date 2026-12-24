@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -32,6 +33,19 @@ from dimos.protocol.service.zenohservice import ZenohService
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+_raise_on_error = ContextVar("zenoh_raise_on_error", default=False)
+
+
+@contextmanager
+def raise_on_publish_error() -> Iterator[None]:
+    """Let a caller retry a failed put without changing the publisher's congestion policy."""
+    token = _raise_on_error.set(True)
+    try:
+        yield
+    finally:
+        _raise_on_error.reset(token)
+
 
 # Every stream lives under `dimos/`, or under `dimos-domains/<domain>/` for a domain-scoped run.
 KEY_PREFIX = re.compile(r"^(?:dimos|dimos-domains/[^/]+)/")
@@ -144,7 +158,6 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         super().__init__(**kwargs)
         self._publishers: dict[str, zenoh.Publisher] = {}
         self._publisher_lock = threading.Lock()
-        self._publish_options = threading.local()
         self._subscribers: list[zenoh.Subscriber[Any]] = []
         self._drain_stops: list[Callable[[], None]] = []
         self._subscriber_lock = threading.Lock()
@@ -164,27 +177,9 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             self._publishers[key_expr] = self.session.declare_publisher(key_expr, **kwargs)
         return self._publishers[key_expr]
 
-    @contextmanager
-    def block_on_congestion(self) -> Iterator[None]:
-        """Wait for queue space and propagate send errors on this thread."""
-        previous = getattr(self._publish_options, "block", False)
-        self._publish_options.block = True
-        try:
-            yield
-        finally:
-            self._publish_options.block = previous
-
     def publish(self, topic: Topic, message: bytes) -> None:
         """Publish bytes, logging transport errors by default."""
         key_expr = _topic_to_key_expr(topic)
-        if getattr(self._publish_options, "block", False):
-            # A cached publisher keeps the congestion policy of its first put.
-            with self._publisher_lock:
-                self.session.put(
-                    key_expr, message, congestion_control=zenoh.CongestionControl.BLOCK
-                )
-            return
-
         qos = topic.qos if isinstance(topic, Topic) else None
         try:
             # put() releases the GIL while borrowing the native publisher. Keep
@@ -193,6 +188,8 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
                 publisher = self._get_publisher(key_expr, qos)
                 publisher.put(message)
         except Exception:
+            if _raise_on_error.get():
+                raise
             logger.error(f"Error publishing to {key_expr}", exc_info=True)
 
     def subscribe(

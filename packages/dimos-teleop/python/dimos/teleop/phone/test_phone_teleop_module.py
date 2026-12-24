@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.teleop.phone import phone_teleop_module
@@ -181,3 +182,34 @@ def test_another_tab_cannot_change_or_disconnect_the_driver(
         phone.send_bytes(Bool(False).lcm_encode())
         wait_until(lambda: published[-1].is_zero(), timeout=2.0, interval=0.01)
         assert published[-1].is_zero()
+
+
+@pytest.mark.parametrize("use_zenoh", [True, False])
+def test_timeout_retries_a_failed_stop(
+    module: PhoneTeleopModule, clock: Mock, mocker: MockerFixture, use_zenoh: bool
+) -> None:
+    received: list[TwistStamped] = []
+    failed = False
+
+    def send(command: TwistStamped) -> None:
+        nonlocal failed
+        if command.is_zero() and received and not received[-1].is_zero() and not failed:
+            failed = True
+            raise OSError("transient failure")
+        received.append(command)
+
+    if use_zenoh:
+        pool = mocker.Mock()
+        publisher = pool.acquire.return_value.declare_publisher.return_value
+        publisher.put.side_effect = lambda data: send(TwistStamped.lcm_decode(data))
+        module.twist_output.transport = ZenohTransport(
+            "twist_output", TwistStamped, session_pool=pool
+        )
+    else:
+        mocker.patch.object(module, "_publish_msg", side_effect=send)
+    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+        _hold_and_tilt(phone.send_bytes, received)
+        clock.monotonic.return_value += INPUT_TIMEOUT_S + 0.01
+        wait_until(lambda: received[-1].is_zero(), timeout=2.0)
+        assert failed
+        assert module._control_loop_thread is not None and module._control_loop_thread.is_alive()
