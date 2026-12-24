@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 import json
 from pathlib import Path
 import threading
@@ -27,9 +28,10 @@ import numpy as np
 from numpy.typing import NDArray
 from reactivex.disposable import Disposable
 
-from dimos.agents.graph.enrich import enrich_index
+from dimos.agents.graph.captions import caption_keyframe
+from dimos.agents.graph.enrich import CaptionFn, enrich_index
 from dimos.agents.graph.index import GraphIndex
-from dimos.agents.graph.memory_store import load_memory, resolve_memory_dir, save_memory
+from dimos.agents.graph.memory_store import FRAMES_DIR, load_memory, resolve_memory_dir, save_memory
 from dimos.agents.graph.observation import (
     GraphObservation,
     compose_pose,
@@ -67,6 +69,7 @@ _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
 _ENRICH_CAPTION_BATCH = 4
+_ENRICH_SHUTDOWN_S = 3.0
 _INGEST_JOIN_S = 4.0
 _ENRICH_JOIN_S = 4.0
 _SEGMENTER_OFF = frozenset({"", "none", "off", "disabled"})
@@ -126,6 +129,7 @@ class LiveGraphBuilder(Module):
         self._projection_poses: deque[tuple[float, PoseStamped]] = deque(maxlen=_BUFFER_LIMIT)
         self._saw_projection_pose = False
         self._persist_closed = False
+        self._shutdown_complete = False
         self._color_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
         self._depth_infos: deque[tuple[float, CameraInfo]] = deque(maxlen=_BUFFER_LIMIT)
         self._latest_color_k: NDArray[np.float64] | None = None
@@ -198,6 +202,9 @@ class LiveGraphBuilder(Module):
 
     @rpc
     def stop(self) -> None:
+        if self._shutdown_complete:
+            super().stop()
+            return
         self._ready.clear()
         self._stop.set()
         self._work.set()
@@ -226,6 +233,7 @@ class LiveGraphBuilder(Module):
             elif self._restore_loaded or self._index.has_frames():
                 self._persist(force=True)
         finally:
+            self._shutdown_complete = True
             super().stop()
 
     @rpc
@@ -262,7 +270,16 @@ class LiveGraphBuilder(Module):
             ):
                 logger.info("graph memory needs enrichment after reload")
         else:
-            logger.info("graph memory empty or missing at %s", self._memory_dir)
+            frames_dir = self._memory_dir / FRAMES_DIR
+            leftover_jpegs = frames_dir.is_dir() and any(frames_dir.glob("*.jpg"))
+            if leftover_jpegs:
+                self._restore_failed = True
+                logger.warning(
+                    "graph memory index missing at %s; keeping existing jpegs",
+                    self._memory_dir,
+                )
+            else:
+                logger.info("graph memory empty or missing at %s", self._memory_dir)
         return loaded
 
     def persist_memory(self) -> Path | None:
@@ -289,14 +306,21 @@ class LiveGraphBuilder(Module):
                 and not self._index.needs_enrichment(captions=False, rooms=rooms_enabled)
                 and self._index.needs_enrichment(captions=True, rooms=rooms_enabled)
             )
+            caption_fn = None
+            should_stop = self._stop.is_set
+            if shutdown:
+                shutdown_deadline = time.monotonic() + _ENRICH_SHUTDOWN_S
+                caption_fn = self._shutdown_caption(shutdown_deadline)
+                should_stop = self._shutdown_stopped(shutdown_deadline)
             summary = enrich_index(
                 self._index,
+                caption_fn=caption_fn,
                 captions=captions_enabled,
                 rooms=rooms_enabled and not captions_only,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
                 relations=not captions_only,
-                max_captions=0 if shutdown else _ENRICH_CAPTION_BATCH,
-                should_stop=None if shutdown else self._stop.is_set,
+                max_captions=_ENRICH_CAPTION_BATCH,
+                should_stop=should_stop,
             )
             self._last_enrich = summary
             self._last_enrich_mono = time.monotonic()
@@ -535,9 +559,10 @@ class LiveGraphBuilder(Module):
             color_recv, color, bound_pose = self._colors[0]
             pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
             projected = _match_exact(self._projection_poses, float(color.ts))
+            depth_ready = _match_exact(self._depths, float(color.ts)) is not None
             if projected is not None:
                 pose = projected
-            elif self._saw_projection_pose:
+            elif self._saw_projection_pose or depth_ready:
                 later_projection = any(
                     float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
                     for item in self._projection_poses
@@ -688,6 +713,21 @@ class LiveGraphBuilder(Module):
     def _rooms_enabled(self) -> bool:
         backend = (self.config.enrich_rooms_backend or "stream").strip().lower()
         return backend != "skip"
+
+    def _shutdown_stopped(self, deadline: float) -> Callable[[], bool]:
+        def _stopped() -> bool:
+            return time.monotonic() >= deadline
+
+        return _stopped
+
+    def _shutdown_caption(self, deadline: float) -> CaptionFn:
+        def _caption(frame_id: int, timestamp: float, jpeg_b64: str) -> tuple[str, str]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise TimeoutError("graph caption shutdown deadline")
+            return caption_keyframe(frame_id, timestamp, jpeg_b64, timeout=remaining)
+
+        return _caption
 
 
 def json_dumps(value: Any) -> str:

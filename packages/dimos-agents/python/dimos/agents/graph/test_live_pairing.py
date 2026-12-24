@@ -60,6 +60,10 @@ def _pose_at(x: float, ts: float):
     return pose_stamped_from_matrix(matrix, ts)
 
 
+def _project(builder: LiveGraphBuilder, ts: float, x: float = 0.0) -> None:
+    builder._on_projection_pose(_pose_at(x, ts))
+
+
 @pytest.fixture(autouse=True)
 def _frozen_monotonic(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
@@ -89,11 +93,13 @@ def test_queued_keyframe_keeps_the_pose_from_the_same_sample(
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
     builder._on_odom(_pose_at(0.0, 1_700_000_000.0))
     builder._on_depth(_depth(1_700_000_000.0))
+    _project(builder, 1_700_000_000.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
     builder._on_odom(_pose_at(5.0, 1_700_000_001.0))
     builder._on_depth(_depth(1_700_000_001.0))
+    _project(builder, 1_700_000_001.0, 5.0)
 
     assert builder.process_pending() == 1
     first = builder._index.describe(0)
@@ -108,6 +114,7 @@ def test_pose_pairs_with_color_when_lio_and_host_clocks_differ(
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=1_700_000_000.0)
     builder._on_odom(_pose_at(0.0, 12.0))
     builder._on_depth(_depth(1_700_000_000.0))
+    _project(builder, 1_700_000_000.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
@@ -142,6 +149,7 @@ def test_color_without_matching_depth_still_enters_the_graph(
     builder._on_color(_color(1.0))
     builder._on_odom(_pose_at(0.1, 1.2))
     builder._on_depth(_depth(1.2))
+    _project(builder, 1.2, 0.1)
     builder._on_color(_color(1.2))
     assert builder.process_pending() == 2
     frames = builder._index.snapshot()["frames"]
@@ -166,9 +174,11 @@ def test_queue_drops_samples_older_than_two_seconds(builder: LiveGraphBuilder) -
     builder._on_color(_color(1.0))
     builder._on_odom(_pose_at(0.0, 1.0))
     builder._on_depth(_depth(1.0))
+    _project(builder, 1.0)
     builder._on_color(_color(4.0))
     builder._on_odom(_pose_at(0.2, 4.0))
     builder._on_depth(_depth(4.0))
+    _project(builder, 4.0, 0.2)
     assert builder.process_pending() == 1
     assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(4.0)
 
@@ -219,6 +229,7 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
     builder._on_odom(_pose_at(0.0, 1_700_000_000.0))
     builder._on_depth(_depth(1_700_000_000.0))
+    _project(builder, 1_700_000_000.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1_700_000_000.0))
@@ -237,6 +248,7 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
         assert restarted.restore_memory() is True
         restarted._on_odom(_pose_at(0.0, 1_700_000_000.0))
         restarted._on_depth(_depth(1_700_000_000.0))
+        _project(restarted, 1_700_000_000.0)
         restarted._on_color_camera_info(info)
         restarted._on_depth_camera_info(info)
         restarted._on_color(_color(1_700_000_000.0))
@@ -308,6 +320,7 @@ def test_depth_requires_the_exact_color_timestamp(
     builder._on_depth_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.033))
     assert builder.process_pending() == 0
     builder._on_depth(Image.from_numpy(current, format=ImageFormat.DEPTH16, ts=1.033))
+    _project(builder, 1.033)
     assert builder.process_pending() == 1
     assert builder._index.describe(0)["center"][2] == pytest.approx(2.0, abs=0.05)
 
@@ -320,6 +333,7 @@ def test_depth_pairs_to_the_color_timestamp_not_the_pose(
     builder._on_color(_color(1.000))
     builder._on_odom(_pose_at(0.0, 1.040))
     builder._on_depth(Image.from_numpy(near, format=ImageFormat.DEPTH16, ts=1.000))
+    _project(builder, 1.000)
     builder._on_depth(Image.from_numpy(far, format=ImageFormat.DEPTH16, ts=1.067))
     builder._on_color_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.000))
     builder._on_depth_camera_info(camera_info_from_intrinsic(_K, width=4, height=4, ts=1.000))
@@ -490,9 +504,11 @@ def test_stalled_odometry_holds_the_latest_pose(builder: LiveGraphBuilder) -> No
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_depth(_depth(2.0))
+    _project(builder, 2.0, 1.0)
     builder._on_color(_color(2.0))
     assert builder.process_pending() == 1
     builder._on_depth(_depth(2.1))
+    _project(builder, 2.1, 1.0)
     builder._on_color(_color(2.1))
     assert builder.process_pending() == 1
     frames = builder._index.snapshot()["frames"]
@@ -509,6 +525,7 @@ def test_delayed_odom_does_not_replace_a_newer_slam_pose(
     )
     builder._on_odom(_pose_at(0.0, 1.0))
     builder._on_depth(_depth(2.0))
+    _project(builder, 2.0, 2.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(2.0))
@@ -520,12 +537,13 @@ def test_projection_pose_wins_over_a_later_odom_update(
     builder: LiveGraphBuilder,
 ) -> None:
     info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
-    builder._on_projection_pose(_pose_at(0.0, 1.0))
     builder._on_odom(_pose_at(5.0, 1.1))
     builder._on_depth(_depth(1.0))
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1.0))
+    assert builder.process_pending() == 0
+    builder._on_projection_pose(_pose_at(0.0, 1.0))
     assert builder.process_pending() == 1
     assert builder._index.describe(0)["center"][0] == pytest.approx(0.0, abs=0.2)
     assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(0.0, abs=0.05)
@@ -540,6 +558,7 @@ def test_restarted_pose_clock_replaces_a_future_sample(
     )
     builder._on_odom(_pose_at(1.0, 1.0))
     builder._on_depth(_depth(2.0))
+    _project(builder, 2.0, 1.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(2.0))
@@ -580,8 +599,8 @@ def test_shutdown_still_runs_pending_captions(
     )
     builder.stop()
     assert seen["captions"] is True
-    assert seen["should_stop"] is None
-    assert seen["max_captions"] == 0
+    assert callable(seen["should_stop"])
+    assert seen["max_captions"] == 4
 
 
 def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> None:
@@ -625,6 +644,7 @@ def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> N
             )
         )
         assert builder._persist() is None
+        builder.stop()
     finally:
         newer.stop()
     restored = builder._index.__class__()
@@ -646,6 +666,7 @@ def test_rpc_ingest_advances_the_live_frame_id(builder: LiveGraphBuilder) -> Non
     )
     builder._on_odom(_pose_at(0.0, 2.0))
     builder._on_depth(_depth(2.0))
+    _project(builder, 2.0)
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(2.0))

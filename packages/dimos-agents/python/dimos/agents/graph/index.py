@@ -152,13 +152,15 @@ class GraphIndex:
             obj_rel: dict[int, list[str]] = defaultdict(list)
             snippets: set[str] = set()
             for edge in edges:
+                endpoints = [
+                    int(value) for value in (edge.get("a"), edge.get("b")) if value is not None
+                ]
+                if any(oid not in self._objects for oid in endpoints):
+                    continue
                 snippet = _edge_snippet(edge, labels)
                 snippets.add(snippet)
-                for key in ("a", "b"):
-                    value = edge.get(key)
-                    if value is None:
-                        continue
-                    obj_rel[int(value)].append(snippet)
+                for oid in endpoints:
+                    obj_rel[oid].append(snippet)
             for oid, obj in self._objects.items():
                 obj["relations"] = list(obj_rel.get(int(oid), []))[:32]
             for frame in self._frames.values():
@@ -168,6 +170,8 @@ class GraphIndex:
                     endpoints = [
                         int(value) for value in (edge.get("a"), edge.get("b")) if value is not None
                     ]
+                    if any(oid not in self._objects for oid in endpoints):
+                        continue
                     if endpoints and all(oid in visible for oid in endpoints):
                         rels.append(_edge_snippet(edge, labels))
                 frame["relations"] = rels[:32]
@@ -185,9 +189,13 @@ class GraphIndex:
             return self._objects_records_locked(), int(self._generation)
 
     def mark_relations_stale(self) -> None:
-        """Keep relation enrichment pending after a write raced with ingest."""
+        """Drop visible relations and keep enrichment pending after a raced write."""
         with self._lock:
             self._relations_applied = False
+            for obj in self._objects.values():
+                obj["relations"] = []
+            for frame in self._frames.values():
+                frame["relations"] = []
 
     def live_object_ids(self) -> set[int]:
         with self._lock:

@@ -299,6 +299,62 @@ def test_stale_relation_apply_does_not_restore_trimmed_objects() -> None:
     assert index.related(1) == []
 
 
+def test_relation_apply_drops_edges_for_missing_objects() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0]),
+                GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0]),
+            ],
+        )
+    )
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="bowl", object_id=1, center=[0.0, 1.0, 1.0])],
+        )
+    )
+    assert index.apply_relations([{"type": "on", "a": 0, "b": 1}]) == 0
+    assert index.related(1) == []
+
+
+def test_mark_relations_stale_hides_previous_edges() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 0.0, 1.0],
+                    box=[[0.9, -0.1, 0.9], [1.1, 0.1, 1.1]],
+                ),
+                GraphDetection(
+                    label="bowl",
+                    object_id=1,
+                    center=[0.0, 1.0, 1.0],
+                    box=[[-0.1, 0.9, 0.9], [0.1, 1.1, 1.1]],
+                ),
+            ],
+        )
+    )
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    assert index.related(0)
+    index.mark_relations_stale()
+    assert index.related(0) == []
+    assert index.needs_enrichment(captions=False, rooms=False) is True
+
+
 def test_lower_resolution_depth_uses_scaled_color_intrinsics() -> None:
     index = GraphIndex()
     color = np.zeros((8, 8, 3), dtype=np.uint8)

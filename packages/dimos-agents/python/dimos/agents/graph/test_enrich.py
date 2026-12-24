@@ -463,6 +463,43 @@ def test_relations_retry_after_ingest_during_build(
     assert index.related(0)
 
 
+def test_relations_stay_hidden_when_every_write_races_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    index = _index_with_objects()
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    assert index.related(0)
+    calls = {"n": 0}
+    original = enrich_relations.__globals__["build_relations"]
+
+    def _build(objects_dir: Path, places_dir: Path) -> dict[str, int]:
+        calls["n"] += 1
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=calls["n"],
+                t=float(calls["n"] + 1),
+                color=_color(float(calls["n"] + 1)),
+                detections=[
+                    GraphDetection(
+                        label="cup",
+                        object_id=0,
+                        center=[1.0, 1.0, 0.8],
+                        box=[[0.9, 0.9, 0.7], [1.1, 1.1, 0.9]],
+                    )
+                ],
+            )
+        )
+        return original(objects_dir, places_dir)
+
+    monkeypatch.setattr("dimos.agents.graph.enrich.build_relations", _build)
+    summary = enrich_relations(index, work_dir=tmp_path)
+    assert calls["n"] == 3
+    assert summary["reason"] == "stale_generation"
+    assert index.related(0) == []
+    assert index.needs_enrichment(captions=False, rooms=False) is True
+
+
 def test_missing_jpeg_is_skipped_without_blocking_other_captions() -> None:
     index = GraphIndex()
     index.ingest_observation(

@@ -274,15 +274,26 @@ def enrich_relations(
                     "n_boxed": len(boxed),
                     "work_dir": str(root) if owns_dir else str(work_dir),
                 }
+        if index.generation() != generation:
+            index.mark_relations_stale()
+            return {
+                "ran": True,
+                "n_edges": 0,
+                "n_snippets": 0,
+                "n_boxed": len(boxed),
+                "reason": "stale_generation",
+                "work_dir": str(root) if owns_dir else str(work_dir),
+            }
         live = index.live_object_ids()
         kept = [
             edge
             for edge in edges
             if all(value is None or int(value) in live for value in (edge.get("a"), edge.get("b")))
         ]
-        n_snippets = index.apply_relations(kept)
+        n_snippets = index.apply_relations(kept, generation=generation)
         if index.generation() != generation:
             index.mark_relations_stale()
+            n_snippets = 0
         return {
             "ran": True,
             "n_edges": int(rel_sum.get("n_edges") or len(kept)),
