@@ -179,10 +179,16 @@ def test_prompt(agent_setup):
 
 
 class Visualizer(Module):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # Load the fixture here so the RPC thread doesn't have to initialize OpenCV.
+        image_path = get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")
+        self._image = Image.from_file(image_path).to_rgb()
+
     @skill
     def take_a_picture(self) -> Image:
         """Takes a picture."""
-        return Image.from_file(get_data("dd0c1e5aa5e8ec856cb471c5ed256c2d/cafe-smol.jpg")).to_rgb()
+        return self._image
 
 
 def test_image(agent_setup):
