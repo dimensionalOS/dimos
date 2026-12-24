@@ -28,7 +28,7 @@ from pathlib import Path
 import re
 
 from dimos.codebase_checks.import_paths import is_type_checking, module_name
-from dimos.codebase_checks.sources import docs_dirs, python_files
+from dimos.codebase_checks.sources import docs_dirs, is_test_file, python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 ROOTS = {"dimos.core.module.Module", "dimos.core.module.ModuleBase"}
@@ -79,7 +79,7 @@ def _imports(tree: ast.Module) -> dict[str, str]:
 
 
 def _resolve(node: ast.expr, imports: dict[str, str], module: str) -> str | None:
-    """Dotted name of a base class expression, or None when it is not a name."""
+    """Dotted name of a base class or decorator, or None when it is not a name."""
     if isinstance(node, ast.Subscript):
         node = node.value
     if isinstance(node, ast.Name):
@@ -205,3 +205,42 @@ def test_rpc_overrides_keep_the_decorator() -> None:
         "These methods override an @rpc method without the decorator, so Module.rpcs and the "
         "module's proxy cannot see them. Add @rpc (or @skill) to each:\n  - " + "\n  - ".join(hits)
     )
+
+
+def test_skill_declarations() -> None:
+    """MCP builds each tool from a documented method that @skill already exposes over RPC."""
+    for path, name in python_files():
+        if is_test_file(path):
+            continue
+        source = path.read_text(encoding="utf-8")
+        if "skill" not in source:
+            continue
+        tree = ast.parse(source, filename=str(path))
+        imports = _imports(tree)
+        module = module_name(name)
+        # Some skills generate their description from data, e.g. the Unitree sport commands.
+        assigned_docs = {
+            ast.unparse(target.value)
+            for stmt in tree.body
+            if isinstance(stmt, ast.Assign)
+            for target in stmt.targets
+            if isinstance(target, ast.Attribute) and target.attr == "__doc__"
+        }
+        for cls in tree.body:
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            for method in cls.body:
+                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                decorators = {
+                    _resolve(d.func if isinstance(d, ast.Call) else d, imports, module)
+                    for d in method.decorator_list
+                }
+                if "dimos.agents.annotation.skill" not in decorators:
+                    continue
+                skill = f"{cls.name}.{method.name}"
+                location = f"{name}:{method.lineno}: {skill}"
+                assert "dimos.core.core.rpc" not in decorators, f"{location}: @skill implies @rpc"
+                assert ast.get_docstring(method) or skill in assigned_docs, (
+                    f"{location}: add a docstring for the MCP tool description"
+                )

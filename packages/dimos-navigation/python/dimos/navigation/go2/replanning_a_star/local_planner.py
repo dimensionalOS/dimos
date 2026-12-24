@@ -19,7 +19,7 @@ import traceback
 from typing import Literal, TypeAlias
 
 import numpy as np
-from reactivex import Subject
+from reactivex import Observable, Subject, operators as ops
 
 from dimos.core.resource import Resource
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -35,16 +35,16 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.trigonometry import angle_diff
 
 PlannerState: TypeAlias = Literal[
-    "idle", "initial_rotation", "path_following", "final_rotation", "arrived"
+    "idle", "initial_rotation", "path_following", "final_rotation", "arrived", "odometry_lost"
 ]
-StopMessage: TypeAlias = Literal["arrived", "obstacle_found", "error"]
+StopMessage: TypeAlias = Literal["arrived", "obstacle_found", "odometry_lost", "error"]
 
 logger = setup_logger()
 
 
 class LocalPlanner(Resource):
-    cmd_vel: Subject[Twist]
-    stopped_navigating: Subject[StopMessage]
+    cmd_vel: Observable[Twist]
+    stopped_navigating: Subject[tuple[int, StopMessage]]
     navigation_costmap: Subject[OccupancyGrid]
 
     _thread: Thread | None = None
@@ -52,6 +52,7 @@ class LocalPlanner(Resource):
     _path_clearance: PathClearance | None = None
     _path_distancer: PathDistancer | None = None
     _current_odom: PoseStamped | None = None
+    _odom_received: float | None = None  # time.monotonic() of the last odometry
 
     _pose_index: int
     _lock: RLock
@@ -65,6 +66,8 @@ class LocalPlanner(Resource):
     _speed: float = 0.55
     _control_frequency: float = 10
     _orientation_tolerance: float = 0.35
+    # Following the path from an older pose sends twists toward a pose the robot never reaches.
+    _max_odom_age: float = 1.0
     _navigation_costmap_interval: float = 1.0
     _navigation_costmap_last: float = 0.0
 
@@ -73,16 +76,22 @@ class LocalPlanner(Resource):
         navigation_map: NavigationMap,
         goal_tolerance: float,
         *,
+        goal_lock: RLock,
         robot_width: float,
         nerf_speed: float = 1.0,
         simulation: bool = False,
     ) -> None:
-        self.cmd_vel = Subject()
+        # Check cancellation for each subscriber. A previous one may have
+        # blocked while another thread stopped or replaced this path.
+        self._commands: Subject[Twist] = Subject()
+        self._current_command: Twist | None = None
+        self._drive_since = 0.0
+        self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
 
         self._pose_index = 0
-        self._lock = RLock()
+        self._lock = goal_lock
         self._stop_planning_event = Event()
         self._state = "idle"
         self._state_unique_id = 0
@@ -100,64 +109,93 @@ class LocalPlanner(Resource):
             self._control_frequency,
         )
 
+    def is_current_command(self, command: Twist) -> bool:
+        # A newer pose cannot refresh a command still being encoded from an old one.
+        return not self._drive_expired() and command is self._current_command
+
+    def monitor_odometry(self) -> bool:
+        """Stop an expired drive, reporting failure only if odometry itself is stale."""
+        with self._lock:
+            if self._path is None or self._state in ("idle", "arrived", "odometry_lost"):
+                return False
+            if self._odometry_lost():
+                return True
+            # A stalled controller can leave its last drive active even between sends.
+            if self._drive_expired():
+                self._publish_stop()
+            return False
+
+    def _drive_expired(self) -> bool:
+        command = self._current_command
+        return (
+            command is not None
+            and not command.is_zero()
+            and time.monotonic() - self._drive_since > self._max_odom_age
+        )
+
     def start(self) -> None:
         pass
 
     def stop(self) -> None:
         self.stop_planning()
 
-    def handle_odom(self, msg: PoseStamped) -> None:
+    def handle_odom(self, msg: PoseStamped, received_at: float) -> bool:
         with self._lock:
+            # The odom and odometry callbacks can acquire the lock in reverse order.
+            if self._odom_received is not None and received_at < self._odom_received:
+                return False
             self._current_odom = msg
+            self._odom_received = received_at
+            return True
 
-    def start_planning(self, path: Path) -> None:
-        self.stop_planning()
-
-        self._stop_planning_event = Event()
-
+    def start_planning(self, path: Path, plan_id: int) -> None:
+        # GlobalPlanner already stopped the old path before route calculation.
+        # Another synchronous stop here could let a subscriber replace this plan.
         with self._lock:
+            self._stop_planning_event = Event()
             self._path = path
             self._path_clearance = PathClearance(self._robot_width, self._path)
             self._path_distancer = PathDistancer(self._path)
             self._pose_index = 0
-            self._thread = Thread(target=self._thread_entrypoint, daemon=True)
+            self._thread = Thread(
+                target=self._thread_entrypoint,
+                args=(plan_id, self._stop_planning_event),
+                daemon=True,
+            )
             self._thread.start()
 
     def stop_planning(self) -> None:
-        self.cmd_vel.on_next(Twist())
-        self._stop_planning_event.set()
-
         with self._lock:
+            self._stop_planning_event.set()
             self._thread = None
-
-        self._reset_state()
+            # Only the global planner retires a path, after recording its outcome.
+            self._change_state("idle")
+            self._reset_and_stop()
 
     def get_state(self) -> NavigationState:
-        with self._lock:
-            state = self._state
-
-        match state:
-            case "idle" | "arrived":
-                return NavigationState.IDLE
-            case "initial_rotation" | "path_following" | "final_rotation":
-                return NavigationState.FOLLOWING_PATH
-            case _:
-                raise ValueError(f"Unknown planner state: {state}")
+        # Status RPCs only need this one value, even during a blocking send.
+        if self._state == "idle":
+            return NavigationState.IDLE
+        return NavigationState.FOLLOWING_PATH
 
     def get_unique_state(self) -> tuple[PlannerState, int]:
         with self._lock:
             return (self._state, self._state_unique_id)
 
-    def _thread_entrypoint(self) -> None:
+    def _thread_entrypoint(self, plan_id: int, stop_event: Event) -> None:
         try:
-            self._loop()
+            reason = self._loop(stop_event)
         except Exception as e:
             traceback.print_exc()
             logger.exception("Error in local planning", exc_info=e)
-            self.stopped_navigating.on_next("error")
+            reason = "error"
         finally:
-            self._reset_state()
-            self.cmd_vel.on_next(Twist())
+            with self._lock:
+                # stop_planning already stopped this path. Its replacement may be driving.
+                if not stop_event.is_set():
+                    self._reset_and_stop()
+        if reason is not None:
+            self.stopped_navigating.on_next((plan_id, reason))
 
     def _change_state(self, new_state: PlannerState) -> None:
         if new_state == self._state:
@@ -166,75 +204,98 @@ class LocalPlanner(Resource):
         self._state_unique_id += 1
         logger.info("changed state", state=new_state)
 
-    def _loop(self) -> None:
-        stop_event = self._stop_planning_event
-
+    def _loop(self, stop_event: Event) -> StopMessage | None:
         with self._lock:
+            if stop_event.is_set():
+                return None
             path = self._path
             path_clearance = self._path_clearance
-            current_odom = self._current_odom
-
-        if path is None or path_clearance is None:
-            raise RuntimeError("No path set for local planner.")
-
-        # Determine initial state: skip initial_rotation if already aligned.
-        new_state: PlannerState = "initial_rotation"
-        if current_odom is not None and len(path.poses) > 0:
-            first_yaw = path.poses[0].orientation.euler[2]
-            robot_yaw = current_odom.orientation.euler[2]
-            initial_yaw_error = angle_diff(first_yaw, robot_yaw)
-            self._controller.reset_yaw_error(initial_yaw_error)
-            angle_in_tolerance = abs(initial_yaw_error) < self._orientation_tolerance
-            if angle_in_tolerance:
-                position_in_tolerance = (
-                    path.poses[0].position.distance(current_odom.position) < 0.01
-                )
-                if position_in_tolerance:
-                    new_state = "final_rotation"
-                else:
-                    new_state = "path_following"
-
-        with self._lock:
-            self._change_state(new_state)
+            if path is None or path_clearance is None:
+                raise RuntimeError("No path set for local planner.")
+            self._change_state(self._initial_state(path))
 
         while not stop_event.is_set():
             start_time = time.perf_counter()
 
             with self._lock:
+                if stop_event.is_set():
+                    return None
+                if self._odometry_lost():
+                    self._change_state("odometry_lost")
+                    return "odometry_lost"
                 path_clearance.update_costmap(self._navigation_map.binary_costmap)
                 path_clearance.update_pose_index(self._pose_index)
 
             self._send_navigation_costmap(path, path_clearance)
-
-            if path_clearance.is_obstacle_ahead():
-                logger.info("Obstacle detected ahead, stopping local planner.")
-                self.stopped_navigating.on_next("obstacle_found")
-                break
+            obstacle_ahead = path_clearance.is_obstacle_ahead()
 
             with self._lock:
-                state: PlannerState = self._state
+                if stop_event.is_set():
+                    return None
+                # The pose can expire or be replaced while checking the path.
+                if self._odometry_lost():
+                    self._change_state("odometry_lost")
+                    return "odometry_lost"
+                if obstacle_ahead:
+                    logger.info("Obstacle detected ahead, stopping local planner.")
+                    return "obstacle_found"
+                state = self._state
+                if state == "initial_rotation":
+                    command = self._compute_initial_rotation()
+                elif state == "path_following":
+                    command = self._compute_path_following()
+                elif state == "final_rotation":
+                    command = self._compute_final_rotation()
+                else:
+                    return None
+                arrived = self._state == "arrived"
+                assert self._odom_received is not None
+                # During delivery the command expires with its source pose.
+                issued_at = time.monotonic()
+                self._drive_since = self._odom_received
+                self._current_command = command
 
-            if state == "initial_rotation":
-                cmd_vel = self._compute_initial_rotation()
-            elif state == "path_following":
-                cmd_vel = self._compute_path_following()
-            elif state == "final_rotation":
-                cmd_vel = self._compute_final_rotation()
-            elif state == "arrived":
-                self.stopped_navigating.on_next("arrived")
-                break
-            elif state == "idle":
-                cmd_vel = None
-
-            if cmd_vel is not None:
-                self.cmd_vel.on_next(cmd_vel)
+            self._commands.on_next(command)
+            with self._lock:
+                if self._current_command is command:
+                    if self._drive_expired():
+                        self._publish_stop()
+                    else:
+                        # Between sends, watch for a stall in the controller itself.
+                        self._drive_since = issued_at
+            if arrived and not stop_event.is_set():
+                return "arrived"
 
             elapsed = time.perf_counter() - start_time
             sleep_time = max(0.0, (1.0 / self._control_frequency) - elapsed)
             stop_event.wait(sleep_time)
 
-        if stop_event.is_set():
-            logger.info("Local planner loop exited due to stop event.")
+        return None
+
+    def _odometry_lost(self) -> bool:
+        if (
+            self._odom_received is None
+            or time.monotonic() - self._odom_received > self._max_odom_age
+        ):
+            logger.warning(
+                "Odometry stopped arriving, stopping local planner.",
+                limit=self._max_odom_age,
+            )
+            return True
+        return False
+
+    def _initial_state(self, path: Path) -> PlannerState:
+        current_odom = self._current_odom
+        if current_odom is None or not path.poses:
+            return "initial_rotation"
+        first_pose = path.poses[0]
+        yaw_error = angle_diff(first_pose.orientation.euler[2], current_odom.orientation.euler[2])
+        self._controller.reset_yaw_error(yaw_error)
+        if abs(yaw_error) >= self._orientation_tolerance:
+            return "initial_rotation"
+        if first_pose.position.distance(current_odom.position) < 0.01:
+            return "final_rotation"
+        return "path_following"
 
     def _compute_initial_rotation(self) -> Twist:
         with self._lock:
@@ -313,14 +374,29 @@ class LocalPlanner(Resource):
 
         return self._controller.rotate(yaw_error)
 
-    def _reset_state(self) -> None:
-        with self._lock:
-            self._change_state("idle")
-            self._path = None
-            self._path_clearance = None
-            self._path_distancer = None
-            self._pose_index = 0
-            self._controller.reset_errors()
+    def _reset_and_stop(self) -> None:
+        """Stop the current path while the caller holds the planner lock."""
+        self._path = None
+        self._path_clearance = None
+        self._path_distancer = None
+        self._pose_index = 0
+        self._controller.reset_errors()
+        self._publish_stop()
+
+    def _publish_stop(self) -> None:
+        previous = self._current_command
+        stop = self._current_command = Twist()
+        # A nonblocking publisher can silently drop a zero. A subscriber may
+        # also install a replacement plan during the first delivery.
+        attempts = 2 if previous is not None and not previous.is_zero() else 1
+        for _ in range(attempts):
+            if self._current_command is not stop:
+                break
+            try:
+                self._commands.on_next(stop)
+            except Exception:
+                # The global planner must still receive the outcome.
+                logger.exception("Failed to publish the local planner's stop command")
 
     def _send_navigation_costmap(self, path: Path, path_clearance: PathClearance) -> None:
         if "DEBUG_NAVIGATION" not in os.environ:

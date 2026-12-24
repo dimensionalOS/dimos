@@ -46,7 +46,7 @@ own. They are extras of the application:
 | Extra | Adds | Left out because |
 |---|---|---|
 | `cuda` | The GPU build of ONNX Runtime, mesh generation on the GPU | It needs Linux x86_64 with an NVIDIA GPU |
-| `dds` | The DDS transport (CycloneDDS) | cyclonedds lacks a wheel for some Python versions |
+| `dds` | The DDS transport (CycloneDDS) | The default test group includes it except on [Linux arm64](/packages/dimos-core/docs/usage/transports/dds.md#linux-arm64), which needs a source build |
 | `scene` | USD scenes | `usd-core` has no wheel for Linux ARM64 below Python 3.11 |
 | `spot` | The SDK of the Boston Dynamics Spot | Only a Spot needs it |
 | `yolo` | The YOLO detectors | Ultralytics is [AGPL-3.0](/docs/requirements.md#yolo-is-opt-in) |
@@ -146,16 +146,18 @@ last win.
 
 Both need the same repair.
 
-The clean fix is a new virtual environment. To repair the one you have:
+The clean fix is a new virtual environment. To repair the one you have, run `pip list`
+first. Locate the matching wheel for each installed `dimos-*` package, including dependencies
+such as `dimos-contracts`. If those wheels are in `./wheels` and the environment has core,
+contracts and mapping installed, run:
 
 ```sh skip
 pip uninstall dimos
-pip install --force-reinstall --no-deps dimos-core dimos-mapping
+pip install --no-index --find-links ./wheels --force-reinstall --no-deps dimos-core dimos-contracts dimos-mapping
 ```
 
-The uninstall deletes every file that the old package listed, and the new packages wrote the
-same files. So name every `dimos-*` package of the environment in the second command.
-`pip list` shows them.
+Use your wheel directory and package list in the second command. Uninstalling the old
+package deletes files shared with the new packages. Reinstalling their wheels restores them.
 
 Do not run `pip install -U dimos`. No newer `dimos` exists.
 
