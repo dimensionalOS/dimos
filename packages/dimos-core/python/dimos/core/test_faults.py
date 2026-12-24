@@ -113,7 +113,8 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
 
 
 def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) -> None:
-    flags = ("--slowstart.start-seconds", "3")
+    ready = tmp_path / "ready"
+    flags = ("--slowstart.start-when-file-exists", str(ready))
     with terminal_run(tmp_path, "demo-faults", *flags, started=False) as run:
         wait_until(
             lambda: len(run.records(START_BEGINS)) == 4,
@@ -121,6 +122,8 @@ def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) ->
             message="The modules did not begin to start",
         )
         run.hang_up()
+        run._leader.wait(timeout=HUNG_TEST_TIMEOUT)
+        ready.touch()
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
 
         [received] = run.records("Received signal, shutting down")
@@ -204,23 +207,26 @@ def test_a_daemon_that_cannot_keep_its_output_reports_it(tmp_path: Path) -> None
     run_id = f"no-output-{os.getpid()}"
     (tmp_path / "state/dimos/logs" / run_id / "stdio-coordinator.log").mkdir(parents=True)
     read_fd, write_fd = os.pipe()
-    env = daemon_env(tmp_path) | {DIMOS_RUN_ID_ENV: run_id, DAEMON_STATUS_FD_ENV: str(write_fd)}
-    try:
-        with (tmp_path / "run.log").open("w") as output:
-            daemon = subprocess.run(
-                [*DIMOS, "run", "demo-faults", "--daemon", "--viewer", "none"],
-                cwd=tmp_path,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=output,
-                pass_fds=(write_fd,),
-                timeout=120,
-            )
-    finally:
-        os.close(write_fd)
-        kill_run_processes(run_id)
     with os.fdopen(read_fd) as pipe:
+        try:
+            env = daemon_env(tmp_path) | {
+                DIMOS_RUN_ID_ENV: run_id,
+                DAEMON_STATUS_FD_ENV: str(write_fd),
+            }
+            with (tmp_path / "run.log").open("w") as output:
+                daemon = subprocess.run(
+                    [*DIMOS, "run", "demo-faults", "--daemon", "--viewer", "none"],
+                    cwd=tmp_path,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=output,
+                    pass_fds=(write_fd,),
+                    timeout=120,
+                )
+        finally:
+            os.close(write_fd)
+            kill_run_processes(run_id)
         status = json.loads(pipe.readline())
 
     assert daemon.returncode == 1
@@ -336,7 +342,7 @@ def test_a_worker_that_dies_is_logged_and_shown_by_status(tmp_path: Path) -> Non
         worker = run.worker_pid("Faulty")
         os.kill(worker, signal.SIGSEGV)
 
-        death = run.wait_for_record(WORKER_DIED, timeout=2)
+        death = run.wait_for_record(WORKER_DIED, pid=worker)
         assert (death["pid"], death["signal"], death["modules"]) == (worker, "SIGSEGV", ["Faulty"])
         status = run.cli("status")
         assert status.returncode == 1, status.stdout

@@ -21,15 +21,18 @@ Faults are set by config, so `dimos run demo-faults` takes them as flags. A dura
 import ctypes
 import faulthandler
 import os
+from pathlib import Path
 import sys
 import threading
 import time
 from typing import Any
 
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.testing.waiting import wait_until
 
 logger = setup_logger()
 
@@ -174,6 +177,7 @@ class SlowStop(LoggedModule):
 
 class SlowStartConfig(ModuleConfig):
     start_seconds: float = 0.0
+    start_when_file_exists: str | None = None
     start_raises: bool = False
 
 
@@ -185,6 +189,8 @@ class SlowStart(LoggedModule):
     @rpc
     def start(self) -> None:
         super().start()
+        if self.config.start_when_file_exists:
+            wait_until(Path(self.config.start_when_file_exists).exists, timeout=HUNG_TEST_TIMEOUT)
         time.sleep(self.config.start_seconds)
         if self.config.start_raises:
             raise RuntimeError("SlowStart raises in start()")

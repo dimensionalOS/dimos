@@ -238,6 +238,9 @@ class TerminalRun(Run):
                 stderr=slave,
                 start_new_session=True,
             )
+        except BaseException:
+            os.close(self._terminal)
+            raise
         finally:
             os.close(slave)
         # A terminal that nobody reads fills up, and the run then waits in a print().
