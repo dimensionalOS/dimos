@@ -95,8 +95,38 @@ def test_check_skipped_after_fix_is_not_reported_as_passed(mocker: MockerFixture
 
     results = run([Check("revision", check, repair)], fix=True)
 
-    assert results == [Result("revision", ok=False, fix_note="fixed", skip_reason="no local Host")]
+    assert results == [
+        Result("revision", ok=False, error="no local Host", fix_note="fix attempted")
+    ]
     repair.assert_called_once_with()
+
+
+def test_unavailable_recheck_cannot_confirm_a_repair(mocker: MockerFixture) -> None:
+    check = mocker.Mock(side_effect=["stale", OSError("unreadable")])
+    repair = mocker.Mock()
+
+    (result,) = run([Check("unit", check, repair)], fix=True)
+
+    repair.assert_called_once_with()
+    assert not result.ok and result.error == "OSError: unreadable"
+    assert result.fix_note == "fix attempted"
+
+
+@pytest.mark.parametrize(
+    ("recheck", "error"),
+    [(None, None), (Skipped("no local Host"), "no local Host"), ("still stale", "still stale")],
+)
+def test_failed_fix_fails_the_check_whatever_the_recheck_finds(
+    mocker: MockerFixture, recheck: str | Skipped | None, error: str | None
+) -> None:
+    check = mocker.Mock(side_effect=["stale", recheck])
+    repair = mocker.Mock(side_effect=RuntimeError("restart refused"))
+
+    results = run([Check("unit", check, repair)], fix=True)
+
+    assert results == [
+        Result("unit", ok=False, error=error, fix_note="fix failed: RuntimeError: restart refused")
+    ]
 
 
 @pytest.mark.parametrize("fix", [False, True])
@@ -168,23 +198,27 @@ def test_fix_evaluates_dependent_checks_after_installing_unit(
 ) -> None:
     path = tmp_path / machine.UNIT_NAME
     mocker.patch.object(machine, "unit_path", return_value=path)
-    mocker.patch.object(machine, "enabled", return_value=True)
+    mocker.patch.object(machine, "WRITE_ROOT", tmp_path / "state")
     mocker.patch.object(doctor.getpass, "getuser", return_value="tester")
-    loginctl = mocker.patch.object(
-        doctor.subprocess,
-        "run",
-        return_value=subprocess.CompletedProcess([], 0, stdout=f"Linger={linger}\n"),
-    )
 
-    def install() -> Path:
-        path.write_text(machine.render_unit(machine.dimos_executable(), machine.WRITE_ROOT))
-        return path
+    def reply(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "loginctl":
+            return subprocess.CompletedProcess(cmd, 0, f"Linger={linger}\n")
+        if cmd[2] == "is-active":
+            return subprocess.CompletedProcess(cmd, 3, "inactive", "")
+        return subprocess.CompletedProcess(cmd, 0, "enabled", "")
 
-    repair = mocker.patch.object(machine, "install", side_effect=install)
+    commands = mocker.patch.object(doctor.subprocess, "run", side_effect=reply)
+    repair = mocker.spy(machine, "install")
+    local = machine.HostRecord("id", "lab", 4242, (), "endpoint")
+    start = mocker.patch.object(machine, "start")
+    mocker.patch.object(machine, "local_host", side_effect=[None, local, local])
+    mocker.patch.object(doctor, "probe", return_value=Probe(local.client_endpoint, "router", ()))
     descriptions = (
         "The dimos-host systemd user unit is installed and enabled",
         "The installed systemd unit matches this checkout",
         "Lingering is on, so the unit starts at boot without a login",
+        "The local Host is running and answers on its router",
     )
     checks = [check for check in CHECKS if check.description in descriptions]
 
@@ -200,8 +234,54 @@ def test_fix_evaluates_dependent_checks_after_installing_unit(
             fix_note=fix_note,
             warning=True,
         ),
+        Result(descriptions[3], ok=True, fix_note="fixed"),
     ]
-    repair.assert_called_once_with()
-    loginctl.assert_called_once_with(
+    repair.assert_called_once()
+    assert machine.unit_current()
+    start.assert_called_once_with()
+    assert [call.args[0][2] for call in commands.call_args_list] == [
+        "daemon-reload",
+        "enable",
+        "is-active",
+        "is-enabled",
+        "tester",
+    ]
+    commands.assert_called_with(
         ["loginctl", "show-user", "tester", "-p", "Linger"], capture_output=True, text=True
     )
+
+
+def test_doctor_fix_reports_refused_systemctl_without_waiting(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    unit = tmp_path / machine.UNIT_NAME
+    unit.write_text("unit\n")
+    mocker.patch.object(machine, "unit_path", return_value=unit)
+    mocker.patch.object(machine, "local_host", return_value=None)
+    wait = mocker.patch.object(doctor, "_wait")
+    mocker.patch(
+        "subprocess.run",
+        return_value=subprocess.CompletedProcess(["systemctl"], 1, "", "unit unavailable"),
+    )
+    check = next(candidate for candidate in CHECKS if candidate.fix is doctor._start)
+
+    (result,) = run([check], fix=True)
+
+    assert not result.ok and result.fix_note is not None
+    assert "fix failed:" in result.fix_note and "unit unavailable" in result.fix_note
+    wait.assert_not_called()
+
+
+def test_doctor_cannot_credit_a_restart_that_never_recovers(mocker: MockerFixture) -> None:
+    clock = mocker.patch.object(doctor, "time")
+    clock.monotonic.side_effect = [0.0, 0.0, 30.0]
+    restart = mocker.patch.object(machine, "restart")
+    mocker.patch.object(doctor, "_running_revision", return_value=Skipped("no local Host"))
+    check = mocker.Mock(side_effect=["outdated", Skipped("no local Host")])
+
+    (result,) = run([Check("revision", check, doctor._restart)], fix=True)
+
+    restart.assert_called_once_with(guard=mocker.ANY)
+    assert not result.ok and result.skip_reason is None
+    assert result.error == "no local Host"
+    assert result.fix_note and "TimeoutError" in result.fix_note
