@@ -74,6 +74,14 @@ def test_estimate_marker_pose_roundtrip() -> None:
     assert marker_reprojection_error(corners, marker_length, k, dist, rvec, tvec) < 0.01
 
 
+def test_frontoparallel_ippe_never_exports_a_nonfinite_transform() -> None:
+    camera = np.array([[700.0, 0.0, 47.5], [0.0, 700.0, 47.5], [0.0, 0.0, 1.0]])
+    quad = np.array([[45, 43], [54, 43], [54, 52], [45, 52]], dtype=np.float32)
+    pose = estimate_marker_pose(quad, 0.08, camera, np.zeros(5))
+    # OpenCV versions differ in how they handle this planar degeneracy.
+    assert pose is None or all(np.isfinite(vector).all() for vector in pose)
+
+
 def test_marker_reprojection_error_of_one_shifted_corner() -> None:
     marker_length = 0.16
     half_length = marker_length / 2.0
