@@ -39,6 +39,7 @@ class SpotReplay(ReplayModule):
     """Replays Spot's fisheye + depth cameras, odometry, and tf from a recording."""
 
     config: SpotReplayConfig
+    _require_sensor_data = True
     dedicated_worker = True
 
     grayscale_image_front_left: Out[Image]

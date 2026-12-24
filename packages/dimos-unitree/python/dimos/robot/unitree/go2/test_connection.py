@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator
 import json
 import math
 from pathlib import Path
+import struct
 import threading
 import time
 from unittest.mock import MagicMock
@@ -38,9 +39,11 @@ from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.memory.cli.dataset import open_store
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -579,6 +582,33 @@ def test_odom_to_tf_prefixed() -> None:
     )
 
 
+def test_go2_replay_reads_legacy_dds_odom_as_pose(tmp_path: Path) -> None:
+    path = tmp_path / "go2.mcap"
+    # Little-endian CDR Odometry with zero covariance and twist.
+    header = struct.pack("<iII4sI10s2x", 12, 500_000_000, 4, b"map", 10, b"base_link")
+    pose = struct.pack("<7d", 1.25, -2.5, 0.3, 0.0, 0.0, 0.6, 0.8)
+    payload = b"\x00\x01\x00\x00" + header + pose + bytes((36 + 6 + 36) * 8)
+    with path.open("wb") as output:
+        writer = Writer(output)
+        writer.start(profile="ros2")
+        channel = writer.register_channel("rt/utlidar/robot_odom", "cdr", 0)
+        writer.add_message(
+            channel, log_time=20_000_000_000, publish_time=15_000_000_000, data=payload
+        )
+        writer.finish()
+
+    with Go2Replay._open_store(path) as store:
+        stream = store.streams.odom
+        assert stream.data_type is PoseStamped
+        row = stream.first()
+        assert isinstance(row.data, PoseStamped)
+        assert (row.ts, row.data.ts, row.data.frame_id) == (20.0, 12.5, "map")
+        assert row.data.position.to_tuple() == (1.25, -2.5, 0.3)
+        assert row.data.orientation.to_tuple() == (0.0, 0.0, 0.6, 0.8)
+    with open_store(path) as store:
+        assert isinstance(store.streams.odom.first().data, Odometry)
+
+
 @pytest.mark.parametrize("dataset_kind", ["sqlite", "named-sqlite", "mcap"])
 def test_go2_replay_publishes_the_window_and_derives_tf(
     tmp_path, monkeypatch, mocker, dataset_kind
@@ -652,4 +682,15 @@ def test_go2_replay_reads_mid360_stream_names_and_derives_tf(
     available: set[str], expected: tuple[str | None, ...]
 ) -> None:
     ports = ("lidar", "odom", "color_image", "tf")
-    assert tuple(Go2Replay._stream_name(None, p, available) for p in ports) == expected  # type: ignore[arg-type]
+    module = Go2Replay(g=GlobalConfig(replay=True))
+    try:
+        assert tuple(module._stream_name(p, available) for p in ports) == expected
+        module.config.lidar = module.config.camera = False
+        assert tuple(module._stream_name(p, available) for p in ports) == (
+            None,
+            expected[1],
+            None,
+            None,
+        )
+    finally:
+        module.stop()
