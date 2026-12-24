@@ -202,7 +202,7 @@ class OperatingPoint:
 @dataclass
 class ToleranceRow:
     tol_cm: float
-    max_speed: float | None  # None = no tested speed meets the tolerance
+    max_speed: float | None  # None = insufficient evidence or no speed passed on every path
     binding_path: str | None
 
 
@@ -739,39 +739,34 @@ def FopdtChannelParamsLike(dc: FopdtChannelDC) -> FopdtChannelParams:
 def invert_tolerance(
     points: list[OperatingPoint], tolerances_cm: list[float]
 ) -> list[ToleranceRow]:
-    """For each tolerance, the fastest speed that keeps every path within
-    ``cte_max <= tol`` *and* arrives.
+    """For each tolerance, the fastest speed where every scored run of every
+    path keeps ``cte_max <= tol`` *and* arrives.
 
-    Per path: the max speed whose run satisfies the tolerance and
-    arrived. The recommendation is the *binding* (minimum across paths)
-    such speed — the slowest path's limit gates the fleet. Speeds where a
-    path fails the tolerance or did not arrive are excluded; if no speed
-    satisfies a path, that tolerance yields ``max_speed=None``.
+    A faster success does not imply that a slower run passed or was tested,
+    and a passing repeat does not override a failed run at the same path and
+    speed. The binding path is one that ruled out the next faster speed, with
+    ties broken alphabetically. If all paths pass at the top speed, they tie.
     """
-    paths = sorted({p.path for p in points})
+    paths = {point.path for point in points}
+    speeds = sorted({point.speed for point in points}, reverse=True)
     rows: list[ToleranceRow] = []
     for tol in tolerances_cm:
         tol_m = tol / 100.0
-        per_path_best: dict[str, float] = {}
-        feasible = True
-        binding_path: str | None = None
-        binding_speed = float("inf")
-        for path in paths:
-            ok_speeds = [
-                p.speed for p in points if p.path == path and p.arrived and p.cte_max <= tol_m
-            ]
-            if not ok_speeds:
-                feasible = False
+        passed: dict[float, set[str]] = {speed: set() for speed in speeds}
+        failed: dict[float, set[str]] = {speed: set() for speed in speeds}
+        for point in points:
+            if point.arrived and point.cte_max <= tol_m:
+                passed[point.speed].add(point.path)
+            else:
+                failed[point.speed].add(point.path)
+
+        binding_path = None
+        for speed in speeds:
+            missing = paths - (passed[speed] - failed[speed])
+            if not missing:
+                rows.append(ToleranceRow(tol, speed, binding_path or min(paths)))
                 break
-            best = max(ok_speeds)
-            per_path_best[path] = best
-            if best < binding_speed:
-                binding_speed = best
-                binding_path = path
-        if feasible and per_path_best:
-            rows.append(
-                ToleranceRow(tol_cm=tol, max_speed=binding_speed, binding_path=binding_path)
-            )
+            binding_path = min(missing)
         else:
             rows.append(ToleranceRow(tol_cm=tol, max_speed=None, binding_path=None))
     return rows
