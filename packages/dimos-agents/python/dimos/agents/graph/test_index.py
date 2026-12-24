@@ -1123,6 +1123,45 @@ def test_later_explicit_id_does_not_overwrite_a_synthetic_live_object() -> None:
     assert index.describe(1)["label"] == "oven"
 
 
+def test_repeated_remapped_explicit_id_stays_one_object() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="oven", object_id=0)],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=2,
+            t=3.0,
+            color=_color(3.0),
+            detections=[
+                GraphDetection(label="chair", object_id=1, center=[2.0, 0.0, 1.0]),
+                GraphDetection(label="chair", object_id=1, center=[2.2, 0.0, 1.0]),
+            ],
+        )
+    )
+    snapshot = index.snapshot()
+    labels = {int(obj["id"]): obj["label"] for obj in snapshot["objects"]}
+    chair_ids = [oid for oid, label in labels.items() if label == "chair"]
+    assert len(chair_ids) == 1
+    assert chair_ids[0] != 1
+    assert index.frame_summary(2)["objects"] == chair_ids
+    assert labels[1] == "oven"
+
+
 def test_edge_depth_lifts_when_the_box_includes_the_last_mask_pixel() -> None:
     depth = np.zeros((8, 8), dtype=np.uint16)
     depth[4, 4] = 1500

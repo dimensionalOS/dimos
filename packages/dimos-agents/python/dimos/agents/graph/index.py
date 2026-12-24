@@ -676,8 +676,10 @@ class GraphIndex:
         if det.object_id is not None:
             oid = int(det.object_id)
             remapped = self._explicit_remap.get(oid)
-            if remapped is not None and remapped not in taken and remapped in self._objects:
+            if remapped is not None and remapped in self._objects:
                 if not self._association_blocked(remapped):
+                    # A remapped explicit id stays on that object, including a
+                    # second detection of the same id in this frame.
                     return remapped
             if oid in taken:
                 # The same explicit id twice in one frame is one object.
