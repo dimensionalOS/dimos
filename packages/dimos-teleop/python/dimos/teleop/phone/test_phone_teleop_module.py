@@ -116,8 +116,12 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
     clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
     module._on_sensors_bytes(phone, tilted)
     module._on_button_bytes(phone, pressed)
-    clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
-    wait_until(lambda: published[-1].is_zero(), timeout=2.0)
+    # A new sample after the deadline must stop the phone even before the next tick.
+    with module._lock:
+        clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
+        module._on_sensors_bytes(phone, TwistStamped(ts=3.0).lcm_encode())
+        assert published[-1].is_zero()
+        assert module._driver is None
 
 
 def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(

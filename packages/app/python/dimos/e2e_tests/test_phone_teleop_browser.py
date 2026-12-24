@@ -70,6 +70,7 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
         window.WebSocket = class {
             static OPEN = 1;
             constructor() { this.readyState = 1; queueMicrotask(() => this.onopen()); }
+            close() { this.readyState = 3; this.onclose(); }
             send(message) { sent.push(message.twist?.linear.y ?? message.data); }
         };
         window.setInterval = callback => { window.tick = callback; };
@@ -87,7 +88,7 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
             Object.defineProperty(event, "timeStamp", { value: now });
             dispatchEvent(event);
         }
-        function sample(beta, rotationRate) {
+        window.sample = (beta, rotationRate) => {
             sensor("deviceorientation", { beta, gamma: 0 });
             sensor("devicemotion", { rotationRate });
             tick();
@@ -108,3 +109,14 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     }""")
     button.dispatch_event("pointerup")
     assert page.evaluate("sent") == expected
+
+    button.dispatch_event("pointerdown")
+    page.click("#start-btn")  # Stop Sensors must release even without a fresh sample.
+    assert page.evaluate("sent") == [*expected, 0]
+
+    page.click("#start-btn")
+    button.dispatch_event("pointerdown")
+    page.click("#ws-btn")  # Disconnect while held, then reconnect without a new press.
+    page.click("#ws-btn")
+    page.evaluate("sample(-25, { alpha: 0, beta: 0, gamma: 0 })")
+    assert page.evaluate("sent") == [*expected, 0, -25, 0]
