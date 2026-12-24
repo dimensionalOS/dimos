@@ -267,14 +267,18 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     assert worker.pid is None
 
 
-@pytest.mark.parametrize("already_stopping", [False, True])
+@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "busy"])
 def test_worker_shutdown_allows_slow_cleanup(
-    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, already_stopping: bool
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, pipe: str
 ) -> None:
     worker = PythonWorker()
     process = mocker.Mock()
     conn = mocker.Mock()
-    if already_stopping:
+    if pipe == "busy":
+        lock = mocker.Mock()
+        lock.acquire.return_value = False
+        monkeypatch.setattr(worker, "_lock", lock)
+    elif pipe == "closed":
         conn.recv_bytes.side_effect = EOFError
     else:
         conn.recv_bytes.return_value = encode(WorkerResponse(result=True))

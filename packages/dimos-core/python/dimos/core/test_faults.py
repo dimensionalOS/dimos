@@ -25,7 +25,7 @@ import psutil
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.constants import HUNG_TEST_TIMEOUT, RUN_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
 from dimos.core.coordination.worker_watcher import WORKER_DIED
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
@@ -131,7 +131,7 @@ def test_a_hangup_interrupts_a_blocked_constructor(tmp_path: Path) -> None:
         run.wait_for_record("Waiting in constructor")
         run.hang_up()
         run.wait_for_record("Received signal, shutting down", timeout=5, signal=signal.SIGHUP)
-        run.wait_until_gone(timeout=20)
+        run.wait_until_gone(timeout=RUN_SHUTDOWN_TIMEOUT)
         assert run.registry_entries() == []
 
 
