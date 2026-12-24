@@ -19,7 +19,6 @@ import os
 from pathlib import Path
 import signal
 import subprocess
-import time
 
 import pytest
 from pytest_mock import MockerFixture
@@ -28,7 +27,14 @@ from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
 from dimos.core.coordination.worker_watcher import WORKER_DIED
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
-from dimos.core.modules.faults import START_BEGINS, STOP_BEGINS, STOP_ENDS, TICK_RECEIVED, Faulty
+from dimos.core.modules.faults import (
+    HOLDING_GIL,
+    START_BEGINS,
+    STOP_BEGINS,
+    STOP_ENDS,
+    TICK_RECEIVED,
+    Faulty,
+)
 from dimos.core.process_output import OUTPUT_LIMIT
 from dimos.core.run_state import RunState
 from dimos.utils.callback_guard import CALLBACK_RAISED, REPORT_PERIOD_S
@@ -104,14 +110,7 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
 ) -> None:
     flags = ("--faulty.hold-gil-after", "2", "--faulty.hold-gil-seconds", "60")
     with terminal_run(tmp_path, "demo-faults", *flags) as run:
-        faulty = run.worker_pid("Faulty")
-
-        def is_silent() -> bool:
-            ticks = len(run.records(TICK_RECEIVED, pid=faulty))
-            time.sleep(1)
-            return len(run.records(TICK_RECEIVED, pid=faulty)) == ticks
-
-        wait_until(is_silent, timeout=HUNG_TEST_TIMEOUT, message="Faulty still receives ticks")
+        run.wait_for_record(HOLDING_GIL, pid=run.worker_pid("Faulty"))
         run.hang_up()
 
         for module in ("Ticker", "SlowStop", "SlowStart"):

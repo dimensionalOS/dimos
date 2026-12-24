@@ -69,7 +69,11 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
         window.sent = [];
         window.WebSocket = class {
             static OPEN = 1;
-            constructor() { this.readyState = 1; queueMicrotask(() => this.onopen()); }
+            constructor() {
+                this.readyState = 1;
+                window.dropConnection = () => { this.readyState = 3; this.onclose(); };
+                queueMicrotask(() => this.onopen());
+            }
             close() { this.readyState = 2; window.finishClose = () => this.onclose(); }
             send(message) { sent.push(message.twist?.linear.y ?? message.data); }
         };
@@ -125,3 +129,11 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     page.evaluate("finishClose()")
     page.evaluate("sample(-30, { alpha: 0, beta: 0, gamma: 0 })")
     assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1]
+
+    # Lose the active connection while held, without pressing Disconnect.
+    page.evaluate("dropConnection()")
+    assert page.locator("#ws-status").text_content() == "WS: disconnected"
+    assert button.text_content() == "HOLD TO TELEOP"
+    page.click("#ws-btn")
+    page.evaluate("sample(-35, { alpha: 0, beta: 0, gamma: 0 })")
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1, -35, 0]

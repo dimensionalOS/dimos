@@ -41,6 +41,7 @@ START_BEGINS = "Demo module start begins"
 STOP_BEGINS = "Demo module stop begins"
 STOP_ENDS = "Demo module stop ends"
 TICK_RECEIVED = "Tick received"
+HOLDING_GIL = "Holding the GIL"
 
 TICK_PERIOD_S = 0.2
 
@@ -168,7 +169,9 @@ class Faulty(LoggedModule):
 
     def _hold_gil(self) -> None:
         # Unlike CDLL, PyDLL keeps the GIL during the call.
-        ctypes.PyDLL(None).sleep(self.config.hold_gil_seconds)
+        sleep = ctypes.PyDLL(None).sleep
+        self._log(HOLDING_GIL)
+        sleep(self.config.hold_gil_seconds)
 
 
 class SlowStopConfig(ModuleConfig):
