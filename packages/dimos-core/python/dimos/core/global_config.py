@@ -19,7 +19,8 @@ Module and subsystem settings belong to their owners' configuration classes.
 
 import os
 from pathlib import Path
-from typing import Any, Literal, TypeAlias
+from threading import RLock
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import (
@@ -63,6 +64,10 @@ def dotenv_files(env_file: str | None = ENV_FILE) -> tuple[Path, ...]:
     if env_path.is_absolute():
         return (env_path,)
     return workspace_dotenv_paths(filename=env_path.name)
+
+
+# Only the shared instance defers reading the environment.
+_pending_config: "GlobalConfig | None" = None
 
 
 class GlobalConfig(BaseSettings):
@@ -175,15 +180,38 @@ class GlobalConfig(BaseSettings):
             source.env_vars = normalized
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
+    # Exposing these hooks to mypy would allow reads and writes of unknown fields.
+    if not TYPE_CHECKING:
+
+        def __getattribute__(self, name: str) -> Any:
+            if self is _pending_config and name != "update":
+                get_global_config()
+            return super().__getattribute__(name)
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name not in type(self).model_fields:
+                super().__setattr__(name, value)
+                return
+            with _config_lock:
+                if self is _pending_config:
+                    get_global_config(**{name: value})
+                else:
+                    super().__setattr__(name, value)
+
     def update(self, **kwargs: object) -> None:
-        """Update config fields in place."""
+        """Validate and publish overrides as a single update."""
         if "zenoh_domain" in kwargs:
-            zenoh_domain = kwargs.pop("zenoh_domain")
-            kwargs.setdefault("domain_id", zenoh_domain)
-        for key, value in kwargs.items():
-            if key not in type(self).model_fields:
-                raise AttributeError(f"GlobalConfig has no field '{key}'")
-            setattr(self, key, value)
+            kwargs.setdefault("domain_id", kwargs.pop("zenoh_domain"))
+        with _config_lock:
+            for key in kwargs:
+                if key not in type(self).model_fields:
+                    raise AttributeError(f"GlobalConfig has no field '{key}'")
+            if self is _pending_config:
+                get_global_config(**kwargs)
+            elif kwargs:
+                updated = type(self).model_validate({**self.model_dump(), **kwargs})
+                self.__dict__.update(updated.__dict__)
+                self.model_fields_set.update(kwargs)
 
     @property
     def zenoh_domain(self) -> str:
@@ -207,7 +235,24 @@ class GlobalConfig(BaseSettings):
         return ips
 
 
-global_config = GlobalConfig()
+# Default arguments and existing imports all hold this same model instance.
+global_config = GlobalConfig.model_construct(domain_id="")
+_pending_config = global_config
+_config_lock = RLock()
+
+
+def get_global_config(**overrides: Any) -> GlobalConfig:
+    """Validate the shared settings in place when their effective values are known."""
+    global _pending_config
+    if _pending_config is not None or overrides:
+        with _config_lock:
+            if _pending_config is not None:
+                validated = GlobalConfig(**overrides)
+                GlobalConfig.__setstate__(global_config, validated.__getstate__())
+                _pending_config = None
+            elif overrides:
+                global_config.update(**overrides)
+    return global_config
 
 
 def require_robot_ips(ips: tuple[str, ...]) -> str | None:

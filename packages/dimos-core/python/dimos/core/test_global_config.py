@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
+from typing import Any
 
 from pydantic import ValidationError
 import pytest
@@ -140,3 +143,39 @@ def test_global_config_env_aliases_and_precedence(tmp_path: Path) -> None:
     for invalid in (5, "bad/slash"):
         with pytest.raises(ValidationError):
             GlobalConfig.model_validate({"domain_id": invalid})
+
+
+def test_global_updates_validate_together_before_changing_the_instance() -> None:
+    config = GlobalConfig(n_workers=2)
+    before = config.model_dump()
+    with pytest.raises(ValidationError, match="zenoh_connect_timeout"):
+        config.update(n_workers=8, zenoh_connect_timeout=-1)
+    assert config.model_dump() == before
+    with pytest.raises(AttributeError, match="typo"):
+        config.update(n_workers=8, typo="value")
+    assert config.model_dump() == before
+    config.update(zenoh_domain="legacy", n_workers=8)
+    assert (config.domain_id, config.n_workers) == ("legacy", 8)
+
+
+def test_concurrent_updates_preserve_both_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = GlobalConfig()
+    rendezvous = Barrier(2)
+    original_dump = GlobalConfig.model_dump
+
+    def overlapping_snapshot(self: GlobalConfig) -> dict[str, Any]:
+        snapshot = original_dump(self)
+        # If updates are serialized, only the first writer can reach this point.
+        try:
+            rendezvous.wait(timeout=0.5)
+        except BrokenBarrierError:
+            pass
+        return snapshot
+
+    monkeypatch.setattr(GlobalConfig, "model_dump", overlapping_snapshot)
+    with ThreadPoolExecutor(2) as workers:
+        first = workers.submit(config.update, n_workers=19)
+        second = workers.submit(config.update, robot_width=8.0)
+        first.result()
+        second.result()
+    assert (config.n_workers, config.robot_width) == (19, 8.0)

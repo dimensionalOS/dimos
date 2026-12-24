@@ -140,9 +140,7 @@ def test_global_help_explains_dtop() -> None:
 
 
 def test_global_config_flag_applies_before_subcommand():
-    """A GlobalConfig flag placed before the subcommand (e.g. --transport) must be
-    applied by the root callback so every subcommand sees it -- not just
-    run/show-config, which no longer apply it themselves."""
+    """A root flag must be visible when the subcommand executes."""
     runner = CliRunner()
     original = global_config.transport
     try:
@@ -892,6 +890,7 @@ def test_run_help_without_blueprint(isolated_cache_locks: None) -> None:
 def test_run_help_lists_dynamic_flags_without_starting(
     stubbed_run: dict[str, Any], mocker: MockerFixture
 ) -> None:
+    mocker.patch.dict(os.environ, {"G__N_WORKERS": "oops", "RECORD": "mcap"})
     check_dependencies = mocker.patch.object(
         RunModuleA, "check_dependencies", side_effect=AssertionError("help checked dependencies")
     )

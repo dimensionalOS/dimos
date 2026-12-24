@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from typer.testing import CliRunner
 import dimos.cli.commands.graph as graph_command
 from dimos.cli.dimos import main
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.global_config import GlobalConfig
 
 
 def test_render_graph_resolves_blueprint_and_calls_existing_renderer(
@@ -124,7 +126,6 @@ def test_graph_subprocess_uses_static_transport_environment(
     mocker: MockerFixture,
 ) -> None:
     monkeypatch.setenv("LCM_DEFAULT_URL", "udpm://239.255.76.67:7667?ttl=0")
-    monkeypatch.setenv("viewer", "rerun")
     run = mocker.patch.object(
         graph_command.subprocess,
         "run",
@@ -132,6 +133,8 @@ def test_graph_subprocess_uses_static_transport_environment(
     )
     output = tmp_path / "alpha.svg"
 
+    selected = GlobalConfig(simulation="dimsim", replay=True, viewer="rerun", n_workers=3)
+    monkeypatch.setattr(graph_command, "global_config", selected)
     graph_command._render_in_subprocess("alpha", output, include_rpc=False)
 
     run.assert_called_once()
@@ -144,9 +147,23 @@ def test_graph_subprocess_uses_static_transport_environment(
         str(output),
     ]
     assert kwargs["env"]["LCM_DEFAULT_URL"] == "memq://"
-    assert kwargs["env"]["viewer"] == "none"
     assert kwargs["text"] is True
     assert kwargs["capture_output"] is True
+
+    # Feed the actual payload to the worker and observe the settings at lookup.
+    child = GlobalConfig(simulation="", replay=False, viewer="none", n_workers=1)
+    monkeypatch.setattr(graph_command, "global_config", child)
+    monkeypatch.setattr(sys, "argv", args[0][2:])
+    monkeypatch.setattr(sys, "stdin", StringIO(kwargs["input"]))
+    monkeypatch.setattr(graph_command.os, "environ", kwargs["env"])
+    seen: list[GlobalConfig] = []
+    mocker.patch.object(
+        graph_command,
+        "_render_graph",
+        side_effect=lambda *args, **kwargs: seen.append(child.model_copy()),
+    )
+    graph_command._worker_main()
+    assert seen == [selected]
 
 
 def test_graph_subprocess_forwards_rpc_flag(

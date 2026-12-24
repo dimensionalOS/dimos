@@ -21,6 +21,7 @@ import os
 import typer
 
 from dimos.core.global_config import global_config
+from dimos.core.run_registry import adopt_workspace_pinned_domain
 
 app = typer.Typer()
 
@@ -50,7 +51,7 @@ def main(
     except BlueprintConfigError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
-    # The bridge runs in this process and reads the global config singleton,
-    # which so far only has the global options given before the command name.
+    # Preserve settings already selected by Python callers.
     global_config.update(**parsed.explicit_global_config_values())
+    adopt_workspace_pinned_domain(global_config)
     run_bridge(**parsed.module_kwargs("rerunbridgemodule"))

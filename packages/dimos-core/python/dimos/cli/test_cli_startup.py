@@ -19,11 +19,15 @@ startup time balloons from <2s to >5s, which is a terrible UX.
 """
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 import threading
 
+import pytest
+
 from dimos.cli.run_test_support import CLI_MUST_NOT_IMPORT, leaked_modules
+from dimos.robot.all_blueprints import all_commands
 
 # CI runners are slower — give generous headroom but still catch gross regressions.
 HELP_TIMEOUT_SECONDS = 8
@@ -92,6 +96,40 @@ def test_help_startup_time() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("command", "ui_module"),
+    [
+        ("top", "dimos.cli.dtop"),
+        ("agentspy", "dimos.agents.agentspy.agentspy"),
+        ("humancli", "dimos.agents.humancli.humanclianim"),
+    ],
+)
+def test_tui_transport_can_correct_the_environment(command: str, ui_module: str) -> None:
+    if command != "top" and command not in all_commands:
+        pytest.skip("requires dimos-agents")
+    code = """
+import sys
+from types import SimpleNamespace
+from dimos.cli.dimos import cli_main
+from dimos.core.global_config import global_config
+
+def report():
+    print(global_config.transport, global_config.n_workers)
+
+sys.modules[sys.argv.pop(1)] = SimpleNamespace(main=report)
+cli_main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, ui_module, "--n-workers", "3", command, "--transport", "lcm"],
+        env={**os.environ, "DIMOS_TRANSPORT": "invalid", "N_WORKERS": "invalid"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "lcm 3"
+
+
 def test_entry_module_does_not_import_the_cli() -> None:
     """Forkserver workers re-run the console script as __mp_main__; it must stay free."""
     assert leaked_modules("import dimos.cli.entry", ("dimos.cli.dimos", "typer")) == []
@@ -99,3 +137,29 @@ def test_entry_module_does_not_import_the_cli() -> None:
 
 def test_cli_import_does_not_pull_heavy_deps() -> None:
     assert leaked_modules("import dimos.cli.dimos", CLI_MUST_NOT_IMPORT) == []
+
+
+@pytest.mark.parametrize(
+    ("command", "exit_code", "expected"),
+    [
+        ("--help", 0, "Usage"),
+        ("host id --help", 0, "Usage"),
+        ("top -- --help", 0, "dtop"),
+        ("--n-workers 3 show-config", 0, "n_workers: 3"),
+        ("show-config", 2, "n_workers"),
+    ],
+)
+def test_cli_validates_environment_after_options(
+    command: str, exit_code: int, expected: str, tmp_path: Path
+) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", "from dimos.cli.entry import main; main()", *command.split()],
+        env={**os.environ, "N_WORKERS": "[bad"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == exit_code, output
+    assert expected in output

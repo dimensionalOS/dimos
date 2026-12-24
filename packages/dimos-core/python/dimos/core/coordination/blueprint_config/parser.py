@@ -121,6 +121,7 @@ class BlueprintConfigParser:
         config_path: Path | str | None = None,
         environ: Mapping[str, str] | None = None,
         global_overrides: Mapping[str, Any] | None = None,
+        for_help: bool = False,
     ) -> dict[str, Any]:
         """Resolve GlobalConfig before importing a blueprint.
 
@@ -141,16 +142,30 @@ class BlueprintConfigParser:
                     )
                 deep_merge(values, canonicalize_global_mapping(normalize_mapping_keys(raw_global)))
 
-        merge_global_environment(
-            values,
-            configuration_environment(environ),
-        )
-        merge_global_cli(values, tuple(cli_tokens))
+        inherited: dict[str, Any] = {}
+        merge_global_environment(inherited, configuration_environment(environ))
+        explicit: dict[str, Any] = {}
+        merge_global_cli(explicit, tuple(cli_tokens))
         if global_overrides is not None:
             deep_merge(
-                values, canonicalize_global_mapping(normalize_mapping_keys(global_overrides))
+                explicit, canonicalize_global_mapping(normalize_mapping_keys(global_overrides))
             )
-        return validate_global_values(values)
+
+        try:
+            return validate_global_values(values | inherited | explicit)
+        except BlueprintConfigError:
+            if not for_help:
+                raise
+
+        # Keep valid inherited values that select the blueprint's modules for help.
+        # Explicit flags and the config file still have to be valid.
+        for field, value in inherited.items():
+            try:
+                validate_global_values(values | {field: value} | explicit)
+            except BlueprintConfigError:
+                continue
+            values[field] = value
+        return validate_global_values(values | explicit)
 
     def parse(
         self,

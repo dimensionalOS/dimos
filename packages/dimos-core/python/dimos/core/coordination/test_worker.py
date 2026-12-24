@@ -21,6 +21,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.agents.annotation import skill
+from dimos.core.coordination import python_worker
 from dimos.core.coordination.python_worker import (
     Actor,
     MethodCallProxy,
@@ -138,6 +139,29 @@ def create_worker_manager():
 
     if manager is not None:
         manager.stop()
+
+
+def test_worker_installs_settings_before_reading_requests(mocker: MockerFixture) -> None:
+    ctx = mocker.patch.object(python_worker, "get_forkserver_context").return_value
+    ctx.Pipe.return_value = (mocker.Mock(), mocker.Mock())
+    mocker.patch("dimos.core.coordination.worker_manager_python.WorkerWatcher")
+    manager = WorkerManagerPython(GlobalConfig(n_workers=1, robot_ip="192.0.2.1", dtop=False))
+    manager.start()
+
+    child = GlobalConfig(robot_ip="192.0.2.2")
+    mocker.patch.object(python_worker, "global_config", child)
+    mocker.patch.object(python_worker.signal, "signal")
+    mocker.patch.object(python_worker.signal, "pthread_sigmask")
+    mocker.patch.object(python_worker, "begin_shutdown")
+    mocker.patch.object(python_worker, "close_output")
+    mocker.patch.object(python_worker, "shutdown_all_providers")
+    seen: list[str | None] = []
+    mocker.patch.object(
+        python_worker, "_worker_loop", side_effect=lambda *_: seen.append(child.robot_ip)
+    )
+    launch = ctx.Process.call_args.kwargs
+    launch["target"](*launch["args"])
+    assert seen == ["192.0.2.1"]
 
 
 @pytest.mark.parametrize("fresh", [False, True])

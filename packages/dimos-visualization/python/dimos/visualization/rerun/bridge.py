@@ -192,6 +192,10 @@ def _default_blueprint() -> Blueprint:
     )
 
 
+def _lcm_pubsubs(config: GlobalConfig) -> list[SubscribeAllCapable[Any, Any]]:
+    return [LCM(url=default_lcm_url(config))]
+
+
 def _default_pubsubs(config: Any = None) -> list[SubscribeAllCapable[Any, Any]]:
     """Select the pubsub backend matching the active transport.
 
@@ -203,7 +207,7 @@ def _default_pubsubs(config: Any = None) -> list[SubscribeAllCapable[Any, Any]]:
     if transport == "zenoh":
         return [Zenoh()]
     if isinstance(config, GlobalConfig) and config is not global_config:
-        return [LCM(url=default_lcm_url(config))]
+        return _lcm_pubsubs(config)
     return [LCM()]
 
 
@@ -235,7 +239,9 @@ class Config(ModuleConfig):
     honored.
     """
 
-    pubsubs: list[SubscribeAllCapable[Any, Any]] = field(default_factory=lambda: [LCM()])
+    pubsubs: list[SubscribeAllCapable[Any, Any]] = Field(
+        default_factory=lambda values: _lcm_pubsubs(values["g"])
+    )
 
     visual_override: dict[Glob | str, VisualOverride] = field(default_factory=dict)
     static: dict[str, Callable[[Any], Any]] = field(default_factory=dict)

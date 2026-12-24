@@ -174,16 +174,27 @@ def test_service_install_stops_gateway_while_another_run_holds_the_endpoint(
     run.assert_called_with(["systemctl", "--user", "enable", "--now", agent.SERVICE])
 
 
-@pytest.mark.parametrize("flag", ["--domain-id", "--zenoh-domain"])
+@pytest.mark.parametrize(
+    ("flag", "args"),
+    [
+        ("--domain-id", ["gateway"]),
+        ("--zenoh-domain", ["gateway"]),
+        ("--domain-id", ["run", "--", "--help"]),
+    ],
+)
 def test_gateway_forwards_domain_flag_over_inherited_aliases(
-    checkout: Path, exec_node: MagicMock, flag: str, monkeypatch: pytest.MonkeyPatch
+    checkout: Path,
+    exec_node: MagicMock,
+    flag: str,
+    args: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     domain = default_domain_id(checkout)
     aliases = ["DOMAIN_ID", "ZENOH_DOMAIN", "G__DOMAIN_ID", "G__DIMOS_DOMAIN_ID", "g__zenoh-domain"]
     for name in ["DIMOS_DOMAIN_ID", *aliases]:
         monkeypatch.setenv(name, "stale")
 
-    result = CliRunner().invoke(main, [flag, domain, "agent", "gateway"])
+    result = CliRunner().invoke(main, [flag, domain, "agent", *args])
 
     assert result.exit_code == 0, result.output
     child = exec_node.call_args.args[2]

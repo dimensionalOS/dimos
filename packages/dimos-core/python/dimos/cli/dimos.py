@@ -55,7 +55,7 @@ if "PYTEST_VERSION" not in os.environ:
 
 from dimos.cli.cache import app as cache_app
 from dimos.cli.commands.docs import docs
-from dimos.cli.commands.global_options import create_dynamic_callback
+from dimos.cli.commands.global_options import GlobalOptionsGroup, create_dynamic_callback
 from dimos.cli.commands.graph import graph
 from dimos.cli.commands.host import host_app
 from dimos.cli.commands.info import list_blueprints, show_config
@@ -68,6 +68,7 @@ from dimos.cli.shell import shell
 from dimos.robot.all_blueprints import all_commands
 
 main = typer.Typer(
+    cls=GlobalOptionsGroup,
     help="Dimensional CLI",
     no_args_is_help=True,
 )

@@ -62,7 +62,7 @@ class WorkerManagerPython:
         self._started = True
         for _ in range(self._n_workers):
             worker = PythonWorker()
-            worker.start_process()
+            worker.start_process(settings=self._cfg, console_off=self._console_off)
             self._workers.append(worker)
         logger.info("Worker pool started.", n_workers=self._n_workers)
         self._watcher = WorkerWatcher(lambda: self.workers)
@@ -77,7 +77,7 @@ class WorkerManagerPython:
 
     def _spawn_worker(self) -> PythonWorker:
         worker = PythonWorker()
-        worker.start_process(console_off=self._console_off)
+        worker.start_process(settings=self._cfg, console_off=self._console_off)
         # Shutdown can take its snapshot while the forkserver starts the child.
         # Either it owns this worker, or we reap it before accepting a deployment.
         with self._pool_lock:

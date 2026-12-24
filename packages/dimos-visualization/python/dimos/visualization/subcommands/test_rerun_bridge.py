@@ -14,6 +14,8 @@
 
 from collections.abc import Callable
 from importlib.metadata import distribution
+import os
+from pathlib import Path
 import subprocess
 import sys
 from typing import Any
@@ -22,8 +24,12 @@ import pytest
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
+from dimos.cli import environment
 from dimos.cli.dimos import main
+from dimos.core.coordination.blueprint_config import sources
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.global_config import global_config
+from dimos.protocol.service.lcmservice import LCMConfig
 import dimos.visualization.rerun.bridge as bridge
 
 
@@ -50,16 +56,51 @@ def test_rerun_bridge_resolves_its_settings_like_a_blueprint_module(
     assert "--rerunbridgemodule.host" in help_output
 
 
-def test_rerun_bridge_applies_global_options_given_after_the_command(
-    monkeypatch: pytest.MonkeyPatch,
+def test_rerun_bridge_respects_loaded_environment_and_global_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    seen: list[str] = []
-    monkeypatch.setattr(bridge, "run_bridge", lambda **config: seen.append(global_config.transport))
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("G__DOMAIN_ID=file\nG__N_WORKERS=oops\n")
+    shell = {"DOMAIN_ID": "shell", "N_WORKERS": "4"}
+    monkeypatch.setattr(os, "environ", shell)
+    monkeypatch.setattr(environment, "IS_CHECKOUT", False)
+    monkeypatch.setattr(environment, "workspace_dotenv_paths", lambda: (dotenv,))
+    monkeypatch.setattr(sources, "ENV_FILE", str(dotenv))
+    environment.load_cli_dotenv()
+    monkeypatch.setattr(global_config, "robot_width", 5.75)
+    monkeypatch.setattr(bridge, "LCM", LCMConfig)
+    run_bridge = mocker.patch.object(bridge, "run_bridge")
+    runner = CliRunner()
+    inherited = runner.invoke(main, ["rerun-bridge"])
+    assert inherited.exit_code == 0, inherited.output
+    run_bridge.assert_called_once()
+    assert (global_config.domain_id, global_config.n_workers) == ("shell", 4)
 
-    result = CliRunner().invoke(main, ["rerun-bridge", "--transport", "lcm"])
+    del shell["N_WORKERS"]
+    run_bridge.reset_mock()
+    failed = runner.invoke(main, ["rerun-bridge"])
+    assert failed.exit_code == 2 and "n_workers" in failed.output
+    run_bridge.assert_not_called()
 
+    result = runner.invoke(main, ["--n-workers", "3", "rerun-bridge", "--transport", "lcm"])
     assert result.exit_code == 0, result.output
-    assert seen == ["lcm"]
+    run_bridge.assert_called_once()
+    assert (global_config.transport, global_config.n_workers, global_config.robot_width) == (
+        "lcm",
+        3,
+        5.75,
+    )
+
+
+def test_bridge_defaults_use_the_parsed_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIMOS_TRANSPORT", "invalid")
+    monkeypatch.delenv("LCM_DEFAULT_URL", raising=False)
+    monkeypatch.setattr("dimos.core.global_config._pending_config", global_config)
+    # Resolve the same URL default without opening a transport.
+    monkeypatch.setattr(bridge, "LCM", LCMConfig)
+    parser = BlueprintConfigParser(bridge.RerunBridgeModule.blueprint())
+    parsed = parser.parse(["--transport", "lcm"])
+    assert parsed.global_config["transport"] == "lcm"
 
 
 @pytest.fixture

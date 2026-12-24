@@ -56,10 +56,17 @@ class _NodeFallback(TyperGroup):
         return FORWARD, self.commands[FORWARD], args
 
 
+def _node_help(command: str | None, args: list[str]) -> bool:
+    options = args[: args.index("--")] if "--" in args else args
+    return command == "help" or "--help" in options
+
+
 class _Verbatim(TyperCommand):
     """Parses nothing, so the Node CLI receives every argument, `--` and `--help` included."""
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        command = args[0] if self.name == FORWARD and args else self.name
+        ctx.meta["dimos.delegated_help"] = _node_help(command, args)
         ctx.args = list(args)
         return []
 
@@ -185,10 +192,8 @@ def service_uninstall(no_systemctl: bool = NO_SYSTEMCTL) -> None:
 def _exec_node(args: list[str]) -> NoReturn:
     argv = _node_argv(args)
     command = args[0] if args else None
-    options = args[: args.index("--")] if "--" in args else args
-    resolve_mcp = (
-        command not in ("stop", "status", "version", "profile-inputs", "help")
-        and "--help" not in options
+    resolve_mcp = command not in ("stop", "status", "version", "profile-inputs") and not _node_help(
+        command, args
     )
     os.execve(argv[0], argv, _node_environment(resolve_mcp=resolve_mcp))
 

@@ -313,7 +313,9 @@ class PythonWorker:
         """Reserve a slot so _select_worker() sees the pending load."""
         self._reserved += 1
 
-    def start_process(self, *, console_off: bool = False) -> None:
+    def start_process(
+        self, settings: GlobalConfig = global_config, *, console_off: bool = False
+    ) -> None:
         """Start the worker. With `console_off` it prints to its file from the beginning."""
         self._console_off = console_off
         ctx = get_forkserver_context()
@@ -322,7 +324,7 @@ class PythonWorker:
 
         self._process = ctx.Process(
             target=_worker_entrypoint,
-            args=(child_conn, self._worker_id, console_off),
+            args=(child_conn, self._worker_id, settings, console_off),
             daemon=True,
         )
         with _exit_code_lock:
@@ -510,7 +512,9 @@ def _output_name(worker_id: int) -> str:
     return f"worker-{worker_id}"
 
 
-def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> None:
+def _worker_entrypoint(
+    conn: Connection, worker_id: int, settings: GlobalConfig, console_off: bool
+) -> None:
     # The coordinator handles shutdown.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -519,6 +523,8 @@ def _worker_entrypoint(conn: Connection, worker_id: int, console_off: bool) -> N
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGHUP})
     if console_off:
         redirect_output(_output_name(worker_id))
+    # The first deploy request can import modules while it is being decoded.
+    global_config.update(**settings.model_dump())
     state = _WorkerState(instances={}, worker_id=worker_id)
 
     def stop_modules(signum: int, frame: object) -> None:

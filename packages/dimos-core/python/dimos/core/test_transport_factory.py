@@ -26,6 +26,7 @@ from dimos.core.coordination.module_coordinator import (
 )
 from dimos.core.domain_id import dds_domain_id, lcm_url_for_domain
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.module import ModuleConfig
 from dimos.core.stream import TransportSpec
 from dimos.core.transport import (
     LCMTransport,
@@ -131,6 +132,8 @@ def test_make_transport_zenoh_untyped_carries_qos() -> None:
 def test_rpc_backend_resolves_per_transport() -> None:
     assert rpc_backend(LCM) is LCMRPC
     assert rpc_backend(ZENOH) is ZenohRPC
+    assert ModuleConfig(g=LCM).rpc_transport is LCMRPC
+    assert ModuleConfig(g=ZENOH).rpc_transport is ZenohRPC
 
 
 def test_session_config_resolves_per_transport() -> None:
