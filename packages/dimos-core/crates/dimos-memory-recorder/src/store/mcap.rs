@@ -196,7 +196,9 @@ mod tests {
         let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
         assert_eq!(summary.channels.len(), 1);
         assert_eq!(summary.schemas.len(), 1);
-        assert_eq!(summary.channels.values().next().unwrap().topic, "active");
+        let channel = summary.channels.values().next().unwrap();
+        assert_eq!(channel.topic, "active");
+        assert_eq!(channel.schema.as_ref().unwrap().encoding, "jsonschema");
         let messages = mcap::MessageStream::new(&bytes)
             .unwrap()
             .collect::<mcap::McapResult<Vec<_>>>()

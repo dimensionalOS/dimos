@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -321,6 +322,8 @@ class RustRecorder(NativeModule):
         path = writable_data_path(self.config.store.path)
         if self.config.store.kind == "mcap" and self.config.on_existing is OnExisting.APPEND:
             raise ValueError("MCAP append is unsupported; choose overwrite, backup, or error")
+        if self.config.store.kind == "sqlite":
+            self._check_sqlite_streams(specs)
         if path.exists():
             if self.config.on_existing is OnExisting.OVERWRITE:
                 path.unlink()
@@ -336,13 +339,27 @@ class RustRecorder(NativeModule):
                 raise FileExistsError(f"Recording already exists: {path}")
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        if self.config.store.kind != "sqlite" or self.config.on_existing is not OnExisting.APPEND:
+        if self.config.store.kind != "sqlite":
             return
 
+        # Open the file even with nothing to delete: the native process opens it only after
+        # start() returns, too late to report a folder it can't write to.
         with SqliteStore(path=str(path)) as store:
-            existing = set(store.list_streams())
-            for name in {spec.name for spec in specs}.intersection(existing):
-                store.delete_stream(name)
+            if self.config.on_existing is OnExisting.APPEND:
+                existing = set(store.list_streams())
+                for name in {spec.name for spec in specs}.intersection(existing):
+                    store.delete_stream(name)
+
+    def _check_sqlite_streams(self, specs: list[RustStreamSpec]) -> None:
+        """Create the streams in a scratch database, so one that can't be stored fails before capture."""
+        ports = self.inputs
+        tf_payload_type = f"{TFMessage.__module__}.{TFMessage.__qualname__}"
+        with TemporaryDirectory() as scratch, SqliteStore(path=f"{scratch}/streams.db") as store:
+            for spec in specs:
+                payload_type = (
+                    TFMessage if spec.payload_type == tf_payload_type else ports[spec.port].type
+                )
+                store.stream(spec.name, payload_type, codec=spec.codec)
 
     def _argv(self, _topics: dict[str, str]) -> list[str]:
         """Launch the stdin-only recorder without topic or configuration arguments."""

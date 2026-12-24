@@ -302,7 +302,9 @@ _RECORDER = "result/bin/dimos-memory-recorder"
 
 
 @pytest.fixture
-def connected_recorder(tmp_path, mocker):
+def connected_recorder(tmp_path, mocker, monkeypatch):
+    # An installed recorder would otherwise run instead of the one built here.
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
     if not (get_project_root() / _RECORDER_DIR / _RECORDER).is_file():
         pytest.skip(f"build {_RECORDER} in {_RECORDER_DIR} as described in the recorder README")
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+import sqlite3
 from typing import Any, TypeVar
 
 import pytest
@@ -170,11 +171,47 @@ def test_store_preparation_leaves_selected_streams_unregistered(
         record_tf=False,
     )
     connect(recorder, color_image="/camera", odometry="/odom")
-    specs = recorder._stream_specs()
 
-    recorder._prepare_store(specs)
+    recorder._prepare_store(recorder._stream_specs())
 
-    assert not path.exists()
+    with SqliteStore(path=str(path), must_exist=True) as store:
+        assert store.list_streams() == []
+
+
+def test_sqlite_file_that_cannot_be_opened_fails_before_capture(
+    tmp_path: Path, make_recorder: Any
+) -> None:
+    path = tmp_path / "recording.db"
+    path.symlink_to(tmp_path / "missing" / "recording.db")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        record_tf=False,
+    )
+    connect(recorder, odometry="/odom")
+
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        recorder._prepare_store(recorder._stream_specs())
+
+
+def test_colliding_sqlite_tables_fail_before_artifact_changes(
+    tmp_path: Path, make_recorder: Any
+) -> None:
+    path = tmp_path / "recording.db"
+    path.write_bytes(b"existing recording")
+    recorder = make_recorder(
+        SampleRustRecorder,
+        store=RustSqliteStoreConfig(path=str(path)),
+        on_existing=OnExisting.OVERWRITE,
+        record_tf=False,
+        stream_remapping={"color_image": "pose_rtree_node", "odometry": "pose"},
+    )
+    connect(recorder, color_image="/camera", odometry="/odom")
+
+    with pytest.raises(sqlite3.OperationalError, match="pose_rtree_node"):
+        recorder._prepare_store(recorder._stream_specs())
+
+    assert path.read_bytes() == b"existing recording"
 
 
 def test_append_replaces_only_the_recorded_streams(tmp_path: Path, make_recorder: Any) -> None:

@@ -110,7 +110,9 @@ fn ensure_stream_tables(connection: &Connection, stream: &StreamConfig) -> Resul
         "codec_id": stream.codec.id(),
     });
     connection.execute(
-        "INSERT OR IGNORE INTO _streams (name, config) VALUES (?1, ?2)",
+        // A reader may have registered this stream first, with another codec.
+        "INSERT INTO _streams (name, config) VALUES (?1, ?2)
+         ON CONFLICT(name) DO UPDATE SET config = json_patch(config, excluded.config)",
         params![name, config.to_string()],
     )?;
     Ok(())
@@ -255,10 +257,10 @@ mod tests {
     }
 
     #[test]
-    fn append_preserves_existing_registered_configuration() {
+    fn existing_registration_keeps_its_settings_and_names_the_written_codec() {
         let file = NamedTempFile::new().unwrap();
         let active = stream("active");
-        let original = r#"{"payload_module":"dimos.msgs.std_msgs.String.String","codec_id":"lcm","page_size":64,"eager_blobs":true}"#;
+        let original = r#"{"payload_module":"dimos.msgs.std_msgs.String.String","codec_id":"json","page_size":64,"eager_blobs":true}"#;
         let mut store = SqliteRecordingStore::open(file.path().to_str().unwrap(), &[]).unwrap();
         store
             .connection
@@ -276,7 +278,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(actual, original);
+        assert_eq!(actual, original.replace("json", "lcm"));
     }
 
     #[test]
