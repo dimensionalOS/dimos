@@ -240,6 +240,9 @@ class GlobalPlanner(Resource):
     def get_goal_cancel_reason(self) -> str | None:
         return self._goal_status.reason
 
+    def is_current_command(self, command: Twist) -> bool:
+        return self._local_planner.is_current_command(command)
+
     @property
     def cmd_vel(self) -> Observable[Twist]:
         return self._local_planner.cmd_vel

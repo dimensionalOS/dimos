@@ -431,3 +431,29 @@ def test_module_stream_crosses_processes_as_a_remote_handle() -> None:
     # encode() turns whatever a hook raises into a TypeError that names the path.
     with pytest.raises(TypeError, match=r"In at value: .*owner ref"):
         encode(In(PoseStamped, "odom"))
+
+
+def test_a_cancelled_drive_waiting_for_the_transport_is_skipped() -> None:
+    transport = LoopbackTransport()
+    stream = Out(int, "speed", transport=transport)
+    sent: list[int] = []
+    waiting, stopped = threading.Event(), threading.Event()
+
+    def cancelled() -> bool:
+        # The first check is before taking the transport lock.
+        result = stopped.is_set()
+        waiting.set()
+        return result
+
+    unsubscribe = transport.subscribe(sent.append)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with stream._send_lock:
+                drive = pool.submit(stream.publish, 1, cancelled=cancelled)
+                assert waiting.wait(timeout=5.0)
+                stopped.set()
+                stream.publish(0, cancelled=lambda: False)
+            drive.result(timeout=5.0)
+    finally:
+        unsubscribe()
+    assert sent == [0]

@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import enum
 from functools import partial
+from threading import RLock
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -101,6 +102,13 @@ class Transport(Resource, ObservableMixin[T]):
     # publishing without a source stream
     def broadcast(self, selfstream: Stream[T] | None, value: T) -> None:
         raise NotImplementedError
+
+    def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
+        # Keep a stop behind a drive already in the transport. Local subscribers
+        # run outside this lock so that a stalled callback cannot block a stop.
+        with stream._send_lock:
+            if not cancelled():
+                self.broadcast(stream, value)
 
     # used by local Input
     def subscribe(
@@ -243,6 +251,7 @@ class Out(ModuleStream[T]):
     def __init__(self, *argv, **kwargs) -> None:  # type: ignore[no-untyped-def]
         super().__init__(*argv, **kwargs)
         self._subscribers = []
+        self._send_lock = RLock()
 
     @property
     def transport(self) -> Transport[T]:
@@ -268,7 +277,10 @@ class Out(ModuleStream[T]):
         if cancelled is not None and cancelled():
             return
         if hasattr(self, "_transport") and self._transport is not None:
-            self._transport.broadcast(self, msg)
+            if cancelled is None:
+                self._transport.broadcast(self, msg)
+            else:
+                self._transport.broadcast_if_current(self, msg, cancelled)
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):

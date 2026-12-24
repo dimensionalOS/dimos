@@ -25,6 +25,7 @@ import pytest
 from pytest_mock import MockerFixture
 from reactivex import operators as ops
 
+from dimos.core.transport import ZenohTransport
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -40,6 +41,7 @@ from dimos.navigation.go2.replanning_a_star.local_planner import (
     PlannerState,
     StopMessage,
 )
+from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.go2.replanning_a_star.path_clearance import PathClearance
 from dimos.utils.testing.waiting import wait_until
 
@@ -801,3 +803,43 @@ def test_monitor_reports_arrival_only_after_stopping(mapped_planner: GlobalPlann
     assert statuses == [(False, NavigationState.FOLLOWING_PATH)]
     assert planner.is_goal_reached()
     assert planner.get_state() == NavigationState.IDLE
+
+
+@pytest.mark.usefixtures("odometry_clock")
+def test_a_drive_still_encoding_when_cancelled_cannot_follow_the_stop(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    module = ReplanningAStarPlanner()
+    planner = module._planner = planner_with_map
+    pool = mocker.Mock()
+    put = pool.acquire.return_value.declare_publisher.return_value.put
+    module.nav_cmd_vel.transport = ZenohTransport("nav_cmd_vel", Twist, session_pool=pool)
+    encoding, resume = Event(), Event()
+    encode = Twist.lcm_encode
+
+    def pause(command: Twist) -> bytes:
+        if not command.is_zero():
+            encoding.set()
+            assert resume.wait(timeout=10.0)
+        return encode(command)
+
+    mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
+    try:
+        with planner.cmd_vel.subscribe(module._publish_velocity):
+            planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+            planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+            controller = planner._local_planner._thread
+            assert controller is not None
+            try:
+                assert encoding.wait(timeout=5.0)
+                put.reset_mock()
+                planner.cancel_goal()
+                assert put.called
+            finally:
+                resume.set()
+            controller.join(timeout=5.0)
+            assert not controller.is_alive()
+            assert all(Twist.lcm_decode(call.args[0]).is_zero() for call in put.call_args_list)
+    finally:
+        resume.set()
+        module.stop()

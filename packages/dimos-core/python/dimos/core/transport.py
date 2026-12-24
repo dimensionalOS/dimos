@@ -28,7 +28,7 @@ from typing import (
 
 import numpy as np
 
-from dimos.core.stream import Stream, Transport
+from dimos.core.stream import Out, Stream, Transport
 from dimos.msgs.protocol import DimosMsg
 from dimos.protocol.pubsub.impl.lcmpubsub import LCM, CborLCM, Topic as LCMTopic
 from dimos.protocol.pubsub.impl.webrtc.providers.broker import BrokerConfig
@@ -575,6 +575,12 @@ class ZenohTransport(PubSubTransport[T]):
         if not self._started:
             self.start()
         self.zenoh.publish(self.topic, cast("DimosMsg", msg))
+
+    def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
+        if not self._started:
+            self.start()
+        encoded = self.zenoh.encode(cast("DimosMsg", value), self.topic)
+        self.zenoh.publish_bytes(self.topic, encoded, cancelled)
 
     def subscribe(
         self, callback: Callable[[T], None], selfstream: Stream[T] | None = None

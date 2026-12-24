@@ -506,3 +506,32 @@ def test_a_blocked_velocity_subscriber_does_not_prevent_the_watchdog_stop(
     ready_skill._thread.join(timeout=5.0)
     assert not ready_skill._thread.is_alive()
     assert all(twist.is_zero() for twist in received)
+
+
+def test_the_watchdog_can_overtake_a_drive_still_encoding(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture
+) -> None:
+    pool = mocker.Mock()
+    put = pool.acquire.return_value.declare_publisher.return_value.put
+    ready_skill.cmd_vel.transport = ZenohTransport("cmd_vel", Twist, session_pool=pool)
+    encoding, resume = Event(), Event()
+    encode = Twist.lcm_encode
+
+    def pause(command: Twist) -> bytes:
+        if not command.is_zero():
+            encoding.set()
+            assert resume.wait(timeout=10.0)
+        return encode(command)
+
+    mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
+    ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
+    try:
+        assert encoding.wait(timeout=5.0)
+        ready_skill._stop_following("stop")
+        wait_until(lambda: "follow_person" not in ready_skill._tools, timeout=5.0)
+        assert put.call_count == 2
+    finally:
+        resume.set()
+    ready_skill.stop_following()
+    assert ready_skill._thread is None
+    assert all(Twist.lcm_decode(call.args[0]).is_zero() for call in put.call_args_list)

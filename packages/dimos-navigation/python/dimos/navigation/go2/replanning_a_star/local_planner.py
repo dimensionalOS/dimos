@@ -85,7 +85,7 @@ class LocalPlanner(Resource):
         # blocked while another thread stopped or replaced this path.
         self._commands: Subject[Twist] = Subject()
         self._current_command: Twist | None = None
-        self.cmd_vel = self._commands.pipe(ops.filter(lambda cmd: cmd is self._current_command))
+        self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
 
@@ -107,6 +107,9 @@ class LocalPlanner(Resource):
             speed,
             self._control_frequency,
         )
+
+    def is_current_command(self, command: Twist) -> bool:
+        return command is self._current_command
 
     def start(self) -> None:
         pass

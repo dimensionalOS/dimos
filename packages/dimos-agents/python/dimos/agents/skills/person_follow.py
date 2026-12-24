@@ -423,11 +423,11 @@ class PersonFollowSkillContainer(Module):
                     # The first put can fail or be silently dropped on congestion.
                     # Always make the second attempt on the next control tick.
                     try:
-                        self.cmd_vel.publish(Twist.zero())
+                        self.cmd_vel.publish(Twist.zero(), cancelled=lambda: False)
                     except Exception:
                         logger.warning("Retrying failed person follow stop", exc_info=True)
                     time.sleep(1.0 / self._frequency)
-                self.cmd_vel.publish(Twist.zero())
+                self.cmd_vel.publish(Twist.zero(), cancelled=lambda: False)
         except Exception:
             with self._lock:
                 self._stop_status = "failed"

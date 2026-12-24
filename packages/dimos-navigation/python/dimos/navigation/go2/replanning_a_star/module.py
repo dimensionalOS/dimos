@@ -107,7 +107,7 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
 
         self.register_disposable(self._planner.path.subscribe(self.path.publish))
 
-        self.register_disposable(self._planner.cmd_vel.subscribe(self.nav_cmd_vel.publish))
+        self.register_disposable(self._planner.cmd_vel.subscribe(self._publish_velocity))
 
         self.register_disposable(self._planner.goal_reached.subscribe(self.goal_reached.publish))
 
@@ -123,6 +123,11 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         self._planner.stop()
 
         super().stop()
+
+    def _publish_velocity(self, command: Twist) -> None:
+        self.nav_cmd_vel.publish(
+            command, cancelled=lambda: not self._planner.is_current_command(command)
+        )
 
     def _on_stop_movement(self, msg: Bool) -> None:
         if msg.data:

@@ -179,12 +179,21 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
 
     def publish(self, topic: Topic, message: bytes) -> None:
         """Publish bytes, logging transport errors by default."""
+        self.publish_bytes(topic, message)
+
+    def publish_bytes(
+        self, topic: Topic, message: bytes, cancelled: Callable[[], bool] | None = None
+    ) -> None:
         key_expr = _topic_to_key_expr(topic)
         qos = topic.qos if isinstance(topic, Topic) else None
         try:
             # put() releases the GIL while borrowing the native publisher. Keep
             # stop() from undeclaring it until that borrow has been released.
             with self._publisher_lock:
+                # A stop may have overtaken this command during encoding. Check
+                # inside the same critical section that orders the puts.
+                if cancelled is not None and cancelled():
+                    return
                 publisher = self._get_publisher(key_expr, qos)
                 publisher.put(message)
         except Exception:
