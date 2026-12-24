@@ -135,15 +135,17 @@ class LocalPlanner(Resource):
         with self._lock:
             self._stop_planning_event.set()
             self._thread = None
+            # Only the global planner retires a path, after recording its outcome.
+            self._change_state("idle")
             self._reset_and_stop()
 
     def get_state(self) -> NavigationState:
         # Status RPCs only need this one value, even during a blocking send.
         state = self._state
         match state:
-            case "idle" | "arrived":
+            case "idle":
                 return NavigationState.IDLE
-            case "initial_rotation" | "path_following" | "final_rotation":
+            case "initial_rotation" | "path_following" | "final_rotation" | "arrived":
                 return NavigationState.FOLLOWING_PATH
             case _:
                 raise ValueError(f"Unknown planner state: {state}")
@@ -211,7 +213,9 @@ class LocalPlanner(Resource):
                     self.cmd_vel.on_next(self._compute_path_following())
                 elif self._state == "final_rotation":
                     self.cmd_vel.on_next(self._compute_final_rotation())
-                elif self._state == "arrived":
+                # The final send can outlast the odometry deadline. Arrival is
+                # already decided, so do not check for a new pose on another tick.
+                if self._state == "arrived":
                     return "arrived"
 
             elapsed = time.perf_counter() - start_time
@@ -324,7 +328,6 @@ class LocalPlanner(Resource):
 
     def _reset_and_stop(self) -> None:
         """Stop the current path while the caller holds the planner lock."""
-        self._change_state("idle")
         self._path = None
         self._path_clearance = None
         self._path_distancer = None

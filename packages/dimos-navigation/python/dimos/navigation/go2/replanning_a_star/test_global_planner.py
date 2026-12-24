@@ -425,6 +425,14 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     assert planner.get_state() == NavigationState.IDLE
 
 
+@pytest.fixture
+def fresh_odometry(mocker: MockerFixture) -> None:
+    # Planning and scheduling the controller must not age the test's only pose.
+    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
+    clock.monotonic.return_value = 0.0
+
+
+@pytest.mark.usefixtures("fresh_odometry")
 def test_velocity_subscriber_can_read_goal_status_during_cancellation(
     planner_with_map: GlobalPlanner,
 ) -> None:
@@ -436,7 +444,7 @@ def test_velocity_subscriber_can_read_goal_status_during_cancellation(
 
     def observe(twist: Twist) -> None:
         twists.append(twist)
-        if twist.is_zero():
+        if twist.is_zero() or publishing.is_set():
             return
         publishing.set()
         assert cancelling.wait(timeout=5.0)
@@ -463,6 +471,7 @@ def test_velocity_subscriber_can_read_goal_status_during_cancellation(
     assert twists[-1].is_zero()
 
 
+@pytest.mark.usefixtures("fresh_odometry")
 def test_goal_status_is_available_while_a_velocity_send_is_blocked(
     planner_with_map: GlobalPlanner,
 ) -> None:
@@ -495,6 +504,40 @@ def test_goal_status_is_available_while_a_velocity_send_is_blocked(
             )
         finally:
             resume.set()
+
+
+@pytest.mark.usefixtures("fresh_odometry")
+def test_arrival_stays_active_until_the_final_stop_returns(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    sending, resume = Event(), Event()
+    goal = PoseStamped(position=[3.0, 1.0, 0.3])
+    driving = Event()
+
+    def publish(twist: Twist) -> None:
+        if not twist.is_zero():
+            driving.set()
+        elif driving.is_set():
+            sending.set()
+            assert resume.wait(timeout=10.0)
+
+    with planner.cmd_vel.subscribe(publish):
+        planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+        planner.handle_goal_request(goal)
+        try:
+            assert driving.wait(timeout=5.0)
+            planner.handle_odom(goal)
+            assert sending.wait(timeout=5.0)
+            assert not planner.is_goal_reached()
+            assert planner.get_state() == NavigationState.FOLLOWING_PATH
+            planner.start()
+        finally:
+            resume.set()
+        wait_until(
+            lambda: planner.is_goal_reached() and planner.get_state() == NavigationState.IDLE,
+            timeout=5.0,
+        )
 
 
 def test_odometry_expires_during_the_obstacle_check(
