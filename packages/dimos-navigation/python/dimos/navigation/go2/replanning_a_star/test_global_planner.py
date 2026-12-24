@@ -17,6 +17,7 @@ from itertools import count
 import math
 from threading import Event
 import time
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -393,15 +394,22 @@ def test_stop_during_route_search_discards_its_result(
     assert outcomes == [False]
 
 
+@pytest.fixture
+def odometry_clock(mocker: MockerFixture) -> MagicMock:
+    # Planning and scheduling the controller must not age the test's only pose.
+    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
+    mocker.patch.object(global_planner, "time", clock)
+    clock.monotonic.return_value = 0.0
+    return clock
+
+
 def test_silent_odometry_stops_the_robot_and_fails_the_goal(
-    planner_with_map: GlobalPlanner, mocker: MockerFixture
+    planner_with_map: GlobalPlanner, odometry_clock: MagicMock
 ) -> None:
     """Odometry stops when the worker of the connection module dies. The planner
     must not keep driving toward a pose that it never sees itself reach."""
 
     planner = planner_with_map
-    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
-    clock.monotonic.return_value = 0.0
     pose = PoseStamped(position=[1.0, 1.0, 0.3])
     twists: list[Twist] = []
     outcomes: list[bool] = []
@@ -414,7 +422,7 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
         planner.handle_odom(pose)
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
         wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0, interval=0.01)
-        clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.01
+        odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.01
         wait_until(lambda: twists[-1].is_zero(), timeout=5.0, interval=0.01)
         wait_until(lambda: outcomes == [False], timeout=5.0, interval=0.01)
 
@@ -425,14 +433,7 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
     assert planner.get_state() == NavigationState.IDLE
 
 
-@pytest.fixture
-def fresh_odometry(mocker: MockerFixture) -> None:
-    # Planning and scheduling the controller must not age the test's only pose.
-    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
-    clock.monotonic.return_value = 0.0
-
-
-@pytest.mark.usefixtures("fresh_odometry")
+@pytest.mark.usefixtures("odometry_clock")
 def test_velocity_subscriber_can_read_goal_status_during_cancellation(
     planner_with_map: GlobalPlanner,
 ) -> None:
@@ -471,7 +472,28 @@ def test_velocity_subscriber_can_read_goal_status_during_cancellation(
     assert twists[-1].is_zero()
 
 
-@pytest.mark.usefixtures("fresh_odometry")
+def test_odometry_ages_while_waiting_for_a_velocity_send(
+    planner: GlobalPlanner, odometry_clock: MagicMock
+) -> None:
+    received = Event()
+    now = 0.0
+
+    def timestamp() -> float:
+        sample_time = now
+        received.set()
+        return sample_time
+
+    odometry_clock.monotonic.side_effect = timestamp
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with planner._lock:
+            delivery = worker.submit(planner.handle_odom, PoseStamped())
+            assert received.wait(timeout=5.0)
+            now = planner._local_planner._max_odom_age + 1.0
+        delivery.result(timeout=5.0)
+    assert planner._local_planner._odometry_lost()
+
+
+@pytest.mark.usefixtures("odometry_clock")
 def test_goal_status_is_available_while_a_velocity_send_is_blocked(
     planner_with_map: GlobalPlanner,
 ) -> None:
@@ -506,9 +528,8 @@ def test_goal_status_is_available_while_a_velocity_send_is_blocked(
             resume.set()
 
 
-@pytest.mark.usefixtures("fresh_odometry")
 def test_arrival_stays_active_until_the_final_stop_returns(
-    planner_with_map: GlobalPlanner,
+    planner_with_map: GlobalPlanner, odometry_clock: MagicMock
 ) -> None:
     planner = planner_with_map
     sending, resume = Event(), Event()
@@ -529,6 +550,7 @@ def test_arrival_stays_active_until_the_final_stop_returns(
             assert driving.wait(timeout=5.0)
             planner.handle_odom(goal)
             assert sending.wait(timeout=5.0)
+            odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 1.0
             assert not planner.is_goal_reached()
             assert planner.get_state() == NavigationState.FOLLOWING_PATH
             planner.start()
@@ -541,14 +563,12 @@ def test_arrival_stays_active_until_the_final_stop_returns(
 
 
 def test_odometry_expires_during_the_obstacle_check(
-    planner_with_map: GlobalPlanner, mocker: MockerFixture
+    planner_with_map: GlobalPlanner, mocker: MockerFixture, odometry_clock: MagicMock
 ) -> None:
     planner = planner_with_map
-    clock = mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.time", wraps=time)
-    clock.monotonic.return_value = 0.0
 
     def check_path() -> bool:
-        clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.1
+        odometry_clock.monotonic.return_value = planner._local_planner._max_odom_age + 0.1
         return False
 
     mocker.patch.object(PathClearance, "is_obstacle_ahead", side_effect=check_path)

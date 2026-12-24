@@ -110,10 +110,10 @@ class LocalPlanner(Resource):
     def stop(self) -> None:
         self.stop_planning()
 
-    def handle_odom(self, msg: PoseStamped) -> None:
+    def handle_odom(self, msg: PoseStamped, received_at: float) -> None:
         with self._lock:
             self._current_odom = msg
-            self._odom_received = time.monotonic()
+            self._odom_received = received_at
 
     def start_planning(self, path: Path, plan_id: int) -> None:
         self.stop_planning()

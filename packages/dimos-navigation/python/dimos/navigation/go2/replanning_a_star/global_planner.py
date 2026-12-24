@@ -144,9 +144,11 @@ class GlobalPlanner(Resource):
             self._thread = None
 
     def handle_odom(self, msg: PoseStamped) -> None:
+        # A velocity send may be holding the lock when this sample arrives.
+        received_at = time.monotonic()
         with self._lock:
             self._current_odom = msg
-            self._local_planner.handle_odom(msg)
+            self._local_planner.handle_odom(msg, received_at)
         self._position_tracker.add_position(msg)
 
     def handle_global_costmap(self, msg: OccupancyGrid) -> None:
