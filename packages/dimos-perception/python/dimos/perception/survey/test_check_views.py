@@ -72,7 +72,7 @@ def test_tracked_fit_landmarks_recover_a_known_camera_displacement(tmp_path: Pat
     points = pc.Point2DList([pc.Point2D(p, i) for i, p in enumerate(xy)])
     reference = pc.Image(name=source.name, camera_id=1, image_id=1, points2D=points)
     reference.camera = camera
-    query = cv2.imread(str(target), cv2.IMREAD_REDUCED_GRAYSCALE_4)
+    query = np.asarray(cv2.imread(str(target), cv2.IMREAD_REDUCED_GRAYSCALE_4), dtype=np.uint8)
     matches = _track(reference, source, query)
     view, report = _pose(pc, camera, np.array(list(matches.values())), xyz[list(matches)])
     assert report["status"] == "registered"
