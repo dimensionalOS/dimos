@@ -460,12 +460,16 @@ _VIS_KEYS = ("blueprint", "static", "visual_override", "max_hz", "tf_axes")
 def recorded_rerun_config(dataset: str) -> dict[str, Any]:
     """Viewer config of the blueprint that made *dataset*: layout, robot body, converters, rate caps.
 
-    Run dirs are named after their run ID (``generate_run_id``). Anything else, or
-    a blueprint without a Rerun bridge, yields ``{}``.
+    *dataset* is a recording in a run dir, or the run dir itself. Run dirs are named after
+    their run ID (``generate_run_id``). Anything else, or a blueprint without a Rerun
+    bridge, yields ``{}``.
     """
     from dimos.core.run_registry import blueprint_from_run_id
 
-    name = blueprint_from_run_id(Path(dataset).parent.name)
+    path = Path(dataset)
+    # Only an existing directory is the run dir itself; any other path is a recording in one.
+    run_dir = path if path.is_dir() else path.parent
+    name = blueprint_from_run_id(run_dir.name)
     # Looking up replay would compose this same viewer again.
     if name is None or name == "replay":
         return {}

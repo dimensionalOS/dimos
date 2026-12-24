@@ -31,6 +31,7 @@ from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.module import Module
 from dimos.core.stream import Out
 from dimos.memory import blueprints, replay
 from dimos.memory.replay_module import (
@@ -292,6 +293,35 @@ def test_replay_layout_uses_selected_dataset(
     layout.assert_not_called()
     pickle.loads(pickle.dumps(callback))()
     layout.assert_called_once_with({"custom": PoseStamped})
+
+
+def test_recorded_viewer_config_reaches_replay_by_file_or_run_folder(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A run folder replays with the viewer its recording file gets, not the default layout."""
+    run_dir = tmp_path / "20260910-135235-mybp"
+    run_dir.mkdir()
+    database = run_dir / "memory.db"
+    with SqliteStore(path=str(database)) as store:
+        store.stream("odom", PoseStamped).append(PoseStamped(ts=1.0), ts=1.0)
+    # The blueprint that made the run: its bridge has a setting the default layout lacks.
+    mocker.patch.dict(all_blueprints, {"mybp": "addon.blueprints:mybp"})
+    mocker.patch(
+        "dimos.robot.get_all_blueprints.get_blueprint_by_name",
+        return_value=Module.blueprint(tf_axes=0.123),
+    )
+    mocker.patch("dimos.memory.replay_module.is_rerun_bridge", return_value=True)
+    mocker.patch.object(blueprints, "global_config", viewer="rerun")
+    viewer = mocker.patch.object(blueprints, "vis_module", return_value=autoconnect())
+    mocker.patch.object(replay, "Replay")
+    mocker.patch.object(replay, "REPLAY_DB")
+
+    blueprints.build_replay(dataset=str(database))
+    from_file = viewer.call_args.kwargs["rerun_config"].get("tf_axes")
+    blueprints.build_replay(dataset=str(run_dir))
+    from_folder = viewer.call_args.kwargs["rerun_config"].get("tf_axes")
+
+    assert (from_file, from_folder) == (0.123, 0.123)
 
 
 def test_recorded_rerun_config_does_not_reenter_replay(tmp_path: Path) -> None:
