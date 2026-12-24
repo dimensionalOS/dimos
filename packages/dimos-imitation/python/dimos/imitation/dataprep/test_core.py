@@ -888,6 +888,69 @@ def test_dimos_meta_beside_file_for_hdf5(tmp_path: Path) -> None:
     assert json.loads(sidecar.read_text())["format"] == "hdf5"
 
 
+@pytest.fixture
+def hdf5_rebuild(monkeypatch, tmp_path: Path) -> tuple[DataPrepConfig, Path, Path]:
+    store = _FakeStore({"js": [_Obs(ts, {"position": [ts]}) for ts in (1.0, 2.0)]})
+    monkeypatch.setattr("dimos.imitation.dataprep.build._open_recording", lambda _: store)
+    config = DataPrepConfig(
+        recording_schema=RecordingSchema(
+            episodes=EpisodeExtractor(extractor="ranges", ranges=[(1.0, 2.0)]),
+            observation={"state": _feature("js")},
+            sync=SyncConfig(anchor="state", rate_hz=1.0, tolerance_ms=20.0),
+        ),
+        output=OutputConfig(format="hdf5", path=tmp_path / "session"),
+    )
+    dataset = run_dataprep(config)
+    assert dataset == tmp_path / "session.hdf5"
+    sidecar = tmp_path / "session.dimos_meta.json"
+    config.output.metadata["robot"] = "replacement"
+    return config, dataset, sidecar
+
+
+def test_hdf5_rebuild_preserves_dataset_on_metadata_error(hdf5_rebuild) -> None:
+    config, dataset, sidecar = hdf5_rebuild
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+
+    config.output.metadata["labels"] = {(1, 2): "invalid JSON key"}
+    with pytest.raises(TypeError, match="keys must be"):
+        run_dataprep(config)
+
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+
+def test_hdf5_replace_failure_keeps_old_sidecar(hdf5_rebuild, monkeypatch) -> None:
+    config, dataset, sidecar = hdf5_rebuild
+    previous = dataset.read_bytes(), sidecar.read_bytes()
+    replace = Path.replace
+
+    def fail_data_replace(source: Path, target: Path) -> Path:
+        if target == dataset:
+            raise OSError("cannot replace dataset")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", fail_data_replace)
+    with pytest.raises(OSError, match="cannot replace dataset"):
+        run_dataprep(config)
+
+    assert (dataset.read_bytes(), sidecar.read_bytes()) == previous
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+
+def test_hdf5_rebuild_preserves_permissions(hdf5_rebuild) -> None:
+    config, dataset, sidecar = hdf5_rebuild
+    dataset.chmod(0o640)
+    sidecar.chmod(0o600)
+
+    assert run_dataprep(config) == dataset
+
+    assert inspect_dataset(dataset)["robot"] == "replacement"
+    assert json.loads(sidecar.read_text())["metadata"]["robot"] == "replacement"
+    assert dataset.stat().st_mode & 0o777 == 0o640
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+    assert set(dataset.parent.iterdir()) == {dataset, sidecar}
+
+
 def test_run_dataprep_rejects_shared_obs_action_key() -> None:
     """A name in both obs and action would silently drop the obs feature when the
     two maps merge; run_dataprep must reject it before opening the store."""

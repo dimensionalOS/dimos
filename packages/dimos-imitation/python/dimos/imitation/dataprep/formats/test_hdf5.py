@@ -27,6 +27,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
 
 from dimos.imitation.dataprep.formats.hdf5.reader import inspect
 from dimos.imitation.dataprep.formats.hdf5.writer import write
@@ -76,6 +77,23 @@ def test_hdf5_roundtrip_counts_and_shapes(tmp_path: Path) -> None:
             dataset["episodes/episode_000000/complementary_info/is_filled"][:],
             [[False], [True], [False]],
         )
+
+
+def test_failed_rebuild_preserves_previous_dataset(tmp_path: Path) -> None:
+    out = OutputConfig(format="hdf5", path=tmp_path / "session.h5")
+    path = write(_samples(n_episodes=1), out)
+    original = path.read_bytes()
+
+    def interrupted() -> Iterator[Sample]:
+        yield from _samples()  # The second episode flushes the first to disk.
+        raise RuntimeError("sample stream interrupted")
+
+    with pytest.raises(RuntimeError, match="sample stream interrupted"):
+        write(interrupted(), out)
+
+    assert path.read_bytes() == original
+    assert inspect(path)["frames"] == 3
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_hdf5_extension_appended_when_missing(tmp_path: Path) -> None:

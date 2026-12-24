@@ -23,7 +23,7 @@ readers/writers. Built-in workflows expose it through `dimos imitation`.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import nullcontext
+from contextlib import ExitStack
 from itertools import chain
 import json
 from pathlib import Path
@@ -35,6 +35,7 @@ from dimos.imitation.dataprep.core import (
     inspect_episodes,
     iter_episode_samples,
 )
+from dimos.imitation.dataprep.formats.hdf5 import writer as hdf5
 from dimos.imitation.dataprep.formats.lerobot.features import canonical_feature_names
 from dimos.imitation.dataprep.formats.lerobot.publication import staged_dataset
 from dimos.imitation.dataprep.schema import (
@@ -68,6 +69,8 @@ def _write_dimos_meta(
     config: DataPrepConfig,
     episodes: list[Episode],
     quality_reports: list[EpisodeQualityReport],
+    *,
+    meta_path: Path | None = None,
 ) -> None:
     """Sidecar describing how this dataset was built, recording the obs/action
     schema alongside the dataset."""
@@ -98,10 +101,11 @@ def _write_dimos_meta(
         )
     # Writers return a directory (lerobot) or a file (hdf5). Put the sidecar
     # *inside* a directory, or *beside* a file (`<name>.dimos_meta.json`).
-    if dataset_path.is_dir():
-        meta_path = dataset_path / "dimos_meta.json"
-    else:
-        meta_path = dataset_path.with_name(f"{dataset_path.stem}.dimos_meta.json")
+    if meta_path is None:
+        if dataset_path.is_dir():
+            meta_path = dataset_path / "dimos_meta.json"
+        else:
+            meta_path = dataset_path.with_suffix(".dimos_meta.json")
     with open(meta_path, "w") as f:
         json.dump(meta, f, indent=2, default=str)
 
@@ -270,18 +274,27 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
                 "data during each episode before changing the synchronization contract."
             ) from error
 
-        # The writer also supports standalone builds. This outer transaction
-        # includes the sidecar so a failed rebuild preserves the complete dataset.
-        publication = (
-            staged_dataset(output.path) if output.format == "lerobot" else nullcontext(output.path)
-        )
-        with publication as staged_path:
+        with ExitStack() as stack:
+            destination = None
+            meta_path = None
+            staged_path = output.path
+            if output.format == "lerobot":
+                destination = output.path
+                staged_path = stack.enter_context(staged_dataset(destination))
+            elif selected_writer is hdf5.write:
+                destination = hdf5.output_path(output.path)
+                # Exit in reverse order: only replace the JSON if the data replacement succeeds.
+                meta_path = stack.enter_context(
+                    hdf5.staged_file(destination.with_suffix(".dimos_meta.json"))
+                )
+                staged_path = stack.enter_context(hdf5.staged_file(destination))
+                selected_writer = hdf5.write_staged
             staged_output = output.model_copy(update={"path": staged_path})
             dataset_path = Path(selected_writer(chain((first_sample,), samples), staged_output))
             written = [e.model_copy(update={"id": f"ep_{i:06d}"}) for i, e in enumerate(produced)]
-            _write_dimos_meta(dataset_path, config, written, quality_reports)
-        if output.format == "lerobot":
-            dataset_path = output.path
+            _write_dimos_meta(dataset_path, config, written, quality_reports, meta_path=meta_path)
+        if destination is not None:
+            dataset_path = destination
         logger.info(
             "[dataprep] succeeded — wrote %d samples across %d episodes to %s",
             samples_seen,
