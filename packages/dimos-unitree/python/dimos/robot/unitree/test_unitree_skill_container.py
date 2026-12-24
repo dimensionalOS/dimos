@@ -102,6 +102,7 @@ def test_move_to_before_planner_inputs_returns_failure(
     [
         (False, "error", 1, "Local planner error: replanning is disabled"),
         (True, "obstacle_found", 7, "Obstacle found: replan attempts exhausted"),
+        (True, "odometry_lost", 1, "GlobalPlanner: odometry stopped arriving"),
     ],
 )
 def test_move_to_reports_failed_turn_reason(
@@ -134,7 +135,7 @@ def test_move_to_reports_failed_turn_reason(
         set_goal(goal, goal_id)
         # Exercise both immediate cancellation and exhaustion of real retries.
         for _ in range(attempts):
-            planner._handle_stop_message(stop_message, planner._plan_id)
+            planner._handle_stop_message(planner._plan_id, stop_message)
         return True
 
     mocker.patch.object(navigation, "set_goal", side_effect=fail_turn)
@@ -320,15 +321,15 @@ def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: 
 def test_a_retry_learns_that_the_goal_failed_to_start(
     navigation: ReplanningAStarPlanner, mocker: MockerFixture
 ) -> None:
-    mocker.patch.object(navigation._planner, "_calculate_path", side_effect=OSError("no map"))
+    search = mocker.patch.object(navigation._planner, "_calculate_path", side_effect=OSError)
     goal = PoseStamped(position=[3.0, 1.0, 0.3])
-    with pytest.raises(OSError):
-        navigation.set_goal(goal, "goal")
-
+    navigation.set_goal(goal, "goal")
     # Zenoh sends a call again when its answer gets lost.
-    assert navigation.set_goal(goal, "goal")
+    navigation.set_goal(goal, "goal")
+    search.assert_called_once()
     report = navigation.get_goal_status("goal")
-    assert report.status == GoalStatus.ABORTED and "no map" in report.text
+    assert report.status == GoalStatus.ABORTED
+    assert report.text == "GlobalPlanner: route calculation failed"
 
 
 @pytest.mark.parametrize("step", [1, 51], ids=["poll", "at_deadline"])

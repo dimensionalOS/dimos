@@ -23,8 +23,8 @@ from pathlib import Path
 
 import pytest
 
-from dimos.codebase_checks.sources import dimos_dirs
-from dimos.robot.test_all_blueprints_generation import find_definitions, is_test_file
+from dimos.codebase_checks.sources import dimos_dirs, is_test_file
+from dimos.robot.test_all_blueprints_generation import find_definitions
 
 EXCEPTIONS = Path(__file__).with_name("role_folders_exceptions.txt")
 # The role folders that the check knows, with what a file below each may define.

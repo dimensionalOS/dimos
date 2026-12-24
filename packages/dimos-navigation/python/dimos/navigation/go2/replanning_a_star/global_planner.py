@@ -16,9 +16,10 @@ from collections import OrderedDict
 import math
 from threading import Event, RLock, Thread, current_thread
 import time
+from typing import NamedTuple
 
 import numpy as np
-from reactivex import Subject
+from reactivex import Observable, Subject
 from reactivex.disposable import CompositeDisposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
@@ -48,6 +49,15 @@ logger = setup_logger()
 _GOAL_HISTORY_SIZE = 1_000
 
 
+class _GoalStatus(NamedTuple):
+    """Replace the fields together so readers never wait for a velocity send."""
+
+    reached: bool = False
+    cancelled: bool = False
+    reason: str | None = None
+    stopping: bool = False
+
+
 class GlobalPlanner(Resource):
     path: Subject[Path]
     goal_reached: Subject[Bool]
@@ -55,11 +65,7 @@ class GlobalPlanner(Resource):
     _current_odom: PoseStamped | None = None
     _current_goal: PoseStamped | None = None
     _plan_id: int = 0
-    _goal_generation: int = 0  # Unlike the plan ID, stays the same across replans.
-    _monitored_generation: int = 0
-    _goal_reached: bool = False
-    _goal_cancel_reason: str | None = None
-    _goal_cancelled: bool = False
+    _goal_status = _GoalStatus()
     _goal_id: str | None = None
     _thread: Thread | None = None
 
@@ -71,7 +77,7 @@ class GlobalPlanner(Resource):
     _disposables: CompositeDisposable
     _stop_planner: Event
     _replan_event: Event
-    _replan_reason: tuple[StopMessage, int] | None
+    _replan_reason: tuple[int, StopMessage] | None
     _lock: RLock
     _safe_goal_clearance: float
 
@@ -100,9 +106,12 @@ class GlobalPlanner(Resource):
         self._robot_rotation_diameter = robot_rotation_diameter
         self._navigation_map = NavigationMap(robot_width, "voronoi")
         self._navigation_map_near = NavigationMap(robot_width, "gradient")
+        # Serialize motion with cancellation, including cancellation from a subscriber.
+        self._lock = RLock()
         self._local_planner = LocalPlanner(
             self._navigation_map,
             self._goal_tolerance,
+            goal_lock=self._lock,
             robot_width=robot_width,
             nerf_speed=nerf_speed,
             simulation=simulation,
@@ -119,7 +128,6 @@ class GlobalPlanner(Resource):
         self._replan_event = Event()
         self._replan_reason = None
         self._goal_statuses: OrderedDict[str, tuple[int, str]] = OrderedDict()
-        self._lock = RLock()
         self._reset_safe_goal_clearance()
 
     def start(self) -> None:
@@ -145,19 +153,20 @@ class GlobalPlanner(Resource):
             self._thread = None
 
     def handle_odom(self, msg: PoseStamped) -> None:
+        # A velocity send may be holding the lock when this sample arrives.
+        received_at = time.monotonic()
         with self._lock:
-            self._current_odom = msg
-
-        self._local_planner.handle_odom(msg)
-        self._position_tracker.add_position(msg)
+            if self._local_planner.handle_odom(msg, received_at):
+                self._current_odom = msg
+                self._position_tracker.add_position(msg)
 
     def handle_global_costmap(self, msg: OccupancyGrid) -> None:
         self._navigation_map.update(msg)
         self._navigation_map_near.update(msg)
 
     def get_goal_status(self, goal_id: str) -> GoalStatus:
-        with self._lock:
-            status, text = self._goal_statuses.get(goal_id, (GoalStatus.LOST, "unknown goal ID"))
+        # No lock, so a caller never waits for a velocity send.
+        status, text = self._goal_statuses.get(goal_id, (GoalStatus.LOST, "unknown goal ID"))
         return GoalStatus(goal_id=GoalID(id=goal_id), status=status, text=text)
 
     def _record_status(self, goal_id: str | None, status: int, text: str = "") -> None:
@@ -171,18 +180,19 @@ class GlobalPlanner(Resource):
             del self._goal_statuses[oldest]
 
     def handle_goal_request(self, goal: PoseStamped, goal_id: str | None = None) -> None:
+        # dimos.navigation.spec.cancel_goal encodes cancellation as a NaN position.
+        if all(math.isnan(value) for value in (goal.x, goal.y, goal.z)):
+            self.cancel_goal()
+            return
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
             if goal_id in self._goal_statuses:
                 return
             self._record_status(self._goal_id, GoalStatus.PREEMPTED, "replaced by another goal")
-            self._goal_generation += 1
             self._goal_id = goal_id
             self._record_status(goal_id, GoalStatus.ACTIVE)
             self._current_goal = goal
-            self._goal_reached = False
-            self._goal_cancel_reason = None
-            self._goal_cancelled = False
+            self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
             current_odom = self._current_odom
             plan_id = self._begin_plan()
@@ -229,20 +239,29 @@ class GlobalPlanner(Resource):
 
             self._position_tracker.reset_data()
 
+            plan_id = self._plan_id
+            ended_id = None
             if not but_will_try_again:
-                if arrived:
-                    self._record_status(self._goal_id, GoalStatus.SUCCEEDED, "reached")
-                else:
-                    status = GoalStatus.ABORTED if failed else GoalStatus.PREEMPTED
-                    self._record_status(self._goal_id, status, reason)
-                self._goal_id = None
+                self._goal_status = _GoalStatus(stopping=True)
                 self._current_goal = None
-                self._goal_reached = arrived
-                self._goal_cancel_reason = None if arrived else reason
-                self._goal_cancelled = not arrived and not failed
+                ended_id, self._goal_id = self._goal_id, None
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
+            if arrived:
+                self._record_status(ended_id, GoalStatus.SUCCEEDED, "reached")
+            else:
+                status = GoalStatus.ABORTED if failed else GoalStatus.PREEMPTED
+                self._record_status(ended_id, status, reason)
+            # A velocity subscriber can submit a new goal during the stop.
+            if plan_id != self._plan_id:
+                return True
+            if not but_will_try_again:
+                self._goal_status = _GoalStatus(
+                    reached=arrived,
+                    cancelled=not arrived and not failed,
+                    reason=None if arrived else reason,
+                )
             self.path.on_next(Path())
 
             if not but_will_try_again:
@@ -254,22 +273,26 @@ class GlobalPlanner(Resource):
             self._replanning_enabled = enabled
 
     def get_state(self) -> NavigationState:
+        # Stopping the old path and calculating a replacement are both part
+        # of the active goal, even when the local controller is momentarily idle.
+        if self._current_goal is not None or self._goal_status.stopping:
+            return NavigationState.FOLLOWING_PATH
         return self._local_planner.get_state()
 
     def is_goal_reached(self) -> bool:
-        with self._lock:
-            return self._goal_reached
+        return self._goal_status.reached
 
     def is_goal_cancelled(self) -> bool:
-        with self._lock:
-            return self._goal_cancelled
+        return self._goal_status.cancelled
 
     def get_goal_cancel_reason(self) -> str | None:
-        with self._lock:
-            return self._goal_cancel_reason
+        return self._goal_status.reason
+
+    def is_current_command(self, command: Twist) -> bool:
+        return self._local_planner.is_current_command(command)
 
     @property
-    def cmd_vel(self) -> Subject[Twist]:
+    def cmd_vel(self) -> Observable[Twist]:
         return self._local_planner.cmd_vel
 
     @property
@@ -277,22 +300,6 @@ class GlobalPlanner(Resource):
         return self._local_planner.navigation_costmap
 
     def _thread_entrypoint(self) -> None:
-        """Keep the monitor running. If it fails, end the goal it was working on."""
-
-        while not self._stop_planner.is_set():
-            try:
-                self._monitor()
-            except Exception as e:
-                logger.exception("Navigation monitor failed.")
-                try:
-                    with self._lock:
-                        # A newer goal may have arrived since. Leave that one alone.
-                        if self._goal_generation == self._monitored_generation:
-                            self.cancel_goal(reason=f"GlobalPlanner: {e!r}", failed=True)
-                except Exception:
-                    logger.exception("Could not stop after the navigation monitor failed.")
-
-    def _monitor(self) -> None:
         """Monitor if the robot is stuck, veers off track, or stopped navigating."""
 
         last_id = -1
@@ -311,7 +318,6 @@ class GlobalPlanner(Resource):
                 with self._lock:
                     reason = self._replan_reason
                     self._replan_reason = None
-                    self._monitored_generation = self._goal_generation
 
                 if reason is not None:
                     self._handle_stop_message(*reason)
@@ -319,8 +325,10 @@ class GlobalPlanner(Resource):
                     continue
 
             with self._lock:
-                self._monitored_generation = self._goal_generation
-                plan_id = self._plan_id
+                # The controller may be blocked delivering its previous command.
+                if self._local_planner.monitor_odometry():
+                    self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
+                    continue
                 current_goal = self._current_goal
                 current_odom = self._current_odom
 
@@ -336,7 +344,10 @@ class GlobalPlanner(Resource):
                 < self._rotation_tolerance
             ):
                 with self._lock:
-                    if self._is_current_plan(plan_id):
+                    if (
+                        self._current_goal is current_goal
+                        and self._local_planner.get_unique_state()[0] != "odometry_lost"
+                    ):
                         logger.info("Close enough to goal. Accepting as arrived.")
                         self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
                 continue
@@ -349,7 +360,7 @@ class GlobalPlanner(Resource):
                     deviation=round(deviation, 2),
                     threshold=self._max_path_deviation,
                 )
-                self._replan_path("Robot veered off track", plan_id)
+                self._replan_path("Robot veered off track")
                 last_stuck_check = time.perf_counter()
                 continue
 
@@ -365,7 +376,6 @@ class GlobalPlanner(Resource):
                 with self._lock:
                     if (
                         self._current_goal is current_goal
-                        and self._plan_id == plan_id
                         and self._local_planner.get_unique_state() == (state, new_id)
                     ):
                         phase = state.replace("_", " ")
@@ -379,45 +389,43 @@ class GlobalPlanner(Resource):
                 and self._position_tracker.is_stuck()
             ):
                 logger.info("Robot is stuck. Replanning.")
-                self._replan_path("Robot is stuck", plan_id)
+                self._replan_path("Robot is stuck")
                 last_stuck_check = time.perf_counter()
 
-    def _on_stopped_navigating(self, stop_message: StopMessage) -> None:
+    def _on_stopped_navigating(self, stop: tuple[int, StopMessage]) -> None:
         with self._lock:
-            # The local worker publishes synchronously and can outlive stop_planning.
-            if current_thread() is not self._local_planner._thread:
+            # A late notification must not replace the current plan's pending stop.
+            if stop[0] != self._plan_id:
                 return
-            self._replan_reason = (stop_message, self._plan_id)
+            self._replan_reason = stop
         # Signal the monitoring thread to do the replanning. This is so we don't have two
         # threads which could be replanning at the same time.
         self._replan_event.set()
 
-    def _handle_stop_message(self, stop_message: StopMessage, plan_id: int) -> None:
-        # Note, this runs in the monitoring thread.
-        if stop_message == "arrived":
-            with self._lock:
-                if self._is_current_plan(plan_id):
-                    logger.info("Arrived at goal.")
-                    self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
-        elif stop_message == "obstacle_found":
-            logger.info("Replanning path due to obstacle found.")
-            self._replan_path("Obstacle found", plan_id)
+    def _handle_stop_message(self, plan_id: int, stop_message: StopMessage) -> None:
+        # A new goal can arrive while the stop waits for the monitoring thread.
+        if stop_message == "obstacle_found":
+            self._replan_path("Obstacle found", stopped_plan=plan_id)
         elif stop_message == "error":
-            logger.info("Failure in navigation.")
-            self._replan_path("Local planner error", plan_id)
+            self._replan_path("Local planner error", stopped_plan=plan_id)
         else:
             with self._lock:
-                if self._is_current_plan(plan_id):
-                    logger.error(f"No code to handle '{stop_message}'.")
-                    self.cancel_goal(
-                        reason=f"Unhandled local planner stop: {stop_message}", failed=True
-                    )
+                if plan_id != self._plan_id:
+                    return
+                if stop_message == "arrived":
+                    self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
+                elif stop_message == "odometry_lost":
+                    # A new path would start from the same old pose.
+                    self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
 
     def _replan_path(
-        self, reason: str = "Replanning requested", expected_plan_id: int | None = None
+        self, reason: str = "Replanning requested", *, stopped_plan: int | None = None
     ) -> None:
         with self._lock:
-            if expected_plan_id is not None and not self._is_current_plan(expected_plan_id):
+            # A monitor tick can overlap the controller's stop and its notification.
+            if self._local_planner.get_unique_state()[0] == "odometry_lost":
+                return
+            if stopped_plan is not None and stopped_plan != self._plan_id:
                 return
             current_odom = self._current_odom
             current_goal = self._current_goal
@@ -449,10 +457,6 @@ class GlobalPlanner(Resource):
 
         self._plan_path(plan_id, current_goal, current_odom)
 
-    def _is_current_plan(self, plan_id: int) -> bool:
-        """Check ownership while holding the goal lock."""
-        return self._current_goal is not None and self._plan_id == plan_id
-
     def _begin_plan(self) -> int:
         """Supersede earlier calculations while the caller holds the goal lock."""
         self._plan_id += 1
@@ -462,14 +466,18 @@ class GlobalPlanner(Resource):
 
     def _plan_path(self, plan_id: int, goal: PoseStamped, current_odom: PoseStamped | None) -> None:
         # Route calculation can be slow. Stops and newer plans can supersede it.
-        result = self._calculate_path(goal, current_odom)
+        try:
+            result = self._calculate_path(goal, current_odom)
+        except Exception:
+            logger.exception("Route calculation failed")
+            result = "GlobalPlanner: route calculation failed"
         with self._lock:
             if self._current_goal is None or self._plan_id != plan_id:
                 return
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)
                 return
-            self._local_planner.start_planning(result)
+            self._local_planner.start_planning(result, plan_id)
             self.path.on_next(result)
 
     def _calculate_path(

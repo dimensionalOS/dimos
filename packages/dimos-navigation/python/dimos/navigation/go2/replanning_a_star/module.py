@@ -86,6 +86,25 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         self.register_disposable(
             Disposable(self.global_costmap.subscribe(self._planner.handle_global_costmap))
         )
+        if self.stop_movement.transport is not None:
+            self.register_disposable(
+                Disposable(self.stop_movement.subscribe(self._on_stop_movement))
+            )
+
+        self.register_disposable(self._planner.path.subscribe(self.path.publish))
+
+        self.register_disposable(self._planner.cmd_vel.subscribe(self._publish_velocity))
+
+        self.register_disposable(self._planner.goal_reached.subscribe(self.goal_reached.publish))
+
+        if "DEBUG_NAVIGATION" in os.environ:
+            self.register_disposable(
+                self._planner.navigation_costmap.subscribe(self.navigation_costmap.publish)
+            )
+
+        self._planner.start()
+
+        # A subscription can deliver a goal immediately, including its failure.
         self.register_disposable(
             Disposable(self.goal_request.subscribe(self._planner.handle_goal_request))
         )
@@ -101,29 +120,16 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             )
         )
 
-        if self.stop_movement.transport is not None:
-            self.register_disposable(
-                Disposable(self.stop_movement.subscribe(self._on_stop_movement))
-            )
-
-        self.register_disposable(self._planner.path.subscribe(self.path.publish))
-
-        self.register_disposable(self._planner.cmd_vel.subscribe(self.nav_cmd_vel.publish))
-
-        self.register_disposable(self._planner.goal_reached.subscribe(self.goal_reached.publish))
-
-        if "DEBUG_NAVIGATION" in os.environ:
-            self.register_disposable(
-                self._planner.navigation_costmap.subscribe(self.navigation_costmap.publish)
-            )
-
-        self._planner.start()
-
     @rpc
     def stop(self) -> None:
         self._planner.stop()
 
         super().stop()
+
+    def _publish_velocity(self, command: Twist) -> None:
+        self.nav_cmd_vel.publish(
+            command, cancelled=lambda: not self._planner.is_current_command(command)
+        )
 
     def _on_stop_movement(self, msg: Bool) -> None:
         if msg.data:
@@ -133,15 +139,7 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
 
     @rpc
     def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
-        try:
-            self._planner.handle_goal_request(goal, goal_id)
-        except Exception as e:
-            if goal_id is not None:
-                # The caller may never get this error, so the goal's status has to show it.
-                self._planner.cancel_goal(
-                    reason=f"GlobalPlanner: {e!r}", failed=True, goal_id=goal_id
-                )
-            raise
+        self._planner.handle_goal_request(goal, goal_id)
         return True
 
     @rpc
