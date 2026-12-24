@@ -182,6 +182,7 @@
         let gyro = { x: 0, y: 0, z: 0 };                   // from DeviceMotion rotationRate (deg/s)
         let orientationAt = null;
         let motionAt = null;
+        let lastSampleAt = null;
 
         // Teleop button (sent as Bool, module handles engagement)
         let teleopActive = false;
@@ -231,7 +232,7 @@
             window.removeEventListener('devicemotion', onMotion);
 
             sensorsActive = false;
-            orientationAt = motionAt = null;
+            orientationAt = motionAt = lastSampleAt = null;
             $('sensor-status').textContent = 'Sensors: off';
             $('sensor-status').className = 'status-badge';
             $('start-btn').textContent = 'Start Sensors';
@@ -269,8 +270,14 @@
         // ============================================
         function startTeleop() {
             if (!sensorsActive || !ws || ws.readyState !== WebSocket.OPEN) return;
-            orientationAt = motionAt = null;
             teleopActive = true;
+            // Capture the neutral pose before a tilt can overwrite it. If the
+            // last idle tick already sent it, only the button has changed.
+            if (orientationAt === null && lastSampleAt !== null && performance.now() - lastSampleAt <= timeoutMs) {
+                ws.send(new std_msgs.Bool({ data: 1 }).encode());
+            } else {
+                sendData();
+            }
             $('teleop-btn').textContent = 'TRACKING...';
             $('teleop-btn').classList.add('active');
         }
@@ -326,6 +333,7 @@
             stopTeleop();
             const socket = ws;
             ws = null;
+            orientationAt = motionAt = lastSampleAt = null;
             if (wsSendInterval) clearInterval(wsSendInterval);
             $('ws-status').textContent = 'WS: disconnected';
             $('ws-status').className = 'status-badge';
@@ -339,6 +347,7 @@
             const now = performance.now();
             const fresh = time => time !== null && now - time <= timeoutMs;
             if (!fresh(orientationAt) || (useGyro && !fresh(motionAt))) return;
+            lastSampleAt = useGyro ? Math.min(orientationAt, motionAt) : orientationAt;
             orientationAt = motionAt = null;
 
             const nowMs = Date.now();

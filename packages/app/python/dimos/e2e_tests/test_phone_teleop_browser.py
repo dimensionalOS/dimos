@@ -100,10 +100,13 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
             Object.defineProperty(event, "timeStamp", { value: now });
             dispatchEvent(event);
         }
-        window.sample = (beta, rotationRate) => {
+        window.readSensors = (beta, rotationRate) => {
             now += 20;
             sensor("deviceorientation", { beta, gamma: 0 });
             sensor("devicemotion", { rotationRate });
+        };
+        window.sample = (beta, rotationRate) => {
+            readSensors(beta, rotationRate);
             tick();
             tick();  // A second timer tick alone must never resend an old sample.
         }
@@ -139,9 +142,11 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     assert page.evaluate("sent") == [*expected, 0, 0, -25, 0]
 
     button.dispatch_event("pointerdown")
+    # The latest idle sample is already on the server. Engage at that pose.
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1]
     page.evaluate("finishClose()")
     page.evaluate("sample(-30, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1]
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1, -30, 1]
 
     # Lose the active connection while held, without pressing Disconnect.
     page.evaluate("dropConnection()")
@@ -149,7 +154,14 @@ def test_phone_sends_only_fresh_samples_and_always_releases(
     assert button.text_content() == "HOLD TO TELEOP"
     page.click("#ws-btn")
     page.evaluate("sample(-35, { alpha: 0, beta: 0, gamma: 0 })")
-    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, -30, 1, -35, 0]
+    assert page.evaluate("sent") == [*expected, 0, 0, -25, 0, 1, -30, 1, -35, 0]
     timestamps = page.evaluate("timestamps")
     assert len(timestamps) == (len(expected) - 1) // 2 + 3
     assert timestamps == sorted(set(timestamps))
+
+    # Press between ticks. Tilting and returning to level must not reverse the robot.
+    page.evaluate("readSensors(0, { alpha: 0 })")
+    button.dispatch_event("pointerdown")
+    page.evaluate("sample(-15, { alpha: 0 }); sample(0, { alpha: 0 })")
+    button.dispatch_event("pointerup")
+    assert page.evaluate("sent.slice(-7)") == [0, 1, -15, 1, 0, 1, 0]
