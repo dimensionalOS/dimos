@@ -188,12 +188,9 @@ class Detection3DPC(Detection3D):
                     if eroded.any():
                         pixel_mask = eroded
         else:
-            x_min, y_min, x_max, y_max = det.bbox
+            x_min, y_min, x_max, y_max = map(int, det.bbox)
             pixel_mask = np.zeros((height, width), dtype=bool)
-            pixel_mask[
-                max(int(y_min), 0) : min(int(y_max) + 1, height),
-                max(int(x_min), 0) : min(int(x_max) + 1, width),
-            ] = True
+            pixel_mask[max(y_min, 0) : max(y_max, 0), max(x_min, 0) : max(x_max, 0)] = True
 
         rows, cols = np.nonzero(pixel_mask)
         z = depth_m[rows, cols]
