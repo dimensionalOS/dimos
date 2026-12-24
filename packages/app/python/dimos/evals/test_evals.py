@@ -748,11 +748,17 @@ def test_runner_gives_the_world_the_budget_the_agent_did_not_use(
         clock.return_value += elapsed_s
         return _trajectory("ok", tmp_path / "raw")
 
+    def settle(budget_s: float) -> None:
+        env.settled_budget = budget_s
+        clock.return_value += 2.0
+
     mocker.patch.object(agent, "run", side_effect=run)
+    mocker.patch.object(env, "settle", side_effect=settle)
     case = EvalCase(id="c", inputs="x", environment=env, grade=lambda o: 1.0, timeout_s=30.0)
-    EvalRunner(out_dir=tmp_path).run([case], agent)
+    result = EvalRunner(out_dir=tmp_path).run([case], agent)[0]
 
     assert env.settled_budget == remaining_s
+    assert (result.agent_duration_s, result.settled_s) == (elapsed_s, elapsed_s + 2.0)
 
 
 def test_runner_stops_before_grading_a_timeout(tmp_path: Path) -> None:

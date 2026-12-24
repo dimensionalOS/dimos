@@ -208,6 +208,7 @@ class EvalResult:
     tool_calls: int = 0
     request_attempts: int = 0
     agent_duration_s: float = 0.0
+    settled_s: float = 0.0  # from the agent's start until the robot rested or the time was up
     prompt_tokens: int = 0  # everything sent, cache reads included
     completion_tokens: int = 0
     cached_tokens: int = 0
@@ -216,3 +217,8 @@ class EvalResult:
     ended_by: str = ""
     trajectory: str = ""  # path of <case_id>/trajectory.json, when an agent ran
     operator_answer: OperatorAnswer | None = None  # when human() graded it
+    # Path from the run folder, so it also holds outside a --docker worker. None without a robot: a
+    # question about an old recording, which shows nothing about this run.
+    recording: str | None = ""
+    attached: bool = False  # to a robot that ran before, so its recording covers more than the case
+    graded_bodies: tuple[str, ...] = ()  # body poses the grader asked for, found or not
