@@ -134,6 +134,9 @@ def _under_simulation(name: str, monkeypatch: pytest.MonkeyPatch) -> Blueprint:
         "coordinator-teleop-xarm6",
         "coordinator-teleop-xarm7",
         "coordinator-xarm6",
+        "coordinator-xarm7",
+        "xarm6-planner-coordinator",
+        "xarm7-planner-coordinator",
     ],
 )
 def test_simulation_runs_the_arm_and_gripper_in_mujoco(
@@ -146,11 +149,20 @@ def test_simulation_runs_the_arm_and_gripper_in_mujoco(
     blueprint = _under_simulation(name, monkeypatch)
     connection = next(atom for atom in blueprint.blueprints if atom.module is MujocoArmConnection)
     sim = next(atom for atom in blueprint.blueprints if atom.module is MujocoSimModule)
+    dof = len(movable_joints(connection.kwargs["model"])) - 1
 
     assert not any(atom.module is XArmConnection for atom in blueprint.blueprints)
     assert connection.kwargs["gripper_joint"] == "arm/drive_joint"
     # The sim finds the gripper only in a scene joint past its dof.
-    assert sim.kwargs["dof"] == len(movable_joints(connection.kwargs["model"])) - 1
+    assert sim.kwargs["dof"] == dof
+    reset = sim.kwargs["reset_joint_positions"]
+    assert reset == (xarm_config.XARM6_SIM_HOME if dof == 6 else xarm_config.XARM7_SIM_HOME)
+    for planner in blueprint.blueprints:
+        if not issubclass(planner.module, ManipulationModule):
+            continue
+        model = ManipulationModuleConfig.model_validate(planner.kwargs).model
+        assert model.base_pose == xarm_config.XARM7_SIM_BASE_POSE
+        assert model.home_joints == reset
 
 
 @pytest.mark.parametrize(
