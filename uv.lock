@@ -2946,6 +2946,7 @@ dependencies = [
     { name = "sqlite-vec" },
     { name = "structlog" },
     { name = "textual" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "typer" },
     { name = "typing-extensions" },
 ]
@@ -3013,6 +3014,7 @@ requires-dist = [
     { name = "sqlite-vec", specifier = ">=0.1.7" },
     { name = "structlog", specifier = ">=25.5.0,<26" },
     { name = "textual", specifier = "==3.7.1" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "typer", specifier = ">=0.19.2,<1" },
     { name = "typing-extensions", specifier = ">=4.7" },
     { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'usd'", specifier = ">=26.11" },

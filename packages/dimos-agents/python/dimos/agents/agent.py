@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, wait
+import os
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, RLock, Thread
@@ -43,12 +44,13 @@ from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.mcp.mcp_adapter import McpError, checked_tool_content, tool_content_text
 from dimos.agents.mcp.spec import McpServerSpec
 from dimos.agents.system_prompt import SYSTEM_PROMPT
-from dimos.agents.utils import pretty_print_langchain_message
+from dimos.agents.utils import check_chat_model_provider, pretty_print_langchain_message
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.optional_dependencies import check_imports
 from dimos.utils.sequential_ids import SequentialIds
 
 logger = setup_logger()
@@ -64,6 +66,10 @@ def _preload_agent_deps() -> None:
     import langchain_openai  # noqa: F401
 
 
+def _uses_responses_api(model_name: str) -> bool:
+    return ":" not in model_name and model_name.startswith(_RESPONSES_REASONING_MODEL_PREFIXES)
+
+
 def init_model(model_name: str, trace_dir: Path | None = None) -> Any:
     """Initialize a model while preserving LangChain provider resolution.
 
@@ -77,7 +83,7 @@ def init_model(model_name: str, trace_dir: Path | None = None) -> Any:
     from langchain_openai import ChatOpenAI
 
     client = None if trace_dir is None else tracing_http_client(trace_dir)
-    if ":" in model_name or not model_name.startswith(_RESPONSES_REASONING_MODEL_PREFIXES):
+    if not _uses_responses_api(model_name):
         model = init_chat_model(model=model_name)
         if client is not None and isinstance(model, ChatOpenAI):
             return init_chat_model(model=model_name, http_client=client)
@@ -101,6 +107,7 @@ class AgentConfig(ModuleConfig):
 
 
 class Agent(BaseAgent[HumanMessage, AIMessage]):
+    required_imports = ("langchain",)
     config: AgentConfig
 
     # Injected when the blueprint has an McpServer.
@@ -118,6 +125,21 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     _http_client: requests.Session
     _seq_ids: SequentialIds
     _tool_stream_cleanup: Callable[[], None] | None
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        if kwargs.get("model_fixture") is not None:
+            # MockModel only needs its default OpenAI provider when recording.
+            if os.getenv("RECORD"):
+                check_imports(cls, "langchain_openai")
+            return
+
+        # init_model imports ChatOpenAI even for models resolved by LangChain.
+        check_imports(cls, "langchain_openai")
+        model = kwargs.get("model", AgentConfig.model_fields["model"].default)
+        if not _uses_responses_api(model):
+            check_chat_model_provider(model)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -141,7 +163,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         self._seq_ids = SequentialIds()
         self._tool_stream_cleanup = None
         self._mcp_url: str | None = None
-        Thread(target=_preload_agent_deps, name="Agent-preload", daemon=True).start()
+        if self.config.model_fixture is None:
+            Thread(target=_preload_agent_deps, name="Agent-preload", daemon=True).start()
 
     def _server_url(self) -> str | None:
         """The MCP endpoint: configured, else the blueprint's McpServer, else none."""

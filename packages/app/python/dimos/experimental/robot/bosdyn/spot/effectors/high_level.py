@@ -151,6 +151,21 @@ class SpotHighLevelConfig(StaticTfPublisherConfig):
 class SpotHighLevel(StaticTfPublisher):
     """Drives Spot and streams its fisheye cameras, depth cameras, and odometry."""
 
+    # The client, API and core wheels share the bosdyn namespace. Any one can
+    # leave it importable when the other parts of the SDK are missing.
+    required_imports = (
+        "bosdyn",
+        "bosdyn.client",
+        "bosdyn.client.estop",
+        "bosdyn.client.image",
+        "bosdyn.client.lease",
+        "bosdyn.client.robot_command",
+        "bosdyn.client.robot_state",
+        "bosdyn.client.frame_helpers",
+        "bosdyn.client.math_helpers",
+        "bosdyn.api.image_pb2",
+        "bosdyn.util",  # bosdyn-core, required by the client
+    )
     config: SpotHighLevelConfig
 
     cmd_vel: In[Twist]

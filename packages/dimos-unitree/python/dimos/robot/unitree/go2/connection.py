@@ -36,7 +36,7 @@ from dimos.control.connection.connection_module import (
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.core.core import rpc
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -59,6 +59,7 @@ from dimos.simulation.mujoco.config import MujocoConfig
 from dimos.spec.perception import Camera, Pointcloud
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.optional_dependencies import check_imports
 from dimos.utils.transform_utils import pose_to_values
 
 if sys.version_info < (3, 13):
@@ -227,17 +228,26 @@ BASE_TO_OPTICAL: Transform = Transform(
 )
 
 
+def _connection_mode(ip: str | None, settings: GlobalConfig) -> str:
+    mode = connection_type(replay=settings.replay, simulation=settings.simulation).lower()
+    if ip in _REPLAY_IPS or mode == "replay":
+        return "replay"
+    if ip == "mujoco" or mode in ("mujoco", "true"):
+        return "mujoco"
+    return mode
+
+
 def make_connection(
     ip: str | None,
     cfg: ConnectionConfig,
     aes_128_key: str | None = None,
     velocity_api: bool = False,
 ) -> Go2ConnectionProtocol:
-    mode = connection_type(replay=cfg.g.replay, simulation=cfg.g.simulation).lower()
+    mode = _connection_mode(ip, cfg.g)
 
-    if ip in _REPLAY_IPS or mode == "replay":
+    if mode == "replay":
         raise ValueError("A Go2 replay is a Go2Replay module: GO2Connection.blueprint() picks it")
-    elif ip == "mujoco" or mode in ("mujoco", "true"):
+    elif mode == "mujoco":
         from dimos.robot.unitree.mujoco_connection import MujocoConnection
 
         return MujocoConnection(cfg.mujoco, robot_model=cfg.g.robot_model)
@@ -282,6 +292,18 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
     camera_info_static: CameraInfo = _camera_info_static()
     _camera_info_thread: Thread | None = None
     _latest_lowstate: LowStateMsg | None = None
+
+    @staticmethod
+    def _connection_ips(settings: GlobalConfig, options: dict[str, Any]) -> tuple[str | None, ...]:
+        return (options.get("ip", settings.robot_ip),)
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        settings = kwargs.get("g", global_config)
+        ips = cls._connection_ips(settings, kwargs)
+        if any(_connection_mode(ip, settings) == "mujoco" for ip in ips):
+            check_imports(cls, "onnxruntime")
 
     @classmethod
     def rerun_views(cls):  # type: ignore[no-untyped-def]

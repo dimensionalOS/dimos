@@ -64,6 +64,7 @@ from dimos.robot.manipulators.openyam.config import (
     OPENYAM_TEACH_DAMPING as OPENYAM_TEACH_DAMPING,
 )
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
+from dimos.utils.optional_dependencies import check_imports
 
 # Reviewed policy plant: q_des, zero dq_des and no gravity feedforward.
 _KP = (50, 60, 50, 25, 15, 10)
@@ -145,6 +146,14 @@ class OpenYamConnection(DamiaoConnection):
     config: OpenYamConnectionConfig
     robot = OPENYAM
     ee_pose_command: In[PoseStamped]
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        if kwargs.get("use_rl_policy", True) and not (
+            kwargs.get("teach") or kwargs.get("config_writes")
+        ):
+            check_imports(cls, "onnxruntime", owner="dimos-control")
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

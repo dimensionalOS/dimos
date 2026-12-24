@@ -32,11 +32,21 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.perception.experimental.image_embedding import ImageEmbeddingProvider
 from dimos.perception.experimental.spatial_vector_db import SpatialVectorDB
 from dimos.perception.experimental.visual_memory import VisualMemory
 from dimos.types.robot_location import RobotLocation
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.optional_dependencies import check_imports
+
+# Keep the blueprint importable so preflight can name the spatial-memory extra.
+try:
+    from dimos.perception.experimental.image_embedding import ImageEmbeddingProvider
+except ModuleNotFoundError as exc:
+    if exc.name != "tokenizers":
+        raise
+    _embedding_error: ModuleNotFoundError | None = exc
+else:
+    _embedding_error = None
 
 if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -81,6 +91,12 @@ class SpatialMemory(Module):
     color_image: In[Image]
     tf: In[TFMessage]
 
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        if kwargs.get("chroma_client") is None:
+            check_imports(cls, "chromadb")
+        check_imports(cls, "onnxruntime", "tokenizers", "cv2")
+
     def __init__(self, **kwargs: Any) -> None:
         """
         Initialize the spatial perception system.
@@ -93,6 +109,8 @@ class SpatialMemory(Module):
             visual_memory: Optional VisualMemory instance for storing images
             output_dir: Directory for storing visual memory data if visual_memory is not provided
         """
+        if _embedding_error is not None:
+            raise _embedding_error
         super().__init__(**kwargs)
 
         self.collection_name = self.config.collection_name

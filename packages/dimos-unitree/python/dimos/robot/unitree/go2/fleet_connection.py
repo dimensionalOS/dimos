@@ -31,24 +31,30 @@ from dimos.robot.unitree.go2.connection import (
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
+    from dimos.core.global_config import GlobalConfig
     from dimos.msgs.geometry_msgs.Twist import Twist
 
 logger = setup_logger()
 
 
+def _resolve_ips(ip: str | None, ips: Sequence[str]) -> tuple[str | None, list[str]]:
+    normalized = [address.strip() for address in ips if address.strip()]
+    if ip is None and normalized:
+        ip = normalized[0]
+    return ip, normalized
+
+
 class FleetConnectionConfig(ConnectionConfig):
-    ips: Sequence[str] = Field(default_factory=lambda m: (m["g"].robot_ips or "").split(","))
+    ips: Sequence[str] = Field(default_factory=lambda values: values["g"].parsed_robot_ips)
 
     def validate_ip(self) -> None:
         # Resolve the primary IP before the inherited model validator checks it.
-        self.ips = [ip.strip() for ip in self.ips if ip.strip()]
+        self.ip, self.ips = _resolve_ips(self.ip, self.ips)
         if not self.ips:
             raise ValueError(
                 "No robot IPs specified. Set ROBOT_IPS or --robot-ips "
                 "(or --go2fleetconnection.ips) to at least one IP."
             )
-        if self.ip is None:
-            self.ip = self.ips[0]
         super().validate_ip()
 
 
@@ -59,6 +65,12 @@ class Go2FleetConnection(GO2Connection):
     """
 
     config: FleetConnectionConfig
+
+    @staticmethod
+    def _connection_ips(settings: GlobalConfig, options: dict[str, Any]) -> tuple[str | None, ...]:
+        ips = options["ips"] if "ips" in options else settings.parsed_robot_ips
+        primary, normalized = _resolve_ips(options.get("ip", settings.robot_ip), ips)
+        return (primary, *normalized[1:])
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

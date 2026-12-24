@@ -78,6 +78,7 @@ class ZEDCameraConfig(ModuleConfig, DepthCameraConfig):
 
 
 class ZEDCamera(DepthCameraHardware, Module, perception.DepthCamera):
+    required_imports = ("cv2",)
     config: ZEDCameraConfig
     color_image: Out[Image]
     depth_image: Out[Image]

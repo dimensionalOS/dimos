@@ -36,8 +36,11 @@ from typing import TYPE_CHECKING, Any
 
 try:
     import pygame
-except ImportError:
+except ImportError as exc:
+    _pygame_error: ImportError | None = exc
     pygame = None  # type: ignore[assignment]
+else:
+    _pygame_error = None
 
 if TYPE_CHECKING:
     from pygame.key import _ScancodeWrapper
@@ -95,6 +98,7 @@ class KeyboardTeleopModule(Module):
     Publishes routed TwistStamped commands for EEFTwistTask.
     """
 
+    required_imports = ("pygame",)
     config: KeyboardTeleopConfig
 
     ee_twist_command: Out[TwistStamped]
@@ -102,12 +106,15 @@ class KeyboardTeleopModule(Module):
 
     _window: WindowProcess | None = None
 
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        if _pygame_error is not None:
+            raise ImportError(f"Cannot load pygame: {_pygame_error}") from _pygame_error
+
     @rpc
     def start(self) -> None:
-        if pygame is None:
-            raise ImportError(
-                "pygame is required for keyboard teleop. Install it with: pip install pygame"
-            )
+        self.check_dependencies()
         if self._window is not None:
             if self._window.running:
                 return

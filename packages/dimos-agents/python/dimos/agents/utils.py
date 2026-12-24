@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from datetime import datetime
+from importlib import import_module
 from typing import Any
 
 from langchain_core.messages.base import BaseMessage
@@ -31,6 +32,20 @@ RESET = "\033[0m"
 BOLD = "\033[1m"
 
 TYPE_WIDTH = 12
+
+
+def check_chat_model_provider(model: str) -> None:
+    """Resolve init_chat_model's selected integration without constructing a client."""
+    # Defer LangChain until preflight. A creator cached in this process says
+    # nothing about whether a new worker can still import the integration.
+    chat_models = import_module("langchain.chat_models.base")
+    try:
+        _, provider = chat_models._parse_model(model, None)
+        creator = chat_models._get_chat_model_creator
+        resolve_creator = getattr(creator, "__wrapped__", creator)
+        resolve_creator(provider)
+    except ValueError as error:
+        raise ImportError(str(error)) from error
 
 
 def pretty_print_langchain_message(msg: BaseMessage) -> None:

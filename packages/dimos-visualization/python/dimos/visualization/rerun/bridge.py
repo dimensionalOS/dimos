@@ -279,6 +279,7 @@ class RerunBridgeModule(Module):
         bridge.stop()
     """
 
+    required_imports = ("rerun",)
     config: Config
     dedicated_worker = True
     _last_log: dict[str, float]

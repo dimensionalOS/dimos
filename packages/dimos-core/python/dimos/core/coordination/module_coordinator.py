@@ -588,11 +588,10 @@ class ModuleCoordinator(Resource):
         """
         if isinstance(blueprint, MetaBlueprint):
             blueprint = blueprint.solidify()
-        check_module_dependencies(blueprint, parsed_config)
-        logger.info("Building the blueprint")
-        global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
+        global_values, module_kwargs, transport_overrides = _preflight_blueprint(
             blueprint, parsed_config
         )
+        logger.info("Building the blueprint")
         global_config.update(**global_values)
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
@@ -698,9 +697,8 @@ class ModuleCoordinator(Resource):
         blueprint: Blueprint,
         parsed_config: ParsedBlueprintConfig | None = None,
     ) -> None:
-        check_module_dependencies(blueprint, parsed_config)
-        global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
-            blueprint, parsed_config, sparse_globals=True
+        global_values, module_kwargs, transport_overrides = _preflight_blueprint(
+            blueprint, parsed_config, live_config=self._global_config
         )
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
@@ -1194,11 +1192,29 @@ def check_module_dependencies(
     blueprint: Blueprint, parsed_config: ParsedBlueprintConfig | None = None
 ) -> None:
     """Check active modules' dependencies before allocating runtime resources."""
-    _, module_kwargs, _ = _resolve_blueprint_config(blueprint, parsed_config)
+    _preflight_blueprint(blueprint, parsed_config)
+
+
+def _preflight_blueprint(
+    blueprint: Blueprint,
+    parsed_config: ParsedBlueprintConfig | None,
+    *,
+    live_config: GlobalConfig | None = None,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Check the settings deployment will apply without changing them on failure."""
+    resolved = _resolve_blueprint_config(
+        blueprint, parsed_config, sparse_globals=live_config is not None
+    )
+    global_values, module_kwargs, _ = resolved
+    settings = (global_config if live_config is None else live_config).model_copy()
+    settings.update(**global_values)
     for atom in blueprint.active_blueprints:
         kwargs = dict(atom.kwargs)
         kwargs.update(module_kwargs.get(atom.name, {}))
+        # PythonWorker.deploy_module injects the coordinator's settings after module overrides.
+        kwargs["g"] = settings
         atom.module.check_dependencies(**kwargs)
+    return resolved
 
 
 def _check_requirements(blueprint: Blueprint) -> None:

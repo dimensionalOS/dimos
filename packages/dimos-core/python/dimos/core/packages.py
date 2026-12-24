@@ -61,23 +61,29 @@ def missing_package(error: ImportError) -> str | None:
     return None
 
 
-def install_command(package: str) -> str:
+def install_command(package: str, *, extra: str | None = None) -> str | None:
     """The command that installs a dimos package into this environment.
 
     A plain `uv sync` of a checkout installs every package. Only a sync of one package
     leaves others out, so the command adds the missing one and keeps the rest as it is.
     uv finds the checkout from the working directory, so from outside the checkout the
-    command names it.
+    command names it. The private application has no install command outside a checkout.
     """
     if not IS_CHECKOUT:
+        if package == "app":
+            return None
         core_version = installed_version(CORE)
-        return (
-            f"pip install {package}=={core_version}" if core_version else f"pip install {package}"
-        )
+        requirement = f"{package}[{extra}]" if extra else package
+        if core_version:
+            requirement += f"=={core_version}"
+        return f"pip install {shlex.quote(requirement)}"
+    target = f"--package {package}"
+    if extra:
+        target += f" --extra {extra}"
     if Path.cwd().is_relative_to(DIMOS_PROJECT_ROOT):
-        return f"uv sync --package {package} --inexact"
+        return f"uv sync {target} --inexact"
     project = shlex.quote(str(DIMOS_PROJECT_ROOT))
-    return f"uv sync --project {project} --package {package} --inexact"
+    return f"uv sync --project {project} {target} --inexact"
 
 
 class MissingPackageError(ModuleNotFoundError):
@@ -98,6 +104,5 @@ def name_missing_package(what: str) -> Iterator[None]:
         package = missing_package(error)
         if package is None:
             raise
-        raise MissingPackageError(
-            f"{what} needs {package}: {install_command(package)}", name=error.name
-        ) from error
+        hint = install_command(package) or "use a dimOS source checkout"
+        raise MissingPackageError(f"{what} needs {package}: {hint}", name=error.name) from error

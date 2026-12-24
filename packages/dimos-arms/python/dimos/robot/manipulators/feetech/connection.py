@@ -24,6 +24,7 @@ read: a Feetech connection takes no commands.
 from __future__ import annotations
 
 from abc import abstractmethod
+from importlib.util import find_spec
 import math
 from pathlib import Path
 import threading
@@ -41,7 +42,11 @@ from dimos.core.module import Module
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
-from dimos.robot.manipulators.feetech.arm import FeetechArm, MockFeetechArm
+from dimos.robot.manipulators.feetech.arm import (
+    FeetechArm,
+    MockFeetechArm,
+    missing_dependency_error,
+)
 from dimos.robot.manipulators.feetech.calibration import (
     FEETECH_CALIBRATION_ROOT,
     default_calibration_path,
@@ -97,6 +102,14 @@ class FeetechConnection(ConnectionModule):
     # Jaw openings, 1 = open, for the follower coordinator's gripper tasks.
     left_gripper_command: Out[Float32]
     right_gripper_command: Out[Float32]
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        # A simulated follower can still have real leaders on either bus.
+        ports = (kwargs.get("left_serial_port", ""), kwargs.get("right_serial_port", ""))
+        if any(port.strip() for port in ports) and find_spec("scservo_sdk") is None:
+            raise missing_dependency_error()
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

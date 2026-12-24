@@ -66,6 +66,7 @@ class MarkerDetectionStreamModuleConfig(ModuleConfig):
 class MarkerDetectionStreamModule(StreamModule[Image, Detection3DArray]):
     """Publish fiducial marker detections as ``Detection3DArray`` messages."""
 
+    required_imports = ("cv2.aruco",)
     config: MarkerDetectionStreamModuleConfig
 
     color_image: In[Image]
