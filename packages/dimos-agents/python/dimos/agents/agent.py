@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, RLock, Thread
@@ -163,9 +164,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         url = self._server_url()
         if url is None:
             raise RuntimeError("Agent has no MCP server")
-        # Discovery runs in a startup RPC that the worker drains during shutdown.
-        timeout = 3.0 if method in ("initialize", "tools/list") else 120.0
-        resp = self._http_client.post(url, json=body, timeout=timeout)
+        resp = self._http_client.post(url, json=body, timeout=120.0)
         resp.raise_for_status()
         data = resp.json()
 
@@ -222,8 +221,24 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         return tools
 
     def _try_fetch_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + timeout
+        # A remote tools/list can be slow. Let stop release the startup RPC
+        # while the outstanding HTTP request finishes on its own thread.
+        pending: Future[dict[str, Any] | None] = Future()
 
+        def discover() -> None:
+            try:
+                pending.set_result(self._discover_tools(timeout, interval))
+            except BaseException as error:
+                pending.set_exception(error)
+
+        Thread(target=discover, name="Agent-discovery", daemon=True).start()
+        while not self._stop_event.is_set():
+            if wait([pending], timeout=0.1).done:
+                return pending.result()
+        return None
+
+    def _discover_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
         while not self._stop_event.is_set():
             try:
                 self._mcp_request("initialize")
