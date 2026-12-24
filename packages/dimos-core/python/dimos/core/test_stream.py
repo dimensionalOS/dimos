@@ -18,18 +18,24 @@ import threading
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
+from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.core.coordination.python_worker import Actor
 from dimos.core.core import rpc
 from dimos.core.module import Module
-from dimos.core.stream import In, Out, RemoteOut
+from dimos.core.stream import In, Out, RemoteOut, Transport
 from dimos.core.testing import MockRobotClient
-from dimos.core.transport import LCMTransport, pLCMTransport
+from dimos.core.transport import LCMTransport, ZenohTransport, pLCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
+from dimos.utils import callback_guard
+from dimos.utils.callback_guard import CALLBACK_RAISED
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -307,6 +313,115 @@ def test_out_publish_reaches_subscribers_after_one_unsubscribes_mid_publish() ->
     assert received == [1, 2]
 
 
+class LoopbackTransport(Transport[int]):
+    """Hands what is broadcast to its subscribers, on the thread of the caller."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[Callable[[int], Any]] = []
+
+    def broadcast(self, selfstream: Any, value: int) -> None:
+        for callback in self.callbacks:
+            callback(value)
+
+    def subscribe(self, callback: Callable[[int], Any], selfstream: Any = None) -> Any:
+        self.callbacks.append(callback)
+        return lambda: self.callbacks.remove(callback)
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+@pytest.fixture
+def callback_records(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    logger = SimpleNamespace(
+        error=lambda event, **fields: records.append({"event": event, **fields})
+    )
+    monkeypatch.setattr(callback_guard, "logger", logger)
+    return records
+
+
+def _raise(msg: int) -> None:
+    raise ValueError(f"No {msg}")
+
+
+def _raise_too(msg: int) -> None:
+    raise KeyError(msg)
+
+
+def test_out_publish_survives_subscribers_that_raise(
+    callback_records: list[dict[str, Any]],
+) -> None:
+    out: Out[int] = Out(int, "numbers")
+    received: list[int] = []
+    out.subscribe(_raise)
+    out.subscribe(_raise_too)
+    out.subscribe(received.append)
+
+    out.publish(1)
+    out.publish(2)
+
+    assert received == [1, 2]
+    assert (out.callbacks.calls, out.callbacks.failures) == (6, 4)
+    # Each subscriber has its record, also the one that fails second every time.
+    record = {
+        "event": CALLBACK_RAISED,
+        "module": None,
+        "stream": "numbers",
+        "failures": 1,
+        "exc_info": True,
+    }
+    assert callback_records == [
+        record | {"callback": "_raise"},
+        record | {"callback": "_raise_too"},
+    ]
+
+
+def test_in_logs_a_subscriber_that_raises_and_calls_the_next_one(
+    callback_records: list[dict[str, Any]],
+) -> None:
+    owner = SimpleNamespace(config=SimpleNamespace(instance_name="left/camera"))
+    transport = LoopbackTransport()
+    numbers: In[int] = In(int, "numbers", owner, transport)
+    received: list[int] = []
+    numbers.subscribe(_raise)
+    numbers.subscribe(received.append)
+
+    transport.publish(1)
+    transport.publish(2)
+
+    assert received == [1, 2]
+    assert (numbers.callbacks.calls, numbers.callbacks.failures) == (4, 2)
+    assert [
+        (record["module"], record["stream"], record["failures"]) for record in callback_records
+    ] == [("left/camera", "numbers", 1)]
+
+
+def test_subscribers_of_one_observable_count_a_call_each(
+    callback_records: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler = ThreadPoolScheduler(max_workers=2)
+    monkeypatch.setattr("dimos.utils.threadpool.scheduler", scheduler)
+    out: Out[int] = Out(int, "numbers")
+    numbers = out.observable()
+    subscriptions = [numbers.subscribe(_raise), numbers.subscribe(_raise_too)]
+    try:
+        out.publish(1)
+        wait_until(lambda: len(callback_records) == 2, timeout=5)
+    finally:
+        for subscription in subscriptions:
+            subscription.dispose()
+        scheduler.executor.shutdown(wait=True)
+
+    assert (out.callbacks.calls, out.callbacks.failures) == (2, 2)
+    assert [
+        (record["stream"], record["failures"], "callback" in record) for record in callback_records
+    ] == [("numbers", 1, False)] * 2
+
+
 def test_module_stream_crosses_processes_as_a_remote_handle() -> None:
     owner = SimpleNamespace(ref=Actor(None, None, worker_id=1, module_id=2))
     out = Out(PoseStamped, "odom", owner=owner)
@@ -319,3 +434,87 @@ def test_module_stream_crosses_processes_as_a_remote_handle() -> None:
     # encode() turns whatever a hook raises into a TypeError that names the path.
     with pytest.raises(TypeError, match=r"In at value: .*owner ref"):
         encode(In(PoseStamped, "odom"))
+
+
+def test_a_cancelled_drive_waiting_for_the_transport_is_skipped() -> None:
+    transport = LoopbackTransport()
+    stream = Out(int, "speed", transport=transport)
+    sent: list[int] = []
+    waiting, stopped = threading.Event(), threading.Event()
+
+    def cancelled() -> bool:
+        # The first check is before taking the transport lock.
+        result = stopped.is_set()
+        waiting.set()
+        return result
+
+    unsubscribe = transport.subscribe(sent.append)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with stream._send_lock:
+                drive = pool.submit(stream.publish, 1, cancelled=cancelled)
+                assert waiting.wait(timeout=5.0)
+                stopped.set()
+                stream.publish(0, cancelled=lambda: False)
+            drive.result(timeout=5.0)
+    finally:
+        unsubscribe()
+    assert sent == [0]
+
+
+def test_cancellation_during_transport_startup_skips_the_drive(mocker: MockerFixture) -> None:
+    stopped = threading.Event()
+    drive = Twist(linear=[1.0, 0.0, 0.0])
+    lcm = LCMTransport[Twist]("speed", Twist)
+    mocker.patch.object(lcm, "start", side_effect=stopped.set)
+    send = mocker.patch.object(lcm.lcm, "publish_bytes")
+    Out(Twist, "speed", transport=lcm).publish(drive, cancelled=stopped.is_set)
+    assert stopped.is_set()
+    send.assert_not_called()
+
+    stopped.clear()
+    pool = mocker.Mock()
+    publisher = mocker.Mock()
+
+    def declare(*args: object, **kwargs: object) -> MagicMock:
+        stopped.set()
+        return publisher
+
+    pool.acquire.return_value.declare_publisher.side_effect = declare
+    zenoh = ZenohTransport("speed", Twist, session_pool=pool)
+    try:
+        Out(Twist, "speed", transport=zenoh).publish(drive, cancelled=stopped.is_set)
+        assert stopped.is_set()
+        publisher.put.assert_not_called()
+    finally:
+        zenoh.stop()
+
+
+def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(mocker: MockerFixture) -> None:
+    transport = LCMTransport[Twist]("speed", Twist)
+    stream = Out(Twist, "speed", transport=transport)
+    encoding, resume, stopped = threading.Event(), threading.Event(), threading.Event()
+    drive = Twist(linear=[1.0, 0.0, 0.0])
+    stop = Twist()
+    encode = Twist.lcm_encode
+
+    def pause(command: Twist) -> bytes:
+        if command is drive:
+            encoding.set()
+            assert resume.wait(10)
+        return encode(command)
+
+    mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
+    mocker.patch.object(transport, "start")
+    send = mocker.patch.object(transport.lcm, "publish_bytes")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(stream.publish, drive, cancelled=stopped.is_set)
+        try:
+            assert encoding.wait(5)
+            stopped.set()
+            pool.submit(stream.publish, stop, cancelled=lambda: False).result(timeout=5)
+            send.assert_called_once_with(transport.topic, encode(stop))
+        finally:
+            resume.set()
+        pending.result(timeout=5)
+    send.assert_called_once()

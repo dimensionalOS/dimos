@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
 from dataclasses import asdict
 import json
 import os
@@ -21,6 +22,7 @@ import signal
 import subprocess
 import sys
 from typing import Any
+from unittest.mock import Mock
 
 from pydantic import model_validator
 import pytest
@@ -549,6 +551,34 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert reached.session["connect"] == [recorded_from]
 
 
+def test_hosted_run_deploys_nothing_after_a_hangup(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("dimos.hosted.client.root_rpc")
+    handlers = {}
+    mocker.patch("signal.signal", side_effect=lambda sig, handler: handlers.update({sig: handler}))
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
+    # The terminal goes away while the launcher waits for a Host that is still booting.
+    mocker.patch(
+        "dimos.hosted.deploy.wait_for_hosts",
+        side_effect=lambda *args, **kwargs: handlers[signal.SIGHUP](signal.SIGHUP, None),
+    )
+    deployed = mocker.patch("dimos.hosted.deploy.deployed")
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/10.0.0.2:7447", "run", "alpha"])
+
+    # As after Ctrl-C.
+    assert result.exit_code == 130, result.output
+    detach_stdio.assert_called_once_with(or_devnull=True)
+    deployed.assert_not_called()
+
+
 class AddressConfig(ModuleConfig):
     address: str | None = None
 
@@ -614,47 +644,99 @@ def test_daemon_reuses_identity_only_for_exec_handoff(
     assert "MCP:" not in result.output
 
 
-def test_daemon_skips_readiness_when_shutdown_is_requested_during_console_suppression(
-    stubbed_run: dict[str, Any], tmp_path: Path, mocker: MockerFixture
-) -> None:
-    coordinator = mocker.Mock(shutdown_requested=False)
-    coordinator.suppress_console.side_effect = lambda: setattr(
-        coordinator, "shutdown_requested", True
-    )
-    mocker.patch.object(
-        lifecycle,
-        "run_coordinator",
-        side_effect=lambda *args, on_ready, **kwargs: on_ready(coordinator),
-    )
+@pytest.fixture(params=[False, True], ids=["shutdown", "sigterm-after-replay"])
+def run_daemon_until_shutdown(
+    stubbed_run: dict[str, Any],
+    tmp_path: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Callable[[str], tuple[Mock, Mock]]:
+    already_finished = request.param
+    coordinator = mocker.Mock(shutdown_requested=already_finished)
+    coordinator.shutdown.side_effect = lambda: setattr(coordinator, "shutdown_requested", True)
+    mocker.patch.object(module_coordinator.ModuleCoordinator, "build", return_value=coordinator)
+    handlers: dict[int, Callable[[int, object], None]] = {}
+    monkeypatch.setattr(core_daemon, "install_signal_handlers", install_signal_handlers)
+    mocker.patch("signal.signal", side_effect=handlers.__setitem__)
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", "")
     entry = mocker.patch.object(run_registry, "RunEntry").return_value
+    entry.run_id = "test-alpha"
+    entry.log_dir = str(tmp_path)
+    mocker.patch("dimos.core.coordination.process_lifecycle.process_identity")
     mocker.patch("dimos.core.transport_factory.session_config")
     mocker.patch("dimos.utils.logging_config.setup_exception_handler")
     mocker.patch("dimos.utils.cache.cache_usage_guard")
     mocker.patch.object(lifecycle, "cache_usage_guard")
     mocker.patch.object(lifecycle, "_record")
     mocker.patch.object(lifecycle, "stop_recorders")
+    mocker.patch.object(lifecycle, "prune_logs_in_background")
     mocker.patch.object(lifecycle, "fork_daemon", return_value=(0, 7))
     process = mocker.patch.object(lifecycle, "os", environ={})
     status = mocker.patch.object(lifecycle, "write_daemon_status")
-    redirect = mocker.patch.object(lifecycle, "redirect_stdio_to_devnull")
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
 
-    lifecycle.run(
-        mocker.Mock(obj={}),
-        ["alpha"],
-        daemon=True,
-        disable=[],
-        choice=[],
-        config_path=tmp_path / "config",
-        local_relay=None,
-        relay_url=None,
-        show_help=False,
-    )
+    def stop() -> None:
+        if already_finished:
+            # Only the handler can distinguish a new signal from the replay's earlier shutdown.
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+        else:
+            coordinator.shutdown()
 
-    coordinator.suppress_console.assert_called_once_with()
-    status.assert_not_called()
-    redirect.assert_not_called()
-    process.close.assert_called_once_with(7)
-    entry.remove.assert_called_once_with()
+    def run(stop_during: str) -> tuple[Mock, Mock]:
+        steps = {
+            "save": entry.save,
+            "suppress_console": coordinator.suppress_console,
+            "detach_stdio": detach_stdio,
+        }
+        steps[stop_during].side_effect = stop
+
+        lifecycle.run(
+            mocker.Mock(obj={}),
+            ["alpha"],
+            daemon=True,
+            disable=[],
+            choice=[],
+            config_path=tmp_path / "config",
+            local_relay=None,
+            relay_url=None,
+            show_help=False,
+        )
+
+        entry.save.assert_called_once_with()
+        coordinator.shutdown.assert_called_once_with()
+        status.assert_not_called()
+        process.close.assert_called_once_with(7)
+        entry.remove.assert_called_once_with()
+        coordinator.loop.assert_not_called()
+        coordinator.stop.assert_called_once_with()
+        return coordinator.suppress_console, detach_stdio
+
+    return run
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_registration(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("save")
+    suppress_console.assert_not_called()
+    detach_stdio.assert_not_called()
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_console_suppression(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("suppress_console")
+    suppress_console.assert_called_once_with()
+    detach_stdio.assert_not_called()
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_stdio_detach(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("detach_stdio")
+    suppress_console.assert_called_once_with()
+    detach_stdio.assert_called_once_with()
 
 
 def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any]) -> None:
@@ -1045,6 +1127,29 @@ def test_run_registered_keeps_the_entry_from_readiness_until_exit(
     assert seen == [False, True]
     assert entry.mcp_url == "http://127.0.0.1:9990/mcp"
     assert not entry.registry_path.exists()
+
+
+def test_a_ready_run_prunes_the_log_folder_after_it_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", 1, "bp", "now", str(tmp_path / "logs" / "run-1"))
+    order: list[object] = []
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "prune_logs_in_background", order.append)
+    lifecycle._run_registered(
+        "bp",  # type: ignore[arg-type]
+        "cfg",  # type: ignore[arg-type]
+        entry,
+        on_ready=lambda _: order.append("reported"),
+    )
+
+    assert order == ["reported", tmp_path / "logs"]
 
 
 def test_a_run_finishes_the_recordings_started_while_it_ran(

@@ -19,7 +19,7 @@ The root conftest.py loads this file as a pytest plugin, so its fixtures are the
 every test.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 import subprocess
 import sys
@@ -116,6 +116,7 @@ def stubbed_run(
             parsed_config: Any = None,
             *,
             reserve_rpc_name: str | None = None,
+            check_startup: Callable[[], None] | None = None,
             module_rpc_namespace: str | None = None,
             remote_module_refs: Any = None,
         ) -> "FakeCoordinator":
@@ -166,7 +167,7 @@ def stubbed_run(
     monkeypatch.setattr(run_registry, "cleanup_stale", lambda: 0)
     monkeypatch.setattr(run_registry, "generate_run_id", lambda name: f"test-{name}")
     monkeypatch.setattr(process_lifecycle, "spawn_watchdog", lambda *args, **kwargs: None)
-    monkeypatch.setattr(core_daemon, "install_signal_handlers", lambda *args, **kwargs: None)
+    monkeypatch.setattr(core_daemon, "install_signal_handlers", lambda *args, **kwargs: set())
     monkeypatch.setattr(lifecycle, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(logging_config, "set_run_log_dir", lambda path: None)
     monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", blueprints.__getitem__)
