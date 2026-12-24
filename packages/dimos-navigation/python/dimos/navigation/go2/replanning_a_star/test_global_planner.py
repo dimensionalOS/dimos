@@ -444,42 +444,40 @@ def test_silent_odometry_stops_the_robot_and_fails_the_goal(
 
 
 @pytest.mark.usefixtures("odometry_clock")
-def test_velocity_subscriber_can_read_goal_status_during_cancellation(
+def test_a_blocked_velocity_subscriber_does_not_prevent_cancellation(
     planner_with_map: GlobalPlanner,
 ) -> None:
     planner = planner_with_map
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
-    publishing, cancelling = Event(), Event()
-    twists: list[Twist] = []
-    reached: list[bool] = []
+    publishing, resume = Event(), Event()
+    commands: list[Twist] = []
+    cancelled: list[bool] = []
 
     def observe(twist: Twist) -> None:
-        twists.append(twist)
-        if twist.is_zero() or publishing.is_set():
-            return
-        publishing.set()
-        assert cancelling.wait(timeout=5.0)
-        # Fail the assertion below instead of deadlocking on the goal lock.
-        if planner._lock.acquire(blocking=False):
-            try:
-                reached.append(planner.is_goal_reached())
-            finally:
-                planner._lock.release()
+        if not twist.is_zero():
+            publishing.set()
+            assert resume.wait(timeout=10.0)
+            cancelled.append(planner.is_goal_cancelled())
 
-    with planner.cmd_vel.subscribe(observe):
+    with (
+        planner.cmd_vel.subscribe(observe),
+        planner.cmd_vel.subscribe(commands.append),
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
-        assert publishing.wait(timeout=5.0)
-        # Give cancellation the chance to acquire the goal lock before the subscriber.
-        acquired = planner._lock.acquire(blocking=False)
+        controller = planner._local_planner._thread
+        assert controller is not None
         try:
-            cancelling.set()
-            planner.cancel_goal()
+            assert publishing.wait(timeout=5.0)
+            commands.clear()
+            pool.submit(planner.cancel_goal).result(timeout=5.0)
+            assert commands and commands[-1].is_zero()
         finally:
-            if acquired:
-                planner._lock.release()
-
-    assert reached == [False]
-    assert twists[-1].is_zero()
+            resume.set()
+        controller.join(timeout=5.0)
+        assert not controller.is_alive()
+        assert cancelled == [True]
+        assert all(twist.is_zero() for twist in commands)
 
 
 def test_a_delayed_callback_cannot_replace_newer_odometry(

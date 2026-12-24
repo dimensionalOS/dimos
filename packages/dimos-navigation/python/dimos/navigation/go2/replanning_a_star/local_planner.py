@@ -19,7 +19,7 @@ import traceback
 from typing import Literal, TypeAlias
 
 import numpy as np
-from reactivex import Subject
+from reactivex import Observable, Subject, operators as ops
 
 from dimos.core.resource import Resource
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -43,7 +43,7 @@ logger = setup_logger()
 
 
 class LocalPlanner(Resource):
-    cmd_vel: Subject[Twist]
+    cmd_vel: Observable[Twist]
     stopped_navigating: Subject[tuple[int, StopMessage]]
     navigation_costmap: Subject[OccupancyGrid]
 
@@ -81,7 +81,11 @@ class LocalPlanner(Resource):
         nerf_speed: float = 1.0,
         simulation: bool = False,
     ) -> None:
-        self.cmd_vel = Subject()
+        # Check cancellation for each subscriber. A previous one may have
+        # blocked while another thread stopped or replaced this path.
+        self._commands: Subject[Twist] = Subject()
+        self._current_command: Twist | None = None
+        self.cmd_vel = self._commands.pipe(ops.filter(lambda cmd: cmd is self._current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
 
@@ -219,17 +223,12 @@ class LocalPlanner(Resource):
                     command = self._compute_final_rotation()
                 else:
                     return None
-                try:
-                    self.cmd_vel.on_next(command)
-                finally:
-                    # A subscriber can cancel synchronously. Later subscribers
-                    # then see the nested stop before this command finishes.
-                    if stop_event.is_set() and not command.is_zero():
-                        self.cmd_vel.on_next(Twist())
-                # The final send can outlast the odometry deadline. Arrival is
-                # already decided, so do not check for a new pose on another tick.
-                if self._state == "arrived":
-                    return "arrived"
+                arrived = self._state == "arrived"
+                self._current_command = command
+
+            self._commands.on_next(command)
+            if arrived and not stop_event.is_set():
+                return "arrived"
 
             elapsed = time.perf_counter() - start_time
             sleep_time = max(0.0, (1.0 / self._control_frequency) - elapsed)
@@ -347,7 +346,8 @@ class LocalPlanner(Resource):
         self._pose_index = 0
         self._controller.reset_errors()
         try:
-            self.cmd_vel.on_next(Twist())
+            self._current_command = Twist()
+            self._commands.on_next(self._current_command)
         except Exception:
             # The global planner must still receive the outcome and stop its goal.
             logger.exception("Failed to publish the local planner's stop command")

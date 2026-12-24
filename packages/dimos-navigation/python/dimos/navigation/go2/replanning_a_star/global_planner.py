@@ -18,7 +18,7 @@ import time
 from typing import NamedTuple
 
 import numpy as np
-from reactivex import Subject
+from reactivex import Observable, Subject
 from reactivex.disposable import CompositeDisposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
@@ -241,7 +241,7 @@ class GlobalPlanner(Resource):
         return self._goal_status.reason
 
     @property
-    def cmd_vel(self) -> Subject[Twist]:
+    def cmd_vel(self) -> Observable[Twist]:
         return self._local_planner.cmd_vel
 
     @property
