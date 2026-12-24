@@ -86,7 +86,7 @@ class LocalPlanner(Resource):
         self._commands: Subject[Twist] = Subject()
         self._current_command: Twist | None = None
         self._command_pose_time = 0.0
-        self._publishing: Twist | None = None
+        self._command_issued_at = 0.0
         self.cmd_vel = self._commands.pipe(ops.filter(self.is_current_command))
         self.stopped_navigating = Subject()
         self.navigation_costmap = Subject()
@@ -111,7 +111,8 @@ class LocalPlanner(Resource):
         )
 
     def is_current_command(self, command: Twist) -> bool:
-        return not self._drive_expired() and command is self._current_command
+        # A newer pose cannot refresh a command still being encoded from an old one.
+        return not self._drive_expired(self._command_pose_time) and command is self._current_command
 
     def monitor_odometry(self) -> bool:
         """Stop an expired drive, reporting failure only if odometry itself is stale."""
@@ -120,17 +121,17 @@ class LocalPlanner(Resource):
                 return False
             if self._odometry_lost():
                 return True
-            if self._publishing is self._current_command and self._drive_expired():
+            # A stalled controller can leave its last drive active even between sends.
+            if self._drive_expired(self._command_issued_at):
                 self._publish_stop()
             return False
 
-    def _drive_expired(self) -> bool:
-        # A newer pose cannot refresh a command still being encoded from an old one.
+    def _drive_expired(self, since: float) -> bool:
         command = self._current_command
         return (
             command is not None
             and not command.is_zero()
-            and time.monotonic() - self._command_pose_time > self._max_odom_age
+            and time.monotonic() - since > self._max_odom_age
         )
 
     def start(self) -> None:
@@ -251,15 +252,10 @@ class LocalPlanner(Resource):
                 arrived = self._state == "arrived"
                 assert self._odom_received is not None
                 self._command_pose_time = self._odom_received
+                self._command_issued_at = time.monotonic()
                 self._current_command = command
-                self._publishing = command
 
-            try:
-                self._commands.on_next(command)
-            finally:
-                with self._lock:
-                    if self._publishing is command:
-                        self._publishing = None
+            self._commands.on_next(command)
             if arrived and not stop_event.is_set():
                 return "arrived"
 

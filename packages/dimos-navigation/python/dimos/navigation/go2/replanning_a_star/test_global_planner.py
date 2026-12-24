@@ -830,21 +830,36 @@ def test_cancellation_repeats_a_stop_if_the_first_zero_is_dropped(
         assert received[-1].is_zero()
 
 
+@pytest.mark.parametrize("between_sends", [False, True])
 def test_a_stalled_drive_expires_without_failing_a_goal_with_fresh_odometry(
-    planner_with_map: GlobalPlanner, odometry_clock: MagicMock
+    planner_with_map: GlobalPlanner,
+    odometry_clock: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    between_sends: bool,
 ) -> None:
     planner = planner_with_map
     sending, resume = Event(), Event()
     commands: list[Twist] = []
 
     def pause(command: Twist) -> None:
-        if not command.is_zero() and not sending.is_set():
+        if not between_sends and not command.is_zero() and not sending.is_set():
             sending.set()
             assert resume.wait(10)
 
+    def costmap_callback(grid: OccupancyGrid) -> None:
+        if between_sends and commands and not commands[-1].is_zero() and not sending.is_set():
+            sending.set()
+            assert resume.wait(10)
+
+    monkeypatch.setenv("DEBUG_NAVIGATION", "1")
+    monkeypatch.setattr(planner._local_planner, "_navigation_costmap_interval", 0.0)
     planner.start()
     pose = PoseStamped(position=[1.0, 1.0, 0.3])
-    with planner.cmd_vel.subscribe(pause), planner.cmd_vel.subscribe(commands.append):
+    with (
+        planner.cmd_vel.subscribe(pause),
+        planner.cmd_vel.subscribe(commands.append),
+        planner.navigation_costmap.subscribe(costmap_callback),
+    ):
         planner.handle_odom(pose)
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
         try:
