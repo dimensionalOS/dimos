@@ -372,10 +372,15 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     with pytest.raises(OSError, match="offline"):
         ready_skill.stop_following()
     assert not received[-1].is_zero()
-    assert "follow_person" not in ready_skill._tools
+    stream = ready_skill._tools["follow_person"]
+    stream.stop.assert_not_called()
+    assert "Retry stop_following" in ready_skill.follow_person("replacement")
+    stream.stop.assert_not_called()
 
     offline = False
     result = ready_skill.stop_following()
+    stream.stop.assert_called_once_with()
+    assert "follow_person" not in ready_skill._tools
     if use_zenoh:
         assert "does not confirm delivery" in result
     else:

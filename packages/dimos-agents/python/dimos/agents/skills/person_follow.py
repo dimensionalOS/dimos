@@ -153,18 +153,19 @@ class PersonFollowSkillContainer(Module):
                 return "Following was cancelled."
             self.start_tool("follow_person")
             self._tool_request = request
+            # A pending stop keeps the rebound movement token until it succeeds.
+            with self._lock:
+                if self._stop_status == "failed":
+                    return "The previous stop failed. Retry stop_following before following again."
+                if self._stop_status != "idle":
+                    return "The previous tracker is still stopping."
         background_launched = False
         try:
             with self._lock:
-                # A timed-out watchdog owns the rebound movement token until
-                # it finishes sending the stop and closes the stream.
-                if self._stop_status == "watchdog":
-                    background_launched = True
-                    return "The previous tracker is still stopping."
                 # Joining an old tracker and opening the tool can both take time.
                 if request != self._request_id:
                     return "Following was cancelled."
-                if self._thread is not None or self._stop_status == "retrying":
+                if self._thread is not None:
                     return "The previous tracker is still stopping."
                 self._should_stop.clear()
                 latest_image = self._latest_image
@@ -222,6 +223,7 @@ class PersonFollowSkillContainer(Module):
                 self._stop_status = "retrying"
         if retry:
             self._publish_stop()
+            self._finish_stop()
         if isinstance(self.cmd_vel.transport, ZenohTransport):
             return "Following is off. Zenoh does not confirm delivery of the stop command."
         return "Stopped following."
@@ -432,22 +434,31 @@ class PersonFollowSkillContainer(Module):
             with self._lock:
                 self._stop_status = "failed"
             raise
-        with self._lock:
-            self._stop_status = "idle"
+
+    def _finish_stop(self) -> None:
+        with self._follow_tool_lock:
+            self.stop_tool("follow_person")
+            with self._lock:
+                self._stop_status = "idle"
 
     def _send_stop_reason(self, query: str, reason: str) -> None:
         try:
             self._publish_stop()
         except Exception:
             logger.exception("Could not publish zero velocity while stopping person follow")
-            reason += ". Could not publish zero velocity"
+            # Do not let another movement skill take over before a later retry.
+            self.tool_update(
+                "follow_person",
+                f"Person follow stopped for '{query}'. Could not publish zero velocity. Retry stop_following.",
+            )
+            return
         try:
             self.tool_update(
                 "follow_person",
                 f"Person follow stopped for '{query}'. Reason: {reason}.",
             )
         finally:
-            self.stop_tool("follow_person")
+            self._finish_stop()
         logger.info("Person follow stopped", query=query, reason=reason)
 
 
