@@ -86,6 +86,22 @@ _loader.exec_module(check_packages)
         ),
         pytest.param(
             {
+                "dimos-agents": {
+                    "dimos/agents/harness/skills/real2sim/SKILL.md",
+                    "dimos/agents/harness/skills/real2sim/README.md",
+                    "dimos/agents/harness/SKILL.md",
+                },
+                "dimos-simulation": {"dimos/agents/harness/skills/other/SKILL.md"},
+            },
+            [
+                "dimos-agents: dimos/agents/harness/SKILL.md: a message definition, a crate or a docs page",
+                "dimos-agents: dimos/agents/harness/skills/real2sim/README.md: a message definition, a crate or a docs page",
+                "dimos-simulation: dimos/agents/harness/skills/other/SKILL.md: a message definition, a crate or a docs page",
+            ],
+            id="only agent harness skill instructions are runtime Markdown",
+        ),
+        pytest.param(
+            {
                 "dimos-core": {
                     "msgs/geometry_msgs/Vector3.lcm",
                     "dimos/memory/intro.md",

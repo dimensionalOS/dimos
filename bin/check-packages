@@ -237,6 +237,11 @@ def file_errors(wheels: dict[str, set[str]]) -> list[str]:
                 or path.startswith(FIXTURE_FOLDERS)
             ):
                 errors.append(f"{package}: {path}: a test file")
+            # The agent and the CLI read these instructions at runtime.
+            if package == "dimos-agents" and re.fullmatch(
+                r"dimos/agents/harness/skills/[^/]+/SKILL\.md", path
+            ):
+                continue
             if name.endswith((".lcm", ".rs", ".md")) or name in ("Cargo.toml", "Cargo.lock"):
                 errors.append(f"{package}: {path}: a message definition, a crate or a docs page")
     return errors

@@ -5,9 +5,9 @@
 dimos.simulation.mujoco.model onnxruntime
 dimos.simulation.mujoco.mujoco_process onnxruntime
 dimos.simulation.mujoco.policy onnxruntime
-# The offline Real2Sim commands use a registered survey from dimos-perception.
+# Authoring uses the USD extra. Other Real2Sim modules use a survey from dimos-perception.
 dimos.simulation.scene_assets.fiducial dimos.perception.fiducial
-dimos.simulation.scenes.author pxr
+dimos.simulation.scenes.author mujoco._usd
 dimos.simulation.scenes.diagnosis dimos.perception.survey
 dimos.simulation.scenes.inspection dimos.perception.survey
 dimos.simulation.scenes.photometry dimos.perception.survey
