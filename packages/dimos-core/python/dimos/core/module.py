@@ -19,6 +19,7 @@ import inspect
 import json
 import sys
 import threading
+from types import SimpleNamespace
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -66,6 +67,9 @@ if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
     from dimos.core.introspection.module.info import ModuleInfo
     from dimos.core.rpc_client import RPCClient
+
+if sys.version_info >= (3, 14):
+    from annotationlib import Format
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -424,7 +428,7 @@ class ModuleBase(Configurable, CompositeResource):
     @classmethod
     def _io_class(cls, color: bool = True) -> str:
         """Class-level io() - shows declared stream types from annotations."""
-        hints = get_type_hints(cls)
+        hints = _module_hints(cls)
 
         _yellow = colors.yellow if color else (lambda x: x)
         _green = colors.green if color else (lambda x: x)
@@ -477,7 +481,7 @@ class ModuleBase(Configurable, CompositeResource):
     def _module_info_class(cls) -> "ModuleInfo":
         """Class-level module_info() - returns ModuleInfo from annotations."""
 
-        hints = get_type_hints(cls)
+        hints = _module_hints(cls)
 
         def is_stream(hint: type, stream_type: type) -> bool:
             origin = get_origin(hint)
@@ -874,9 +878,142 @@ class ModuleBase(Configurable, CompositeResource):
             self._log_async_handler_exception(e)
 
 
+def _module_hints(
+    module: type, *, defining: bool = False, instance: object | None = None
+) -> dict[str, Any]:
+    """Resolve each effective annotation in the class that declared it."""
+    unresolved = (NameError, AttributeError, KeyError, ImportError, TypeError)
+
+    def stream_origin(annotation: Any, globalns: dict[str, Any], localns: dict[str, Any]) -> Any:
+        """Follow aliases to the outer stream without evaluating a missing payload."""
+        import ast
+        from typing import Annotated, ForwardRef
+
+        seen: set[str] = set()
+        while True:
+            if isinstance(annotation, ForwardRef):
+                annotation = annotation.__forward_arg__
+            if get_origin(annotation) is Annotated:
+                annotation = get_args(annotation)[0]
+                continue
+            if not isinstance(annotation, str):
+                return get_origin(annotation)
+            if annotation in seen:
+                return None
+            seen.add(annotation)
+            node = ast.parse(annotation.strip(), mode="eval").body
+            if isinstance(node, ast.Constant):
+                annotation = node.value
+                continue
+            root = node.value if isinstance(node, ast.Subscript) else node
+            attributes: list[str] = []
+            while isinstance(root, ast.Attribute):
+                attributes.append(root.attr)
+                root = root.value
+            if not isinstance(root, ast.Name):
+                return None
+            annotation = localns.get(root.id, globalns.get(root.id))
+            try:
+                for attribute in reversed(attributes):
+                    annotation = getattr(annotation, attribute)
+            except unresolved:
+                return None
+            if isinstance(node, ast.Subscript):
+                if (
+                    annotation is Annotated
+                    and isinstance(node.slice, ast.Tuple)
+                    and node.slice.elts
+                ):
+                    annotation = ast.unparse(node.slice.elts[0])
+                    continue
+                return annotation
+
+    declared_by: dict[str, type] = {}
+    by_class: list[tuple[type, dict[str, Any]]] = []
+    for base in reversed(module.__mro__):
+        if sys.version_info >= (3, 14):
+            try:
+                annotations = inspect.get_annotations(base, format=Format.FORWARDREF)
+            except unresolved:
+                # A known module with a missing attribute can fail even in FORWARDREF.
+                annotations = inspect.get_annotations(base, format=Format.STRING)
+        else:
+            annotations = inspect.get_annotations(base)
+        if annotations:
+            by_class.append((base, annotations))
+            declared_by.update(dict.fromkeys(annotations, base))
+
+    # Resolve each class's fields together without re-evaluating inherited
+    # annotations in a subclass's namespace.
+    hints: dict[str, Any] = {}
+    for base, annotations in by_class:
+        fields = {name: value for name, value in annotations.items() if declared_by[name] is base}
+        if not fields:
+            continue
+        owner = sys.modules.get(base.__module__)
+        globalns = vars(owner).copy() if owner is not None else {}
+        # Class locals shadow type parameters, which shadow module globals.
+        localns = {param.__name__: param for param in getattr(base, "__type_params__", ())}
+        # A proxy placeholder such as image = None must not hide image.Image.
+        localns.update(
+            (name, value)
+            for name, value in vars(base).items()
+            if value is not None or name not in declared_by
+        )
+        resolve = partial(get_type_hints, globalns=globalns, localns=localns)
+        try:
+            hints.update(resolve(SimpleNamespace(__annotations__=fields)))
+        except unresolved:
+            # One missing name must not hide the other ports.
+            defaults = {"In": In, "Out": Out, "IO": IO, "Any": Any, **globalns}
+            target = module if instance is None else instance
+            implicit_io = object()
+            probe = {"IO": implicit_io, **globalns} if "IO" not in globalns else None
+            for name, annotation in fields.items():
+                # A type-only typing.IO looks just like a type-only dimOS IO.
+                # Only protect existing state when the outer IO would be inferred.
+                if probe is not None:
+                    existing = inspect.getattr_static(target, name, None)
+                    if (
+                        existing is not None
+                        and not isinstance(existing, IO)
+                        and stream_origin(annotation, probe, localns) is implicit_io
+                    ):
+                        hints[name] = annotation
+                        continue
+                field = SimpleNamespace(__annotations__={name: annotation})
+                try:
+                    hints.update(resolve(field, globalns=defaults))
+                except unresolved:
+                    hints[name] = annotation
+                    origin = stream_origin(annotation, defaults, localns)
+                    if origin is In or origin is Out or origin is IO:
+                        if not defining:
+                            raise
+                        # Only the proxy hook needs a marker. Re-resolve at every use.
+                        hints[name] = origin[Any]
+
+        for name in fields:
+            hint = hints[name]
+            if hint is not In and hint is not Out and hint is not IO:
+                continue
+            # An unbound IO, In or Out may still be a user's later class.
+            # At definition, reject only bare streams that resolve without stand-ins.
+            if defining and hint.__name__ not in globalns:
+                field = SimpleNamespace(__annotations__={name: fields[name]})
+                try:
+                    resolve(field)
+                except NameError:
+                    continue
+            raise TypeError(
+                f"{module.__name__}.{name} needs a message type: use {hint.__name__}[MessageType]"
+            )
+    return {name: hints[name] for name in declared_by}
+
+
 class Module(ModuleBase):
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Set class-level None attributes for In/Out type annotations.
+        """Reject bare streams and set class-level None attributes for typed streams.
 
         This is needed because Dask's Actor proxy looks up attributes on the class
         (not instance) when proxying attribute access. Without class-level attributes,
@@ -884,14 +1021,8 @@ class Module(ModuleBase):
         """
         super().__init_subclass__(**kwargs)
 
-        try:
-            hints = get_type_hints(cls, include_extras=True)
-        except (NameError, AttributeError, TypeError):
-            hints = {}
-
-        for name, ann in hints.items():
-            origin = get_origin(ann)
-            if origin in (In, Out, IO):
+        for name, hint in _module_hints(cls, defining=True).items():
+            if get_origin(hint) in (In, Out, IO):
                 # Set class-level attribute if not already set.
                 if not hasattr(cls, name) or getattr(cls, name) is None:
                     setattr(cls, name, None)
@@ -899,12 +1030,7 @@ class Module(ModuleBase):
     def __init__(self, **kwargs: Any) -> None:
         self.ref = None
 
-        try:
-            hints = get_type_hints(self.__class__, include_extras=True)
-        except (NameError, AttributeError, TypeError):
-            hints = {}
-
-        for name, ann in hints.items():
+        for name, ann in _module_hints(type(self), instance=self).items():
             origin = get_origin(ann)
             if origin is Out:
                 inner, *_ = get_args(ann) or (Any,)

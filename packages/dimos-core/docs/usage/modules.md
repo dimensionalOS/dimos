@@ -2,6 +2,11 @@
 
 Modules are subsystems on a robot that operate autonomously and communicate with other subsystems using standardized messages.
 
+Declare each stream with its message type, such as `value: In[Int32]`.
+The coordinator uses this type and the stream name to match inputs and outputs.
+If a declaration resolves to bare `In`, `Out` or `IO` when you define the module,
+dimOS raises a `TypeError` naming the field and showing how to specify its type.
+
 Some examples of modules are:
 
 - Webcam (outputs image)

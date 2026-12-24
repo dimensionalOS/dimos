@@ -29,14 +29,13 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 if TYPE_CHECKING:
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.protocol.service.system_configurator.base import SystemConfigurator
 
-from dimos.core.module import ModuleBase, is_module_type
+from dimos.core.module import ModuleBase, _module_hints, is_module_type
 from dimos.core.stream import IO, In, Out, Transport, TransportSpec
 from dimos.core.transport import PubSubTransport
 from dimos.spec.utils import Spec, is_spec
@@ -135,24 +134,7 @@ class BlueprintAtom:
         streams: list[StreamRef] = []
         module_refs: list[ModuleRef] = []
 
-        # Resolve annotations using namespaces from the full MRO chain so that
-        # In/Out behind TYPE_CHECKING + `from __future__ import annotations` work.
-        # Iterate reversed MRO so the most specific class's namespace wins when
-        # parent modules shadow names (e.g. spec.perception.Image vs sensor_msgs.Image).
-        globalns: dict[str, Any] = {}
-        for c in reversed(module.__mro__):
-            if c.__module__ in sys.modules:
-                globalns.update(sys.modules[c.__module__].__dict__)
-        try:
-            all_annotations = get_type_hints(module, globalns=globalns)
-        except Exception:
-            # Fallback to raw annotations if get_type_hints fails.
-            all_annotations = {}
-            for base_class in reversed(module.__mro__):
-                if hasattr(base_class, "__annotations__"):
-                    all_annotations.update(base_class.__annotations__)
-
-        for name, annotation in all_annotations.items():
+        for name, annotation in _module_hints(module).items():
             origin = get_origin(annotation)
             # Streams
             if origin in (In, Out, IO):
@@ -491,7 +473,7 @@ def config_defaults(module: type[ModuleBase]) -> dict[str, Any]:
 
     Defaults computed from other fields (``default_factory=lambda m: m["g"]...``) are left out.
     """
-    fields = get_type_hints(module)["config"].model_fields
+    fields = _module_hints(module)["config"].model_fields
     return {
         name: field.get_default(call_default_factory=True)
         for name, field in fields.items()

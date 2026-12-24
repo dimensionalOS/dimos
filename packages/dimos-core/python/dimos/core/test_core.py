@@ -12,15 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from io import BytesIO
+import sys
 from threading import Event
 import time
+from types import ModuleType
+from typing import Any, ForwardRef, TypeAlias
 
 import pytest
 from reactivex.disposable import Disposable
 
+from dimos.core import stream as ports
 from dimos.core.core import rpc
-from dimos.core.module import Module
-from dimos.core.stream import In, Out
+from dimos.core.module import Module, ModuleBase
+from dimos.core.stream import IO, In, Out
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -78,6 +83,260 @@ def test_mock_robot_publishes_after_restart(mocker):
         pose.clear()
         with robot:
             assert pose.wait(timeout=5.0)
+
+
+@pytest.mark.parametrize("port", [In, Out, IO])
+def test_stream_declaration_requires_a_message_type(port: type) -> None:
+    with pytest.raises(TypeError, match=rf"Broken\.frames.*{port.__name__}\["):
+        type("Broken", (Module,), {"__annotations__": {"frames": port}})
+
+
+@pytest.mark.parametrize("reference", ['"Out"', "ports.Out"])
+def test_bare_stream_with_an_unresolved_peer(reference: str) -> None:
+    annotations = {"peer": "Later", "frames": reference}
+    with pytest.raises(TypeError, match=r"Broken\.frames.*Out\["):
+        type("Broken", (Module,), {"__module__": __name__, "__annotations__": annotations})
+
+
+def test_streams_imported_only_for_type_checking(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Postponed annotations retain these names even when the imports never run.
+    any_type = Any
+    for name in ("In", "Out", "IO", "Any"):
+        monkeypatch.delitem(globals(), name)
+
+    class Relay(Module):
+        source: "In[int]"
+        result: "Out[Any]"
+        channel: "IO[bytes]"
+
+    assert Relay.source is Relay.result is Relay.channel is None
+    streams = Relay.blueprint().blueprints[0].streams
+    assert [(port.name, port.direction, port.type) for port in streams] == [
+        ("source", "in", int),
+        ("result", "out", any_type),
+        ("channel", "inout", bytes),
+    ]
+
+    class Broken(Module):
+        frames: "Out"
+        other: "Unresolved"
+
+    with pytest.raises(TypeError, match=r"Broken\.frames.*Out\["):
+        Broken.blueprint()
+
+
+def test_forward_reference_to_user_defined_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(globals(), "IO")
+
+    class Writer(Module):
+        frames: Out[int]
+        _io: "IO"
+
+    class IO:
+        pass
+
+    monkeypatch.setitem(globals(), "IO", IO)
+    (port,) = Writer.blueprint().blueprints[0].streams
+    assert (port.name, port.direction, port.type) == ("frames", "out", int)
+
+
+def test_type_only_io_preserves_existing_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(globals(), "IO")
+    monkeypatch.setattr(ModuleBase, "__init__", lambda self, config_args: None)
+
+    class Reader(Module):
+        handle: "IO[bytes]"
+        channel: "IO[bytes]"
+        bound: "ports.IO[bytes]"
+
+        def __init__(self) -> None:
+            self.handle = self.bound = BytesIO()
+            super().__init__()
+
+    reader = Reader()
+    assert isinstance(reader.handle, BytesIO)
+    assert isinstance(reader.channel, ports.IO)
+    assert isinstance(reader.bound, ports.IO)
+
+
+def test_stream_placeholder_does_not_shadow_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    image = ModuleType("image")
+    monkeypatch.setitem(globals(), "image", image)
+    monkeypatch.setattr(ModuleBase, "__init__", lambda self, config_args: None)
+
+    class Writer(Module):
+        image: "Out[image.Image]"
+
+    assert Writer.image is None
+    with pytest.raises(AttributeError, match="Image"):
+        Writer.blueprint()
+    with pytest.raises(AttributeError, match="Image"):
+        Writer()
+    monkeypatch.setitem(vars(image), "Image", bytes)
+    (port,) = Writer.blueprint().blueprints[0].streams
+    assert (port.name, port.direction, port.type) == ("image", "out", bytes)
+    output = Writer().image
+    assert isinstance(output, Out)
+    assert output.type is bytes
+
+
+def test_inherited_stream_with_missing_payload_names() -> None:
+    class Writer(Module):
+        Output = Out
+        frames: "Output[dict[Key, Value]]"
+        peer: "Unresolved"
+
+    class Child(Writer):
+        pass
+
+    assert Writer.frames is Child.frames is None
+    with pytest.raises(NameError, match="Key"):
+        Child.blueprint()
+    with pytest.raises(NameError, match="Key"):
+        Child.io()
+
+
+def test_unresolved_stream_message_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Writer(Module):
+        frames: Out["Frame"]
+        count: Out[int]
+
+    class PostponedWriter(Writer):
+        frames: 'Out["Frame"]'
+
+    for writer in (Writer, PostponedWriter):
+        with pytest.raises(NameError, match="Frame"):
+            writer.blueprint()
+
+    class Frame:
+        pass
+
+    monkeypatch.setitem(globals(), "Frame", Frame)
+    for writer in (Writer, PostponedWriter):
+        streams = writer.blueprint().blueprints[0].streams
+        assert [(port.name, port.type) for port in streams] == [("frames", Frame), ("count", int)]
+
+
+@pytest.mark.parametrize("alias", [Out, "Out", ForwardRef("Out")])
+@pytest.mark.parametrize("peer", ["int", "DefinedLater"])
+def test_class_local_bare_stream_shadows_global(
+    monkeypatch: pytest.MonkeyPatch, peer: str, alias: type | str | ForwardRef
+) -> None:
+    monkeypatch.setitem(globals(), "Port", In[int])
+    with pytest.raises(TypeError, match=r"Broken\.frames.*Out\["):
+
+        class Broken(Module):
+            Port = alias
+            frames: "Port"
+            other: peer
+
+
+@pytest.mark.parametrize("peer", ["int", "DefinedLater", "local.Missing"])
+def test_bare_stream_from_a_lazy_export(peer: str) -> None:
+    exports = ModuleType("exports")
+    exports.__getattr__ = {"Output": Out}.__getitem__
+    with pytest.raises(TypeError, match=r"Broken\.frames.*Out\["):
+
+        class Broken(Module):
+            local = exports
+            other: peer
+            frames: "local.Output"
+
+
+if sys.version_info >= (3, 12):
+
+    @pytest.mark.parametrize("other", ["int", "Unresolved"])
+    def test_inherited_stream_keeps_declaring_type_parameter(other: str) -> None:
+        # Keep the class syntax parseable on Python 3.10 and 3.11.
+        namespace = {"__name__": __name__, "Module": Module, "other": other}
+        exec(
+            "class Writer[Payload](Module):\n"
+            "    metadata: other\n"
+            "    frames: 'Out[Payload]'\n"
+            "class Child(Writer[int]): pass",
+            namespace,
+        )
+        writer = namespace["Writer"]
+        (payload,) = writer.__type_params__
+        for declaration in (writer, namespace["Child"]):
+            (port,) = declaration.blueprint().blueprints[0].streams
+            assert (port.name, port.direction, port.type) == ("frames", "out", payload)
+
+
+if sys.version_info >= (3, 14):
+
+    def test_stream_with_a_deferred_peer() -> None:
+        class Writer(Module):
+            peer: Later
+            frames: Out[int]
+
+        class Later:
+            pass
+
+        (port,) = Writer.blueprint().blueprints[0].streams
+        assert (port.name, port.type) == ("frames", int)
+
+
+class DelayedWriter(Module):
+    Output = Out
+    peer: "DelayedPeer"
+    frames: "Output[int]"
+
+
+class DelayedPeer:
+    pass
+
+
+def test_class_local_typed_streams_shadow_globals_in_subclasses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(globals(), "Port", In)
+    monkeypatch.setitem(globals(), "OutputRef", In)
+
+    class Writer(DelayedWriter):
+        local = ports
+        data: "local.In[DelayedPeer]"
+        Port: TypeAlias = "Out[int]"
+        values: "Port"
+        OutputRef = ForwardRef("Out[int]")
+        forwarded: "OutputRef"
+
+    class Child(Writer):
+        pass
+
+    assert Writer.data is Child.data is Child.frames is None
+    assert Writer.values is Child.values is Writer.forwarded is Child.forwarded is None
+
+
+@pytest.mark.parametrize("peer", ["int", "DefinedLater"])
+def test_inherited_stream_alias_uses_declaring_module(
+    monkeypatch: pytest.MonkeyPatch, peer: str
+) -> None:
+    parent = ModuleType("port_declarations")
+    monkeypatch.setitem(sys.modules, parent.__name__, parent)
+    monkeypatch.setitem(vars(parent), "Port", Out)
+    monkeypatch.setitem(globals(), "Port", In[int])
+
+    class Declarations:
+        __module__ = parent.__name__
+        frames: "Port"
+        data: "Port[str]"
+
+    with pytest.raises(TypeError, match=r"Broken\.frames.*Out\["):
+
+        class Broken(Declarations, Module):
+            other: peer
+
+    class Writer(Declarations, Module):
+        frames: "Port"
+        other: peer
+
+    assert Writer.frames is Writer.data is None
+    streams = Writer.blueprint().blueprints[0].streams
+    assert [(port.name, port.direction, port.type) for port in streams] == [
+        ("frames", "in", int),
+        ("data", "out", str),
+    ]
 
 
 def test_classmethods(navigation) -> None:
