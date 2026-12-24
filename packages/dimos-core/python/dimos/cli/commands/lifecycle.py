@@ -30,19 +30,23 @@ import typer
 
 from dimos.cli.commands.record import stop_recorders
 from dimos.cli.environment import clear_cli_dotenv, set_domain_env
-from dimos.constants import CONFIG_DIR, LOG_DIR
+from dimos.constants import CONFIG_DIR, LOG_DIR, RUN_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
+from dimos.core.coordination.process_lifecycle import has_run_processes
 from dimos.core.daemon import (
     DAEMON_STATUS_FD_ENV,
+    detach_stdio,
     fork_daemon,
     read_daemon_status,
-    redirect_stdio_to_devnull,
     run_coordinator,
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
+from dimos.core.log_pruning import prune_logs_in_background
 from dimos.core.packages import install_command, missing_package
-from dimos.core.run_registry import get_most_recent, is_pid_alive, list_runs, stop_entry
+from dimos.core.process_output import close_output
+from dimos.core.run_registry import get_most_recent, list_runs, stop_entry
+from dimos.core.run_state import RunState
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
 
@@ -89,6 +93,7 @@ def _run_registered(
         entry.save()
         if on_ready is not None:
             on_ready(coordinator)
+        prune_logs_in_background(Path(entry.log_dir).parent)
 
     try:
         run_coordinator(
@@ -145,7 +150,7 @@ def _run_hosted(
     overrides: Mapping[str, Any],
     global_overrides: Mapping[str, Any],
 ) -> None:
-    """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C or SIGTERM."""
+    """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C, SIGTERM or a hangup."""
     import threading
 
     from dimos.core.transport_factory import zenoh_prefix
@@ -170,6 +175,19 @@ def _run_hosted(
     tag_sets = [p.tags for p in blueprint.hosted_placements if p.tags]
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+
+    def hangup(*_: object) -> None:
+        # A shell sends one more as it exits.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        # The terminal is gone, and a print() to it raises. The fragments still log as they stop.
+        detach_stdio(or_devnull=True)
+        # As Ctrl-C does, this also ends the wait for the Hosts and for a fragment that is
+        # starting. Nothing is started for an operator who is gone.
+        raise KeyboardInterrupt
+
+    # Under nohup it stays ignored.
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, hangup)
     # The fragments run in the run's own domain, as clients of their Host's router. So does a recorder,
     # on this board's Host when it has one, so the streams made here are recorded without leaving it.
     domain = global_config.model_copy(update={"domain_id": entry.run_id})
@@ -195,6 +213,7 @@ def _run_hosted(
                     typer.echo(f"{host:>16}  {module}")
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
+                prune_logs_in_background(Path(entry.log_dir).parent)
                 served = None
                 if global_config.serve_coordinator_rpc:
                     global_config.update(transport="zenoh", domain_id=entry.run_id)
@@ -283,7 +302,7 @@ def run(
         check_module_dependencies,
         stream_name_types,
     )
-    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, process_identity
     from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
     from dimos.core.transport_factory import session_config, zenoh_prefix
     from dimos.experimental.memory.rust_cli_recorder import (
@@ -464,6 +483,7 @@ def run(
         domain_id=effective_domain_id,
         cwd=run_cwd,
         domain_pinned_by_blueprint=domain_pinned_by_blueprint,
+        pid_identity=process_identity(os.getpid()),
     )
     # The build applies these values anyway. The recorder needs them now, to reach the run's session.
     global_config.update(**parsed_config.global_config_values())
@@ -519,8 +539,10 @@ def run(
 
         def ready(coordinator: ModuleCoordinator) -> None:
             nonlocal started
-            # Workers dup2 /dev/null over the terminal fds they inherited.
+            # Workers let go of the terminal they inherited, and print to files.
             coordinator.suppress_console()
+            # Before the status, so that the launcher can report a failure.
+            detach_stdio()
             write_daemon_status(
                 status_fd,
                 {
@@ -532,10 +554,8 @@ def run(
                 },
             )
             os.close(status_fd)
-            redirect_stdio_to_devnull()
             started = True
 
-        entry.pid = os.getpid()
         try:
             # The launcher's exit released the pre-fork cache-usage marker (shared
             # flock); hold a fresh one for the daemon's lifetime.
@@ -552,6 +572,7 @@ def run(
                 startup_error = f"{type(exc).__name__}: {exc}"
             write_daemon_status(status_fd, {"ok": False, "error": startup_error})
             sys.stderr.flush()
+            close_output()
             # os._exit: never unwind the launcher's typer/atexit state in a
             # forked image.
             os._exit(1)
@@ -581,25 +602,45 @@ def _print_other_domain_runs(others: list[RunEntry], *, err: bool = False) -> No
         )
 
 
-def _print_run_status(entry: RunEntry) -> None:
+def _age(since: str) -> str:
+    """How long ago an ISO time was, as `7m 30s` or `3h 22m`."""
     try:
-        started = datetime.fromisoformat(entry.started_at)
-        age = datetime.now(timezone.utc) - started
-        hours, remainder = divmod(int(age.total_seconds()), 3600)
-        minutes, seconds = divmod(remainder, 60)
-        uptime = f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m {seconds}s"
-    except Exception:
-        uptime = "unknown"
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(since)
+    except (TypeError, ValueError):
+        return "unknown"
+    hours, remainder = divmod(int(age.total_seconds()), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}h {minutes}m" if hours > 0 else f"{minutes}m {seconds}s"
 
+
+def _print_run_status(entry: RunEntry) -> bool:
+    """Print what is known about a run. False if one of its workers died."""
     typer.echo(f"  Run ID:    {entry.run_id}")
     _print_process_details(entry.pid, entry.mcp_url, entry.domain_id)
     typer.echo(f"  Blueprint: {entry.blueprint}")
-    typer.echo(f"  Uptime:    {uptime}")
+    typer.echo(f"  Uptime:    {_age(entry.started_at)}")
     typer.echo(f"  Log:       {entry.log_dir}")
     from dimos.experimental.memory.rust_cli_recorder import recorder_state, run_recorders
 
     for recorder in run_recorders(entry):
         typer.echo(f"  Recorder:  {recorder_state(recorder)}, PID {recorder.pid}, {recorder.path}")
+
+    if entry.domain_id == entry.run_id:
+        # A hosted run. Its fragments on other machines keep their state there.
+        typer.echo("  Workers:   checked only for the fragments that log to this folder")
+    dead = [
+        (state.host, worker, worker.exit)
+        for state in RunState.load_all(Path(entry.log_dir))
+        for worker in state.workers
+        if worker.exit
+    ]
+    for host, worker, how in dead:
+        where = f"PID {worker.pid}, Host {host}" if host else f"PID {worker.pid}"
+        typer.echo(
+            f"  Dead:      worker {worker.id} ({where}), {how.cause},"
+            f" {_age(how.time)} ago, modules: {', '.join(worker.modules) or 'none'}"
+        )
+    return not dead
 
 
 def _argv_has_domain_flag(argv: list[str]) -> bool:
@@ -617,16 +658,22 @@ def status(
         False, "--all", "-a", help="Show all running DimOS instances across all domains"
     ),
 ) -> None:
-    """Show the running DimOS instance for the active domain, or all running instances."""
+    """Show the running DimOS instance for the active domain, or all running instances.
+
+    Exits with status 1 if a worker of a shown run died.
+    """
     if all_runs:
         entries = list_runs(alive_only=True)
         if not entries:
             typer.echo("No running DimOS instance")
             return
+        healthy = True
         for idx, run_entry in enumerate(entries):
             if idx:
                 typer.echo("")
-            _print_run_status(run_entry)
+            healthy &= _print_run_status(run_entry)
+        if not healthy:
+            raise typer.Exit(1)
         return
 
     include_legacy = "domain_id" not in global_config.model_fields_set
@@ -645,7 +692,8 @@ def status(
         typer.echo("No running DimOS instance")
         return
 
-    _print_run_status(entry)
+    if not _print_run_status(entry):
+        raise typer.Exit(1)
 
 
 def stop(
@@ -674,8 +722,10 @@ def stop(
 
     sig_name = "SIGKILL" if force else "SIGTERM"
     typer.echo(f"Stopping {entry.run_id} (PID {entry.pid}) with {sig_name}...")
-    msg, _ok = stop_entry(entry, force=force)
-    typer.echo(f"  {msg}")
+    msg, ok = stop_entry(entry, force=force)
+    typer.echo(f"  {msg}", err=not ok)
+    if not ok:
+        raise typer.Exit(1)
     stop_recorders(entry, force=force)
 
 
@@ -757,16 +807,19 @@ def restart(
         # A CLI started with python -m already uses module lookup.
         command = [sys.executable, "-m", "dimos.cli.entry"]
     argv = [*command, *entry.original_argv[1:]]
-    old_pid = entry.pid
 
     typer.echo(f"Restarting {entry.run_id} ({entry.blueprint})...")
-    msg, _ok = stop_entry(entry, force=force)
-    typer.echo(f"  {msg}")
+    msg, ok = stop_entry(entry, force=force)
+    typer.echo(f"  {msg}", err=not ok)
+    if not ok:
+        raise typer.Exit(1)
 
-    # Wait for the old process to fully exit so ports are released.
-    for _ in range(20):  # up to 2s
-        if not is_pid_alive(old_pid):
-            break
+    # After SIGKILL the watchdog may still be stopping hardware in the old workers.
+    deadline = time.monotonic() + RUN_SHUTDOWN_TIMEOUT
+    while entry.is_alive() or has_run_processes(entry.run_id):
+        if time.monotonic() >= deadline:
+            typer.echo(f"Cannot restart: processes from {entry.run_id} are still running", err=True)
+            raise typer.Exit(1)
         time.sleep(0.1)
 
     # Preserve the run's original working directory and domain ID so restarting from

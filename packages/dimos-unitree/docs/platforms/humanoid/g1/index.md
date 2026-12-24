@@ -52,7 +52,9 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 #### Notes
 
-For DDS dependencies, follow the [DDS setup guide](/packages/dimos-core/docs/usage/transports/dds.md). The installer does not provision every robot SDK. The SDK of Unitree is the extra `dds` of `dimos-unitree`: in a checkout, add it with `uv sync --package dimos-unitree --extra dds --inexact`. The G1 computer is Linux arm64, so the guide has you build CycloneDDS 11.1.0 and point `CYCLONEDDS_HOME` at it. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimos.
+The G1 computer runs Linux arm64. Follow the [DDS setup guide](/packages/dimos-core/docs/usage/transports/dds.md#linux-arm64) to build the matching CycloneDDS C library and set `CYCLONEDDS_HOME`. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimOS.
+
+For the guide's sync step, run `uv sync --package dimos-unitree --extra dds --inexact` to install the Unitree SDK as well.
 
 ## 3. Get the G1 in Sport Mode
 

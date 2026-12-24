@@ -64,6 +64,7 @@ class SemanticSearch(MemoryModule):
 
     @skill
     def search(self, query: str) -> PoseStamped:
+        """Return the recorded pose of a camera image matching the text query."""
         assert self.model is not None and self.embeddings is not None, (
             "SemanticSearch.search() called before start()"
         )
