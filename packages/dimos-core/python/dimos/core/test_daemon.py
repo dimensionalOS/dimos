@@ -1002,7 +1002,12 @@ def test_run_coordinator_serves_and_leaves_the_registry_alone(
         )
 
     build.assert_called_once_with(
-        "bp", "cfg", reserve_rpc_name="runs/x", module_rpc_namespace=None, remote_module_refs=None
+        "bp",
+        "cfg",
+        reserve_rpc_name="runs/x",
+        check_startup=mock.ANY,
+        module_rpc_namespace=None,
+        remote_module_refs=None,
     )
     coordinator.start_rpc_service.assert_called_once_with(name="runs/x")
     watchdog.assert_called_once_with("run-x", log_dir=str(tmp_path))

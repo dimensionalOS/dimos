@@ -201,6 +201,15 @@ def run_coordinator(
     before_build = signal.getsignal(signal.SIGHUP)
     if before_build != signal.SIG_IGN:
         signal.signal(signal.SIGHUP, note_hangup)
+
+    def check_startup() -> None:
+        # A blocked SIGHUP stays pending unless a different thread received it.
+        if before_build != signal.SIG_IGN and (hangups or signal.SIGHUP in signal.sigpending()):
+            if not hangups:
+                detach_stdio(or_devnull=True)
+            logger.info("Received signal, shutting down", signal=signal.SIGHUP, run_id=run_id)
+            raise RuntimeError("shutdown requested during startup")
+
     # A child process does not inherit a handler. It inherits the blocked signal of the
     # thread that starts it. A hangup would kill the forkserver, which starts with the first
     # worker. Every worker then reads as exited, and the coordinator would not wait for them
@@ -214,6 +223,7 @@ def run_coordinator(
             blueprint,
             config,
             reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
+            check_startup=check_startup,
             module_rpc_namespace=module_rpc_namespace,
             remote_module_refs=remote_module_refs,
         )

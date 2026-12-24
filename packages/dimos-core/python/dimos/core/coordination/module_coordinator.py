@@ -402,21 +402,39 @@ class ModuleCoordinator(Resource):
             self.stop()
             raise
 
-    def start_all_modules(self) -> dict[str, float]:
+    def start_all_modules(
+        self, check_startup: Callable[[], None] | None = None
+    ) -> dict[str, float]:
         """Start every deployed module in parallel and return each start() duration in seconds."""
         modules = list(self._deployed_modules.items())
         if not modules:
             raise ValueError("No modules deployed. Call deploy() before start_all_modules().")
 
-        durations: dict[str, float] = {}
+        # A start RPC may wait for hardware for minutes. On a hangup the workers
+        # must be shut down without waiting for those calls or joining their threads.
+        def start(module: ModuleProxyProtocol, duration: Future[float]) -> None:
+            try:
+                t0 = time.perf_counter()
+                module.start()
+                duration.set_result(time.perf_counter() - t0)
+            except BaseException as error:
+                duration.set_exception(error)
 
-        def start(item: tuple[str, ModuleProxyProtocol]) -> None:
-            name, module = item
-            t0 = time.perf_counter()
-            module.start()
-            durations[name] = time.perf_counter() - t0
-
-        safe_thread_map(modules, start)
+        pending: dict[str, Future[float]] = {}
+        for name, module in modules:
+            pending[name] = Future()
+            threading.Thread(target=start, args=(module, pending[name]), daemon=True).start()
+        if check_startup is not None:
+            while wait(pending.values(), timeout=0.1).not_done:
+                check_startup()
+        else:
+            wait(pending.values())
+        errors = [
+            exc for call in pending.values() if isinstance(exc := call.exception(), Exception)
+        ]
+        if errors:
+            raise ExceptionGroup("Module startup failed", errors)
+        durations = {name: call.result() for name, call in pending.items()}
 
         self._send_on_system_modules()
         return durations
@@ -537,6 +555,7 @@ class ModuleCoordinator(Resource):
         parsed_config: ParsedBlueprintConfig | None = None,
         *,
         reserve_rpc_name: str | None = None,
+        check_startup: Callable[[], None] | None = None,
         module_rpc_namespace: str | None = None,
         remote_module_refs: Mapping[tuple[str, str], tuple[type[ModuleBase] | frozenset[str], str]]
         | None = None,
@@ -589,7 +608,9 @@ class ModuleCoordinator(Resource):
             t2 = time.perf_counter()
             coordinator.build_all_modules()
             t3 = time.perf_counter()
-            start_durations = coordinator.start_all_modules()
+            if check_startup is not None:
+                check_startup()
+            start_durations = coordinator.start_all_modules(check_startup)
             t4 = time.perf_counter()
         except BaseException:
             # The caller never gets a coordinator to stop, so stop it here.

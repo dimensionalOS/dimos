@@ -113,7 +113,7 @@ def test_a_hangup_stops_the_modules_next_to_a_worker_that_does_not_answer(
         assert run.records(STOP_BEGINS, module="Faulty") == []
 
 
-def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) -> None:
+def test_a_hangup_stops_modules_while_another_is_still_starting(tmp_path: Path) -> None:
     ready = tmp_path / "ready"
     flags = ("--slowstart.start-when-file-exists", str(ready))
     with terminal_run(tmp_path, "demo-faults", *flags, started=False) as run:
@@ -123,6 +123,7 @@ def test_a_hangup_during_the_start_stops_the_modules_after_it(tmp_path: Path) ->
             message="The modules did not begin to start",
         )
         run.hang_up()
+        run.wait_for_record(STOP_ENDS, timeout=5, module="Ticker")
         ready.touch()
         run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
 
