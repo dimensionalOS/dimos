@@ -140,6 +140,11 @@ When `--daemon` is used, the process:
 2. Runs a health check (polls worker PIDs)
 3. Forks to background, writes a run registry entry
 4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
+5. Lets go of the terminal. From then on, what a process prints goes to its own file in the log folder of the run. See [`dimos log`](#dimos-log).
+
+A run stops its modules before it exits. That holds for Ctrl-C, for SIGTERM (`dimos stop`) and for SIGHUP. A foreground run gets SIGHUP when its terminal goes away, for example when an SSH connection drops. For the rest of the stop it prints to the files of a daemon. Under `nohup` it keeps running.
+
+If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. The watchdog gives workers up to 50 s to finish cleanup after the main process dies. This allows a motor command already in progress to finish before power-off.
 
 #### Adding a New Blueprint
 
@@ -256,7 +261,19 @@ dimos status [--all]
 |--------|-------------|
 | `--all`, `-a` | Show all running dimOS instances across all domains |
 
-Reads the run registry, verifies each PID is alive, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
+Reads the run registry, verifies that each PID is alive and still belongs to the run, and displays the run ID, PID, domain, blueprint name, uptime, and log path. If a stack provides an MCP server, its full endpoint URL is also shown. It also lists each Rust recorder of a run as `recording`, `finishing`, `finished` or `dead`, with its PID and file.
+
+A worker process that exited without being asked to is listed as `Dead:`, with its PID, the signal or exit code, and its modules. `dimos status` then exits with status 1:
+
+```
+  Dead:      worker 1 (PID 733015), SIGSEGV, 0m 12s ago, modules: Faulty
+```
+
+`main.jsonl` has the same exit as a `Worker died` record. A worker that was replaced, for example by a restart of its module, is no longer listed. The list comes from `state.json` in the log folder of the run, so it does not need a coordinator that answers.
+
+The modules are listed by the name they were deployed under: the instance name, or the class name of a module without one.
+
+For a hosted run, each fragment writes `state-<host id>.json` to the log folder of its Host. `dimos status` reads the files in the log folder of the machine it runs on, and says so in a `Workers:` line. It does not see a worker that died on another machine.
 
 ### `dimos stop`
 
@@ -270,7 +287,11 @@ dimos stop [--force]
 |--------|-------------|
 | `--force`, `-f` | Immediate SIGKILL (skip graceful SIGTERM) |
 
-Default behavior: send SIGTERM and wait up to 30s before SIGKILL. This gives workers time to finish cleanup. Cleans up the run registry entry.
+By default, `dimos stop` sends SIGTERM and waits up to 70 s before SIGKILL. Workers have 10 s to acknowledge shutdown and then up to 50 s for cleanup. The remaining time covers escalation and coordinator cleanup. The command removes the run registry entry.
+
+If an older entry has no process identity, `dimos stop` and `dimos restart` leave the process and entry alone. A PID and a wall-clock timestamp cannot identify the original process after a reboot.
+
+A registry entry can outlive its run, for example after a power cut, and its PID can then belong to another process. `dimos stop` sends no signal to a process that it cannot verify to be the run. It prints why and exits with status 1. `dimos restart` does the same.
 
 If the run has Rust recorders, `dimos stop` then waits for each to finish its file, with no time limit, and prints the file. With `--force` it kills them, which leaves their files unfinished.
 
@@ -339,6 +360,27 @@ All processes (main + workers) write to the same `main.jsonl`. Filter by module:
 ```bash
 dimos log --json | jq 'select(.logger | contains("RerunBridge"))'
 ```
+
+`main.jsonl` holds only log records. What the processes of a daemon print is in the same folder,
+in `stdio-coordinator.log` and one `stdio-worker-<id>.log` per worker. Look there for `print()`
+output, Python warnings, uncaught exceptions of threads, and crash messages of native code. The
+`Deployed module.` records of `main.jsonl` give the `worker_id` of each module. `dimos log` does
+not show these files.
+
+A small writer process reads each worker's or coordinator's output from a local socket. It drains
+queued output even if the worker crashes. Before writing to a file at its 20 MiB limit, the writer
+copies the last 20 MiB to `stdio-<name>.log.1` and starts the file over. If the socket fills, a
+write can wait up to 100 ms. During shutdown a full socket drops output immediately so stop
+hooks can finish.
+If a writer exits unexpectedly, `main.jsonl` records the affected filename and exit code.
+A foreground run prints to the terminal and has no such files, unless its terminal goes away.
+
+A run that is ready deletes old logs in the background. Only run folders containing `main.jsonl`
+or a numbered backup such as `main.jsonl.1` qualify. A folder goes when nothing in it changed
+for 14 days. After that the oldest folders go
+until the rest is under 2 GB. The folder of a live run and any folder containing MCAP, SQLite
+or Rerun recordings stay and do not count toward the limit. A folder that changed in the last hour stays too, because its run may be starting.
+`dimos log` no longer finds a deleted run. A Host does the same when it starts a fragment.
 
 ### `dimos list`
 
@@ -565,7 +607,10 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 
 | Path | Contents |
 |------|----------|
-| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Cleaned up when processes exit. |
-| `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers) |
+| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and ends the processes of that run. They get 50 s to stop their modules. |
+| `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers). A later run deletes the folder after 14 days, or sooner when the logs pass 2 GB |
+| `dimos_<time>_<pid>.jsonl` in the same `logs` folder | Structured logs of a command outside a run, when it logged something. A run deletes the file after 7 days |
+| `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints, or of a foreground run after its terminal went away |
+| `state.json` next to `main.jsonl`, or `state-<host id>.json` for a fragment of a hosted run | The workers of the run: ID, PID, modules, and how a worker died. Rewritten when they change |
 | `.env` in the checkout and in the working directory | Local config overrides (`ROBOT_IP=192.168.123.161`) |
 | The checkout, or `~/.local/state/dimos/` (installed package) | Files given by a relative path or a bare name: a recorder's `db_path`, a map saved with `map_file`. Also `assets/teleop_certs/` and the SpatialMemory database in `assets/output/` |

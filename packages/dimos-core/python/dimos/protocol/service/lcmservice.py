@@ -20,7 +20,6 @@ import os
 import platform
 import selectors
 import threading
-import traceback
 from typing import Any, ClassVar
 
 import lcm as lcm_mod
@@ -186,9 +185,8 @@ class LCMService(Service):
                             if self.l is None:
                                 break
                             self.l.handle_timeout(0)
-                except Exception as e:
-                    stack_trace = traceback.format_exc()
-                    print(f"Error in LCM handling: {e}\n{stack_trace}")
+                except Exception:
+                    logger.exception("Error in LCM handling")
                 if not primed:
                     # Signal start() only after one full poll cycle, so callers
                     # don't race the first handle_timeout dispatch.

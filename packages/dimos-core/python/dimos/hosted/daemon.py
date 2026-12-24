@@ -37,6 +37,8 @@ from dimos.constants import LOG_DIR
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprint_config.values import normalize_global_keys
 from dimos.core.daemon import run_coordinator
+from dimos.core.log_pruning import prune_logs_in_background
+from dimos.core.run_state import set_state_host
 from dimos.hosted.config import HostConfig
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.protocol import (
@@ -277,6 +279,8 @@ class HostDaemon:
                 self._fail_locked(deployment, error)
             else:
                 deployment.state = "running"
+                # A Host can run for months, and no `dimos run` may ever start on its machine.
+                prune_logs_in_background(self._log_root)
             return self._status_locked(fragment.run_id)
 
     def status(self, run_id: str) -> DeploymentStatus:
@@ -410,6 +414,7 @@ def _run_fragment(
 ) -> None:
     """Run one fragment as zenoh clients of ``router``, teeing output onto ``log_key``."""
     set_run_log_dir(log_dir)
+    set_state_host(fragment.host_id)
     try:
         if log_key is not None and router is not None:
             _publish_output(log_key, router)
