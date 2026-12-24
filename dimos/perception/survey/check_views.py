@@ -33,7 +33,7 @@ from dimos.perception.survey.alignment import Alignment
 from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.landmarks import CameraView
 from dimos.perception.survey.planes import cameras
-from dimos.perception.survey.prepare import basis_hashes
+from dimos.perception.survey.prepare import arc_camera, basis_hashes
 from dimos.perception.survey.video import Clip, extract_views, sha256, thumbnail
 
 
@@ -176,7 +176,9 @@ def check_views(
             refs = [registered[i] for i in np.argsort(distance)[:neighbors]]
             view, results[frame.image] = _localize(pc, image, refs, model, db, extractor, matcher)
             if view is not None:
-                checks[frame.image] = transform.camera(view)
+                checks[frame.image] = arc_camera(
+                    transform.camera(view), frame.frame_index, source["alignment"].get("arcs", [])
+                )
 
     # A review folder also contains the fit views for stereo comparisons.
     for frame in fit.frames:

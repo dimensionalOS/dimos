@@ -16,19 +16,30 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.alignment import Alignment, fit_alignment, propose_alignment
 from dimos.perception.survey.calibration import Anchors, MetricFrame, PhotoSet, calibrate
-from dimos.perception.survey.landmarks import Name, Pixel, Reconstruction, Vec3, triangulate
+from dimos.perception.survey.landmarks import (
+    CameraView,
+    Name,
+    Pixel,
+    Point,
+    Reconstruction,
+    Vec3,
+    _project,
+    triangulate,
+)
 from dimos.perception.survey.lidar import Rig, read_lidar
 from dimos.perception.survey.planes import cameras, sparse_tracks
 from dimos.perception.survey.stereo import stereo_samples
@@ -43,6 +54,69 @@ class Tie(BaseModel):
     pixels: dict[str, Pixel] = Field(min_length=3)
 
 
+class CameraArc(BaseModel):
+    """One connected part of a drifting camera track tied to fixed survey landmarks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    first: int = Field(ge=0)
+    last: int = Field(ge=0)
+    fit: dict[Name, Tie] = Field(min_length=3)
+
+
+def align_arc(
+    arc: CameraArc, views: dict[str, CameraView], indices: dict[str, int]
+) -> dict[str, Any]:
+    """Fit one similarity from metric points to the distorted pixels of an entire camera arc."""
+    marks = [
+        (label, name, tie.lidar_m, xy)
+        for label, tie in arc.fit.items()
+        for name, xy in tie.pixels.items()
+    ]
+    if any(
+        name not in views or not arc.first <= indices[name] <= arc.last for _, name, _, _ in marks
+    ):
+        raise ValueError("Each observation must be a registered fit view in its camera arc")
+    cameras = [views[name] for _, name, _, _ in marks]
+    points = np.array([xyz for _, _, xyz, _ in marks])
+    pixels = np.array([xy for _, _, _, xy in marks])
+    if np.linalg.matrix_rank(points - points.mean(axis=0)) < 2:
+        raise ValueError("Use non-collinear arc landmarks")
+
+    def errors(x: Point) -> Point:
+        # Apply the inverse to the landmarks, leaving measured optics unchanged.
+        local = Rotation.from_rotvec(x[:3]).inv().apply(points - x[3:6]) / np.exp(x[6])
+        return np.asarray(_project(cameras, local) - pixels, dtype=np.float64).ravel()
+
+    start = np.zeros(7)
+    result = least_squares(errors, start, loss="soft_l1")
+    if not result.success or np.linalg.matrix_rank(result.jac) < 7:
+        raise ValueError("Cannot determine a camera arc similarity from these observations")
+    x = result.x
+    correction = Alignment(
+        rotation_xyzw=Rotation.from_rotvec(x[:3]).as_quat().tolist(),
+        translation_m=x[3:6].tolist(),
+        scale=float(np.exp(x[6])),
+    )
+    before, after = (np.linalg.norm(r.reshape(-1, 2), axis=1) for r in (errors(start), result.fun))
+    return dict(
+        first=arc.first,
+        last=arc.last,
+        correction=correction.model_dump(),
+        observations=[
+            dict(label=k, view=name, before_px=float(before[i]), after_px=float(after[i]))
+            for i, (k, name, _, _) in enumerate(marks)
+        ],
+    )
+
+
+def arc_camera(view: CameraView, index: int, arcs: list[dict[str, Any]]) -> CameraView:
+    """Apply the exact same fixed correction to fit and reserved cameras."""
+    for arc in arcs:
+        if arc["first"] <= index <= arc["last"]:
+            return Alignment.model_validate(arc["correction"]).camera(view)
+    return view
+
+
 class Calibration(BaseModel):
     """Optional independent evidence. Use fit ties, a surveyed tag pose, or level matching."""
 
@@ -52,6 +126,7 @@ class Calibration(BaseModel):
     lidar_from_tag: Alignment | None = None
     fit: dict[Name, Tie] = Field(default_factory=dict)
     check: dict[Name, Tie] = Field(default_factory=dict)
+    arcs: tuple[CameraArc, ...] = ()
     rig: Rig | None = None
     map_stream: str | None = None
 
@@ -91,7 +166,9 @@ def _metric_frame(frame: MetricFrame, transform: Alignment) -> MetricFrame:
 def _align(
     capture: Path, model: Reconstruction, points: np.ndarray, plan: Calibration
 ) -> tuple[PhotoSet, dict[str, Any]]:
-    if plan.fit.keys() & plan.check.keys():
+    if plan.fit.keys() & plan.check.keys() or any(
+        arc.fit.keys() & plan.check.keys() for arc in plan.arcs
+    ):
         raise ValueError("Use different static features for fitting and checking")
     ties = plan.fit | plan.check
     if len({t.lidar_m for t in ties.values()}) != len(ties):
@@ -138,7 +215,7 @@ def _align(
 
     tree = cKDTree(points)
     distances = tree.query(transform.apply(tracks))[0]
-    report = {
+    report: dict[str, Any] = {
         "method": method,
         "lidar_from_sfm": transform.model_dump(),
         "alternatives": alternatives,
@@ -160,6 +237,16 @@ def _align(
         },
     }
     views = {name: transform.camera(view) for name, view in model.views.items()}
+    if plan.arcs:
+        clip = Clip.model_validate_json((capture / "clip.json").read_bytes())
+        indices = {f.image: f.frame_index for f in clip.frames}
+        arcs = sorted(plan.arcs, key=lambda arc: arc.first)
+        if any(a.last >= b.first for a, b in pairwise(arcs)):
+            raise ValueError("Choose disjoint camera arcs")
+        report["arcs"] = [align_arc(arc, views, indices) for arc in arcs]
+        views = {
+            name: arc_camera(view, indices[name], report["arcs"]) for name, view in views.items()
+        }
     return PhotoSet(
         frame=_metric_frame(frame, transform) if frame else None,
         clip_sha256=model.clip_sha256,
@@ -211,7 +298,7 @@ def prepare(
     photos, alignment = _align(capture, model, points, plan)
     np.save(output / "points.npy", points)
     (output / "photos.json").write_text(photos.model_dump_json(indent=2) + "\n")
-    report = {
+    report: dict[str, Any] = {
         "video_sha256": model.video_sha256,
         "lidar_sha256": sha256(lidar),
         "camera_sha256": photos.camera_sha256,
