@@ -188,6 +188,15 @@ class LCMTransport(PubSubTransport[T]):
 
         self.lcm.publish(self.topic, msg)
 
+    def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
+        # A slow drive encoder must not hold up the watchdog's stop.
+        encoded = self.lcm.encode(cast("DimosMsg", value), self.topic)
+        with stream._send_lock:
+            if not cancelled():
+                if not self._started:
+                    self.start()
+                self.lcm.publish_bytes(self.topic, encoded)
+
     def subscribe(
         self, callback: Callable[[T], Any], selfstream: Stream[T] | None = None
     ) -> Callable[[], None]:

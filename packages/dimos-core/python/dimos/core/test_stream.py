@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.core.coordination.python_worker import Actor
@@ -29,6 +30,7 @@ from dimos.core.stream import In, Out, RemoteOut, Transport
 from dimos.core.testing import MockRobotClient
 from dimos.core.transport import LCMTransport, pLCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.utils import callback_guard
@@ -457,3 +459,33 @@ def test_a_cancelled_drive_waiting_for_the_transport_is_skipped() -> None:
     finally:
         unsubscribe()
     assert sent == [0]
+
+
+def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(mocker: MockerFixture) -> None:
+    transport = LCMTransport[Twist]("speed", Twist)
+    stream = Out(Twist, "speed", transport=transport)
+    encoding, resume, stopped = threading.Event(), threading.Event(), threading.Event()
+    drive = Twist(linear=[1.0, 0.0, 0.0])
+    stop = Twist()
+    encode = Twist.lcm_encode
+
+    def pause(command: Twist) -> bytes:
+        if command is drive:
+            encoding.set()
+            assert resume.wait(10)
+        return encode(command)
+
+    mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
+    mocker.patch.object(transport, "start")
+    send = mocker.patch.object(transport.lcm, "publish_bytes")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(stream.publish, drive, cancelled=stopped.is_set)
+        try:
+            assert encoding.wait(5)
+            stopped.set()
+            pool.submit(stream.publish, stop, cancelled=lambda: False).result(timeout=5)
+            send.assert_called_once_with(transport.topic, encode(stop))
+        finally:
+            resume.set()
+        pending.result(timeout=5)
+    send.assert_called_once()
