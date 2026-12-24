@@ -19,7 +19,21 @@ import threading
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.experimental.robot.bosdyn.spot.effectors.high_level import SpotHighLevel
+from dimos.experimental.robot.bosdyn.spot.config import CONTROL_RPC_TIMEOUT_S
+from dimos.experimental.robot.bosdyn.spot.effectors.high_level import SpotHighLevel, _control_client
+
+
+def test_control_timeout_is_local_and_preserves_explicit_deadlines(mocker: MockerFixture) -> None:
+    shared = mocker.Mock()
+    client = _control_client(shared)
+    client.call("setup")
+    client.call("return lease", timeout=2)
+    shared.call("other")
+    assert shared.call.call_args_list == [
+        mocker.call("setup", timeout=CONTROL_RPC_TIMEOUT_S),
+        mocker.call("return lease", timeout=2),
+        mocker.call("other"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -69,7 +83,15 @@ async def test_shutdown_waits_for_sdk_command(
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
         setup.cancel()
-        loop.call_soon(release.set)
+        # Let the setup task process cancellation and any teardown it schedules
+        # while the SDK thread is still blocked.
+        cancelled = asyncio.Event()
+        loop.call_soon(cancelled.set)
+        await cancelled.wait()
+        if interrupt != "power_off":
+            assert "teardown" not in order
+        assert not setup.done()
+        release.set()
         with pytest.raises(asyncio.CancelledError):
             await setup
         expected = ["power_on", "teardown", "power_off"]
