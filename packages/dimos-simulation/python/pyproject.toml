@@ -26,6 +26,7 @@ dependencies = [
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-mapping==0.1.0",
+    "cbor2",
     "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
     "mjcf-to-urdf>=0.1.1", # robot/assets/mjcf.py
     "mujoco>=3.3.4",

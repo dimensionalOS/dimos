@@ -3563,6 +3563,7 @@ name = "dimos-simulation"
 version = "0.1.0"
 source = { editable = "packages/dimos-simulation/python" }
 dependencies = [
+    { name = "cbor2" },
     { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
@@ -3594,6 +3595,7 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cbor2" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
