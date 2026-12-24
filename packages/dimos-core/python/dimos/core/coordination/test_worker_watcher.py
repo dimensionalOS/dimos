@@ -137,10 +137,11 @@ def test_a_killed_worker_is_logged_and_listed(
 
 
 def test_an_exit_that_was_asked_for_is_not_a_death(
-    manager: WorkerManagerPython, state_dir: Path
+    manager: WorkerManagerPython, state_dir: Path, request: pytest.FixtureRequest
 ) -> None:
     with capture_logs() as logs:
         first = manager.deploy(SimpleModule, global_config, {})
+        request.addfinalizer(first.stop_rpc_client)
         _wait_for_workers(
             state_dir,
             [
@@ -150,11 +151,10 @@ def test_an_exit_that_was_asked_for_is_not_a_death(
         )
         # Its worker is left empty, and is shut down.
         manager.undeploy(first)
-        first.stop_rpc_client()
         _wait_for_workers(state_dir, [])
 
         second = manager.deploy(SimpleModule, global_config, {})
-        second.stop_rpc_client()
+        request.addfinalizer(second.stop_rpc_client)
         manager.stop()
 
     assert _deaths(logs) == []
@@ -176,15 +176,15 @@ def test_a_worker_that_died_since_the_last_look_is_logged_at_stop(
 
 
 def test_a_dead_worker_is_logged_before_its_module_is_undeployed(
-    manager: WorkerManagerPython, unwatched_worker: PythonWorker
+    manager: WorkerManagerPython, unwatched_worker: PythonWorker, request: pytest.FixtureRequest
 ) -> None:
     proxy = manager.deploy(SimpleModule, global_config, {})
+    request.addfinalizer(proxy.stop_rpc_client)
     _kill(unwatched_worker)
 
     with capture_logs() as logs:
         # What a restart of the module does first. The dead worker leaves the manager here.
         manager.undeploy(proxy)
-        proxy.stop_rpc_client()
         manager.stop()
 
     assert manager.workers == []
@@ -194,12 +194,22 @@ def test_a_dead_worker_is_logged_before_its_module_is_undeployed(
 
 
 def test_a_worker_that_dies_of_a_deploy_is_logged_with_the_module(
-    manager: WorkerManagerPython,
+    manager: WorkerManagerPython, mocker: MockerFixture
 ) -> None:
+    manager.start()
+    manager.add_workers(1)
+    [worker] = manager.workers
+    assert worker._conn is not None
+    send = worker._conn.send_bytes
+
+    def send_and_wait_for_report(payload: bytes) -> None:
+        send(payload)
+        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+
     with capture_logs() as logs:
+        mocker.patch.object(worker._conn, "send_bytes", side_effect=send_and_wait_for_report)
         with pytest.raises(EOFError):
             manager.deploy(DiesInInit, global_config, {})
-        wait_until(lambda: bool(_deaths(logs)), timeout=5)
 
     [death] = _deaths(logs)
     assert (death["exit_code"], death["signal"], death["modules"]) == (3, None, ["DiesInInit"])
@@ -342,13 +352,16 @@ def test_a_fragment_of_a_hosted_run_keeps_its_own_state_file(
 
 
 def test_a_stalled_state_write_cannot_hold_up_worker_shutdown(
-    manager: WorkerManagerPython, mocker: MockerFixture
+    manager: WorkerManagerPython, state_dir: Path, mocker: MockerFixture
 ) -> None:
     saving, release = threading.Event(), threading.Event()
+    real_save = RunState.save
 
     def save(state: RunState, log_dir: Path) -> None:
-        saving.set()
-        assert release.wait(timeout=10.0)
+        if state.workers:
+            saving.set()
+            assert release.wait(timeout=10.0)
+        real_save(state, log_dir)
 
     mocker.patch.object(RunState, "save", autospec=True, side_effect=save)
     mocker.patch("dimos.core.coordination.worker_watcher.DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
@@ -360,8 +373,13 @@ def test_a_stalled_state_write_cannot_hold_up_worker_shutdown(
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             assert saving.wait(timeout=5.0)
+            _kill(worker)
             pool.submit(manager.stop).result(timeout=5.0)
             assert worker.pid is None
         finally:
             release.set()
             watcher._thread.join(timeout=5.0)
+    assert not watcher._thread.is_alive()
+    [listed] = _listed(state_dir) or []
+    assert listed.pid == worker.started_pid
+    assert listed.exit is not None and listed.exit.signal == "SIGKILL"

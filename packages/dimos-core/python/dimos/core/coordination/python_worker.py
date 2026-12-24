@@ -24,6 +24,7 @@ import traceback
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
+from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
     DeployModuleRequest,
@@ -329,12 +330,18 @@ class PythonWorker:
         try:
             payload = encode(request)
             with self._lock:
-                self._conn.send_bytes(payload)
-                # Failed sends never reached the worker. A crash during initialization
-                # should still name the module in the worker's exit record.
+                if self.has_exited and not is_pid_alive(self.started_pid):
+                    raise BrokenPipeError("Worker has exited")
+                # A constructor can kill the worker before send_bytes even returns.
+                # Make its name visible to the watcher before handing off the request.
                 self._instance_names[module_id] = (
                     kwargs.get("instance_name") or module_class.__name__
                 )
+                try:
+                    self._conn.send_bytes(payload)
+                except OSError:
+                    self._instance_names.pop(module_id, None)
+                    raise
                 reply = self._conn.recv_bytes()
             response: WorkerResponse = decode(reply)
 

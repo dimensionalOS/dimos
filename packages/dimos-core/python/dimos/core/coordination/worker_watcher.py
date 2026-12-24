@@ -62,6 +62,7 @@ class WorkerWatcher:
         self._exits: dict[PythonWorker, WorkerState] = {}
         # The forkserver reports the exit of a worker. These outlived it.
         self._orphans: set[PythonWorker] = set()
+        self._final_state: RunState | None = None
         self._written: RunState | None = None
         self._write_failed = False
         self._wake_r, self._wake_w = os.pipe()
@@ -71,18 +72,21 @@ class WorkerWatcher:
         self._thread.start()
 
     def stop(self) -> None:
-        # EOF wakes the thread. A stalled state file must not prevent the
-        # manager from sending shutdown requests to the workers.
+        # Freeze the last snapshot before shutdown clears the worker list. Only
+        # the watcher writes it, even when a previous save outlasts the join.
+        self.look(final=True)
         os.close(self._wake_w)
         self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
-    def look(self) -> list[int]:
+    def look(self, *, final: bool = False) -> tuple[RunState, list[int]]:
         """Report the workers that died, and return what to wait on for the others.
 
         The manager calls this before it shuts a worker down. A worker that is dead by then
         was not asked to exit, and is gone from the manager before the thread looks again.
         """
         with self._lock:
+            if self._final_state is not None:
+                return self._final_state, []
             workers = self._workers()
             # A worker that the manager removed takes its exit with it.
             self._exits = {
@@ -103,17 +107,20 @@ class WorkerWatcher:
                     self._report(worker, code)
                 elif worker not in self._orphans:
                     sentinels.append(sentinel)
-            self._write_state(workers)
-            return sentinels
+            state = self._snapshot(workers)
+            if final:
+                self._final_state = state
+            return state, sentinels
 
     def _run(self) -> None:
         try:
             while True:
-                sentinels = self.look()
-                if self._wake_r in wait([*sentinels, self._wake_r], timeout=POLL_PERIOD_S):
-                    # Include any worker that died since the last look.
-                    self.look()
+                state, sentinels = self.look()
+                self._write_state(state)
+                if state is self._final_state:
                     return
+                if self._final_state is None:
+                    wait([*sentinels, self._wake_r], timeout=POLL_PERIOD_S)
         finally:
             os.close(self._wake_r)
 
@@ -152,11 +159,8 @@ class WorkerWatcher:
             **hint,
         )
 
-    def _write_state(self, workers: list[PythonWorker]) -> None:
-        log_dir = get_run_log_dir()
-        if log_dir is None:
-            return
-        state = RunState(
+    def _snapshot(self, workers: list[PythonWorker]) -> RunState:
+        return RunState(
             host=state_host(),
             workers=[
                 self._exits.get(worker)
@@ -166,7 +170,10 @@ class WorkerWatcher:
                 for worker in workers
             ],
         )
-        if state == self._written:
+
+    def _write_state(self, state: RunState) -> None:
+        log_dir = get_run_log_dir()
+        if log_dir is None or state == self._written:
             return
         try:
             state.save(log_dir)
