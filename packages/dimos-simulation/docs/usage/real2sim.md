@@ -334,7 +334,7 @@ dimos real2sim audit work refined walk.mp4 independent
 | `overview.jpg` | A labelled sample of up to 16 registered fit images across the video. Open the originals for detail. |
 | `workspace.json`, `cameras.usda` | Relative survey and capture locations, input hashes, fit panel and a separate stage with all registered fit cameras. The USD cameras use rectified optics. Original distortion remains in the survey. |
 | `inventory.json` | Stable instance IDs with descriptions and fit image names. Include a target prim, intended support and uncertainty where known. |
-| `build.py`, `tools/*.py`, `scene.usda` | Editable working source. See [the authoring library](real2sim-authoring.md) for measurements, contact and visual geometry, and sharing local helpers. |
+| `build.py`, `tools/*.py`, `scene.usda` | Editable working source. See [the authoring library](/packages/dimos-simulation/docs/usage/real2sim-authoring.md) for measurements, contact and visual geometry, and sharing local helpers. |
 | `probes/*.json` | Named [passage tests](#verify-behaviour-and-ship-one-file) in world coordinates. An empty set means no physical test was requested. |
 | `reviews/NAME/` | Frozen USDZ, source scripts and notes, input snapshots, supports, tests and `review.json`. The packaged layer contains the texture assets. Keep the external survey and any other build inputs with the workspace. |
 | `reviews/NAME/fit/index.html` | Interactive full-resolution images, object selection, discrepancy overlays and suggested next views. |

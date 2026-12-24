@@ -1,6 +1,6 @@
 # Author a measured workspace in Python
 
-Use the [Real2Sim workflow](real2sim.md) to prepare a survey and verify a
+Use the [Real2Sim workflow](/packages/dimos-simulation/docs/usage/real2sim.md) to prepare a survey and verify a
 scene. The authoring API works with ordinary OpenUSD stages. Save the Python
 program, measurement selections and assumptions with the survey. A simulation
 consumer needs only the finished USDZ.
