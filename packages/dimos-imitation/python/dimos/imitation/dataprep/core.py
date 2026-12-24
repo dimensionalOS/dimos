@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import bisect
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import pairwise
 import math
 from typing import TYPE_CHECKING, Any
@@ -64,7 +65,93 @@ if TYPE_CHECKING:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+_NS_PER_SECOND = 1_000_000_000
 _SOURCE_TIMESTAMP_RESOLUTION_S = 1e-9
+
+
+class _TickTimestamp(float):
+    """An MCAP timestamp in float seconds that also carries its exact nanosecond tick.
+
+    About 240 ticks share one float at epoch scale. Compare two MCAP timestamps
+    by tick, but keep ordinary seconds semantics for comparisons with floats.
+    The tick is fractional only when a held anchor starts between two ticks.
+    """
+
+    __slots__ = ("tick_ns",)
+    tick_ns: int | Fraction
+
+    def __new__(cls, tick_ns: int | Fraction) -> _TickTimestamp:
+        value = super().__new__(cls, tick_ns / _NS_PER_SECOND)
+        value.tick_ns = tick_ns
+        return value
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.tick_ns,)  # copy and pickle from the tick, not the float
+
+    def __lt__(self, other: float) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns < other.tick_ns
+        return super().__lt__(other)
+
+    def __le__(self, other: float) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns <= other.tick_ns
+        return super().__le__(other)
+
+    def __gt__(self, other: float) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns > other.tick_ns
+        return super().__gt__(other)
+
+    def __ge__(self, other: float) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns >= other.tick_ns
+        return super().__ge__(other)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns == other.tick_ns
+        return super().__eq__(other)
+
+    def __ne__(self, other: object) -> bool:
+        if isinstance(other, _TickTimestamp):
+            return self.tick_ns != other.tick_ns
+        return super().__ne__(other)
+
+    __hash__ = float.__hash__
+
+    def __sub__(self, other: float) -> float:
+        if isinstance(other, _TickTimestamp):
+            return float((self.tick_ns - other.tick_ns) / _NS_PER_SECOND)
+        return super().__sub__(other)
+
+
+def _exact(timestamp: float) -> float | Fraction:
+    """The number to compare: an MCAP tick in nanoseconds, or another store's float seconds."""
+    return timestamp.tick_ns if isinstance(timestamp, _TickTimestamp) else timestamp
+
+
+def _ns_ceil(timestamp: float) -> int:
+    """First MCAP tick at ``timestamp``, or whose public float is at least ``timestamp``."""
+    if isinstance(timestamp, _TickTimestamp):
+        return math.ceil(timestamp.tick_ns)
+    # Several uint64 ticks can share one float at epoch scale. Search in the
+    # same seconds representation as the stream so every tied tick is included.
+    lo, hi = 0, 1 << 64
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if mid / _NS_PER_SECOND < timestamp:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def _ns_floor(timestamp: float) -> int:
+    """Last MCAP tick at ``timestamp``, or before the next representable float."""
+    if isinstance(timestamp, _TickTimestamp):
+        return math.floor(timestamp.tick_ns)
+    return _ns_ceil(math.nextafter(timestamp, math.inf)) - 1
 
 
 def _joint_values(msg: JointState, field: str) -> dict[str, float]:
@@ -122,6 +209,17 @@ def is_image_array(arr: NDArray[Any]) -> bool:
     return False
 
 
+def _status_timestamp(
+    event_ts: float, wire_tick: int, *, uses_publish_time: bool
+) -> _TickTimestamp:
+    """The exact MCAP tick of a status event's JSON time."""
+    # Some recorders scaled seconds to nanoseconds in floating point. Follow the wire if so.
+    scaled = event_ts * _NS_PER_SECOND
+    if uses_publish_time and math.isfinite(scaled) and wire_tick == round(scaled):
+        return _TickTimestamp(wire_tick)
+    return _TickTimestamp(round(Fraction(event_ts) * _NS_PER_SECOND))
+
+
 def extract_episodes(store: Store, cfg: EpisodeExtractor) -> list[Episode]:
     """Walk recorded events into Episodes per the configured strategy.
 
@@ -150,8 +248,15 @@ def inspect_episodes(store: Store, cfg: EpisodeExtractor) -> EpisodeReport:
         )
 
     # episode_status (default)
-    status_stream: Stream[Any, Any] = store.stream(cfg.status_stream)
-    events = list(status_stream)  # observations in storage order
+    if isinstance(store, McapStore):
+        uses_publish_time = store._observation_uses_publish_time.get(cfg.status_stream, False)
+        events_with_ticks: list[tuple[int | None, Any]] = list(
+            store._stream_with_ticks(cfg.status_stream)
+        )
+    else:
+        uses_publish_time = False
+        status_stream: Stream[Any, Any] = store.stream(cfg.status_stream)
+        events_with_ticks = [(None, obs) for obs in status_stream]
 
     episodes: list[Episode] = []
     pending_start_ts: float | None = None
@@ -162,27 +267,29 @@ def inspect_episodes(store: Store, cfg: EpisodeExtractor) -> EpisodeReport:
         nonlocal counter, pending_start_ts, pending_label
         if pending_start_ts is None:
             return
-        episodes.append(
-            Episode(
-                id=f"ep_{counter:06d}",
-                start_ts=pending_start_ts,
-                end_ts=end_ts,
-                task_label=label,
-                success=success,
-            )
+        episode = Episode(
+            id=f"ep_{counter:06d}",
+            start_ts=pending_start_ts,
+            end_ts=end_ts,
+            task_label=label,
+            success=success,
         )
+        if isinstance(end_ts, _TickTimestamp):
+            # Validation keeps only the floats, so put the exact ticks back.
+            episode = episode.model_copy(update={"start_ts": pending_start_ts, "end_ts": end_ts})
+        episodes.append(episode)
         counter += 1
         pending_start_ts = None
         pending_label = None
 
-    for obs in events:
+    for wire_tick, obs in events_with_ticks:
         ev = obs.data
         if isinstance(ev, String):
             ev = EpisodeStatus.from_json(ev.data)
         last_event = getattr(ev, "last_event", None)
-        # MCAP stores all source timestamps as integer nanoseconds. Compare
-        # episode boundaries at that same precision, including the final frame.
-        ts = round(ev.ts * 1e9) / 1e9 if isinstance(store, McapStore) else ev.ts
+        ts = ev.ts
+        if wire_tick is not None and math.isfinite(ts):
+            ts = _status_timestamp(ts, wire_tick, uses_publish_time=uses_publish_time)
         label = getattr(ev, "task_label", None)
 
         if last_event == "start":
@@ -238,51 +345,67 @@ def _alignment_plan(
         target = anchor[0]
         # Stamped messages round to nanoseconds; float epoch timestamps can be coarser.
         endpoint_tolerance = max(_SOURCE_TIMESTAMP_RESOLUTION_S, math.ulp(anchor[-1]))
-        while target <= anchor[-1] + endpoint_tolerance:
+        # Stepping from or to an infinite bound, which explicit ranges allow, would never end.
+        while -math.inf < target <= anchor[-1] + endpoint_tolerance < math.inf:
             targets.append(target)
             target = anchor[0] + len(targets) * period
     else:
         targets = list(anchor)
 
-    tolerance_s = min(sync.tolerance_ms, quality.max_alignment_error_ms) / 1000.0
+    tolerance_ms = min(sync.tolerance_ms, quality.max_alignment_error_ms)
+    times: dict[str, list[Any]] = dict(timestamps)
+    points: Iterable[Any] = targets
+    tolerance = tolerance_ms / 1000.0
+    units_per_second = 1
+    if sync.rate_hz > 0 and targets and isinstance(anchor[0], _TickTimestamp):
+        # Align MCAP ticks as integers, in fractions of a nanosecond that hold both the
+        # first target and the period exactly. Epoch floats would merge neighboring ticks.
+        origin_ns = anchor[0].tick_ns
+        period_ns = _NS_PER_SECOND / Fraction(str(sync.rate_hz))
+        scale = math.lcm(origin_ns.denominator, period_ns.denominator)
+        times = {key: [_exact(ts) * scale for ts in values] for key, values in timestamps.items()}
+        first, step = int(origin_ns * scale), int(period_ns * scale)
+        points = range(first, first + step * len(targets), step)
+        if math.isfinite(tolerance_ms):
+            tolerance = math.floor(Fraction(str(tolerance_ms)) * 1_000_000 * scale)
+        units_per_second = _NS_PER_SECOND * scale
+
     frames: list[_AlignedFrame] = []
     first_incomplete: float | None = None
-    max_error_s = 0.0
-    for target in targets:
+    max_error: Any = 0
+    for target, point in zip(targets, points, strict=True):
         indices: dict[str, int] = {}
         filled = False
-        for key, values in timestamps.items():
+        for key, values in times.items():
             if not values:
                 break
             if features[key].source_kind == "joint_position_updates":
-                previous = bisect.bisect_right(values, target) - 1
+                previous = bisect.bisect_right(values, point) - 1
                 if previous < 0:
                     break
                 indices[key] = previous
                 continue
-            index = bisect.bisect_left(values, target)
+            index = bisect.bisect_left(values, point)
             if index == 0:
                 nearest = 0
             elif index == len(values):
                 nearest = index - 1
             else:
-                nearest = (
-                    index if values[index] - target < target - values[index - 1] else index - 1
-                )
-            error = abs(values[nearest] - target)
-            if error <= tolerance_s:
+                nearest = index if values[index] - point < point - values[index - 1] else index - 1
+            error = abs(values[nearest] - point)
+            if error <= tolerance:
                 indices[key] = nearest
-                max_error_s = max(max_error_s, error)
+                max_error = max(max_error, error)
                 continue
-            previous = bisect.bisect_right(values, target) - 1
+            previous = bisect.bisect_right(values, point) - 1
             if quality.mode == "fill" and previous >= 0:
                 indices[key] = previous
-                max_error_s = max(max_error_s, abs(values[previous] - target))
+                max_error = max(max_error, abs(values[previous] - point))
                 filled = True
                 continue
-            max_error_s = max(max_error_s, error)
+            max_error = max(max_error, error)
             break
-        if len(indices) == len(timestamps):
+        if len(indices) == len(times):
             frames.append(_AlignedFrame(ts=target, indices=indices, filled=filled))
         elif first_incomplete is None:
             first_incomplete = target
@@ -290,7 +413,7 @@ def _alignment_plan(
         targets=targets,
         frames=frames,
         first_incomplete=first_incomplete,
-        max_error_s=max_error_s,
+        max_error_s=max_error / units_per_second,
     )
 
 
@@ -307,12 +430,20 @@ def _source_messages(
 ) -> Iterator[tuple[float, Any]]:
     """Read a recorded source once, independently of its feature projections."""
     start = -math.inf if source_kind == "joint_position_updates" else episode.start_ts
-    source: Stream[Any, Any] = store.stream(stream).time_range(start, episode.end_ts)
+    rows: Iterable[tuple[float, Any]]
+    if isinstance(store, McapStore):
+        if math.isnan(start) or math.isnan(episode.end_ts):
+            return
+        ticks = store._stream_with_ticks(stream, _ns_ceil(start), _ns_floor(episode.end_ts))
+        rows = ((_TickTimestamp(tick), observation) for tick, observation in ticks)
+    else:
+        source: Stream[Any, Any] = store.stream(stream).time_range(start, episode.end_ts)
+        rows = ((observation.ts, observation) for observation in source)
     # Release observations as we consume them so inspection does not retain images.
-    pending = deque(sorted(source, key=lambda observation: observation.ts))
+    pending = deque(sorted(rows, key=lambda row: _exact(row[0])))
     while pending:
-        observation = pending.popleft()
-        yield observation.ts, observation.data
+        timestamp, observation = pending.popleft()
+        yield timestamp, observation.data
 
 
 def _joint_position_updates(
@@ -321,8 +452,9 @@ def _joint_position_updates(
     """Reconstruct effective targets; omitted joints retain their last command."""
     targets: dict[str, float] = {}
     seeded = False
+    start = _exact(start_ts)
     for timestamp, message in messages:
-        if not seeded and timestamp >= start_ts:
+        if not seeded and _exact(timestamp) >= start:
             yield (
                 start_ts,
                 JointState(ts=start_ts, name=list(targets), position=list(targets.values())),
@@ -337,7 +469,7 @@ def _joint_position_updates(
         except (TypeError, ValueError) as error:
             raise ValueError(f"{stream}: invalid update at {timestamp}: {error}") from error
         targets.update(update)
-        if timestamp >= start_ts:
+        if _exact(timestamp) >= start:
             yield (
                 timestamp,
                 JointState(ts=timestamp, name=list(targets), position=list(targets.values())),
@@ -350,19 +482,35 @@ def _episode_features(
     store: Store,
     episode: Episode,
     streams: dict[str, FeatureSpec],
+    anchor: str,
     *,
     retain_values: bool,
 ) -> dict[str, _FeatureSeries]:
     validate_source_kinds(streams.values())
+    ordered = list(streams.items())
+    # Only MCAP rows carry ticks. An episode extracted from one may be read from another store.
+    start_ts = episode.start_ts if isinstance(store, McapStore) else float(episode.start_ts)
+    decimal_ns: Fraction | None = None
+    if isinstance(store, McapStore) and math.isfinite(start_ts):
+        first, last = _ns_ceil(start_ts), _ns_floor(start_ts)
+        if first == last or streams[anchor].source_kind == "snapshot":
+            start_ts = _TickTimestamp(first)
+        else:
+            # Several ticks or none share this float, and a held anchor starts the timeline
+            # right here. Use the float's exact value, unless a snapshot was recorded at the
+            # tick that its decimal text names. Read snapshots first to find out.
+            decimal_ns = Fraction(str(start_ts)) * _NS_PER_SECOND
+            start_ts = _TickTimestamp(Fraction(start_ts) * _NS_PER_SECOND)
+            ordered.sort(key=lambda item: item[1].source_kind != "snapshot")
     projections: dict[str, dict[str, FeatureSpec]] = {}
     result = {key: _FeatureSeries(spec.source_kind, [], [], []) for key, spec in streams.items()}
-    for key, spec in streams.items():
+    for key, spec in ordered:
         projections.setdefault(spec.stream, {})[key] = spec
     for stream, specs in projections.items():
         source_kind = next(iter(specs.values())).source_kind
         messages = _source_messages(store, episode, stream, source_kind)
         if source_kind == "joint_position_updates":
-            messages = _joint_position_updates(messages, episode.start_ts, stream)
+            messages = _joint_position_updates(messages, start_ts, stream)
         for timestamp, message in messages:
             for key, spec in specs.items():
                 series = result[key]
@@ -376,6 +524,9 @@ def _episode_features(
                 series.errors.append(error)
                 if retain_values and spec.dtype != "video":
                     series.values.append(value)
+        if decimal_ns is not None and source_kind == "snapshot":
+            if any(_exact(ts) == decimal_ns for ts in result[next(iter(specs))].timestamps):
+                start_ts = _TickTimestamp(decimal_ns)
     return result
 
 
@@ -419,7 +570,7 @@ def iter_episode_samples(
     obs_keys = obs_keys if obs_keys is not None else set(streams)
     action_keys = action_keys if action_keys is not None else set()
 
-    features = _episode_features(store, episode, streams, retain_values=True)
+    features = _episode_features(store, episode, streams, sync.anchor, retain_values=True)
     plan = _alignment_plan(features, sync, quality)
     video_streams = {spec.stream for spec in streams.values() if spec.dtype == "video"}
     videos = {
@@ -496,7 +647,7 @@ def inspect_episode_quality(
         return report
 
     try:
-        features = _episode_features(store, episode, streams, retain_values=False)
+        features = _episode_features(store, episode, streams, sync.anchor, retain_values=False)
     except ValueError as error:
         report.rejection_reasons.append(str(error))
         report.valid = False
