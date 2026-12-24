@@ -216,6 +216,13 @@ exports the resulting poses in `object_poses.json` for direct use with
 `author.transform(stage, "/world/crate", **poses["crate"])`.
 Geometry, appearance, support and contact shapes still need authoring.
 
+Use the same ID in `inventory.json` and point `prim` at the frame of the fitted
+object. Each review reads back the composed USDZ. The `object_alignment` field
+reports exported minus fitted positions in metres and the shortest signed yaw
+difference in radians, including all parent transforms. Missing frames retain
+the survey pose without a delta. This comparison checks the transfer of the
+measured frame into USD. Use silhouettes and contacts to check the shape.
+
 ### Independent marker measurements
 
 When LiDAR supplies the scale, measure the tags afterwards. This command

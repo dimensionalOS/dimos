@@ -37,7 +37,9 @@ Inspect individual original images and crops for details and measurements.
 1. Survey the room and record the source inventory **before** constructing the USD.
    Save inventory.json as a JSON object keyed by stable instance IDs. For example:
    `{"bin":{"description":"open box","views":["frame_00000008.jpg"],"prim":"/world/bin","support":"/world/table","note":"underside inferred"}}`.
-   Use actual registered fit image names in views. Cite observations for each instance.
+   For fitted objects, use the ID from object_poses.json and point prim at
+   the corresponding origin. Check review.json object_alignment for signed
+   world-frame errors after export. Use actual registered fit image names in views. Cite observations for each instance.
    Omit prim for missing objects and support where unknown. One independently placed
    object per ID and prim. Keep uncertain, unresolved and partially seen items visible.
 2. Inspect the installed construction signatures before writing build.py.

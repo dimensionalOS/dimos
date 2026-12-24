@@ -453,6 +453,7 @@ def _summary(record: dict[str, Any]) -> None:
                     "name",
                     "scene_revision",
                     "missing",
+                    "object_alignment",
                     "unexplained_regions",
                     "mean_rgb_mae",
                     "probes",
