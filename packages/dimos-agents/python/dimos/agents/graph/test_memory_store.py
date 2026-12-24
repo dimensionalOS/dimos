@@ -196,6 +196,7 @@ def test_builder_reload_keeps_updating_and_skills_read_disk(
     skills: GraphSkillContainer,
 ) -> None:
     builder.ingest_observation(_oven_observation(0))
+    builder.stop()
     assert restarted.restore_memory() is True
     restarted.ingest_observation(_oven_observation(1))
 
@@ -205,3 +206,48 @@ def test_builder_reload_keeps_updating_and_skills_read_disk(
     assert "oven" in described
     snapshot = restarted.index_snapshot()
     assert '"frame_id": 1' in snapshot
+
+
+def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    (frames / "0.jpg").write_bytes(b"jpeg-0")
+    (frames / "1.jpg").write_bytes(b"jpeg-1")
+
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    try:
+        assert builder.restore_memory() is False
+    finally:
+        builder.stop()
+
+    assert (frames / "0.jpg").read_bytes() == b"jpeg-0"
+    assert (frames / "1.jpg").read_bytes() == b"jpeg-1"
+    assert not (tmp_path / "retrieval_index.json").is_file()
+
+
+def test_incomplete_index_keeps_existing_jpegs(tmp_path: Path) -> None:
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    (frames / "0.jpg").write_bytes(b"jpeg-0")
+    (frames / "1.jpg").write_bytes(b"jpeg-1")
+    (tmp_path / "retrieval_index.json").write_text("{}", encoding="utf-8")
+
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=False,
+    )
+    try:
+        assert builder.restore_memory() is False
+    finally:
+        builder.stop()
+
+    assert (frames / "0.jpg").is_file()
+    assert (frames / "1.jpg").is_file()
+    assert (tmp_path / "retrieval_index.json").read_text(encoding="utf-8") == "{}"

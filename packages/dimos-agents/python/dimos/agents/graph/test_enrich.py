@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -180,6 +181,52 @@ def test_captions_finish_older_retained_frames_first() -> None:
     assert index.frame_summary(1)["caption"] == "caption 1"
 
 
+def test_captions_apply_before_the_next_request() -> None:
+    index = GraphIndex()
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        if i == 1:
+            assert index.frame_summary(0)["caption"] == "caption 0"
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False)
+    assert index.frame_summary(0)["caption"] == "caption 0"
+    assert index.frame_summary(1)["caption"] == "caption 1"
+
+
+def test_full_bank_captions_newest_frames_first() -> None:
+    index = GraphIndex(max_frames=2)
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+    seen: list[int] = []
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        seen.append(i)
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert seen == [1]
+    assert index.frame_summary(1)["caption"] == "caption 1"
+
+
 def test_failed_caption_does_not_block_later_frames() -> None:
     index = GraphIndex()
     for frame_id in range(2):
@@ -216,6 +263,13 @@ def test_enrichment_finishes_when_captions_are_off_or_relations_are_empty() -> N
     index.apply_relations([])
     assert index.needs_enrichment(captions=False) is False
     assert index.needs_enrichment(captions=True) is True
+
+
+def test_skipped_rooms_do_not_keep_enrichment_busy() -> None:
+    index = _index_with_objects()
+    index.apply_relations([])
+    assert index.needs_enrichment(captions=False, rooms=True) is True
+    assert index.needs_enrichment(captions=False, rooms=False) is False
 
 
 def test_enrich_captions_reports_missing_key_without_calling(
@@ -259,10 +313,11 @@ def test_enrich_relations_runs_writer_with_boxes(tmp_path: Path) -> None:
     summary = enrich_relations(index, work_dir=tmp_path)
     assert summary["ran"] is True
     assert summary["n_boxed"] == 2
-    assert "n_edges" in summary
-    # Edges may be 0 or more depending on geometry thresholds; writer must have run.
+    assert summary["n_edges"] == 1
     rel_path = tmp_path / "moshi-objects" / "relations.json"
-    assert rel_path.is_file()
+    payload = json.loads(rel_path.read_text(encoding="utf-8"))
+    assert payload["edges"] == [{"type": "on", "a": 0, "b": 1}]
+    assert index.related(0)
 
 
 def test_enrich_rooms_stream_agnostic_no_tar() -> None:

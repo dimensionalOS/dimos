@@ -21,6 +21,7 @@ import socket
 import threading
 from unittest.mock import MagicMock
 
+from fastapi.testclient import TestClient
 import pytest
 
 from dimos.agents.capabilities import CapabilityRegistry
@@ -52,9 +53,10 @@ def test_mcp_origin_allows_local_pages_and_clients_without_origin() -> None:
 
 
 def test_mcp_origin_rejects_hostname_pages_and_keeps_trusted_origins() -> None:
-    hostname = socket.gethostname()
-    assert origin_allowed(f"http://{hostname}:3000") is False
+    assert origin_allowed("http://robot.example:3000") is False
     assert origin_allowed("http://192.168.1.20:9990") is False
+    assert origin_allowed("http://192.168.1.20:9990", request_host="192.168.1.20:9990") is True
+    assert origin_allowed("https://evil.example", request_host="192.168.1.20:9990") is False
     assert origin_allowed("https://example.com") is False
     previous = list(getattr(app.state, "trusted_origins", []))
     app.state.trusted_origins = ["https://cockpit.example"]
@@ -63,6 +65,34 @@ def test_mcp_origin_rejects_hostname_pages_and_keeps_trusted_origins() -> None:
         assert origin_allowed("https://other.example") is False
     finally:
         app.state.trusted_origins = previous
+
+
+def test_mcp_http_origin_guard_allows_loopback_and_rejects_foreign_pages() -> None:
+    client = TestClient(app)
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+    loopback = client.post(
+        "/mcp",
+        json=init,
+        headers={"Origin": "http://127.0.0.1:9990", "Host": "127.0.0.1:9990"},
+    )
+    assert loopback.status_code == 200
+    assert loopback.headers.get("access-control-allow-origin") == "http://127.0.0.1:9990"
+    foreign = client.post(
+        "/mcp",
+        json=init,
+        headers={"Origin": "https://evil.example", "Host": "127.0.0.1:9990"},
+    )
+    assert foreign.status_code == 403
+    preflight = client.options(
+        "/mcp",
+        headers={"Origin": "http://127.0.0.1:9990", "Host": "127.0.0.1:9990"},
+    )
+    assert preflight.status_code == 204
+    denied = client.options(
+        "/mcp",
+        headers={"Origin": "https://evil.example", "Host": "127.0.0.1:9990"},
+    )
+    assert denied.status_code == 403
 
 
 def test_mcp_origin_check_does_not_resolve_hostnames(mocker: pytest.MockFixture) -> None:

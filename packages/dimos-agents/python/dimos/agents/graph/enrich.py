@@ -140,6 +140,7 @@ def enrich_captions(
     caption_fn: CaptionFn | None = None,
     require_api_key: bool = True,
     max_frames: int = 0,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Caption persisted keyframe JPEGs via a small live caption helper."""
     from dimos.agents.graph.captions import caption_keyframe, openai_api_key
@@ -156,17 +157,25 @@ def enrich_captions(
     fn: CaptionFn = caption_fn or caption_keyframe
     snapshot = index.snapshot()
     jpegs = index.jpeg_items()
-    captions: dict[int, str] = {}
+    filled = 0
     errors = 0
     attempts = 0
+    # When the bank is full, caption newest frames first so a trim cannot
+    # evict an oldest-first result before it is written back.
+    newest_first = index.frame_count() >= index.max_frames()
     frames = sorted(
         snapshot.get("frames") or [],
         key=lambda frame: int(frame["frame_id"]),
+        reverse=newest_first,
     )
     for frame in frames:
+        if should_stop is not None and should_stop():
+            break
         if max_frames and attempts >= max_frames:
             break
         frame_id = int(frame["frame_id"])
+        if not index.has_frame(frame_id):
+            continue
         if frame.get("caption") or index.caption_failed(frame_id):
             continue
         payload = jpegs.get(frame_id)
@@ -178,15 +187,17 @@ def enrich_captions(
             _, text = fn(frame_id, t, payload)
         except Exception:
             errors += 1
-            index.mark_caption_failed(frame_id)
+            if index.has_frame(frame_id):
+                index.mark_caption_failed(frame_id)
             logger.exception("graph caption failed for frame %s", frame_id)
             continue
         if text:
-            captions[frame_id] = text
+            if index.has_frame(frame_id):
+                filled += index.apply_captions({frame_id: text})
         else:
             errors += 1
-            index.mark_caption_failed(frame_id)
-    filled = index.apply_captions(captions)
+            if index.has_frame(frame_id):
+                index.mark_caption_failed(frame_id)
     return {
         "ran": True,
         "n_captions": filled,
@@ -204,6 +215,7 @@ def enrich_relations(
     """Run box relations on live object 3D boxes and copy snippets back."""
     records = index.objects_records()
     boxed = [row for row in records if row.get("box") is not None]
+    generation = index.generation()
     owns_dir = work_dir is None
     root = work_dir or Path(tempfile.mkdtemp(prefix="graph-enrich-rel-"))
     try:
@@ -230,7 +242,7 @@ def enrich_relations(
                 json.dumps({"edges": []}, indent=1),
                 encoding="utf-8",
             )
-            index.apply_relations([])
+            index.apply_relations([], generation=generation)
             return {
                 "ran": True,
                 "n_edges": 0,
@@ -244,7 +256,7 @@ def enrich_relations(
         if edges_path.is_file():
             payload = json.loads(edges_path.read_text(encoding="utf-8"))
             edges = list(payload.get("edges") or [])
-        n_snippets = index.apply_relations(edges)
+        n_snippets = index.apply_relations(edges, generation=generation)
         return {
             "ran": True,
             "n_edges": int(rel_sum.get("n_edges") or len(edges)),
@@ -267,6 +279,7 @@ def enrich_index(
     relations: bool = True,
     work_dir: Path | None = None,
     max_captions: int = 0,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Fill rooms/captions/relations. Live default rooms backend is stream-agnostic."""
     summary: dict[str, Any] = {"rooms_backend": rooms_backend}
@@ -282,5 +295,10 @@ def enrich_index(
     if relations:
         summary["relations"] = enrich_relations(index, work_dir=root)
     if captions:
-        summary["captions"] = enrich_captions(index, caption_fn=caption_fn, max_frames=max_captions)
+        summary["captions"] = enrich_captions(
+            index,
+            caption_fn=caption_fn,
+            max_frames=max_captions,
+            should_stop=should_stop,
+        )
     return summary

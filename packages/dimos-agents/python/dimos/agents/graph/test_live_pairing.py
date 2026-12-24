@@ -193,15 +193,17 @@ def test_reload_skips_replayed_timestamps(builder: LiveGraphBuilder, tmp_path: P
         pose_is_optical=True,
     )
     restarted.set_segmenter(_BoxSegmenter())
-    assert restarted.restore_memory() is True
-    restarted._on_odom(_pose_at(0.0, 1_700_000_000.0))
-    restarted._on_depth(_depth(1_700_000_000.0))
-    restarted._on_color_camera_info(info)
-    restarted._on_depth_camera_info(info)
-    restarted._on_color(_color(1_700_000_000.0))
-    restarted.process_pending()
-    snapshot = restarted._index.snapshot()
-    restarted.stop()
+    try:
+        assert restarted.restore_memory() is True
+        restarted._on_odom(_pose_at(0.0, 1_700_000_000.0))
+        restarted._on_depth(_depth(1_700_000_000.0))
+        restarted._on_color_camera_info(info)
+        restarted._on_depth_camera_info(info)
+        restarted._on_color(_color(1_700_000_000.0))
+        restarted.process_pending()
+        snapshot = restarted._index.snapshot()
+    finally:
+        restarted.stop()
 
     assert snapshot["stats"]["n_frames"] == 1
     assert snapshot["stats"]["n_objects"] == 1
@@ -249,9 +251,16 @@ def test_enrich_during_ingest_leaves_new_frames_unenriched(
         builder.stop()
 
 
-def test_depth_requires_the_exact_color_timestamp(builder: LiveGraphBuilder) -> None:
+def test_depth_requires_the_exact_color_timestamp(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     leftover = np.full((4, 4), 1000, dtype=np.uint16)
     current = np.full((4, 4), 2000, dtype=np.uint16)
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: 100.0,
+    )
     builder._on_odom(_pose_at(0.0, 1.033))
     builder._on_depth(Image.from_numpy(leftover, format=ImageFormat.DEPTH16, ts=1.000))
     builder._on_color(_color(1.033))
@@ -432,3 +441,42 @@ def test_enrich_finishes_when_the_caption_key_is_missing(
         assert builder._index.frame_summary(0)["caption"] is None
     finally:
         builder.stop()
+
+
+def test_stalled_odometry_holds_the_latest_pose(builder: LiveGraphBuilder) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_odom(_pose_at(0.0, 1.0))
+    builder._on_odom(_pose_at(1.0, 1.1))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_depth(_depth(2.0))
+    builder._on_color(_color(2.0))
+    assert builder.process_pending() == 1
+    builder._on_depth(_depth(2.1))
+    builder._on_color(_color(2.1))
+    assert builder.process_pending() == 1
+    frames = builder._index.snapshot()["frames"]
+    assert frames[0]["pose"][0] == pytest.approx(1.0, abs=0.05)
+    assert frames[1]["pose"][0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_rpc_ingest_advances_the_live_frame_id(builder: LiveGraphBuilder) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    builder._on_odom(_pose_at(0.0, 2.0))
+    builder._on_depth(_depth(2.0))
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(2.0))
+    assert builder.process_pending() == 1
+    snapshot = builder._index.snapshot()
+    assert snapshot["stats"]["n_frames"] == 2
+    assert {frame["frame_id"] for frame in snapshot["frames"]} == {0, 1}
+    assert builder._index.frame_summary(0)["objects"] == [0]

@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 import numpy as np
+from numpy.typing import NDArray
 
 from dimos.agents.graph.observation import GraphDetection
 from dimos.msgs.sensor_msgs.Image import Image
@@ -154,6 +155,6 @@ def load_default_segmenter() -> GraphSegmenter | None:
     return load_segmenter(DEFAULT_SEGMENTER_BACKEND)
 
 
-def _as_rgb(image: Image) -> np.ndarray:
+def _as_rgb(image: Image) -> NDArray[np.uint8]:
     rgb = image.to_rgb().data
-    return np.asarray(rgb)
+    return np.asarray(rgb, dtype=np.uint8)

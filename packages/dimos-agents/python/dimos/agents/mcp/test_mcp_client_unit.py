@@ -28,7 +28,7 @@ from langchain_core.messages.base import BaseMessage
 import pytest
 import requests
 
-from dimos.agents.agent import Agent, _append_image_to_history, _image_block_for_model
+from dimos.agents.agent import Agent, _append_image_to_history
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.testing.mock_model import MockModel
 from dimos.utils.testing.waiting import wait_until
@@ -232,10 +232,11 @@ def test_mcp_image_block_becomes_an_image_url_for_the_model(mcp_client: Agent) -
     greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
     greet_tool.func(name="Alice")
     msg: BaseMessage = mcp_client._artifacts.pop()
-    converted = _image_block_for_model(image)
     assert isinstance(msg, HumanMessage)
-    assert msg.content[1] == converted
-    assert converted["type"] == "image_url"
+    assert msg.content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,AAAA"},
+    }
 
 
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:

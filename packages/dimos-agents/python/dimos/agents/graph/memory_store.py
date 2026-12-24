@@ -63,10 +63,13 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
         snapshot = index.snapshot()
         keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
         token = uuid.uuid4().hex
+        dirty = index.dirty_jpeg_ids()
         for frame_id, payload in index.jpeg_items().items():
             if int(frame_id) not in keep or not payload:
                 continue
             target = frames_dir / f"{int(frame_id)}.jpg"
+            if int(frame_id) not in dirty and target.is_file():
+                continue
             raw = base64.b64decode(payload)
             if target.is_file() and target.read_bytes() == raw:
                 continue
@@ -77,13 +80,16 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
         tmp_index = directory / f"retrieval_index.{token}.json.tmp"
         tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
         tmp_index.replace(path)
-        for stale in frames_dir.glob("*.jpg"):
-            try:
-                frame_id = int(stale.stem)
-            except ValueError:
-                continue
-            if frame_id not in keep:
-                stale.unlink(missing_ok=True)
+        # An empty keep set is an unowned bank. Leave leftover JPEGs in place.
+        if keep:
+            for stale in frames_dir.glob("*.jpg"):
+                try:
+                    frame_id = int(stale.stem)
+                except ValueError:
+                    continue
+                if frame_id not in keep:
+                    stale.unlink(missing_ok=True)
+        index.mark_jpegs_saved()
         return path
 
 
@@ -97,6 +103,8 @@ def load_memory(index: GraphIndex, directory: Path) -> bool:
         raise ValueError("memory index is not an object")
     if payload.get("schema") not in (None, SCHEMA):
         raise ValueError(f"unsupported index schema {payload.get('schema')!r}")
+    if payload.get("schema") is None and not (payload.get("frames") or payload.get("objects")):
+        raise ValueError("memory index is incomplete")
     jpegs: dict[int, str] = {}
     frames_dir = directory / FRAMES_DIR
     if frames_dir.is_dir():

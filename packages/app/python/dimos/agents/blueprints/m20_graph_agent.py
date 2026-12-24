@@ -21,7 +21,8 @@ stack with the graph adapters, ``Agent``, and ``McpServer``, so one
 The M20 connection, navigation, camera, and lidar stacks stay unchanged. Graph
 adapters decode ``front_camera``, project ``slam_body_points`` to
 ``sparse_depth``, and remap camera-info inputs to ``front_camera_info``.
-Host chat reaches the agent through ``Agent.human_input`` (MCP / ``dimos agent-send``).
+This run pins the vendor M20 mode: sim and rust modes do not publish those
+streams. Host chat reaches the agent through ``Agent.human_input`` (MCP / ``dimos agent-send``).
 """
 
 from dimos.agents.agent import Agent
@@ -35,7 +36,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 
 m20_graph_agent = autoconnect(
-    m20,
+    m20.solidify(),
     FrontCameraDecoder.blueprint(),
     BodyCloudDepth.blueprint(),
     LiveGraphBuilder.blueprint(

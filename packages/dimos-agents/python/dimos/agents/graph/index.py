@@ -62,6 +62,8 @@ class GraphIndex:
         self._relations_applied = False
         self._captions_unavailable = False
         self._caption_failed: set[int] = set()
+        self._generation = 0
+        self._jpeg_dirty: set[int] = set()
 
     def set_source(self, source: dict[str, Any]) -> None:
         with self._lock:
@@ -101,7 +103,9 @@ class GraphIndex:
             }
             if jpeg is not None:
                 self._jpegs[observation.frame_id] = jpeg
+                self._jpeg_dirty.add(int(observation.frame_id))
             self._relations_applied = False
+            self._generation += 1
             self._trim_locked()
 
     def apply_rooms(self, rooms_by_oid: dict[int, dict[str, Any]]) -> int:
@@ -132,9 +136,16 @@ class GraphIndex:
                 filled += 1
             return filled
 
-    def apply_relations(self, edges: list[dict[str, Any]]) -> int:
+    def apply_relations(
+        self,
+        edges: list[dict[str, Any]],
+        *,
+        generation: int | None = None,
+    ) -> int:
         """Write relation snippets onto objects and frames. Returns unique snippet count."""
         with self._lock:
+            if generation is not None and generation != self._generation:
+                return 0
             labels = {int(oid): str(obj.get("label") or "?") for oid, obj in self._objects.items()}
             obj_rel: dict[int, list[str]] = defaultdict(list)
             snippets: set[str] = set()
@@ -184,7 +195,7 @@ class GraphIndex:
         with self._lock:
             self._captions_unavailable = True
 
-    def needs_enrichment(self, *, captions: bool = True) -> bool:
+    def needs_enrichment(self, *, captions: bool = True, rooms: bool = True) -> bool:
         """True when rooms, captions, or relations still need a pass."""
         with self._lock:
             if not self._frames:
@@ -197,7 +208,7 @@ class GraphIndex:
                     for frame_id, frame in self._frames.items()
                 )
             )
-            missing_room = any(
+            missing_room = rooms and any(
                 obj.get("center") and not obj.get("room") for obj in self._objects.values()
             )
             has_box = any(obj.get("box") for obj in self._objects.values())
@@ -230,6 +241,8 @@ class GraphIndex:
             ) or not any(obj.get("box") for obj in self._objects.values())
             self._captions_unavailable = False
             self._caption_failed = set()
+            self._generation += 1
+            self._jpeg_dirty = set()
 
     def mark_caption_failed(self, frame_id: int) -> None:
         """Stop retrying a frame whose caption call failed or returned empty text."""
@@ -270,10 +283,24 @@ class GraphIndex:
         with self._lock:
             return dict(self._jpegs)
 
+    def dirty_jpeg_ids(self) -> set[int]:
+        """Frame ids whose JPEG bytes changed since the last successful save."""
+        with self._lock:
+            return set(self._jpeg_dirty)
+
+    def mark_jpegs_saved(self, frame_ids: set[int] | None = None) -> None:
+        """Clear dirty JPEG ids after they have been written to disk."""
+        with self._lock:
+            if frame_ids is None:
+                self._jpeg_dirty.clear()
+                return
+            self._jpeg_dirty.difference_update(int(frame_id) for frame_id in frame_ids)
+
     def restore_jpegs(self, jpegs: dict[int, str]) -> None:
         """Replace the in-memory JPEG ring with frames loaded from disk."""
         with self._lock:
             self._jpegs = {int(frame_id): payload for frame_id, payload in jpegs.items()}
+            self._jpeg_dirty.clear()
 
     def next_frame_id(self) -> int:
         """Next unused keyframe id after a reload or a live ingest."""
@@ -285,6 +312,22 @@ class GraphIndex:
     def has_frames(self) -> bool:
         with self._lock:
             return bool(self._frames)
+
+    def frame_count(self) -> int:
+        with self._lock:
+            return len(self._frames)
+
+    def max_frames(self) -> int:
+        return int(self._max_frames)
+
+    def generation(self) -> int:
+        """Monotonic ingest generation used to reject stale relation writes."""
+        with self._lock:
+            return int(self._generation)
+
+    def has_frame(self, frame_id: int) -> bool:
+        with self._lock:
+            return int(frame_id) in self._frames
 
     def has_time(self, t: float, tol: float = 1e-3) -> bool:
         """Whether a keyframe with this timestamp is already stored."""
@@ -570,8 +613,6 @@ class GraphIndex:
                 center = obj.get("center")
                 if not center:
                     continue
-                if det.bbox is not None and (obj.get("bbox") or self._object_bbox_locked(oid)):
-                    continue
                 dist = _distance(center, det.center)
                 if dist <= _ASSOCIATE_M:
                     candidates.append((dist, oid))
@@ -624,6 +665,9 @@ class GraphIndex:
                 continue
             if require_missing_center and obj.get("center"):
                 continue
+            if det.center is not None and obj.get("center"):
+                if _distance(obj["center"], det.center) > _ASSOCIATE_M:
+                    continue
             if not self._box_match_allowed(obj, observation_t, pose):
                 continue
             previous = obj.get("bbox") or self._object_bbox_locked(oid)
@@ -730,7 +774,11 @@ class GraphIndex:
         for frame_id in drop:
             self._frames.pop(frame_id, None)
             self._jpegs.pop(frame_id, None)
+            self._jpeg_dirty.discard(frame_id)
             self._caption_failed.discard(frame_id)
+        if drop:
+            self._generation += 1
+            self._relations_applied = False
         keep = set(self._frames)
         empty: list[int] = []
         for oid, obj in self._objects.items():

@@ -66,6 +66,8 @@ _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
 _ENRICH_CAPTION_BATCH = 4
+_INGEST_JOIN_S = 4.0
+_ENRICH_JOIN_S = 4.0
 _SEGMENTER_OFF = frozenset({"", "none", "off", "disabled"})
 
 
@@ -144,6 +146,8 @@ class LiveGraphBuilder(Module):
         self._camera_mount = optical_mount(self.config.camera_xyz)
         self._restore_failed = False
         self._restore_completed = False
+        self._restore_loaded = False
+        self._latest_pose: PoseStamped | None = None
         self._ingest_generation = 0
         self._last_ingest_mono = 0.0
         self._last_enrich_mono = 0.0
@@ -194,20 +198,22 @@ class LiveGraphBuilder(Module):
             idle.join(timeout=2.0)
         ingest = self._ingest_thread
         if ingest is not None:
-            ingest.join(timeout=30.0)
+            ingest.join(timeout=_INGEST_JOIN_S)
         enrich = self._enrich_thread
         if enrich is not None:
-            enrich.join(timeout=30.0)
-        if (
-            self.config.enrich
-            and self._index.has_frames()
-            and not self._enriched
-            and (enrich is None or not enrich.is_alive())
-        ):
-            self.enrich_memory()
-        if self._restore_completed or self._index.has_frames():
-            self._persist()
-        super().stop()
+            enrich.join(timeout=_ENRICH_JOIN_S)
+        try:
+            if (
+                self.config.enrich
+                and self._index.has_frames()
+                and not self._enriched
+                and (enrich is None or not enrich.is_alive())
+            ):
+                self.enrich_memory()
+            if self._restore_loaded or self._index.has_frames():
+                self._persist()
+        finally:
+            super().stop()
 
     @rpc
     def index_snapshot(self) -> str:
@@ -232,12 +238,14 @@ class LiveGraphBuilder(Module):
             return False
         self._restore_completed = True
         if loaded:
+            self._restore_loaded = True
             self._frame_id = self._index.next_frame_id()
             self._index.mark_restored()
             self._last_ingest_mono = time.monotonic()
             logger.info("graph memory reloaded from %s", self._memory_dir)
             if self.config.enrich and self._index.needs_enrichment(
-                captions=self.config.enrich_captions
+                captions=self.config.enrich_captions,
+                rooms=self._rooms_enabled(),
             ):
                 logger.info("graph memory needs enrichment after reload")
         else:
@@ -258,18 +266,21 @@ class LiveGraphBuilder(Module):
             if rooms_backend not in {"stream", "skip"}:
                 rooms_backend = "stream"
             generation = self._ingest_generation
+            captions_enabled = self.config.enrich_captions and not self._stop.is_set()
+            rooms_enabled = rooms_backend != "skip"
             captions_only = (
-                self.config.enrich_captions
-                and not self._index.needs_enrichment(captions=False)
-                and self._index.needs_enrichment(captions=True)
+                captions_enabled
+                and not self._index.needs_enrichment(captions=False, rooms=rooms_enabled)
+                and self._index.needs_enrichment(captions=True, rooms=rooms_enabled)
             )
             summary = enrich_index(
                 self._index,
-                captions=self.config.enrich_captions,
-                rooms=not captions_only,
+                captions=captions_enabled,
+                rooms=rooms_enabled and not captions_only,
                 rooms_backend=rooms_backend,  # type: ignore[arg-type]
                 relations=not captions_only,
                 max_captions=_ENRICH_CAPTION_BATCH,
+                should_stop=self._stop.is_set,
             )
             self._last_enrich = summary
             self._last_enrich_mono = time.monotonic()
@@ -277,7 +288,8 @@ class LiveGraphBuilder(Module):
             if captions.get("reason") == "missing_openai_api_key":
                 self._index.mark_captions_unavailable()
             if self._ingest_generation == generation and not self._index.needs_enrichment(
-                captions=self.config.enrich_captions
+                captions=self.config.enrich_captions,
+                rooms=self._rooms_enabled(),
             ):
                 self._enriched = True
             else:
@@ -312,7 +324,7 @@ class LiveGraphBuilder(Module):
         """Add one live keyframe to the retrieval index."""
         if self._stop.is_set():
             return
-        if self._index.has_time(observation.t):
+        if self._index.has_time(observation.t) or self._index.has_frame(int(observation.frame_id)):
             return
         has_centers = any(det.center is not None for det in observation.detections)
         if observation.color is None and not has_centers:
@@ -354,6 +366,8 @@ class LiveGraphBuilder(Module):
             self._labels(),
         )
         self._index.ingest_observation(observation)
+        with self._lock:
+            self._frame_id = max(self._frame_id, int(observation.frame_id) + 1)
         self._ingest_generation += 1
         self._last_ingest_mono = time.monotonic()
         self._enriched = False
@@ -416,7 +430,7 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            bound_pose = self._poses[-1][1] if self._poses else None
+            bound_pose = self._latest_pose
             self._colors.append((time.monotonic(), image, bound_pose))
             self._drop_stale_locked()
         self._saw_live.set()
@@ -426,7 +440,9 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._poses.append((time.monotonic(), self._optical_pose(pose)))
+            optical = self._optical_pose(pose)
+            self._latest_pose = optical
+            self._poses.append((time.monotonic(), optical))
             self._drop_stale_locked()
         self._work.set()
 
@@ -434,7 +450,9 @@ class LiveGraphBuilder(Module):
         if self._stop.is_set():
             return
         with self._lock:
-            self._poses.append((time.monotonic(), self._optical_pose(pose_from_odom(odom))))
+            optical = self._optical_pose(pose_from_odom(odom))
+            self._latest_pose = optical
+            self._poses.append((time.monotonic(), optical))
             self._drop_stale_locked()
         self._work.set()
 
@@ -479,10 +497,10 @@ class LiveGraphBuilder(Module):
 
     def _pop_ready_observation(self) -> GraphObservation | None:
         with self._lock:
-            if not self._colors or not self._poses:
+            if not self._colors:
                 return None
             color_recv, color, bound_pose = self._colors[0]
-            pose = _match_pose(self._poses, color_recv, bound_pose)
+            pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
             if pose is None:
                 return None
             depth = _match_exact(self._depths, float(color.ts))
@@ -496,6 +514,7 @@ class LiveGraphBuilder(Module):
                     return None
             self._colors.popleft()
             _pop_pose(self._poses, pose)
+            _drop_older_poses(self._poses, float(pose.ts))
             if depth is not None:
                 _pop_exact(self._depths, float(color.ts))
             color_info = _pop_match(self._color_infos, float(color.ts))
@@ -608,10 +627,17 @@ class LiveGraphBuilder(Module):
             and (time.monotonic() - self._last_enrich_mono) < _ENRICH_INTERVAL_S
         ):
             return
-        if self._index.needs_enrichment(captions=self.config.enrich_captions):
+        if self._index.needs_enrichment(
+            captions=self.config.enrich_captions,
+            rooms=self._rooms_enabled(),
+        ):
             self.enrich_memory()
         else:
             self._enriched = True
+
+    def _rooms_enabled(self) -> bool:
+        backend = (self.config.enrich_rooms_backend or "stream").strip().lower()
+        return backend != "skip"
 
 
 def json_dumps(value: Any) -> str:
@@ -634,11 +660,15 @@ def _match_pose(
     buf: deque[tuple[float, PoseStamped]],
     color_recv: float,
     bound_pose: PoseStamped | None,
+    latest_pose: PoseStamped | None = None,
 ) -> PoseStamped | None:
     if bound_pose is not None:
         for _recv, pose in buf:
             if pose is bound_pose:
                 return pose
+        # The bound sample was already consumed. Hold it instead of replaying
+        # an older pose that is still sitting in the buffer.
+        return bound_pose
     best: PoseStamped | None = None
     best_dt = _POSE_RECV_TOL_S
     for recv, pose in buf:
@@ -646,7 +676,9 @@ def _match_pose(
         if dt <= best_dt:
             best_dt = dt
             best = pose
-    return best
+    if best is not None:
+        return best
+    return latest_pose
 
 
 def _pop_pose(buf: deque[tuple[float, PoseStamped]], pose: PoseStamped) -> None:
@@ -661,6 +693,17 @@ def _pop_pose(buf: deque[tuple[float, PoseStamped]], pose: PoseStamped) -> None:
     keep: deque[tuple[float, PoseStamped]] = deque(maxlen=buf.maxlen)
     for recv, item in buf:
         if abs(float(item.ts) - chosen_ts) <= _POSE_DUP_TS_S:
+            continue
+        keep.append((recv, item))
+    buf.clear()
+    buf.extend(keep)
+
+
+def _drop_older_poses(buf: deque[tuple[float, PoseStamped]], chosen_ts: float) -> None:
+    """Discard poses older than the sample just paired so a stall cannot replay them."""
+    keep: deque[tuple[float, PoseStamped]] = deque(maxlen=buf.maxlen)
+    for recv, item in buf:
+        if float(item.ts) + _POSE_DUP_TS_S < chosen_ts:
             continue
         keep.append((recv, item))
     buf.clear()

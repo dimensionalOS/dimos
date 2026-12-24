@@ -23,6 +23,7 @@ import re
 import socket
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI
@@ -79,32 +80,43 @@ async def _allow_local_cors(
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     origin = request.headers.get("origin")
+    host = request.headers.get("host")
     if request.method == "OPTIONS" and origin:
-        if origin_allowed(origin):
+        if origin_allowed(origin, request_host=host):
             return Response(status_code=204, headers=_cors_headers(origin))
         return Response(status_code=403)
     response = await call_next(request)
-    if origin and origin_allowed(origin):
+    if origin and origin_allowed(origin, request_host=host):
         for key, value in _cors_headers(origin).items():
             response.headers.setdefault(key, value)
     return response
 
 
-def origin_allowed(origin: str | None) -> bool:
-    """Browser calls may read MCP from a loopback page or an explicit trusted origin.
+def origin_allowed(origin: str | None, *, request_host: str | None = None) -> bool:
+    """Browser calls may read MCP from a loopback page, the request host, or a trusted origin.
 
     Clients may send no Origin. Hostname and address lookup are not used.
+    Same-origin pages match the request ``Host`` header.
     """
     if origin is None or origin == "":
         return True
     if _LOCAL_ORIGIN.fullmatch(origin) is not None:
         return True
+    if request_host and _origin_matches_host(origin, request_host):
+        return True
     trusted = {str(item).rstrip("/").lower() for item in getattr(app.state, "trusted_origins", [])}
     return origin.rstrip("/").lower() in trusted
 
 
+def _origin_matches_host(origin: str, request_host: str) -> bool:
+    parsed = urlparse(origin)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    return parsed.netloc.lower() == request_host.strip().lower()
+
+
 def _reject_foreign_origin(request: Request) -> JSONResponse | None:
-    if origin_allowed(request.headers.get("origin")):
+    if origin_allowed(request.headers.get("origin"), request_host=request.headers.get("host")):
         return None
     return JSONResponse(
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": "Origin not allowed"}},

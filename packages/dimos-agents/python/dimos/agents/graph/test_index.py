@@ -205,6 +205,100 @@ def test_reseen_isolated_chair_keeps_the_same_id() -> None:
     assert index.describe(0)["frames"] == [0, 1]
 
 
+def test_depth_backed_boxes_do_not_merge_distant_chairs() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[
+                GraphDetection(label="chair", center=[1.0, 0.0, 1.0], bbox=(1, 1, 4, 4)),
+            ],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=1.2,
+            color=_color(1.2),
+            pose=pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.2),
+            detections=[
+                GraphDetection(label="chair", center=[4.0, 0.0, 1.0], bbox=(1, 1, 4, 4)),
+            ],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+
+
+def test_reseen_boxed_chair_keeps_the_same_id_after_three_seconds() -> None:
+    index = GraphIndex()
+    pose = pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=1.0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            pose=pose,
+            detections=[
+                GraphDetection(label="chair", center=[0.0, 0.0, 1.0], bbox=(1, 1, 4, 4)),
+            ],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=4.2,
+            color=_color(4.2),
+            pose=pose_stamped_from_matrix(np.eye(4, dtype=np.float64), ts=4.2),
+            detections=[
+                GraphDetection(label="chair", center=[0.05, 0.0, 1.0], bbox=(1, 1, 4, 4)),
+            ],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 1
+    assert index.describe(0)["frames"] == [0, 1]
+
+
+def test_stale_relation_apply_does_not_restore_trimmed_objects() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(
+                    label="cup",
+                    object_id=0,
+                    center=[1.0, 0.0, 1.0],
+                    box=[[0.9, -0.1, 0.9], [1.1, 0.1, 1.1]],
+                )
+            ],
+        )
+    )
+    generation = index.generation()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(
+                    label="table",
+                    object_id=1,
+                    center=[0.0, 1.0, 0.5],
+                    box=[[-0.2, 0.8, 0.4], [0.2, 1.2, 0.6]],
+                )
+            ],
+        )
+    )
+    assert index.apply_relations([{"type": "on", "a": 0, "b": 1}], generation=generation) == 0
+    assert index.related(1) == []
+
+
 def test_lower_resolution_depth_uses_scaled_color_intrinsics() -> None:
     index = GraphIndex()
     color = np.zeros((8, 8, 3), dtype=np.uint8)
