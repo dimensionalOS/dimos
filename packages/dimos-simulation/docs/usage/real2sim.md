@@ -19,8 +19,8 @@ an externally authored stage. It never needs a robot connection.
 
 ## Install
 
-Use Python 3.12 with the checked-out revision. The author extra adds
-PyAV and CPU PyCOLMAP to the normal `sim` installation. No AHa checkout,
+Use Python 3.12 with the checked-out revision. The `real2sim` group
+installs the agent package, video and LiDAR tools and USD simulation. No AHa checkout,
 GPU inference, model weights, token or cloud service is required for
 the reconstruction tools. The optional agent command uses your configured model.
 
@@ -286,13 +286,11 @@ dimos real2sim tools --workspace work
 dimos real2sim run work --task "Model the workshop, including the open tray and each loose part. Test insertion and release."
 ```
 
-Only `run` uses the DimOS agent. Install the gateway dependencies in the
-source checkout before using it. Use Node 24 or 26 with npm and configure
-a model capable of reading images and using tools.
-
-```sh skip
-uv sync --locked --only-group real2sim --python 3.12
-```
+Only `run` uses the DimOS agent. Its Node runtime requires the source checkout,
+Node 24 or 26 and npm 11.10 or later. Run `dimos agent version` in the
+activated environment to install the locked Node dependencies and build
+the agent before working offline. Configure a model capable of reading
+images and using tools. Python wheels include both guides for other clients.
 
 The runner calls
 `dimos agent run --profile general --cwd …` twice, with separate conversation
