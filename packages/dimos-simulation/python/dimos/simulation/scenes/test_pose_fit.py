@@ -24,9 +24,9 @@ pytest.importorskip("av")
 pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
 
+from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.landmarks import CameraView
 from dimos.perception.survey.video import Clip, VideoFrame, sha256
-from dimos.simulation.scenes.photometry import PhotoSet
 from dimos.simulation.scenes.pose_fit import propose_pose
 from dimos.simulation.scenes.usd_scene import scene_revision, scene_usd
 from dimos.utils.usd_utils.pxr import load_pxr

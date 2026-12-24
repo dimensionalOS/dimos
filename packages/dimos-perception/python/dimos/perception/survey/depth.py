@@ -16,13 +16,21 @@
 
 from __future__ import annotations
 
-import cv2
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 from scipy.spatial.transform import Rotation
 
 from dimos.perception.fiducial.registration import CameraIntrinsics, Registration
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 class DepthComparison(BaseModel):

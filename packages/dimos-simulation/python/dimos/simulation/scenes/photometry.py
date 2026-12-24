@@ -22,9 +22,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -51,6 +50,14 @@ from dimos.simulation.scenes.inspection import inspect_view, review_index, write
 from dimos.simulation.scenes.passage import PrimPath
 from dimos.simulation.scenes.usd_scene import scene_revision, scene_usd
 from dimos.utils.usd_utils.pxr import load_pxr
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
+
 
 RGB = NDArray[np.uint8]
 Depth = NDArray[np.float32]

@@ -15,12 +15,20 @@
 
 """Visual-only ArUco squares for simulated calibration targets and tracked links."""
 
-import cv2
+from typing import TYPE_CHECKING
+
 import numpy as np
 from pydantic import Field
 
 from dimos.perception.fiducial.rgbd import TagMount
 from dimos.utils.usd_utils.pxr import Prim, load_pxr
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 class PrintedTag(TagMount):

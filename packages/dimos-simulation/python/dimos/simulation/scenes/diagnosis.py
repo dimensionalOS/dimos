@@ -19,9 +19,8 @@ from __future__ import annotations
 import base64
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
-import cv2
 import mujoco as mj
 import numpy as np
 from numpy.typing import NDArray
@@ -32,6 +31,14 @@ from dimos.perception.survey.landmarks import CameraView
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.scenes.passage import free_address
 from dimos.simulation.scenes.usd_scene import compile_scene
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
+
 
 Depth = NDArray[np.float32]
 Labels = NDArray[np.int32]

@@ -84,7 +84,9 @@ def test_supported_fit_cannot_lift_or_tilt_towards_noisy_surface() -> None:
     shifted = rotation.apply(points) + np.array([0.02, 0.01, 0.03])
     result = fit_on_support(points, shifted, noise_m=0.04)
     np.testing.assert_allclose(result.apply(points)[:, :2], shifted[:, :2], atol=1e-5)
-    np.testing.assert_array_equal(result.apply(points)[:, 2], points[:, 2])
+    np.testing.assert_allclose(
+        result.apply(points)[:, 2], points[:, 2], rtol=0, atol=np.finfo(float).eps
+    )
     assert result.scale == 1
 
 

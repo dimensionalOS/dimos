@@ -18,9 +18,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -39,6 +38,13 @@ from dimos.perception.survey.landmarks import (
 )
 from dimos.perception.survey.planes import Digest, cameras
 from dimos.perception.survey.video import Clip, VideoFrame, sha256
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 class Anchors(BaseModel):

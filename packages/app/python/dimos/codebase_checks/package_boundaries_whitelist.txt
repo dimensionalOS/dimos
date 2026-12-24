@@ -239,7 +239,9 @@ dimos/simulation/scenes/survey_review.py -> dimos.perception.survey.video
 dimos/simulation/scenes/test_diagnosis.py -> dimos.perception.survey.landmarks
 dimos/simulation/scenes/test_inspection.py -> dimos.perception.survey.landmarks
 dimos/simulation/scenes/test_inspection.py -> dimos.perception.survey.video
+dimos/simulation/scenes/test_photometry.py -> dimos.perception.survey.calibration
 dimos/simulation/scenes/test_photometry.py -> dimos.perception.survey.landmarks
+dimos/simulation/scenes/test_pose_fit.py -> dimos.perception.survey.calibration
 dimos/simulation/scenes/test_pose_fit.py -> dimos.perception.survey.landmarks
 dimos/simulation/scenes/test_pose_fit.py -> dimos.perception.survey.video
 dimos/simulation/scenes/test_survey_review.py -> dimos.perception.fiducial.registration

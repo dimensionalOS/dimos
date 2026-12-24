@@ -21,9 +21,8 @@ from itertools import product
 import json
 from pathlib import Path
 import shutil
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import cv2
 import mujoco as mj
 import numpy as np
 from numpy.typing import NDArray
@@ -36,6 +35,14 @@ from dimos.perception.survey.prepare import Calibration
 from dimos.perception.survey.video import _frame_pixels, sha256
 from dimos.simulation.scenes.photometry import rectify
 from dimos.simulation.scenes.usd_scene import compile_scene, scene_revision, scene_usd
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
+
 
 Lines = NDArray[np.float64]
 

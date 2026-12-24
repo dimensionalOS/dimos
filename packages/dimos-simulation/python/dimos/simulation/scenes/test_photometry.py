@@ -23,11 +23,11 @@ pytest.importorskip("dimos.registry.perception", reason="dimos-perception is not
 pytest.importorskip("av")
 pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
+from dimos.perception.survey.calibration import PhotoSet
 from dimos.perception.survey.landmarks import CameraView
 from dimos.robot.assets.model import UsdModel
 from dimos.simulation.scenes.photometry import (
     LightPlan,
-    PhotoSet,
     _power_step,
     difference,
     photo_camera,

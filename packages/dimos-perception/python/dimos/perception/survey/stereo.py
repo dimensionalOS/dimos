@@ -17,13 +17,20 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.perception.survey.landmarks import CameraView, Point, Reconstruction
 from dimos.perception.survey.video import Clip, _frame_pixels
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 def stereo_partner(

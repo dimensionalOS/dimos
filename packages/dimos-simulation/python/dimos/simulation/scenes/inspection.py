@@ -19,14 +19,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.perception.survey.calibration import DepthSet as DepthSet
 from dimos.perception.survey.depth import compare_depth
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 def write_rgb(path: Path, image: NDArray[np.uint8]) -> None:

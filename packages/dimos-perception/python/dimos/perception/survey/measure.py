@@ -16,9 +16,8 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import cv2
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 from scipy.ndimage import gaussian_filter1d
@@ -28,6 +27,13 @@ from scipy.signal import find_peaks
 from dimos.perception.survey.landmarks import Point, Vec3
 from dimos.perception.survey.lidar import Returns
 from dimos.perception.survey.planes import Patch, components
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
 
 
 class Plane(BaseModel):

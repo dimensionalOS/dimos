@@ -18,15 +18,22 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
 from dimos.perception.survey.landmarks import CameraView, Vec3
+
+if TYPE_CHECKING:
+    import cv2
+else:
+    import lazy_loader
+
+    cv2 = lazy_loader.load("cv2")
+
 
 Sample = tuple[NDArray[np.uint8], NDArray[np.bool_]]
 Observation = tuple[CameraView, NDArray[np.uint8], NDArray[np.bool_], NDArray[np.float32]]
