@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import base64
+from contextlib import nullcontext
 from threading import Event, Lock, RLock, Thread
 import time
 from typing import TYPE_CHECKING, Any
@@ -398,13 +399,16 @@ class PersonFollowSkillContainer(Module):
         return request
 
     def _publish_stop(self) -> None:
-        # Zenoh logs rejected puts without raising. Retry only a failed stop,
-        # never a successful one after another skill has taken over movement.
+        # Only the final zero should wait for queue space. A failed send leaves
+        # the stop pending for the next explicit stop_following call.
         transport = self.cmd_vel.transport
-        zenoh = transport.zenoh if isinstance(transport, ZenohTransport) else None
-        errors = zenoh.publish_errors if zenoh else 0
-        self.cmd_vel.publish(Twist.zero())
-        self._stop_pending = zenoh is not None and zenoh.publish_errors != errors
+        with (
+            transport.zenoh.block_on_congestion()
+            if isinstance(transport, ZenohTransport)
+            else nullcontext()
+        ):
+            self.cmd_vel.publish(Twist.zero())
+        self._stop_pending = False
 
     def _send_stop_reason(self, query: str, reason: str) -> None:
         try:

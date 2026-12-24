@@ -17,12 +17,13 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 from reactivex.disposable import Disposable
+import zenoh
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
 
@@ -122,8 +123,14 @@ class FollowWithoutModels(PersonFollowSkillContainer):
         return list(self._updates)
 
 
+class FollowModules(NamedTuple):
+    camera: SwitchingCamera
+    skill: FollowWithoutModels
+    base: Base
+
+
 @pytest.fixture
-def app() -> Iterator[Dimos]:
+def modules() -> Iterator[FollowModules]:
     # The blueprint is made while the simulation is off. Dimos applies its settings in run().
     blueprint = autoconnect(
         SwitchingCamera.blueprint(), FollowWithoutModels.blueprint(), Base.blueprint()
@@ -131,29 +138,30 @@ def app() -> Iterator[Dimos]:
     app = Dimos(simulation="mujoco", viewer="none", n_workers=1)
     try:
         app.run(blueprint)
-        yield app
+        yield FollowModules(
+            cast("SwitchingCamera", app.SwitchingCamera),
+            cast("FollowWithoutModels", app.FollowWithoutModels),
+            cast("Base", app.Base),
+        )
     finally:
         app.stop()
 
 
-def test_a_centered_person_needs_no_turn_in_the_simulation(app: Dimos) -> None:
-    camera, skill = app.SwitchingCamera, app.FollowWithoutModels
+def test_a_centered_person_needs_no_turn_in_the_simulation(modules: FollowModules) -> None:
+    camera, skill, base = modules
     wait_until(lambda: camera.publish_image() or skill.has("image"), timeout=5.0)
 
     without = skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
     assert without == "No camera calibration available to follow a person."
 
-    wait_until(lambda: camera.publish_camera_info() or skill.has("camera_info"), timeout=5.0)
-    camera.publish_image()
-    assert "Starting to follow" in skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
-    twist = app.peek_stream("cmd_vel", timeout=5.0)
+    _follow_until_the_robot_drives(modules)
+    twist = next(command for command in base.twists() if command.linear.x > 0.0)
 
     assert twist.angular.z == pytest.approx(0.0)
-    assert twist.linear.x > 0.0
 
 
-def _follow_until_the_robot_drives(app: Dimos) -> None:
-    camera, skill, base = app.SwitchingCamera, app.FollowWithoutModels, app.Base
+def _follow_until_the_robot_drives(modules: FollowModules) -> None:
+    camera, skill, base = modules
     wait_until(lambda: camera.publish_image() or skill.has("image"), timeout=5.0)
     wait_until(lambda: camera.publish_camera_info() or skill.has("camera_info"), timeout=5.0)
     camera.publish_image()
@@ -165,12 +173,12 @@ def _follow_until_the_robot_drives(app: Dimos) -> None:
     )
 
 
-def test_a_frozen_camera_stops_the_follow(app: Dimos) -> None:
+def test_a_frozen_camera_stops_the_follow(modules: FollowModules) -> None:
     """Images stop when the worker of the camera module dies. The tracker still
     finds the person in the last image, so the last twist would go out forever."""
 
-    skill, base = app.FollowWithoutModels, app.Base
-    _follow_until_the_robot_drives(app)
+    _, skill, base = modules
+    _follow_until_the_robot_drives(modules)
 
     wait_until(lambda: len(skill.updates()) > 0, timeout=5.0, interval=0.05)
     assert skill.updates() == [
@@ -273,9 +281,31 @@ def test_stopping_an_idle_follow_leaves_other_motion_alone(
     assert sum(command.is_zero() for command in commands) == 1
 
 
-@pytest.mark.parametrize("zenoh", [False, True], ids=["raising_transport", "zenoh"])
+def test_follow_stop_waits_for_space_in_the_zenoh_queue(
+    ready_skill: FollowWithoutModels, mocker: MockerFixture
+) -> None:
+    pool = mocker.Mock()
+    session = pool.acquire.return_value
+    driving = Event()
+    session.declare_publisher.return_value.put.side_effect = lambda data: driving.set()
+    transport = ZenohTransport[Twist]("cmd_vel", Twist, session_pool=pool)
+    ready_skill.cmd_vel.transport = transport
+
+    ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
+    assert driving.wait(timeout=5.0)
+    ready_skill.stop_following()
+    ready_skill.stop_following()
+
+    session.put.assert_called_once_with(
+        transport.channel,
+        Twist.zero().lcm_encode(),
+        congestion_control=zenoh.CongestionControl.BLOCK,
+    )
+
+
+@pytest.mark.parametrize("use_zenoh", [False, True], ids=["raising_transport", "zenoh"])
 def test_a_failed_stop_can_be_retried_and_releases_the_tool(
-    ready_skill: FollowWithoutModels, mocker: MockerFixture, zenoh: bool
+    ready_skill: FollowWithoutModels, mocker: MockerFixture, use_zenoh: bool
 ) -> None:
     driving = Event()
     received: list[Twist] = []
@@ -287,23 +317,20 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
         received.append(command)
         driving.set()
 
-    if zenoh:
-        # Zenoh logs a failed put and returns normally. Exercise that path without a session.
-        transport = ZenohTransport[Twist]("cmd_vel", Twist)
-        mocker.patch.object(transport.zenoh, "start")
-        publisher = mocker.patch.object(transport.zenoh, "_get_publisher").return_value
+    if use_zenoh:
+        pool = mocker.Mock()
+        session = pool.acquire.return_value
+        publisher = session.declare_publisher.return_value
         publisher.put.side_effect = lambda data: publish(Twist.lcm_decode(data))
-        ready_skill.cmd_vel.transport = transport
+        session.put.side_effect = lambda key, data, **kwargs: publish(Twist.lcm_decode(data))
+        ready_skill.cmd_vel.transport = ZenohTransport("cmd_vel", Twist, session_pool=pool)
     else:
         mocker.patch.object(ready_skill.cmd_vel, "publish", side_effect=publish)
 
     ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
     assert driving.wait(timeout=5.0)
-    if zenoh:
+    with pytest.raises(OSError, match="offline"):
         ready_skill.stop_following()
-    else:
-        with pytest.raises(OSError, match="offline"):
-            ready_skill.stop_following()
     assert not received[-1].is_zero()
     assert "follow_person" not in ready_skill._tools
 
