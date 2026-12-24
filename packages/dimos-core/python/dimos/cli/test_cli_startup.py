@@ -140,21 +140,36 @@ def test_cli_import_does_not_pull_heavy_deps() -> None:
 
 
 @pytest.mark.parametrize(
-    ("command", "exit_code", "expected"),
+    ("setting", "command", "exit_code", "expected"),
     [
-        ("--help", 0, "Usage"),
-        ("host id --help", 0, "Usage"),
-        ("top -- --help", 0, "dtop"),
-        ("--n-workers 3 show-config", 0, "n_workers: 3"),
-        ("show-config", 2, "n_workers"),
+        ("N_WORKERS=[bad", "--help", 0, "Usage"),
+        ("N_WORKERS=[bad", "host id --help", 0, "Usage"),
+        ("N_WORKERS=[bad", "top -- --help", 0, "dtop"),
+        ("N_WORKERS=[bad", "--n-workers 3 show-config", 0, "n_workers: 3"),
+        ("N_WORKERS=[bad", "show-config", 2, "n_workers"),
+        ("SIMULATION=", "--simulation=mujco show-config", 2, "mujco"),
+        ("SIMULATION=", "run missing --simulation status --help", 2, "Unknown simulator 'status'"),
+        ("SIMULATION=mujco", "show-config", 2, "mujco"),
+        ("SIMULATION=mujco", "--help", 0, "Usage"),
+        ("SIMULATION=mujco", "--simulation DiMsIm show-config", 0, "simulation: dimsim"),
+        ("G__SIMULATION=mujco", "--simulation TrUe show-config", 0, "simulation: mujoco"),
+        ("SIMULATION=", "--simulation run static-tf-publisher --help", 0, "--publish-hz"),
+        ("RECORD=", "--record show-config", 0, "record: sqlite"),
     ],
 )
 def test_cli_validates_environment_after_options(
-    command: str, exit_code: int, expected: str, tmp_path: Path
+    setting: str, command: str, exit_code: int, expected: str, tmp_path: Path
 ) -> None:
+    key, value = setting.split("=", 1)
     result = subprocess.run(
         [sys.executable, "-c", "from dimos.cli.entry import main; main()", *command.split()],
-        env={**os.environ, "N_WORKERS": "[bad"},
+        # The first simulator spelling in the environment wins, so drop the inherited ones.
+        env={
+            name: inherited
+            for name, inherited in os.environ.items()
+            if name.lower() not in {"simulation", "g__simulation"}
+        }
+        | {key: value},
         cwd=tmp_path,
         capture_output=True,
         text=True,

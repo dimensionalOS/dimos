@@ -24,7 +24,7 @@ from typing import Any, TypeAlias, TypeVar, cast
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
-from dimos.core.global_config import global_config
+import dimos.core.global_config as config_module
 from dimos.core.introspection.module.info import (
     ModuleInfo,
     RpcInfo,
@@ -98,14 +98,28 @@ class Dimos:
                 _run_remote(target, self._source)
                 return
 
-            blueprint = _resolve_target(target)
-            if self._coordinator is None:
-                if self._config_overrides:
-                    global_config.update(**self._config_overrides)
-                self._coordinator = ModuleCoordinator.build(blueprint)
-                self._source = LocalModuleSource(self._coordinator)
-            else:
-                self._coordinator.load_blueprint(blueprint)
+            if self._coordinator is not None:
+                self._coordinator.load_blueprint(_resolve_target(target))
+                return
+
+            # Named blueprints can read settings at import time. Copying a pending
+            # model would validate the environment before overrides can correct it.
+            with config_module._config_lock:
+                settings = config_module.global_config
+                pending = config_module._pending_config
+                previous = None if pending is settings else settings.model_copy()
+                settings.update(**self._config_overrides)
+                try:
+                    blueprint = _resolve_target(target)
+                except BaseException:
+                    if previous is None:
+                        previous = config_module.GlobalConfig.model_construct(domain_id="")
+                    settings.__setstate__(previous.__getstate__())
+                    config_module._pending_config = pending
+                    raise
+
+            self._coordinator = ModuleCoordinator.build(blueprint)
+            self._source = LocalModuleSource(self._coordinator)
 
     def restart(self, module_class: type[ModuleBase], *, reload_source: bool = True) -> None:
         """Restart a running module, optionally reloading its source.

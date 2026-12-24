@@ -71,6 +71,51 @@ def test_preparse_environment_null_coerces_to_none() -> None:
     assert values["relay_url"] is None
 
 
+def test_preparse_help_keeps_valid_exports_when_one_repairs_the_file(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"G":{"n_workers":"bad"}}')
+    for exports in (
+        {"SIMULATION": "DiMsIm", "N_WORKERS": "3"},
+        {"N_WORKERS": "3", "SIMULATION": "DiMsIm"},
+    ):
+        values = BlueprintConfigParser.preparse_global_config(
+            config_path=config_path,
+            environ={**exports, "ZENOH_CONNECT_TIMEOUT": "-1"},
+            for_help=True,
+        )
+        assert values["simulation"] == "dimsim"
+        assert values["n_workers"] == 3
+        assert values["zenoh_connect_timeout"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        '{"g":{"simulation":"mujco"},"G":{"simulation":"DiMsIm"}}',
+        '{"G":{"simulation":"mujco"},"g":{"simulation":"DiMsIm"}}',
+    ],
+)
+def test_preparse_merges_global_sections_in_file_order(tmp_path: Path, contents: str) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text(contents)
+    parser = BlueprintConfigParser(PrimaryModule.blueprint())
+    values = parser.preparse_global_config(config_path=config_path, environ={}, for_help=True)
+    parsed = parser.parse(config_path=config_path, environ={})
+    assert values["simulation"] == parsed.global_config_values()["simulation"] == "dimsim"
+
+
+@pytest.mark.parametrize("for_help", [False, True])
+def test_preparse_rejects_invalid_simulator_in_uppercase_section(
+    tmp_path: Path, for_help: bool
+) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"G":{"simulation":"mujco"}}')
+    with pytest.raises(BlueprintConfigError, match="mujco"):
+        BlueprintConfigParser.preparse_global_config(
+            config_path=config_path, environ={}, for_help=for_help
+        )
+
+
 def test_config_file_errors_are_clear_but_missing_file_is_optional(tmp_path: Path) -> None:
     parser = BlueprintConfigParser(PrimaryModule.blueprint())
     parser.parse(config_path=tmp_path / "missing.json", environ={})

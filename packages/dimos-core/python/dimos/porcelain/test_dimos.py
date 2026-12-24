@@ -18,12 +18,14 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
+from typing import NoReturn
 
+from pydantic import ValidationError
 import pytest
 
 from dimos.core.core import rpc
 from dimos.core.demos.stress_test_module import StressTestModule
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.core.transport_factory import make_transport
@@ -163,6 +165,49 @@ def test_resolve_external_string_name_uses_shared_resolver(monkeypatch):
     monkeypatch.setattr("dimos.porcelain.dimos.get_by_name", fake_get_by_name)
 
     assert _resolve_target("my-test-stack.demo") is expected
+
+
+def test_run_applies_settings_before_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = GlobalConfig.model_construct(domain_id="", simulation="mujoco")
+    monkeypatch.setattr("dimos.core.global_config.global_config", settings)
+    monkeypatch.setattr("dimos.porcelain.dimos._load_opencv_first", lambda: None)
+    seen: list[tuple[str, str | None]] = []
+
+    def lookup(name: str) -> NoReturn:
+        seen.append((settings.simulation, settings.robot_ip))
+        raise LookupError(name)
+
+    monkeypatch.setattr("dimos.porcelain.dimos._resolve_target", lookup)
+    with pytest.raises(ValidationError, match="mujco"):
+        Dimos(simulation="mujco").run("missing")
+    with pytest.raises(LookupError, match="missing"):
+        Dimos(simulation="", robot_ip="192.0.2.1").run("missing")
+    with pytest.raises(LookupError, match="next"):
+        Dimos().run("next")
+    assert seen == [("", "192.0.2.1"), ("mujoco", None)]
+    assert settings.model_fields_set == {"domain_id", "simulation"}
+
+
+def test_run_validates_pending_settings_before_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = GlobalConfig.model_construct(domain_id="")
+    monkeypatch.setattr("dimos.core.global_config.global_config", settings)
+    monkeypatch.setattr("dimos.core.global_config._pending_config", settings)
+    monkeypatch.setattr("os.environ", {"SIMULATION": "mujco"})
+    monkeypatch.setattr("dimos.porcelain.dimos._load_opencv_first", lambda: None)
+
+    def lookup(name: str) -> NoReturn:
+        assert name == "corrected"
+        assert settings.simulation == "dimsim"
+        raise LookupError(name)
+
+    monkeypatch.setattr("dimos.porcelain.dimos._resolve_target", lookup)
+    with pytest.raises(LookupError, match="corrected"):
+        Dimos(simulation="DiMsIm").run("corrected")
+    with pytest.raises(ValidationError, match="mujco"):
+        Dimos().run("next")
+    monkeypatch.setattr("os.environ", {"G__SIMULATION": "DiMsIm"})
+    with pytest.raises(LookupError, match="corrected"):
+        Dimos().run("corrected")
 
 
 def test_resolve_unknown_string():

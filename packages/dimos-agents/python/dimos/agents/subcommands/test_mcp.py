@@ -23,7 +23,7 @@ import requests
 from typer.testing import CliRunner
 
 import dimos.agents.subcommands.mcp as mcp
-from dimos.cli.dimos import main
+from dimos.cli.dimos import main, normalize_argv
 import dimos.core.run_registry as run_registry
 from dimos.core.run_registry import RunEntry
 
@@ -66,6 +66,15 @@ def post(mocker: MockerFixture) -> MagicMock:
     return mocker.patch(
         "dimos.agents.mcp.mcp_adapter.requests.post", side_effect=requests.ConnectionError
     )
+
+
+@pytest.mark.parametrize("message", ["--simulation", "--record"])
+def test_agent_send_preserves_literal_option(message: str, mocker: MockerFixture) -> None:
+    adapter = mocker.patch.object(mcp, "_get_adapter").return_value
+    args = normalize_argv(["dimos", "agent-send", "--", message])
+    result = CliRunner().invoke(main, args[1:])
+    assert result.exit_code == 0, result.output
+    adapter.call_tool_text.assert_called_once_with("agent_send", {"message": message})
 
 
 def test_missing_endpoint_reports_uncertainty_and_relaunch_steps(

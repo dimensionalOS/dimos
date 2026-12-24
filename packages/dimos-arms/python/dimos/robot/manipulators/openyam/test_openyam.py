@@ -141,7 +141,7 @@ def test_simulated_quest_keeps_pink_response_tuning(monkeypatch) -> None:
     pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
     from dimos.robot.manipulators.openyam.blueprints.teleop import openyam_quest_tasks
 
-    monkeypatch.setattr(global_config, "simulation", "mock")
+    monkeypatch.setattr(global_config, "simulation", "mujoco")
     tasks = openyam_quest_tasks()
     teleop = next(task for task in tasks if task.type == "teleop_ik")
 

@@ -21,9 +21,10 @@ from typing import Any
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.domain_id import default_domain_id
-from dimos.core.global_config import GlobalConfig
+from dimos.core.global_config import GlobalConfig, _config_lock
 from dimos.utils.testing.domain_process import run_domain_probe
 
 
@@ -126,6 +127,18 @@ def test_grouped_domains_match_blueprint_precedence(
     assert GlobalConfig(domain_id="explicit").domain_id == "explicit"
 
 
+def test_grouped_simulation_accepts_explicit_correction(monkeypatch: pytest.MonkeyPatch) -> None:
+    environment = {"G__SIMULATION": "mujco"}
+    monkeypatch.setattr(os, "environ", environment)
+    with pytest.raises(ValidationError, match="mujco"):
+        GlobalConfig()
+    with pytest.raises(BlueprintConfigError, match="mujco"):
+        BlueprintConfigParser.preparse_global_config(environ=environment)
+
+    parsed = BlueprintConfigParser.preparse_global_config(["--simulation="], environ=environment)
+    assert GlobalConfig(simulation="").simulation == parsed["simulation"] == ""
+
+
 def _domain_aliases() -> list[str]:
     settings = GlobalConfig()
     return [settings.domain_id, settings.zenoh_domain]
@@ -156,6 +169,14 @@ def test_global_updates_validate_together_before_changing_the_instance() -> None
     assert config.model_dump() == before
     config.update(zenoh_domain="legacy", n_workers=8)
     assert (config.domain_id, config.n_workers) == ("legacy", 8)
+
+
+def test_private_settings_can_change_during_global_lookup() -> None:
+    config = GlobalConfig()
+    with ThreadPoolExecutor(1) as worker, _config_lock:
+        worker.submit(config.update, n_workers=3).result(timeout=5)
+        worker.submit(setattr, config, "simulation", "DiMsIm").result(timeout=5)
+    assert (config.n_workers, config.simulation) == (3, "dimsim")
 
 
 def test_concurrent_updates_preserve_both_settings(monkeypatch: pytest.MonkeyPatch) -> None:

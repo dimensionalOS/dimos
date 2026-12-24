@@ -21,8 +21,8 @@ its package and comes in through the registry. A test keeps it so.
 
 from __future__ import annotations
 
+from functools import cache
 import os
-import sys
 
 # Native thread-pool hygiene. Every OpenMP/BLAS runtime sizes its pool to all
 # cores and spin-waits at barriers (libgomp: ~300k pause iterations per region;
@@ -55,7 +55,11 @@ if "PYTEST_VERSION" not in os.environ:
 
 from dimos.cli.cache import app as cache_app
 from dimos.cli.commands.docs import docs
-from dimos.cli.commands.global_options import GlobalOptionsGroup, create_dynamic_callback
+from dimos.cli.commands.global_options import (
+    OPTIONAL_VALUE_FLAGS,
+    GlobalOptionsGroup,
+    create_dynamic_callback,
+)
 from dimos.cli.commands.graph import graph
 from dimos.cli.commands.host import host_app
 from dimos.cli.commands.info import list_blueprints, show_config
@@ -73,28 +77,22 @@ main = typer.Typer(
     no_args_is_help=True,
 )
 
-SIMULATORS = ("mujoco", "dimsim")
-RECORDERS = ("sqlite", "mcap")
 
-# Flags with an optional value; bare `--flag` means the first choice.
-OPTIONAL_VALUE_FLAGS = {
-    "--simulation": SIMULATORS,
-    "--record": RECORDERS,
-}
+@cache
+def _standalone_group() -> GlobalOptionsGroup:
+    root = typer.main.get_group(main)
+    assert isinstance(root, GlobalOptionsGroup)
+    return root
 
 
 def normalize_argv(argv: list[str]) -> list[str]:
-    out: list[str] = []
-    for arg, nxt in zip(argv, [*argv[1:], None], strict=False):
-        out.append(arg)
-        choices = OPTIONAL_VALUE_FLAGS.get(arg)
-        if choices and nxt not in choices:
-            out.append(choices[0])
-    return out
+    """Normalize an explicit argument list outside CLI dispatch."""
+    if not any(arg in OPTIONAL_VALUE_FLAGS for arg in argv[1:]):
+        return argv.copy()
+    return _standalone_group().normalize_argv(argv)
 
 
 def cli_main() -> None:
-    sys.argv = normalize_argv(sys.argv)
     main()
 
 

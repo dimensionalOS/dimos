@@ -22,7 +22,7 @@ from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -39,6 +39,9 @@ from dimos.core.domain_id import (
     workspace_dotenv_paths,
 )
 from dimos.visualization.rerun.constants import ViewerBackend, viewer_installed
+
+DEFAULT_SIMULATOR = "mujoco"
+SIMULATORS = (DEFAULT_SIMULATOR, "dimsim")
 
 TransportBackend: TypeAlias = Literal["lcm", "zenoh"]
 # How one zenoh session joins the network.
@@ -160,6 +163,18 @@ class GlobalConfig(BaseSettings):
             values["_env_file"] = dotenv_files(ENV_FILE) or None
         super().__init__(**values)
 
+    @field_validator("simulation")
+    @classmethod
+    def _validate_simulation(cls, value: str) -> str:
+        name = value.lower()
+        if name == "true":
+            return DEFAULT_SIMULATOR
+        if name and name not in SIMULATORS:
+            raise ValueError(
+                f"Unknown simulator {value!r}. Expected one of: {', '.join(SIMULATORS)}"
+            )
+        return name
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -176,7 +191,8 @@ class GlobalConfig(BaseSettings):
             normalized: dict[str, str | None] = {}
             for name, value in source.env_vars.items():
                 if value is not None:
-                    normalized.setdefault(domain_env_alias(name) or name, value)
+                    key = "simulation" if name == "g__simulation" else name
+                    normalized.setdefault(domain_env_alias(key) or key, value)
             source.env_vars = normalized
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
@@ -192,7 +208,7 @@ class GlobalConfig(BaseSettings):
             if name not in type(self).model_fields:
                 super().__setattr__(name, value)
                 return
-            with _config_lock:
+            with _config_lock if self is global_config else _private_config_lock:
                 if self is _pending_config:
                     get_global_config(**{name: value})
                 else:
@@ -202,7 +218,7 @@ class GlobalConfig(BaseSettings):
         """Validate and publish overrides as a single update."""
         if "zenoh_domain" in kwargs:
             kwargs.setdefault("domain_id", kwargs.pop("zenoh_domain"))
-        with _config_lock:
+        with _config_lock if self is global_config else _private_config_lock:
             for key in kwargs:
                 if key not in type(self).model_fields:
                     raise AttributeError(f"GlobalConfig has no field '{key}'")
@@ -239,6 +255,9 @@ class GlobalConfig(BaseSettings):
 global_config = GlobalConfig.model_construct(domain_id="")
 _pending_config = global_config
 _config_lock = RLock()
+# A blueprint lookup holds the shared lock and may need a helper thread to
+# update an independent model. Keep both locks out of serialized settings.
+_private_config_lock = RLock()
 
 
 def get_global_config(**overrides: Any) -> GlobalConfig:

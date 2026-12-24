@@ -49,18 +49,20 @@ def merge_root_source(
     values: Mapping[str, Any],
     *,
     source: str,
-    schema: ParserSchema,
+    schema: ParserSchema | None,
 ) -> None:
+    """Before a blueprint schema is available, merge only global sections."""
     module_roots: dict[str, str] = {}
-    for module in schema.modules:
-        module_roots[module.atom.name.lower()] = module.atom.name
-        module_roots[config_key(module.atom.name).lower()] = module.atom.name
+    if schema is not None:
+        for module in schema.modules:
+            module_roots[module.atom.name.lower()] = module.atom.name
+            module_roots[config_key(module.atom.name).lower()] = module.atom.name
 
     for raw_root, raw_value in values.items():
         if not isinstance(raw_root, str):
             raise BlueprintConfigError(f"{source} contains a non-string root key.")
         root = raw_root.lower().replace("-", "_")
-        if raw_value is None:
+        if raw_value is None or (schema is None and root != "g"):
             continue
         if not isinstance(raw_value, Mapping):
             raise BlueprintConfigError(

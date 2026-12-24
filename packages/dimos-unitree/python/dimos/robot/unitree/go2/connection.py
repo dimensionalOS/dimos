@@ -36,7 +36,7 @@ from dimos.control.connection.connection_module import (
 from dimos.control.contract.convert import joint_state_to_values
 from dimos.control.contract.keys import Interface
 from dimos.core.core import rpc
-from dimos.core.global_config import global_config
+from dimos.core.global_config import SIMULATORS, global_config
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -254,7 +254,9 @@ def make_connection(
             timed_move_resend_period_s=cfg.timed_move_resend_period_s,
         )
     else:
-        raise ValueError(f"Unknown simulator {cfg.g.simulation!r}. Choose from: mujoco, dimsim")
+        raise ValueError(
+            f"Unknown simulator {cfg.g.simulation!r}. Choose from: {', '.join(SIMULATORS)}"
+        )
 
 
 _REPLAY_IPS = ("fake", "mock", "replay")

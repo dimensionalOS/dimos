@@ -133,14 +133,7 @@ class BlueprintConfigParser:
         values = global_schema_defaults()
         if config_path is not None:
             config_values = read_config_file(Path(config_path))
-            raw_global = config_values.get("g")
-            if raw_global is not None:
-                if not isinstance(raw_global, Mapping):
-                    raise BlueprintConfigError(
-                        "config file section 'g' must be an object, not "
-                        f"{type(raw_global).__name__}."
-                    )
-                deep_merge(values, canonicalize_global_mapping(normalize_mapping_keys(raw_global)))
+            merge_root_source({}, values, {}, config_values, source="config file", schema=None)
 
         inherited: dict[str, Any] = {}
         merge_global_environment(inherited, configuration_environment(environ))
@@ -157,11 +150,12 @@ class BlueprintConfigParser:
             if not for_help:
                 raise
 
-        # Keep valid inherited values that select the blueprint's modules for help.
-        # Explicit flags and the config file still have to be valid.
+        # Check each export against defaults. Another export may still need to
+        # correct an unrelated file value before the final validation.
+        defaults = global_schema_defaults()
         for field, value in inherited.items():
             try:
-                validate_global_values(values | {field: value} | explicit)
+                validate_global_values(defaults | {field: value})
             except BlueprintConfigError:
                 continue
             values[field] = value
