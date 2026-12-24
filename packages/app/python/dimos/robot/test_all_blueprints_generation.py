@@ -180,12 +180,6 @@ def _build_module_class_set(paths: list[Path]) -> set[str]:
     return known
 
 
-def is_test_file(file_path: Path) -> bool:
-    """A file that pytest reads: `test_*.py`, `*_test.py` or `conftest.py`."""
-    stem = file_path.stem
-    return stem.startswith("test_") or stem.endswith("_test") or stem == "conftest"
-
-
 def _is_production_module_file(file_path: Path, root: Path) -> bool:
     """Return True if this file should contribute to the all_modules registry.
 
@@ -195,7 +189,7 @@ def _is_production_module_file(file_path: Path, root: Path) -> bool:
     rel = str(relative_path)
     stem = file_path.stem
     return not (
-        is_test_file(file_path)
+        sources.is_test_file(file_path)
         or "_test_" in stem
         or stem.startswith("tool_")
         or stem.startswith("fake_")
@@ -288,7 +282,7 @@ def _optional_imports(files: list[tuple[Path, Path]]) -> dict[str, dict[str, str
 
 
 def _is_test_only(name: Path) -> bool:
-    return is_test_file(name) or "_test_" in name.stem
+    return sources.is_test_file(name) or "_test_" in name.stem
 
 
 def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
