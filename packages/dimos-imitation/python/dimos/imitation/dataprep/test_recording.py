@@ -262,3 +262,56 @@ def test_sparse_actions_inspect_and_convert_with_recording_history(format, tmp_p
             dataset["episodes/episode_000001/action/action"],
             [[1, 2, 1], [1, 2, 1]],
         )
+
+
+@pytest.mark.parametrize("format", ["mcap", "db"])
+def test_inspect_reports_a_camera_that_was_never_recorded(format, tmp_path):
+    schema = RecordingSchema(
+        name="missing-camera",
+        robot_type="custom",
+        payload=f"recording.{format}",
+        observation={
+            name: FeatureSpec(
+                stream=name,
+                field="data",
+                dtype="video",
+                shape=(8, 8, 3),
+                names=["height", "width", "channels"],
+            )
+            for name in ["front", "wrist"]
+        },
+        action={
+            "action": FeatureSpec(
+                stream="measured", field="position", dtype="float32", shape=(1,), names=["joint"]
+            )
+        },
+        sync=SyncConfig(anchor="front", rate_hz=30, tolerance_ms=20),
+    )
+    source = tmp_path / schema.payload
+    with _raw_writer(source, {"front": Image, "measured": JointState, "status": String}) as append:
+        for index in range(3):
+            ts = 10 + index / 30
+            append(
+                "front",
+                Image(ts=ts, format=ImageFormat.RGB, data=np.zeros((8, 8, 3), dtype=np.uint8)),
+            )
+            append("measured", JointState(ts=ts, name=["joint"], position=[index]))
+        for at, state, event in [(10, "recording", "start"), (ts, "idle", "save")]:
+            append(
+                "status",
+                EpisodeStatus(
+                    ts=at,
+                    state=state,
+                    last_event=event,
+                    episodes_saved=int(event == "save"),
+                    episodes_discarded=0,
+                    task_label="pick",
+                ),
+            )
+    config = schema.dataprep_config(tmp_path, OutputConfig(path=tmp_path / "dataset"))
+
+    [report] = inspect_recording(source, config=config)["quality"]
+
+    assert not report["valid"]
+    assert "wrist: stream 'wrist' has no episode data" in report["rejection_reasons"]
+    assert report["source_rates_hz"]["front"] == pytest.approx(30)

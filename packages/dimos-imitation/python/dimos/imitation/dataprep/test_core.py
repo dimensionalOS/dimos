@@ -14,8 +14,9 @@
 
 """Unit tests for the pure DataPrep helpers in `core.py`.
 
-Alignment tests use an in-memory fake. Missing-stream tests use real recordings
-because SQLite and MCAP handle an absent stream differently.
+No I/O: a tiny in-memory fake stands in for `SqliteStore`, exposing only the
+surface the helpers touch (`stream(name)` → iterable of `.ts`/`.data` records,
+with `.time_range(t0, t1)`). Keeps these fast and dependency-free.
 """
 
 from __future__ import annotations
@@ -28,16 +29,10 @@ import subprocess
 import sys
 from typing import Any
 
-from mcap.writer import Writer as McapWriter
 import numpy as np
 import pytest
 
-from dimos.imitation.dataprep.build import (
-    _open_recording,
-    _write_dimos_meta,
-    inspect_dataset,
-    run_dataprep,
-)
+from dimos.imitation.dataprep.build import _write_dimos_meta, inspect_dataset, run_dataprep
 from dimos.imitation.dataprep.core import (
     extract_episodes,
     inspect_episode_quality,
@@ -905,30 +900,6 @@ def test_run_dataprep_rejects_shared_obs_action_key() -> None:
     )
     with pytest.raises(ValueError, match="share feature name"):
         run_dataprep(cfg)
-
-
-@pytest.mark.parametrize("suffix", ["db", "mcap"])
-def test_missing_stream_rejects_the_episode(tmp_path: Path, suffix: str) -> None:
-    path = tmp_path / f"recording.{suffix}"
-    if suffix == "db":
-        with SqliteStore(path=path):
-            pass
-    else:
-        with path.open("wb") as file:
-            writer = McapWriter(file)
-            writer.start()
-            writer.finish()
-
-    with _open_recording(path) as store:
-        report = inspect_episode_quality(
-            store,
-            Episode(id="ep_0", start_ts=0.0, end_ts=1.0),
-            {"state": _feature("measured")},
-            SyncConfig(anchor="state", rate_hz=1, tolerance_ms=20),
-            QualityConfig(),
-        )
-    assert not report.valid
-    assert "state: stream 'measured' has no episode data" in report.rejection_reasons
 
 
 def test_run_dataprep_rejects_empty_recorded_stream_before_writer(mocker, tmp_path: Path) -> None:
