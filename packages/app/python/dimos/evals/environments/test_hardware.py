@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
+import pty
+import select
 import signal
 import subprocess
 from unittest.mock import MagicMock
@@ -22,21 +25,42 @@ from dimos.e2e_tests.dimos_cli_call import DimosCliCall
 from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.scorers import human
+from dimos.evals.types import OperatorAnswer
 
 
 def environment(**kwargs):
     return HardwareEnvironment(blueprint=["xarm-grasp"], task="pick the cup", **kwargs)
 
 
-def test_robot_does_not_start_until_the_operator_confirms(mocker):
+@pytest.mark.parametrize("reply", ["n", "y n"])
+def test_robot_does_not_start_until_the_operator_confirms(mocker, reply):
     prompts = []
-    mocker.patch("builtins.input", side_effect=lambda text: prompts.append(text) or "n")
+    mocker.patch("builtins.input", side_effect=lambda text: prompts.append(text) or reply)
     launch = mocker.patch.object(LiveEnvironment, "start")
 
     with pytest.raises(RuntimeError, match="did not confirm"):
         environment().start(())
 
     assert "pick the cup" in prompts[0]
+    launch.assert_not_called()
+
+
+def test_a_key_typed_before_the_question_does_not_answer_it(mocker):
+    """The operator types a yes while the robot still moves, and a no once asked."""
+    launch = mocker.patch.object(LiveEnvironment, "start")
+    keyboard, terminal = pty.openpty()
+    with os.fdopen(keyboard, "wb", 0) as operator, os.fdopen(terminal) as stdin:
+        mocker.patch("sys.stdin", stdin)
+        mocker.patch("sys.stdout").write.side_effect = lambda question: operator.write(b"n\n")
+
+        operator.write(b"a\n")
+        select.select([stdin], [], [])
+        assert human("pick the cup")(MagicMock()) == OperatorAnswer.NO
+
+        operator.write(b"y\n")
+        select.select([stdin], [], [])
+        with pytest.raises(RuntimeError, match="did not confirm"):
+            environment().start(())
     launch.assert_not_called()
 
 
@@ -182,10 +206,18 @@ def test_dimos_is_stopped_like_dimos_stop_then_killed_if_it_hangs(mocker, stops_
     proc.stop.assert_called_once()
 
 
-@pytest.mark.parametrize(("answer", "score"), [("y", 1.0), ("n", 0.0), ("", 0.0)])
-def test_human_grade_is_the_operators_verdict(mocker, answer, score):
-    mocker.patch("builtins.input", return_value=answer)
+@pytest.mark.parametrize(
+    ("typed", "answer"),
+    [
+        (["a"], OperatorAnswer.WITHOUT_HELP),
+        ([" H "], OperatorAnswer.WITH_HELP),
+        (["", "y", "n"], OperatorAnswer.NO),  # it asks until it gets one of the four
+        (["u"], OperatorAnswer.UNKNOWN),
+    ],
+)
+def test_human_grade_is_what_the_operator_saw(mocker, typed, answer):
+    mocker.patch("builtins.input", side_effect=typed)
     outcome = MagicMock()
     outcome.trajectory.final_answer = "Holding the cup."
 
-    assert human("pick the cup")(outcome) == score
+    assert human("pick the cup")(outcome) == answer

@@ -42,6 +42,21 @@ def confirm(message: str, *, default: bool = True) -> bool:
     return typer.confirm(message)
 
 
+def ask(question: str) -> str:
+    """``input()``, but a key typed before the question appeared does not answer it."""
+    if sys.stdin.isatty():
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios
+
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    return input(question)
+
+
 def sudo_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
     """Run a command, prepending sudo if not already root.
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -166,12 +167,26 @@ def recording(o: Outcome) -> Store:
     return SqliteStore(path=str(o.artifacts["recording"]), read_only=True)
 
 
+class OperatorAnswer(str, Enum):
+    """What the operator saw at a real robot. It is the whole grade of a case."""
+
+    WITHOUT_HELP = "yes_without_help"
+    WITH_HELP = "yes_with_help"
+    NO = "no"
+    UNKNOWN = "couldnt_tell"
+
+    def __bool__(self) -> bool:
+        # Even NO is a string that is not empty, so `human(task)(outcome) and 1.0` would pass it.
+        raise TypeError("the operator's answer is the whole grade, do not combine it with a score")
+
+
 @dataclass(frozen=True, kw_only=True)
 class EvalCase:
     id: str
     inputs: str  # the user message
     environment: Environment
-    grade: Callable[[Outcome], float]  # 0..1, called once after the agent finishes
+    # 0..1 or what the operator saw, called once after the agent finishes
+    grade: Callable[[Outcome], float | OperatorAnswer]
     tags: frozenset[str] = frozenset()
     timeout_s: float = 60.0  # wall-clock is a task property; max_steps is the agent's
     threshold: float = 1.0  # passed = score >= threshold; the case knows its own pass bar
@@ -200,3 +215,4 @@ class EvalResult:
     cost_usd: float | None = None
     ended_by: str = ""
     trajectory: str = ""  # path of <case_id>/trajectory.json, when an agent ran
+    operator_answer: OperatorAnswer | None = None  # when human() graded it

@@ -33,7 +33,8 @@ from typing import TypeVar
 import numpy as np
 
 from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
-from dimos.evals.types import Outcome, recording
+from dimos.evals.types import OperatorAnswer, Outcome, recording
+from dimos.utils.prompt import ask
 
 T = TypeVar("T")
 
@@ -303,15 +304,27 @@ def hung_tool(outcome: Outcome) -> float:
     )
 
 
-def human(task: str) -> Callable[[Outcome], float]:
-    """The operator watched the run and says whether ``task`` succeeded: 1.0 for yes."""
+def human(task: str) -> Callable[[Outcome], OperatorAnswer]:
+    """The operator watched the run and says whether the robot did ``task``, and did it alone."""
+    # No "y": the next question is "ready? [y/N]", and an answer to this one must not start a robot.
+    answers = {
+        "a": OperatorAnswer.WITHOUT_HELP,
+        "h": OperatorAnswer.WITH_HELP,
+        "n": OperatorAnswer.NO,
+        "u": OperatorAnswer.UNKNOWN,
+    }
 
-    def grade(outcome: Outcome) -> float:
-        answer = input(
+    def grade(outcome: Outcome) -> OperatorAnswer:
+        question = (
             f"\nTask: {task}\nAgent's final answer: {outcome.trajectory.final_answer!r}\n"
-            "Did the robot succeed by the end of the agent's run? [y/N] "
+            "Was the task done by the end of the agent's run?\n"
+            "Any touch of the robot, the part or the table while the robot was working counts as "
+            "help. If a touch may have caused a miss, answer u.\n"
+            "[a] yes, alone  [h] yes, with help  [n] no  [u] couldn't tell: "
         )
-        return 1.0 if answer.strip().lower().startswith("y") else 0.0
+        while (key := ask(question).strip().lower()) not in answers:
+            question = "Please enter a, h, n or u: "
+        return answers[key]
 
     return grade
 
