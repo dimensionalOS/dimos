@@ -23,10 +23,11 @@ from dataclasses import dataclass, field, replace
 import json
 import math
 from pathlib import Path
+import re
 import shlex
 from statistics import median
 import time
-from typing import Literal, TypeAlias, get_args
+from typing import Any, Literal, TypeAlias, get_args
 
 from jinja2 import Environment, FileSystemLoader
 from pydantic import TypeAdapter
@@ -41,10 +42,24 @@ from dimos.navigation.bench.paired import (
     pair,
     tally,
 )
-from dimos.navigation.bench.runner import RECORDING_FILE, RESULTS_FILE, RUN_FILE, SUITE_FILE
+from dimos.navigation.bench.runner import (
+    RECORDING_FILE,
+    RESULTS_FILE,
+    RUN_FILE,
+    SUITE_FILE,
+    ReportMetrics,
+)
 from dimos.navigation.bench.scorer import Outcome, contact_name, definitions
 from dimos.navigation.bench.snapshot import bounds, sample, snapshot_path
-from dimos.navigation.bench.suite import PROBES, REFERENCE_ENVELOPE, Case, Manifest, Pose, Rules
+from dimos.navigation.bench.suite import (
+    PROBES,
+    REFERENCE_ENVELOPE,
+    Case,
+    Manifest,
+    Point,
+    Pose,
+    Rules,
+)
 from dimos.simulation.scenes.procedural import Rect
 
 REPORT_FILE = "report.html"
@@ -127,6 +142,38 @@ _RUN = TypeAdapter(Run)
 
 
 @dataclass(frozen=True)
+class _Placement:
+    probe: tuple[str, str]
+    family: str
+    seed: int
+    sampling_seed: int
+    start: Pose
+    goal: Point | None
+    feature: tuple[float, float] | None
+    premap_objects: bool
+
+
+def _placement(case: Case, sampling_seed: int) -> _Placement:
+    assert case.level is not None
+    # through_a_leg moves the target and crossing with leg width, keeping the drawn start.
+    leg = case.family == "table" and case.level.variable == "leg_width"
+    return _Placement(
+        (case.tag, case.level.variable),
+        case.family,
+        case.seed,
+        sampling_seed,
+        case.start,
+        None if leg else case.goal,
+        None if leg else case.feature,
+        case.premap_objects,
+    )
+
+
+# The case ID and the generated geometry have independent hashes.
+_Declarations: TypeAlias = dict[_Placement, set[tuple[str, str]]]
+
+
+@dataclass(frozen=True)
 class Report:
     run_dir: Path
     suite: str
@@ -134,6 +181,17 @@ class Report:
     run: Run
     rows: list[Row]
     invalid: list[Invalid]
+    sampling_seed: int
+    declared: _Declarations
+    linked_treatments: set[tuple[_Placement, str, str]]
+    # A missing key means uncontrolled. None means a required control has no unique result.
+    control_for: dict[str, Row | Invalid | None] = field(default_factory=dict)
+    sources: list[Report] = field(default_factory=list)
+
+    @property
+    def level_axis(self) -> tuple[str, str] | None:
+        episodes: list[Row | Invalid] = [*self.rows, *self.invalid]
+        return _level_axis(episode.case for episode in episodes)
 
     @property
     def outcomes(self) -> list[str]:
@@ -170,10 +228,7 @@ class DifficultyRow:
 
 @dataclass(frozen=True)
 class LevelRow:
-    """One level of a swept variable: the outcomes and failure signatures of the cases that encountered the feature.
-
-    The cases that did not are left out of those and counted on their own.
-    """
+    """Outcomes and signatures at one curve level, with excluded cases counted separately."""
 
     value: float
     outcomes: Counter[str]
@@ -186,6 +241,7 @@ class LevelRow:
 
     @property
     def not_encountered(self) -> int:
+        """Legacy count of exclusions, including unresolved controls."""
         return sum(self.left_out.values())
 
     @property
@@ -214,28 +270,57 @@ class CurvePoint:
 
 def load(run_dir: Path) -> Report:
     """The run's results joined with the suite's cases."""
+    return _load_run(run_dir.resolve(strict=True))
+
+
+def _load_run(run_dir: Path) -> Report:
+    """Read and attribute the results using the same resolved directory."""
+    results = run_dir / RESULTS_FILE
     meta = json.loads((run_dir / RUN_FILE).read_text())
     if meta["time"] is None:
-        meta["time"] = (run_dir / RESULTS_FILE).stat().st_mtime
+        meta["time"] = results.stat().st_mtime
     run = _RUN.validate_python(meta)
     manifest = Manifest.load(run_dir / SUITE_FILE)
     cases = {c.id: c for c in manifest.cases}
+    records: dict[str, dict[str, Any]] = {}
+    for record in map(json.loads, results.read_text().splitlines()):
+        case_id = record["case_id"]
+        if records.setdefault(case_id, record) != record:
+            raise ValueError(f"conflicting results for case {case_id} in {results}")
     rows, invalid = [], []
-    for record in map(json.loads, (run_dir / RESULTS_FILE).read_text().splitlines()):
-        case, episode = cases[record["case_id"]], run_dir.resolve() / record["case_id"]
+    for case_id, record in records.items():
+        case, episode = cases[case_id], run_dir / case_id
         if record["outcome"] is None:
             terminal = _text(record.get("terminal"))
             invalid.append(Invalid(case, episode, str(record["error"]), terminal))
         else:
             rows.append(_row(case, record, episode))
-    return Report(
+    declared: _Declarations = {}
+    for case in manifest.cases:
+        if case.level is not None and case.level.control:
+            key = _placement(case, manifest.sampling_seed)
+            declared.setdefault(key, set()).add((case.id, case.scene_digest))
+    # Only a manifest containing both cases can vouch for a treatment-only retry.
+    linked_treatments = set()
+    for case in manifest.cases:
+        if case.level is not None and not case.level.control:
+            key = _placement(case, manifest.sampling_seed)
+            if key in declared:
+                linked_treatments.add((key, case.id, case.scene_digest))
+    report = Report(
         run_dir,
         manifest.suite,
         manifest.rules,
         run,
         sorted(rows, key=lambda r: r.case.id),
         sorted(invalid, key=lambda r: r.case.id),
+        manifest.sampling_seed,
+        declared,
+        linked_treatments,
     )
+    episodes: list[Row | Invalid] = [*rows, *invalid]
+    local = {row.case.id: (report, row) for row in episodes}
+    return replace(report, control_for=_control_evidence([report], local))
 
 
 @dataclass(frozen=True)
@@ -245,10 +330,32 @@ class Side:
     label: str
     runs: list[Report]
     reports: list[Report]
+    roots: list[Path] = field(default_factory=list)
 
     @property
     def cases(self) -> int:
         return sum(len(r.rows) + len(r.invalid) for r in self.reports)
+
+    @property
+    def default_output(self) -> Path:
+        """Write under the deepest directory shared by the requested roots, even for groups."""
+        first, *others = self.roots
+        if not others or len(_unique_dirs(self.roots)) == 1:
+            return first / REPORT_FILE
+        parents = {root.parent.parts: root.parent for root in self.roots}
+        if len(parents) == 1 or len(_unique_dirs(parents.values())) == 1:
+            return first.parent / REPORT_FILE
+
+        # A mount can put the same directory at different depths. Keep the first
+        # spelling, nearest first, and require a match on every requested chain.
+        chain = [(path, _dir_id(path)) for path in (first, *first.parents)]
+        common = {key for _, key in chain}
+        for root in others:
+            common.intersection_update(_dir_id(path) for path in (root, *root.parents))
+        for path, key in chain:
+            if key in common:
+                return path / REPORT_FILE
+        raise ValueError("no common directory for the runs, specify --out")
 
     @property
     def replaced(self) -> int:
@@ -256,11 +363,33 @@ class Side:
         return sum(len(r.rows) + len(r.invalid) for r in self.runs) - self.cases
 
 
+def _dir_id(directory: Path) -> tuple[int, int]:
+    info = directory.stat()
+    return info.st_dev, info.st_ino
+
+
+def _unique_dirs(dirs: Iterable[Path]) -> list[Path]:
+    """Keep each physical run directory once across overlapping paths, symlinks, and case variants."""
+    unique: dict[tuple[int, int], Path] = {}
+    for directory in dirs:
+        unique.setdefault(_dir_id(directory), directory)
+    return list(unique.values())
+
+
+def _has_results(directory: Path) -> bool:
+    try:
+        (directory / RESULTS_FILE).stat()
+    except (FileNotFoundError, NotADirectoryError):  # Includes sibling manifest files.
+        return False
+    return True
+
+
 def suite_runs(path: Path) -> list[Path]:
-    """The suite run at path, or every suite run under it."""
-    if (path / RESULTS_FILE).exists():
+    """The run at a resolved root, or the resolved suite runs directly under it."""
+    if _has_results(path):
         return [path]
-    runs = sorted(d for d in path.iterdir() if (d / RESULTS_FILE).exists())
+    children = (child.resolve(strict=True) for child in path.iterdir() if _has_results(child))
+    runs = sorted(_unique_dirs(children))
     if not runs:
         raise ValueError(f"no suite run in {path}")
     return runs
@@ -271,24 +400,127 @@ def started(report: Report) -> float:
     return run.started if run.started is not None else run.time
 
 
-def load_side(label: str, paths: Iterable[Path]) -> Side:
-    """Every suite run under the paths, where a case run again keeps the attempt that started last."""
-    runs = sorted((load(d) for path in paths for d in suite_runs(path)), key=started)
-    first: dict[str, Report] = {}
-    latest: dict[str, dict[str, Row | Invalid]] = {}
+def _control_evidence(
+    runs: list[Report], latest: dict[str, tuple[Report, Row | Invalid]]
+) -> dict[str, Row | Invalid | None]:
+    """Link each treatment to its declared control, including across narrowed reruns."""
+    declared: _Declarations = {}
+    linked_treatments: set[tuple[_Placement, str, str]] = set()
     for run in runs:
-        first.setdefault(run.suite, run)
+        linked_treatments.update(run.linked_treatments)
+        for placement, controls in run.declared.items():
+            declared.setdefault(placement, set()).update(controls)
+    controlled = {placement.probe for placement in declared}
+    evidence: dict[str, Row | Invalid | None] = {}
+    for case_id, (treatment, episode) in latest.items():
+        case = episode.case
+        if isinstance(episode, Invalid) or case.level is None or case.level.control:
+            continue
+        key = _placement(case, treatment.sampling_seed)
+        probe = PROBES.get(case.tag) or PROBES.get(treatment.suite)
+        if key.probe not in controlled and (
+            probe is None or probe.variable != case.level.variable or probe.control is None
+        ):
+            continue
+        evidence[case_id] = None
+        if (key, case_id, case.scene_digest) not in linked_treatments:
+            continue
+        # A narrowed manifest can borrow only an unambiguous control for this placement.
+        expected = treatment.declared.get(key) or declared.get(key)
+        if not expected or len(expected) != 1:
+            continue
+        ((control_id, digest),) = expected
+        winner = latest.get(control_id)
+        if winner is None:
+            continue
+        source, control = winner
+        # Only a known, clean revision can establish the same route across runs.
+        if source is not treatment and not (
+            source.run.commit
+            and source.run.commit == treatment.run.commit
+            and source.run.dirty is False
+            and treatment.run.dirty is False
+        ):
+            continue
+        if (
+            source.run.policy == treatment.run.policy
+            and source.run.blueprint == treatment.run.blueprint
+            and source.run.overrides == treatment.run.overrides
+            and source.rules == treatment.rules
+            and control.case.level is not None
+            and control.case.level.control
+            and control.case.scene_digest == digest
+            and _placement(control.case, source.sampling_seed) == key
+        ):
+            evidence[case_id] = control
+    return evidence
+
+
+def _label_of(dirs: list[Path]) -> str:
+    """A side's default name: its run directory's, the name its chunks share, or their parent's."""
+    names = sorted({directory.name for directory in dirs})
+    stems = {re.sub(r"-\d+$", "", name) for name in names}
+    parents = {directory.parent.name for directory in dirs}
+    if len(names) == 1:
+        return names[0]
+    if len(stems) == 1:
+        return stems.pop()
+    return parents.pop() if len(parents) == 1 else "+".join(names)
+
+
+def load_side(label: str | None, paths: Iterable[Path]) -> Side:
+    """Keep the latest attempt at each case, even across renamed or narrowed suites."""
+    # Even duplicate inputs contribute to the label and default output directory.
+    # Keep the requested roots separate from any suite runs discovered below them.
+    roots = [path.resolve(strict=True) for path in paths]
+    label = label or _label_of(roots)
+    dirs = _unique_dirs(directory for root in roots for directory in suite_runs(root))
+    runs = sorted(map(_load_run, dirs), key=lambda run: (started(run), run.run_dir))
+    latest: dict[str, tuple[Report, Row | Invalid]] = {}
+    tied: dict[str, list[Path]] = {}
+    for run in runs:
         episodes: list[Row | Invalid] = [*run.rows, *run.invalid]
-        latest.setdefault(run.suite, {}).update((e.case.id, e) for e in episodes)
-    reports = [
-        replace(
-            first[suite],
-            rows=[e for _, e in sorted(cases.items()) if isinstance(e, Row)],
-            invalid=[e for _, e in sorted(cases.items()) if isinstance(e, Invalid)],
+        for episode in episodes:
+            case_id = episode.case.id
+            prev = latest.get(case_id)
+            if prev is not None and started(prev[0]) == started(run):
+                tied.setdefault(case_id, [prev[0].run_dir]).append(run.run_dir)
+            else:
+                tied.pop(case_id, None)
+                latest[case_id] = (run, episode)
+    if tied:
+        case_id = min(tied)
+        joined = ", ".join(str(path) for path in tied[case_id])
+        raise ValueError(
+            f"case {case_id} has multiple latest attempts with the same start time"
+            f" ({started(latest[case_id][0])}): {joined}"
         )
-        for suite, cases in latest.items()
-    ]
-    return Side(label, runs, sorted(reports, key=lambda r: r.run_dir))
+
+    evidence = _control_evidence(runs, latest)
+    by_suite: dict[str, list[Row | Invalid]] = {}
+    sources: dict[str, dict[Path, Report]] = {}
+    for _, (run, episode) in sorted(latest.items()):
+        by_suite.setdefault(run.suite, []).append(episode)
+        sources.setdefault(run.suite, {})[run.run_dir] = run
+    if not latest:
+        return Side(label, runs, list({run.suite: run for run in runs}.values()), roots)
+
+    reports = []
+    for suite, cases in by_suite.items():
+        winners = sources[suite]
+        representative = max(winners.values(), key=lambda run: (started(run), run.run_dir))
+        reports.append(
+            replace(
+                representative,
+                rows=[row for row in cases if isinstance(row, Row)],
+                invalid=[row for row in cases if isinstance(row, Invalid)],
+                control_for={
+                    row.case.id: evidence[row.case.id] for row in cases if row.case.id in evidence
+                },
+                sources=list(winners.values()),
+            )
+        )
+    return Side(label, runs, sorted(reports, key=lambda report: report.run_dir), roots)
 
 
 def write(new: Side, out: Path, baseline: Side | None = None) -> Path:
@@ -303,27 +535,29 @@ def write(new: Side, out: Path, baseline: Side | None = None) -> Path:
 
 
 def _row(case: Case, record: dict[str, object], episode: Path) -> Row:
-    metrics = record.get("metrics") or {}
-    assert isinstance(metrics, dict)
-    final = metrics.get("final_xy")
+    # Keep reading older summaries that stored numbers as strings.
+    metrics = ReportMetrics.model_validate(record.get("metrics") or {}, strict=False)
+    feature_met = metrics.feature_met
+    if feature_met is None and metrics.feature_m is not None:
+        feature_met = metrics.feature_m < REFERENCE_ENVELOPE.half_width
     return Row(
         case=case,
         episode=episode,
         outcome=str(record["outcome"]),
-        signature=_text(metrics.get("signature")),
-        signatures=tuple(metrics.get("signatures") or filter(None, [metrics.get("signature")])),
+        signature=metrics.signature,
+        signatures=metrics.signatures or ((metrics.signature,) if metrics.signature else ()),
         terminal=_text(record.get("terminal")),
-        spl=_float(metrics.get("spl")),
-        arrived_s=_float(metrics.get("arrived_s")),
-        final_xy=(float(final[0]), float(final[1])) if final else None,
-        final_error_xy=_float(metrics.get("final_error_xy")),
-        collisions=None if metrics.get("collisions") is None else int(metrics["collisions"]),
-        feature_m=_float(metrics.get("feature_m")),
-        feature_met=_feature_met(metrics),
-        first_contact_speed=_float(metrics.get("first_contact_speed")),
-        near_fall=record["outcome"] != "fall" and bool(metrics.get("trunk_floor_s")),
-        mismatch=bool(metrics.get("mismatch")),
-        contacts=tuple(_contact(name) for name in metrics.get("contacts") or ()),
+        spl=metrics.spl,
+        arrived_s=metrics.arrived_s,
+        final_xy=metrics.final_xy,
+        final_error_xy=metrics.final_error_xy,
+        collisions=metrics.collisions,
+        feature_m=metrics.feature_m,
+        feature_met=feature_met,
+        first_contact_speed=metrics.first_contact_speed,
+        near_fall=record["outcome"] != "fall" and bool(metrics.trunk_floor_s),
+        mismatch=bool(metrics.mismatch),
+        contacts=tuple(_contact(name) for name in metrics.contacts or ()),
     )
 
 
@@ -335,18 +569,6 @@ def _contact(name: str) -> str:
 
 def _text(value: object) -> str | None:
     return None if value is None else str(value)
-
-
-def _feature_met(metrics: dict[str, object]) -> bool | None:
-    """Whether the body reached the feature, at the reference half width if results lack the flag."""
-    if (met := metrics.get("feature_met")) is not None:
-        return bool(met)
-    feature_m = _float(metrics.get("feature_m"))
-    return None if feature_m is None else feature_m < REFERENCE_ENVELOPE.half_width
-
-
-def _float(value: object) -> float | None:
-    return None if value is None else float(value)  # type: ignore[arg-type]
 
 
 def by_stressor(report: Report) -> dict[str, Counter[str]]:
@@ -387,32 +609,62 @@ def by_difficulty(report: Report) -> list[DifficultyRow]:
 
 
 def controls(report: Report) -> list[Row]:
-    """The episodes run with the feature removed."""
+    """Only the scored controls belonging to this section."""
     return [r for r in report.rows if r.case.level is not None and r.case.level.control]
 
 
+def _control_summary(report: Report) -> tuple[str, str]:
+    """The overview cell and headline for the same section's scored controls."""
+    counts = Counter(row.feature_met for row in controls(report))
+    measured = counts[True] + counts[False]
+    unknown = counts[None]
+    if not counts:
+        return "", ""
+    if not measured:
+        runs = "run" if unknown == 1 else "runs"
+        return f"{unknown} unknown", f". Feature encounter unknown for {unknown} control {runs}"
+    met = f"{counts[True]} of {measured}"
+    if unknown:
+        return (
+            f"{met} measured, {unknown} unknown",
+            f". Feature encountered in {met} measured control runs ({unknown} unknown)",
+        )
+    return met, f". Feature encountered in {met} control runs"
+
+
 def encountered(report: Report) -> set[int] | None:
-    """The seeds whose control episode walked over the feature, or None for a run with no controls."""
+    """Seeds with an encounter, for inspection only. A seed can have several placements."""
     rows = controls(report)
-    if not rows:
+    if (
+        not rows
+        and not report.control_for
+        and not any(row.case.level and row.case.level.control for row in report.invalid)
+    ):
         return None
+    rows.extend(row for row in report.control_for.values() if isinstance(row, Row))
     return {r.case.seed for r in rows if r.feature_met}
 
 
 def by_level(report: Report) -> list[LevelRow]:
-    """Outcomes and failure signatures per level of the swept variable, lowest first.
-
-    A case whose seed's control never walked over the feature did not encounter it and is left out.
-    """
-    seeds = encountered(report)
+    """One curve needs one probe, swept variable and scoring rule set."""
+    if report.level_axis is None or any(source.rules != report.rules for source in report.sources):
+        return []
     groups: dict[float, list[Row]] = {}
     for row in report.rows:
         if row.case.level is not None and not row.case.level.control:
             groups.setdefault(row.case.level.value, []).append(row)
     levels = []
     for value, rows in sorted(groups.items()):
-        faced = [r for r in rows if seeds is None or r.case.seed in seeds]
-        rest = [r for r in rows if seeds is not None and r.case.seed not in seeds]
+        faced: list[Row] = []
+        rest: list[Row] = []
+        for row in rows:
+            control = report.control_for.get(row.case.id)
+            if row.case.id not in report.control_for or (
+                isinstance(control, Row) and control.feature_met
+            ):
+                faced.append(row)
+            else:
+                rest.append(row)
         if faced:
             levels.append(
                 LevelRow(
@@ -433,9 +685,24 @@ def _curve_y(rate: float) -> int:
     return round(CURVE_PAD_PX / 2 + (1 - rate) * (CURVE_PX[1] - CURVE_PAD_PX))
 
 
+def _level_axis(cases: Iterable[Case]) -> tuple[str, str] | None:
+    """A suite name or a numeric value alone cannot identify a sweep."""
+    axes = {(case.tag, case.level.variable if case.level is not None else "") for case in cases}
+    return axes.pop() if len(axes) == 1 else None
+
+
+def _level_unit(tag: str, variable: str | None) -> str:
+    """Prefer the winning probe. Legacy tags can use an unambiguous variable unit."""
+    probe = PROBES.get(tag)
+    if probe is not None:
+        return probe.unit if variable is None or variable == probe.variable else ""
+    units = {spec.unit for spec in PROBES.values() if spec.variable == variable}
+    return units.pop() if len(units) == 1 else ""
+
+
 def level_text(value: float, unit: str) -> str:
-    """A level as the page shows it: two decimals with a unit, a whole number for a count."""
-    return f"{value:.2f}" if unit else f"{value:.0f}"
+    """Keep fractional values intact when there is no reliable unit."""
+    return f"{value:.2f}" if unit else str(value).removesuffix(".0")
 
 
 def _curve(levels: list[LevelRow], unit: str) -> list[CurvePoint]:
@@ -485,7 +752,8 @@ def thumbnail(report: Report) -> Thumbnail | None:
 
     The image is the run's saved rendering as base64. Without one the shapes are drawn.
     """
-    case = sample([r.case for r in report.rows] + [r.case for r in report.invalid])
+    episodes: list[Row | Invalid] = [*report.rows, *report.invalid]
+    case = sample([row.case for row in episodes])
     if case is None:
         return None
     try:
@@ -494,7 +762,8 @@ def thumbnail(report: Report) -> Thumbnail | None:
         return None
     if scene.digest() != case.scene_digest:
         return None
-    saved = snapshot_path(report.run_dir, case)
+    source = next(row.episode.parent for row in episodes if row.case.id == case.id)
+    saved = snapshot_path(source, case)
     shapes = [
         Shape(
             kind=box.kind,
@@ -551,11 +820,10 @@ def _section(report: Report) -> Section:
     spls = [r.spl for r in report.successes if r.spl is not None]
     spl = f", median SPL of successes {median(spls):.2f}" if spls else ""
     levels = by_level(report)
-    seeds = encountered(report)
-    met = "" if seeds is None else f"{len(seeds)} of {len(controls(report))}"
-    faced = f". Feature encountered in {met} control runs" if met else ""
-    probe = PROBES.get(report.suite)
-    unit = probe.unit if probe is not None else "m"
+    met, faced = _control_summary(report)
+    tag, variable = report.level_axis or ("", "")
+    unit = _level_unit(tag, variable)
+    probe = PROBES.get(tag) or PROBES.get(report.suite)
     return Section(
         report=report,
         verdict=f"{len(report.successes)} of {len(report.rows)} episodes succeeded{spl}{faced}",
@@ -565,14 +833,14 @@ def _section(report: Report) -> Section:
         totals=Counter(r.outcome for r in report.rows),
         signatures=by_signature(report),
         difficulty=by_difficulty(report),
-        variable=next((r.case.level.variable for r in report.rows if r.case.level), ""),
+        variable=variable,
         unit=unit,
         levels=levels,
-        controlled=seeds is not None,
+        controlled=encountered(report) is not None,
         encountered=met,
         curve=_curve(levels, unit) if levels else [],
         thumbnail=thumbnail(report) if levels else None,
-        description=probe.description if probe is not None else "",
+        description=probe.description if probe and probe.variable == variable else "",
     )
 
 
@@ -598,6 +866,8 @@ class ProbeRow:
     tally: Tally
     levels: list[LevelTally]
     measures: list[Measure]
+    variable: str | None = None
+    comparable: bool = True
 
 
 @dataclass(frozen=True)
@@ -641,6 +911,13 @@ def _rows(side: Side) -> dict[str, Row]:
     return {r.case.id: r for report in side.reports for r in report.rows}
 
 
+def _source_rules(reports: Iterable[Report]) -> dict[Path, Rules]:
+    """Only the runs that contributed retained episodes supply scoring limits."""
+    return {
+        source.run_dir: source.rules for report in reports for source in report.sources or [report]
+    }
+
+
 def _attempts(side: Side) -> dict[str, Attempt]:
     attempts = {r.case.id: Attempt(r.case, None) for report in side.reports for r in report.invalid}
     return attempts | {case_id: Attempt(r.case, r.outcome) for case_id, r in _rows(side).items()}
@@ -679,12 +956,37 @@ def compare(base: Side, new: Side) -> Comparison:
     pairing = pair(_attempts(base), _attempts(new))
     base_rows, new_rows = _rows(base), _rows(new)
     groups: dict[str, list[Pair]] = {}
-    for p in pairing.pairs:
-        groups.setdefault(p.case.tag, []).append(p)
-    probes = [
-        ProbeRow(probe, tally(group), level_tallies(group), measures(group, base_rows, new_rows))
-        for probe, group in sorted(groups.items())
-    ]
+    for paired in pairing.pairs:
+        groups.setdefault(paired.case.tag, []).append(paired)
+    rules = _source_rules([*base.reports, *new.reports])
+    probes = []
+    for probe, group in sorted(groups.items()):
+        axis = _level_axis(paired.case for paired in group)
+        limits = {
+            rules[rows[paired.case.id].episode.parent]
+            for paired in group
+            for rows in (base_rows, new_rows)
+        }
+        # Pairing checks ID and scene. A chart must also describe both sides.
+        comparable = (
+            axis is not None
+            and len(limits) == 1
+            and all(
+                base_rows[paired.case.id].case.tag == probe
+                and base_rows[paired.case.id].case.level == paired.case.level
+                for paired in group
+            )
+        )
+        probes.append(
+            ProbeRow(
+                probe,
+                tally(group),
+                level_tallies(group) if comparable else [],
+                measures(group, base_rows, new_rows),
+                axis[1] if axis else None,
+                comparable,
+            )
+        )
     return Comparison(
         base,
         new,
@@ -744,7 +1046,7 @@ def _days(side: Side) -> list[str]:
     return sorted({time.strftime("%Y-%m-%d", time.localtime(started(r))) for r in side.runs})
 
 
-def _tally_json(t: Tally) -> dict[str, Json]:
+def _tally_json(t: Tally, *, comparable: bool = True) -> dict[str, Json]:
     return {
         "cases": t.cases,
         "base_successes": t.base_successes,
@@ -753,8 +1055,8 @@ def _tally_json(t: Tally) -> dict[str, Json]:
         "became_success": t.became_success,
         "became_failure": t.became_failure,
         "unchanged": t.unchanged,
-        "p": t.p,
-        "verdict": t.verdict,
+        "p": t.p if comparable else None,
+        "verdict": t.verdict if comparable else "not comparable",
         "base_failures": dict(t.base_failures),
         "new_failures": dict(t.new_failures),
     }
@@ -767,7 +1069,7 @@ def _side_json(side: Side) -> dict[str, Json]:
         "replaced": side.replaced,
         "runs": [
             {
-                "path": str(r.run_dir.resolve()),
+                "path": str(r.run_dir),
                 "suite": r.suite,
                 "commit": r.run.commit,
                 "dirty": r.run.dirty,
@@ -791,8 +1093,12 @@ def _episode_json(row: Row) -> dict[str, Json]:
 
 def to_json(comparison: Comparison) -> dict[str, Json]:
     """The comparison's numbers, for agents."""
-    verdicts = Counter(row.tally.verdict for row in comparison.probes)
+    verdicts = Counter(row.tally.verdict for row in comparison.probes if row.comparable)
     total = tally(comparison.pairs)
+    notices = warnings(comparison)
+    rules = _source_rules([*comparison.base.reports, *comparison.new.reports])
+    if len(set(rules.values())) > 1:
+        notices.append("Scoring rules differ across runs.")
     return {
         "base": _side_json(comparison.base),
         "new": _side_json(comparison.new),
@@ -810,11 +1116,12 @@ def to_json(comparison: Comparison) -> dict[str, Json]:
             for name, counts in comparison.left_out.items()
         },
         "scene_differs": list(comparison.scene_differs),
-        "warnings": list(warnings(comparison)),
+        "warnings": list(notices),
         "probes": [
             {
                 "probe": row.probe,
-                **_tally_json(row.tally),
+                "comparable": row.comparable,
+                **_tally_json(row.tally, comparable=row.comparable),
                 "levels": [
                     {
                         "control": level.value is None,
@@ -835,6 +1142,7 @@ def to_json(comparison: Comparison) -> dict[str, Json]:
                 "case": p.case.id,
                 "probe": p.case.tag,
                 "control": p.case.level is not None and p.case.level.control,
+                "variable": None if p.case.level is None else p.case.level.variable,
                 "level": None if p.case.level is None else p.case.level.value,
                 "seed": p.case.seed,
                 "base": _episode_json(comparison.base_rows[p.case.id]),
@@ -860,19 +1168,19 @@ def failures(counts: Counter[str]) -> str:
     return ", ".join(f"{FAILURE_NAMES.get(o, o)} {counts[o]}" for o in OUTCOMES if counts[o])
 
 
-def level_label(probe: str, value: float | None) -> str:
+def level_label(probe: str, value: float | None, variable: str | None = None) -> str:
     if value is None:
         return "control"
-    spec = PROBES.get(probe)
-    unit = spec.unit if spec is not None else "m"
+    unit = _level_unit(probe, variable)
     return level_text(value, unit) + (f" {unit}" if unit else "")
 
 
-def pair_level(p: Pair) -> str:
-    level = p.case.level
+def case_level(case: Case, show_variable: bool) -> str:
+    level = case.level
     if level is None:
         return ""
-    return level_label(p.case.tag, None if level.control else level.value)
+    label = level_label(case.tag, None if level.control else level.value, level.variable)
+    return f"{level.variable.replace('_', ' ')} {label}" if show_variable else label
 
 
 def direction(p: Pair) -> str:
@@ -908,7 +1216,7 @@ def _details(side: Side) -> dict[str, str]:
         "date": _join(_days(side)),
         "procs": _join(_recorded(side, "procs"), "not recorded"),
         "machine": _join(_recorded(side, "machine"), "not recorded"),
-        "run again": f"{side.replaced} cases, latest kept" if side.replaced else "none",
+        "superseded attempts": str(side.replaced),
     }
 
 
@@ -933,8 +1241,7 @@ def _comparison_context(comparison: Comparison) -> dict[str, object]:
         "bar": bar,
         "bar_px": BAR_PX,
         "failures": failures,
-        "level_label": level_label,
-        "pair_level": pair_level,
+        "mixed_probes": {row.probe for row in comparison.probes if not row.comparable},
         "direction": direction,
         "recorded": recorded,
         "written": time.strftime("%Y-%m-%d %H:%M"),
@@ -949,9 +1256,15 @@ def render(reports: list[Report], comparison: Comparison | None = None) -> str:
     env.filters["level"] = level_text
     env.filters["signed"] = signed
     env.filters["p"] = p_text
+    sources = reports if comparison is None else [*comparison.base.reports, *reports]
+    by_rules: dict[Rules, list[Path]] = {}
+    for directory, rules in _source_rules(sources).items():
+        by_rules.setdefault(rules, []).append(directory)
     return env.get_template(TEMPLATE_FILE).render(
         sections=[_section(report) for report in reports],
-        glossary=definitions(reports[0].rules),
+        glossaries=[(paths, definitions(rules)) for rules, paths in by_rules.items()],
+        level_label=level_label,
+        case_level=case_level,
         curve_px=CURVE_PX,
         thumbnail_px=THUMBNAIL_PX,
         snapshot_px=SNAPSHOT_PX,

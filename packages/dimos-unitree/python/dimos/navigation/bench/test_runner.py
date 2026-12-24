@@ -19,22 +19,29 @@ from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
+from typing import Any
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 import pytest
+from typer.testing import CliRunner
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.navigation.bench.driver import TERMINAL_FILE
+from dimos.navigation.bench import runner
+from dimos.navigation.bench.cli import app
+from dimos.navigation.bench.driver import ROBOT_FILE, TERMINAL_FILE
 from dimos.navigation.bench.ground_truth import Difficulty
 from dimos.navigation.bench.playback import Puppet, find_episode, frames
+from dimos.navigation.bench.report import load, load_side, write
 from dimos.navigation.bench.runner import (
     RECORDING_FILE,
     REPLAY_FILE,
@@ -394,8 +401,13 @@ def test_harness_failures_are_errors_that_survive_a_rescore(tmp_path: Path) -> N
 
 
 def test_rescoring_refuses_recordings_it_cannot_score_and_keeps_the_results(tmp_path: Path) -> None:
-    recorded, pruned = (_case(f"mined-s1-{i}", "mined", "dev", {}) for i in ("aaaaaa", "bbbbbb"))
-    Manifest("test", Rules(), 0, [recorded, pruned]).save(tmp_path / SUITE_FILE)
+    recorded, pruned, unstarted = (
+        _case(f"mined-s1-{suffix}", "mined", "dev", {}) for suffix in ("aaaaaa", "bbbbbb", "cccccc")
+    )
+    Manifest("test", Rules(), 0, [recorded, pruned, unstarted]).save(tmp_path / SUITE_FILE)
+    (tmp_path / "charts").mkdir()  # nav-bench report --out charts/summary.html
+    (tmp_path / "z-extra").mkdir()
+    (tmp_path / "z-extra" / RECORDING_FILE).touch()
     for case in (recorded, pruned):
         (tmp_path / case.id).mkdir()
         terminal = json.dumps({"reason": "arrived", "t0": 1.0})
@@ -408,8 +420,478 @@ def test_rescoring_refuses_recordings_it_cannot_score_and_keeps_the_results(tmp_
     assert (tmp_path / RESULTS_FILE).read_text() == "kept\n"
     (tmp_path / recorded.id / RECORDING_FILE).unlink()
     (tmp_path / recorded.id / SCORE_FILE).write_text(json.dumps({"outcome": "stuck"}))
-    rows = map(json.loads, rescore(tmp_path).read_text().splitlines())
-    assert [row["outcome"] for row in rows] == ["stuck", "success"]
+    cli = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert cli.exit_code == 0, cli.output
+    saved = (tmp_path / RESULTS_FILE).read_text()
+    assert [json.loads(line)["outcome"] for line in saved.splitlines()] == ["stuck", "success"]
+
+    # Missing a recorded episode (partially or completely) must refuse and keep prior bytes.
+    moved_b = (tmp_path / pruned.id).rename(tmp_path / "moved-b")
+    assert CliRunner().invoke(app, ["score", str(tmp_path)]).exit_code == 1
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    moved_a = (tmp_path / recorded.id).rename(tmp_path / "moved-a")
+    with pytest.raises(UnscorableRunError, match=recorded.id):
+        rescore(tmp_path)
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    moved_b.rename(tmp_path / pruned.id)
+    moved_a.rename(tmp_path / recorded.id)
+
+    # A mid-rescore error leaves the prior summary intact and leaves no temp file behind.
+    (tmp_path / pruned.id / SCORE_FILE).write_text("{corrupt")
+    with pytest.raises(ValueError):
+        rescore(tmp_path)
+    assert (tmp_path / RESULTS_FILE).read_text() == saved
+    assert not list(tmp_path.glob(f".{RESULTS_FILE}.*"))
+
+
+@pytest.fixture
+def recorded_scores(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path, Path]:
+    cases = [_case(f"mined-s1-{suffix}", "mined", "dev", {}) for suffix in ("aa", "bb", "cc")]
+    Manifest("test", Rules(), 0, cases).save(tmp_path / SUITE_FILE)
+    meta = {
+        "split": "dev",
+        "blueprint": "fake",
+        "policy": None,
+        "overrides": [],
+        "episodes": len(cases),
+        "finished": False,
+        "time": None,
+    }
+    (tmp_path / RUN_FILE).write_text(json.dumps(meta))
+    results = tmp_path / RESULTS_FILE
+    outcomes = ("fall", "success", "timeout")
+    results.write_text(
+        "".join(
+            json.dumps({"case_id": case.id, "outcome": outcome}) + "\n"
+            for case, outcome in zip(cases, outcomes, strict=True)
+        )
+    )
+    os.utime(results, (600.0, 600.0))
+
+    # Use synthetic successful recordings for two caches, followed by a pruned episode.
+    goal_x, goal_y, goal_z = cases[0].goal
+    times = T0 + np.arange(20)
+    xyz = np.tile([goal_x, goal_y, goal_z + SHAPE.base_height], (len(times), 1))
+    recording = Recording(
+        end=float(times[-1]),
+        pose=Poses(times, xyz, np.zeros_like(xyz)),
+        goals=[(T0, cases[0].goal)],
+        arrivals=[T0 + 5],
+    )
+    monkeypatch.setattr(Recording, "from_store", staticmethod(lambda path: recording))
+    first, second, pruned = (tmp_path / case.id / SCORE_FILE for case in cases)
+    for path, outcome in zip((first, second, pruned), outcomes, strict=True):
+        path.parent.mkdir()
+        terminal = {
+            "case_id": path.parent.name,
+            "reason": "arrived",
+            "route_length": 3.0,
+            "body": asdict(SHAPE),
+        }
+        (path.parent / TERMINAL_FILE).write_text(json.dumps(terminal))
+        if path != pruned:
+            (path.parent / RECORDING_FILE).touch()
+        path.write_text(json.dumps({"outcome": outcome}))
+    return first, second, pruned
+
+
+def _saved_files(*paths: Path) -> dict[Path, tuple[bytes, int]]:
+    return {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths if path.exists()}
+
+
+def test_conflicting_case_definitions_preserve_scores_and_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, recorded_scores: tuple[Path, Path, Path]
+) -> None:
+    # A headless checkout has no viewer, and that check comes first.
+    monkeypatch.setattr("dimos.navigation.bench.cli.require_viewer", lambda: None)
+    suite = tmp_path / SUITE_FILE
+    manifest = Manifest.load(suite)
+    case = manifest.cases[1]
+    conflict = replace(case, split="held_out", goal=(3.0, case.goal[1], case.goal[2]))
+    replace(manifest, cases=[*manifest.cases, conflict]).save(suite)
+    page = tmp_path / "report.html"
+    page.write_text("previous report")
+    original = _saved_files(*recorded_scores, tmp_path / RESULTS_FILE, page)
+
+    cli = CliRunner()
+    score_result = cli.invoke(app, ["score", str(tmp_path)])
+    assert _saved_files(*original) == original
+    assert score_result.exit_code == 1 and "results kept" in score_result.output
+    assert case.id in score_result.output
+    # The replay path reads the suite before constructing the model.
+    episode = tmp_path / case.id
+    (episode / ROBOT_FILE).touch()
+    for args in (
+        ["report", str(tmp_path)],
+        ["run", "--suite", str(suite), "--case", "absent"],
+        ["replay", str(episode)],
+    ):
+        refused = cli.invoke(app, args)
+        assert refused.exit_code == 2 and case.id in refused.output
+    assert _saved_files(*original) == original
+
+    # Repeated identical definitions still describe one episode.
+    replace(manifest, cases=[*manifest.cases, case]).save(suite)
+    assert Manifest.load(suite) == manifest
+    rescore(tmp_path)
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+
+
+@pytest.mark.parametrize("source", ["pruned", "recorded", "alias"])
+def test_rescore_refuses_another_cases_episode_and_retries(
+    tmp_path: Path, recorded_scores: tuple[Path, Path, Path], source: str
+) -> None:
+    _, success, timeout = recorded_scores
+    if source != "recorded":
+        (success.parent / RECORDING_FILE).unlink()
+    saved = timeout.parent.rename(tmp_path / "saved")
+    if source == "alias":
+        # With no legacy case ID, only the directory identity exposes the duplicate.
+        (success.parent / TERMINAL_FILE).write_text('{"reason": "arrived"}')
+        timeout.parent.symlink_to(success.parent, target_is_directory=True)
+    else:
+        shutil.copytree(success.parent, timeout.parent)
+    results = tmp_path / RESULTS_FILE
+    original = _saved_files(*recorded_scores, results)
+    refused = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert refused.exit_code == 1 and "results kept" in refused.output
+    assert success.parent.name in refused.output and timeout.parent.name in refused.output
+    assert _saved_files(*recorded_scores, results) == original
+
+    timeout.parent.rename(tmp_path / "wrong")
+    saved.rename(timeout.parent)
+    rescore(tmp_path)
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_rescore_refuses_a_link_to_the_same_case_in_another_run(
+    tmp_path: Path, recorded_scores: tuple[Path, Path, Path], recorded: bool
+) -> None:
+    first, _, pruned = recorded_scores
+    episode = first.parent if recorded else pruned.parent
+    retry = tmp_path / "retry"
+    retry.mkdir()
+    shutil.copy2(tmp_path / SUITE_FILE, retry / SUITE_FILE)
+    (retry / episode.name).symlink_to(episode, target_is_directory=True)
+    results = retry / RESULTS_FILE
+    results.write_text(json.dumps({"case_id": episode.name, "outcome": "stuck"}) + "\n")
+    original = _saved_files(results, tmp_path / RESULTS_FILE, *recorded_scores)
+
+    with pytest.raises(UnscorableRunError, match=episode.name):
+        rescore(retry)
+    assert _saved_files(*original) == original
+
+
+def test_rescore_stays_with_the_selected_run_when_latest_moves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, recorded_scores: tuple[Path, Path, Path]
+) -> None:
+    later = tmp_path / "later"
+    for score_file in recorded_scores:
+        shutil.copytree(score_file.parent, later / score_file.parent.name)
+    for name in (SUITE_FILE, RUN_FILE, RESULTS_FILE):
+        shutil.copy2(tmp_path / name, later / name)
+    original = _saved_files(later / RESULTS_FILE, *later.glob(f"*/{SCORE_FILE}"))
+    latest = tmp_path / "latest"
+    latest.symlink_to(tmp_path, target_is_directory=True)
+    read = Recording.from_store
+
+    def switch(path: Path) -> Recording:
+        latest.unlink()
+        latest.symlink_to(later, target_is_directory=True)
+        return read(path)
+
+    monkeypatch.setattr(Recording, "from_store", staticmethod(switch))
+    results = rescore(latest)
+    assert latest.samefile(later) and _saved_files(*original) == original
+    assert results.samefile(tmp_path / RESULTS_FILE)
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("failure", [PermissionError, OSError])
+def test_rescore_refuses_terminal_read_failure_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    recorded_scores: tuple[Path, Path, Path],
+    recorded: bool,
+    failure: type[OSError],
+) -> None:
+    first, second, pruned = recorded_scores
+    if not recorded:
+        (second.parent / RECORDING_FILE).unlink()
+    blocked = second.parent / TERMINAL_FILE
+    results = tmp_path / RESULTS_FILE
+    original = _saved_files(*recorded_scores, results)
+    before = load(tmp_path)
+    real_read = Path.read_text
+    reads: list[Path] = []
+    deny = True
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.name == TERMINAL_FILE:
+            reads.append(path)
+            if path == blocked and deny:
+                raise failure("terminal unavailable")
+        return real_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    failed = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert failed.exit_code == 1 and "results kept" in failed.output
+    assert second.parent.name in failed.output and "terminal unavailable" in failed.output
+    assert _saved_files(*recorded_scores, results) == original
+    assert load(tmp_path) == before
+    assert [row.outcome for row in before.rows] == ["fall", "success", "timeout"]
+
+    deny = False
+    reads.clear()
+    retry = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert retry.exit_code == 0, retry.output
+    assert reads == [path.parent / TERMINAL_FILE for path in recorded_scores]
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+    assert json.loads(first.read_text())["outcome"] == "success"
+    assert _saved_files(pruned)[pruned] == original[pruned]
+
+    # Genuinely missing evidence still produces an invalid episode.
+    blocked.unlink()
+    rescore(tmp_path)
+    (invalid,) = load(tmp_path).invalid
+    assert (invalid.case.id, invalid.error) == (second.parent.name, "no terminal record")
+
+
+@pytest.mark.parametrize("source", ["pruned", "summary", "recording"])
+def test_rescore_refuses_stat_error_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    recorded_scores: tuple[Path, Path, Path],
+    source: str,
+) -> None:
+    first, second, pruned = recorded_scores
+    results = tmp_path / RESULTS_FILE
+    recording = second.parent / RECORDING_FILE
+    if source == "pruned":
+        recording.unlink()  # The second success now depends entirely on its intact cache.
+    if source == "summary":
+        moved = pruned.parent.rename(tmp_path / "moved")
+        pruned = moved / SCORE_FILE
+    blocked = {"pruned": second, "summary": results, "recording": recording}[source]
+    original = _saved_files(first, second, pruned, results)
+    real_stat = Path.stat
+    injected = False
+
+    def fail_once(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        nonlocal injected
+        if path == blocked and not injected:
+            injected = True
+            raise OSError("metadata unavailable")
+        return real_stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "stat", fail_once)
+        refused = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert injected and refused.exit_code == 1
+    assert "metadata unavailable" in refused.output and str(blocked) in refused.output
+    assert _saved_files(first, second, pruned, results) == original
+    assert [row.outcome for row in load(tmp_path).rows] == ["fall", "success", "timeout"]
+    if source == "summary":
+        with pytest.raises(UnscorableRunError, match=recorded_scores[2].parent.name):
+            rescore(tmp_path)
+        assert _saved_files(first, second, pruned, results) == original
+        pruned.parent.rename(recorded_scores[2].parent)
+
+    rescore(tmp_path)
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+    assert results.stat().st_mtime_ns == original[results][1]
+    if source == "pruned":
+        assert _saved_files(second)[second] == original[second]
+        second.unlink()
+        rescore(tmp_path)
+        (invalid,) = load(tmp_path).invalid
+        assert (invalid.case.id, invalid.error) == (second.parent.name, "no recording")
+
+
+@pytest.mark.parametrize("summary", [False, True])
+@pytest.mark.parametrize("existing", [False, True])
+def test_rescore_interrupt_after_rename_restores_scores_and_summary(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    recorded_scores: tuple[Path, Path, Path],
+    summary: bool,
+    existing: bool,
+) -> None:
+    results = tmp_path / RESULTS_FILE
+    target = results if summary else recorded_scores[1]
+    if not existing:
+        target.unlink()
+    outputs = [*recorded_scores, results]
+    if results.exists():
+        side = load_side("before", [tmp_path])
+        page = write(side, tmp_path / "charts" / "report.html", side)
+        outputs.extend([page, page.with_suffix(".html.json")])
+    original = _saved_files(*outputs)
+    real_replace = Path.replace
+
+    def interrupt(src: Path, dst: Path) -> Path:
+        replaced = real_replace(src, dst)
+        if src.suffix == ".tmp" and dst == target:
+            assert dst.read_bytes() != original.get(dst, (b"", 0))[0]
+            raise KeyboardInterrupt
+        return replaced
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "replace", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            rescore(tmp_path)
+    assert _saved_files(*outputs) == original
+    assert not list(tmp_path.rglob("*.bak")) and not list(tmp_path.rglob("*.tmp"))
+    rescore(tmp_path)
+    rows = load(tmp_path).rows
+    outcomes = [row.outcome for row in rows]
+    assert outcomes == ["success", "success", "timeout"]
+    assert [json.loads(path.read_text())["outcome"] for path in recorded_scores] == outcomes
+
+
+@pytest.mark.parametrize("metrics", [{"spl": "bad"}, {"final_xy": [1]}, {"signatures": [[]]}])
+def test_rescore_refuses_malformed_pruned_metrics_and_retries(
+    tmp_path: Path, recorded_scores: tuple[Path, Path, Path], metrics: dict[str, Any]
+) -> None:
+    pruned = recorded_scores[-1]
+    pruned.write_text(json.dumps({"outcome": "success", **metrics}))
+    original = _saved_files(tmp_path / RESULTS_FILE, *recorded_scores)
+    with pytest.raises(UnscorableRunError, match=pruned.name):
+        rescore(tmp_path)
+    assert _saved_files(*original) == original
+    assert [row.outcome for row in load(tmp_path).rows] == ["fall", "success", "timeout"]
+
+    pruned.write_text(json.dumps({"outcome": "success", "spl": 0.95}))
+    rescore(tmp_path)
+    assert load(tmp_path).rows[-1].spl == 0.95
+
+
+def test_failed_rescore_preserves_earlier_recorded_scores_and_recovers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, recorded_scores: tuple[Path, Path, Path]
+) -> None:
+    first, second, pruned = recorded_scores
+    results = tmp_path / RESULTS_FILE
+
+    for path in (first, second, results):
+        path.chmod(0o640)
+    original = _saved_files(first, second, results)
+    pruned.write_text("{corrupt")
+    with pytest.raises(json.JSONDecodeError):
+        rescore(tmp_path)
+    assert _saved_files(first, second, results) == original
+    pruned.write_text(json.dumps({"outcome": "timeout"}))
+
+    real_replace, real_unlink = Path.replace, Path.unlink
+    cleanup_errors: list[Path] = []
+    for fail_at in (results, second):
+        cleanup_errors.clear()
+
+        def fail_replace(src: Path, dst: Path, target: Path = fail_at) -> Path:
+            if dst == target:
+                assert json.loads(first.read_text())["outcome"] == "success"
+                assert results.read_bytes() == original[results][0]
+                raise OSError("late replace failure")
+            return real_replace(src, dst)
+
+        def fail_cleanup(path: Path, missing_ok: bool = False) -> None:
+            if path.parent == second.parent and path.suffix == ".tmp":
+                cleanup_errors.append(path)
+                raise PermissionError("cleanup failed")
+            real_unlink(path, missing_ok=missing_ok)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "replace", fail_replace)
+            if fail_at == second:
+                mp.setattr(Path, "unlink", fail_cleanup)
+            with pytest.raises(OSError, match="late replace failure"):
+                rescore(tmp_path)
+        assert _saved_files(first, second, results) == original
+        assert bool(cleanup_errors) == (fail_at == second)
+        assert not list(tmp_path.glob(f".{RESULTS_FILE}.*"))
+        assert not list(first.parent.glob(f".{SCORE_FILE}.*"))
+
+    # A leftover staging file must not block retry or move an interrupted run's stop time.
+    ok = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert ok.exit_code == 0, ok.output
+    rows = [json.loads(line) for line in results.read_text().splitlines()]
+    assert [row["case_id"] for row in rows] == [path.parent.name for path in recorded_scores]
+    assert [row["outcome"] for row in rows] == ["success", "success", "timeout"]
+    assert all(json.loads(path.read_text())["outcome"] == "success" for path in (first, second))
+    assert all(stat.S_IMODE(path.stat().st_mode) == 0o640 for path in (first, second, results))
+    assert results.stat().st_mtime_ns == original[results][1]
+
+
+def test_rescore_retains_original_if_restoration_itself_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first, new, last, results = (tmp_path / name for name in ("a", "b", "c", RESULTS_FILE))
+    for path in (first, last, results):
+        path.write_text("old")
+    real_replace = Path.replace
+
+    def fail_replace(src: Path, dst: Path) -> Path:
+        if dst == results or (dst == last and src.suffix == ".bak"):
+            raise OSError("unwritable")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="rollback incomplete") as failure:
+        runner._write_rescore([(first, "new"), (new, "new"), (last, "new")], results, "new")
+    (backup,) = tmp_path.glob(".c.*.bak")
+    assert str(backup) in str(failure.value)
+    assert first.read_text() == results.read_text() == backup.read_text() == "old"
+    assert not new.exists()
+
+
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("existing", [False, True])
+def test_interrupt_during_backup_restore_keeps_every_original(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    recorded_scores: tuple[Path, Path, Path],
+    after: bool,
+    existing: bool,
+) -> None:
+    first, second, pruned = recorded_scores
+    if not existing:
+        first.unlink()
+    results = tmp_path / RESULTS_FILE
+    original = _saved_files(*recorded_scores, results)
+    real_replace = Path.replace
+    interrupted: list[Path] = []
+
+    def interrupt(src: Path, dst: Path) -> Path:
+        if src.suffix == ".tmp" and dst == results:
+            assert json.loads(first.read_text())["outcome"] == "success"
+            raise OSError("summary rename failed")
+        if src.suffix == ".bak" and dst == second:
+            interrupted.append(src)
+            if after:
+                real_replace(src, dst)
+            raise KeyboardInterrupt
+        return real_replace(src, dst)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "replace", interrupt)
+        refused = CliRunner().invoke(app, ["score", str(tmp_path)])
+    assert refused.exit_code == 1
+    (backup,) = interrupted
+    assert "summary rename failed" in refused.output
+    assert _saved_files(first, pruned, results) == {
+        path: saved for path, saved in original.items() if path != second
+    }
+    if not after:
+        assert str(second) in refused.output and str(backup) in refused.output
+        assert _saved_files(backup)[backup] == original[second]
+        backup.replace(second)
+    assert _saved_files(*recorded_scores, results) == original
+    assert not list(tmp_path.rglob("*.bak")) and not list(tmp_path.rglob("*.tmp"))
+    rescore(tmp_path)
+    assert [row.outcome for row in load(tmp_path).rows] == ["success", "success", "timeout"]
+    assert json.loads(first.read_text())["outcome"] == "success"
+    assert results.stat().st_mtime_ns == original[results][1]
 
 
 def test_a_stuck_verdict_is_scored_at_the_drivers_end_and_not_the_shutdown_tail() -> None:
