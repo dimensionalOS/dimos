@@ -148,26 +148,28 @@ def enrich_captions(
     from dimos.agents.graph.captions import caption_keyframe, openai_api_key
 
     # A caller-supplied caption_fn is a test/offline hook and does not need a key.
-    if caption_fn is None and require_api_key and not openai_api_key():
-        logger.warning("graph caption enrich skipped: OPENAI_API_KEY missing")
-        return {
-            "ran": False,
-            "reason": "missing_openai_api_key",
-            "n_captions": 0,
-            "hook": "caption_keyframe",
-        }
+    if caption_fn is None and require_api_key:
+        try:
+            key = openai_api_key()
+        except (OSError, UnicodeDecodeError):
+            key = None
+        if not key:
+            logger.warning("graph caption enrich skipped: OPENAI_API_KEY missing")
+            return {
+                "ran": False,
+                "reason": "missing_openai_api_key",
+                "n_captions": 0,
+                "hook": "caption_keyframe",
+            }
     fn: CaptionFn = caption_fn or caption_keyframe
     snapshot = index.snapshot()
     jpegs = index.jpeg_items()
     filled = 0
     errors = 0
     attempts = 0
-    # Caption oldest retained frames first so a trim cannot drop a frame
-    # that newer arrivals kept pushing out of the batch.
-    frames = sorted(
-        snapshot.get("frames") or [],
-        key=lambda frame: int(frame["frame_id"]),
-    )
+    # Oldest retained frames first, but skip the current trim victim when the
+    # bank is full so caption calls land on frames that can still survive.
+    frames = _caption_order(index, snapshot.get("frames") or [])
     for frame in frames:
         if should_stop is not None and should_stop():
             break
@@ -183,21 +185,25 @@ def enrich_captions(
             continue
         t = float(frame.get("t") or 0.0)
         attempts += 1
+        index.pin_caption_frame(frame_id)
         try:
-            _, text = fn(frame_id, t, payload)
-        except Exception:
-            errors += 1
-            if index.has_frame(frame_id):
-                index.note_caption_error(frame_id, limit=_CAPTION_RETRY_LIMIT)
-            logger.exception("graph caption failed for frame %s", frame_id)
-            continue
-        if text:
-            if index.has_frame(frame_id):
-                filled += index.apply_captions({frame_id: text})
-        else:
-            errors += 1
-            if index.has_frame(frame_id):
-                index.mark_caption_failed(frame_id)
+            try:
+                _, text = fn(frame_id, t, payload)
+            except Exception:
+                errors += 1
+                if index.has_frame(frame_id):
+                    index.note_caption_error(frame_id, limit=_CAPTION_RETRY_LIMIT)
+                logger.exception("graph caption failed for frame %s", frame_id)
+                continue
+            if text:
+                if index.has_frame(frame_id):
+                    filled += index.apply_captions({frame_id: text})
+            else:
+                errors += 1
+                if index.has_frame(frame_id):
+                    index.mark_caption_failed(frame_id)
+        finally:
+            index.unpin_caption_frame(frame_id)
     return {
         "ran": True,
         "n_captions": filled,
@@ -205,6 +211,16 @@ def enrich_captions(
         "n_attempts": attempts,
         "hook": "caption_keyframe",
     }
+
+
+def _caption_order(index: GraphIndex, frames: list[Any]) -> list[Any]:
+    """Return uncaptioned candidates oldest-first, keeping full-bank frames that can survive trim."""
+    ordered = sorted(frames, key=lambda frame: int(frame["frame_id"]))
+    if index.max_frames() <= 0 or index.frame_count() < index.max_frames() or len(ordered) <= 1:
+        return ordered
+    oldest = int(ordered[0]["frame_id"])
+    survivors = [frame for frame in ordered if int(frame["frame_id"]) != oldest]
+    return survivors or ordered
 
 
 def enrich_relations(
@@ -273,26 +289,15 @@ def enrich_relations(
                     "n_boxed": len(boxed),
                     "work_dir": str(root) if owns_dir else str(work_dir),
                 }
-        if index.generation() != generation:
-            index.mark_relations_stale()
-            return {
-                "ran": True,
-                "n_edges": 0,
-                "n_snippets": 0,
-                "n_boxed": len(boxed),
-                "reason": "stale_generation",
-                "work_dir": str(root) if owns_dir else str(work_dir),
-            }
         live = index.live_object_ids()
         kept = [
             edge
             for edge in edges
             if all(value is None or int(value) in live for value in (edge.get("a"), edge.get("b")))
         ]
-        n_snippets = index.apply_relations(kept, generation=generation)
+        n_snippets = index.apply_relations(kept)
         if index.generation() != generation:
-            index.mark_relations_stale()
-            n_snippets = 0
+            index.mark_relations_pending()
         return {
             "ran": True,
             "n_edges": int(rel_sum.get("n_edges") or len(kept)),

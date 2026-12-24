@@ -31,7 +31,12 @@ from reactivex.disposable import Disposable
 from dimos.agents.graph.captions import caption_keyframe, openai_api_key
 from dimos.agents.graph.enrich import CaptionFn, enrich_index
 from dimos.agents.graph.index import GraphIndex
-from dimos.agents.graph.memory_store import FRAMES_DIR, load_memory, resolve_memory_dir, save_memory
+from dimos.agents.graph.memory_store import (
+    jpeg_frame_ids,
+    load_memory,
+    resolve_memory_dir,
+    save_memory,
+)
 from dimos.agents.graph.observation import (
     GraphObservation,
     compose_pose,
@@ -64,7 +69,7 @@ _DEPTH_TS_TOL_S = 1e-6
 _DEPTH_WAIT_S = 0.5
 _POSE_RECV_TOL_S = 1.0
 _POSE_DUP_TS_S = 1e-6
-_POSE_RESET_S = 1.0
+_POSE_RESET_S = 5.0
 _BUFFER_LIMIT = 400
 _BUFFER_MAX_AGE_S = 2.0
 _ENRICH_INTERVAL_S = 2.0
@@ -265,7 +270,7 @@ class LiveGraphBuilder(Module):
         self._restore_completed = True
         if loaded:
             self._restore_loaded = True
-            self._frame_id = self._index.next_frame_id()
+            self._frame_id = self._next_live_frame_id()
             self._index.mark_restored()
             self._last_ingest_mono = time.monotonic()
             logger.info("graph memory reloaded from %s", self._memory_dir)
@@ -275,9 +280,9 @@ class LiveGraphBuilder(Module):
             ):
                 logger.info("graph memory needs enrichment after reload")
         else:
-            frames_dir = self._memory_dir / FRAMES_DIR
-            leftover_jpegs = frames_dir.is_dir() and any(frames_dir.glob("*.jpg"))
-            if leftover_jpegs:
+            leftover_ids = jpeg_frame_ids(self._memory_dir)
+            if leftover_ids:
+                self._frame_id = max(leftover_ids) + 1
                 logger.warning(
                     "graph memory index missing at %s; keeping existing jpegs",
                     self._memory_dir,
@@ -315,8 +320,14 @@ class LiveGraphBuilder(Module):
             if shutdown:
                 shutdown_deadline = time.monotonic() + _ENRICH_SHUTDOWN_S
                 should_stop = self._shutdown_stopped(shutdown_deadline)
-                if openai_api_key():
-                    caption_fn = self._shutdown_caption(shutdown_deadline)
+                if captions_enabled:
+                    try:
+                        caption_key = openai_api_key()
+                    except (OSError, UnicodeDecodeError):
+                        logger.warning("graph caption key lookup failed during shutdown")
+                        caption_key = None
+                    if caption_key:
+                        caption_fn = self._shutdown_caption(shutdown_deadline)
             summary = enrich_index(
                 self._index,
                 caption_fn=caption_fn,
@@ -564,6 +575,7 @@ class LiveGraphBuilder(Module):
             pose = _match_pose(self._poses, color_recv, bound_pose, self._latest_pose)
             projected = _match_exact(self._projection_poses, float(color.ts))
             depth = _match_exact(self._depths, float(color.ts))
+            dropped_unpaired_depth = False
             if depth is not None and projected is None:
                 later_projection = any(
                     float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
@@ -572,14 +584,17 @@ class LiveGraphBuilder(Module):
                 waited_projection = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
                 if not later_projection and not waited_projection:
                     return None
-                self._colors.popleft()
-                _pop_exact(self._depths, float(color.ts))
-                return None
             if projected is not None:
                 pose = projected
             if pose is None:
                 return None
-            if depth is None:
+            if depth is not None and projected is None:
+                # Depth without its projection pose cannot be lifted safely.
+                # Keep the color frame and drop only the unmatched depth.
+                _pop_exact(self._depths, float(color.ts))
+                depth = None
+                dropped_unpaired_depth = True
+            if depth is None and not dropped_unpaired_depth:
                 _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
                 later_depth = any(
                     float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S for item in self._depths
@@ -635,6 +650,14 @@ class LiveGraphBuilder(Module):
     def _memory_scope(self) -> str | None:
         explicit = (self.config.memory_scope or "").strip()
         return explicit or None
+
+    def _next_live_frame_id(self) -> int:
+        """Skip ids already used by the index or by leftover JPEG files."""
+        next_id = self._index.next_frame_id()
+        leftover_ids = jpeg_frame_ids(self._memory_dir)
+        if leftover_ids:
+            next_id = max(next_id, max(leftover_ids) + 1)
+        return next_id
 
     def _optical_pose(self, pose: PoseStamped) -> PoseStamped:
         if self.config.pose_is_optical:

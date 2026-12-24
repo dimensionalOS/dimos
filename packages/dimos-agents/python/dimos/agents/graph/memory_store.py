@@ -65,14 +65,11 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
         frames_dir.mkdir(parents=True, exist_ok=True)
         snapshot = index.snapshot()
         keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
-        previous_keep = _indexed_frame_ids(directory)
         token = uuid.uuid4().hex
         path = index_path(directory)
-        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
-        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
-        tmp_index.replace(path)
         dirty = index.dirty_jpeg_ids()
-        for frame_id, payload in index.jpeg_items().items():
+        jpegs = index.jpeg_items()
+        for frame_id, payload in jpegs.items():
             if int(frame_id) not in keep or not payload:
                 continue
             target = frames_dir / f"{int(frame_id)}.jpg"
@@ -84,30 +81,41 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
             tmp = frames_dir / f"{int(frame_id)}.{token}.jpg.tmp"
             tmp.write_bytes(raw)
             tmp.replace(target)
-        # Only frames that belonged to the previous index are owned by this bank.
-        if keep:
-            for stale in frames_dir.glob("*.jpg"):
-                try:
-                    frame_id = int(stale.stem)
-                except ValueError:
-                    continue
-                if frame_id not in keep and frame_id in previous_keep:
-                    stale.unlink(missing_ok=True)
+        for frame_id, payload in jpegs.items():
+            if int(frame_id) not in keep or not payload:
+                continue
+            if not (frames_dir / f"{int(frame_id)}.jpg").is_file():
+                raise OSError(f"graph memory jpeg missing for frame {int(frame_id)}")
+        tmp_index = directory / f"retrieval_index.{token}.json.tmp"
+        tmp_index.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+        tmp_index.replace(path)
+        for stale in frames_dir.glob("*.jpg"):
+            try:
+                frame_id = int(stale.stem)
+            except ValueError:
+                continue
+            if frame_id in keep:
+                continue
+            try:
+                stale.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("graph memory could not delete stale jpeg", path=str(stale))
         index.mark_jpegs_saved()
         return path
 
 
-def _indexed_frame_ids(directory: Path) -> set[int]:
-    path = index_path(directory)
-    if not path.is_file():
+def jpeg_frame_ids(directory: Path) -> set[int]:
+    """Frame ids that currently have a JPEG on disk."""
+    frames_dir = directory / FRAMES_DIR
+    if not frames_dir.is_dir():
         return set()
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return set()
-    if not isinstance(payload, dict):
-        return set()
-    return {int(frame["frame_id"]) for frame in payload.get("frames") or []}
+    ids: set[int] = set()
+    for jpeg_path in frames_dir.glob("*.jpg"):
+        try:
+            ids.add(int(jpeg_path.stem))
+        except ValueError:
+            continue
+    return ids
 
 
 def load_memory(index: GraphIndex, directory: Path) -> bool:

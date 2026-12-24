@@ -137,8 +137,10 @@ def test_save_writes_index_before_deleting_stale_jpeg(
     monkeypatch.setattr(Path, "replace", _replace)
     monkeypatch.setattr(Path, "unlink", _unlink)
     save_memory(index, tmp_path)
+    assert "replace:1.jpg" in order
     assert "replace:retrieval_index.json" in order
     assert "unlink:0.jpg" in order
+    assert order.index("replace:1.jpg") < order.index("replace:retrieval_index.json")
     assert order.index("replace:retrieval_index.json") < order.index("unlink:0.jpg")
 
 
@@ -259,16 +261,17 @@ def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     )
     try:
         assert builder.restore_memory() is False
-        builder.ingest_observation(_oven_observation(2))
+        builder.ingest_observation(_oven_observation(builder._frame_id))
     finally:
         builder.stop()
 
-    assert (frames / "0.jpg").read_bytes() == b"jpeg-0"
-    assert (frames / "1.jpg").read_bytes() == b"jpeg-1"
     restored = GraphIndex()
     assert load_memory(restored, tmp_path) is True
     assert restored.snapshot()["stats"]["n_frames"] == 1
+    assert restored.snapshot()["frames"][0]["frame_id"] == 2
     assert (frames / "2.jpg").is_file()
+    assert restored.look_frames(oid=0, k=1)[0]["image_b64"]
+    assert restored.frame_jpeg_b64(0) == ""
 
 
 def test_unreadable_jpeg_still_loads_and_allows_later_persist(
@@ -339,3 +342,53 @@ def test_incomplete_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     assert (frames / "0.jpg").is_file()
     assert (frames / "1.jpg").is_file()
     assert (tmp_path / "retrieval_index.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_failed_jpeg_write_does_not_publish_a_new_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = GraphIndex()
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    before = (tmp_path / "retrieval_index.json").read_text(encoding="utf-8")
+    index.ingest_observation(_oven_observation(1))
+
+    def _write(self: Path, data: bytes) -> int:
+        del data
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", _write)
+    with pytest.raises(OSError, match="disk full"):
+        save_memory(index, tmp_path)
+    assert (tmp_path / "retrieval_index.json").read_text(encoding="utf-8") == before
+    restored = GraphIndex()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 1
+    assert restored.look_frames(oid=0, k=1)[0]["image_b64"]
+
+
+def test_failed_jpeg_delete_is_retried_on_the_next_save(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(_oven_observation(0))
+    save_memory(index, tmp_path)
+    index.ingest_observation(_oven_observation(1))
+    original_unlink = Path.unlink
+    calls = {"n": 0}
+
+    def _unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "0.jpg":
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("busy")
+        original_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    save_memory(index, tmp_path)
+    assert (tmp_path / "frames" / "0.jpg").is_file()
+    save_memory(index, tmp_path)
+    assert (tmp_path / "frames" / "0.jpg").is_file() is False
+    assert (tmp_path / "frames" / "1.jpg").is_file()

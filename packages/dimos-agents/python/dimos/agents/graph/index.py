@@ -62,6 +62,7 @@ class GraphIndex:
         self._caption_attempts: dict[int, int] = {}
         self._generation = 0
         self._jpeg_dirty: set[int] = set()
+        self._caption_pins: set[int] = set()
 
     def set_source(self, source: dict[str, Any]) -> None:
         with self._lock:
@@ -193,6 +194,11 @@ class GraphIndex:
             for frame in self._frames.values():
                 frame["relations"] = []
 
+    def mark_relations_pending(self) -> None:
+        """Keep the last live edges visible and ask for another relation pass."""
+        with self._lock:
+            self._relations_applied = False
+
     def live_object_ids(self) -> set[int]:
         with self._lock:
             return set(self._objects)
@@ -267,6 +273,7 @@ class GraphIndex:
             self._caption_attempts = {}
             self._generation += 1
             self._jpeg_dirty = set()
+            self._caption_pins = set()
 
     def mark_caption_failed(self, frame_id: int) -> None:
         """Stop retrying a frame whose caption call returned empty text."""
@@ -351,6 +358,19 @@ class GraphIndex:
 
     def max_frames(self) -> int:
         return int(self._max_frames)
+
+    def pin_caption_frame(self, frame_id: int) -> None:
+        """Keep a frame in the bank until its in-flight caption write lands."""
+        with self._lock:
+            fid = int(frame_id)
+            if fid in self._frames:
+                self._caption_pins.add(fid)
+
+    def unpin_caption_frame(self, frame_id: int) -> None:
+        """Release a caption pin and trim frames that overflowed the bank."""
+        with self._lock:
+            self._caption_pins.discard(int(frame_id))
+            self._trim_locked()
 
     def generation(self) -> int:
         """Monotonic ingest generation used to reject stale relation writes."""
@@ -625,8 +645,9 @@ class GraphIndex:
         taken = claimed or set()
         if det.object_id is not None:
             oid = int(det.object_id)
-            self._next_id = max(self._next_id, oid + 1)
-            return oid
+            if not self._association_blocked(oid):
+                self._next_id = max(self._next_id, oid + 1)
+                return oid
         if det.center is not None:
             observation_t = None if observation is None else float(observation.t)
             pose = None if observation is None else _pose_sample(observation.pose)
@@ -792,7 +813,14 @@ class GraphIndex:
     def _trim_locked(self) -> None:
         if len(self._frames) <= self._max_frames:
             return
-        drop = sorted(self._frames)[: len(self._frames) - self._max_frames]
+        overflow = len(self._frames) - self._max_frames
+        drop: list[int] = []
+        for frame_id in sorted(self._frames):
+            if len(drop) >= overflow:
+                break
+            if frame_id in self._caption_pins:
+                continue
+            drop.append(frame_id)
         for frame_id in drop:
             self._frames.pop(frame_id, None)
             self._jpegs.pop(frame_id, None)

@@ -204,7 +204,37 @@ def test_captions_apply_before_the_next_request() -> None:
     assert index.frame_summary(1)["caption"] == "caption 1"
 
 
-def test_full_bank_captions_oldest_frames_first() -> None:
+def test_caption_write_lands_when_trim_runs_during_the_request() -> None:
+    index = GraphIndex(max_frames=2)
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=2,
+                t=3.0,
+                color=_color(3.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+        assert index.has_frame(i) is True
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert index.has_frame(1) is True
+    assert index.frame_summary(1)["caption"] == "caption 1"
+
+
+def test_full_bank_skips_the_frame_trim_will_drop() -> None:
     index = GraphIndex(max_frames=2)
     for frame_id in range(2):
         index.ingest_observation(
@@ -223,8 +253,9 @@ def test_full_bank_captions_oldest_frames_first() -> None:
         return f"f{i}", f"caption {i}"
 
     enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
-    assert seen == [0]
-    assert index.frame_summary(0)["caption"] == "caption 0"
+    assert seen == [1]
+    assert index.frame_summary(0)["caption"] is None
+    assert index.frame_summary(1)["caption"] == "caption 1"
 
 
 def test_transient_caption_error_retries_the_same_frame() -> None:
@@ -463,7 +494,7 @@ def test_relations_retry_after_ingest_during_build(
     assert index.related(0)
 
 
-def test_relations_stay_hidden_when_every_write_races_ingest(
+def test_relations_stay_visible_when_every_write_races_ingest(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -495,8 +526,8 @@ def test_relations_stay_hidden_when_every_write_races_ingest(
     monkeypatch.setattr("dimos.agents.graph.enrich.build_relations", _build)
     summary = enrich_relations(index, work_dir=tmp_path)
     assert calls["n"] == 3
-    assert summary["reason"] == "stale_generation"
-    assert index.related(0) == []
+    assert summary["n_snippets"] >= 1
+    assert index.related(0)
     assert index.needs_enrichment(captions=False, rooms=False) is True
 
 

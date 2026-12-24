@@ -517,6 +517,23 @@ def test_stalled_odometry_holds_the_latest_pose(builder: LiveGraphBuilder) -> No
     assert frames[1]["pose"][0] == pytest.approx(1.0, abs=0.05)
 
 
+def test_delayed_pose_more_than_one_second_old_does_not_bind_the_next_color(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_slam_odom(
+        Odometry(ts=3.0, frame_id="map", child_frame_id="body", pose=Pose(2.0, 0.0, 0.0))
+    )
+    builder._on_odom(_pose_at(0.0, 1.5))
+    builder._on_depth(_depth(3.0))
+    _project(builder, 3.0, 2.0)
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(3.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(2.0, abs=0.05)
+
+
 def test_delayed_odom_does_not_replace_a_newer_slam_pose(
     builder: LiveGraphBuilder,
 ) -> None:
@@ -560,8 +577,10 @@ def test_newer_projection_pose_does_not_pair_depth_with_odom(
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1.0))
     builder._on_projection_pose(_pose_at(2.0, 1.1))
-    assert builder.process_pending() == 0
-    assert builder._index.has_frames() is False
+    assert builder.process_pending() == 1
+    assert builder._index.has_frames() is True
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(5.0, abs=0.05)
+    assert builder._index.describe(0).get("center") in (None, [])
 
 
 def test_depth_frame_drops_when_projection_pose_times_out(
@@ -575,8 +594,9 @@ def test_depth_frame_drops_when_projection_pose_times_out(
     builder._on_color_camera_info(info)
     builder._on_depth_camera_info(info)
     builder._on_color(_color(1.0))
-    assert builder.process_pending() == 0
-    assert builder._index.has_frames() is False
+    assert builder.process_pending() == 1
+    assert builder._index.has_frames() is True
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(5.0, abs=0.05)
 
 
 def test_restarted_pose_clock_replaces_a_future_sample(
@@ -658,6 +678,37 @@ def test_shutdown_reports_a_missing_caption_key(
     summary = json.loads(builder.enrich_status() or "{}")
     assert summary["captions"]["reason"] == "missing_openai_api_key"
     assert builder._index.frame_summary(0)["caption"] is None
+
+
+def test_shutdown_saves_when_caption_key_lookup_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = LiveGraphBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        segment=False,
+        enrich=True,
+        enrich_captions=False,
+    )
+
+    def _raise_key() -> str | None:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
+
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph.openai_api_key", _raise_key)
+    builder.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    builder.stop()
+    restored = builder._index.__class__()
+    assert load_memory(restored, tmp_path) is True
+    assert restored.snapshot()["stats"]["n_frames"] == 1
+    assert restored.search("oven")
 
 
 def test_persist_after_stop_does_not_overwrite_a_newer_bank(tmp_path: Path) -> None:

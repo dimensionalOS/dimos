@@ -42,7 +42,11 @@ def openai_api_key() -> str | None:
         env_path = base / ".env"
         if not env_path.is_file():
             continue
-        for line in env_path.read_text(encoding="utf-8").splitlines():
+        try:
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
             if line.startswith("OPENAI_API_KEY="):
                 return line.split("=", 1)[1].strip().strip("'\"")
     return None
