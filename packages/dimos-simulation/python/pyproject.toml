@@ -24,7 +24,8 @@ classifiers = [
 dependencies = [
     "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
-    "dimos-core==0.1.0",
+    "dimos-core[usd]==0.1.0",
+    "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
     "cbor2",
     "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
@@ -59,7 +60,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here.
-include = ["dimos/**/*.py"]
+include = ["dimos/**/*.py", "dimos/**/*.usda", "dimos/**/*.json"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
 [tool.deptry]
@@ -67,7 +68,7 @@ known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
 # deptry takes every dimos.* module for this package.
-DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-mapping"]
+DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-hardware", "dimos-mapping"]
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - habitat_sim is in Habitat's own Python and is not on PyPI.

@@ -150,7 +150,7 @@ that move.
 | `dimos-perception` | `perception` without the model-backed detectors | None | |
 | `dimos-models` | `models`, `perception/detection/detectors`, `memory/semantic_search.py` | None | torch, transformers |
 | `dimos-orchestration` | `orchestration`: the `Orchestrator` module and the engine that runs a workflow file | None | cel-expr-python |
-| `dimos-simulation` | `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, mapping | mujoco |
+| `dimos-simulation` | `sim2`, `simulation` without the Habitat blueprints, the worlds of the Go2 and the M20 and the connection of the G1, `robot/assets/mjcf.py` | control, hardware, mapping | mujoco |
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper (extra `whisper`) |
 | `dimos-teleop` | `teleop` without the process of a keyboard window | control | fastapi, pygame |
