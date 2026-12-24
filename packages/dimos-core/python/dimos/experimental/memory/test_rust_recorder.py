@@ -230,8 +230,9 @@ def test_relative_store_path_is_resolved_from_the_write_root(
 # The gateway catalog reads defaults with model_construct(), which skips validators.
 @pytest.mark.parametrize("make_config", [RustRecorderConfig, RustRecorderConfig.model_construct])
 def test_native_recorder_is_built_and_run_from_the_nix_package(
-    make_config: Callable[[], RustRecorderConfig],
+    make_config: Callable[[], RustRecorderConfig], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
     config = make_config()
 
     assert config.source_dir == "packages/dimos-core/crates/dimos-memory-recorder"
@@ -242,8 +243,9 @@ def test_native_recorder_is_built_and_run_from_the_nix_package(
 
 
 def test_cached_recorder_requires_upgrade_before_overwrite(
-    tmp_path: Path, make_recorder: Any, mocker: MockerFixture
+    tmp_path: Path, make_recorder: Any, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
     launch = mocker.patch.object(RustRecorder, "_launch_serving_process")
