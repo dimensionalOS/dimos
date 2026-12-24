@@ -60,12 +60,18 @@ def test_sigkill_of_the_coordinator_lets_a_slow_stop_finish(tmp_path: Path) -> N
 
 
 def test_sigterm_to_a_worker_stops_its_modules(tmp_path: Path) -> None:
-    with daemon_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "3") as run:
+    release = tmp_path / "finish-stop"
+    with daemon_run(
+        tmp_path, "demo-faults", "--slowstop.stop-when-file-exists", str(release)
+    ) as run:
         worker = run.worker_pid("SlowStop")
-        os.kill(worker, signal.SIGTERM)
-        run.wait_for_record(STOP_BEGINS, pid=worker)
-        # A second one during the stop changes nothing.
-        os.kill(worker, signal.SIGTERM)
+        try:
+            os.kill(worker, signal.SIGTERM)
+            run.wait_for_record(STOP_BEGINS, pid=worker)
+            # A second one during the stop changes nothing.
+            os.kill(worker, signal.SIGTERM)
+        finally:
+            release.touch()
 
         run.wait_for_record("Worker module stopped.", module="SlowStop")
         assert len(run.records(STOP_ENDS, pid=worker)) == 1

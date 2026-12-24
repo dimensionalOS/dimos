@@ -173,6 +173,7 @@ class Faulty(LoggedModule):
 
 class SlowStopConfig(ModuleConfig):
     stop_seconds: float = 0.0
+    stop_when_file_exists: str | None = None
 
 
 class SlowStop(LoggedModule):
@@ -183,6 +184,8 @@ class SlowStop(LoggedModule):
     def _before_stop(self) -> None:
         # Raises if the output is a terminal that hung up.
         print("SlowStop stops")
+        if self.config.stop_when_file_exists:
+            wait_until(Path(self.config.stop_when_file_exists).exists, timeout=HUNG_TEST_TIMEOUT)
         time.sleep(self.config.stop_seconds)
 
 

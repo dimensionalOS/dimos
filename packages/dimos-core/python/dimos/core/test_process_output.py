@@ -290,7 +290,11 @@ def test_a_stalled_writer_does_not_block_shutdown(tmp_path: Path) -> None:
 process_output.redirect_output("x")
 writer, = psutil.Process().children()
 writer.suspend()
-timeout = threading.Timer(10, writer.kill)
+rescued = threading.Event()
+def rescue():
+    rescued.set()
+    writer.kill()
+timeout = threading.Timer(10, rescue)
 timeout.start()
 try:
     os.waitpid(writer.pid, os.WUNTRACED)
@@ -305,9 +309,11 @@ try:
     assert not os.get_blocking(1) and not os.get_blocking(2)
     print("stopping", flush=True)
     process_output.close_output()
+    assert not rescued.is_set()
     assert not writer.is_running()
 finally:
     timeout.cancel()
+    timeout.join()
     if writer.is_running():
         writer.kill()
         writer.wait(timeout=5)
