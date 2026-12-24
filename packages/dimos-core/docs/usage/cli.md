@@ -361,16 +361,17 @@ output, Python warnings, uncaught exceptions of threads, and crash messages of n
 not show these files.
 
 A small writer process reads each worker's or coordinator's output from a local socket. It drains
-queued output even if the worker crashes. When a file reaches 20 MiB, the next write moves those
-20 MiB to `stdio-<name>.log.1` and starts the file over. If the socket fills, a write can wait up
-to 100 ms. During shutdown a full socket drops output immediately so stop hooks can finish.
+queued output even if the worker crashes. Before writing to a file at its 20 MiB limit, the writer
+copies the last 20 MiB to `stdio-<name>.log.1` and starts the file over. If the socket fills, a
+write can wait up to 100 ms. During shutdown a full socket drops output immediately so stop
+hooks can finish.
 If a writer exits unexpectedly, `main.jsonl` records the affected filename and exit code.
 A foreground run prints to the terminal and has no such files, unless its terminal goes away.
 
-A run that is ready deletes old logs in the background. The folder of a run goes when nothing in
-it changed for 14 days. After that the oldest folders go until the rest is under 2 GB. The folder
-of a live run and any folder containing MCAP, SQLite or Rerun recordings stay and do not count toward
-the limit. A folder that changed in the last hour stays too, because its run may be starting.
+A run that is ready deletes old logs in the background. Only run folders containing `main.jsonl`
+qualify. A folder goes when nothing in it changed for 14 days. After that the oldest folders go
+until the rest is under 2 GB. The folder of a live run and any folder containing MCAP, SQLite
+or Rerun recordings stay and do not count toward the limit. A folder that changed in the last hour stays too, because its run may be starting.
 `dimos log` no longer finds a deleted run. A Host does the same when it starts a fragment.
 
 ### `dimos list`

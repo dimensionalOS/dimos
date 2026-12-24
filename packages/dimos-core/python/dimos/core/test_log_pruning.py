@@ -246,3 +246,14 @@ def test_what_is_not_a_log_stays(logs: Path) -> None:
 
     assert _names(logs) == {"typesafe", "notes.jsonl", "20260101-000000-bbbb-link"}
     assert target.exists()
+
+
+def test_a_timestamped_directory_without_a_run_log_is_preserved(logs: Path) -> None:
+    folder = logs / "20260101-120000-calibration"
+    folder.mkdir()
+    poses = folder / "poses.csv"
+    poses.write_text("x,y")
+    _age(poses, OLD_RUN)
+    _age(folder, OLD_RUN)
+    prune_logs(logs)
+    assert poses.read_text() == "x,y"
