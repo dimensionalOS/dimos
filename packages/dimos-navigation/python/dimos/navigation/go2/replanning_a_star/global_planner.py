@@ -44,11 +44,12 @@ logger = setup_logger()
 
 
 class _GoalStatus(NamedTuple):
-    """Replace all three fields together so readers never wait for a velocity send."""
+    """Replace the fields together so readers never wait for a velocity send."""
 
     reached: bool = False
     cancelled: bool = False
     reason: str | None = None
+    stopping: bool = False
 
 
 class GlobalPlanner(Resource):
@@ -200,16 +201,22 @@ class GlobalPlanner(Resource):
 
             self._position_tracker.reset_data()
 
+            plan_id = self._plan_id
             if not but_will_try_again:
                 self._current_goal = None
+                self._goal_status = _GoalStatus(stopping=True)
+                self._replan_limiter.reset()
+
+            self._local_planner.stop_planning()
+            # A velocity subscriber can submit a new goal during the stop.
+            if plan_id != self._plan_id:
+                return
+            if not but_will_try_again:
                 self._goal_status = _GoalStatus(
                     reached=arrived,
                     cancelled=not arrived and not failed,
                     reason=None if arrived else reason,
                 )
-                self._replan_limiter.reset()
-
-            self._local_planner.stop_planning()
             self.path.on_next(Path())
 
             if not but_will_try_again:
@@ -220,6 +227,8 @@ class GlobalPlanner(Resource):
             self._replanning_enabled = enabled
 
     def get_state(self) -> NavigationState:
+        if self._goal_status.stopping:
+            return NavigationState.FOLLOWING_PATH
         return self._local_planner.get_state()
 
     def is_goal_reached(self) -> bool:

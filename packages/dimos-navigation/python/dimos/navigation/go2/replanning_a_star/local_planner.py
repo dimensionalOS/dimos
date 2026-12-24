@@ -210,12 +210,22 @@ class LocalPlanner(Resource):
                 if obstacle_ahead:
                     logger.info("Obstacle detected ahead, stopping local planner.")
                     return "obstacle_found"
-                if self._state == "initial_rotation":
-                    self.cmd_vel.on_next(self._compute_initial_rotation())
-                elif self._state == "path_following":
-                    self.cmd_vel.on_next(self._compute_path_following())
-                elif self._state == "final_rotation":
-                    self.cmd_vel.on_next(self._compute_final_rotation())
+                state = self._state
+                if state == "initial_rotation":
+                    command = self._compute_initial_rotation()
+                elif state == "path_following":
+                    command = self._compute_path_following()
+                elif state == "final_rotation":
+                    command = self._compute_final_rotation()
+                else:
+                    return None
+                try:
+                    self.cmd_vel.on_next(command)
+                finally:
+                    # A subscriber can cancel synchronously. Later subscribers
+                    # then see the nested stop before this command finishes.
+                    if stop_event.is_set() and not command.is_zero():
+                        self.cmd_vel.on_next(Twist())
                 # The final send can outlast the odometry deadline. Arrival is
                 # already decided, so do not check for a new pose on another tick.
                 if self._state == "arrived":

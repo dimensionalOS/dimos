@@ -673,24 +673,27 @@ def test_an_odometry_stop_wins_over_a_stuck_check(
     odometry_clock.perf_counter.side_effect = count(0, 10)
     ticks = count()
 
-    def monitor_tick(timeout: float) -> bool:
-        tick = next(ticks)
-        if tick == 1:
-            # The wait timed out just before the controller stopped. Fresh input
-            # is back by the time the monitor acquires the lock.
-            odometry_clock.monotonic.return_value = 2.0
-            local._thread_entrypoint(planner._plan_id, local._stop_planning_event)
-            planner.handle_odom(pose)
-        if tick == 2:
-            return True
-        if tick == 3:
-            planner._stop_planner.set()
-        return False
+    def stop_during_stuck_check() -> bool:
+        # The monitor already saw path_following. The controller stops and a
+        # fresh pose arrives before the monitor can commit its replan.
+        odometry_clock.monotonic.return_value = 2.0
+        local._thread_entrypoint(planner._plan_id, local._stop_planning_event)
+        planner.handle_odom(pose)
+        return True
 
+    def monitor_tick(timeout: float) -> bool:
+        if next(ticks) == 3:
+            planner._stop_planner.set()
+        return planner._replan_event.is_set()
+
+    check = mocker.patch.object(
+        planner._position_tracker, "is_stuck", side_effect=stop_during_stuck_check
+    )
     mocker.patch.object(planner._replan_event, "wait", side_effect=monitor_tick)
     with local.stopped_navigating.subscribe(planner._on_stopped_navigating):
         planner._thread_entrypoint()
 
+    check.assert_called_once_with()
     assert planner.get_goal_cancel_reason() == "GlobalPlanner: odometry stopped arriving"
     assert planner.get_state() == NavigationState.IDLE
 
@@ -760,3 +763,43 @@ def test_an_exiting_controller_cannot_clear_the_replacement_path(
         assert not previous.is_alive()
         assert planner.get_state() == NavigationState.FOLLOWING_PATH
         assert twists[-1].linear.x > 0.0
+
+
+@pytest.mark.usefixtures("odometry_clock")
+def test_cancellation_inside_a_velocity_callback_stops_later_subscribers(
+    planner_with_map: GlobalPlanner,
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    commands: list[Twist] = []
+    cancelled = Event()
+
+    def cancel(twist: Twist) -> None:
+        if not twist.is_zero():
+            planner.cancel_goal()
+            cancelled.set()
+
+    with planner.cmd_vel.subscribe(cancel), planner.cmd_vel.subscribe(commands.append):
+        with planner._lock:
+            planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+            controller = planner._local_planner._thread
+        assert controller is not None
+        assert cancelled.wait(timeout=5.0)
+        controller.join(timeout=5.0)
+        assert not controller.is_alive()
+        assert commands[-1].is_zero()
+
+
+def test_monitor_reports_arrival_only_after_stopping(mapped_planner: GlobalPlanner) -> None:
+    planner = mapped_planner
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    planner._local_planner._change_state("path_following")
+    statuses: list[tuple[bool, NavigationState]] = []
+    with planner.cmd_vel.subscribe(
+        lambda _: statuses.append((planner.is_goal_reached(), planner.get_state()))
+    ):
+        planner.cancel_goal(arrived=True)
+    assert statuses == [(False, NavigationState.FOLLOWING_PATH)]
+    assert planner.is_goal_reached()
+    assert planner.get_state() == NavigationState.IDLE
