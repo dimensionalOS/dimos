@@ -461,6 +461,7 @@ def test_unloading_faulty_cancels_pending_timers(mocker: MockerFixture) -> None:
     mocker.patch.object(faulty.tick, "subscribe")
     try:
         faulty.start()
+        assert faulty._timers is not None
         [timer] = faulty._timers
         assert timer.is_alive()
     finally:

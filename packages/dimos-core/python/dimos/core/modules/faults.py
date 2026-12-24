@@ -124,7 +124,8 @@ class Faulty(LoggedModule):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._timers: list[threading.Timer] = []
+        self._timer_lock = threading.Lock()
+        self._timers: list[threading.Timer] | None = []
 
     @rpc
     def start(self) -> None:
@@ -143,13 +144,18 @@ class Faulty(LoggedModule):
             if delay is not None:
                 timer = threading.Timer(delay, fault)
                 timer.daemon = True
-                timer.start()
-                self._timers.append(timer)
+                with self._timer_lock:
+                    if self._timers is None:
+                        return
+                    timer.start()
+                    self._timers.append(timer)
 
     def _before_stop(self) -> None:
-        for timer in self._timers:
+        with self._timer_lock:
+            timers, self._timers = self._timers or [], None
+        for timer in timers:
             timer.cancel()
-        for timer in self._timers:
+        for timer in timers:
             timer.join()
 
     def _on_tick(self, tick: str) -> None:

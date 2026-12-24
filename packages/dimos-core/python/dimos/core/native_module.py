@@ -630,7 +630,10 @@ class NativeModule(Module):
                 f"[{self._module_label}] serves rpcs {served}, "
                 f"but its @native_rpc methods are {self.native_rpc_names()}"
             )
-        self._registered = True
+        with self._stop_lock:
+            if self._process is None or self._process.poll() is not None:
+                raise RuntimeError(f"[{self._module_label}] exited before it registered")
+            self._registered = True
 
     @rpc
     def stop(self) -> None:
@@ -720,7 +723,15 @@ class NativeModule(Module):
         stdout_t.join(timeout=self.config.shutdown_timeout)
         stderr_t.join(timeout=self.config.shutdown_timeout)
 
-        if self._stopping:
+        with self._stop_lock:
+            # Failed registration belongs to the launcher. Closing the module
+            # here would also prevent a subsequent start from retrying.
+            if proc is not self._process or (
+                self._registrations is not None and not self._registered
+            ):
+                return
+            stopping = self._stopping
+        if stopping:
             logger.info(
                 "Native process exited (expected)",
                 module=self._module_label,

@@ -484,8 +484,9 @@ def test_stop_prevents_launch_after_a_late_build(mocker: MockerFixture, stage: s
 def test_start_raises_when_the_process_exits_before_registering() -> None:
     module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
     try:
-        with pytest.raises(RuntimeError, match="exited before it registered"):
-            module.start()
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="exited before it registered"):
+                module.start()
     finally:
         module.stop()
 
