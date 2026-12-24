@@ -163,7 +163,13 @@ def test_cli_validates_environment_after_options(
     key, value = setting.split("=", 1)
     result = subprocess.run(
         [sys.executable, "-c", "from dimos.cli.entry import main; main()", *command.split()],
-        env={**os.environ, key: value},
+        # The first simulator spelling in the environment wins, so drop the inherited ones.
+        env={
+            name: inherited
+            for name, inherited in os.environ.items()
+            if name.lower() not in {"simulation", "g__simulation"}
+        }
+        | {key: value},
         cwd=tmp_path,
         capture_output=True,
         text=True,
