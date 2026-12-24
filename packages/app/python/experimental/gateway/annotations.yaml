@@ -1325,6 +1325,10 @@ robots:
         demo-mcp-stress-test:
           title: MCP stress test
           description: Stresses the MCP server with a test module.
+        demo-faults:
+          title: Worker failure demo
+          description: Simulates worker crashes and slow module startup and shutdown without a robot.
+          hidden: true
         demo-error-on-name-conflicts:
           title: Name conflict error demo
           description: Shows the error dimos gives when two modules' streams collide.
