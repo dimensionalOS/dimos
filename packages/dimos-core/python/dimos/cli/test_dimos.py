@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
 from dataclasses import asdict
 import json
 import os
@@ -21,6 +22,7 @@ import signal
 import subprocess
 import sys
 from typing import Any
+from unittest.mock import Mock
 
 from pydantic import model_validator
 import pytest
@@ -640,6 +642,101 @@ def test_daemon_reuses_identity_only_for_exec_handoff(
     assert f"Run ID:    {expected_run_id}" in result.output
     assert "4567" in result.output
     assert "MCP:" not in result.output
+
+
+@pytest.fixture(params=[False, True], ids=["shutdown", "sigterm-after-replay"])
+def run_daemon_until_shutdown(
+    stubbed_run: dict[str, Any],
+    tmp_path: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Callable[[str], tuple[Mock, Mock]]:
+    already_finished = request.param
+    coordinator = mocker.Mock(shutdown_requested=already_finished)
+    coordinator.shutdown.side_effect = lambda: setattr(coordinator, "shutdown_requested", True)
+    mocker.patch.object(module_coordinator.ModuleCoordinator, "build", return_value=coordinator)
+    handlers: dict[int, Callable[[int, object], None]] = {}
+    monkeypatch.setattr(core_daemon, "install_signal_handlers", install_signal_handlers)
+    mocker.patch("signal.signal", side_effect=handlers.__setitem__)
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", "")
+    entry = mocker.patch.object(run_registry, "RunEntry").return_value
+    entry.run_id = "test-alpha"
+    entry.log_dir = str(tmp_path)
+    mocker.patch("dimos.core.coordination.process_lifecycle.process_identity")
+    mocker.patch("dimos.core.transport_factory.session_config")
+    mocker.patch("dimos.utils.logging_config.setup_exception_handler")
+    mocker.patch("dimos.utils.cache.cache_usage_guard")
+    mocker.patch.object(lifecycle, "cache_usage_guard")
+    mocker.patch.object(lifecycle, "_record")
+    mocker.patch.object(lifecycle, "stop_recorders")
+    mocker.patch.object(lifecycle, "prune_logs_in_background")
+    mocker.patch.object(lifecycle, "fork_daemon", return_value=(0, 7))
+    process = mocker.patch.object(lifecycle, "os", environ={})
+    status = mocker.patch.object(lifecycle, "write_daemon_status")
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
+
+    def stop() -> None:
+        if already_finished:
+            # Only the handler can distinguish a new signal from the replay's earlier shutdown.
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+        else:
+            coordinator.shutdown()
+
+    def run(stop_during: str) -> tuple[Mock, Mock]:
+        steps = {
+            "save": entry.save,
+            "suppress_console": coordinator.suppress_console,
+            "detach_stdio": detach_stdio,
+        }
+        steps[stop_during].side_effect = stop
+
+        lifecycle.run(
+            mocker.Mock(obj={}),
+            ["alpha"],
+            daemon=True,
+            disable=[],
+            choice=[],
+            config_path=tmp_path / "config",
+            local_relay=None,
+            relay_url=None,
+            show_help=False,
+        )
+
+        entry.save.assert_called_once_with()
+        coordinator.shutdown.assert_called_once_with()
+        status.assert_not_called()
+        process.close.assert_called_once_with(7)
+        entry.remove.assert_called_once_with()
+        coordinator.loop.assert_not_called()
+        coordinator.stop.assert_called_once_with()
+        return coordinator.suppress_console, detach_stdio
+
+    return run
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_registration(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("save")
+    suppress_console.assert_not_called()
+    detach_stdio.assert_not_called()
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_console_suppression(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("suppress_console")
+    suppress_console.assert_called_once_with()
+    detach_stdio.assert_not_called()
+
+
+def test_daemon_skips_readiness_when_shutdown_is_requested_during_stdio_detach(
+    run_daemon_until_shutdown: Callable[[str], tuple[Mock, Mock]],
+) -> None:
+    suppress_console, detach_stdio = run_daemon_until_shutdown("detach_stdio")
+    suppress_console.assert_called_once_with()
+    detach_stdio.assert_called_once_with()
 
 
 def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any]) -> None:

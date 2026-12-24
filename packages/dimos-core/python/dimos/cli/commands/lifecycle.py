@@ -35,6 +35,7 @@ from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningErr
 from dimos.core.coordination.process_lifecycle import has_run_processes
 from dimos.core.daemon import (
     DAEMON_STATUS_FD_ENV,
+    StartupState,
     detach_stdio,
     fork_daemon,
     read_daemon_status,
@@ -82,6 +83,7 @@ def _run_registered(
     *,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
+    startup_state: StartupState | None = None,
 ) -> None:
     """run_coordinator with ``entry`` in the registry from readiness until exit.
 
@@ -103,6 +105,7 @@ def _run_registered(
             log_dir=entry.log_dir,
             sigint=sigint,
             on_ready=ready,
+            startup_state=startup_state,
         )
     finally:
         entry.remove()
@@ -536,13 +539,20 @@ def run(
 
         # Daemon grandchild: stdio still attached so build output streams.
         started = False
+        startup_state = StartupState()
 
         def ready(coordinator: ModuleCoordinator) -> None:
             nonlocal started
+            if startup_state.cancelled(coordinator):
+                return
             # Workers let go of the terminal they inherited, and print to files.
             coordinator.suppress_console()
+            if startup_state.cancelled(coordinator):
+                return
             # Before the status, so that the launcher can report a failure.
             detach_stdio()
+            if startup_state.cancelled(coordinator):
+                return
             write_daemon_status(
                 status_fd,
                 {
@@ -561,7 +571,9 @@ def run(
             # flock); hold a fresh one for the daemon's lifetime.
             with cache_usage_guard():
                 _record(entry)
-                _run_registered(blueprint, parsed_config, entry, on_ready=ready)
+                _run_registered(
+                    blueprint, parsed_config, entry, on_ready=ready, startup_state=startup_state
+                )
         except Exception as exc:
             if started:
                 raise
@@ -576,6 +588,9 @@ def run(
             # os._exit: never unwind the launcher's typer/atexit state in a
             # forked image.
             os._exit(1)
+        if not started:
+            # Startup was cancelled. Let the launcher read EOF without a success status.
+            os.close(status_fd)
     else:
         try:
             _record(entry)

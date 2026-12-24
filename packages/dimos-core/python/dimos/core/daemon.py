@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 import json
 import os
 import signal
@@ -168,6 +170,19 @@ def install_signal_handlers(
     return received
 
 
+@dataclass
+class StartupState:
+    """Share one run's pre-recording snapshot and live signals with its readiness callback."""
+
+    already_finished: bool = False
+    shutdown_signals: set[int] = field(default_factory=set)
+
+    def cancelled(self, coordinator: ModuleCoordinator) -> bool:
+        return bool(self.shutdown_signals) or (
+            not self.already_finished and coordinator.shutdown_requested
+        )
+
+
 def run_coordinator(
     blueprint: Blueprint,
     config: ParsedBlueprintConfig,
@@ -180,8 +195,13 @@ def run_coordinator(
     | None = None,
     sigint: bool = True,
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
+    startup_state: StartupState | None = None,
 ) -> None:
-    """Build, serve RPC, call ``on_ready`` and loop until a signal; the caller owns any registry entry."""
+    """Build, serve RPC, start recording, call ``on_ready`` and loop until a signal.
+
+    A short replay can finish successfully during RPC startup. The caller owns
+    any registry entry.
+    """
     from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
     from dimos.core.coordination.process_lifecycle import spawn_watchdog
@@ -189,6 +209,8 @@ def run_coordinator(
 
     os.environ[DIMOS_RUN_ID_ENV] = run_id
     os.environ["DIMOS_RUN_LOG_DIR"] = os.path.abspath(log_dir)
+    if startup_state is None:
+        startup_state = StartupState()
     hangups: list[int] = []
 
     def note_hangup(signum: int, frame: object) -> None:
@@ -214,43 +236,45 @@ def run_coordinator(
     # thread that starts it. A hangup would kill the forkserver, which starts with the first
     # worker. Every worker then reads as exited, and the coordinator would not wait for them
     # to stop their modules.
-    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
-    try:
-        # Build can launch detached viewers before a module fails to start. Arm the
-        # sweep first so startup failures receive the same cleanup as normal exits.
-        spawn_watchdog(run_id, log_dir=log_dir)
-        coordinator = ModuleCoordinator.build(
-            blueprint,
-            config,
-            reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
-            check_startup=check_startup,
-            module_rpc_namespace=module_rpc_namespace,
-            remote_module_refs=remote_module_refs,
-        )
+    with ExitStack() as startup:
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})
         try:
+            # Build can launch detached viewers before a module fails to start. Arm the
+            # sweep first so startup failures receive the same cleanup as normal exits.
+            spawn_watchdog(run_id, log_dir=log_dir)
+            coordinator = ModuleCoordinator.build(
+                blueprint,
+                config,
+                reserve_rpc_name=rpc_name or CoordinatorRPC.NAME,
+                check_startup=check_startup,
+                module_rpc_namespace=module_rpc_namespace,
+                remote_module_refs=remote_module_refs,
+            )
+            startup.callback(coordinator.stop)
             if not coordinator.health_check():
                 raise RuntimeError("health check failed, a worker process died")
             coordinator.start_rpc_service(name=rpc_name)
-        except BaseException:
-            coordinator.stop()
-            raise
-        shutdown_signals = install_signal_handlers(run_id, coordinator, sigint=sigint)
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
-        # Nothing took its place: the build failed.
-        if signal.getsignal(signal.SIGHUP) is note_hangup:
-            signal.signal(signal.SIGHUP, before_build)
-    if hangups:
-        # The run was built for a terminal that is gone by now.
-        signal.raise_signal(signal.SIGHUP)
-    try:
+            startup_state.shutdown_signals = install_signal_handlers(
+                run_id, coordinator, sigint=sigint
+            )
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+            # Nothing took its place: the build failed.
+            if signal.getsignal(signal.SIGHUP) is note_hangup:
+                signal.signal(signal.SIGHUP, before_build)
+        if hangups:
+            # The run was built for a terminal that is gone by now.
+            signal.raise_signal(signal.SIGHUP)
         # A short replay can already have finished and requested a normal shutdown over RPC.
-        if shutdown_signals:
+        startup_state.already_finished = coordinator.shutdown_requested
+        if startup_state.shutdown_signals:
             raise RuntimeError("shutdown requested during startup")
-        if on_ready is not None:
-            on_ready(coordinator)
         with recording(coordinator):
+            if startup_state.cancelled(coordinator):
+                return
+            if on_ready is not None:
+                on_ready(coordinator)
+            if coordinator.shutdown_requested:
+                return
+            startup.pop_all()  # loop() stops the coordinator in its own finally block.
             coordinator.loop()
-    except Exception:
-        coordinator.stop()
-        raise
