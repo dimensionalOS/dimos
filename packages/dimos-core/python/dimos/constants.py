@@ -58,6 +58,15 @@ LOG_DIR = WRITE_ROOT / "logs"
 RECORDINGS_DIR = desktop_settings.recordings_dir(WRITE_ROOT / "recordings")
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
+# What a starting run deletes from LOG_DIR. Run folders older than the age go, then the oldest
+# ones until the rest is under the size. A loose file is the log of a process outside a run.
+RUN_LOG_MAX_AGE = 14 * 24 * 3600.0
+RUN_LOGS_MAX_BYTES = 2 * 1024**3
+# A run folder that changed this recently stays, whatever the size. Its run may be starting,
+# and nothing shows that before its watchdog is up. Far longer than any start.
+RUN_LOG_MIN_AGE = 3600.0
+LOOSE_LOG_MAX_AGE = 7 * 24 * 3600.0
+
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
 
 # The one channel every native process registers on; the launch line hands it to the process.
@@ -71,10 +80,12 @@ LCM_MAX_CHANNEL_NAME_LENGTH = 63
 # Default timeout (seconds) for thread.join() during shutdown.
 DEFAULT_THREAD_JOIN_TIMEOUT = 2.0
 
-# Allow slow module cleanup, including recorder finalization, before terminating a worker.
-WORKER_SHUTDOWN_TIMEOUT = 10.0
+# Wait separately for a worker to acknowledge shutdown and to finish cleanup.
+WORKER_RESPONSE_TIMEOUT = 10.0
+# Hardware shutdown can require a pending 20 s motor command followed by 20 s to power off.
+WORKER_SHUTDOWN_TIMEOUT = 50.0
 # Cover both worker waits plus escalation and coordinator cleanup before killing the run.
-RUN_SHUTDOWN_TIMEOUT = 2 * WORKER_SHUTDOWN_TIMEOUT + 10.0
+RUN_SHUTDOWN_TIMEOUT = WORKER_RESPONSE_TIMEOUT + WORKER_SHUTDOWN_TIMEOUT + 10.0
 
 # When a test gives up waiting and fails. Well under pytest's 600 s timeout, which kills the whole worker.
 HUNG_TEST_TIMEOUT = 30.0
