@@ -31,10 +31,12 @@ from numpy.typing import NDArray
 
 from dimos.perception.survey.alignment import Alignment
 from dimos.perception.survey.calibration import PhotoSet
-from dimos.perception.survey.landmarks import CameraView
+from dimos.perception.survey.landmarks import CameraView, Pixel, Point
 from dimos.perception.survey.planes import cameras
 from dimos.perception.survey.prepare import arc_camera, basis_hashes
 from dimos.perception.survey.video import Clip, extract_views, sha256, thumbnail
+
+_REPROJECTION_PX = 3.0
 
 
 def _descriptors(db: sqlite3.Connection, image_id: int) -> NDArray[np.uint8]:
@@ -46,10 +48,101 @@ def _descriptors(db: sqlite3.Connection, image_id: int) -> NDArray[np.uint8]:
     return np.frombuffer(raw, np.uint8).reshape(rows, cols)
 
 
+def _neighbors(
+    timestamps: Point, timestamp: float, distance: Point, count: int
+) -> tuple[list[int], list[int]]:
+    """Bracket the query with registered views. Fill the remaining slots by appearance."""
+    pos = int(np.searchsorted(timestamps, timestamp))
+    adjacent = sorted(
+        (i for i in (pos - 1, pos) if 0 <= i < len(timestamps)),
+        key=lambda i: abs(timestamps[i] - timestamp),
+    )[:count]
+    others = [int(i) for i in np.argsort(distance) if i not in adjacent]
+    return adjacent, (adjacent + others)[:count]
+
+
+def _track(reference: Any, image: Path, query: NDArray[np.uint8]) -> dict[int, Pixel]:
+    """Track triangulated points into the query, checking the return trip to the fit image."""
+    points = [p for p in reference.points2D if p.has_point3D()]
+    if not points:
+        return {}
+    source = np.asarray(cv2.imread(str(image), cv2.IMREAD_REDUCED_GRAYSCALE_4), dtype=np.uint8)
+    # Work in the same JPEG pyramid level for both frames. OpenCV centres
+    # pixels at integer coordinates and COLMAP at half integers.
+    scale = np.array([reference.camera.width, reference.camera.height]) / query.shape[1::-1]
+    xy = (np.array([p.xy for p in points]) / scale - 0.5).astype(np.float32)
+    target, forward, _ = cv2.calcOpticalFlowPyrLK(source, query, xy, np.empty_like(xy))
+    back, reverse, _ = cv2.calcOpticalFlowPyrLK(query, source, target, np.empty_like(xy))
+    valid = (forward.ravel() != 0) & (reverse.ravel() != 0)
+    valid &= np.all((target >= 0) & (target < query.shape[1::-1]), axis=1)
+    valid &= np.linalg.norm((back - xy) * scale, axis=1) <= _REPROJECTION_PX
+    pixels = (target + 0.5) * scale
+    return {points[i].point3D_id: (pixels[i, 0], pixels[i, 1]) for i in np.flatnonzero(valid)}
+
+
+def _pose(pc: Any, camera: Any, xy: Point, xyz: Point) -> tuple[CameraView | None, dict[str, Any]]:
+    """Fit the query alone and verify the refined pose against the frozen map."""
+    options = pc.AbsolutePoseEstimationOptions()
+    options.ransac.max_error = _REPROJECTION_PX
+    options.ransac.random_seed = 218
+    report: dict[str, Any] = {"matches": len(xy), "status": "unregistered"}
+    if len(xy) < 3:
+        return None, dict(report, reason="Too few correspondences for PnP")
+    estimate = pc.estimate_and_refine_absolute_pose(xy, xyz, camera, options)
+    if estimate is None:
+        return None, dict(report, reason="PnP failed")
+    pose = estimate["cam_from_world"]
+    # P3P can return a pose with just three accidental correspondences.
+    # Check COLMAP's normal registration criteria on the final projection,
+    # including depth. The returned RANSAC mask predates refinement.
+    optical = pose * xyz
+    visible = optical[:, 2] > 0
+    error = np.full(len(xy), np.inf)
+    error[visible] = np.linalg.norm(camera.img_from_cam(optical[visible]) - xy[visible], axis=1)
+    mapper = pc.IncrementalMapperOptions()
+    support = error <= mapper.abs_pose_max_error
+    inliers = error <= options.ransac.max_error
+    report.update(
+        inliers=int(inliers.sum()),
+        inlier_limit_px=options.ransac.max_error,
+        mapper_inliers=int(support.sum()),
+        mapper_limit_px=mapper.abs_pose_max_error,
+    )
+    if (
+        support.sum() < mapper.abs_pose_min_num_inliers
+        or support.mean() < mapper.abs_pose_min_inlier_ratio
+    ):
+        return None, dict(
+            report,
+            reason=(
+                f"COLMAP requires at least {mapper.abs_pose_min_num_inliers} inliers "
+                f"and {mapper.abs_pose_min_inlier_ratio:.0%} support within {mapper.abs_pose_max_error:g} px"
+            ),
+        )
+    hull = cv2.convexHull(xy[inliers].astype(np.float32))
+    if hull is None or len(hull) < 3:
+        return None, dict(report, reason="PnP inliers do not span an image region")
+    report.update(
+        status="registered",
+        median_px=float(np.median(error[inliers])),
+        p95_px=float(np.percentile(error[inliers], 95)),
+        image_fraction=cv2.contourArea(hull) / (camera.width * camera.height),
+    )
+    return CameraView(
+        center=pose.inverse().translation.tolist(),
+        camera_from_world=pose.rotation.matrix().tolist(),
+        intrinsics=camera.params.tolist(),
+        width=camera.width,
+        height=camera.height,
+    ), report
+
+
 def _localize(
     pc: Any,
     image: Path,
     references: list[Any],
+    adjacent: list[Any],
+    fit_images: Path,
     model: Any,
     database: sqlite3.Connection,
     extractor: Any,
@@ -60,62 +153,54 @@ def _localize(
     )
     votes: Counter[tuple[int, int]] = Counter()
     ratio = pc.SiftMatchingOptions().max_ratio
-    # Match the same SIFT descriptors in OpenCV's vectorized L2 solver.
-    # Only features tied to a triangulated point can contribute to PnP.
+    # A query feature and a triangulated feature must both prefer each other.
     for reference in references:
         tracked = [(i, p.point3D_id) for i, p in enumerate(reference.points2D) if p.has_point3D()]
-        if len(tracked) < 2:
+        if len(tracked) < 2 or len(keypoints) < 2:
             continue
         features = _descriptors(database, reference.image_id)[[i for i, _ in tracked]]
+        reverse = {
+            best.queryIdx: best.trainIdx
+            for best, other in matcher.knnMatch(features, descriptors.data, k=2)
+            if best.distance < ratio * other.distance
+        }
         for best, other in matcher.knnMatch(descriptors.data, features, k=2):
-            if best.distance < ratio * other.distance:
+            if (
+                best.distance < ratio * other.distance
+                and reverse.get(best.trainIdx) == best.queryIdx
+            ):
                 votes[best.queryIdx, tracked[best.trainIdx][1]] += 1
 
-    # One vote per feature and landmark in PnP. Observations seen in several
-    # reference images take precedence over ambiguous single-view matches.
-    pixels: dict[int, tuple[float, float]] = {}
-    used = set()
-    for (idx, landmark), _ in votes.most_common():
-        if idx not in used and landmark not in pixels:
-            used.add(idx)
-            feature = keypoints[idx]
-            pixels[landmark] = feature.x, feature.y
+    # Multiple SIFT orientations at one pixel must only count once, even
+    # when the map has assigned them different landmark IDs.
+    pixels: dict[int, Pixel] = {}
+    used: set[Pixel] = set()
 
-    report = {
-        "references": [r.name for r in references],
-        "matches": len(pixels),
-        "status": "unregistered",
-    }
-    if len(pixels) < 3:
-        return None, report
+    def add(landmark: int, pixel: Pixel) -> None:
+        if pixel not in used and landmark not in pixels:
+            used.add(pixel)
+            pixels[landmark] = pixel
+
+    for (idx, landmark), _ in votes.most_common():
+        feature = keypoints[idx]
+        add(landmark, (feature.x, feature.y))
+
+    # Prefer descriptor consensus, then the closest tracked observations.
+    # Never use another query as the source.
+    descriptors_matched = len(pixels)
+    query = np.asarray(cv2.imread(str(image), cv2.IMREAD_REDUCED_GRAYSCALE_4), dtype=np.uint8)
+    for reference in adjacent:
+        for landmark, pixel in _track(reference, fit_images / reference.name, query).items():
+            add(landmark, pixel)
     xy = np.array(list(pixels.values()))
     xyz = np.array([model.point3D(k).xyz for k in pixels])
-    camera = references[0].camera
-    options = pc.AbsolutePoseEstimationOptions()
-    options.ransac.max_error = 3.0
-    options.ransac.random_seed = 218
-    estimate = pc.estimate_and_refine_absolute_pose(xy, xyz, camera, options)
-    if estimate is None:
-        return None, report
-    inliers = np.asarray(estimate["inlier_mask"], dtype=bool)
-    pose = estimate["cam_from_world"]
-    projection = camera.img_from_cam(pose * xyz[inliers])
-    error = np.linalg.norm(projection - xy[inliers], axis=1)
-    area = cv2.contourArea(cv2.convexHull(xy[inliers].astype(np.float32)))
+    view, report = _pose(pc, references[0].camera, xy, xyz)
     report.update(
-        status="registered",
-        inliers=int(inliers.sum()),
-        median_px=float(np.median(error)),
-        p95_px=float(np.percentile(error, 95)),
-        image_fraction=area / (camera.width * camera.height),
+        references=[r.name for r in references],
+        adjacent=[r.name for r in adjacent],
+        tracked=len(pixels) - descriptors_matched,
     )
-    return CameraView(
-        center=pose.inverse().translation.tolist(),
-        camera_from_world=pose.rotation.matrix().tolist(),
-        intrinsics=camera.params.tolist(),
-        width=camera.width,
-        height=camera.height,
-    ), report
+    return view, report
 
 
 def check_views(
@@ -162,7 +247,11 @@ def check_views(
 
     pc = importlib.import_module("pycolmap")
     model = pc.Reconstruction(folder / "sparse" / str(reconstruction.model_id))
-    registered = sorted((model.image(i) for i in model.reg_image_ids()), key=lambda im: im.name)
+    times = {f.image: f.timestamp_s for f in fit.frames}
+    registered = sorted(
+        (model.image(i) for i in model.reg_image_ids()), key=lambda im: times[im.name]
+    )
+    timestamps = np.array([times[im.name] for im in registered])
     thumbnails = np.stack([thumbnail(folder / "images" / im.name) for im in registered])
     extractor = pc.FeatureExtractor.create(device=pc.Device.cpu)
     matcher = cv2.BFMatcher(cv2.NORM_L2)
@@ -173,8 +262,18 @@ def check_views(
         for frame in reserved.frames:
             image = target / "images" / frame.image
             distance = np.linalg.norm(thumbnails - thumbnail(image), axis=1)
-            refs = [registered[i] for i in np.argsort(distance)[:neighbors]]
-            view, results[frame.image] = _localize(pc, image, refs, model, db, extractor, matcher)
+            adjacent, refs = _neighbors(timestamps, frame.timestamp_s, distance, neighbors)
+            view, results[frame.image] = _localize(
+                pc,
+                image,
+                [registered[i] for i in refs],
+                [registered[i] for i in adjacent],
+                folder / "images",
+                model,
+                db,
+                extractor,
+                matcher,
+            )
             if view is not None:
                 checks[frame.image] = arc_camera(
                     transform.camera(view), frame.frame_index, source["alignment"].get("arcs", [])

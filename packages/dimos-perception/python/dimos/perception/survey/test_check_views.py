@@ -17,26 +17,84 @@
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
-pytest.importorskip("av")
-pytest.importorskip("pycolmap")
+av = pytest.importorskip("av")
+pc = pytest.importorskip("pycolmap")
 
 from dimos.perception.fiducial.registration import CameraIntrinsics
 from dimos.perception.survey.alignment import Alignment
 from dimos.perception.survey.calibration import Anchors, PhotoSet, measure_markers
-from dimos.perception.survey.check_views import check_views
+from dimos.perception.survey.check_views import _neighbors, _pose, _track, check_views
 from dimos.perception.survey.demo_tagged import fixture
 from dimos.perception.survey.prepare import Calibration, prepare
 from dimos.perception.survey.video import sha256
+
+
+def test_fit_references_bracket_the_query_even_when_the_thumbnails_disagree() -> None:
+    times = np.array([0.0, 0.1, 0.2, 0.4, 0.7])
+    distance = np.array([1.0, 2.0, 9.0, 8.0, 0.0])
+    adjacent, refs = _neighbors(times, 0.35, distance, 4)
+    assert adjacent == [3, 2]
+    assert refs == [3, 2, 4, 0]
+    assert _neighbors(times, 0.35, distance, 1) == ([3], [3])
+    assert _neighbors(times, 0.8, distance, 2) == ([4], [4, 0])
+
+
+@pytest.mark.parametrize(("total", "visible"), [(4, 4), (160, 32)])
+def test_a_minimal_pnp_fit_or_points_behind_the_lens_do_not_register(
+    total: int, visible: int
+) -> None:
+    camera = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 750.0, 1152, 768)
+    xyz = np.random.default_rng(42).uniform([-1, -1, 3], [1, 1, 6], size=(total, 3))
+    xy = camera.img_from_cam(xyz)
+    # Reflected points have identical image coordinates but negative depth.
+    xyz[visible:] *= -1
+    view, report = _pose(pc, camera, xy, xyz)
+    assert view is None
+    assert report["status"] == "unregistered"
+    assert report["inliers"] == report["mapper_inliers"] == visible
+    assert "support" in report["reason"]
+
+
+def test_tracked_fit_landmarks_recover_a_known_camera_displacement(tmp_path: Path) -> None:
+    camera = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 800.0, 960, 640)
+    # A frontoparallel textured plane at 4 m. Moving the lens left by 4 cm
+    # translates each image point eight pixels right.
+    texture = np.random.default_rng(17).integers(0, 256, (640, 960), dtype=np.uint8)
+    source, target = tmp_path / "source.jpg", tmp_path / "target.jpg"
+    assert cv2.imwrite(str(source), texture)
+    assert cv2.imwrite(str(target), np.roll(texture, 8, axis=1))
+    xy = np.mgrid[160:801:80, 120:521:80].reshape(2, -1).T.astype(float)
+    xyz = np.column_stack(((xy - [480, 320]) / 200, np.full(len(xy), 4.0)))
+    points = pc.Point2DList([pc.Point2D(p, i) for i, p in enumerate(xy)])
+    reference = pc.Image(name=source.name, camera_id=1, image_id=1, points2D=points)
+    reference.camera = camera
+    query = cv2.imread(str(target), cv2.IMREAD_REDUCED_GRAYSCALE_4)
+    matches = _track(reference, source, query)
+    view, report = _pose(pc, camera, np.array(list(matches.values())), xyz[list(matches)])
+    assert report["status"] == "registered"
+    assert view is not None
+    np.testing.assert_allclose(view.center, [-0.04, 0, 0], atol=0.005)
 
 
 @pytest.mark.self_hosted
 def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
     folder = tmp_path / "inputs"
     fixture(folder, tmp_path / "truth.json", seed=62015)
-    movie = folder / "walk.mp4"
+    # Include a reserved view with no image evidence alongside two real queries.
+    movie = folder / "queries.mkv"
+    with av.open(str(folder / "walk.mp4")) as source, av.open(str(movie), "w") as stream:
+        channel = stream.add_stream("ffv1", rate=4)
+        channel.width, channel.height = 1152, 768
+        channel.pix_fmt = "yuv420p"
+        for frame in source.decode(video=0):
+            stream.mux(channel.encode(frame))
+        blank = av.VideoFrame.from_ndarray(np.zeros((768, 1152), dtype=np.uint8), format="gray")
+        stream.mux(channel.encode(blank))
+        stream.mux(channel.encode())
     fit = tmp_path / "fit"
     # Known rigid tag registration. Use no range information to locate held-out views.
     scan = folder / "points.npy"
@@ -47,7 +105,7 @@ def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
         anchors=Anchors.model_validate_json((folder / "anchors.json").read_bytes()),
         lidar_from_tag=Alignment(rotation_xyzw=(0, 0, 0, 1), translation_m=(0, 0, 0)),
     )
-    photos = prepare(movie, scan, fit, hz=4, calibration=plan, exclude=((9, 10),))
+    photos = prepare(movie, scan, fit, hz=4, calibration=plan, exclude=((9, 10), (20, 20)))
     assert {v.intrinsics for v in photos.views.values()} == {(1010.0, 576.0, 384.0, 0.0)}
     assert plan.anchors is not None
     square = measure_markers(fit / "capture", photos, plan.anchors.family, (plan.anchors.verify,))
@@ -58,7 +116,11 @@ def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
     query = tmp_path / "review"
     frozen = {p: sha256(p) for p in fit.rglob("*") if p.is_file()}
     result = check_views(movie, fit, query)
-    assert result["registered"] == result["requested"] == 2
+    assert (result["registered"], result["requested"]) == (2, 3)
+    failure = result["views"]["frame_00000020.jpg"]
+    assert failure["status"] == "unregistered"
+    assert failure["matches"] == 0
+    assert failure["reason"] == "Too few correspondences for PnP"
     assert all(sha256(path) == digest for path, digest in frozen.items())
     name = query / "photos.json"
     reviewed = PhotoSet.load(query / "capture", name)
