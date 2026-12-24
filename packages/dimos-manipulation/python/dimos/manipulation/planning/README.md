@@ -7,17 +7,17 @@ planning from conversion to an executable timed trajectory.
 
 ```bash
 # 1. Verify manipulation dependencies with mock hardware:
-dimos run lite6-planner-coordinator
+dimos run lite6-planner-coordinator --choice arm=mock
 
 # Plan for the mobile, bimanual R1 Pro with fake hardware:
 dimos run r1pro-planar-preview
 
 # 2. Keyboard teleop with mock arm (single command):
-dimos run keyboard-teleop-xarm7
+dimos run keyboard-teleop-xarm7 --choice arm=mock
 
 # 3. SDK and RPCs in the generic Python shell:
-dimos run lite6-planner-coordinator  # terminal 1
-dimos shell                         # terminal 2
+dimos run lite6-planner-coordinator --choice arm=mock  # terminal 1
+dimos shell                                            # terminal 2
 ```
 
 In the shell, import the SDK and reuse the connected `app`:
@@ -35,10 +35,13 @@ Use `arm.` followed by Tab for completion and `arm.move_linear?` for method help
 The [manipulation guide](/packages/dimos-manipulation/docs/capabilities/manipulation/python_api.md) covers
 manual motion and explicit planning, preview, and execution through `arm.rpc`.
 
-For a real xArm7 or xArm6, use `xarm7-planner-coordinator` or
-`xarm6-planner-coordinator` with `--xarmconnection.ip <arm-ip>` (or set
-`XARMCONNECTION__IP`). These planners require hardware even with `--simulation`.
-The Lite6 commands above use a mock when no arm address is configured.
+For offline xArm6 planning, run `dimos run xarm6-planner-coordinator --choice arm=mock`.
+
+For a real xArm7, xArm6, or Lite6, use `xarm7-planner-coordinator`,
+`xarm6-planner-coordinator`, or `lite6-planner-coordinator` with
+`--xarmconnection.ip <arm-ip>` (or set `XARMCONNECTION__IP`); without
+hardware, pass `--choice arm=mock` explicitly. For the xArm7 MuJoCo scene, run
+`dimos --simulation run xarm7-planner-coordinator`.
 
 ## Architecture
 
@@ -79,7 +82,12 @@ The Lite6 commands above use a mock when no arm address is configured.
 
 ## Using ManipulationModule
 
+Deploy `ManipulationModule.blueprint(...)` alongside a `ControlCoordinator` so its input streams and trajectory execution connect:
+
 ```python skip
+import time
+
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
@@ -87,37 +95,52 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.model import RobotModel
+from dimos.robot.manipulators.common.mock import coordinator_mock
+from dimos.robot.manipulators.xarm.config import xarm_model
 
+joints = [f"arm/joint{joint_index}" for joint_index in range(1, 8)]
 config = RobotModelConfig(
-    model=RobotModel.from_file("/path/to/xarm7.urdf"),
+    model=xarm_model("xarm7", gripper=None, robot="arm").with_default_joint_acceleration_limit(2.0),
     base_pose=PoseStamped(position=Vector3(), orientation=Quaternion()),
-    joint_names=["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"],
+    joint_names=joints,
     base_link="link_base",
     planning_groups=[
         PlanningGroupDefinition(
             name="arm",
-            joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"),
+            joint_names=tuple(joints),
             base_link="link_base",
             tip_link="link7",
         )
     ],
+    auto_convert_meshes=True,
 )
 
-module = ManipulationModule(
-    model=config,
-    planning_timeout=10.0,
-    visualization={"backend": "viser"},  # or "none"
-    world_backend="drake",                # RoboPlan is the default
-    planner={"backend": "rrt_connect"},    # Drake's only planner, used when omitted
-    trajectory_parametrization={"backend": "simple_trapezoid"},
-    kinematics={"backend": "drake_optimization"}, # Or "jacobian" / "pink"
+blueprint = autoconnect(
+    ManipulationModule.blueprint(
+        model=config,
+        planning_timeout=10.0,
+        visualization={"backend": "viser"},  # or "none"
+        world_backend="drake",                # RoboPlan is the default
+        planner={"backend": "rrt_connect"},    # Drake's only planner, used when omitted
+        trajectory_parametrization={"backend": "simple_trapezoid"},
+        kinematics={"backend": "drake_optimization"}, # Or "jacobian" / "pink"
+    ),
+    coordinator_mock,
 )
-module.start()
-module.plan_to_joints(
-    {"arm": JointState(position=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])}
-)
-module.execute()  # Sends to coordinator
+
+if __name__ == "__main__":
+    coordinator = blueprint.build()
+    try:
+        module = coordinator.get_instance(ManipulationModule)
+        while module.get_state().groups["arm"].joints is None:
+            time.sleep(0.05)
+        planned = module.plan_to_joints(
+            {"arm": JointState(position=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])}
+        )
+        if planned.succeeded and planned.plan is not None:
+            print(module.execute(plan_id=planned.plan.plan_id))
+    finally:
+        coordinator.stop()
 ```
 
 ## Planar Mobile Bases
@@ -325,9 +348,9 @@ accepted.
 
 | Blueprint | Description |
 |-----------|-------------|
-| `lite6-planner-coordinator` | Lite6 planner with mock hardware when no arm address is configured |
-| `xarm7-planner-coordinator` | Real xArm7 with coordinator, requires an arm IP |
-| `xarm6-planner-coordinator` | Real xArm6 with coordinator, requires an arm IP |
+| `lite6-planner-coordinator` | Lite6 planner with coordinator, requires an arm IP or `--choice arm=mock` |
+| `xarm7-planner-coordinator` | Real xArm7 (arm IP), mock (`--choice arm=mock`), or MuJoCo (`--simulation mujoco`) |
+| `xarm6-planner-coordinator` | Pass an arm IP for hardware or `--choice arm=mock` for a mock run |
 | `dual-xarm6-planner-coordinator` | Dual XArm 6-DOF with mock coordinator hardware |
 | `r1pro-planar-preview` | R1 Pro planar base, torso, and both arms with fake hardware |
 | `xarm-perception-sim` | XArm 7-DOF simulation perception stack |

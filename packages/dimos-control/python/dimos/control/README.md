@@ -29,17 +29,21 @@ Centralized control system for multi-arm robots with per-joint arbitration.
 
 ## Quick Start
 
+Start a mock-only coordinator in one terminal (no physical hardware):
+
 ```bash
-# Terminal 1: Run coordinator
-dimos run coordinator-mock          # Single 7-DOF mock arm
-dimos run coordinator-dual-mock     # Dual arms (7+6 DOF)
-dimos run coordinator-xarm7 --xarmconnection.ip 192.168.1.185  # Real arm
+# Terminal 1: Run a mock coordinator
+dimos run coordinator-mock                     # Single 7-DOF mock arm
+dimos run coordinator-dual-mock                # Dual mock arms (7+6 DOF)
+dimos run coordinator-xarm7 --choice arm=mock  # xArm7 joints on mock hardware
 
 # Terminal 2: Open an IPython session attached to the coordinator
 dimos shell
 ```
 
-In the shell, call the coordinator's RPCs through `app`:
+> **Warning:** This quick start is mock-only and read-only. `coordinator-xarm7` without `--choice arm=mock` connects to a real arm (requiring `--xarmconnection.ip` or `XARMCONNECTION__IP`), and `dimos shell` attaches to whichever coordinator is active on the current bus/domain. Do not run quick-start commands against physical hardware.
+
+In the shell, call the coordinator's read-only RPCs through `app`:
 
 ```python
 app.ControlCoordinator.list_joints()
