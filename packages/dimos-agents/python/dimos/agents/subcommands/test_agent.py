@@ -88,8 +88,6 @@ def foreign_endpoint(checkout: Path) -> None:
         ["status", "--json"],
         ["version"],
         ["profile-inputs", "demo"],
-        ["help"],
-        ["gateway", "--help"],
     ],
     ids=" ".join,
 )
@@ -101,6 +99,48 @@ def test_agent_commands_work_when_another_run_holds_the_endpoint(
     assert result.exit_code == 0, result.output
     assert exec_node.call_args.args[1] == ["node", "cli.js", *args]
     assert "DIMOS_MCP_URL" not in exec_node.call_args.args[2]
+
+
+@pytest.mark.usefixtures("foreign_endpoint")
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["help"],
+        ["gateway", "--help"],
+        ["status", "--help"],
+        ["run", "--json", "--help"],
+        ["--cwd", ".", "help"],
+        ["run", "--profile", "lab", "--help"],
+    ],
+    ids=" ".join,
+)
+def test_forwarded_help_without_node(words: list[str], mocker: MockerFixture) -> None:
+    mocker.patch.object(agent, "_node_argv", side_effect=AssertionError("started Node"))
+
+    result = CliRunner().invoke(main, ["agent", *words], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert "profile-inputs" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["run", "--", "--help"],
+        ["run", "--cwd", "--help"],
+        ["run", "--typo", "--help"],
+        ["run", "--json=true", "--help"],
+        ["run", "--conversation", "help"],
+    ],
+    ids=" ".join,
+)
+def test_non_help_requests_are_forwarded_verbatim(words: list[str], mocker: MockerFixture) -> None:
+    argv = mocker.patch.object(agent, "_node_argv", side_effect=SystemExit(0))
+
+    result = CliRunner().invoke(main, ["agent", *words], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    argv.assert_called_once_with(words)
 
 
 @pytest.mark.usefixtures("foreign_endpoint")
