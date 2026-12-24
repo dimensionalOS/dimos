@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
+from mujoco import mjrf as mjrf
 import numpy as np
 from numpy.typing import NDArray
 
@@ -53,11 +54,25 @@ class MjvOption:
     def __init__(self) -> None: ...
 
 class MjvCamera:
+    type: int
+    fixedcamid: int
     lookat: NDArray[np.float64]
     distance: float
     azimuth: float
     elevation: float
     def __init__(self) -> None: ...
+
+class MjvGLCamera:
+    pos: NDArray[np.float32]
+    forward: NDArray[np.float32]
+    up: NDArray[np.float32]
+    frustum_center: float
+    frustum_width: float
+    frustum_bottom: float
+    frustum_top: float
+    frustum_near: float
+    frustum_far: float
+    orthographic: int
 
 class MjvScene:
     flags: NDArray[np.uint8]
@@ -84,6 +99,10 @@ class Renderer:
 # --- top-level functions ----------------------------------------------
 
 def mj_forward(model: MjModel, data: MjData) -> None: ...
+def mj_kinematics(m: MjModel, d: MjData) -> None: ...
+def mj_comPos(m: MjModel, d: MjData) -> None: ...
+def mj_camlight(m: MjModel, d: MjData) -> None: ...
+def mjv_camera2GLCamera(m: MjModel, d: MjData, cam: MjvCamera) -> MjvGLCamera: ...
 def mjv_initGeom(
     geom: Any,
     type: int,
@@ -133,6 +152,7 @@ class mjtObj:
 class mjtCamera:
     mjCAMERA_FREE: int
     mjCAMERA_TRACKING: int
+    mjCAMERA_FIXED: int
 
 class mjtRndFlag:
     mjRND_REFLECTION: int
@@ -141,6 +161,7 @@ class mjtGeom:
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
+    mjGEOM_ELLIPSOID: int
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
@@ -158,7 +179,11 @@ class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
 
+class mjtIntegrator:
+    mjINT_IMPLICITFAST: int
+
 class mjtJoint:
+    mjJNT_FREE: int
     mjJNT_HINGE: int
     mjJNT_SLIDE: int
 
