@@ -666,6 +666,52 @@ def test_frozen_fallback_does_not_take_another_detection_id() -> None:
     assert index.describe(fallback_id).get("center") in (None, [])
 
 
+def test_center_only_detection_does_not_steal_a_reserved_id() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="chair", object_id=1, center=[2.0, 0.0, 1.0])],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(label="chair", center=[2.0, 0.0, 1.0]),
+                GraphDetection(label="chair", object_id=1, center=[2.1, 0.0, 1.0]),
+            ],
+        )
+    )
+    snapshot = index.snapshot()
+    assert snapshot["stats"]["n_objects"] == 2
+    assert index.describe(1)["label"] == "chair"
+    assert index.frame_summary(1)["objects"] == [1, 2]
+
+
+def test_repeated_explicit_id_stays_one_object() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[
+                GraphDetection(label="oven", object_id=7),
+                GraphDetection(label="oven", object_id=7),
+            ],
+        )
+    )
+    snapshot = index.snapshot()
+    assert snapshot["stats"]["n_objects"] == 1
+    assert index.labels() == {"oven": 1}
+    assert index.frame_summary(0)["objects"] == [7]
+
+
 def test_partial_relation_save_still_needs_enrichment_after_restore() -> None:
     index = GraphIndex()
     index.ingest_observation(

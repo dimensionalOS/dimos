@@ -618,13 +618,11 @@ class LiveGraphBuilder(Module):
                 pose = projected
             if pose is None:
                 later_ready = self._later_color_ready_locked()
-                # Pose pairing accepts a sample up to _POSE_RECV_TOL_S after the
-                # image. The shorter depth wait would drop a startup frame that
-                # a pose at 750 ms can still bind.
-                waited_for_pose = (time.monotonic() - color_recv) >= _POSE_RECV_TOL_S
-                # A later projection timestamp alone does not prove the later
-                # color arrived. Keep this image until its pose wait ends.
-                if later_ready or waited_for_pose:
+                # Projection pose is matched by image timestamp and can arrive
+                # after the ordinary odometry window. Keep the frame until the
+                # queue itself expires, unless a later frame can already bind.
+                aged_out = (time.monotonic() - color_recv) >= _BUFFER_MAX_AGE_S
+                if later_ready or aged_out:
                     # This head frame cannot bind, and a later frame can.
                     # Drop it so process_pending can advance with no more traffic.
                     self._colors.popleft()

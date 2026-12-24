@@ -663,7 +663,10 @@ class GraphIndex:
         blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
-            if oid not in taken and not self._association_blocked(oid):
+            if oid in taken:
+                # The same explicit id twice in one frame is one object.
+                return oid
+            if not self._association_blocked(oid):
                 self._next_id = max(self._next_id, oid + 1)
                 return oid
             blocked_explicit = True
@@ -673,7 +676,7 @@ class GraphIndex:
             if det.bbox is not None:
                 recovered = self._associate_recent_box(
                     det,
-                    taken,
+                    held,
                     observation_t=observation_t,
                     pose=pose,
                 )
@@ -681,7 +684,7 @@ class GraphIndex:
                     return recovered
             candidates: list[tuple[float, int]] = []
             for oid, obj in self._objects.items():
-                if oid in taken or self._association_blocked(oid):
+                if oid in held or self._association_blocked(oid):
                     continue
                 if str(obj.get("label") or "") != det.label:
                     continue
@@ -696,7 +699,7 @@ class GraphIndex:
                 return candidates[0][1]
             recovered = self._associate_recent_box(
                 det,
-                taken,
+                held,
                 observation_t=observation_t,
                 pose=pose,
                 require_missing_center=True,
@@ -706,7 +709,7 @@ class GraphIndex:
             return self._allocate_object_id(held)
         recovered = self._associate_recent_box(
             det,
-            taken,
+            held,
             observation_t=None if observation is None else float(observation.t),
             pose=None if observation is None else _pose_sample(observation.pose),
         )
