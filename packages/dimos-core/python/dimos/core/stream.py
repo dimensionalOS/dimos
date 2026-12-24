@@ -263,12 +263,17 @@ class Out(ModuleStream[T]):
     def cbor_decode(cls, data: dict[str, Any]) -> RemoteOut[Any]:
         return RemoteOut(**data)
 
-    def publish(self, msg: T) -> None:
+    def publish(self, msg: T, *, cancelled: Callable[[], bool] | None = None) -> None:
+        """Skip remaining deliveries if the sender cancels during a callback."""
+        if cancelled is not None and cancelled():
+            return
         if hasattr(self, "_transport") and self._transport is not None:
             self._transport.broadcast(self, msg)
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):
+            if cancelled is not None and cancelled():
+                return
             cb(msg)
 
     def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:

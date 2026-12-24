@@ -384,7 +384,8 @@ class PersonFollowSkillContainer(Module):
                     self._stop_for_stale_image()
                     return
                 self._motion_deadline = deadline
-                self.cmd_vel.publish(twist)
+
+            self.cmd_vel.publish(twist, cancelled=self._should_stop.is_set)
 
             self._should_stop.wait(max(0.0, next_time - time.monotonic()))
 
@@ -418,12 +419,15 @@ class PersonFollowSkillContainer(Module):
         # Keep the tracker lock available to shutdown and camera callbacks.
         try:
             with raise_on_publish_error():
-                self.cmd_vel.publish(Twist.zero())
                 if isinstance(self.cmd_vel.transport, ZenohTransport):
-                    # A congested queue can silently drop a put. Repeat on the next
-                    # control tick without blocking the shared Zenoh session.
+                    # The first put can fail or be silently dropped on congestion.
+                    # Always make the second attempt on the next control tick.
+                    try:
+                        self.cmd_vel.publish(Twist.zero())
+                    except Exception:
+                        logger.warning("Retrying failed person follow stop", exc_info=True)
                     time.sleep(1.0 / self._frequency)
-                    self.cmd_vel.publish(Twist.zero())
+                self.cmd_vel.publish(Twist.zero())
         except Exception:
             with self._lock:
                 self._stop_status = "failed"

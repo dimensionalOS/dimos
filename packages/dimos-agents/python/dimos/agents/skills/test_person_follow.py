@@ -275,7 +275,7 @@ def test_stopping_an_idle_follow_leaves_other_motion_alone(
     driving = Event()
     commands: list[Twist] = []
 
-    def publish(command: Twist) -> None:
+    def publish(command: Twist, **kwargs: Any) -> None:
         assert "follow_person" in ready_skill._tools
         commands.append(command)
         driving.set()
@@ -292,8 +292,12 @@ def test_stopping_an_idle_follow_leaves_other_motion_alone(
     assert sum(command.is_zero() for command in commands) == 1
 
 
+@pytest.mark.parametrize("raises", [True, False], ids=["first_put_fails", "first_put_dropped"])
 def test_follow_repeats_a_dropped_zero_before_releasing_movement(
-    ready_skill: FollowWithoutModels, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ready_skill: FollowWithoutModels,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    raises: bool,
 ) -> None:
     pool = mocker.Mock()
     session = pool.acquire.return_value
@@ -305,6 +309,8 @@ def test_follow_repeats_a_dropped_zero_before_releasing_movement(
         if twist.is_zero() and not sending.is_set():
             sending.set()
             assert resume.wait(timeout=5.0)
+            if raises:
+                raise OSError("transient failure")
             return
         assert "follow_person" in ready_skill._tools
         received.append(twist)
@@ -342,7 +348,7 @@ def test_a_failed_stop_can_be_retried_and_releases_the_tool(
     offline = True
     drop_next = use_zenoh
 
-    def publish(command: Twist) -> None:
+    def publish(command: Twist, **kwargs: Any) -> None:
         nonlocal drop_next
         if command.is_zero() and offline:
             raise OSError("velocity transport is offline")
@@ -467,3 +473,36 @@ def test_camera_receipt_precedes_waiting_for_the_tracker_lock(
         delivery.result(timeout=2.0)
     assert ready_skill._latest_image is (newer if superseded else older)
     assert ready_skill._image_received == (2.0 if superseded else 1.0)
+
+
+def test_a_blocked_velocity_subscriber_does_not_prevent_the_watchdog_stop(
+    ready_skill: FollowWithoutModels, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked, resume, stopped = Event(), Event(), Event()
+    received: list[Twist] = []
+
+    def stall(command: Twist) -> None:
+        if not command.is_zero():
+            blocked.set()
+            assert resume.wait(timeout=10.0)
+
+    def record(command: Twist) -> None:
+        received.append(command)
+        if command.is_zero():
+            stopped.set()
+
+    monkeypatch.setattr("dimos.agents.skills.person_follow.DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
+    ready_skill.register_disposable(Disposable(ready_skill.cmd_vel.subscribe(stall)))
+    ready_skill.register_disposable(Disposable(ready_skill.cmd_vel.subscribe(record)))
+    ready_skill.follow_person("person", initial_bbox=[270, 50, 370, 250])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert blocked.wait(timeout=5.0)
+            pool.submit(ready_skill.stop_following).result(timeout=3.0)
+            assert stopped.wait(timeout=3.0)
+        finally:
+            resume.set()
+    assert ready_skill._thread is not None
+    ready_skill._thread.join(timeout=5.0)
+    assert not ready_skill._thread.is_alive()
+    assert all(twist.is_zero() for twist in received)
