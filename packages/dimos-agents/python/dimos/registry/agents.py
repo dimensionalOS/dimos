@@ -27,7 +27,6 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "agent": "dimos.agents.agent.Agent",
-    "b-box-navigation-module": "dimos.agents.skills.visual_servoing.bbox_navigation.BBoxNavigationModule",
     "demo-calculator-skill": "dimos.agents.skills.demo_calculator_skill.DemoCalculatorSkill",
     "demo-monitoring": "dimos.agents.demos.demo_capabilities.DemoMonitoring",
     "demo-robot": "dimos.agents.skills.demo_robot.DemoRobot",
