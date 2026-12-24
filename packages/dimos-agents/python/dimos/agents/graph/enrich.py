@@ -278,9 +278,7 @@ def enrich_relations(
         kept = [
             edge
             for edge in edges
-            if all(
-                value is None or int(value) in live for value in (edge.get("a"), edge.get("b"))
-            )
+            if all(value is None or int(value) in live for value in (edge.get("a"), edge.get("b")))
         ]
         n_snippets = index.apply_relations(kept)
         if index.generation() != generation:

@@ -166,7 +166,9 @@ class LiveGraphBuilder(Module):
         self.register_disposable(Disposable(self.odom.subscribe(self._on_odom)))
         self.register_disposable(Disposable(self.slam_odom.subscribe(self._on_slam_odom)))
         self.register_disposable(Disposable(self.sparse_depth.subscribe(self._on_depth)))
-        self.register_disposable(Disposable(self.projection_pose.subscribe(self._on_projection_pose)))
+        self.register_disposable(
+            Disposable(self.projection_pose.subscribe(self._on_projection_pose))
+        )
         self.register_disposable(
             Disposable(self.color_camera_info.subscribe(self._on_color_camera_info))
         )
@@ -280,9 +282,7 @@ class LiveGraphBuilder(Module):
             if rooms_backend not in {"stream", "skip"}:
                 rooms_backend = "stream"
             generation = self._ingest_generation
-            captions_enabled = self.config.enrich_captions and (
-                shutdown or not self._stop.is_set()
-            )
+            captions_enabled = self.config.enrich_captions and (shutdown or not self._stop.is_set())
             rooms_enabled = rooms_backend != "skip"
             captions_only = (
                 captions_enabled

@@ -59,7 +59,8 @@ def test_composed_blueprint_joins_m20_and_graph_in_one_run() -> None:
     )
     assert solid.remapping_map.get((builder, "sparse_depth"), "sparse_depth") == "sparse_depth"
     assert (
-        solid.remapping_map.get((builder, "projection_pose"), "projection_pose") == "projection_pose"
+        solid.remapping_map.get((builder, "projection_pose"), "projection_pose")
+        == "projection_pose"
     )
     assert solid.remapping_map.get((builder, "color_image"), "color_image") == "color_image"
 
