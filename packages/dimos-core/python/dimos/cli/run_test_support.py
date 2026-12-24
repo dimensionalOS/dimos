@@ -19,7 +19,7 @@ The root conftest.py loads this file as a pytest plugin, so its fixtures are the
 every test.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 import subprocess
 import sys
@@ -115,6 +115,7 @@ def stubbed_run(
             parsed_config: Any = None,
             *,
             reserve_rpc_name: str | None = None,
+            check_startup: Callable[[], None] | None = None,
             module_rpc_namespace: str | None = None,
             remote_module_refs: Any = None,
         ) -> "FakeCoordinator":
