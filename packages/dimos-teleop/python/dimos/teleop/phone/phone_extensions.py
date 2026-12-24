@@ -51,5 +51,6 @@ class SimplePhoneTeleop(PhoneTeleopModule):
             Twist(
                 linear=Vector3(x=output_msg.linear.x, y=output_msg.linear.y, z=0.0),
                 angular=Vector3(x=0.0, y=0.0, z=output_msg.linear.z),
-            )
+            ),
+            cancelled=lambda: not output_msg.is_zero() and self._drive_cancelled(),
         )

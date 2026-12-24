@@ -33,7 +33,8 @@ After a timeout or publish failure, release the button, return the phone to neut
 | `_handle_engage()` | Customize engage/disengage logic |
 | `_publish_msg()` | Change output format |
 
-`self._lock` is already held — don't acquire it in overrides.
+`_handle_engage()` runs under the input lock. `_publish_msg()` runs outside it so a stop can
+overtake a stalled drive. Pass the cancellation check to the output stream as in `SimplePhoneTeleop`.
 
 ## File Structure
 

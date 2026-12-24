@@ -101,6 +101,8 @@ class PhoneTeleopModule(Module):
         # Control loop
         self._control_loop_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        self._stop_thread: threading.Thread | None = None
+        self._drive_sample_at = 0.0
 
         # Embedded web server — TeleopWebServer provides FastAPI app + run()/shutdown()
         self._web_server = TeleopWebServer(port=self.config.server_port)
@@ -195,20 +197,34 @@ class PhoneTeleopModule(Module):
             # A congested Zenoh publisher can silently drop a zero. Repeat it
             # on the next tick before another button press can drive.
             self._stops_remaining = 2
-            self._publish_stop(first=True)
 
-    def _publish_stop(self, *, first: bool = False) -> None:
+    def _stop_tick(self) -> None:
+        with self._lock:
+            self._expire_input()
+            if not self._stops_remaining:
+                return
         try:
             with raise_on_publish_error():
                 self._publish_msg(TwistStamped(frame_id="phone"))
-            self._stops_remaining -= 1
         except Exception:
-            if first:
-                logger.exception("Could not stop phone teleop, retrying on the next control tick")
+            logger.exception("Could not stop phone teleop, retrying on the next control tick")
+        else:
+            with self._lock:
+                self._stops_remaining -= 1
+
+    def _drive_cancelled(self) -> bool:
+        with self._lock:
+            return (
+                self._stop_event.is_set()
+                or not self._is_engaged
+                or time.monotonic() - self._drive_sample_at > self.config.input_timeout_s
+            )
 
     def _expire_input(self) -> None:
         if self._driver is not None and not self._driver.is_fresh(self.config.input_timeout_s):
             self._drop_input(f"no input for {self.config.input_timeout_s} s")
+        elif self._is_engaged and self._drive_cancelled():
+            self._drop_input("the control loop stalled")
 
     def _on_sensors_bytes(self, phone: _PhoneInput, data: bytes) -> None:
         """Decode raw LCM bytes into TwistStamped and update sensor state."""
@@ -274,11 +290,20 @@ class PhoneTeleopModule(Module):
             daemon=True,
             name="PhoneTeleopControlLoop",
         )
+        self._stop_thread = threading.Thread(
+            target=self._stop_loop, daemon=True, name="PhoneTeleopStop"
+        )
+        self._stop_thread.start()
         self._control_loop_thread.start()
         logger.info(f"Control loop started at {self.config.control_loop_hz} Hz")
 
     def _stop_control_loop(self) -> None:
-        self._stop_event.set()
+        with self._lock:
+            self._drop_input()
+            self._stop_event.set()
+        if self._stop_thread is not None:
+            self._stop_thread.join(timeout=1.0)
+            self._stop_thread = None
         if self._control_loop_thread is not None:
             self._control_loop_thread.join(timeout=1.0)
             self._control_loop_thread = None
@@ -289,38 +314,47 @@ class PhoneTeleopModule(Module):
 
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
-            with self._lock:
-                self._control_tick()
+            self._control_tick()
 
             elapsed = time.perf_counter() - loop_start
             sleep_time = period - elapsed
             if sleep_time > 0:
                 self._stop_event.wait(sleep_time)
 
-        # Disengage before the server closes the socket. There is no next
-        # control tick, so finish the pending attempts here, within the join.
-        with self._lock:
-            self._drop_input()
-            for _ in range(self._stops_remaining):
-                time.sleep(min(period, 0.05))
-                self._publish_stop()
+    def _stop_loop(self) -> None:
+        # A drive can block in an encoder or a subscriber. Neither publication
+        # belongs on the WebSocket thread or under the input lock.
+        period = min(1.0 / self.config.control_loop_hz, 0.05)
+        while not self._stop_event.wait(period):
+            self._stop_tick()
+
+        # Leave room for one transient failure when shutdown initiates the stop.
+        for _ in range(3):
+            if not self._stops_remaining:
+                break
+            self._stop_tick()
+            if self._stops_remaining:
+                time.sleep(period)
 
     def _control_tick(self) -> None:
-        if self._stops_remaining:
-            self._publish_stop()
-            return
-        self._expire_input()
-        self._handle_engage()
-        if not self._is_engaged:
-            return
-        output_twist = self._get_output_twist()
+        with self._lock:
+            self._expire_input()
+            if self._stops_remaining or self._stop_event.is_set():
+                return
+            self._handle_engage()
+            if not self._is_engaged or self._driver is None:
+                return
+            self._drive_sample_at = self._driver.received_at
+            output_twist = self._get_output_twist()
         if output_twist is not None:
             try:
                 with raise_on_publish_error():
                     self._publish_msg(output_twist)
             except Exception:
                 logger.exception("Failed to publish phone velocity")
-                self._drop_input("velocity publication failed")
+                with self._lock:
+                    if self._is_engaged:
+                        self._drop_input("velocity publication failed")
 
     def _handle_engage(self) -> None:
         """
@@ -369,4 +403,6 @@ class PhoneTeleopModule(Module):
         """
         Override to customize output (e.g., apply limits, remap axes).
         """
-        self.twist_output.publish(output_msg)
+        self.twist_output.publish(
+            output_msg, cancelled=lambda: not output_msg.is_zero() and self._drive_cancelled()
+        )

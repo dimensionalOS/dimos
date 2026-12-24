@@ -15,6 +15,7 @@
 """A phone that holds the button and then goes away must not keep the robot moving."""
 
 from collections.abc import Callable, Iterator
+import threading
 import time
 from unittest.mock import Mock
 
@@ -121,8 +122,8 @@ def test_repeated_sensor_packets_and_button_presses_do_not_keep_driving(
     with module._lock:
         clock.monotonic.return_value += INPUT_TIMEOUT_S * 0.75
         module._on_sensors_bytes(phone, TwistStamped(ts=3.0).lcm_encode())
-        assert published[-1].is_zero()
         assert module._driver is None
+    wait_until(lambda: published[-1].is_zero(), timeout=2.0)
 
 
 def test_a_delayed_first_press_can_engage_with_the_next_fresh_sample(
@@ -238,9 +239,9 @@ def test_a_failed_zenoh_drive_disengages_until_a_new_press(
         assert module._driver is None
         module._on_sensors_bytes(phone, TwistStamped(ts=3.0).lcm_encode())
         module._on_button_bytes(phone, pressed)
-        module._control_tick()
+        for _ in range(3):
+            module._stop_tick()
         assert module._driver is None
-        module._control_tick()
         drive, stop, retry, repeat = [
             TwistStamped.lcm_decode(call.args[0]) for call in publisher.put.call_args_list
         ]
@@ -259,12 +260,13 @@ def test_a_press_during_stop_retries_keeps_its_neutral_pose(
         module._control_tick()
         send.side_effect = OSError("stop failed")
         module._on_button_bytes(phone, Bool(False).lcm_encode())
+        module._stop_tick()
         module._on_sensors_bytes(phone, TwistStamped(ts=2.0).lcm_encode())
         module._on_button_bytes(phone, Bool(True).lcm_encode())
         module._on_sensors_bytes(phone, TwistStamped(ts=3.0, linear=[0, -15, 0]).lcm_encode())
         send.side_effect = None
-        module._control_tick()
-        module._control_tick()
+        module._stop_tick()
+        module._stop_tick()
         module._control_tick()
         assert send.call_args.args[0].linear.x == 0.5
         module._on_sensors_bytes(phone, TwistStamped(ts=4.0).lcm_encode())
@@ -282,6 +284,9 @@ def test_shutdown_retries_a_failed_stop(mocker: MockerFixture, disconnect_first:
         nonlocal failed
         if command.is_zero() and received and not received[-1].is_zero() and not failed:
             failed = True
+            if disconnect_first:
+                # Hold the first failed send until shutdown owns the retries.
+                assert module._stop_event.wait(5)
             raise OSError("transient failure")
         received.append(command)
 
@@ -304,3 +309,40 @@ def test_shutdown_retries_a_failed_stop(mocker: MockerFixture, disconnect_first:
     assert failed
     assert received[-1].is_zero()
     assert module._stops_remaining == 0
+
+
+@pytest.mark.parametrize("release_button", [True, False])
+def test_stop_overtakes_a_stalled_encoder(
+    module: PhoneTeleopModule, mocker: MockerFixture, clock: Mock, release_button: bool
+) -> None:
+    received: list[TwistStamped] = []
+    pool = mocker.Mock()
+    publisher = pool.acquire.return_value.declare_publisher.return_value
+    publisher.put.side_effect = lambda data: received.append(TwistStamped.lcm_decode(data))
+    transport = ZenohTransport("twist_output", TwistStamped, session_pool=pool)
+    module.twist_output.transport = transport
+    entered = threading.Event()
+    resume = threading.Event()
+    encode = transport.zenoh.encode
+
+    def stall(command: TwistStamped, topic: str) -> bytes:
+        if command.linear.x == 1.0:
+            entered.set()
+            assert resume.wait(5)
+        return encode(command, topic)
+
+    mocker.patch.object(transport.zenoh, "encode", side_effect=stall)
+    with TestClient(module._web_server.app) as client, client.websocket_connect("/ws") as phone:
+        _hold_and_tilt(phone.send_bytes, received)
+        phone.send_bytes(TwistStamped(linear=[0, -30, 0]).lcm_encode())
+        try:
+            assert entered.wait(5)
+            if release_button:
+                phone.send_bytes(Bool(False).lcm_encode())
+            else:
+                clock.monotonic.return_value += INPUT_TIMEOUT_S + 0.01
+            wait_until(lambda: received[-1].is_zero(), timeout=2.0)
+        finally:
+            resume.set()
+        module._stop_control_loop()
+        assert all(command.linear.x != 1.0 for command in received)
