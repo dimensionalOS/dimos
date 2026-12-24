@@ -77,9 +77,16 @@ class GraphIndex:
             visible: list[int] = []
             kept: list[GraphDetection] = []
             claimed: set[int] = set()
+            # Explicit ids in this frame stay reserved until that detection is
+            # associated, so a frozen fallback cannot take a later object's id.
+            reserved = {
+                int(det.object_id)
+                for det in detections
+                if det.object_id is not None and not self._association_blocked(int(det.object_id))
+            }
             geometry_changed = False
             for det in detections:
-                oid = self._associate(det, claimed, observation)
+                oid = self._associate(det, claimed, observation, reserved)
                 if oid is None:
                     continue
                 claimed.add(oid)
@@ -647,8 +654,12 @@ class GraphIndex:
         det: GraphDetection,
         claimed: set[int] | None = None,
         observation: GraphObservation | None = None,
+        reserved: set[int] | None = None,
     ) -> int | None:
         taken = claimed or set()
+        held = set(taken)
+        if reserved:
+            held.update(reserved)
         blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
@@ -692,9 +703,7 @@ class GraphIndex:
             )
             if recovered is not None:
                 return recovered
-            oid = self._next_id
-            self._next_id += 1
-            return oid
+            return self._allocate_object_id(held)
         recovered = self._associate_recent_box(
             det,
             taken,
@@ -706,10 +715,10 @@ class GraphIndex:
         if det.bbox is None and not blocked_explicit:
             return None
         if blocked_explicit and det.object_id is not None:
-            reused = self._reuse_restored_fallback(int(det.object_id), det.label, taken)
+            reused = self._reuse_restored_fallback(int(det.object_id), det.label, held)
             if reused is not None:
                 return reused
-        oid = self._allocate_object_id(taken)
+        oid = self._allocate_object_id(held)
         if blocked_explicit and det.object_id is not None:
             self._restored_fallbacks[(int(det.object_id), det.label)] = oid
         return oid

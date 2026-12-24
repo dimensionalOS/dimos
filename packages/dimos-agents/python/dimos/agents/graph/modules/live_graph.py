@@ -618,7 +618,10 @@ class LiveGraphBuilder(Module):
                 pose = projected
             if pose is None:
                 later_ready = self._later_color_ready_locked()
-                waited_for_pose = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                # Pose pairing accepts a sample up to _POSE_RECV_TOL_S after the
+                # image. The shorter depth wait would drop a startup frame that
+                # a pose at 750 ms can still bind.
+                waited_for_pose = (time.monotonic() - color_recv) >= _POSE_RECV_TOL_S
                 # A later projection timestamp alone does not prove the later
                 # color arrived. Keep this image until its pose wait ends.
                 if later_ready or waited_for_pose:

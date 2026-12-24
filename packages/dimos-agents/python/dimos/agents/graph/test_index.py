@@ -642,12 +642,28 @@ def test_frozen_fallback_does_not_take_another_detection_id() -> None:
     snapshot = index.snapshot()
     labels = {int(obj["id"]): obj["label"] for obj in snapshot["objects"]}
     assert labels[0] == "oven"
-    assert "chair" in labels.values()
+    assert labels[1] == "chair"
     assert snapshot["stats"]["n_objects"] == 3
     assert len(snapshot["frames"][-1]["objects"]) == 2
-    chair_id = next(oid for oid, label in labels.items() if label == "chair")
-    assert labels[chair_id] == "chair"
+    assert index.describe(1)["center"] == [2.0, 0.0, 1.0]
     assert index.describe(0)["label"] == "oven"
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=2,
+            t=3.0,
+            color=_color(3.0),
+            detections=[GraphDetection(label="chair", object_id=1, center=[3.0, 0.0, 1.0])],
+        )
+    )
+    assert index.describe(0)["label"] == "oven"
+    assert index.describe(1)["label"] == "chair"
+    assert index.describe(1)["center"] == [2.5, 0.0, 1.0]
+    fallback_id = next(
+        int(obj["id"])
+        for obj in index.snapshot()["objects"]
+        if obj["label"] == "oven" and int(obj["id"]) != 0
+    )
+    assert index.describe(fallback_id).get("center") in (None, [])
 
 
 def test_partial_relation_save_still_needs_enrichment_after_restore() -> None:

@@ -600,6 +600,24 @@ def test_depth_frame_drops_when_projection_pose_times_out(
     assert builder._index.describe(0).get("center") in (None, [])
 
 
+def test_startup_color_waits_for_a_pose_inside_the_pairing_window(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        "dimos.agents.graph.modules.live_graph.time.monotonic",
+        lambda: clock["now"],
+    )
+    builder._on_color(_color(1.0))
+    clock["now"] = 100.75
+    assert builder.process_pending() == 0
+    assert len(builder._colors) == 1
+    builder._on_odom(_pose_at(0.0, 1.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(1.0)
+
+
 def test_later_projection_pose_keeps_a_queued_color_until_its_pose_arrives(
     builder: LiveGraphBuilder,
 ) -> None:
@@ -776,6 +794,7 @@ def test_shutdown_saves_when_caption_key_lookup_fails(
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
 
     monkeypatch.setattr("dimos.agents.graph.modules.live_graph.openai_api_key", _raise_key)
+    monkeypatch.setattr("dimos.agents.graph.captions.openai_api_key", lambda: None)
     try:
         builder.ingest_observation(
             GraphObservation(
