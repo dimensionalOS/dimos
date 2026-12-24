@@ -551,6 +551,34 @@ def test_hosted_run_announces_host_discovery_before_waiting(
     assert reached.session["connect"] == [recorded_from]
 
 
+def test_hosted_run_deploys_nothing_after_a_hangup(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("dimos.hosted.client.root_rpc")
+    handlers = {}
+    mocker.patch("signal.signal", side_effect=lambda sig, handler: handlers.update({sig: handler}))
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
+    # The terminal goes away while the launcher waits for a Host that is still booting.
+    mocker.patch(
+        "dimos.hosted.deploy.wait_for_hosts",
+        side_effect=lambda *args, **kwargs: handlers[signal.SIGHUP](signal.SIGHUP, None),
+    )
+    deployed = mocker.patch("dimos.hosted.deploy.deployed")
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/10.0.0.2:7447", "run", "alpha"])
+
+    # As after Ctrl-C.
+    assert result.exit_code == 130, result.output
+    detach_stdio.assert_called_once_with(or_devnull=True)
+    deployed.assert_not_called()
+
+
 class AddressConfig(ModuleConfig):
     address: str | None = None
 
@@ -1060,6 +1088,29 @@ def test_run_registered_keeps_the_entry_from_readiness_until_exit(
     assert seen == [False, True]
     assert entry.mcp_url == "http://127.0.0.1:9990/mcp"
     assert not entry.registry_path.exists()
+
+
+def test_a_ready_run_prunes_the_log_folder_after_it_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", 1, "bp", "now", str(tmp_path / "logs" / "run-1"))
+    order: list[object] = []
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "prune_logs_in_background", order.append)
+    lifecycle._run_registered(
+        "bp",  # type: ignore[arg-type]
+        "cfg",  # type: ignore[arg-type]
+        entry,
+        on_ready=lambda _: order.append("reported"),
+    )
+
+    assert order == ["reported", tmp_path / "logs"]
 
 
 def test_a_run_finishes_the_recordings_started_while_it_ran(
