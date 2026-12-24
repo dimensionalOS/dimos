@@ -65,6 +65,15 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
         frames_dir.mkdir(parents=True, exist_ok=True)
         snapshot = index.snapshot()
         keep = {int(frame["frame_id"]) for frame in snapshot.get("frames") or []}
+        previous_unowned, had_index = _previous_ownership(directory)
+        disk_before = jpeg_frame_ids(directory)
+        if had_index:
+            unowned = set(previous_unowned)
+        else:
+            # A missing or corrupt index does not own the JPEGs already on disk.
+            unowned = set(disk_before)
+        unowned -= keep
+        snapshot["unowned_frames"] = sorted(unowned)
         token = uuid.uuid4().hex
         path = index_path(directory)
         dirty = index.dirty_jpeg_ids()
@@ -94,7 +103,7 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
                 frame_id = int(stale.stem)
             except ValueError:
                 continue
-            if frame_id in keep:
+            if frame_id in keep or frame_id in unowned:
                 continue
             try:
                 stale.unlink(missing_ok=True)
@@ -102,6 +111,25 @@ def save_memory(index: GraphIndex, directory: Path) -> Path:
                 logger.warning("graph memory could not delete stale jpeg", path=str(stale))
         index.mark_jpegs_saved()
         return path
+
+
+def _previous_ownership(directory: Path) -> tuple[set[int], bool]:
+    """JPEG ids the published index never owned, and whether that index is valid."""
+    path = index_path(directory)
+    if not path.is_file():
+        return set(), False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return set(), False
+    if not isinstance(payload, dict):
+        return set(), False
+    if payload.get("schema") not in (None, SCHEMA):
+        return set(), False
+    if payload.get("schema") is None and not (payload.get("frames") or payload.get("objects")):
+        return set(), False
+    unowned = {int(frame_id) for frame_id in payload.get("unowned_frames") or []}
+    return unowned, True
 
 
 def jpeg_frame_ids(directory: Path) -> set[int]:

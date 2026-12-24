@@ -522,6 +522,56 @@ def test_color_only_boxes_do_not_merge_after_a_pose_jump() -> None:
     assert index.snapshot()["stats"]["n_objects"] == 2
 
 
+def test_label_only_detection_survives_a_frozen_object_id() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="oven", object_id=0)],
+        )
+    )
+    assert index.snapshot()["stats"]["n_objects"] == 2
+    assert index.describe(0)["frames"] == [0]
+    assert index.frame_summary(1)["objects"] == [1]
+
+
+def test_caption_pin_keeps_the_newly_arrived_frame() -> None:
+    index = GraphIndex(max_frames=1)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    index.pin_caption_frame(0)
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+        )
+    )
+    assert index.has_frame(0) is True
+    assert index.has_frame(1) is True
+    index.unpin_caption_frame(0)
+    assert index.has_frame(0) is False
+    assert index.has_frame(1) is True
+
+
 def test_explicit_object_id_does_not_update_a_restored_object() -> None:
     index = GraphIndex()
     index.ingest_observation(

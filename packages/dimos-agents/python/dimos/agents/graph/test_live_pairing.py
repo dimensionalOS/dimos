@@ -599,6 +599,44 @@ def test_depth_frame_drops_when_projection_pose_times_out(
     assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(5.0, abs=0.05)
 
 
+def test_slam_clock_reset_from_three_seconds_is_accepted(
+    builder: LiveGraphBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("dimos.agents.graph.modules.live_graph._DEPTH_WAIT_S", 0.0)
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_slam_odom(
+        Odometry(ts=3.0, frame_id="map", child_frame_id="body", pose=Pose(2.0, 0.0, 0.0))
+    )
+    builder._on_slam_odom(
+        Odometry(ts=0.0, frame_id="map", child_frame_id="body", pose=Pose(0.4, 0.0, 0.0))
+    )
+    builder._on_slam_odom(
+        Odometry(ts=0.1, frame_id="map", child_frame_id="body", pose=Pose(0.5, 0.0, 0.0))
+    )
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_color(_color(0.2))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(0.5, abs=0.05)
+
+
+def test_incomplete_frame_does_not_block_a_later_complete_frame(
+    builder: LiveGraphBuilder,
+) -> None:
+    info = camera_info_from_intrinsic(_K, width=4, height=4, ts=0.0)
+    builder._on_color_camera_info(info)
+    builder._on_depth_camera_info(info)
+    builder._on_depth(_depth(1.0))
+    builder._on_color(_color(1.0))
+    builder._on_projection_pose(_pose_at(2.0, 2.0))
+    builder._on_depth(_depth(2.0))
+    builder._on_color(_color(2.0))
+    assert builder.process_pending() == 1
+    assert builder._index.snapshot()["frames"][0]["t"] == pytest.approx(2.0)
+    assert builder._index.snapshot()["frames"][0]["pose"][0] == pytest.approx(2.0, abs=0.05)
+
+
 def test_restarted_pose_clock_replaces_a_future_sample(
     builder: LiveGraphBuilder,
 ) -> None:

@@ -76,6 +76,7 @@ class GraphIndex:
             visible: list[int] = []
             kept: list[GraphDetection] = []
             claimed: set[int] = set()
+            geometry_changed = False
             for det in detections:
                 oid = self._associate(det, claimed, observation)
                 if oid is None:
@@ -83,7 +84,10 @@ class GraphIndex:
                 claimed.add(oid)
                 visible.append(oid)
                 kept.append(det)
-                self._touch_object(oid, det, observation)
+                if self._touch_object(oid, det, observation):
+                    geometry_changed = True
+            if geometry_changed:
+                self._relations_applied = False
             room = _room_from_objects(self._objects, visible)
             regions: dict[str, list[int]] = {}
             for det, oid in zip(kept, visible, strict=True):
@@ -643,11 +647,13 @@ class GraphIndex:
         observation: GraphObservation | None = None,
     ) -> int | None:
         taken = claimed or set()
+        blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
             if not self._association_blocked(oid):
                 self._next_id = max(self._next_id, oid + 1)
                 return oid
+            blocked_explicit = True
         if det.center is not None:
             observation_t = None if observation is None else float(observation.t)
             pose = None if observation is None else _pose_sample(observation.pose)
@@ -695,7 +701,7 @@ class GraphIndex:
         )
         if recovered is not None:
             return recovered
-        if det.bbox is None:
+        if det.bbox is None and not blocked_explicit:
             return None
         oid = self._next_id
         self._next_id += 1
@@ -769,8 +775,10 @@ class GraphIndex:
             return None
         return (int(region[0]), int(region[1]), int(region[2]), int(region[3]))
 
-    def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> None:
+    def _touch_object(self, oid: int, det: GraphDetection, observation: GraphObservation) -> bool:
+        """Update one object. Returns True when its center or box changed."""
         obj = self._objects.get(oid)
+        created = obj is None
         if obj is None:
             obj = {
                 "id": oid,
@@ -799,26 +807,40 @@ class GraphIndex:
             obj["last_pose"] = pose
         if obj.get("first_seen") is None:
             obj["first_seen"] = observation.t
+        geometry_changed = created and (det.center is not None or det.box is not None)
         if det.center is not None:
-            obj["center"] = _mean_center(obj.get("center"), det.center)
+            center = _mean_center(obj.get("center"), det.center)
+            if obj.get("center") != center:
+                geometry_changed = True
+            obj["center"] = center
         if det.box is not None:
-            obj["box"] = _merge_box(obj.get("box"), det.box)
+            box = _merge_box(obj.get("box"), det.box)
+            if obj.get("box") != box:
+                geometry_changed = True
+            obj["box"] = box
         if det.bbox is not None:
             obj["bbox"] = [int(value) for value in det.bbox]
         if det.room is not None:
             obj["room"] = dict(det.room)
         if not obj.get("label"):
             obj["label"] = det.label
+        if geometry_changed and not created:
+            self._clear_relations_for_locked(oid)
+        return geometry_changed
 
     def _trim_locked(self) -> None:
         if len(self._frames) <= self._max_frames:
             return
         overflow = len(self._frames) - self._max_frames
+        newest = max(self._frames)
         drop: list[int] = []
         for frame_id in sorted(self._frames):
             if len(drop) >= overflow:
                 break
             if frame_id in self._caption_pins:
+                continue
+            # A caption pin must not make eviction discard the frame that just arrived.
+            if frame_id == newest and self._caption_pins:
                 continue
             drop.append(frame_id)
         for frame_id in drop:
@@ -842,6 +864,22 @@ class GraphIndex:
             self._restored_ids.discard(oid)
         if deleted:
             self._drop_relations_locked(deleted)
+
+    def _clear_relations_for_locked(self, oid: int) -> None:
+        """Drop snippets that mention an object whose geometry just changed."""
+        self._objects[oid]["relations"] = []
+        for other in self._objects.values():
+            other["relations"] = [
+                snippet
+                for snippet in other.get("relations") or []
+                if not _snippet_mentions(snippet, {int(oid)})
+            ]
+        for frame in self._frames.values():
+            frame["relations"] = [
+                snippet
+                for snippet in frame.get("relations") or []
+                if not _snippet_mentions(snippet, {int(oid)})
+            ]
 
     def _drop_relations_locked(self, deleted: set[int]) -> None:
         for obj in self._objects.values():

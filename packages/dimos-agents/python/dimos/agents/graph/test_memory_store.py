@@ -270,6 +270,8 @@ def test_missing_index_keeps_existing_jpegs(tmp_path: Path) -> None:
     assert restored.snapshot()["stats"]["n_frames"] == 1
     assert restored.snapshot()["frames"][0]["frame_id"] == 2
     assert (frames / "2.jpg").is_file()
+    assert (frames / "0.jpg").read_bytes() == b"jpeg-0"
+    assert (frames / "1.jpg").read_bytes() == b"jpeg-1"
     assert restored.look_frames(oid=0, k=1)[0]["image_b64"]
     assert restored.frame_jpeg_b64(0) == ""
 

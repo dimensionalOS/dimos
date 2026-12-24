@@ -143,6 +143,7 @@ def enrich_captions(
     require_api_key: bool = True,
     max_frames: int = 0,
     should_stop: Callable[[], bool] | None = None,
+    skip_trim_victim: bool = False,
 ) -> dict[str, Any]:
     """Caption persisted keyframe JPEGs via a small live caption helper."""
     from dimos.agents.graph.captions import caption_keyframe, openai_api_key
@@ -162,28 +163,43 @@ def enrich_captions(
                 "hook": "caption_keyframe",
             }
     fn: CaptionFn = caption_fn or caption_keyframe
-    snapshot = index.snapshot()
-    jpegs = index.jpeg_items()
     filled = 0
     errors = 0
     attempts = 0
-    # Oldest retained frames first, but skip the current trim victim when the
-    # bank is full so caption calls land on frames that can still survive.
-    frames = _caption_order(index, snapshot.get("frames") or [])
-    for frame in frames:
+    attempted: set[int] = set()
+    # Re-read the bank before each request so a trim during an earlier call
+    # cannot spend the rest of the batch on frames that already left.
+    while True:
         if should_stop is not None and should_stop():
             break
         if max_frames and attempts >= max_frames:
             break
-        frame_id = int(frame["frame_id"])
-        if not index.has_frame(frame_id):
-            continue
-        if frame.get("caption") or index.caption_failed(frame_id):
-            continue
-        payload = jpegs.get(frame_id)
-        if not payload:
-            continue
-        t = float(frame.get("t") or 0.0)
+        snapshot = index.snapshot()
+        jpegs = index.jpeg_items()
+        frames = _caption_order(
+            index,
+            snapshot.get("frames") or [],
+            skip_trim_victim=skip_trim_victim,
+        )
+        chosen: dict[str, Any] | None = None
+        payload = ""
+        for frame in frames:
+            frame_id = int(frame["frame_id"])
+            if frame_id in attempted or not index.has_frame(frame_id):
+                continue
+            if frame.get("caption") or index.caption_failed(frame_id):
+                continue
+            candidate = jpegs.get(frame_id)
+            if not candidate:
+                continue
+            chosen = frame
+            payload = candidate
+            break
+        if chosen is None:
+            break
+        frame_id = int(chosen["frame_id"])
+        t = float(chosen.get("t") or 0.0)
+        attempted.add(frame_id)
         attempts += 1
         index.pin_caption_frame(frame_id)
         try:
@@ -213,14 +229,27 @@ def enrich_captions(
     }
 
 
-def _caption_order(index: GraphIndex, frames: list[Any]) -> list[Any]:
-    """Return uncaptioned candidates oldest-first, keeping full-bank frames that can survive trim."""
+def _caption_order(
+    index: GraphIndex,
+    frames: list[Any],
+    *,
+    skip_trim_victim: bool = False,
+) -> list[Any]:
+    """Return caption candidates oldest-first.
+
+    Skip the current trim victim only when a newer frame is about to evict it.
+    A paused or stopped stream still captions the oldest retained frame.
+    """
     ordered = sorted(frames, key=lambda frame: int(frame["frame_id"]))
-    if index.max_frames() <= 0 or index.frame_count() < index.max_frames() or len(ordered) <= 1:
+    if (
+        not skip_trim_victim
+        or index.max_frames() <= 0
+        or index.frame_count() < index.max_frames()
+        or len(ordered) <= 1
+    ):
         return ordered
     oldest = int(ordered[0]["frame_id"])
-    survivors = [frame for frame in ordered if int(frame["frame_id"]) != oldest]
-    return survivors or ordered
+    return [frame for frame in ordered if int(frame["frame_id"]) != oldest]
 
 
 def enrich_relations(
@@ -295,12 +324,26 @@ def enrich_relations(
             for edge in edges
             if all(value is None or int(value) in live for value in (edge.get("a"), edge.get("b")))
         ]
-        n_snippets = index.apply_relations(kept)
+        # A generation change means the snapshot is stale. Do not publish those
+        # edges; keep the last relations whose geometry is still current.
         if index.generation() != generation:
             index.mark_relations_pending()
+            return {
+                "ran": True,
+                "n_edges": _visible_relation_edges(index),
+                "n_snippets": 0,
+                "n_boxed": len(boxed),
+                "work_dir": str(root) if owns_dir else str(work_dir),
+            }
+        n_snippets = index.apply_relations(kept, generation=generation)
+        if index.generation() != generation:
+            index.mark_relations_pending()
+            n_edges = _visible_relation_edges(index)
+        else:
+            n_edges = len(kept)
         return {
             "ran": True,
-            "n_edges": int(rel_sum.get("n_edges") or len(kept)),
+            "n_edges": n_edges,
             "n_snippets": n_snippets,
             "n_boxed": len(boxed),
             "work_dir": str(root) if owns_dir else str(work_dir),
@@ -321,6 +364,7 @@ def enrich_index(
     work_dir: Path | None = None,
     max_captions: int = 0,
     should_stop: Callable[[], bool] | None = None,
+    skip_trim_victim: bool = False,
 ) -> dict[str, Any]:
     """Fill rooms/captions/relations. Live default rooms backend is stream-agnostic."""
     summary: dict[str, Any] = {"rooms_backend": rooms_backend}
@@ -341,5 +385,12 @@ def enrich_index(
             caption_fn=caption_fn,
             max_frames=max_captions,
             should_stop=should_stop,
+            skip_trim_victim=skip_trim_victim,
         )
     return summary
+
+
+def _visible_relation_edges(index: GraphIndex) -> int:
+    """Count relation snippets that queries can still return."""
+    stats = index.snapshot().get("stats") or {}
+    return int(stats.get("n_relation_edges") or 0)

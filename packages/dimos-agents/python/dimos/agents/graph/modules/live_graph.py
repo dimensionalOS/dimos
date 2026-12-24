@@ -161,6 +161,7 @@ class LiveGraphBuilder(Module):
         self._restore_completed = False
         self._restore_loaded = False
         self._latest_pose: PoseStamped | None = None
+        self._rollback_pose: PoseStamped | None = None
         self._ingest_generation = 0
         self._last_ingest_mono = 0.0
         self._last_enrich_mono = 0.0
@@ -317,6 +318,7 @@ class LiveGraphBuilder(Module):
             )
             caption_fn = None
             should_stop = self._stop.is_set
+            skip_trim_victim = self._trim_victim_pending(shutdown=shutdown)
             if shutdown:
                 shutdown_deadline = time.monotonic() + _ENRICH_SHUTDOWN_S
                 should_stop = self._shutdown_stopped(shutdown_deadline)
@@ -337,6 +339,7 @@ class LiveGraphBuilder(Module):
                 relations=not captions_only,
                 max_captions=_ENRICH_CAPTION_BATCH,
                 should_stop=should_stop,
+                skip_trim_victim=skip_trim_victim,
             )
             self._last_enrich = summary
             self._last_enrich_mono = time.monotonic()
@@ -512,9 +515,33 @@ class LiveGraphBuilder(Module):
 
     def _store_pose_locked(self, optical: PoseStamped) -> None:
         if self._latest_pose is not None:
-            skew = float(self._latest_pose.ts) - float(optical.ts)
+            latest_ts = float(self._latest_pose.ts)
+            new_ts = float(optical.ts)
+            skew = latest_ts - new_ts
             if skew > _POSE_DUP_TS_S and skew <= _POSE_RESET_S:
-                return
+                pending = self._rollback_pose
+                if pending is None:
+                    # Could be a delayed copy or the first sample of a clock reset.
+                    self._rollback_pose = optical
+                    return
+                pending_ts = float(pending.ts)
+                continues_reset = new_ts + _POSE_DUP_TS_S >= pending_ts and abs(
+                    new_ts - pending_ts
+                ) < abs(new_ts - latest_ts)
+                self._rollback_pose = None
+                if continues_reset:
+                    self._accept_pose_locked(pending)
+                    self._accept_pose_locked(optical)
+                    return
+                # The old clock continued, so the held sample was delayed.
+                if new_ts + _POSE_DUP_TS_S < latest_ts:
+                    self._rollback_pose = optical
+                    return
+            elif self._rollback_pose is not None:
+                self._rollback_pose = None
+        self._accept_pose_locked(optical)
+
+    def _accept_pose_locked(self, optical: PoseStamped) -> None:
         self._latest_pose = optical
         self._poses.append((time.monotonic(), optical))
         self._drop_stale_locked()
@@ -576,6 +603,7 @@ class LiveGraphBuilder(Module):
             projected = _match_exact(self._projection_poses, float(color.ts))
             depth = _match_exact(self._depths, float(color.ts))
             dropped_unpaired_depth = False
+            later_projection = False
             if depth is not None and projected is None:
                 later_projection = any(
                     float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
@@ -587,6 +615,13 @@ class LiveGraphBuilder(Module):
             if projected is not None:
                 pose = projected
             if pose is None:
+                later_ready = self._later_color_ready_locked()
+                if later_projection or later_ready:
+                    # This head frame cannot bind, and a later frame can.
+                    # Drop it so process_pending can advance with no more traffic.
+                    self._colors.popleft()
+                    if depth is not None:
+                        _pop_exact(self._depths, float(color.ts))
                 return None
             if depth is not None and projected is None:
                 # Depth without its projection pose cannot be lifted safely.
@@ -738,6 +773,22 @@ class LiveGraphBuilder(Module):
             self.enrich_memory()
         else:
             self._enriched = True
+
+    def _trim_victim_pending(self, *, shutdown: bool) -> bool:
+        """True when a newer live frame is about to evict the oldest retained frame."""
+        if shutdown or self._stop.is_set():
+            return False
+        if self._index.max_frames() <= 0 or self._index.frame_count() < self._index.max_frames():
+            return False
+        if self._last_ingest_mono <= 0.0:
+            return False
+        return (time.monotonic() - self._last_ingest_mono) < _ENRICH_INTERVAL_S
+
+    def _later_color_ready_locked(self) -> bool:
+        for _recv, color, _bound in list(self._colors)[1:]:
+            if _match_exact(self._projection_poses, float(color.ts)) is not None:
+                return True
+        return False
 
     def _rooms_enabled(self) -> bool:
         backend = (self.config.enrich_rooms_backend or "stream").strip().lower()

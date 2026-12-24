@@ -229,9 +229,72 @@ def test_caption_write_lands_when_trim_runs_during_the_request() -> None:
         assert index.has_frame(i) is True
         return f"f{i}", f"caption {i}"
 
-    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    enrich_captions(
+        index,
+        caption_fn=fake_caption,
+        require_api_key=False,
+        max_frames=1,
+        skip_trim_victim=True,
+    )
     assert index.has_frame(1) is True
     assert index.frame_summary(1)["caption"] == "caption 1"
+
+
+def test_full_bank_captions_the_oldest_frame_when_the_stream_is_paused() -> None:
+    index = GraphIndex(max_frames=2)
+    for frame_id in range(2):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+    seen: list[int] = []
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        seen.append(i)
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert seen == [0]
+    assert index.frame_summary(0)["caption"] == "caption 0"
+    assert index.needs_enrichment(captions=True, rooms=False) is True
+
+
+def test_retained_frames_are_captioned_after_arrivals_stop() -> None:
+    index = GraphIndex(max_frames=3)
+    for frame_id in range(3):
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=frame_id,
+                t=float(frame_id) + 1.0,
+                color=_color(float(frame_id) + 1.0),
+                detections=[GraphDetection(label="cup", object_id=0, center=[1.0, 0.0, 1.0])],
+            )
+        )
+
+    def fake_caption(i: int, t: float, b64: str) -> tuple[str, str]:
+        del t, b64
+        return f"f{i}", f"caption {i}"
+
+    enrich_captions(
+        index,
+        caption_fn=fake_caption,
+        require_api_key=False,
+        max_frames=1,
+        skip_trim_victim=True,
+    )
+    for _ in range(3):
+        enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    assert index.frame_summary(0)["caption"] == "caption 0"
+    assert index.frame_summary(1)["caption"] == "caption 1"
+    assert index.frame_summary(2)["caption"] == "caption 2"
+    index.apply_rooms({0: {"id": 0, "name": "room_0"}})
+    index.apply_relations([])
+    assert index.needs_enrichment() is False
 
 
 def test_full_bank_skips_the_frame_trim_will_drop() -> None:
@@ -252,7 +315,13 @@ def test_full_bank_skips_the_frame_trim_will_drop() -> None:
         seen.append(i)
         return f"f{i}", f"caption {i}"
 
-    enrich_captions(index, caption_fn=fake_caption, require_api_key=False, max_frames=1)
+    enrich_captions(
+        index,
+        caption_fn=fake_caption,
+        require_api_key=False,
+        max_frames=1,
+        skip_trim_victim=True,
+    )
     assert seen == [1]
     assert index.frame_summary(0)["caption"] is None
     assert index.frame_summary(1)["caption"] == "caption 1"
@@ -526,8 +595,45 @@ def test_relations_stay_visible_when_every_write_races_ingest(
     monkeypatch.setattr("dimos.agents.graph.enrich.build_relations", _build)
     summary = enrich_relations(index, work_dir=tmp_path)
     assert calls["n"] == 3
-    assert summary["n_snippets"] >= 1
+    assert summary["n_edges"] == index.snapshot()["stats"]["n_relation_edges"]
     assert index.related(0)
+    assert index.needs_enrichment(captions=False, rooms=False) is True
+
+
+def test_expanded_support_box_hides_the_previous_relation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    index = _index_with_objects()
+    index.apply_relations([{"type": "on", "a": 0, "b": 1}])
+    assert index.related(0)
+    calls = {"n": 0}
+    original = enrich_relations.__globals__["build_relations"]
+
+    def _build(objects_dir: Path, places_dir: Path) -> dict[str, int]:
+        calls["n"] += 1
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=calls["n"],
+                t=float(calls["n"] + 1),
+                color=_color(float(calls["n"] + 1)),
+                detections=[
+                    GraphDetection(
+                        label="bowl",
+                        object_id=1,
+                        center=[1.0, 1.0, 0.5],
+                        box=[[0.2, 0.2, 0.1], [1.8, 1.8, 0.9]],
+                    )
+                ],
+            )
+        )
+        return original(objects_dir, places_dir)
+
+    monkeypatch.setattr("dimos.agents.graph.enrich.build_relations", _build)
+    summary = enrich_relations(index, work_dir=tmp_path)
+    assert calls["n"] == 3
+    assert index.related(1) == []
+    assert summary["n_edges"] == 0
     assert index.needs_enrichment(captions=False, rooms=False) is True
 
 
