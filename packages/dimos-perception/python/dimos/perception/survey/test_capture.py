@@ -28,7 +28,9 @@ from dimos.perception.survey.capture import inspect_walk
 
 @pytest.mark.parametrize("bad", ["", "clock", "missing", "frame", "still"])
 def test_capture_timing_and_frames(tmp_path: Path, bad: str) -> None:
-    pytest.importorskip("dimos.registry.mapping", reason="recording inspection requires dimos-mapping")
+    pytest.importorskip(
+        "dimos.registry.mapping", reason="recording inspection requires dimos-mapping"
+    )
     path = tmp_path / "walk.db"
     points = np.array([[0, 0, 0], [1, 2, 3]], dtype=np.float32)
     with SqliteStore(path=path) as s:
@@ -69,7 +71,9 @@ def test_capture_timing_and_frames(tmp_path: Path, bad: str) -> None:
 
 
 def test_remapped_lio_sensor_stream_is_distinct_from_body_odometry(tmp_path: Path) -> None:
-    pytest.importorskip("dimos.registry.mapping", reason="recording inspection requires dimos-mapping")
+    pytest.importorskip(
+        "dimos.registry.mapping", reason="recording inspection requires dimos-mapping"
+    )
     path = tmp_path / "walk.db"
     points = np.array([[0, 0, 0], [1, 2, 3]], dtype=np.float32)
     with SqliteStore(path=path) as store:
