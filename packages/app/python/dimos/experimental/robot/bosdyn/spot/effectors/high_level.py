@@ -254,13 +254,21 @@ class SpotHighLevel(StaticTfPublisher):
                     name="dimos-spot",
                     estop_timeout=self.config.estop_timeout,
                 )
-                await asyncio.to_thread(endpoint.force_simple_setup)
-                self._estop_keepalive = EstopKeepAlive(endpoint)
+
+                def setup_estop() -> None:
+                    endpoint.force_simple_setup()
+                    self._estop_keepalive = EstopKeepAlive(endpoint)
+
+                await _finish_on_cancel(asyncio.to_thread(setup_estop))
 
             if self.config.acquire_lease:
                 lease_client = self._robot.ensure_client(LeaseClient.default_service_name)
-                await asyncio.to_thread(lease_client.take)
-                self._lease_keepalive = LeaseKeepAlive(lease_client)
+
+                def take_lease() -> None:
+                    lease_client.take()
+                    self._lease_keepalive = LeaseKeepAlive(lease_client, return_at_exit=True)
+
+                await _finish_on_cancel(asyncio.to_thread(take_lease))
 
             self._command_client = self._robot.ensure_client(
                 RobotCommandClient.default_service_name

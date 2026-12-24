@@ -23,8 +23,8 @@ from dimos.experimental.robot.bosdyn.spot.effectors.high_level import SpotHighLe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interrupt", ["power_on", "stand", "power_off"])
-async def test_shutdown_waits_for_motor_command(
+@pytest.mark.parametrize("interrupt", ["estop", "lease", "power_on", "stand", "power_off"])
+async def test_shutdown_waits_for_sdk_command(
     interrupt: str, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = mocker.Mock()
@@ -47,6 +47,12 @@ async def test_shutdown_waits_for_motor_command(
             assert release.wait(5)
         order.append(name)
 
+    if interrupt == "estop":
+        client.estop.EstopEndpoint.return_value.force_simple_setup.side_effect = lambda: command(
+            "estop"
+        )
+    if interrupt == "lease":
+        robot.ensure_client.return_value.take.side_effect = lambda: command("lease")
     robot.power_on.side_effect = lambda **kwargs: command("power_on")
     client.robot_command.blocking_stand.side_effect = lambda *args, **kwargs: command("stand")
     client.robot_command.blocking_sit.side_effect = lambda *args, **kwargs: command("sit")
@@ -69,8 +75,13 @@ async def test_shutdown_waits_for_motor_command(
         expected = ["power_on", "teardown", "power_off"]
         if interrupt == "stand":
             expected = ["power_on", "stand", "teardown", "sit", "power_off"]
+        if interrupt in {"estop", "lease"}:
+            expected = [interrupt, "teardown", "power_off"]
         assert order == expected
-        client.lease.LeaseKeepAlive.return_value.shutdown.assert_called_once()
+        if interrupt == "estop":
+            client.lease.LeaseKeepAlive.assert_not_called()
+        else:
+            client.lease.LeaseKeepAlive.return_value.shutdown.assert_called_once()
         client.estop.EstopKeepAlive.return_value.shutdown.assert_called_once()
     finally:
         release.set()
