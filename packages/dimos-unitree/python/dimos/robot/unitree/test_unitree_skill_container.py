@@ -312,7 +312,12 @@ def test_cancel_before_set_goal(navigation: ReplanningAStarPlanner, move_clock: 
     navigation.set_goal(goal, "1")
     assert navigation.get_goal_status("current").status == GoalStatus.ACTIVE
 
+    during_stop: list[int] = []
+    navigation._planner.cmd_vel.subscribe(
+        lambda _: during_stop.append(navigation.get_goal_status("current").status)
+    )
     navigation.set_goal(goal, "next")
+    assert during_stop == [GoalStatus.ACTIVE]  # Not replaced until it has stopped driving.
     navigation.set_goal(goal, "current")  # Retry just after replacement at capacity.
     assert navigation.get_goal_status("current").status == GoalStatus.PREEMPTED
     assert navigation.get_goal_status("next").status == GoalStatus.ACTIVE

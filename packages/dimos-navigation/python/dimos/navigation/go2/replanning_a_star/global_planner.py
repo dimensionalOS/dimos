@@ -188,14 +188,18 @@ class GlobalPlanner(Resource):
         with self._lock:
             if goal_id in self._goal_statuses:
                 return
-            self._record_status(self._goal_id, GoalStatus.PREEMPTED, "replaced by another goal")
-            self._goal_id = goal_id
+            # Recorded before the switch, so a full history can't drop the old goal yet.
             self._record_status(goal_id, GoalStatus.ACTIVE)
+            replaced_id, self._goal_id = self._goal_id, goal_id
             self._current_goal = goal
             self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
             current_odom = self._current_odom
-            plan_id = self._begin_plan()
+            try:
+                plan_id = self._begin_plan()
+            finally:
+                # The old goal has stopped driving by now.
+                self._record_status(replaced_id, GoalStatus.PREEMPTED, "replaced by another goal")
         self._plan_path(plan_id, goal, current_odom)
 
     def set_safe_goal_clearance(self, clearance: float) -> None:
@@ -329,6 +333,7 @@ class GlobalPlanner(Resource):
                 if self._local_planner.monitor_odometry():
                     self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
                     continue
+                plan_id = self._plan_id
                 current_goal = self._current_goal
                 current_odom = self._current_odom
 
@@ -360,7 +365,7 @@ class GlobalPlanner(Resource):
                     deviation=round(deviation, 2),
                     threshold=self._max_path_deviation,
                 )
-                self._replan_path("Robot veered off track")
+                self._replan_path("Robot veered off track", stopped_plan=plan_id)
                 last_stuck_check = time.perf_counter()
                 continue
 
@@ -389,7 +394,7 @@ class GlobalPlanner(Resource):
                 and self._position_tracker.is_stuck()
             ):
                 logger.info("Robot is stuck. Replanning.")
-                self._replan_path("Robot is stuck")
+                self._replan_path("Robot is stuck", stopped_plan=plan_id)
                 last_stuck_check = time.perf_counter()
 
     def _on_stopped_navigating(self, stop: tuple[int, StopMessage]) -> None:
