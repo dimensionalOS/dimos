@@ -80,7 +80,10 @@ class LCMPubSubBase(LCMService, AllPubSub[Topic, Any]):
     _thread: threading.Thread | None
 
     def publish(self, topic: Topic | str, message: bytes) -> None:
-        """Publish a message to the specified channel."""
+        self.publish_bytes(topic, message)
+
+    def publish_bytes(self, topic: Topic | str, message: bytes) -> None:
+        """Publish an already encoded message."""
         if self.l is None:
             logger.error("Tried to publish after LCM was closed")
             return
