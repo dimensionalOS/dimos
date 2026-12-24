@@ -848,7 +848,7 @@ def stop() -> str:
             _save({**record, "stopping": True})
         message, stopped = stop_entry(entry)
         if not stopped:
-            # still up, so not stopping: the record is read again, a poll may have written to it since
+            # A failed stop leaves the run active. Preserve any updates from polling.
             record = _record()
             if record is not None and ours:
                 _save({key: value for key, value in record.items() if key != "stopping"})
