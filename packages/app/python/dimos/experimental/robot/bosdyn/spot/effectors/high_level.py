@@ -38,7 +38,7 @@ discovery keeps working — on hosts where the SDK isn't installed.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Coroutine
 from dataclasses import field
 import time
 from typing import Any
@@ -86,10 +86,10 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-async def _run_setup_command(command: Callable[[], None]) -> None:
-    # Cancelling to_thread leaves the SDK call running. Let it finish before
-    # teardown reverses the command and releases the lease.
-    pending = asyncio.create_task(asyncio.to_thread(command))
+async def _finish_on_cancel(operation: Coroutine[Any, Any, None]) -> None:
+    # A running SDK call outlives cancellation of to_thread. Preserve the order
+    # of motor commands and cleanup even if stop interrupts failure handling.
+    pending = asyncio.create_task(operation)
     try:
         await asyncio.shield(pending)
     except asyncio.CancelledError:
@@ -270,8 +270,8 @@ class SpotHighLevel(StaticTfPublisher):
 
             if self.config.power_on_at_start:
                 logger.info("Powering on Spot motors")
-                await _run_setup_command(
-                    lambda: self._robot.power_on(timeout_sec=POWER_ON_TIMEOUT_S)
+                await _finish_on_cancel(
+                    asyncio.to_thread(self._robot.power_on, timeout_sec=POWER_ON_TIMEOUT_S)
                 )
 
             if self.config.stand_at_start:
@@ -281,7 +281,7 @@ class SpotHighLevel(StaticTfPublisher):
                     blocking_stand(self._command_client, timeout_sec=STAND_TIMEOUT_S)
                     self._standing = True
 
-                await _run_setup_command(stand)
+                await _finish_on_cancel(asyncio.to_thread(stand))
 
             self._image_task = asyncio.create_task(self._poll_images())
             self._odom_task = asyncio.create_task(self._poll_odom())
@@ -289,7 +289,7 @@ class SpotHighLevel(StaticTfPublisher):
             self._ready.set()
             logger.info("Spot control + sensors ready")
         except BaseException:
-            await self._teardown()
+            await _finish_on_cancel(self._teardown())
             raise
 
         yield

@@ -142,7 +142,7 @@ When `--daemon` is used, the process:
 
 A run stops its modules before it exits. That holds for Ctrl-C, for SIGTERM (`dimos stop`) and for SIGHUP. A foreground run gets SIGHUP when its terminal goes away, for example when an SSH connection drops. For the rest of the stop it prints to the files of a daemon. Under `nohup` it keeps running.
 
-If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. A worker that has not exited about 10 s after the main process died is killed.
+If the main process is killed, each worker still stops its modules. A worker that gets SIGTERM does the same. The watchdog gives workers up to 50 s to finish cleanup after the main process dies. This allows a motor command already in progress to finish before power-off.
 
 #### Adding a New Blueprint
 
@@ -282,7 +282,7 @@ dimos stop [--force]
 |--------|-------------|
 | `--force`, `-f` | Immediate SIGKILL (skip graceful SIGTERM) |
 
-Default behavior: send SIGTERM and wait up to 30s before SIGKILL. This gives workers time to finish cleanup. Cleans up the run registry entry.
+By default, `dimos stop` sends SIGTERM and waits up to 70 s before SIGKILL. Workers have 10 s to acknowledge shutdown and then up to 50 s for cleanup. The remaining time covers escalation and coordinator cleanup. The command removes the run registry entry.
 
 A registry entry can outlive its run, for example after a power cut, and its PID can then belong to another process. `dimos stop` sends no signal to a process that it cannot verify to be the run. It prints why and exits with status 1. `dimos restart` does the same.
 
@@ -600,7 +600,7 @@ registry with `pytest packages/app/python/dimos/robot/test_all_blueprints_genera
 
 | Path | Contents |
 |------|----------|
-| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and ends the processes of that run. They get 10 s to stop their modules. |
+| `~/.local/state/dimos/runs/<run-id>.json` | Run registry (PID, blueprint, args, ports). Used by `status`/`stop`/`restart`. Removed when the run exits. The next `dimos run` removes an entry that a run left behind, for example after a power cut, and ends the processes of that run. They get 50 s to stop their modules. |
 | `logs/<run-id>/main.jsonl` (Git checkout) or `~/.local/state/dimos/logs/<run-id>/main.jsonl` (installed package) | Structured logs (main process + all workers). A later run deletes the folder after 14 days, or sooner when the logs pass 2 GB |
 | `dimos_<time>_<pid>.jsonl` in the same `logs` folder | Structured logs of a command outside a run, when it logged something. A run deletes the file after 7 days |
 | `stdio-coordinator.log` and `stdio-worker-<id>.log` next to `main.jsonl` | What each process of a daemon prints, or of a foreground run after its terminal went away |

@@ -695,7 +695,7 @@ class TestStopCommand:
         entry.save()
         return entry
 
-    @pytest.mark.parametrize("cleanup_seconds", [0.0, 6.5, 22.0])
+    @pytest.mark.parametrize("cleanup_seconds", [0.0, 6.5, 22.0, 45.0])
     def test_stop_waits_for_cleanup(self, entry, mocker, clock, cleanup_seconds):
         kill = mocker.patch.object(run_registry.os, "kill")
         mocker.patch.object(
@@ -933,7 +933,7 @@ class TestStopCommand:
 
         assert signals_sent == [
             (entry.pid, signal.SIGTERM, 0.0),
-            (entry.pid, signal.SIGKILL, pytest.approx(30.0)),
+            (entry.pid, signal.SIGKILL, pytest.approx(70.0)),
         ]
         assert not entry.registry_path.exists()
 

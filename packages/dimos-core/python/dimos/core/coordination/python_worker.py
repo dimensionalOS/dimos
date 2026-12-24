@@ -23,7 +23,11 @@ import threading
 import traceback
 from typing import TYPE_CHECKING, Any
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, WORKER_SHUTDOWN_TIMEOUT
+from dimos.constants import (
+    DEFAULT_THREAD_JOIN_TIMEOUT,
+    WORKER_RESPONSE_TIMEOUT,
+    WORKER_SHUTDOWN_TIMEOUT,
+)
 from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
@@ -406,29 +410,29 @@ class PythonWorker:
         if response.error:
             raise RuntimeError(f"Worker {self.worker_id} failed to detach output: {response.error}")
 
-    def _request_shutdown(self, conn: Connection) -> None:
-        # A coordinator that let go of its terminal, as after a hangup, takes
-        # the worker along. With this request, so that it waits for no worker.
+    def _request_shutdown(self, conn: Connection) -> bool:
         _send(conn, ShutdownRequest(console_off=is_redirected()))
-        if conn.poll(timeout=WORKER_SHUTDOWN_TIMEOUT):
+        if conn.poll(timeout=WORKER_RESPONSE_TIMEOUT):
             _recv(conn)
-        else:
-            logger.warning(
-                "Worker did not respond to shutdown, closing pipe.",
-                timeout=WORKER_SHUTDOWN_TIMEOUT,
-                worker_id=self._worker_id,
-            )
+            return True
+        logger.warning(
+            "Worker did not respond to shutdown, closing pipe.",
+            timeout=WORKER_RESPONSE_TIMEOUT,
+            worker_id=self._worker_id,
+        )
+        return False
 
     def shutdown(self) -> None:
         # Before asking, so that nobody takes the exit for a death.
         self._stop_requested = True
+        acknowledged = False
         if self._conn is not None:
             try:
                 # A constructor or wiring call may never return its pipe reply.
                 # Close the pipe and let the normal process timeout handle that worker.
                 if self._lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
                     try:
-                        self._request_shutdown(self._conn)
+                        acknowledged = self._request_shutdown(self._conn)
                     finally:
                         self._lock.release()
                 else:
@@ -440,11 +444,12 @@ class PythonWorker:
                 self._conn = None
 
         if self._process is not None:
-            self._process.join(timeout=WORKER_SHUTDOWN_TIMEOUT)
+            timeout = WORKER_SHUTDOWN_TIMEOUT if acknowledged else WORKER_RESPONSE_TIMEOUT
+            self._process.join(timeout=timeout)
             if self._process.is_alive():
                 logger.warning(
                     "Worker still alive after shutdown timeout, terminating.",
-                    timeout=WORKER_SHUTDOWN_TIMEOUT,
+                    timeout=timeout,
                     worker_id=self._worker_id,
                 )
                 self._process.terminate()

@@ -23,7 +23,7 @@ from dimos.experimental.robot.bosdyn.spot.effectors.high_level import SpotHighLe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interrupt", ["power_on", "stand"])
+@pytest.mark.parametrize("interrupt", ["power_on", "stand", "power_off"])
 async def test_shutdown_waits_for_motor_command(
     interrupt: str, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -40,6 +40,8 @@ async def test_shutdown_waits_for_motor_command(
     order: list[str] = []
 
     def command(name: str) -> None:
+        if interrupt == "power_off" and name == "stand":
+            raise RuntimeError("Stand failed during setup")
         if name == interrupt:
             loop.call_soon_threadsafe(started.set)
             assert release.wait(5)
@@ -69,6 +71,7 @@ async def test_shutdown_waits_for_motor_command(
             expected = ["power_on", "stand", "teardown", "sit", "power_off"]
         assert order == expected
         client.lease.LeaseKeepAlive.return_value.shutdown.assert_called_once()
+        client.estop.EstopKeepAlive.return_value.shutdown.assert_called_once()
     finally:
         release.set()
         setup.cancel()

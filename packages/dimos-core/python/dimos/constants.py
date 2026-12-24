@@ -80,10 +80,12 @@ LCM_MAX_CHANNEL_NAME_LENGTH = 63
 # Default timeout (seconds) for thread.join() during shutdown.
 DEFAULT_THREAD_JOIN_TIMEOUT = 2.0
 
-# Allow slow module cleanup, including recorder finalization, before terminating a worker.
-WORKER_SHUTDOWN_TIMEOUT = 10.0
+# Wait separately for a worker to acknowledge shutdown and to finish cleanup.
+WORKER_RESPONSE_TIMEOUT = 10.0
+# Hardware shutdown can require a pending 20 s motor command followed by 20 s to power off.
+WORKER_SHUTDOWN_TIMEOUT = 50.0
 # Cover both worker waits plus escalation and coordinator cleanup before killing the run.
-RUN_SHUTDOWN_TIMEOUT = 2 * WORKER_SHUTDOWN_TIMEOUT + 10.0
+RUN_SHUTDOWN_TIMEOUT = WORKER_RESPONSE_TIMEOUT + WORKER_SHUTDOWN_TIMEOUT + 10.0
 
 # When a test gives up waiting and fails. Well under pytest's 600 s timeout, which kills the whole worker.
 HUNG_TEST_TIMEOUT = 30.0

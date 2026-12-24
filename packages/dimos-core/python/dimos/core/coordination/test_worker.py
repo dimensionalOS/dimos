@@ -29,7 +29,7 @@ from dimos.core.coordination.python_worker import (
     _WorkerState,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_messages import UndeployModuleRequest
+from dimos.core.coordination.worker_messages import UndeployModuleRequest, WorkerResponse
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
@@ -270,7 +270,11 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
 def test_worker_shutdown_allows_slow_cleanup(mocker, monkeypatch):
     worker = PythonWorker()
     process = mocker.Mock()
-    remaining = 6.5
+    conn = mocker.Mock()
+    conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
+    monkeypatch.setattr(worker, "_conn", conn)
+    # A power-on still in progress at shutdown can take 20 s, then power-off takes another 20 s.
+    remaining = 40.0
 
     def join(timeout):
         nonlocal remaining
