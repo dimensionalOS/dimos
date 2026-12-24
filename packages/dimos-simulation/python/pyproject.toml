@@ -41,6 +41,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The native USD reader registers with MuJoCo on import. Wheels cover CPython
+# 3.11–3.13 on macOS and Linux x86_64.
+sim2 = [
+    "mujoco>=4; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+    "mujoco-usd>=4; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+]
+
 # The learned gaits of the Go2 (go2_legged/policy.py, mujoco/policy.py). Not a requirement:
 # onnxruntime and onnxruntime-gpu install the same files, and the application picks one.
 onnx = [
@@ -60,8 +67,14 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here.
-include = ["dimos/**/*.py", "dimos/**/*.usda", "dimos/**/*.json"]
-exclude = ["**/test_*.py", "**/conftest.py"]
+include = [
+    "dimos/**/*.py",
+    "dimos/**/*.usda",
+    "dimos/**/*.json",
+    "dimos/sim2/physics/dimsim/world.ts",
+    "dimos/sim2/physics/dimsim/deno.lock",
+]
+exclude = ["**/test_*.py", "**/conftest.py", "**/fixtures/**"]
 
 [tool.deptry]
 known_first_party = ["dimos"]
@@ -81,5 +94,6 @@ DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog"]
 # Explicit mappings also work when an optional dependency is not installed.
 eclipse-zenoh = "zenoh"
 mjcf-to-urdf = "mjcf_to_urdf"
+mujoco-usd = "mujoco"
 Pillow = "PIL"
 websocket-client = "websocket"
