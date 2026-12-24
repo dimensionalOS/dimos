@@ -37,6 +37,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+_RUN_LOG = re.compile(r"main\.jsonl(?:\.[1-9][0-9]*)?")
 # What a process outside a run logs to, and the files that its rotation leaves.
 _LOOSE_FILE = re.compile(r"dimos_\d{8}_\d{6}_(\d+)\.jsonl(\.\d+)?")
 
@@ -73,10 +74,13 @@ def _prune(log_root: Path) -> None:
                 if entry.is_dir(follow_symlinks=False):
                     if blueprint_from_run_id(entry.name) is None or path in in_use:
                         continue
-                    # A timestamped directory can belong to another application.
-                    marker = path / "main.jsonl"
-                    if marker.is_symlink() or not marker.is_file():
-                        continue
+                    # Rotation can leave only numbered backups if the writer dies.
+                    with os.scandir(path) as files:
+                        if not any(
+                            _RUN_LOG.fullmatch(file.name) and file.is_file(follow_symlinks=False)
+                            for file in files
+                        ):
+                            continue
                     stats = _changed_and_size(path)
                     if stats is not None:
                         folders.append((*stats, path))

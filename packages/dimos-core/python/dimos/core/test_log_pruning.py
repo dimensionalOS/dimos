@@ -251,9 +251,19 @@ def test_what_is_not_a_log_stays(logs: Path) -> None:
 def test_a_timestamped_directory_without_a_run_log_is_preserved(logs: Path) -> None:
     folder = logs / "20260101-120000-calibration"
     folder.mkdir()
-    poses = folder / "poses.csv"
+    poses = folder / "main.jsonl.csv"
     poses.write_text("x,y")
     _age(poses, OLD_RUN)
     _age(folder, OLD_RUN)
     prune_logs(logs)
     assert poses.read_text() == "x,y"
+
+
+def test_an_interrupted_rotation_leaves_a_prunable_run(logs: Path) -> None:
+    folder = _run_folder(logs, "20260101-000000-aaaa-rotated", age=OLD_RUN)
+    (folder / "main.jsonl").rename(folder / "main.jsonl.1")
+    _age(folder, OLD_RUN)
+
+    prune_logs(logs)
+
+    assert not folder.exists()
