@@ -1162,6 +1162,112 @@ def test_repeated_remapped_explicit_id_stays_one_object() -> None:
     assert labels[1] == "oven"
 
 
+def test_unlabeled_chair_does_not_collapse_a_remapped_explicit_id() -> None:
+    def _remap_index() -> GraphIndex:
+        index = GraphIndex()
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=0,
+                t=1.0,
+                color=_color(1.0),
+                detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+            )
+        )
+        index.mark_restored()
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=1,
+                t=2.0,
+                color=_color(2.0),
+                detections=[GraphDetection(label="oven", object_id=0)],
+            )
+        )
+        index.ingest_observation(
+            GraphObservation(
+                frame_id=2,
+                t=3.0,
+                color=_color(3.0),
+                detections=[GraphDetection(label="chair", object_id=1, center=[2.0, 0.0, 1.0])],
+            )
+        )
+        return index
+
+    unlabeled_first = _remap_index()
+    unlabeled_first.ingest_observation(
+        GraphObservation(
+            frame_id=3,
+            t=4.0,
+            color=_color(4.0),
+            detections=[
+                GraphDetection(label="chair", center=[2.05, 0.0, 1.0]),
+                GraphDetection(label="chair", object_id=1, center=[2.1, 0.0, 1.0]),
+            ],
+        )
+    )
+    explicit_first = _remap_index()
+    explicit_first.ingest_observation(
+        GraphObservation(
+            frame_id=3,
+            t=4.0,
+            color=_color(4.0),
+            detections=[
+                GraphDetection(label="chair", object_id=1, center=[2.1, 0.0, 1.0]),
+                GraphDetection(label="chair", center=[2.05, 0.0, 1.0]),
+            ],
+        )
+    )
+    assert unlabeled_first.labels()["chair"] == 2
+    assert explicit_first.labels()["chair"] == 2
+    assert len(unlabeled_first.frame_summary(3)["objects"]) == 2
+    assert len(explicit_first.frame_summary(3)["objects"]) == 2
+
+
+def test_blocked_tracker_does_not_merge_two_chairs_that_move_apart() -> None:
+    index = GraphIndex()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=0,
+            t=1.0,
+            color=_color(1.0),
+            detections=[GraphDetection(label="oven", object_id=0, center=[0.0, 0.0, 1.0])],
+        )
+    )
+    index.mark_restored()
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=1,
+            t=2.0,
+            color=_color(2.0),
+            detections=[
+                GraphDetection(label="oven", object_id=0),
+                GraphDetection(label="chair", object_id=10, center=[2.0, 0.0, 1.0]),
+            ],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=2,
+            t=3.0,
+            color=_color(3.0),
+            detections=[GraphDetection(label="chair", object_id=1, center=[2.05, 0.0, 1.0])],
+        )
+    )
+    index.ingest_observation(
+        GraphObservation(
+            frame_id=3,
+            t=4.0,
+            color=_color(4.0),
+            detections=[
+                GraphDetection(label="chair", object_id=1, center=[0.4, 0.0, 1.0]),
+                GraphDetection(label="chair", object_id=10, center=[3.6, 0.0, 1.0]),
+            ],
+        )
+    )
+    chair_ids = [int(obj["id"]) for obj in index.snapshot()["objects"] if obj["label"] == "chair"]
+    assert len(chair_ids) == 2
+    assert sorted(index.frame_summary(3)["objects"]) == sorted(chair_ids)
+
+
 def test_edge_depth_lifts_when_the_box_includes_the_last_mask_pixel() -> None:
     depth = np.zeros((8, 8), dtype=np.uint16)
     depth[4, 4] = 1500

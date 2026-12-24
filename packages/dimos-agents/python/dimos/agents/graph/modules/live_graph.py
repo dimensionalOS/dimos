@@ -600,62 +600,70 @@ class LiveGraphBuilder(Module):
         with self._lock:
             if not self._colors:
                 return None
-            color_recv, color, bound_pose = self._colors[0]
-            pose = _match_pose(self._poses, color_recv, bound_pose)
-            projected = _match_exact(self._projection_poses, float(color.ts))
-            depth = _match_exact(self._depths, float(color.ts))
-            dropped_unpaired_depth = False
-            later_projection = False
-            if depth is not None and projected is None:
-                later_projection = any(
-                    float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
-                    for item in self._projection_poses
-                )
-                waited_projection = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
-                if not later_projection and not waited_projection:
-                    return None
-            if projected is not None:
-                pose = projected
-            if pose is None:
-                later_ready = self._later_color_ready_locked()
-                # Projection pose is matched by image timestamp and can arrive
-                # after the ordinary odometry window. Keep the frame until the
-                # queue itself expires, unless a later frame can already bind.
-                aged_out = (time.monotonic() - color_recv) >= _BUFFER_MAX_AGE_S
-                if later_ready or aged_out:
-                    # This head frame cannot bind, and a later frame can.
-                    # Drop it so process_pending can advance with no more traffic.
-                    self._colors.popleft()
-                    if depth is not None:
-                        _pop_exact(self._depths, float(color.ts))
-                return None
-            if depth is not None and projected is None:
-                # Depth without its projection pose cannot be lifted safely.
-                # Keep the color frame and drop only the unmatched depth.
-                _pop_exact(self._depths, float(color.ts))
-                depth = None
-                dropped_unpaired_depth = True
-            if depth is None and not dropped_unpaired_depth:
-                _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
-                later_depth = any(
-                    float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S for item in self._depths
-                )
-                waited = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
-                if not later_depth and not waited:
-                    return None
-            self._colors.popleft()
-            if projected is not None:
-                _pop_exact(self._projection_poses, float(color.ts))
+            index = 0
+            while index < len(self._colors):
+                color_recv, color, bound_pose = self._colors[index]
+                pose = _match_pose(self._poses, color_recv, bound_pose)
+                projected = _match_exact(self._projection_poses, float(color.ts))
+                depth = _match_exact(self._depths, float(color.ts))
+                dropped_unpaired_depth = False
+                if depth is not None and projected is None:
+                    later_projection = any(
+                        float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
+                        for item in self._projection_poses
+                    )
+                    waited_projection = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                    if not later_projection and not waited_projection:
+                        index += 1
+                        continue
+                if projected is not None:
+                    pose = projected
+                if pose is None:
+                    # Projection pose is matched by image timestamp and can
+                    # arrive after the ordinary odometry window. Keep this
+                    # frame until the queue expires, and let a later ready
+                    # frame ingest without dropping it.
+                    aged_out = (time.monotonic() - color_recv) >= _BUFFER_MAX_AGE_S
+                    if aged_out:
+                        del self._colors[index]
+                        if depth is not None:
+                            _pop_exact(self._depths, float(color.ts))
+                        continue
+                    index += 1
+                    continue
+                if depth is not None and projected is None:
+                    # Depth without its projection pose cannot be lifted safely.
+                    # Keep the color frame and drop only the unmatched depth.
+                    _pop_exact(self._depths, float(color.ts))
+                    depth = None
+                    dropped_unpaired_depth = True
+                if depth is None and not dropped_unpaired_depth:
+                    later_depth = any(
+                        float(item[1].ts) > float(color.ts) + _DEPTH_TS_TOL_S
+                        for item in self._depths
+                    )
+                    waited = (time.monotonic() - color_recv) >= _DEPTH_WAIT_S
+                    if not later_depth and not waited:
+                        index += 1
+                        continue
+                del self._colors[index]
+                if projected is not None:
+                    _pop_exact(self._projection_poses, float(color.ts))
+                elif index == 0:
+                    # Keep the matched pose so a later queued color inside the
+                    # receive window can bind the same sample.
+                    _drop_older_poses(self._poses, float(pose.ts))
+                if depth is not None:
+                    _pop_exact(self._depths, float(color.ts))
+                elif index == 0:
+                    _drop_older(self._depths, float(color.ts) - _DEPTH_TS_TOL_S)
+                color_info = _pop_match(self._color_infos, float(color.ts))
+                depth_info = _pop_match(self._depth_infos, float(color.ts))
+                frame_id = self._frame_id
+                self._frame_id += 1
+                break
             else:
-                # Keep the matched pose so a later queued color inside the
-                # receive window can bind the same sample.
-                _drop_older_poses(self._poses, float(pose.ts))
-            if depth is not None:
-                _pop_exact(self._depths, float(color.ts))
-            color_info = _pop_match(self._color_infos, float(color.ts))
-            depth_info = _pop_match(self._depth_infos, float(color.ts))
-            frame_id = self._frame_id
-            self._frame_id += 1
+                return None
         color_k = (
             intrinsic_from_camera_info(color_info)
             if color_info is not None
@@ -790,14 +798,6 @@ class LiveGraphBuilder(Module):
         if self._last_ingest_mono <= 0.0:
             return False
         return (time.monotonic() - self._last_ingest_mono) < _ENRICH_INTERVAL_S
-
-    def _later_color_ready_locked(self) -> bool:
-        for recv, color, bound in list(self._colors)[1:]:
-            if _match_exact(self._projection_poses, float(color.ts)) is not None:
-                return True
-            if _match_pose(self._poses, recv, bound) is not None:
-                return True
-        return False
 
     def _rooms_enabled(self) -> bool:
         backend = (self.config.enrich_rooms_backend or "stream").strip().lower()

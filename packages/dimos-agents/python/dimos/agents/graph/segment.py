@@ -33,7 +33,9 @@ _THING_SCORE = 0.45
 DEFAULT_SEGMENTER_BACKEND = "oneformer"
 
 
-def exclusive_bbox(xs: NDArray[np.integer], ys: NDArray[np.integer]) -> tuple[int, int, int, int]:
+def exclusive_bbox(
+    xs: NDArray[np.integer[Any]], ys: NDArray[np.integer[Any]]
+) -> tuple[int, int, int, int]:
     """XYXY box whose right and bottom edges sit one past the last mask pixel."""
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
 

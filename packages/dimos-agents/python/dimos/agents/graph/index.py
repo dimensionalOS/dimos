@@ -81,16 +81,15 @@ class GraphIndex:
             claimed: set[int] = set()
             # Explicit ids in this frame stay reserved until that detection is
             # associated, so a frozen fallback cannot take a later object's id.
-            reserved = {
-                int(det.object_id)
-                for det in detections
-                if det.object_id is not None and not self._association_blocked(int(det.object_id))
-            }
+            reserved = self._reserved_ids_locked(detections)
+            claimed_explicit: set[int] = set()
             geometry_changed = False
             for det in detections:
-                oid = self._associate(det, claimed, observation, reserved)
+                oid = self._associate(det, claimed, observation, reserved, claimed_explicit)
                 if oid is None:
                     continue
+                if det.object_id is not None:
+                    claimed_explicit.add(int(det.object_id))
                 claimed.add(oid)
                 visible.append(oid)
                 kept.append(det)
@@ -661,31 +660,58 @@ class GraphIndex:
             room=det.room,
         )
 
+    def _reserved_ids_locked(self, detections: list[GraphDetection]) -> set[int]:
+        """Graph ids this frame's explicit detections still need to claim."""
+        reserved: set[int] = set()
+        for det in detections:
+            if det.object_id is None:
+                continue
+            oid = int(det.object_id)
+            remapped = self._explicit_remap.get(oid)
+            if remapped is not None and remapped in self._objects:
+                reserved.add(int(remapped))
+            elif not self._association_blocked(oid):
+                reserved.add(oid)
+        return reserved
+
+    def _owned_by_other_explicit(self, oid: int, det: GraphDetection) -> bool:
+        """True when this object already belongs to a different explicit id."""
+        if det.object_id is None:
+            return False
+        explicit = (self._objects.get(oid) or {}).get("explicit_id")
+        return explicit is not None and int(explicit) != int(det.object_id)
+
     def _associate(
         self,
         det: GraphDetection,
         claimed: set[int] | None = None,
         observation: GraphObservation | None = None,
         reserved: set[int] | None = None,
+        claimed_explicit: set[int] | None = None,
     ) -> int | None:
         taken = claimed or set()
         held = set(taken)
         if reserved:
             held.update(reserved)
+        seen_explicit = claimed_explicit if claimed_explicit is not None else set()
         blocked_explicit = False
         if det.object_id is not None:
             oid = int(det.object_id)
             remapped = self._explicit_remap.get(oid)
             if remapped is not None and remapped in self._objects:
                 if not self._association_blocked(remapped):
-                    # A remapped explicit id stays on that object, including a
-                    # second detection of the same id in this frame.
-                    return remapped
+                    # Reuse the mapped object unless another detection already
+                    # claimed it and this explicit id was not seen in the frame.
+                    if remapped not in taken or oid in seen_explicit:
+                        seen_explicit.add(oid)
+                        return remapped
+                    blocked_explicit = True
             if oid in taken:
                 # The same explicit id twice in one frame is one object.
                 return oid
             if not self._association_blocked(oid) and self._explicit_id_available(oid):
                 self._next_id = max(self._next_id, oid + 1)
+                seen_explicit.add(oid)
                 return oid
             blocked_explicit = True
         if det.center is not None:
@@ -704,6 +730,8 @@ class GraphIndex:
             candidates: list[tuple[float, int]] = []
             for oid, obj in self._objects.items():
                 if oid in held or self._association_blocked(oid):
+                    continue
+                if self._owned_by_other_explicit(oid, det):
                     continue
                 if str(obj.get("label") or "") != det.label:
                     continue
@@ -804,6 +832,8 @@ class GraphIndex:
         best_iou = _ASSOCIATE_IOU
         for oid, obj in self._objects.items():
             if oid in taken or self._association_blocked(oid):
+                continue
+            if self._owned_by_other_explicit(oid, det):
                 continue
             if str(obj.get("label") or "") != det.label:
                 continue
