@@ -21,14 +21,38 @@ const RunFile = Type.Object({
   pid: Type.Integer({ minimum: 1 }),
   blueprint: Type.String(),
   started_at: Type.String(),
+  pid_identity: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 });
 
-export function isAlive(pid: number): boolean {
+function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Match RunEntry.is_alive(), including unreaped children and pids reused after a reboot. */
+export function isRunAlive(pid: number, pidIdentity: string | null | undefined): boolean {
+  if (!isAlive(pid)) return false;
+  if (process.platform !== "linux") return true;
+  try {
+    // The kernel can truncate a command name inside a character. It may also contain spaces and parentheses.
+    const stat = readFileSync(`/proc/${pid}/stat`);
+    const fields = stat
+      .subarray(stat.lastIndexOf(")") + 1)
+      .toString("latin1")
+      .trim()
+      .split(/\s+/);
+    if (fields[0] === "Z" || fields[0] === "X") return false;
+    const startTicks = fields[19];
+    if (pidIdentity == null || startTicks === undefined) return true;
+    const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return pidIdentity === `${bootId}:${startTicks}`;
+  } catch {
+    // The process may have exited after the first check, or /proc may be restricted.
+    return isAlive(pid);
   }
 }
 
@@ -48,7 +72,7 @@ function readRun(path: string): DimosRun | null {
     pid: json.pid,
     blueprint: json.blueprint,
     startedAt: epochMs(startedAt),
-    alive: isAlive(json.pid),
+    alive: isRunAlive(json.pid, json.pid_identity),
   };
 }
 

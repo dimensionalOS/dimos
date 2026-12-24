@@ -37,6 +37,10 @@ REACHABILITY_PROBE_TIMEOUT_S = 2.0
 MAX_LINEAR_VELOCITY = 1.599
 MAX_ANGULAR_VELOCITY = 1.599
 
+# E-stop setup makes four sequential RPCs before the initial keepalive check-in.
+# Leave time for power-off and keepalive shutdown within the worker's grace period.
+CONTROL_RPC_TIMEOUT_S = 3.0
+
 # Motor power / posture command timeouts (seconds).
 POWER_ON_TIMEOUT_S = 20.0
 POWER_OFF_TIMEOUT_S = 20.0

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, RLock, Thread
@@ -203,6 +204,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
     def _fetch_tools(self, timeout: float = 60.0, interval: float = 1.0) -> list[StructuredTool]:
         result = self._try_fetch_tools(timeout=timeout, interval=interval)
+        if self._stop_event.is_set():
+            return []
         if result is None:
             raise RuntimeError(f"Failed to fetch tools from MCP server {self._server_url()}")
 
@@ -219,18 +222,35 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         return tools
 
     def _try_fetch_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + timeout
+        # A remote tools/list can be slow. Let stop release the startup RPC
+        # while the outstanding HTTP request finishes on its own thread.
+        pending: Future[dict[str, Any] | None] = Future()
 
-        while True:
+        def discover() -> None:
+            try:
+                pending.set_result(self._discover_tools(timeout, interval))
+            except BaseException as error:
+                pending.set_exception(error)
+
+        Thread(target=discover, name="Agent-discovery", daemon=True).start()
+        while not self._stop_event.is_set():
+            if wait([pending], timeout=0.1).done:
+                return pending.result()
+        return None
+
+    def _discover_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        while not self._stop_event.is_set():
             try:
                 self._mcp_request("initialize")
-                break
-            except requests.ConnectionError:
-                if time.monotonic() >= deadline:
+                if self._stop_event.is_set():
                     return None
-                time.sleep(interval)
-
-        return self._mcp_request("tools/list")
+                return self._mcp_request("tools/list")
+            except (requests.ConnectionError, requests.Timeout):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or self._stop_event.wait(min(interval, remaining)):
+                    break
+        return None
 
     def _mcp_tool_to_langchain(self, mcp_tool: dict[str, Any]) -> StructuredTool:
         name = mcp_tool["name"]
@@ -287,9 +307,11 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             self._agent_tools = []
         else:
             self._agent_tools = self._fetch_tools()
+        if self._stop_event.is_set():
+            return
         self._rebuild_agent()
         with self._lock:
-            if not self._thread.is_alive():
+            if not self._stop_event.is_set() and not self._thread.is_alive():
                 self._thread.start()
 
     def _rebuild_agent(self) -> None:

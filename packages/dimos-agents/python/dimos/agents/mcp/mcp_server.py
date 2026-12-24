@@ -73,6 +73,7 @@ app.state.sse_queues = []
 app.state.event_loop = None
 app.state.cap_registry = CapabilityRegistry()
 app.state.cap_acquire_timeout = DEFAULT_CAP_ACQUIRE_TIMEOUT
+app.state.starting_tools = set()
 
 
 def _jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
@@ -127,8 +128,28 @@ async def _handle_tools_call(
     req_id: Any, params: dict[str, Any], rpc_calls: dict[str, Any]
 ) -> dict[str, Any]:
     name = params.get("name", "")
+    info = app.state.skills_by_name.get(name)
+    if not info or not info.uses or info.lifecycle != "background":
+        return await _dispatch_tool(req_id, params, rpc_calls)
+
+    # Two concurrent RPCs can reach the worker in reverse acquisition order.
+    # Allow takeover only once the first call has handed its token to the stream.
+    starting: set[str] = app.state.starting_tools
+    if name in starting:
+        return _jsonrpc_tool_error(req_id, f"'{name}' is already starting. Retry after it returns.")
+    starting.add(name)
     try:
-        args = require_tool_arguments(params.get("arguments", {}))
+        return await _dispatch_tool(req_id, params, rpc_calls)
+    finally:
+        starting.remove(name)
+
+
+async def _dispatch_tool(
+    req_id: Any, params: dict[str, Any], rpc_calls: dict[str, Any]
+) -> dict[str, Any]:
+    name = params.get("name", "")
+    try:
+        args: dict[str, Any] = require_tool_arguments(params.get("arguments", {}))
     except ValueError as error:
         return _jsonrpc_error(req_id, -32602, str(error))
     meta = params.get("_meta") or {}

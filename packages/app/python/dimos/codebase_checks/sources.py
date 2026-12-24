@@ -74,6 +74,12 @@ def old_place_files() -> list[Path]:
     return [Path(name) for name in sorted(names) if (DIMOS_PROJECT_ROOT / name).is_file()]
 
 
+def is_test_file(file_path: Path) -> bool:
+    """A file that pytest reads: `test_*.py`, `*_test.py` or `conftest.py`."""
+    stem = file_path.stem
+    return stem.startswith("test_") or stem.endswith("_test") or stem == "conftest"
+
+
 def python_files() -> list[tuple[Path, Path]]:
     """Every first-party Python file that git does not ignore, untracked ones included.
 
