@@ -22,6 +22,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import LOG_DIR
+from dimos.core.log_viewer import is_linked_log, open_run_log
 from experimental.gateway import constants
 
 if TYPE_CHECKING:
@@ -94,7 +95,8 @@ def find(dimos_dir: Path, run_id: str) -> tuple[str, Path] | None:
     files = _run_logs(dimos_dir, list_runs(alive_only=False))
     if run_id == "latest":
         return max(files, key=itemgetter(0), default=None)
-    return next((entry for entry in files if entry[0] == run_id), None)
+    match = next((entry for entry in files if entry[0] == run_id), None)
+    return match if match is not None and not is_linked_log(match[1]) else None
 
 
 def history(dimos_dir: Path) -> list[dict[str, Any]]:
@@ -130,7 +132,7 @@ def first_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             lines = (
                 handle.read(constants.LOG_TIMESTAMP_PROBE_BYTES)
                 .decode("utf-8", "replace")
@@ -150,7 +152,7 @@ def last_time(file: Path | None) -> str | None:
     if file is None:
         return None
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             handle.seek(max(0, handle.seek(0, 2) - constants.LOG_TIMESTAMP_PROBE_BYTES))
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except OSError:
@@ -174,7 +176,7 @@ def read(
     if file is None:
         return empty
     try:
-        with file.open("rb") as handle:
+        with open(file, "rb", opener=open_run_log) as handle:
             size = handle.seek(0, 2)
             start = after if after is not None and after <= size else 0
             start = max(start, size - constants.LOG_MAX_READ_BYTES)
