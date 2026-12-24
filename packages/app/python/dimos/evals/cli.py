@@ -245,14 +245,25 @@ def _run_in_docker(
 
 @app.command("compare")
 def compare(
-    before: Path = typer.Argument(exists=True, file_okay=False, help="Run before the change"),
-    after: Path = typer.Argument(exists=True, file_okay=False, help="Run after the change"),
+    runs: list[Path] = typer.Argument(
+        metavar="BEFORE AFTER | BEFORE... vs AFTER...", help="Run folders before and after a change"
+    ),
 ) -> None:
-    """Compare two run folders: what broke, what was fixed, and what to check first."""
-    from dimos.evals.compare import compare_runs, save_answer
+    """Compare two run folders: what broke, what was fixed, and what to check first.
 
+    With several runs of each, as in run-A* vs run-B*, it says whether that can be chance.
+    """
+    from dimos.evals.compare import compare_repeats, compare_runs, save_answer
+
+    between = Path("vs")
+    if len(runs) == 2:
+        runs.insert(1, between)
+    cut = runs.index(between) if runs.count(between) == 1 else 0
+    before, after = runs[:cut], runs[cut + 1 :]
+    if not before or not after:
+        raise typer.BadParameter("put vs between the runs before and the runs after the change")
     try:
-        report = compare_runs(before, after)
+        report = compare_runs(*before, *after) if len(runs) == 3 else compare_repeats(before, after)
     except (OSError, ValueError, KeyError) as error:
         needs = "Each folder needs the results.jsonl of a run."
         raise typer.BadParameter(f"{error}. {needs}") from error

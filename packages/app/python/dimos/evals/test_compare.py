@@ -39,7 +39,10 @@ from typer.testing import CliRunner
 from dimos.cli.dimos import main as app
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
-from dimos.evals.compare import CHANCE, compare_runs
+from dimos.evals.compare import (
+    CHANCE,
+    compare_runs,
+)
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
 from dimos.evals.runner import EvalRunner

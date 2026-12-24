@@ -20,16 +20,18 @@ its readings count, where objects were before the robot moved, and what moved af
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
-from itertools import pairwise
+from itertools import chain, combinations, pairwise
 import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import sqlite3
 from typing import Any
@@ -58,8 +60,13 @@ LABEL_PX = 32  # above each picture
 JOINTS = "coordinator_joint_state"
 WAIT = "Leave the motion alone until then"
 CHANCE = "One run of each cannot rule out chance"
+NO_CASE = (
+    "Safe to keep the change? Cannot tell: the runs have no case in common, as with another suite "
+    "or renamed cases."
+)
 SIDES = "the start, BEFORE on the left and AFTER on the right"
 UNSAVED = "could not be saved in"
+SPLITS = 200_000  # ways to sort several runs into before and after; all of them up to 10 of each
 
 
 class Group(Enum):
@@ -113,14 +120,16 @@ def compare_runs(before: Path, after: Path) -> str:
     if before == after:
         raise ValueError("BEFORE and AFTER are the same folder")
     runs = _load(before), _load(after)
+    for run, cases in zip((before, after), runs, strict=True):
+        if not any(cases.values()):
+            raise ValueError(f"{run} ran no cases")
     changed = _changes(before, after)
     if not runs[0].keys() & runs[1].keys():
-        why = "the runs have no case in common, as with another suite or renamed cases"
-        return f"Safe to keep the change? Cannot tell: {why}.\n{changed}"
+        return f"{NO_CASE}\n{changed}"
     # Cases that share a finding and what to do about it are told together.
     groups: dict[Group, dict[tuple[str, ...], dict[str, Any]]] = {group: {} for group in Group}
     caveats: Counter[tuple[str, str]] = Counter()
-    photos = STATE_DIR / "evals" / "compare" / _file_name(before, after)
+    photos = STATE_DIR / "evals" / "compare" / _file_name([before], [after])
     for number, case_id in enumerate(runs[0] | runs[1], 1):
         earlier, later = (_side(run.get(case_id, {})) for run in runs)
         group, said = _compare(earlier, later)
@@ -160,28 +169,203 @@ def compare_runs(before: Path, after: Path) -> str:
     return "\n".join(report).rstrip()
 
 
-def save_answer(before: Path, after: Path, report: str) -> None:
-    """Save the report next to the later run, for a viewer that shows both runs."""
-    before, after = before.resolve(), after.resolve()
+def compare_repeats(before: list[Path], after: list[Path]) -> str:
+    """Whether the runs after a change pass more or less often than chance explains."""
+    before, after = ([run.resolve() for run in side] for side in (before, after))
+    runs = before + after
+    if len(set(runs)) < len(runs):
+        raise ValueError("a run was named twice")
+    names = dict(zip(runs, _run_names(runs), strict=True))
+    loaded = {run: _load(run) for run in sorted(runs)}  # named in another order, the same answer
+    everywhere = [id_ for id_ in loaded[runs[0]] if all(id_ in cases for cases in loaded.values())]
+    changed = _changes(before[-1], after[0])
+    if not everywhere:
+        return f"{NO_CASE}\n{changed}"
+    counted: list[dict[Path, bool | None]] = []  # for each case, whether a run passed it, if known
+    left: defaultdict[str, list[str]] = defaultdict(list)  # the cases that do not count, by reason
+    first: list[bool] = []
+    last: list[bool] = []
+    idle: list[str] = []  # the misses of a robot that did nothing
+    blind: defaultdict[str, list[str]] = defaultdict(list)  # the cases without a common setup
+    drop, look = 0.0, ""
+    for case_id in everywhere:
+        sides = {run: _side(cases[case_id], repeated=True) for run, cases in loaded.items()}
+        usual, why = _usual_start([*sides.values()])
+        if usual and not any(sides[run].start for run in before):
+            why = "no start was measured before the change"
+            if all(sides[run].gap == STILL for run in before):
+                why = f"{STILL} before the change"
+        if why:
+            blind[why].append(case_id)
+        # Not the robot's pass, unless the task takes no motion at all, as a question does.
+        moves = any((side.outcome or side.start) and side.gap != STILL for side in sides.values())
+        passed: dict[Path, bool | None] = {}
+        for run, side in sides.items():
+            good, still = side.outcome == "passed", side.gap == STILL
+            doubts = [STILL] * (still and moves) + side.late
+            why = side.said if side.fix else _names(doubts) if good else ""
+            if still and moves and not why:  # a miss wherever the objects were
+                idle.append(f"{names[run]} ({case_id})")
+            elif not why and (lacks := usual.keys() - side.start.keys()):
+                why = side.gap or f"{_names(sorted(lacks))} not seen before the robot moved"
+            if not why and (shifts := _shifts(usual, side.start)):
+                far = _names([f"{body} started {shift}" for body, shift in shifts.items()])
+                why = f"{far} from the usual place"
+            passed[run] = None if why else good
+            if why:
+                left[f"{names[run]}, {why}"].append(case_id)
+        counted.append(passed)
+        was, now = (
+            [known for run in side if (known := passed[run]) is not None]
+            for side in (before, after)
+        )
+        if not was or not now:
+            left["no results that count on both sides"].append(case_id)
+            continue
+        first += was
+        last += now
+        if (fell := sum(was) / len(was) - sum(now) / len(now)) > drop:
+            drop, look = fell, f"Check {case_id} first: {_counts(was, now)}."
+
+    verdict, reason = _judge(counted, before)
+    doubt = ", but the setup could not be compared" * bool(blind)
+    answer = "Cannot tell yet"
+    if verdict:
+        found = f"{verdict} by more than chance"
+        answer = f"{answer}: {found}{doubt}" if doubt else found.capitalize()
+    elif last and all(last) and not left:
+        answer = f"Nothing broke{doubt}"
+    counts = _counts(first, last) if first else "No case has results that count on both sides"
+    report = [f"Safe to keep the change? {answer}. {counts}.", reason]
+    older, newer = ([_began(run, loaded[run]) for run in side] for side in (before, after))
+    if len({began[:1] for began in older + newer}) == 1 and min(older) > max(newer):
+        report.insert(0, "BEFORE is newer. Check which runs came before the change.")
+    if idle:
+        report.append(f"{STILL.capitalize()} in these misses: {_names(idle)}.")
+    if look and len(counted) > 1:
+        report.append(look)
+    report.append(changed)
+    for when, repeats in (("Before", before), ("After", after)):
+        for one, other in pairwise(repeats):
+            if " -> " in (text := _changes(one, other)):
+                both, what = f"{names[one]} and {names[other]}", text.removeprefix("Changed: ")
+                report.append(f"{when} the change, {both} differ too: {what}")
+                break
+    for title, whys in (("The setup could not be compared", blind), ("Left out", left)):
+        report += [f"{title}: {why} ({_names(ids)})." for why, ids in whys.items()]
+    others = dict.fromkeys(
+        id_ for cases in loaded.values() for id_ in cases if id_ not in everywhere
+    )
+    if others:
+        report.append(f"Not in every run, so not compared: {_names([*others])}.")
+    return "\n".join(report)
+
+
+def _judge(cases: list[dict[Path, bool | None]], before: list[Path]) -> tuple[str, str]:
+    """Whether the runs after the change did better or worse than chance explains, and why.
+
+    If the change did nothing, any of the runs could have come before it. So this counts in how
+    many ways to sort them into before and after the gap in passes is as large. Whole runs are
+    sorted, since a bumped camera spoils every case of a run.
+    """
+    size, total = len(before), len(cases[0])
+    if min(size, total - size) < 3:
+        return "", "It takes at least three runs on each side."
+    # What does not count (None) is counted against a verdict, so that none can come from it.
+    against = ", counting what was left out against it" * any(
+        None in case.values() for case in cases
+    )
+    ways, sample = math.comb(total, size), ""
+    earlier = set(before)
+    later = cases[0].keys() - earlier
+    for verdict, change, lower in (("better", "gain", earlier), ("worse", "loss", later)):
+        size = len(lower)
+        passes = {
+            run: sum((run in lower) if (known := case[run]) is None else known for case in cases)
+            for run in cases[0]
+        }
+        values, real = list(passes.values()), sum(passes[run] for run in lower)
+        if real * total >= sum(values) * size:
+            continue  # no gain, or no loss
+        splits: Iterable[Sequence[int]] = combinations(values, size)
+        if ways > SPLITS:  # the real one, and others at random
+            draw, ways, sample = random.Random(0), SPLITS, "random "
+            # Sample the same side in the same order after swapping sides or renaming folders.
+            values.sort()
+            splits = chain([[real]], (draw.sample(values, size) for _ in range(ways - 1)))
+        as_large = sum(passed <= real for passed in map(sum, splits))
+        if 20 * as_large <= ways:
+            sorts = (
+                f"{as_large:,} of {ways:,} {sample}ways to sort these runs into before and after"
+            )
+            return verdict, f"As large a {change} comes up in only {sorts}{against}."
+    more = "To find out, make more new runs and compare only those."
+    return "", f"This can be chance{against}. {more}"
+
+
+def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
+    """Where each object started in most of the runs, or why there is no such place."""
+    # A robot that did nothing missed wherever the objects were.
+    sides = [side for side in sides if side.gap != STILL] or sides
+    # An unknown outcome need not hide a measured starting position.
+    starts = [side.start for side in sides if side.start and (not side.fix or not side.outcome)]
+    if not starts:
+        unseen = "no object was seen before the robot moved" * any(side.seen for side in sides)
+        return {}, next((side.gap for side in sides if side.gap), unseen)
+    usual: dict[str, Transform] = {}
+    for body in dict.fromkeys(chain(*starts, *(side.graded for side in sides))):
+        places = [{body: start[body]} for start in starts if body in start]
+        alike = [sum(not _shifts(place, other) for other in places) for place in places]
+        if 2 * max(alike, default=0) > len(sides):  # an unknown start is not at this place
+            # If several places have as many, the names of the runs must not choose.
+            usual |= max(
+                zip(alike, places, strict=True),
+                key=lambda one: (
+                    one[0],
+                    one[1][body].translation.to_tuple(),
+                    one[1][body].rotation.to_tuple(),
+                ),
+            )[1]
+        elif 2 * len(places) > len(sides):
+            return {}, f"{body} started in different places"  # as if it was placed by hand
+        elif any(body in side.graded for side in sides):
+            return {}, f"few runs show where {body} started"
+    return usual, "" if usual else "no object was seen at the start of most runs"
+
+
+def _counts(was: list[bool], now: list[bool]) -> str:
+    return f"{sum(was)} of {len(was)} passed before, {sum(now)} of {len(now)} after"
+
+
+def save_answer(before: list[Path], after: list[Path], report: str) -> None:
+    """Save the report next to the last run, for a viewer that shows these runs."""
+    before, after = ([run.resolve() for run in side] for side in (before, after))
+    runs, cut = before + after, len(before)
     # Others may read it, on other computers.
-    texts = report, str(before), str(after)
-    report, *folders = (text.replace(str(Path.home()), "~") for text in texts)
-    # A viewer knows runs by their names, but another benchmark can give all of its runs the same.
-    names = folders if before.name == after.name else [before.name, after.name]
+    texts = report, *map(str, runs), *_run_names(runs)
+    report, *names = (text.replace(str(Path.home()), "~") for text in texts)
+    folders, names = names[: len(runs)], names[len(runs) :]
     lines = report.splitlines()
     answer = " ".join(lines[: 1 + lines[0].startswith("BEFORE")])  # with the warning about a swap
-    path = after.parent / "compare" / f"{_file_name(before, after)}.json"
+    path = after[-1].parent / "compare" / f"{_file_name(before, after)}.json"
     path.parent.mkdir(exist_ok=True)
     partial = path.with_suffix(".tmp")
-    saved = {"before": names[:1], "after": names[1:], "folders": folders}
+    saved = {"before": names[:cut], "after": names[cut:], "folders": folders}
     partial.write_text(json.dumps(saved | {"answer": answer, "report": report}))
     partial.replace(path)  # at once, so that nobody reads half an answer
 
 
-def _file_name(before: Path, after: Path) -> str:
-    """The name of what is saved about two runs, also if other runs have the same names."""
-    tag = hashlib.sha256(f"{before}\n{after}".encode()).hexdigest()[:8]
-    return f"{before.name}_{after.name}_{tag}"
+def _run_names(runs: list[Path]) -> list[str]:
+    """What a viewer calls them. Another benchmark can give all runs one name: then, whole paths."""
+    names = [run.name for run in runs]
+    return names if len({*names}) == len(names) else [str(run) for run in runs]
+
+
+def _file_name(before: list[Path], after: list[Path]) -> str:
+    """The name of what is saved about these runs, also if other runs have the same names."""
+    sides = (" ".join(map(str, side)) for side in (before, after))
+    tag = hashlib.sha256("\n".join(sides).encode()).hexdigest()[:8]
+    return f"{before[0].name}_{after[-1].name}_{tag}"
 
 
 def _block(cases: dict[str, dict[str, list[str]]]) -> list[str]:
@@ -241,15 +425,16 @@ def _load(run_dir: Path) -> dict[str, dict[str, Any]]:
     with suppress(json.JSONDecodeError):  # cut off, if the run was killed or the disk was full
         done.append(json.loads(last))
     rows = {row["case_id"]: row for row in done}
-    if not rows:
-        raise ValueError(f"{run_dir} ran no cases")
     for row in rows.values():
         if row.get("recording"):
             row["recording"] = (run_dir / row["recording"]).resolve()
     manifest = run_dir / "manifest.json"
     selection = json.loads(manifest.read_text()).get("selection") if manifest.exists() else None
     # A run that was stopped did not get to every case, and the other may not have either.
-    return {case_id: {} for case_id in (selection or {}).get("case_ids", ())} | rows
+    cases = {case_id: {} for case_id in (selection or {}).get("case_ids", ())} | rows
+    if not cases:
+        raise ValueError(f"{run_dir} ran no cases")
+    return cases
 
 
 def _began(run: Path, cases: dict[str, dict[str, Any]]) -> str:
@@ -262,21 +447,24 @@ def _began(run: Path, cases: dict[str, dict[str, Any]]) -> str:
     return run.name[:19] if re.match(r"run-\d{8}-\d{6}", run.name) else ""
 
 
-def _side(row: dict[str, Any]) -> _Side:
+def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
     """How one run of a case ended, from its line in the results and from its recording."""
     if not row:
         return _Side("", "not run", "run this case both times.")
     answer, path = row.get("operator_answer"), row.get("recording", "")
     if answer == OperatorAnswer.UNKNOWN:
-        return _Side("", "not measured, the operator couldn't tell", "run it again.")
-    if row["error"]:
+        side = _Side("", "not measured, the operator couldn't tell", "run it again.")
+        if not repeated or not path:
+            return side
+    elif row["error"]:
         said = f"not measured, an error stopped it: {' '.join(row['error'].split())}"
         return _Side("", said, "clear the error, then run it again.")
-    helped = answer == OperatorAnswer.WITH_HELP
-    outcome = "finished with help" if helped else "passed" if row["passed"] else "missed"
-    score = min(row["score"], 0.99)  # a near miss is no full score
-    part = f" (score {score:.2f})" if not row["passed"] and score >= 0.005 else ""
-    side = _Side(outcome, outcome + (", the operator said" if answer else part))
+    else:
+        helped = answer == OperatorAnswer.WITH_HELP
+        outcome = "finished with help" if helped else "passed" if row["passed"] else "missed"
+        score = min(row["score"], 0.99)  # a near miss is no full score
+        part = f" (score {score:.2f})" if not row["passed"] and score >= 0.005 else ""
+        side = _Side(outcome, outcome + (", the operator said" if answer else part))
     if path is None:
         return side  # a question about an old recording, which has no robot and no setup
     needed = bool(row.get("graded_bodies"))
@@ -284,7 +472,7 @@ def _side(row: dict[str, Any]) -> _Side:
     try:
         if path:
             with SqliteStore(path=path, read_only=True) as store:
-                why = _read(store, row, side)
+                why = _read(store, row, side, photos=not repeated)
             more = "its recording covers more than this case (attach=True)"
             problem = more if row.get("attached") else ""
             needed = False
@@ -299,10 +487,10 @@ def _side(row: dict[str, Any]) -> _Side:
     if why and not answer:
         side.said = f"not measured, {_names(why)}"
         side.fix = "check tracking or the recording, then run it again."
-    return _Side(outcome, side.said, side.fix, gap=problem) if problem else side
+    return _Side(side.outcome, side.said, side.fix, gap=problem) if problem else side
 
 
-def _read(store: SqliteStore, row: dict[str, Any], side: _Side) -> list[str]:
+def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) -> list[str]:
     """Add what the recording shows, and return why the score may not rest on it."""
     records, states = (
         list(store.streams[name]) if name in store.streams else []
@@ -319,7 +507,8 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side) -> list[str]:
         side.gap = "the computer's clock was set back during the recording"
     moved = math.nan if side.gap else began
     # Use the first quarter second as a fallback for cameras that start after the joints.
-    _look(store, max(both[0] + MOVE_WINDOW_S, moved), side.views)
+    if photos:
+        _look(store, max(both[0] + MOVE_WINDOW_S, moved), side.views)
     seen: dict[str, dict[int, Transform]] = {}
     for index, record in enumerate(records):
         for pose in record.data.transforms:
@@ -514,15 +703,19 @@ def _save_photo(path: Path, *sides: _Side) -> list[str]:
     return [SIDES, str(path)]
 
 
+def _shifts(starts: dict[str, Transform], others: dict[str, Transform]) -> dict[str, str]:
+    """The objects that started elsewhere in the other run, and how far."""
+    return {
+        body: far
+        for body, start in starts.items()
+        if body in others and (far := _amount(_apart(start, others[body]), SAME_PLACE))
+    }
+
+
 def _compare(earlier: _Side, later: _Side) -> tuple[Group, dict[str, list[str]]]:
     """The group a case belongs to, and what to say about it."""
     was, now = earlier.outcome == "passed", later.outcome == "passed"
-    both = {
-        body: _apart(start, later.start[body])
-        for body, start in earlier.start.items()
-        if body in later.start
-    }
-    moved = {body: far for body, shift in both.items() if (far := _amount(shift, SAME_PLACE))}
+    both, moved = earlier.start.keys() & later.start.keys(), _shifts(earlier.start, later.start)
     if moved:
         # Told on the line of the run that missed, or of the later one if both ended alike.
         missed, reference = (earlier, "later") if now and not was else (later, "earlier")
