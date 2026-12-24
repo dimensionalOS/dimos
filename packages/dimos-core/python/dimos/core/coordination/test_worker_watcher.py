@@ -462,3 +462,32 @@ def test_workers_receive_shutdown_before_waiting_for_the_last_write(
     mocker.patch.object(watcher._thread, "join", side_effect=wait_for_state)
     manager.stop()
     assert joined == [True]
+
+
+def test_dead_workers_blocked_send_cannot_hold_up_healthy_worker_shutdown(
+    manager: WorkerManagerPython, mocker: MockerFixture
+) -> None:
+    manager.start()
+    manager.add_workers(2)
+    dead, healthy = manager.workers
+    assert dead._conn is not None
+    blocked, resume = threading.Event(), threading.Event()
+
+    def stalled_send(payload: bytes) -> None:
+        blocked.set()
+        assert resume.wait(10)
+        raise BrokenPipeError
+
+    mocker.patch.object(dead._conn, "send_bytes", side_effect=stalled_send)
+    mocker.patch.object(python_worker, "DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deployment = pool.submit(dead.deploy_module, SimpleModule)
+        try:
+            assert blocked.wait(5)
+            _kill(dead)
+            pool.submit(manager.stop).result(timeout=5)
+            assert healthy.pid is None
+        finally:
+            resume.set()
+        with pytest.raises(BrokenPipeError):
+            deployment.result(timeout=5)

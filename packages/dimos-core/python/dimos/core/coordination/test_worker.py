@@ -275,7 +275,7 @@ def test_worker_shutdown_allows_slow_cleanup(
     process = mocker.Mock()
     conn = mocker.Mock()
     if pipe == "busy":
-        lock = mocker.Mock()
+        lock = mocker.MagicMock()
         lock.acquire.return_value = False
         monkeypatch.setattr(worker, "_lock", lock)
     elif pipe == "closed":
@@ -300,6 +300,41 @@ def test_worker_shutdown_allows_slow_cleanup(
     process.kill.assert_not_called()
     process.close.assert_called_once_with()
     assert worker.pid is None
+
+
+def test_shutdown_waits_for_the_reader_before_closing_a_busy_pipe(mocker: MockerFixture) -> None:
+    worker = PythonWorker()
+    conn = mocker.Mock()
+    worker._conn = conn
+    process = mocker.Mock()
+    worker._process = process
+    process.is_alive.return_value = False
+    closed = threading.Event()
+    conn.close.side_effect = closed.set
+    mocker.patch("dimos.core.coordination.python_worker.DEFAULT_THREAD_JOIN_TIMEOUT", 0)
+    with worker._lock:
+        worker.shutdown()
+        conn.close.assert_not_called()
+    assert closed.wait(5)
+    conn.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError, EOFError, ConnectionResetError])
+def test_console_detach_continues_after_worker_exit(
+    mocker: MockerFixture, error: type[Exception]
+) -> None:
+    manager = WorkerManagerPython(global_config)
+    first, second = PythonWorker(), PythonWorker()
+    manager._workers = [first, second]
+    conn = mocker.Mock()
+    first._conn = conn
+    conn.recv_bytes.side_effect = error
+    redirect = mocker.patch.object(second, "suppress_console")
+    try:
+        manager.suppress_console()
+        redirect.assert_called_once_with()
+    finally:
+        manager.stop()
 
 
 def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_manager):
