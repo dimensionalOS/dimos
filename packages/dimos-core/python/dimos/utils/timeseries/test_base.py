@@ -13,12 +13,18 @@
 # limitations under the License.
 """Tests for TimeSeriesStore implementations."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from pytest_mock import MockerFixture
 from reactivex import operators as ops
 
 from dimos.types.timestamped import Timestamped
+from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 from dimos.utils.timeseries.base import TimeSeriesStore
 from dimos.utils.timeseries.inmemory import InMemoryStore
 
@@ -388,3 +394,109 @@ class TestCollectionAPI:
         # [2.0, 4.0) should include b, c
         result = store.slice_by_time(2.0, 4.0)
         assert result == [SampleData("b", 2.0), SampleData("c", 3.0)]
+
+
+@pytest.mark.parametrize("backend", ["memory", "pickle"])
+def test_absolute_window_skips_first_timestamp_and_excludes_end(
+    backend: str, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    store: TimeSeriesStore[SampleData] = (
+        InMemoryStore() if backend == "memory" else LegacyPickleStore(tmp_path)
+    )
+    store.save(SampleData("a", 10.0), SampleData("b", 10.4), SampleData("c", 10.6))
+    spy = mocker.spy(store, "first_timestamp")
+
+    assert [item.value for _, item in store.iterate_items(from_timestamp=10.4, duration=0.2)] == [
+        "b"
+    ]
+    assert spy.call_count == 0
+
+
+@pytest.mark.parametrize("backend", ["memory", "pickle"])
+def test_empty_loop_completes_and_nonempty_loop_repeats(backend: str, tmp_path: Path) -> None:
+    store: TimeSeriesStore[SampleData] = (
+        InMemoryStore() if backend == "memory" else LegacyPickleStore(tmp_path)
+    )
+    store.save(SampleData("later", 20), SampleData("selected", 10))
+    # Exercise both public readers, including pickle files saved out of timestamp order.
+    looped = store.iterate_ts if isinstance(store, LegacyPickleStore) else store.iterate_items
+    # Bound the number of reads so a regression cannot hang the test suite.
+    real_iter_items = store._iter_items
+    scans = 0
+
+    def bounded_iter_items(
+        start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, SampleData]]:
+        nonlocal scans
+        scans += 1
+        assert scans <= 2, "repeated empty scan"
+        return real_iter_items(start=start, end=end)
+
+    expected_all = (
+        [(20, SampleData("later", 20)), (10, SampleData("selected", 10))]
+        if backend == "pickle"
+        else [(10, SampleData("selected", 10)), (20, SampleData("later", 20))]
+    )
+    expected_seek_zero = [expected_all[0]] if backend == "pickle" else expected_all
+    expected_duration_only = expected_all if backend == "pickle" else [expected_all[0]]
+
+    with patch.object(store, "_iter_items", side_effect=bounded_iter_items):
+        assert list(looped()) == expected_all
+        assert scans == 1
+
+        scans = 0
+        assert list(looped(seek=0)) == expected_seek_zero
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(duration=1)) == expected_duration_only
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(seek=0, duration=1)) == [expected_all[0]]
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(from_timestamp=110, loop=True)) == []
+        assert scans == 1
+
+        scans = 0
+        assert list(looped(seek=100, loop=True)) == []
+        assert scans == 2
+
+        scans = 0
+        assert list(looped(duration=0, loop=True)) == []
+        assert scans == 0
+
+        scans = 0
+        assert list(looped(seek=0, duration=0, loop=True)) == []
+        assert scans == 0
+
+        scans = 0
+        assert list(looped(from_timestamp=20, duration=0, loop=True)) == []
+        assert scans == 0
+
+    assert list(looped(from_timestamp=10, duration=1)) == [(10, SampleData("selected", 10))]
+    selection = looped(from_timestamp=10, duration=1, loop=True)
+    assert [ts for ts, _ in islice(selection, 3)] == [10, 10, 10]
+
+
+@pytest.mark.parametrize("backend", ["memory", "pickle"])
+def test_adjacent_clips_and_timestamp_ties(backend: str, tmp_path: Path) -> None:
+    store: TimeSeriesStore[SampleData] = (
+        InMemoryStore() if backend == "memory" else LegacyPickleStore(tmp_path)
+    )
+    origin = 1_700_000_000.0
+    store.save(
+        SampleData("a", origin),
+        SampleData("b1", origin + 0.4),
+        SampleData("b2", origin + 0.4),
+        SampleData("c", origin + (0.4 + 0.2)),
+    )
+    reader = store.iterate_ts if isinstance(store, LegacyPickleStore) else store.iterate_items
+
+    assert [item.value for _, item in reader(duration=0.4)] == ["a"]
+    assert [item.value for _, item in reader(seek=0.0, duration=0.4)] == ["a"]
+    assert [item.value for _, item in reader(seek=0.4, duration=0.2)] == ["b1", "b2"]
+    assert [item.value for _, item in reader(seek=0.4 + 0.2, duration=0.2)] == ["c"]
+    assert list(reader(seek=0.4, duration=0.0, loop=True)) == []

@@ -23,6 +23,11 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from dimos.core.resource import CompositeResource
 from dimos.memory.codecs.base import Codec, codec_id
 from dimos.memory.notifier.subject import SubjectNotifier
+from dimos.memory.observationstore.base import (
+    iter_first_ts,
+    iter_has_timestamp_outside,
+    iter_time_bounds,
+)
 from dimos.memory.type.filter import PredicateFilter
 from dimos.memory.type.observation import _UNLOADED
 
@@ -40,6 +45,16 @@ if TYPE_CHECKING:
     from dimos.memory.vectorstore.base import VectorStore
 
 T = TypeVar("T")
+
+
+def _needs_snapshot(query: StreamQuery) -> bool:
+    return (
+        query.search_vec is not None
+        or query.search_text is not None
+        or query.limit_val is not None
+        or bool(query.offset_val)
+        or any(isinstance(query_filter, PredicateFilter) for query_filter in query.filters)
+    )
 
 
 class Backend(CompositeResource, Generic[T]):
@@ -266,6 +281,26 @@ class Backend(CompositeResource, Generic[T]):
             return sum(1 for _ in self._iterate_snapshot(query))
         self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
+
+    def first_ts(self, query: StreamQuery | None = None) -> float | None:
+        if query is not None and _needs_snapshot(query):
+            return iter_first_ts(self._iterate_snapshot(query))
+        if query is not None:
+            self.metadata_store.warn_if_unposed(query)
+        return self.metadata_store.first_ts(query)
+
+    def time_bounds(self, query: StreamQuery) -> tuple[float, float] | None:
+        if _needs_snapshot(query):
+            return iter_time_bounds(self._iterate_snapshot(query))
+        self.metadata_store.warn_if_unposed(query)
+        return self.metadata_store.time_bounds(query)
+
+    def has_timestamp_outside(self, ts: float, query: StreamQuery | None = None) -> bool:
+        if query is not None and _needs_snapshot(query):
+            return iter_has_timestamp_outside(self._iterate_snapshot(query), ts)
+        if query is not None:
+            self.metadata_store.warn_if_unposed(query)
+        return self.metadata_store.has_timestamp_outside(ts, query)
 
     def serialize(self) -> dict[str, Any]:
         """Serialize the fully-resolved backend config to a dict."""
