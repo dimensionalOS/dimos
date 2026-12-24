@@ -38,7 +38,7 @@ discovery keeps working — on hosts where the SDK isn't installed.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import field
 import time
 from typing import Any
@@ -84,6 +84,17 @@ from dimos.protocol.tf.static_tf_publisher import StaticTfPublisher, StaticTfPub
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+
+async def _run_setup_command(command: Callable[[], None]) -> None:
+    # Cancelling to_thread leaves the SDK call running. Let it finish before
+    # teardown reverses the command and releases the lease.
+    pending = asyncio.create_task(asyncio.to_thread(command))
+    try:
+        await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        await pending
+        raise
 
 
 class SpotHighLevelConfig(StaticTfPublisherConfig):
@@ -259,14 +270,18 @@ class SpotHighLevel(StaticTfPublisher):
 
             if self.config.power_on_at_start:
                 logger.info("Powering on Spot motors")
-                await asyncio.to_thread(self._robot.power_on, timeout_sec=POWER_ON_TIMEOUT_S)
+                await _run_setup_command(
+                    lambda: self._robot.power_on(timeout_sec=POWER_ON_TIMEOUT_S)
+                )
 
             if self.config.stand_at_start:
                 logger.info("Standing Spot")
-                await asyncio.to_thread(
-                    blocking_stand, self._command_client, timeout_sec=STAND_TIMEOUT_S
-                )
-                self._standing = True
+
+                def stand() -> None:
+                    blocking_stand(self._command_client, timeout_sec=STAND_TIMEOUT_S)
+                    self._standing = True
+
+                await _run_setup_command(stand)
 
             self._image_task = asyncio.create_task(self._poll_images())
             self._odom_task = asyncio.create_task(self._poll_odom())
