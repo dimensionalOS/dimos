@@ -80,10 +80,10 @@ unitree-fetch-aes-key --email <email> --device-type Go2 --sn <serial>
 
 Add `--region cn` if the robot was bound with the Mainland China app.
 
-Set the printed key, or put it in `.env`:
+Put the printed key in `.env`:
 
 ```bash
-export GO2CONNECTION__AES_128_KEY=<key>
+GO2CONNECTION__AES_128_KEY=<key>
 ```
 
 ### Pre-flight checks
@@ -97,7 +97,7 @@ ping $ROBOT_IP
 
 3. The Unitree app is disconnected. The Go2 accepts one WebRTC client: with the app connected, dimOS fails with `RobotBusyError`.
 
-4. The robot has room to stand. It stands up when dimOS connects and lies down on Ctrl-C.
+4. The robot has room to stand. It stands up when dimOS connects. Ctrl-C makes it lie down, but only if the connection is still up.
 
 ### Ready to run dimOS
 
