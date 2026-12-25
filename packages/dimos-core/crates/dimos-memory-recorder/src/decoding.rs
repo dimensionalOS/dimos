@@ -15,17 +15,14 @@
 use anyhow::{Context, Result};
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::lcm_msgs::geometry_msgs::{
-    PointStamped, PoseStamped, PoseWithCovarianceStamped, TwistStamped, TwistWithCovarianceStamped,
-    WrenchStamped,
+    PointStamped, PoseStamped, TwistStamped, WrenchStamped,
 };
 use dimos_module::lcm_msgs::nav_msgs::{OccupancyGrid, Odometry, Path};
 use dimos_module::lcm_msgs::sensor_msgs::{
     CameraInfo, CompressedImage, Image, Imu, JointState, Joy, PointCloud2,
 };
 use dimos_module::lcm_msgs::tf2_msgs::TFMessage;
-use dimos_module::lcm_msgs::vision_msgs::{
-    Detection2D, Detection2DArray, Detection3D, Detection3DArray,
-};
+use dimos_module::lcm_msgs::vision_msgs::{Detection2DArray, Detection3D, Detection3DArray};
 
 use crate::{Codec, StreamConfig, IMAGE_PAYLOAD_TYPE};
 
@@ -137,13 +134,7 @@ fn source_timestamp(payload_type: &str, data: &[u8], reception_ts: f64) -> Resul
     let (sec, nsec) = match payload_type {
         "dimos.msgs.geometry_msgs.PointStamped.PointStamped" => stamped!(PointStamped),
         "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped" => stamped!(PoseStamped),
-        "dimos.msgs.geometry_msgs.PoseWithCovarianceStamped.PoseWithCovarianceStamped" => {
-            stamped!(PoseWithCovarianceStamped)
-        }
         "dimos.msgs.geometry_msgs.TwistStamped.TwistStamped" => stamped!(TwistStamped),
-        "dimos.msgs.geometry_msgs.TwistWithCovarianceStamped.TwistWithCovarianceStamped" => {
-            stamped!(TwistWithCovarianceStamped)
-        }
         "dimos.msgs.geometry_msgs.WrenchStamped.WrenchStamped" => stamped!(WrenchStamped),
         "dimos.msgs.nav_msgs.LineSegments3D.LineSegments3D" | "dimos.msgs.nav_msgs.Path.Path" => {
             stamped!(Path)
@@ -156,7 +147,6 @@ fn source_timestamp(payload_type: &str, data: &[u8], reception_ts: f64) -> Resul
         "dimos.msgs.sensor_msgs.JointState.JointState" => stamped!(JointState),
         "dimos.msgs.sensor_msgs.Joy.Joy" => stamped!(Joy),
         "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2" => stamped!(PointCloud2),
-        "dimos.msgs.vision_msgs.Detection2D.Detection2D" => stamped!(Detection2D),
         "dimos.msgs.vision_msgs.Detection2DArray.Detection2DArray" => {
             stamped!(Detection2DArray)
         }
