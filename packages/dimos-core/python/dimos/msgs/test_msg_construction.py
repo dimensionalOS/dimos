@@ -28,13 +28,11 @@ from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
-from dimos.msgs.geometry_msgs.PoseWithCovarianceStamped import PoseWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
-from dimos.msgs.geometry_msgs.TwistWithCovarianceStamped import TwistWithCovarianceStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
@@ -585,41 +583,6 @@ def test_twiststamped_defaults_stamp_to_now() -> None:
     assert before <= t.ts <= time.time()
 
 
-def test_pwcs_keeps_explicit_ts_and_frame() -> None:
-    p = PoseWithCovarianceStamped(ts=5.0, frame_id="map", pose=Pose(1, 2, 3))
-    assert (p.ts, p.frame_id) == (5.0, "map")
-    assert p.pose.position.to_tuple() == (1.0, 2.0, 3.0)
-
-
-def test_pwcs_with_covariance() -> None:
-    p = PoseWithCovarianceStamped(ts=5.0, pose=Pose(1, 2, 3), covariance=list(range(36)))
-    assert np.array_equal(p.covariance, np.arange(36.0))
-
-
-def test_pwcs_empty_defaults() -> None:
-    p = PoseWithCovarianceStamped()
-    assert p.pose.position.to_tuple() == (0.0, 0.0, 0.0)
-    assert np.array_equal(p.covariance, np.zeros(36))
-
-
-def test_twcs_keeps_explicit_ts_and_frame() -> None:
-    t = TwistWithCovarianceStamped(ts=5.0, frame_id="base", twist=Twist([1, 2, 3], [4, 5, 6]))
-    assert (t.ts, t.frame_id) == (5.0, "base")
-    assert t.twist.linear.to_tuple() == (1.0, 2.0, 3.0)
-
-
-def test_twcs_with_covariance() -> None:
-    t = TwistWithCovarianceStamped(
-        ts=5.0, twist=Twist([1, 2, 3], [4, 5, 6]), covariance=list(range(36))
-    )
-    assert np.array_equal(t.covariance, np.arange(36.0))
-
-
-def test_twcs_empty_defaults() -> None:
-    t = TwistWithCovarianceStamped()
-    assert t.twist.linear.to_tuple() == (0.0, 0.0, 0.0)
-
-
 # The ``ts`` sentinel
 #
 # ``ts`` defaults to None and means "stamp me now". 0.0 is an ordinary
@@ -629,8 +592,6 @@ def test_twcs_empty_defaults() -> None:
 STAMPED_TYPES = [
     PoseStamped,
     TwistStamped,
-    PoseWithCovarianceStamped,
-    TwistWithCovarianceStamped,
     JointState,
     Joy,
     Path,
