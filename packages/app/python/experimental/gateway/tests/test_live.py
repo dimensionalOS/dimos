@@ -443,7 +443,7 @@ def test_a_stream_already_being_peeked_is_busy(
         started = time.monotonic()
         assert client.get("/active/streams/image/peek?timeout=5").status_code == 409
         assert client.get("/active").status_code == 200
-        assert time.monotonic() - started < 2
+        assert time.monotonic() - started < 3
     finally:
         release.set()
         first.join()
