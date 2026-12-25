@@ -32,11 +32,13 @@ def save_client(monkeypatch, mocker, tmp_path, request):
     cli = tmp_path / "rerun"
     cli.write_text(
         f"#!{sys.executable}\n"
-        "import pathlib, signal, sys\n"
+        "import pathlib, sys, time\n"
         "path = pathlib.Path(sys.argv[sys.argv.index('--save') + 1])\n"
         "try:\n"
         "    path.write_text('ready')\n"
-        "    signal.pause()\n"
+        # signal.pause() would sleep through a SIGINT that lands just before it.
+        "    while True:\n"
+        "        time.sleep(0.1)\n"
         "except KeyboardInterrupt:\n"
         "    path.write_text('flushed')\n"
     )
