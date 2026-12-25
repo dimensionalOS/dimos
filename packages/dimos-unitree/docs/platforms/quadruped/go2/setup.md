@@ -80,7 +80,7 @@ unitree-fetch-aes-key --email <email> --device-type Go2 --sn <serial>
 
 Add `--region cn` if the robot was bound with the Mainland China app.
 
-Put the printed key in `.env`:
+Put the printed key in `.env`, in the folder where you run `dimos`:
 
 ```bash
 GO2CONNECTION__AES_128_KEY=<key>
