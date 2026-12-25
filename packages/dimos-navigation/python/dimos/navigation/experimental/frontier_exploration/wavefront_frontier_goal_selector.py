@@ -39,6 +39,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.navigation.spec import cancel_goal
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.transform_utils import get_distance
 
@@ -150,6 +151,7 @@ class WavefrontFrontierExplorer(Module):
         self.exploration_active = False
         self.exploration_thread: threading.Thread | None = None
         self.stop_event = threading.Event()
+        self._goal_lock = threading.RLock()
 
     @rpc
     def start(self) -> None:
@@ -715,10 +717,10 @@ class WavefrontFrontierExplorer(Module):
             return False
 
         self.exploration_active = True
-        self.stop_event.clear()
 
         # Start exploration thread
         self.exploration_thread = threading.Thread(target=self._exploration_loop, daemon=True)
+        self.stop_event.clear()
         self.exploration_thread.start()
 
         logger.info("Started autonomous frontier exploration")
@@ -732,30 +734,19 @@ class WavefrontFrontierExplorer(Module):
         Returns:
             bool: True if exploration was stopped, False if not exploring
         """
-        if not self.exploration_active:
-            return False
+        with self._goal_lock:
+            if not self.exploration_active:
+                return False
+            thread = self.exploration_thread
+            self.stop_event.set()
+            self.exploration_active = False
+            self.no_gain_counter = 0
+            self.goal_reached_event.set()
+            if self.latest_odometry is not None:
+                self.goal_request.publish(cancel_goal("world"))
 
-        self.exploration_active = False
-        self.no_gain_counter = 0  # Reset counter when exploration stops
-        self.stop_event.set()
-
-        # Only join if we're NOT being called from the exploration thread itself
-        if (
-            self.exploration_thread
-            and self.exploration_thread.is_alive()
-            and threading.current_thread() != self.exploration_thread
-        ):
-            self.exploration_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
-
-        # Publish current location as goal to stop the robot.
-        if self.latest_odometry is not None:
-            goal = PoseStamped(
-                position=self.latest_odometry.position,
-                orientation=self.latest_odometry.orientation,
-                frame_id="world",
-                ts=self.latest_odometry.ts,
-            )
-            self.goal_request.publish(goal)
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
         logger.info("Stopped autonomous frontier exploration")
         return True
@@ -775,12 +766,15 @@ class WavefrontFrontierExplorer(Module):
         try:
             self._run_exploration_loop()
         finally:
-            self.stop_tool("begin_exploration")
+            with self._goal_lock:
+                if threading.current_thread() is self.exploration_thread:
+                    self.stop_tool("begin_exploration")
 
     def _run_exploration_loop(self) -> None:
         """Main exploration loop running in separate thread."""
         # Track number of goals published
         goals_published = 0
+        thread = threading.current_thread()
         consecutive_failures = 0
         max_consecutive_failures = 10  # Allow more attempts before giving up
 
@@ -809,19 +803,23 @@ class WavefrontFrontierExplorer(Module):
                 goal_msg.frame_id = "world"
                 goal_msg.ts = self.latest_costmap.ts
 
-                self.goal_request.publish(goal_msg)
+                with self._goal_lock:
+                    # A search can outlive both stop and a subsequent restart.
+                    if self.stop_event.is_set() or thread is not self.exploration_thread:
+                        return
+                    self.goal_reached_event.clear()
+                    self.goal_request.publish(goal_msg)
                 logger.info(f"Published frontier goal: ({goal.x:.2f}, {goal.y:.2f})")
 
                 goals_published += 1
                 consecutive_failures = 0  # Reset failure counter on success
 
-                # Clear the goal reached event for next iteration
-                self.goal_reached_event.clear()
-
                 # Wait for goal to be reached or timeout
                 logger.info("Waiting for goal to be reached...")
                 goal_reached = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
 
+                if self.stop_event.is_set() or thread is not self.exploration_thread:
+                    return
                 if goal_reached:
                     logger.info("Goal reached, finding next frontier")
                 else:
@@ -856,8 +854,9 @@ class WavefrontFrontierExplorer(Module):
         # self-terminates (see `_exploration_loop`'s finally). Opening it first
         # also avoids a race where a fast-failing loop could `stop_tool` before
         # the stream exists.
-        self.start_tool("begin_exploration")
-        started = self.explore()
+        with self._goal_lock:
+            self.start_tool("begin_exploration")
+            started = self.explore()
         if not started:
             return "Exploration skill is already active. Use end_exploration to stop before starting again."
         return "Started exploration skill. The robot is now moving. Use end_exploration to stop."
@@ -868,6 +867,6 @@ class WavefrontFrontierExplorer(Module):
         stopped = self.stop_exploration()
         self.stop_tool("begin_exploration")
         if stopped:
-            return "Stopped exploration. The robot has stopped moving."
+            return "Stopped exploration and cancelled its goal."
         else:
             return "Exploration skill was not active, so nothing was stopped."
