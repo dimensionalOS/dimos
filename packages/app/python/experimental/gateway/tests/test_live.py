@@ -429,11 +429,13 @@ def test_a_peek_ends_at_its_timeout_when_the_coordinator_is_silent(
 def test_a_stream_already_being_peeked_is_busy(
     client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entered, release = threading.Event(), threading.Event()
+    entered, release, timed_out = threading.Event(), threading.Event(), threading.Event()
 
     def hang(_: FakeDimos, name: str, timeout: float) -> None:
         entered.set()
-        release.wait(timeout)
+        # Held until the test releases it, not for `timeout`. Waiting out the 30 s fails the test.
+        if not release.wait(30):
+            timed_out.set()
 
     monkeypatch.setattr(FakeDimos, "peek_stream", hang)
     first = threading.Thread(target=client.get, args=("/active/streams/image/peek?timeout=5",))
@@ -447,6 +449,7 @@ def test_a_stream_already_being_peeked_is_busy(
     finally:
         release.set()
         first.join()
+    assert not timed_out.is_set(), "The first peek ended before the test released it"
     assert client.get("/active/streams/odom/peek?timeout=0.1").status_code == 504
 
 

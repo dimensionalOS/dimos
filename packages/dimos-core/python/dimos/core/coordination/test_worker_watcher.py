@@ -229,8 +229,8 @@ def test_worker_death_during_a_deploy_only_names_a_sent_module(
             send(payload)
         else:
             _kill(worker)
-        # Take the exit snapshot while the sender still holds the request. On a loaded machine,
-        # a worker that exits in a constructor was reported up to 9 s after the send.
+        # Take the exit snapshot while the sender still holds the request. A constructor ends the
+        # worker only after it has started and imported the module. A kill ends it before the send.
         wait_until(lambda: reporting.called, timeout=15 if sent else 5)
         if not sent:
             send(payload)
@@ -267,8 +267,13 @@ def test_exit_during_a_deployment_rejection_excludes_the_rejected_module(
         if response.error:
             # Between two looks. A look during which the worker dies waits in its snapshot for
             # this deployment to end, which waits below for the report of the next look.
-            with watcher._lock:
+            # A look that reports an earlier exit holds the lock until the deployment ends.
+            between_looks = watcher._lock.acquire(timeout=5)
+            assert between_looks, "The watcher kept its lock, so the kill is not between two looks"
+            try:
                 _kill(worker)
+            finally:
+                watcher._lock.release()
             wait_until(lambda: reporting.called, timeout=5)
         return response
 
