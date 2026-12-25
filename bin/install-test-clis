@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the Pi and dimcode CLIs and ripgrep for the agent eval tests (dimos/evals/agents),
+# Install the Pi and dimcode CLIs and ripgrep for the agent eval tests
+# (packages/app/python/dimos/evals/agents),
 # into the npm prefix given as $1, by default the dimos-test-clis cache directory.
 # dimcode needs Node 24: hosts running another version get a private Node 24 next to
 # the CLIs. The prefix must not have a "dimos" path component, because the no_dimos

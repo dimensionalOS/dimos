@@ -18,7 +18,7 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * No lambdas -- they can't be sent to worker processes (functions travel by import path). Use module-level named functions.
 * Do no work at import time: no subprocesses, viewers, model parsing, or network. In particular don't call `get_data(...)` (it blocks import until the download finishes) -- use `LfsPath` (resolved at access time) or build the config in `start`/`build`. Any process you start must be managed (shut down when not needed).
 * Blueprint files define blueprints, not modules/classes.
-* Helper blueprints not meant to run alone must start with `_` (the in-repo `all_blueprints.py` generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `all_blueprints.py`; expose them with `dimos.blueprints` Python package entry points.
+* Helper blueprints not meant to run alone must start with `_` (the in-repo blueprint registry generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `dimos/registry/`; expose them with `dimos.blueprints` Python package entry points.
 
 ## Concurrency and thread safety
 
@@ -113,15 +113,15 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * `dimos/` is for source code only; non-code files don't belong there.
 * Dependencies:
   - Don't ship deps that block PyPI publishing (git-URL deps, unpublished packages).
-  - Put deps in the right extra group, and include new groups in `all` where expected.
+  - Put a dep in the `pyproject.toml` of the package whose files import it. An extra is only for an optional third-party backend of one package. See [packages](/docs/development/packages.md).
   - Comment non-obvious deps (e.g. why `bitsandbytes` is needed).
-* Don't write state/output files to the repo root or `data/` (that's for static LFS data). Use a state dir (`STATE_DIR`, `~/.local/state/dimos`, XDG). Runtime files that must live in the tree use the `.ignore.*` convention so they're git-ignored.
+* Don't write state/output files to the repo root or `data/` (that's for local datasets). Use a state dir (`STATE_DIR`, `~/.local/state/dimos`, XDG). Runtime files that must live in the tree use the `.ignore.*` convention so they're git-ignored.
 * Never write under `DIMOS_PROJECT_ROOT`: an installed package cannot write next to its code. Resolve a relative output path from a user against `WRITE_ROOT` (the checkout, or `STATE_DIR` for an install).
 * Put project scripts in `pyproject.toml` `[project.scripts]` instead of adding to `bin/`.
 
 ## Resource lifecycle and cleanup
 
-* Every `.subscribe()` returns a disposable that must be disposed -- usually `self.register_disposable(...)` so it's disposed on `self.stop`. When mypy sees a plain function, wrap it: `self.register_disposable.add(Disposable(stream.subscribe(handler)))`. Example/doc code must unsubscribe too, because people and LLMs copy it.
+* Dispose subscriptions on stop, including in examples. For Rx observables, use `self.register_disposable(observable.subscribe(handler))`. [Input streams](/packages/dimos-core/docs/usage/modules.md#sync-input-handlers) return an unsubscribe function. Wrap it with `Disposable` from `reactivex.disposable` as in `self.register_disposable(Disposable(stream.subscribe(handler)))`.
 * If `start()` opens subscriptions/threads/publishers, add a `stop()` that closes them. When you override `start`/`stop`/`__exit__`/etc. you almost always must call `super().<method>()`.
 * `_close_module` is a leftover; `Module.stop` now calls it, so move that code into `stop()` rather than calling `_close_module` directly.
 * During shutdown, keep stopping the other modules even if one errors.

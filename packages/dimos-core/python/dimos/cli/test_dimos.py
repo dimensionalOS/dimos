@@ -1,0 +1,1083 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from dataclasses import asdict
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+from typing import Any
+
+from pydantic import model_validator
+import pytest
+from pytest_mock import MockerFixture
+from typer.testing import CliRunner
+
+import dimos.cli.commands.info as info
+import dimos.cli.commands.lifecycle as lifecycle
+from dimos.cli.commands.lifecycle import _with_relay_bridge
+from dimos.cli.dimos import main, normalize_argv
+from dimos.cli.run_test_support import RunModuleA, RunModuleB
+import dimos.cli.spy.run_spy as run_spy
+from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, autoconnect
+import dimos.core.coordination.module_coordinator as module_coordinator
+import dimos.core.daemon as core_daemon
+from dimos.core.daemon import install_signal_handlers
+from dimos.core.global_config import global_config
+from dimos.core.module import Module, ModuleConfig
+import dimos.core.run_registry as run_registry
+from dimos.core.run_registry import RunEntry
+from dimos.core.stream import Out
+from dimos.core.transport import LCMTransport
+from dimos.core.transport_factory import zenoh_prefix
+import dimos.experimental.memory.rust_cli_recorder as rust_cli_recorder
+from dimos.experimental.memory.rust_cli_recorder import RecorderEntry
+from dimos.hosted.machine import HostRecord
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.robot import external_blueprints as external
+import dimos.robot.get_all_blueprints as get_all_blueprints
+from dimos.robot.get_all_blueprints import get_by_name_or_exit
+from dimos.utils.testing.install import link_dimos
+
+
+class RunModuleWithStream(Module):
+    odom: Out[PoseStamped]
+
+
+def _attached(entry: Any, file_name: str = "memory.mcap") -> RecorderEntry:
+    """A recorder as start_recorder leaves it: listed in the run's log folder."""
+    log = Path(entry.log_dir) / f"recorder-{Path(file_name).stem}.log"
+    recorder = RecorderEntry(pid=7, path=file_name, log=str(log))
+    recorder.entry_file.parent.mkdir(parents=True, exist_ok=True)
+    recorder.entry_file.write_text(json.dumps(asdict(recorder)))
+    return recorder
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        # Bare `--simulation` (legacy flag form) followed by the subcommand:
+        # the default backend is injected so click doesn't eat `run`.
+        (
+            ["dimos", "--simulation", "run", "go2"],
+            ["dimos", "--simulation", "mujoco", "run", "go2"],
+        ),
+        # Bare `--simulation` followed by another option, or nothing.
+        (["dimos", "--simulation", "-d", "run"], ["dimos", "--simulation", "mujoco", "-d", "run"]),
+        (["dimos", "--simulation"], ["dimos", "--simulation", "mujoco"]),
+        (["dimos", "--record", "run", "go2"], ["dimos", "--record", "sqlite", "run", "go2"]),
+        (["dimos", "--record", "sqlite", "run"], ["dimos", "--record", "sqlite", "run"]),
+        (["dimos", "--record", "mcap", "run"], ["dimos", "--record", "mcap", "run"]),
+        # Explicit simulator — left untouched.
+        (["dimos", "--simulation", "mujoco", "run"], ["dimos", "--simulation", "mujoco", "run"]),
+        (["dimos", "--simulation", "dimsim", "run"], ["dimos", "--simulation", "dimsim", "run"]),
+        (["dimos", "--simulation=dimsim", "run"], ["dimos", "--simulation=dimsim", "run"]),
+        # No `--simulation` at all — left untouched.
+        (["dimos", "run", "go2"], ["dimos", "run", "go2"]),
+    ],
+)
+def test_normalize_argv(argv: list[str], expected: list[str]) -> None:
+    assert normalize_argv(argv) == expected
+
+
+@pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
+def test_dotenv_in_the_working_directory_is_read(tmp_path: Path, checkout: bool) -> None:
+    install = tmp_path / "install"
+    install.mkdir()
+    if checkout:
+        (install / ".git").mkdir()
+        (install / ".env").write_text("DIMOS_TEST_BOTH=next-to-the-code\n")
+    (tmp_path / ".env").write_text("DIMOS_TEST_BOTH=unrelated-project\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".env").write_text(
+        "DIMOS_TEST_WORK=working-directory\n"
+        "DIMOS_TEST_BOTH=working-directory\n"
+        "DIMOS_TEST_EXPORTED=working-directory\n"
+    )
+    names = ("DIMOS_TEST_WORK", "DIMOS_TEST_BOTH", "DIMOS_TEST_EXPORTED")
+    script = tmp_path / "print_env.py"
+    script.write_text(f"import os, dimos.cli.dimos\nprint(*map(os.getenv, {names}))\n")
+
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=work,
+        # Built here, so a failure does not print the whole environment as a local.
+        env={k: v for k, v in os.environ.items() if k != "PYTEST_VERSION"}
+        | {"PYTHONPATH": link_dimos(install), "DIMOS_TEST_EXPORTED": "environment"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    expected = "next-to-the-code" if checkout else "working-directory"
+    assert result.stdout.split() == ["working-directory", expected, "environment"]
+
+
+def test_global_help_explains_dtop() -> None:
+    result = CliRunner().invoke(main, ["--help"])
+
+    assert result.exit_code == 0, result.output
+    output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    output_plain = " ".join(output_plain.replace("│", "").split())
+    assert "--dtop" in output_plain
+    assert "Publish live resource stats for dtop" in output_plain
+    assert "Override dtop in GlobalConfig" not in output_plain
+
+
+def test_global_config_flag_applies_before_subcommand():
+    """A GlobalConfig flag placed before the subcommand (e.g. --transport) must be
+    applied by the root callback so every subcommand sees it -- not just
+    run/show-config, which no longer apply it themselves."""
+    runner = CliRunner()
+    original = global_config.transport
+    try:
+        result = runner.invoke(main, ["--transport", "zenoh", "show-config"])
+        assert result.exit_code == 0, result.output
+        assert "transport: zenoh" in result.output
+    finally:
+        global_config.update(transport=original)
+
+
+def test_show_config_contains_only_global_settings():
+    result = CliRunner().invoke(main, ["show-config"])
+    assert result.exit_code == 0, result.output
+    assert "transport:" in result.output
+    assert "relay_key:" not in result.output
+    assert "mcp_port:" not in result.output
+
+
+def test_show_config_redacts_secrets_including_nested_settings(mocker: MockerFixture) -> None:
+    config = mocker.patch.object(info, "global_config")
+    config.model_dump.return_value = {
+        "transport": "zenoh",
+        "api_key": "private-api-key",
+        "connection": {"aes_128_key": "private-aes-key", "host": "localhost"},
+    }
+
+    result = CliRunner().invoke(main, ["show-config"])
+
+    assert result.exit_code == 0, result.output
+    assert "transport: zenoh" in result.output
+    assert "connection: {'host': 'localhost'}" in result.output
+    assert "private-" not in result.output
+
+
+def test_run_composition_leaves_blueprint_alone_when_relay_disabled() -> None:
+    class Config(ModuleConfig):
+        pass
+
+    class TestModule(Module):
+        config: Config
+
+    original_local_relay = global_config.local_relay
+    original_relay_url = global_config.relay_url
+    global_config.update(local_relay=False, relay_url=None)
+    try:
+        source = TestModule.blueprint()
+        assert _with_relay_bridge(source) is source
+    finally:
+        global_config.update(
+            local_relay=original_local_relay,
+            relay_url=original_relay_url,
+        )
+
+
+@pytest.mark.parametrize(
+    "flags", [{"topic_metadata": True}, {"local_relay": True}, {"relay_url": "https://relay.test"}]
+)
+def test_relay_flags_name_the_web_package_when_it_is_missing(
+    monkeypatch: pytest.MonkeyPatch, flags: dict[str, Any]
+) -> None:
+    monkeypatch.setattr("dimos.core.packages.installed_version", lambda package: None)
+    monkeypatch.setattr("dimos.core.packages.IS_CHECKOUT", False)
+    for hidden in (
+        "dimos.web.relay_bridge.topic_descriptors",
+        "dimos.web.relay_bridge.relay_bridge_module",
+        "dimos.registry.web",
+    ):
+        monkeypatch.setitem(sys.modules, hidden, None)
+    global_config.update(**flags)
+
+    with pytest.raises(RuntimeError, match="need dimos-web: pip install dimos-web"):
+        _with_relay_bridge(RunModuleA.blueprint())
+
+
+def test_list_blueprints_groups_builtin_and_external(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        external,
+        "list_external_blueprint_names",
+        lambda: ["my-test-stack.demo", "my-test-stack.keyboard-teleop"],
+    )
+
+    result = CliRunner().invoke(main, ["list"])
+
+    assert result.exit_code == 0
+    assert "Built-in blueprints:" in result.output
+    assert "  replay" in result.output
+    assert "demo-agent" not in result.output
+    assert "External blueprints:" in result.output
+    assert "  my-test-stack.demo" in result.output
+    assert "  my-test-stack.keyboard-teleop" in result.output
+
+
+def test_list_blueprints_without_external_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(external, "list_external_blueprint_names", lambda: [])
+
+    result = CliRunner().invoke(main, ["list"])
+
+    assert result.exit_code == 0
+    assert "Built-in blueprints:" in result.output
+    assert "External blueprints:" not in result.output
+
+
+def test_list_blueprints_reports_external_discovery_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_error() -> list[str]:
+        raise external.ExternalBlueprintError("external metadata is invalid")
+
+    monkeypatch.setattr(external, "list_external_blueprint_names", raise_error)
+
+    result = CliRunner().invoke(main, ["list"])
+
+    assert result.exit_code == 1
+    assert "external metadata is invalid" in result.output
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_foreground_logs_signal_and_requests_shutdown_once(
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    signum: signal.Signals,
+) -> None:
+    handlers = {}
+    monkeypatch.setattr(core_daemon, "install_signal_handlers", install_signal_handlers)
+    mocker.patch("signal.signal", side_effect=lambda sig, handler: handlers.update({sig: handler}))
+    shutdown = mocker.patch.object(module_coordinator.ModuleCoordinator, "shutdown", create=True)
+    mocker.patch.object(
+        module_coordinator.ModuleCoordinator,
+        "loop",
+        side_effect=lambda: handlers[signum](signum, None),
+    )
+    log = mocker.patch.object(core_daemon.logger, "info")
+
+    result = CliRunner().invoke(main, ["run", "alpha"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    log.assert_called_once_with(
+        "Received signal, shutting down", signal=signum, run_id="test-alpha"
+    )
+    shutdown.assert_called_once_with()
+
+
+@pytest.fixture
+def stubbed_choices(stubbed_run, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch):
+    mapping = autoconnect(
+        ChoiceAtom(
+            name="PointClearing",
+            default="raycasting",
+            choices={
+                "raycasting": RunModuleA.blueprint(),
+                "column_carving": RunModuleB.blueprint(),
+            },
+        ),
+        ChoiceAtom(
+            name="Viewer",
+            default="off",
+            choices={"on": RunModuleA.blueprint(instance_name="viewer"), "off": autoconnect()},
+        ),
+    )
+    mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=mapping)
+    monkeypatch.setenv("TOPIC_METADATA", "false")
+    return stubbed_run
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ([], RunModuleA),
+        (["--choice", "PointClearing=column_carving"], RunModuleB),
+        (["--choice=PointClearing=column_carving"], RunModuleB),
+    ],
+)
+def test_run_resolves_choices_before_build(stubbed_choices, options, expected) -> None:
+    result = CliRunner().invoke(main, ["run", "mapping", *options])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert isinstance(stubbed_choices["blueprint"], Blueprint)
+    assert [atom.module for atom in stubbed_choices["blueprint"].blueprints] == [expected]
+
+
+def test_run_supports_multiple_choices(stubbed_choices) -> None:
+    result = CliRunner().invoke(
+        main,
+        ["run", "mapping", "--choice", "PointClearing=column_carving", "--choice", "Viewer=on"],
+    )
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert [atom.name for atom in stubbed_choices["blueprint"].blueprints] == [
+        "runmoduleb",
+        "viewer",
+    ]
+
+
+def test_run_parses_configuration_for_the_selected_branch(stubbed_choices) -> None:
+    result = CliRunner().invoke(
+        main,
+        [
+            "run",
+            "mapping",
+            "--runmoduleb.lookahead",
+            "2.5",
+            "--choice",
+            "PointClearing=column_carving",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert stubbed_choices["parsed_config"].module_kwargs("runmoduleb")["lookahead"] == 2.5
+
+
+def test_run_rejects_configuration_for_unselected_modules(stubbed_choices) -> None:
+    result = CliRunner().invoke(
+        main,
+        [
+            "run",
+            "mapping",
+            "--choice",
+            "PointClearing=column_carving",
+            "--runmodulea.entity-prefix",
+            "unused",
+        ],
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "runmodulea.entity-prefix" in result.output
+    assert stubbed_choices == {}
+
+
+def test_run_help_uses_the_selected_branch(stubbed_choices) -> None:
+    result = CliRunner().invoke(
+        main, ["run", "mapping", "--choice", "PointClearing=column_carving", "--help"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "--runmoduleb.lookahead" in result.output
+    assert "--runmodulea.entity-prefix" not in result.output
+    assert stubbed_choices == {}
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--choice", "PointClearing"], "expected NAME=OPTION"),
+        (["--choice", "=raycasting"], "expected NAME=OPTION"),
+        (["--choice", "PointClearing="], "expected NAME=OPTION"),
+        (["--choice", "PointClearing=typo"], "Invalid option 'typo'"),
+        (["--choice", "Typo=raycasting"], "Unknown or inactive choices: Typo"),
+        (
+            ["--choice", "PointClearing=raycasting", "--choice", "PointClearing=column_carving"],
+            "Choice 'PointClearing' was specified more than once",
+        ),
+    ],
+)
+def test_run_rejects_invalid_choices_before_starting(stubbed_choices, options, message) -> None:
+    result = CliRunner().invoke(main, ["run", "mapping", *options])
+
+    assert result.exit_code == 2, result.output
+    assert message in result.output
+    assert stubbed_choices == {}
+
+
+def test_run_requires_a_selection_when_no_default_exists(
+    stubbed_run, mocker: MockerFixture
+) -> None:
+    mapping = autoconnect(ChoiceAtom(name="Required", choices={"alpha": RunModuleA.blueprint()}))
+    mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=mapping)
+
+    result = CliRunner().invoke(main, ["run", "mapping"])
+
+    assert result.exit_code == 2, result.output
+    assert "Choice 'Required' is required" in result.output
+    assert "--choice Required=<option>" in result.output
+    assert stubbed_run == {}
+
+
+def test_run_resolves_nested_choices_loaded_from_the_registry(stubbed_run, monkeypatch) -> None:
+    inner = autoconnect(
+        ChoiceAtom(
+            name="PointClearing",
+            choices={
+                "raycasting": RunModuleA.blueprint(),
+                "column_carving": RunModuleB.blueprint(),
+            },
+        )
+    )
+    exported = autoconnect(inner.global_config(n_workers=2)).global_config(n_workers=4)
+    monkeypatch.setattr(sys.modules[__name__], "registered_choices", exported, raising=False)
+    monkeypatch.setitem(
+        get_all_blueprints.all_blueprints, "mapping", f"{__name__}:registered_choices"
+    )
+    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", get_by_name_or_exit)
+    monkeypatch.setenv("TOPIC_METADATA", "false")
+
+    result = CliRunner().invoke(
+        main,
+        [
+            "run",
+            "mapping",
+            "--choice",
+            "PointClearing=column_carving",
+            "--runmoduleb.lookahead=2.5",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert [atom.module for atom in stubbed_run["blueprint"].blueprints] == [RunModuleB]
+    assert stubbed_run["parsed_config"].module_kwargs("runmoduleb")["lookahead"] == 2.5
+    assert stubbed_run["blueprint"].global_config_overrides == {"n_workers": 4}
+
+
+@pytest.mark.parametrize("run_options", [[], ["--daemon"]])
+def test_run_reports_missing_dependency_before_starting(
+    stubbed_run: dict[str, Any], mocker: MockerFixture, run_options: list[str]
+) -> None:
+    hint = "Failed to import planner: No module named planner. Install dimos-planner."
+    mocker.patch.object(RunModuleA, "check_dependencies", side_effect=ImportError(hint))
+    fork_daemon = mocker.patch.object(lifecycle, "fork_daemon")
+
+    result = CliRunner().invoke(main, ["run", "alpha", "beta", *run_options])
+
+    assert result.exit_code == 1
+    assert f"Error: {hint}" in result.output
+    assert result.output.count(hint) == 1
+    assert "Traceback" not in result.output
+    assert stubbed_run == {}
+    fork_daemon.assert_not_called()
+
+
+def test_run_leaves_hosted_dependency_checks_to_the_host(
+    stubbed_run: dict[str, Any],
+    mocker: MockerFixture,
+) -> None:
+    check_dependencies = mocker.patch.object(
+        RunModuleA, "check_dependencies", side_effect=ImportError("dependency missing locally")
+    )
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    run_hosted = mocker.patch.object(lifecycle, "_run_hosted")
+
+    result = CliRunner().invoke(main, ["run", "alpha"])
+
+    assert result.exit_code == 0, result.output
+    check_dependencies.assert_not_called()
+    run_hosted.assert_called_once()
+    assert "blueprint" not in stubbed_run
+
+
+@pytest.mark.parametrize(
+    ("local", "recorded_from"),
+    [
+        (None, "tcp/10.0.0.2:7447"),
+        # The board's own Host, not the router --zenoh-connect names.
+        (
+            HostRecord("gos-id", "gos", 1, ("tcp/127.0.0.1:7448",), "tcp/127.0.0.1:7448"),
+            "tcp/127.0.0.1:7448",
+        ),
+    ],
+)
+def test_hosted_run_announces_host_discovery_before_waiting(
+    stubbed_run: dict[str, Any],
+    mocker: MockerFixture,
+    local: HostRecord | None,
+    recorded_from: str,
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=local)
+    mocker.patch("dimos.hosted.client.root_rpc")
+    mocker.patch("signal.signal")
+    echo = mocker.spy(lifecycle.typer, "echo")
+
+    def wait_for_hosts(*args: Any, **kwargs: Any) -> None:
+        echo.assert_any_call("Waiting for Hosts...")
+        raise TimeoutError("no live Host named or identified by 'robot-host'")
+
+    mocker.patch("dimos.hosted.deploy.wait_for_hosts", side_effect=wait_for_hosts)
+    # The stub blueprints have no streams for --record-topics to select.
+    mocker.patch("dimos.memory.tap.check_topics")
+    start = mocker.patch.object(
+        rust_cli_recorder, "start_recorder", side_effect=lambda entry, **_: _attached(entry)
+    )
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+
+    recording = ["--record", "mcap"]
+    result = CliRunner().invoke(
+        main, ["--zenoh-connect", "tcp/10.0.0.2:7447", *recording, "run", "alpha"]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Waiting for Hosts..." in result.output
+    assert "Error: no live Host named or identified by 'robot-host'" in result.output
+    # A hosted run's streams are in its own domain, which the recorder joins as a client.
+    reached = rust_cli_recorder.run_zenoh(start.call_args.args[0])
+    assert reached is not None
+    assert reached.key_prefix == "dimos-domains/test-alpha/"
+    assert reached.session["mode"] == "client"
+    assert reached.session["connect"] == [recorded_from]
+
+
+def test_hosted_run_deploys_nothing_after_a_hangup(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        get_all_blueprints,
+        "get_by_name_or_exit",
+        return_value=RunModuleA.blueprint().hosted(host="robot-host"),
+    )
+    mocker.patch("dimos.hosted.machine.local_host", return_value=None)
+    mocker.patch("dimos.hosted.client.root_rpc")
+    handlers = {}
+    mocker.patch("signal.signal", side_effect=lambda sig, handler: handlers.update({sig: handler}))
+    detach_stdio = mocker.patch.object(lifecycle, "detach_stdio")
+    # The terminal goes away while the launcher waits for a Host that is still booting.
+    mocker.patch(
+        "dimos.hosted.deploy.wait_for_hosts",
+        side_effect=lambda *args, **kwargs: handlers[signal.SIGHUP](signal.SIGHUP, None),
+    )
+    deployed = mocker.patch("dimos.hosted.deploy.deployed")
+
+    result = CliRunner().invoke(main, ["--zenoh-connect", "tcp/10.0.0.2:7447", "run", "alpha"])
+
+    # As after Ctrl-C.
+    assert result.exit_code == 130, result.output
+    detach_stdio.assert_called_once_with(or_devnull=True)
+    deployed.assert_not_called()
+
+
+class AddressConfig(ModuleConfig):
+    address: str | None = None
+
+    @model_validator(mode="after")
+    def _address_is_set(self) -> "AddressConfig":
+        if self.address is None or not self.address.strip():
+            raise ValueError("No address specified")
+        return self
+
+
+class AddressModule(Module):
+    config: AddressConfig
+
+
+@pytest.mark.parametrize("options", [[], ["--addressmodule.address", " "]])
+def test_run_rejects_invalid_module_configuration_before_build(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str]
+) -> None:
+    monkeypatch.setattr(
+        get_all_blueprints, "get_by_name_or_exit", lambda _: AddressModule.blueprint()
+    )
+
+    result = CliRunner().invoke(
+        main, ["run", "robot", "--config", str(tmp_path / "absent.json"), *options]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "Invalid blueprint configuration" in result.output
+    assert "No address specified" in result.output
+    assert "blueprint" not in stubbed_run
+    assert "entry" not in stubbed_run
+
+
+@pytest.mark.parametrize(
+    ("exec_handoff", "expected_run_id"),
+    [(True, "launcher-run"), (False, "test-alpha")],
+)
+def test_daemon_reuses_identity_only_for_exec_handoff(
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    exec_handoff: bool,
+    expected_run_id: str,
+) -> None:
+    monkeypatch.setenv("DIMOS_RUN_ID", "launcher-run")
+    if exec_handoff:
+        monkeypatch.setenv("_DIMOS_DAEMON_STATUS_FD", "7")
+    else:
+        monkeypatch.delenv("_DIMOS_DAEMON_STATUS_FD", raising=False)
+    monkeypatch.setattr(lifecycle, "fork_daemon", lambda path: (123, 7))
+    daemon_status = {
+        "ok": True,
+        "n_modules": 1,
+        "pid": 4567,
+        "mcp_url": None,
+    }
+    monkeypatch.setattr(lifecycle, "read_daemon_status", lambda fd: daemon_status)
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--daemon"])
+
+    assert result.exit_code == 0, result.output
+    assert f"Run ID:    {expected_run_id}" in result.output
+    assert "4567" in result.output
+    assert "MCP:" not in result.output
+
+
+def test_run_rejects_record_topics_matching_nothing(stubbed_run: dict[str, Any]) -> None:
+    result = CliRunner().invoke(
+        main, ["--record", "sqlite", "--record-topics", "nope", "run", "alpha"]
+    )
+
+    assert result.exit_code == 2
+    assert "matched none of" in result.output
+    assert "blueprint" not in stubbed_run  # failed before build
+
+
+def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    started: list[tuple[bool, str, str]] = []
+    recorders: list[RecorderEntry] = []
+
+    def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        zenoh = rust_cli_recorder.run_zenoh(entry)
+        assert zenoh is not None
+        started.append(("blueprint" in stubbed_run, zenoh.key_prefix, file_name))
+        recorders.append(_attached(entry, file_name))
+        return recorders[-1]
+
+    # The stub blueprints have no streams for --record-topics to select.
+    mocker.patch("dimos.memory.tap.check_topics")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha"])
+
+    assert result.exit_code == 0, result.output
+    assert started == [(False, zenoh_prefix(), "memory.mcap")]
+    # The run's log folder lists the recorder, which is where status and stop find it.
+    stop.assert_called_once_with(recorders[0], force=False)
+    assert "Recording finished: memory.mcap" in result.output
+
+
+def test_rust_record_topics_select_a_stream_by_the_topic_it_is_pinned_to(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    blueprint = (
+        autoconnect(RunModuleWithStream.blueprint())
+        .solidify()
+        .transports({("odom", PoseStamped): LCMTransport("/go2/odom", PoseStamped)})
+    )
+    mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=blueprint)
+    start = mocker.patch.object(
+        rust_cli_recorder, "start_recorder", side_effect=lambda entry, **_: _attached(entry)
+    )
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+    recording = ["--record", "mcap", "--record-topics"]
+
+    by_stream_name = CliRunner().invoke(main, [*recording, "odom", "run", "alpha"])
+    by_topic = CliRunner().invoke(main, [*recording, "go2_odom", "run", "alpha"])
+
+    assert by_stream_name.exit_code == 2
+    assert "matched none of: go2_odom" in by_stream_name.output
+    assert by_topic.exit_code == 0, by_topic.output
+    start.assert_called_once()
+    assert start.call_args.kwargs["topics"] == "go2_odom"
+
+
+def test_a_recorder_that_does_not_start_stops_the_run_before_the_build(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.memory.tap.check_topics")
+    failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
+
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha"])
+
+    assert result.exit_code == 1
+    assert "Error: the recorder exited before it was ready" in result.output
+    assert "blueprint" not in stubbed_run
+
+
+def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
+    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    mocker.patch("dimos.memory.tap.check_topics")
+    failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
+    # This process plays the daemon, which reports to its launcher over a pipe and then exits.
+    launcher_fd, daemon_fd = os.pipe()
+    monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
+    monkeypatch.setattr(os, "_exit", sys.exit)
+
+    result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha", "--daemon"])
+    os.close(daemon_fd)
+
+    assert result.exit_code == 1
+    assert core_daemon.read_daemon_status(launcher_fd) == {
+        "ok": False,
+        "error": "the recorder exited before it was ready",
+    }
+    assert "Traceback" not in result.output
+    assert "blueprint" not in stubbed_run
+
+
+def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = RunEntry(
+        run_id="20260101-000000-abcd-go2",
+        pid=os.getpid(),
+        blueprint="go2",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_dir=str(tmp_path / "logs"),
+    )
+    entry.save()
+    recorder = _attached(entry)
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+    mocker.patch.object(lifecycle, "stop_entry", return_value=("Stopped with SIGKILL", True))
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=False)
+
+    status = CliRunner().invoke(main, ["status"])
+    stopped = CliRunner().invoke(main, ["stop", "--force"])
+
+    assert "Recorder:  recording, PID 7, memory.mcap" in status.output
+    assert stopped.exit_code == 0, stopped.output
+    stop.assert_called_once_with(recorder, force=True)
+    assert f"Recording was not finished, see {recorder.log}: memory.mcap" in stopped.output
+
+
+def test_run_parses_spaced_and_equals_config_flags(stubbed_run: dict[str, Any]) -> None:
+    result = CliRunner().invoke(
+        main,
+        [
+            "run",
+            "alpha",
+            "beta",
+            "--entity-prefix=hall",
+            "--lookahead",
+            "2.5",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    parsed = stubbed_run["parsed_config"]
+    assert parsed.module_kwargs("runmodulea")["entity_prefix"] == "hall"
+    assert parsed.module_kwargs("runmoduleb")["lookahead"] == 2.5
+    assert stubbed_run["entry"]["blueprint"] == "alpha-beta"
+    assert stubbed_run["entry"]["cli_args"] == ["alpha", "beta"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--robot-ip", "192.168.0.116", "run", "alpha"],
+        ["run", "alpha", "--robot-ip", "192.168.0.116"],
+    ],
+)
+def test_run_accepts_global_config_flags_before_and_after_blueprint(
+    argv: list[str],
+    stubbed_run: dict[str, Any],
+) -> None:
+    result = CliRunner().invoke(main, argv)
+
+    assert result.exit_code == 0, result.output
+    assert stubbed_run["parsed_config"].global_config["robot_ip"] == "192.168.0.116"
+
+
+def test_after_run_global_config_is_applied_before_blueprint_resolution(
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_robot_ips: list[str | None] = []
+
+    def resolve(name: str) -> Any:
+        observed_robot_ips.append(global_config.robot_ip)
+        assert name == "alpha"
+        return RunModuleA.blueprint()
+
+    monkeypatch.setattr(get_all_blueprints, "get_by_name_or_exit", resolve)
+
+    result = CliRunner().invoke(
+        main,
+        ["run", "alpha", "--robot-ip", "192.0.2.42"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed_robot_ips == ["192.0.2.42"]
+
+
+def test_qualified_global_relay_flag_is_applied_before_composition(
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_relay_values: list[tuple[bool, str | None]] = []
+
+    def compose(blueprint: Any) -> Any:
+        observed_relay_values.append((global_config.local_relay, global_config.relay_url))
+        return blueprint
+
+    monkeypatch.setattr(lifecycle, "_with_relay_bridge", compose)
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--g.local-relay=true"])
+
+    assert result.exit_code == 0, result.output
+    assert observed_relay_values == [(True, None)]
+    assert stubbed_run["parsed_config"].global_config["local_relay"] is True
+
+
+def test_run_rejects_ambiguous_short_config_flag(stubbed_run: dict[str, Any]) -> None:
+    result = CliRunner().invoke(main, ["run", "alpha", "beta", "--map-file", "office"])
+
+    assert result.exit_code == 2
+    assert "--runmodulea.map-file" in result.output
+    assert "--runmoduleb.map-file" in result.output
+    assert "parsed_config" not in stubbed_run
+    assert "entry" not in stubbed_run
+
+
+def test_run_accepts_qualified_config_flag(stubbed_run: dict[str, Any]) -> None:
+    result = CliRunner().invoke(
+        main,
+        ["run", "alpha", "beta", "--runmoduleb.map-file=office"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stubbed_run["parsed_config"].module_kwargs("runmoduleb")["map_file"] == "office"
+    assert "map_file" not in stubbed_run["parsed_config"].module_kwargs("runmodulea")
+
+
+def test_run_options_still_work_after_dynamic_config_flags(
+    stubbed_run: dict[str, Any],
+) -> None:
+    result = CliRunner().invoke(
+        main,
+        ["run", "alpha", "beta", "--entity-prefix", "hall", "--disable", "RunModuleB"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stubbed_run["parsed_config"].module_kwargs("runmodulea")["entity_prefix"] == "hall"
+    assert stubbed_run["blueprint"].disabled_modules_tuple == (RunModuleB,)
+
+
+def test_run_help_without_blueprint(isolated_cache_locks: None) -> None:
+    result = CliRunner().invoke(main, ["run", "--help"])
+
+    assert result.exit_code == 0, result.output
+    output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "--daemon" in output_plain
+
+
+def test_run_help_lists_dynamic_flags_without_starting(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    check_dependencies = mocker.patch.object(
+        RunModuleA, "check_dependencies", side_effect=AssertionError("help checked dependencies")
+    )
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--help"])
+
+    assert result.exit_code == 0, result.output
+    check_dependencies.assert_not_called()
+    # In CI, GITHUB_ACTIONS makes typer emit ANSI styling that splits option
+    # names mid-string, so strip the escape codes before matching.
+    output_plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "--map-file" in output_plain
+    assert "--runmodulea.daemon" in output_plain
+    assert output_plain.count("--daemon") == 1
+    assert "Publish live resource stats for dtop" in output_plain
+    assert "parsed_config" not in stubbed_run
+    assert "entry" not in stubbed_run
+
+
+@pytest.mark.parametrize("legacy_flag", ["-o", "--option"])
+def test_run_rejects_removed_legacy_option(
+    legacy_flag: str,
+    stubbed_run: dict[str, Any],
+) -> None:
+    result = CliRunner().invoke(
+        main,
+        ["run", "alpha", legacy_flag, "runmodulea.entity_prefix=hall"],
+    )
+
+    assert result.exit_code == 2
+    assert "removed" in result.output.lower()
+    assert "--help" in result.output
+    assert "parsed_config" not in stubbed_run
+
+
+def test_run_reports_external_resolution_errors(
+    isolated_cache_locks: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_error(name: str):
+        raise external.ExternalBlueprintError(
+            "Failed to load external blueprint "
+            f"{name!r} from entry point 'my_test_stack.missing:demo_blueprint': "
+            "ModuleNotFoundError: No module named 'my_test_stack.missing'"
+        )
+
+    monkeypatch.setattr(
+        "dimos.robot.get_all_blueprints.resolve_external_blueprint_by_name",
+        raise_error,
+    )
+
+    result = CliRunner().invoke(main, ["run", "my-test-stack.demo"])
+
+    assert result.exit_code == 1
+    assert "Failed to load external blueprint 'my-test-stack.demo'" in result.output
+    assert "my_test_stack.missing:demo_blueprint" in result.output
+
+
+def test_run_reports_unknown_bare_blueprint(isolated_cache_locks: None) -> None:
+    result = CliRunner().invoke(main, ["run", "missing-bare-blueprint"])
+
+    assert result.exit_code == 1
+    assert "Unknown blueprint or module: missing-bare-blueprint" in result.output
+
+
+@pytest.fixture
+def spy_main_argv(monkeypatch):
+    """Stub run_spy.main and capture the sys.argv the lcmspy alias hands it."""
+    captured: list[list[str]] = []
+    monkeypatch.setattr(sys, "argv", ["dimos"])
+    monkeypatch.setattr(run_spy, "main", lambda: captured.append(list(sys.argv)))
+    return captured
+
+
+def test_lcmspy_alias_prepends_lcm_transport(spy_main_argv):
+    result = CliRunner().invoke(main, ["lcmspy"])
+    assert result.exit_code == 0, result.output
+    assert spy_main_argv == [["spy", "--transport", "lcm"]]
+
+
+def test_lcmspy_alias_rejects_transport_override(spy_main_argv):
+    result = CliRunner().invoke(main, ["lcmspy", "--transport", "zenoh"])
+    assert result.exit_code == 1
+    assert "LCM-only" in result.output
+    assert spy_main_argv == []  # never reaches the spy
+
+
+def test_spy_cmd_rejects_stray_positional(monkeypatch):
+    # A stray positional must fail loudly, not silently launch the TUI.
+    monkeypatch.setattr(sys, "argv", ["dimos"])
+    result = CliRunner().invoke(main, ["spy", "foo"])
+    assert result.exit_code == 1
+    assert "unexpected" in result.output.lower()
+
+
+def test_lcmspy_rejects_stray_positional(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["dimos"])
+    result = CliRunner().invoke(main, ["lcmspy", "foo"])
+    assert result.exit_code == 1
+    assert "unexpected" in result.output.lower()
+
+
+def test_spy_rejects_root_transport(monkeypatch, spy_main_argv):
+    # A root-level `--transport` (before the subcommand) sets the stack backend,
+    # which the spy ignores. Rather than silently show all transports, error and
+    # point at the subcommand-level filter.
+    monkeypatch.setattr(sys, "argv", ["dimos"])
+    original = global_config.transport
+    try:
+        result = CliRunner().invoke(main, ["--transport", "zenoh", "spy"])
+    finally:
+        global_config.update(transport=original)
+    assert result.exit_code == 2
+    assert "dimos spy --transport" in result.output
+    assert spy_main_argv == []  # never reaches the spy
+
+
+def test_run_registered_keeps_the_entry_from_readiness_until_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", 1, "bp", "now", str(tmp_path))
+    seen: list[bool] = []
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        seen.append(entry.registry_path.exists())
+        on_ready(None)
+        seen.append(entry.registry_path.exists())
+        raise SystemExit(0)
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: "http://127.0.0.1:9990/mcp")
+    with pytest.raises(SystemExit):
+        lifecycle._run_registered("bp", "cfg", entry)  # type: ignore[arg-type]
+
+    assert seen == [False, True]
+    assert entry.mcp_url == "http://127.0.0.1:9990/mcp"
+    assert not entry.registry_path.exists()
+
+
+def test_a_ready_run_prunes_the_log_folder_after_it_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", 1, "bp", "now", str(tmp_path / "logs" / "run-1"))
+    order: list[object] = []
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "prune_logs_in_background", order.append)
+    lifecycle._run_registered(
+        "bp",  # type: ignore[arg-type]
+        "cfg",  # type: ignore[arg-type]
+        entry,
+        on_ready=lambda _: order.append("reported"),
+    )
+
+    assert order == ["reported", tmp_path / "logs"]
+
+
+def test_a_run_finishes_the_recordings_started_while_it_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setattr(run_registry, "REGISTRY_DIR", tmp_path / "runs")
+    entry = run_registry.RunEntry("run-1", os.getpid(), "bp", "now", str(tmp_path))
+    attached: list[RecorderEntry] = []
+
+    def start(entry: RunEntry, *, file_name: str, topics: str) -> RecorderEntry:
+        attached.append(_attached(entry, file_name))
+        return attached[-1]
+
+    mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=start)
+    mocker.patch.object(rust_cli_recorder, "recorder_state", return_value="recording")
+    stop = mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+
+    def fake_run(blueprint: Any, config: Any, *, on_ready: Any, **_: Any) -> None:
+        on_ready(None)
+        # From another terminal, while the run is going.
+        assert CliRunner().invoke(main, ["record", "start"]).exit_code == 0
+
+    monkeypatch.setattr(lifecycle, "run_coordinator", fake_run)
+    monkeypatch.setattr(lifecycle, "_mcp_url", lambda *_: None)
+    lifecycle._run_registered("bp", "cfg", entry)  # type: ignore[arg-type]
+
+    stop.assert_called_once_with(attached[0], force=False)
+    assert not entry.registry_path.exists()

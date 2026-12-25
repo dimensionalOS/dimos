@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-30T23:28:27.219922Z"
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -66,6 +66,31 @@ unitree-sdk2py-dimos = false
 mjcf-to-urdf = false
 
 [manifest]
+members = [
+    "app",
+    "dimos-agents",
+    "dimos-arms",
+    "dimos-astar",
+    "dimos-contracts",
+    "dimos-control",
+    "dimos-core",
+    "dimos-drone",
+    "dimos-hardware",
+    "dimos-imitation",
+    "dimos-manipulation",
+    "dimos-mapping",
+    "dimos-models",
+    "dimos-navigation",
+    "dimos-orchestration",
+    "dimos-perception",
+    "dimos-robots",
+    "dimos-simulation",
+    "dimos-teleop",
+    "dimos-unitree",
+    "dimos-visualization",
+    "dimos-web",
+    "workspace",
+]
 constraints = [
     { name = "onnxruntime", marker = "python_full_version < '3.11'", specifier = "<1.24" },
     { name = "onnxruntime-gpu", marker = "python_full_version < '3.11'", specifier = "<1.24" },
@@ -73,7 +98,6 @@ constraints = [
 overrides = [
     { name = "embreex", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "importlib-metadata", specifier = "<8.8.0" },
-    { name = "langgraph-prebuilt", specifier = "<=1.0.8" },
     { name = "opencv-python", marker = "sys_platform == 'never'" },
     { name = "pillow", specifier = ">=12.2.0" },
     { name = "pytest", specifier = "==8.3.5" },
@@ -378,15 +402,6 @@ wheels = [
 ]
 
 [[package]]
-name = "annotation-protocol"
-version = "1.4.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ea/fd/612c96531b1c1d1c06e5d79547faea3f805785d67481b350f3f6a9cf6dc5/annotation_protocol-1.4.0.tar.gz", hash = "sha256:15d846a4984339bab6cbf80a44623219b8cb06b4f4fee0f22c31a255d16900f8", size = 8470, upload-time = "2026-01-19T08:48:27.051Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/8b/71a5e1392dd3aca7ffeef0c3b10ea9b0e62959b5f39889702a06e11eda96/annotation_protocol-1.4.0-py3-none-any.whl", hash = "sha256:6fc66f1506f015db16fdd50fad18520cbb126a7902b27257c9fa521eb5efec60", size = 7834, upload-time = "2026-01-19T08:48:25.848Z" },
-]
-
-[[package]]
 name = "antlr4-python3-runtime"
 version = "4.9.3"
 source = { registry = "https://pypi.org/simple" }
@@ -405,6 +420,170 @@ sdist = { url = "https://files.pythonhosted.org/packages/96/f0/5eb65b2bb0d09ac67
 wheels = [
     { url = "https://files.pythonhosted.org/packages/38/0e/27be9fdef66e72d64c0cdc3cc2823101b80585f8119b5c112c2e8f5f7dab/anyio-4.12.1-py3-none-any.whl", hash = "sha256:d405828884fc140aa80a3c667b8beed277f1dfedec42ba031bd6ac3db606ab6c", size = 113592, upload-time = "2026-01-06T11:45:19.497Z" },
 ]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "packages/app/python" }
+dependencies = [
+    { name = "av" },
+    { name = "dimos-agents", extra = ["whisper"] },
+    { name = "dimos-arms" },
+    { name = "dimos-astar" },
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core", extra = ["webrtc"] },
+    { name = "dimos-drone" },
+    { name = "dimos-hardware", extra = ["oak"] },
+    { name = "dimos-imitation" },
+    { name = "dimos-manipulation" },
+    { name = "dimos-mapping" },
+    { name = "dimos-models" },
+    { name = "dimos-navigation", extra = ["bench"] },
+    { name = "dimos-orchestration" },
+    { name = "dimos-perception", extra = ["apriltag", "spatial-memory"] },
+    { name = "dimos-robots" },
+    { name = "dimos-simulation" },
+    { name = "dimos-teleop" },
+    { name = "dimos-unitree" },
+    { name = "dimos-visualization" },
+    { name = "dimos-web" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "ipykernel" },
+    { name = "jsonlines" },
+    { name = "keyring" },
+    { name = "langchain-core" },
+    { name = "lcm" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "openevals" },
+    { name = "packaging" },
+    { name = "pillow" },
+    { name = "protobuf" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rerun-sdk" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "starlette" },
+    { name = "textual" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "viser", extra = ["urdf"] },
+    { name = "watchfiles" },
+    { name = "yourdfpy" },
+]
+
+[package.optional-dependencies]
+cpu = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+cuda = [
+    { name = "dimos-mapping", extra = ["mesh"] },
+    { name = "onnxruntime-gpu", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine == 'x86_64'" },
+    { name = "onnxruntime-gpu", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'x86_64'" },
+]
+dds = [
+    { name = "dimos-core", extra = ["dds"] },
+]
+scene = [
+    { name = "dimos-core", extra = ["usd"] },
+]
+spot = [
+    { name = "bosdyn-api" },
+    { name = "bosdyn-client" },
+    { name = "bosdyn-core" },
+]
+yolo = [
+    { name = "dimos-models", extra = ["yolo"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av" },
+    { name = "bosdyn-api", marker = "extra == 'spot'", specifier = ">=4.0.0" },
+    { name = "bosdyn-client", marker = "extra == 'spot'", specifier = ">=4.0.0" },
+    { name = "bosdyn-core", marker = "extra == 'spot'", specifier = ">=4.0.0" },
+    { name = "dimos-agents", extras = ["whisper"], editable = "packages/dimos-agents/python" },
+    { name = "dimos-arms", editable = "packages/dimos-arms/python" },
+    { name = "dimos-astar", directory = "packages/dimos-astar/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", extras = ["dds"], marker = "extra == 'dds'", editable = "packages/dimos-core/python" },
+    { name = "dimos-core", extras = ["usd"], marker = "extra == 'scene'", editable = "packages/dimos-core/python" },
+    { name = "dimos-core", extras = ["webrtc"], editable = "packages/dimos-core/python" },
+    { name = "dimos-drone", editable = "packages/dimos-drone/python" },
+    { name = "dimos-hardware", extras = ["oak"], editable = "packages/dimos-hardware/python" },
+    { name = "dimos-imitation", editable = "packages/dimos-imitation/python" },
+    { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-mapping", extras = ["mesh"], marker = "extra == 'cuda'", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-models", editable = "packages/dimos-models/python" },
+    { name = "dimos-models", extras = ["yolo"], marker = "extra == 'yolo'", editable = "packages/dimos-models/python" },
+    { name = "dimos-navigation", extras = ["bench"], editable = "packages/dimos-navigation/python" },
+    { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
+    { name = "dimos-perception", extras = ["apriltag", "spatial-memory"], editable = "packages/dimos-perception/python" },
+    { name = "dimos-robots", editable = "packages/dimos-robots/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "dimos-teleop", editable = "packages/dimos-teleop/python" },
+    { name = "dimos-unitree", editable = "packages/dimos-unitree/python" },
+    { name = "dimos-visualization", editable = "packages/dimos-visualization/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "ipykernel" },
+    { name = "jsonlines", specifier = ">=4,<5" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "langchain-core" },
+    { name = "lcm" },
+    { name = "mujoco" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.21" },
+    { name = "onnxruntime-gpu", marker = "platform_machine == 'x86_64' and extra == 'cuda'", specifier = ">=1.21" },
+    { name = "opencv-contrib-python" },
+    { name = "openevals", specifier = ">=0.1" },
+    { name = "packaging" },
+    { name = "pillow" },
+    { name = "protobuf", specifier = ">=6.33.5,<7" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rerun-sdk" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "starlette" },
+    { name = "textual" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "transformers" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "viser", extras = ["urdf"], specifier = ">=1.0.29" },
+    { name = "watchfiles", specifier = ">=1.0" },
+    { name = "yourdfpy" },
+]
+provides-extras = ["cpu", "cuda", "dds", "scene", "spot", "yolo"]
 
 [[package]]
 name = "appnope"
@@ -1494,21 +1673,6 @@ wheels = [
 ]
 
 [[package]]
-name = "coacd"
-version = "1.0.11"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/3b/434beab9e1754ca0ae3a619b383243dd85aa65d03a4dc7333c8296c97a92/coacd-1.0.11-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:adbc58259a721cc5ede24cc8c2671a95e75a8a52dc1ee4d953d80d236b192da9", size = 3299264, upload-time = "2026-05-04T19:23:36.183Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/a7/06f63baa29198f681ba60848e3271cc625eddd61cd4e59071f56ffce9362/coacd-1.0.11-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e376fadb22790444c7253f0cee9104a1af01ec965488c1318e84e3b2dbf1e2a3", size = 2573832, upload-time = "2026-05-04T19:23:38.008Z" },
-    { url = "https://files.pythonhosted.org/packages/0e/b4/057c78f7b16b87871cfcecc6febe70522e77a2a33f8788960377152c224d/coacd-1.0.11-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a60f700a52e5b40462e508c14bb756cd63ce7e6a95ff72ae0b1592be1dbb0106", size = 2640170, upload-time = "2026-05-04T19:23:39.322Z" },
-    { url = "https://files.pythonhosted.org/packages/00/83/c50472ce98175fddd86d4aba861fea89f30350a5487880b3a81d34915a85/coacd-1.0.11-cp39-abi3-win_amd64.whl", hash = "sha256:4de22f70d1a3fa8c44698c8006a223fe5fb0ee84b76adecf3726cf2003e9145f", size = 1465079, upload-time = "2026-05-04T19:23:41.604Z" },
-]
-
-[[package]]
 name = "coal"
 version = "3.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2298,29 +2462,33 @@ wheels = [
 
 [[package]]
 name = "cyclonedds"
-version = "11.1.0"
+version = "11.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich-click" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/01/0037ab0b885e97fd13950a78807a98d7628b6b9ae4eae6300b83a176de80/cyclonedds-11.1.0.tar.gz", hash = "sha256:28dc2b38e222e7a162506c8d58accf2c32cdeb23283da9de60200ac938cf0c7d", size = 194976, upload-time = "2026-11-09T15:13:50.97Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/6f/b535fd1eb2310f8399bd30c24f905df839efd3856b0d0a89c089b2d05364/cyclonedds-11.1.1.tar.gz", hash = "sha256:a64c2fa331ffa2928e1fbf912f447288727fc60be8d77ce0e2ab78f687c70c0b", size = 194938, upload-time = "2026-12-15T20:23:41.213Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/81/133e42b8d7182cdf320675323be188cfb25c89913b70c7232806096dc8b6/cyclonedds-11.1.0-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:a9ec7df04696db38e0003f095892e4e80d32cc71d8e422d070f4b93bd308c1ec", size = 990503, upload-time = "2026-11-09T15:13:53.767Z" },
-    { url = "https://files.pythonhosted.org/packages/51/99/4c7a6a8c9d9aa986a1c26da644f19bddab26b6ff78739ac167ea6b9be83a/cyclonedds-11.1.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:acc3153ae5830b11cb7d5d398420bff9ff24d74d648719020425ff9bf2e565e3", size = 915494, upload-time = "2026-11-09T15:13:55.298Z" },
-    { url = "https://files.pythonhosted.org/packages/16/33/0e1e1fc80da75021dd3cc4b45ae2f027ac0a445da040becbe3dd4bdd3b1e/cyclonedds-11.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:71d6159054433c8d7021f0915ab0a7d5921751d27c156e24b6b79ab605663633", size = 8332490, upload-time = "2026-11-09T15:13:57.437Z" },
-    { url = "https://files.pythonhosted.org/packages/74/3b/27f64743b75aaf935774c24d0cea5f57c45b5cf326557e3d977e5f9fb252/cyclonedds-11.1.0-cp310-cp310-win_amd64.whl", hash = "sha256:3a91edaac15ab753a0456df3f8904e27b0621acf5b0763de63d0632dc0ff876a", size = 1459549, upload-time = "2026-11-09T15:13:59.067Z" },
-    { url = "https://files.pythonhosted.org/packages/99/79/3b2f2f980b2a9d27c4f56a12a8087a963ab52fe46addda6ed0ebf657a3b0/cyclonedds-11.1.0-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:ffc6679a6dff3e7045bcecf53e0edd2c09054594b9357d174da01db055ed83b4", size = 990529, upload-time = "2026-11-09T15:14:00.656Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/fb/04592533b4a4fa4c17fd3e1300dc74f5bf62ee710ad4a117c8f5640fcd83/cyclonedds-11.1.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:9cc591178f7f889ec3100699879d9359bf5540cd9884f9ce39d13f8c2bd0fcdc", size = 915511, upload-time = "2026-11-09T15:14:01.977Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/ab/f2d6281e8d5d816fe8db46a97f7791d7c5667ff8f812de2a6d8739440f17/cyclonedds-11.1.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:616b1fb1cfc4bd7d5a7f5e884c20afe8a596ec38c8f5a097337d26e7e0f89d21", size = 8333416, upload-time = "2026-11-09T15:14:04.06Z" },
-    { url = "https://files.pythonhosted.org/packages/93/2a/cba65794959881324423f7ae610523fcd23ecb57f937b261c465ad9ac4fc/cyclonedds-11.1.0-cp311-cp311-win_amd64.whl", hash = "sha256:d514ca3194ba0e90e5ae6cbd32059a0493ff19d899e1aea0717678c51d7e6ec0", size = 1459550, upload-time = "2026-11-09T15:14:05.637Z" },
-    { url = "https://files.pythonhosted.org/packages/15/c3/4c9a890e8f89272adc3b0468495301e768244e8735b993a12539a73ed901/cyclonedds-11.1.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:53a86d7f3ea44cc7f81ec3068d7f66b5e6c6c25c0eeccff4d96154122befe460", size = 989873, upload-time = "2026-11-09T15:14:07.002Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/79/f604bc25653694baa79f3f90c1220b39cef13a5048c1533fb9331e58da53/cyclonedds-11.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:0333dd66e344cfdf483f776fb0ed0520ced61ddd4a6049acc3a61573812d1cba", size = 915407, upload-time = "2026-11-09T15:14:08.33Z" },
-    { url = "https://files.pythonhosted.org/packages/5c/1e/352c939e1e2e86494a1f79dc378c224034b84f6f943716a3bc156b238783/cyclonedds-11.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7651d6db1ce31e547894dc678fbb30dd3f0ba1131cc845499b0181a38873c401", size = 8335220, upload-time = "2026-11-09T15:14:10.386Z" },
-    { url = "https://files.pythonhosted.org/packages/90/b0/fb372da2270ebf98356651b8398c7e390c7b9fa7688155434e9afc18c511/cyclonedds-11.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:553b579ba1f2c9dafe2d9b16d721de7cc7110b2e915bd03d3f304739288324be", size = 1459679, upload-time = "2026-11-09T15:14:12.703Z" },
-    { url = "https://files.pythonhosted.org/packages/13/db/495902d606d247576ff7f6fcab9618190b5c414348fdbb46c1b424c05558/cyclonedds-11.1.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:72d5d7e6776faf500ac7e241ce0e2ee0f53a93bcc39230baea4ec46309aed2a7", size = 989871, upload-time = "2026-11-09T15:14:14.461Z" },
-    { url = "https://files.pythonhosted.org/packages/3d/28/ab975434b259c9a2a46aaa237c1b5b94b5875cec69c6418340989cb17330/cyclonedds-11.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:cc4b6bc87170c2422d70f8766011ff15d198b3a7fbc60e95cf9889db43135246", size = 915492, upload-time = "2026-11-09T15:14:15.986Z" },
-    { url = "https://files.pythonhosted.org/packages/47/0d/7f83fdd2c3555d60c081d43eeca8eab1880fc83414bba5854b9c64315dd1/cyclonedds-11.1.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:026c8533ad37203fc21917a6e49efdfe5bbe54f5157956d9b4758eb6f2385a90", size = 8335185, upload-time = "2026-11-09T15:14:18.072Z" },
-    { url = "https://files.pythonhosted.org/packages/6f/0d/6dae8aaafc5540c47462e69839aae0c557f6e48e3d8642d5551b2fa83f01/cyclonedds-11.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:8df9b300ddf990eb0f7576d99189dc1e46a494f93a14fefc48454ad87fdda88c", size = 1459675, upload-time = "2026-11-09T15:14:19.77Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/bb/fbf0176895c1bceb54c76fe7149505a5c1d96c057991943c368cd0e283d2/cyclonedds-11.1.1-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:4dbf46690aafac576713be6dfca4b407f62886da9041ac402c61e9665ea4855e", size = 1005049, upload-time = "2026-12-15T20:23:43.882Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/1b/0b87f5e917e521253fd1e4596b054b5c03725cd01689ab87acf7ea117e05/cyclonedds-11.1.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:d4f798bd456f8306a2ea717d3fc2558222fb4ec6be8863819493f047359f09e4", size = 923024, upload-time = "2026-12-15T20:23:45.277Z" },
+    { url = "https://files.pythonhosted.org/packages/94/2f/1bfcee724ce398dc34677d99e040c496774717be73e929c76a9fcf7d7a43/cyclonedds-11.1.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0aeb243c18c92b0c64d3f1709587b987e3752f14aa9bb31bf6e7f6019e27c3dd", size = 8416313, upload-time = "2026-12-15T20:23:47.019Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/be/87e3bcf784930af3774680f1e0c61bec96671caa6f1e5fc24fd222db14b1/cyclonedds-11.1.1-cp310-cp310-win_amd64.whl", hash = "sha256:552485e7ad8697c00c5e2d7485464f5a89133b312061dfed5ff186af9a06a9c9", size = 1484599, upload-time = "2026-12-15T20:23:49.404Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/56/3abe85c362415c92aee361e71b146d943ca59e81e1a1d3495edede7f8711/cyclonedds-11.1.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:c301fba6745548ef64a4d5bea77c024f13a40535c595538bb965d9103d482f50", size = 1005008, upload-time = "2026-12-15T20:23:50.969Z" },
+    { url = "https://files.pythonhosted.org/packages/15/e1/6e0ba7f4ca94bb3c63b3dd2e0d39f59db43305c8a2a6885e5e1256d4fcb9/cyclonedds-11.1.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:d20a5c44a8985bbff04b48e3700f5a09478b1c876abc0e6e16eb2829cbd87d19", size = 923001, upload-time = "2026-12-15T20:23:52.181Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/04/0cbd5a4e0a384af52f5acc902e6632f9dbd04b6bb8c8c7702fbd3c12bef6/cyclonedds-11.1.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2f67c6c0bbdf21b1dec3926b37dbe5e1ee59ef967689ccacd93ac5f8062d2020", size = 8417218, upload-time = "2026-12-15T20:23:53.884Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/44/a889671b12a49fabde6b83e56d28cef2141b3eb7416e16c744145703b44b/cyclonedds-11.1.1-cp311-cp311-win_amd64.whl", hash = "sha256:c1c16cde9d236617ae7704f279adbdd6c44175dae0810db479cb8d21708e02a9", size = 1484600, upload-time = "2026-12-15T20:23:55.982Z" },
+    { url = "https://files.pythonhosted.org/packages/53/2f/7ff49d32a5cf50f781021ca980f04df54c5c521ed78187fbdf9d465455da/cyclonedds-11.1.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:64838d4ed3fbc11b1e79f7cf42b38d6043b7cefd5d41de5702f81e5746069dc2", size = 1004574, upload-time = "2026-12-15T20:23:57.549Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/a1/baacc82bdf550639b71c08edef4ec146788a4b9d5c58dd8c0e88bb2ad7e2/cyclonedds-11.1.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:97d08b3ecd8f628cd63246002da5ddc0cfd50eb67eee31f1d7a011b6d249af05", size = 922920, upload-time = "2026-12-15T20:23:58.774Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/0d/18690cea90f2ad3e48242faf021bb567d4ab32b70a25663747e93de667f9/cyclonedds-11.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2df2f010482adc1a5543ae350d9a8afecf80afe31eaa7d04a67a2a7927b0fb2d", size = 8419269, upload-time = "2026-12-15T20:24:00.666Z" },
+    { url = "https://files.pythonhosted.org/packages/86/fc/634bb6878a06b1cdaf57d3fcaea4a4e600ca0c27a9cd34e94bb943b2f9cc/cyclonedds-11.1.1-cp312-cp312-win_amd64.whl", hash = "sha256:4c1f70d3a3c9e6d65506dcd827ec2d9bfcb2498dbaa3b4cb522ee9b0b4f8d9f4", size = 1484727, upload-time = "2026-12-15T20:24:02.531Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/66/3f699cb3210fe64274d5577fd5d2ff09e54de112c0edd1137ec5730b2cd4/cyclonedds-11.1.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:0dbe6ca7276078d648914700c145d3962bd0996c97d1213babd99119ffff50b9", size = 1004549, upload-time = "2026-12-15T20:24:03.724Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/34/3cd699cee8bc8dc2385a2ea628ce1131dea260c3b529c6164fd6505d37af/cyclonedds-11.1.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f880f1b102f08de6aa2fab1250b9ccc0057bb225b5cc439024b51ad2f9a073a2", size = 922895, upload-time = "2026-12-15T20:24:04.973Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/44/2dd9bd517d985e6696e68a0e427b0311a8326c6363fcb7df8829144fc7f0/cyclonedds-11.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6898d61bc1f3ba2527da7e8b5be9ecd87072de4a6a0255d0533d65e6f6b85c9e", size = 8419288, upload-time = "2026-12-15T20:24:06.789Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/92/2fc081c8281b9918c95817304e370d3c6db358a1311b99ef92c5b5006e35/cyclonedds-11.1.1-cp313-cp313-win_amd64.whl", hash = "sha256:94ebd95057f55abfa0fc3ea258285820d6e40d476b625f1e3a804af2557d658c", size = 1484726, upload-time = "2026-12-15T20:24:09.301Z" },
+    { url = "https://files.pythonhosted.org/packages/89/8d/881ba08df156a634b6baff65f8a06a15c7e37cddfecd1be8cc7ead3f5da2/cyclonedds-11.1.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:ea2eeb12ad4a82151563a95cb89dd3419bc422d4602170b6b6e22af9f9e62e5c", size = 1004706, upload-time = "2026-12-15T20:24:10.87Z" },
+    { url = "https://files.pythonhosted.org/packages/20/8d/7424593a25504ba595c5b050169a7ab9a6027f5fd0856e1d2abf0e5702b4/cyclonedds-11.1.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:c4cb25ead4a6522e69f72f70d8a0248b2bf0b644f9400cfc5eedddd8886ac919", size = 922938, upload-time = "2026-12-15T20:24:13.18Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/58/ed7e957b336b48c886fe34ed1e795f9526f3a6d697c7e658a9cb63f2dc3f/cyclonedds-11.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cefc9ea7ef16dcfc1463bda39482bc8e5d3fc41e9e12f6a1ea95e37e50c1061b", size = 8419081, upload-time = "2026-12-15T20:24:15.258Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/26/8505607cd4d52261c5413d8805ea16348af0f3d44040aef2307b30c4403a/cyclonedds-11.1.1-cp314-cp314-win_amd64.whl", hash = "sha256:af75d8fe3110fffc8577212041f39ff8c4a586bf477190c57705cde829bf6537", size = 1532555, upload-time = "2026-12-15T20:24:17.135Z" },
 ]
 
 [[package]]
@@ -2427,6 +2595,22 @@ wheels = [
 ]
 
 [[package]]
+name = "depthai"
+version = "3.12.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/05/99cd24cd1189ebd10a638cf2118da77e29dd7bf8ca840b93cac63dda7e87/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-macosx_11_0_arm64.whl", hash = "sha256:1bf55a4d40d0e7c452496754baef6e236ce29cdc8ff76fc9aa00bb616f13cb23", size = 70735565, upload-time = "2026-11-11T13:09:12.896Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/fc/8a3ac8ccdf9857e001d44b6a9a94c2d4af9b96784dfc2c28591cf43c7974/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-macosx_11_0_x86_64.whl", hash = "sha256:4440e4a7df8962ab38760945ac78e7fec584b03fb81ddb7eeff11c6ca2f50c4f", size = 76299777, upload-time = "2026-11-11T13:09:17.655Z" },
+    { url = "https://files.pythonhosted.org/packages/46/a3/e38c8fab5999599b8aa354babffbf44d751fb037c9d7bbbb9860e51810cb/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-manylinux_2_28_aarch64.whl", hash = "sha256:d2c81106ac94ed4e722ab558e464b7d41712cfe6ec51344f7585eeeeb711602e", size = 89688900, upload-time = "2026-11-11T13:09:22.473Z" },
+    { url = "https://files.pythonhosted.org/packages/00/71/2d700d2519f2372ad34ed772ed097cbe8dcc8efeb208b9dc453ef9364449/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-manylinux_2_28_x86_64.whl", hash = "sha256:c534be8e0be5864f8ea9140a93b859ead9082636020c810d2b3e1bcff06c29d5", size = 96163858, upload-time = "2026-11-11T13:09:27.856Z" },
+    { url = "https://files.pythonhosted.org/packages/96/df/d70dd0ca4a9e5bb04dfd091706ad7f60a1478f0b37cb99e94c5fba999360/depthai-3.12.1-cp39.cp310.cp311.cp312.cp313.cp314.cp315-cp39.cp310.cp311.cp312.cp313.cp314.cp315-win_amd64.whl", hash = "sha256:3163bbe4579717642963eee199ffdb46874c24b0eeff43bfe1c682397de08c92", size = 78935921, upload-time = "2026-11-11T13:09:32.967Z" },
+]
+
+[[package]]
 name = "deptry"
 version = "0.25.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2487,1025 +2671,155 @@ wheels = [
 ]
 
 [[package]]
-name = "dimos"
-version = "0.0.16"
-source = { editable = "." }
+name = "dimos-agents"
+version = "0.1.0"
+source = { editable = "packages/dimos-agents/python" }
 dependencies = [
-    { name = "annotation-protocol" },
-    { name = "attrs" },
-    { name = "bleak" },
-    { name = "cbor2" },
-    { name = "cel-expr-python" },
-    { name = "cmeel-tinyxml2" },
-    { name = "cryptography" },
-    { name = "eclipse-zenoh" },
-    { name = "filelock" },
-    { name = "gitpython" },
-    { name = "imagecodecs", version = "2025.3.30", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "imagecodecs", version = "2026.3.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "imagecodecs", version = "2026.6.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "jsonlines" },
-    { name = "keyring" },
-    { name = "lazy-loader" },
-    { name = "lcm" },
-    { name = "llvmlite" },
-    { name = "lz4" },
-    { name = "matplotlib" },
-    { name = "mcap" },
-    { name = "mcap-ros2-support" },
-    { name = "numba" },
+    { name = "av" },
+    { name = "click" },
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "dimos-web" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-huggingface" },
+    { name = "langchain-ollama" },
+    { name = "langchain-openai" },
+    { name = "langgraph" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "open3d" },
-    { name = "opencv-contrib-python" },
-    { name = "packaging" },
-    { name = "pin" },
-    { name = "pin-pink" },
-    { name = "plum-dispatch" },
-    { name = "protobuf" },
-    { name = "psutil" },
+    { name = "ollama" },
+    { name = "openai" },
     { name = "pydantic" },
-    { name = "pydantic-core" },
-    { name = "pydantic-settings" },
-    { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "qpsolvers", extra = ["proxqp"] },
     { name = "reactivex" },
     { name = "requests" },
     { name = "rich" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "simplejpeg" },
-    { name = "sortedcontainers" },
-    { name = "sqlite-vec" },
-    { name = "structlog" },
+    { name = "sounddevice" },
+    { name = "soundfile" },
+    { name = "starlette" },
     { name = "terminaltexteffects" },
     { name = "textual" },
     { name = "textual-serve" },
-    { name = "tomli", marker = "python_full_version < '3.11'" },
-    { name = "toolz" },
     { name = "typer" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
-    { name = "websocket-client" },
-    { name = "websockets" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
-agents = [
+whisper = [
     { name = "faster-whisper" },
-    { name = "httpx" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "ollama" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "sounddevice" },
-]
-all = [
-    { name = "aiohttp" },
-    { name = "aioquic" },
-    { name = "aiortc" },
-    { name = "av" },
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "coacd" },
-    { name = "dimos-viewer" },
-    { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "googlemaps" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "ipykernel" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "manifold3d" },
-    { name = "mjcf-to-urdf" },
-    { name = "moondream" },
-    { name = "mujoco" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "onnxruntime-gpu", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine == 'x86_64'" },
-    { name = "onnxruntime-gpu", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'x86_64'" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "piper-sdk" },
-    { name = "portal" },
-    { name = "pycollada" },
-    { name = "pygame-ce" },
-    { name = "pymavlink" },
-    { name = "python-can" },
-    { name = "python-socketio" },
-    { name = "pyyaml" },
-    { name = "reportlab" },
-    { name = "rerun-sdk" },
-    { name = "roboplan" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
-    { name = "unitree-webrtc-connect" },
-    { name = "usd-core" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "viser", extra = ["urdf"] },
-    { name = "warp-lang" },
-    { name = "watchfiles" },
-    { name = "xacro" },
-    { name = "xarm-python-sdk" },
-    { name = "yourdfpy" },
-]
-apriltag = [
-    { name = "manifold3d" },
-    { name = "reportlab" },
-    { name = "trimesh" },
-]
-base = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "chromadb" },
-    { name = "dimos-viewer" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "moondream" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "python-socketio" },
-    { name = "rerun-sdk" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "watchfiles" },
-    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-]
-control = [
-    { name = "can-motor-control" },
-    { name = "piper-sdk" },
-    { name = "pygame-ce" },
-    { name = "python-can" },
-    { name = "xacro" },
-    { name = "xarm-python-sdk" },
-]
-cpu = [
-    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-cuda = [
-    { name = "onnxruntime-gpu", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine == 'x86_64'" },
-    { name = "onnxruntime-gpu", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'x86_64'" },
-    { name = "warp-lang" },
-]
-dds = [
-    { name = "cyclonedds" },
-]
-drone = [
-    { name = "pymavlink" },
-]
-leader-teleop = [
-    { name = "ftservo-python-sdk" },
-]
-learning = [
-    { name = "h5py" },
-    { name = "mcap" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pyarrow" },
-]
-manipulation = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "dimos-viewer" },
-    { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "mjcf-to-urdf" },
-    { name = "moondream" },
-    { name = "mujoco" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "piper-sdk" },
-    { name = "pycollada" },
-    { name = "pygame-ce" },
-    { name = "python-can" },
-    { name = "python-socketio" },
-    { name = "pyyaml" },
-    { name = "rerun-sdk" },
-    { name = "roboplan" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "viser", extra = ["urdf"] },
-    { name = "watchfiles" },
-    { name = "xacro" },
-    { name = "xarm-python-sdk" },
-    { name = "yourdfpy" },
-]
-mapping = [
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-]
-misc = [
-    { name = "googlemaps" },
-    { name = "ipykernel" },
-    { name = "portal" },
-]
-perception = [
-    { name = "chromadb" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "moondream" },
-    { name = "omegaconf" },
-    { name = "pillow" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-]
-planning = [
-    { name = "can-motor-control" },
-    { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
-    { name = "piper-sdk" },
-    { name = "pycollada" },
-    { name = "pygame-ce" },
-    { name = "python-can" },
-    { name = "pyyaml" },
-    { name = "roboplan" },
-    { name = "trimesh" },
-    { name = "viser", extra = ["urdf"] },
-    { name = "xacro" },
-    { name = "xarm-python-sdk" },
-    { name = "yourdfpy" },
-]
-scene = [
-    { name = "coacd" },
-    { name = "trimesh" },
-    { name = "usd-core" },
-]
-sim = [
-    { name = "mjcf-to-urdf" },
-    { name = "mujoco" },
-    { name = "pygame-ce" },
-]
-spot = [
-    { name = "bosdyn-api" },
-    { name = "bosdyn-client" },
-    { name = "bosdyn-core" },
-]
-unitree = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "chromadb" },
-    { name = "dimos-viewer" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "moondream" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "python-socketio" },
-    { name = "rerun-sdk" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "unitree-webrtc-connect" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "watchfiles" },
-    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-]
-unitree-dds = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "chromadb" },
-    { name = "cyclonedds" },
-    { name = "dimos-viewer" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "mcap" },
-    { name = "moondream" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "python-socketio" },
-    { name = "rerun-sdk" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "unitree-sdk2py-dimos" },
-    { name = "unitree-webrtc-connect" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "watchfiles" },
-    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-]
-visualization = [
-    { name = "dimos-viewer" },
-    { name = "rerun-sdk" },
-    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-]
-web = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "fastapi" },
-    { name = "jinja2" },
-    { name = "python-socketio" },
-    { name = "soundfile" },
-    { name = "starlette" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "watchfiles" },
-]
-webrtc = [
-    { name = "aiohttp" },
-    { name = "aiortc" },
-    { name = "av" },
-]
-yolo = [
-    { name = "clip-anytorch" },
-    { name = "lap" },
-    { name = "setuptools" },
-    { name = "ultralytics" },
-]
-
-[package.dev-dependencies]
-autofix = [
-    { name = "ruff" },
-]
-browser-tests = [
-    { name = "playwright" },
-]
-dev = [
-    { name = "optuna" },
-]
-docs = [
-    { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'" },
-    { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'" },
-    { name = "mkdocs-material", marker = "python_full_version >= '3.11'" },
-    { name = "mkdocs-minify-plugin", marker = "python_full_version >= '3.11'" },
-    { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'" },
-    { name = "mkdocstrings", extra = ["python"], marker = "python_full_version >= '3.11'" },
-]
-lint = [
-    { name = "aiortc" },
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "deptry" },
-    { name = "dimos", extra = ["visualization", "web", "webrtc"] },
-    { name = "dimos-cdrgen" },
-    { name = "einops" },
-    { name = "googlemaps" },
-    { name = "hydra-core" },
-    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-    { name = "moondream" },
-    { name = "mypy" },
-    { name = "ollama" },
-    { name = "openai" },
-    { name = "openai-whisper" },
-    { name = "pandas-stubs" },
-    { name = "pytest" },
-    { name = "python-can" },
-    { name = "python-socketio" },
-    { name = "roboplan" },
-    { name = "ruff" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "tokenizers" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
-    { name = "types-pyaudio" },
-    { name = "types-pyyaml" },
-    { name = "types-reportlab" },
-    { name = "types-requests" },
-    { name = "watchdog" },
-    { name = "xacro" },
-]
-project-deps = [
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "dimos", extra = ["visualization", "web", "webrtc"] },
-    { name = "einops" },
-    { name = "googlemaps" },
-    { name = "hydra-core" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-    { name = "moondream" },
-    { name = "ollama" },
-    { name = "openai" },
-    { name = "sentencepiece" },
-    { name = "tokenizers" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "xacro" },
-]
-tests = [
-    { name = "build" },
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "click" },
-    { name = "coacd" },
-    { name = "coverage" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "mapping", "visualization", "web", "webrtc"] },
-    { name = "dimos-cdrgen" },
-    { name = "einops" },
-    { name = "googlemaps" },
-    { name = "hydra-core" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-    { name = "maturin" },
-    { name = "md-babel-py" },
-    { name = "mjcf-to-urdf" },
-    { name = "moondream" },
-    { name = "mujoco" },
-    { name = "ollama" },
-    { name = "openai" },
-    { name = "pre-commit" },
-    { name = "py-spy" },
-    { name = "pygame-ce" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "pytest-env" },
-    { name = "pytest-error-for-skips" },
-    { name = "pytest-mock" },
-    { name = "pytest-rerunfailures" },
-    { name = "pytest-timeout" },
-    { name = "pytest-xdist" },
-    { name = "python-can" },
-    { name = "python-lsp-ruff" },
-    { name = "python-lsp-server", extra = ["all"] },
-    { name = "requests-mock" },
-    { name = "roboplan-core" },
-    { name = "sentencepiece" },
-    { name = "tokenizers" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "tqdm" },
-    { name = "traitlets" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
-    { name = "unitree-webrtc-connect" },
-    { name = "viser", extra = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-    { name = "watchdog" },
-    { name = "xacro" },
-]
-tests-self-hosted = [
-    { name = "build" },
-    { name = "can-motor-control" },
-    { name = "chromadb" },
-    { name = "click" },
-    { name = "coacd" },
-    { name = "coverage" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "dim-odom" },
-    { name = "dimos", extra = ["apriltag", "cpu", "drone", "learning", "manipulation", "mapping", "misc", "unitree", "visualization", "web", "webrtc", "yolo"] },
-    { name = "dimos-cdrgen" },
-    { name = "einops" },
-    { name = "empy" },
-    { name = "googlemaps" },
-    { name = "hydra-core" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-    { name = "lark" },
-    { name = "maturin" },
-    { name = "mcap" },
-    { name = "md-babel-py" },
-    { name = "mjcf-to-urdf" },
-    { name = "moondream" },
-    { name = "mujoco" },
-    { name = "ollama" },
-    { name = "openai" },
-    { name = "pre-commit" },
-    { name = "py-spy" },
-    { name = "pybind11" },
-    { name = "pygame-ce" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "pytest-env" },
-    { name = "pytest-error-for-skips" },
-    { name = "pytest-mock" },
-    { name = "pytest-rerunfailures" },
-    { name = "pytest-timeout" },
-    { name = "pytest-xdist" },
-    { name = "python-can" },
-    { name = "python-lsp-ruff" },
-    { name = "python-lsp-server", extra = ["all"] },
-    { name = "requests-mock" },
-    { name = "roboplan-core" },
-    { name = "sentencepiece" },
-    { name = "tokenizers" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
-    { name = "tqdm" },
-    { name = "traitlets" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "trimesh" },
-    { name = "unitree-webrtc-connect" },
-    { name = "viser", extra = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-    { name = "watchdog" },
-    { name = "xacro" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", marker = "extra == 'webrtc'", specifier = ">=3.9.0" },
-    { name = "aioquic", marker = "extra == 'web'", specifier = "==1.3.0" },
-    { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
-    { name = "annotation-protocol", specifier = ">=1.4.0" },
-    { name = "attrs", specifier = ">=25.4" },
-    { name = "av", marker = "extra == 'web'", specifier = ">=16.1" },
-    { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
-    { name = "bleak", specifier = ">=3.0.2" },
-    { name = "bosdyn-api", marker = "extra == 'spot'", specifier = ">=4.0.0" },
-    { name = "bosdyn-client", marker = "extra == 'spot'", specifier = ">=4.0.0" },
-    { name = "bosdyn-core", marker = "extra == 'spot'", specifier = ">=4.0.0" },
-    { name = "can-motor-control", marker = "extra == 'control'", specifier = "==0.0.12" },
-    { name = "cbor2", specifier = ">=6.1.5,<7" },
-    { name = "cel-expr-python", specifier = "==0.1.4" },
-    { name = "chromadb", marker = "extra == 'perception'", specifier = ">=1.0.0" },
-    { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
-    { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
-    { name = "coacd", marker = "extra == 'scene'", specifier = ">=1.0.0" },
-    { name = "cryptography", specifier = ">=46.0.5" },
-    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
-    { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["agents", "web", "perception", "visualization"], marker = "extra == 'base'" },
-    { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
-    { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
-    { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
-    { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
-    { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
-    { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a3" },
-    { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = ">=1.47.0" },
-    { name = "drake", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = "==1.45.0" },
-    { name = "drake", marker = "platform_machine != 'aarch64' and sys_platform != 'darwin' and extra == 'planning'", specifier = ">=1.40.0" },
-    { name = "eclipse-zenoh", specifier = "==1.10.2" },
-    { name = "edgetam-dimos", marker = "extra == 'perception'", specifier = ">=1.0.1" },
-    { name = "einops", marker = "extra == 'perception'", specifier = ">=0.8.1" },
-    { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.115.6" },
-    { name = "faster-whisper", marker = "extra == 'agents'", specifier = ">=1.0.0" },
-    { name = "filelock", specifier = ">=3.20,<4" },
-    { name = "ftservo-python-sdk", marker = "extra == 'leader-teleop'" },
-    { name = "gitpython", specifier = ">=3.1.45" },
-    { name = "googlemaps", marker = "extra == 'misc'", specifier = ">=4.10.0" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'mapping') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'mapping') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mapping')", specifier = ">=4.3a1.post1" },
-    { name = "h5py", marker = "extra == 'learning'" },
-    { name = "httpx", marker = "extra == 'agents'", specifier = ">=0.28" },
-    { name = "huggingface-hub", marker = "extra == 'perception'", specifier = ">=0.36" },
-    { name = "hydra-core", marker = "extra == 'perception'", specifier = ">=1.3.0" },
-    { name = "imagecodecs", specifier = ">=2024.6.1" },
-    { name = "ipykernel", marker = "extra == 'misc'" },
-    { name = "ipython" },
-    { name = "jinja2", marker = "extra == 'web'", specifier = ">=3.1.6" },
-    { name = "jsonlines", specifier = ">=4,<5" },
-    { name = "keyring", specifier = ">=25,<26" },
-    { name = "langchain", marker = "extra == 'agents'", specifier = ">=1.2.3,<2" },
-    { name = "langchain-core", marker = "extra == 'agents'", specifier = ">=1.2.22,<2" },
-    { name = "langchain-huggingface", marker = "extra == 'agents'", specifier = ">=1,<2" },
-    { name = "langchain-ollama", marker = "extra == 'agents'", specifier = ">=1,<2" },
-    { name = "langchain-openai", marker = "extra == 'agents'", specifier = ">=1,<2" },
-    { name = "langgraph", marker = "extra == 'agents'", specifier = ">=1.0" },
-    { name = "lap", marker = "extra == 'yolo'", specifier = ">=0.5.12" },
-    { name = "lazy-loader" },
-    { name = "lcm", specifier = ">=1.5.3" },
-    { name = "llvmlite", specifier = ">=0.42.0" },
-    { name = "lz4", specifier = ">=4.4.5" },
-    { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
-    { name = "matplotlib", specifier = ">=3.7.1" },
-    { name = "mcap", specifier = ">=1.2.0" },
-    { name = "mcap", marker = "extra == 'learning'", specifier = ">=1.2" },
-    { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
-    { name = "mcap-ros2-support", specifier = ">=0.5" },
-    { name = "mjcf-to-urdf", marker = "extra == 'sim'", specifier = ">=0.1.1" },
-    { name = "moondream", marker = "extra == 'perception'" },
-    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.3.4" },
-    { name = "numba", specifier = ">=0.60.0" },
-    { name = "numpy", specifier = ">=1.26.4" },
-    { name = "ollama", marker = "extra == 'agents'", specifier = ">=0.6.0" },
-    { name = "omegaconf", marker = "extra == 'perception'", specifier = ">=2.3.0" },
-    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.21" },
-    { name = "onnxruntime-gpu", marker = "platform_machine == 'x86_64' and extra == 'cuda'", specifier = ">=1.21" },
-    { name = "open3d", specifier = ">=0.18.0" },
-    { name = "openai", marker = "extra == 'agents'" },
-    { name = "opencv-contrib-python", specifier = ">=4.8,<5" },
-    { name = "openevals", marker = "extra == 'agents'", specifier = ">=0.1" },
-    { name = "packaging", specifier = ">=24.0" },
-    { name = "pandas", marker = "extra == 'learning'" },
-    { name = "pillow", marker = "extra == 'perception'" },
-    { name = "pin", specifier = ">=3.3.0" },
-    { name = "pin-pink", specifier = ">=4.3.0" },
-    { name = "piper-sdk", marker = "extra == 'control'" },
-    { name = "plum-dispatch", specifier = "==2.5.7" },
-    { name = "portal", marker = "extra == 'misc'" },
-    { name = "protobuf", specifier = ">=6.33.5,<7" },
-    { name = "psutil", specifier = ">=7.0.0" },
-    { name = "pyarrow", marker = "extra == 'learning'" },
-    { name = "pycollada", marker = "extra == 'planning'" },
+    { name = "av", specifier = ">=16.1" },
+    { name = "click" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "fastapi", specifier = ">=0.115.6" },
+    { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "langchain", specifier = ">=1.2.11,<2" },
+    { name = "langchain-core" },
+    { name = "langchain-huggingface", specifier = ">=1,<2" },
+    { name = "langchain-ollama", specifier = ">=1,<2" },
+    { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "langgraph", specifier = ">=1.1.5" },
+    { name = "numpy" },
+    { name = "ollama", specifier = ">=0.6.0" },
+    { name = "openai" },
     { name = "pydantic" },
-    { name = "pydantic-core" },
-    { name = "pydantic-settings", specifier = ">=2.11.0,<3" },
-    { name = "pygame-ce", marker = "extra == 'control'", specifier = ">=2.5.5" },
-    { name = "pygame-ce", marker = "extra == 'sim'", specifier = ">=2.5.5" },
-    { name = "pymavlink", marker = "extra == 'drone'" },
-    { name = "python-can", marker = "extra == 'control'", specifier = ">=4" },
-    { name = "python-dotenv" },
-    { name = "python-socketio", marker = "extra == 'web'", specifier = ">=5.16.1" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "pyyaml", marker = "extra == 'planning'", specifier = ">=6.0" },
-    { name = "qpsolvers", extras = ["proxqp"], specifier = ">=4.12.0" },
+    { name = "pyyaml" },
     { name = "reactivex" },
-    { name = "reportlab", marker = "extra == 'apriltag'", specifier = ">=4.5.0" },
-    { name = "requests", specifier = ">=2.32" },
-    { name = "rerun-sdk", marker = "extra == 'visualization'", specifier = "==0.32.0" },
-    { name = "rich", specifier = ">=14.3" },
-    { name = "roboplan", marker = "extra == 'planning'", specifier = "==0.8.0" },
-    { name = "safetensors", marker = "extra == 'perception'", specifier = ">=0.8" },
-    { name = "scipy", specifier = ">=1.15.1" },
-    { name = "sentencepiece", marker = "extra == 'perception'", specifier = ">=0.2.0" },
-    { name = "setuptools", marker = "extra == 'yolo'", specifier = "<82" },
-    { name = "simplejpeg", specifier = "==1.10.1" },
-    { name = "sortedcontainers", specifier = "==2.4.0" },
-    { name = "sounddevice", marker = "extra == 'agents'" },
-    { name = "soundfile", marker = "extra == 'web'" },
-    { name = "sqlite-vec", specifier = ">=0.1.7" },
-    { name = "starlette", marker = "extra == 'web'", specifier = ">=0.52" },
-    { name = "structlog", specifier = ">=25.5.0,<26" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "simplejpeg" },
+    { name = "sounddevice" },
+    { name = "soundfile" },
+    { name = "starlette" },
     { name = "terminaltexteffects", specifier = "==0.12.2" },
-    { name = "textual", specifier = "==3.7.1" },
+    { name = "textual" },
     { name = "textual-serve", specifier = ">=1.1.1,<2" },
-    { name = "timm", marker = "extra == 'perception'", specifier = ">=1.0.15" },
-    { name = "tokenizers", marker = "extra == 'perception'", specifier = ">=0.21" },
-    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
-    { name = "toolz", specifier = ">=1.1.0" },
-    { name = "transformers", extras = ["torch"], marker = "extra == 'perception'", specifier = ">=4.53.0,<4.54" },
-    { name = "trimesh", marker = "extra == 'apriltag'", specifier = ">=4.0.0" },
-    { name = "trimesh", marker = "extra == 'planning'" },
-    { name = "trimesh", marker = "extra == 'scene'", specifier = ">=4.0.0" },
-    { name = "typer", specifier = ">=0.19.2,<1" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.7" },
-    { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
-    { name = "unitree-sdk2py-dimos", marker = "extra == 'unitree-dds'", specifier = ">=1.0.4" },
-    { name = "unitree-webrtc-connect", marker = "extra == 'unitree'", specifier = ">=2.1.2" },
-    { name = "usd-core", marker = "extra == 'scene'", specifier = ">=23.11" },
-    { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.34.0" },
-    { name = "uvloop", marker = "extra == 'web'", specifier = ">=0.21" },
-    { name = "viser", extras = ["urdf"], marker = "extra == 'planning'", specifier = ">=1.0.29" },
-    { name = "warp-lang", marker = "extra == 'cuda'", specifier = ">=1.13" },
-    { name = "watchfiles", marker = "extra == 'web'", specifier = ">=1.0" },
-    { name = "websocket-client", specifier = ">=1.8" },
-    { name = "websockets", specifier = ">=16.0" },
-    { name = "xacro", marker = "extra == 'control'" },
-    { name = "xarm-python-sdk", marker = "extra == 'control'", specifier = ">=1.17.0" },
-    { name = "yourdfpy", marker = "(platform_machine != 'aarch64' and extra == 'visualization') or (sys_platform != 'linux' and extra == 'visualization')", specifier = ">=0.0.60" },
-    { name = "yourdfpy", marker = "extra == 'planning'", specifier = ">=0.0.60" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["whisper"]
 
-[package.metadata.requires-dev]
-autofix = [{ name = "ruff", specifier = "==0.14.3" }]
-browser-tests = [{ name = "playwright", specifier = ">=1.55" }]
-dev = [{ name = "optuna", specifier = ">=4.9.0" }]
-docs = [
-    { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'", specifier = ">=3.3.0" },
-    { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'", specifier = ">=0.5.2" },
-    { name = "mkdocs-material", marker = "python_full_version >= '3.11'", specifier = ">=9.7.7" },
-    { name = "mkdocs-minify-plugin", marker = "python_full_version >= '3.11'", specifier = ">=0.8.0" },
-    { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'", specifier = ">=1.2.3" },
-    { name = "mkdocstrings", extras = ["python"], marker = "python_full_version >= '3.11'", specifier = "==1.0.7" },
+[[package]]
+name = "dimos-arms"
+version = "0.1.0"
+source = { editable = "packages/dimos-arms/python" }
+dependencies = [
+    { name = "can-motor-control" },
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core", extra = ["xacro"] },
+    { name = "dimos-manipulation" },
+    { name = "eclipse-zenoh" },
+    { name = "huggingface-hub" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pillow" },
+    { name = "pin-pink" },
+    { name = "piper-sdk" },
+    { name = "pydantic" },
+    { name = "python-can" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "xarm-python-sdk" },
 ]
-lint = [
-    { name = "aiortc", specifier = ">=1.14.0" },
+
+[package.optional-dependencies]
+feetech = [
+    { name = "ftservo-python-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
     { name = "can-motor-control", specifier = "==0.0.12" },
-    { name = "chromadb", specifier = ">=1.0.0" },
-    { name = "deptry", specifier = "==0.25.1" },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
-    { name = "dimos-cdrgen", specifier = "==0.1.0" },
-    { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
-    { name = "hydra-core", specifier = ">=1.3.0" },
-    { name = "ipython" },
-    { name = "langchain", specifier = "==1.2.3" },
-    { name = "langchain-core", specifier = "==1.3.3" },
-    { name = "langchain-openai", specifier = ">=1,<2" },
-    { name = "moondream" },
-    { name = "mypy", specifier = "==1.19.0" },
-    { name = "ollama", specifier = ">=0.6.0" },
-    { name = "openai" },
-    { name = "openai-whisper" },
-    { name = "pandas-stubs", specifier = ">=2.3.2.250926,<3" },
-    { name = "pytest", specifier = "==8.3.5" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", extras = ["xacro"], editable = "packages/dimos-core/python" },
+    { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
+    { name = "eclipse-zenoh" },
+    { name = "ftservo-python-sdk", marker = "extra == 'feetech'" },
+    { name = "huggingface-hub", specifier = ">=0.36" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "pin-pink" },
+    { name = "piper-sdk" },
+    { name = "pydantic" },
     { name = "python-can", specifier = ">=4" },
-    { name = "python-socketio", specifier = ">=5.16.1" },
-    { name = "roboplan", specifier = "==0.8.0" },
-    { name = "ruff", specifier = "==0.14.3" },
-    { name = "sentencepiece", specifier = ">=0.2.0" },
-    { name = "sounddevice", specifier = ">=0.5.5" },
-    { name = "tokenizers", specifier = ">=0.21" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
-    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "trimesh", specifier = ">=4.12" },
-    { name = "types-pyaudio" },
-    { name = "types-pyyaml", specifier = ">=6.0.12.20250915,<7" },
-    { name = "types-reportlab", specifier = ">=4.5.0" },
-    { name = "types-requests", specifier = ">=2.32.4.20260107,<3" },
-    { name = "watchdog", specifier = ">=3.0.0" },
-    { name = "xacro" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "xarm-python-sdk", specifier = ">=1.17.0" },
 ]
-project-deps = [
-    { name = "can-motor-control", specifier = "==0.0.12" },
-    { name = "chromadb", specifier = ">=1.0.0" },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
-    { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
-    { name = "hydra-core", specifier = ">=1.3.0" },
-    { name = "langchain", specifier = "==1.2.3" },
-    { name = "langchain-core", specifier = "==1.3.3" },
-    { name = "langchain-openai", specifier = ">=1,<2" },
-    { name = "moondream" },
-    { name = "ollama", specifier = ">=0.6.0" },
-    { name = "openai" },
-    { name = "sentencepiece", specifier = ">=0.2.0" },
-    { name = "tokenizers", specifier = ">=0.21" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
-    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "xacro" },
+provides-extras = ["feetech"]
+
+[[package]]
+name = "dimos-astar"
+version = "0.1.0"
+source = { directory = "packages/dimos-astar/python" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-tests = [
-    { name = "build", specifier = ">=1.2.2" },
-    { name = "can-motor-control", specifier = "==0.0.12" },
-    { name = "chromadb", specifier = ">=1.0.0" },
-    { name = "click", specifier = ">=8.3" },
-    { name = "coacd", specifier = ">=1.0.0" },
-    { name = "coverage", specifier = ">=7.0" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
-    { name = "dimos-cdrgen", specifier = "==0.1.0" },
-    { name = "einops", specifier = ">=0.8.1" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
-    { name = "hydra-core", specifier = ">=1.3.0" },
-    { name = "langchain", specifier = "==1.2.3" },
-    { name = "langchain-core", specifier = "==1.3.3" },
-    { name = "langchain-openai", specifier = ">=1,<2" },
-    { name = "maturin", specifier = ">=1.7" },
-    { name = "md-babel-py", specifier = ">=1.4.0" },
-    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
-    { name = "moondream" },
-    { name = "mujoco", specifier = ">=3.3.4" },
-    { name = "ollama", specifier = ">=0.6.0" },
-    { name = "openai" },
-    { name = "pre-commit", specifier = "==4.2.0" },
-    { name = "py-spy" },
-    { name = "pygame-ce", specifier = ">=2.5.5" },
-    { name = "pytest", specifier = "==8.3.5" },
-    { name = "pytest-asyncio", specifier = "==1.4.0" },
-    { name = "pytest-cov", specifier = ">=5.0" },
-    { name = "pytest-env", specifier = "==1.1.5" },
-    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
-    { name = "pytest-mock", specifier = "==3.15.0" },
-    { name = "pytest-rerunfailures", specifier = ">=15.0" },
-    { name = "pytest-timeout", specifier = "==2.4.0" },
-    { name = "pytest-xdist", specifier = ">=3.5.0" },
-    { name = "python-can", specifier = ">=4" },
-    { name = "python-lsp-ruff", specifier = "==2.3.0" },
-    { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
-    { name = "requests-mock", specifier = "==1.12.1" },
-    { name = "roboplan-core", specifier = "==0.8.0" },
-    { name = "sentencepiece", specifier = ">=0.2.0" },
-    { name = "tokenizers", specifier = ">=0.21" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
-    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "tqdm", specifier = ">=4.67" },
-    { name = "traitlets", specifier = ">=5.14" },
-    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "trimesh", specifier = ">=4.0.0" },
-    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
-    { name = "viser", extras = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=1.0.29" },
-    { name = "watchdog", specifier = ">=3.0.0" },
-    { name = "xacro" },
-]
-tests-self-hosted = [
-    { name = "build", specifier = ">=1.2.2" },
-    { name = "can-motor-control", specifier = "==0.0.12" },
-    { name = "chromadb", specifier = ">=1.0.0" },
-    { name = "click", specifier = ">=8.3" },
-    { name = "coacd", specifier = ">=1.0.0" },
-    { name = "coverage", specifier = ">=7.0" },
-    { name = "cyclonedds", marker = "(python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.14' and sys_platform != 'linux')", specifier = ">=11.1.0" },
-    { name = "dim-odom", specifier = ">=0.4.1" },
-    { name = "dimos", extras = ["apriltag", "mapping", "drone", "cpu", "learning"] },
-    { name = "dimos", extras = ["manipulation", "misc", "unitree", "yolo"] },
-    { name = "dimos", extras = ["web", "visualization", "webrtc"] },
-    { name = "dimos-cdrgen", specifier = "==0.1.0" },
-    { name = "einops", specifier = ">=0.8.1" },
-    { name = "empy", specifier = ">=4" },
-    { name = "googlemaps", specifier = ">=4.10.0" },
-    { name = "hydra-core", specifier = ">=1.3.0" },
-    { name = "langchain", specifier = "==1.2.3" },
-    { name = "langchain-core", specifier = "==1.3.3" },
-    { name = "langchain-openai", specifier = ">=1,<2" },
-    { name = "lark", specifier = ">=1.1.1" },
-    { name = "maturin", specifier = ">=1.7" },
-    { name = "mcap", specifier = ">=1.2.0" },
-    { name = "md-babel-py", specifier = ">=1.4.0" },
-    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
-    { name = "moondream" },
-    { name = "mujoco", specifier = ">=3.3.4" },
-    { name = "ollama", specifier = ">=0.6.0" },
-    { name = "openai" },
-    { name = "pre-commit", specifier = "==4.2.0" },
-    { name = "py-spy" },
-    { name = "pybind11", specifier = ">=2.12" },
-    { name = "pygame-ce", specifier = ">=2.5.5" },
-    { name = "pytest", specifier = "==8.3.5" },
-    { name = "pytest-asyncio", specifier = "==1.4.0" },
-    { name = "pytest-cov", specifier = ">=5.0" },
-    { name = "pytest-env", specifier = "==1.1.5" },
-    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
-    { name = "pytest-mock", specifier = "==3.15.0" },
-    { name = "pytest-rerunfailures", specifier = ">=15.0" },
-    { name = "pytest-timeout", specifier = "==2.4.0" },
-    { name = "pytest-xdist", specifier = ">=3.5.0" },
-    { name = "python-can", specifier = ">=4" },
-    { name = "python-lsp-ruff", specifier = "==2.3.0" },
-    { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
-    { name = "requests-mock", specifier = "==1.12.1" },
-    { name = "roboplan-core", specifier = "==0.8.0" },
-    { name = "sentencepiece", specifier = ">=0.2.0" },
-    { name = "tokenizers", specifier = ">=0.21" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
-    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "tqdm", specifier = ">=4.67" },
-    { name = "traitlets", specifier = ">=5.14" },
-    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
-    { name = "trimesh", specifier = ">=4.0.0" },
-    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
-    { name = "viser", extras = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=1.0.29" },
-    { name = "watchdog", specifier = ">=3.0.0" },
-    { name = "xacro" },
-]
+
+[package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=1.26.4" }]
 
 [[package]]
 name = "dimos-cdrgen"
@@ -3525,6 +2839,909 @@ wheels = [
 ]
 
 [[package]]
+name = "dimos-contracts"
+version = "0.1.0"
+source = { editable = "packages/dimos-contracts/python" }
+dependencies = [
+    { name = "dimos-core" },
+    { name = "langchain-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "langchain-core" },
+    { name = "numpy" },
+    { name = "reactivex" },
+    { name = "scipy" },
+]
+
+[[package]]
+name = "dimos-control"
+version = "0.1.0"
+source = { editable = "packages/dimos-control/python" }
+dependencies = [
+    { name = "cmeel-tinyxml2" },
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "matplotlib" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pin" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cmeel-tinyxml2", specifier = ">=11,<12" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "pin", specifier = ">=3.3.0" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["onnx"]
+
+[[package]]
+name = "dimos-core"
+version = "0.1.0"
+source = { editable = "packages/dimos-core/python" }
+dependencies = [
+    { name = "cbor2" },
+    { name = "eclipse-zenoh" },
+    { name = "filelock" },
+    { name = "gitpython" },
+    { name = "imagecodecs", version = "2025.3.30", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "imagecodecs", version = "2026.3.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "imagecodecs", version = "2026.6.26", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "langchain-core" },
+    { name = "lcm" },
+    { name = "lz4" },
+    { name = "matplotlib" },
+    { name = "mcap" },
+    { name = "mcap-ros2-support" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "packaging" },
+    { name = "pillow" },
+    { name = "plum-dispatch" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "pydantic-settings" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "simplejpeg" },
+    { name = "sortedcontainers" },
+    { name = "sqlite-vec" },
+    { name = "structlog" },
+    { name = "textual" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+dds = [
+    { name = "cyclonedds" },
+]
+usd = [
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+]
+webrtc = [
+    { name = "aiohttp" },
+    { name = "aiortc" },
+    { name = "av" },
+]
+xacro = [
+    { name = "xacro" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-core", extra = ["usd", "webrtc", "xacro"] },
+    { name = "huggingface-hub" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", marker = "extra == 'webrtc'", specifier = ">=3.9.0" },
+    { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
+    { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
+    { name = "cbor2", specifier = ">=6.1.5,<7" },
+    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.1" },
+    { name = "eclipse-zenoh", specifier = "==1.10.2" },
+    { name = "filelock", specifier = ">=3.20,<4" },
+    { name = "gitpython", specifier = ">=3.1.45" },
+    { name = "imagecodecs", specifier = ">=2024.6.1" },
+    { name = "ipython" },
+    { name = "langchain-core", specifier = ">=1.2.22,<2" },
+    { name = "lcm", specifier = ">=1.5.3" },
+    { name = "lz4", specifier = ">=4.4.5" },
+    { name = "matplotlib", specifier = ">=3.7.1" },
+    { name = "mcap", specifier = ">=1.2.0" },
+    { name = "mcap-ros2-support", specifier = ">=0.5" },
+    { name = "numpy", specifier = ">=1.26.4" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=0.18.0" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.19.0.post9" },
+    { name = "opencv-contrib-python", specifier = ">=4.8,<5" },
+    { name = "packaging", specifier = ">=24.0" },
+    { name = "pillow" },
+    { name = "plum-dispatch", specifier = "==2.5.7" },
+    { name = "psutil", specifier = ">=7.0.0" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "pydantic-settings", specifier = ">=2.11.0,<3" },
+    { name = "python-dotenv" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "reactivex" },
+    { name = "requests", specifier = ">=2.32" },
+    { name = "rich", specifier = ">=14.3" },
+    { name = "scipy", specifier = ">=1.15.1" },
+    { name = "simplejpeg", specifier = "==1.10.1" },
+    { name = "sortedcontainers", specifier = "==2.4.0" },
+    { name = "sqlite-vec", specifier = ">=0.1.7" },
+    { name = "structlog", specifier = ">=25.5.0,<26" },
+    { name = "textual", specifier = "==3.7.1" },
+    { name = "typer", specifier = ">=0.19.2,<1" },
+    { name = "typing-extensions", specifier = ">=4.7" },
+    { name = "usd-core", marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'usd'", specifier = ">=26.11" },
+    { name = "usd-core", marker = "(platform_machine != 'aarch64' and extra == 'usd') or (sys_platform != 'linux' and extra == 'usd')", specifier = ">=23.11" },
+    { name = "xacro", marker = "extra == 'xacro'" },
+]
+provides-extras = ["dds", "webrtc", "xacro", "usd"]
+
+[package.metadata.requires-dev]
+tests = [
+    { name = "dimos-core", extras = ["webrtc", "usd", "xacro"], editable = "packages/dimos-core/python" },
+    { name = "huggingface-hub" },
+]
+
+[[package]]
+name = "dimos-drone"
+version = "0.1.0"
+source = { editable = "packages/dimos-drone/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "dimos-web" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pymavlink" },
+    { name = "reactivex" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "numpy" },
+    { name = "opencv-contrib-python" },
+    { name = "pymavlink" },
+    { name = "reactivex" },
+]
+
+[[package]]
+name = "dimos-hardware"
+version = "0.1.0"
+source = { editable = "packages/dimos-hardware/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.optional-dependencies]
+oak = [
+    { name = "depthai" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-core", extra = ["usd"] },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "numpy" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "scipy" },
+]
+provides-extras = ["oak"]
+
+[package.metadata.requires-dev]
+tests = [
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
+]
+
+[[package]]
+name = "dimos-imitation"
+version = "0.1.0"
+source = { editable = "packages/dimos-imitation/python" }
+dependencies = [
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-manipulation" },
+    { name = "h5py" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "textual" },
+    { name = "typer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
+    { name = "h5py" },
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "textual" },
+    { name = "typer" },
+]
+
+[[package]]
+name = "dimos-manipulation"
+version = "0.1.0"
+source = { editable = "packages/dimos-manipulation/python" }
+dependencies = [
+    { name = "attrs" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-mapping" },
+    { name = "dimos-perception" },
+    { name = "drake", version = "1.45.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "drake", version = "1.49.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.14' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pin" },
+    { name = "pin-pink" },
+    { name = "pycollada" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "qpsolvers", extra = ["proxqp"] },
+    { name = "reactivex" },
+    { name = "roboplan" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "trimesh" },
+    { name = "typing-extensions" },
+    { name = "viser", extra = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "attrs", specifier = ">=25.4" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "drake", marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'", specifier = "==1.45.0" },
+    { name = "drake", marker = "python_full_version >= '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'", specifier = ">=1.47.0" },
+    { name = "drake", marker = "platform_machine != 'aarch64' and sys_platform != 'darwin'", specifier = ">=1.40.0" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pin" },
+    { name = "pin-pink", specifier = ">=4.3.0" },
+    { name = "pycollada" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "qpsolvers", extras = ["proxqp"], specifier = ">=4.12.0" },
+    { name = "reactivex" },
+    { name = "roboplan", specifier = "==0.8.0" },
+    { name = "scipy" },
+    { name = "trimesh" },
+    { name = "typing-extensions" },
+    { name = "viser", extras = ["urdf"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=1.0.29" },
+    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+]
+
+[[package]]
+name = "dimos-mapping"
+version = "0.1.0"
+source = { editable = "packages/dimos-mapping/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "googlemaps" },
+    { name = "matplotlib" },
+    { name = "numba" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+mesh = [
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "warp-lang" },
+]
+tune = [
+    { name = "optuna" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "googlemaps", specifier = ">=4.10.0" },
+    { name = "matplotlib" },
+    { name = "numba", specifier = ">=0.60.0" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "optuna", marker = "extra == 'tune'", specifier = ">=4.9.0" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'mesh'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'mesh') or (sys_platform == 'win32' and extra == 'mesh')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'mesh') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'mesh')" },
+    { name = "typer" },
+    { name = "warp-lang", marker = "extra == 'mesh'", specifier = ">=1.13" },
+]
+provides-extras = ["mesh", "tune"]
+
+[[package]]
+name = "dimos-models"
+version = "0.1.0"
+source = { editable = "packages/dimos-models/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "edgetam-dimos" },
+    { name = "einops" },
+    { name = "filelock" },
+    { name = "huggingface-hub" },
+    { name = "hydra-core" },
+    { name = "moondream" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "omegaconf" },
+    { name = "openai" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pyyaml" },
+    { name = "safetensors" },
+    { name = "sentencepiece" },
+    { name = "timm" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers", extra = ["torch"] },
+]
+
+[package.optional-dependencies]
+yolo = [
+    { name = "clip-anytorch" },
+    { name = "lap" },
+    { name = "setuptools" },
+    { name = "ultralytics" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "clip-anytorch", marker = "extra == 'yolo'", specifier = ">=2.6" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "edgetam-dimos", specifier = ">=1.0.1" },
+    { name = "einops", specifier = ">=0.8.1" },
+    { name = "filelock" },
+    { name = "huggingface-hub", specifier = ">=0.36" },
+    { name = "hydra-core", specifier = ">=1.3.0" },
+    { name = "lap", marker = "extra == 'yolo'", specifier = ">=0.5.12" },
+    { name = "moondream" },
+    { name = "numpy" },
+    { name = "omegaconf", specifier = ">=2.3.0" },
+    { name = "openai" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pyyaml" },
+    { name = "safetensors", specifier = ">=0.8" },
+    { name = "sentencepiece", specifier = ">=0.2.0" },
+    { name = "setuptools", marker = "extra == 'yolo'", specifier = "<82" },
+    { name = "timm", specifier = ">=1.0.15" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "transformers", extras = ["torch"], specifier = ">=4.53.0,<4.54" },
+    { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
+]
+provides-extras = ["yolo"]
+
+[[package]]
+name = "dimos-navigation"
+version = "0.1.0"
+source = { editable = "packages/dimos-navigation/python" }
+dependencies = [
+    { name = "dimos-astar" },
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "dimos-mapping" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+bench = [
+    { name = "jinja2" },
+    { name = "mujoco" },
+]
+pgo = [
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-navigation", extra = ["pgo"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-astar", directory = "packages/dimos-astar/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64' and extra == 'pgo') or (python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'pgo') or (platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'pgo')", specifier = ">=4.3a1.post1" },
+    { name = "jinja2", marker = "extra == 'bench'", specifier = ">=3.1.6" },
+    { name = "mujoco", marker = "extra == 'bench'", specifier = ">=3.3.4" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rich" },
+    { name = "scipy" },
+    { name = "typer" },
+]
+provides-extras = ["pgo", "bench"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-navigation", extras = ["pgo"], editable = "packages/dimos-navigation/python" }]
+
+[[package]]
+name = "dimos-orchestration"
+version = "0.1.0"
+source = { editable = "packages/dimos-orchestration/python" }
+dependencies = [
+    { name = "cel-expr-python" },
+    { name = "dimos-core" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "reactivex" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cel-expr-python", specifier = "==0.1.4" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+    { name = "reactivex" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
+]
+
+[[package]]
+name = "dimos-perception"
+version = "0.1.0"
+source = { editable = "packages/dimos-perception/python" }
+dependencies = [
+    { name = "click" },
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+apriltag = [
+    { name = "manifold3d" },
+    { name = "reportlab" },
+    { name = "trimesh" },
+]
+spatial-memory = [
+    { name = "chromadb" },
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "tokenizers" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-perception", extra = ["apriltag"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "chromadb", marker = "extra == 'spatial-memory'", specifier = ">=1.0.0" },
+    { name = "click" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "manifold3d", marker = "extra == 'apriltag'", specifier = ">=2.5.0" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'spatial-memory'", specifier = ">=1.21" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "reactivex" },
+    { name = "reportlab", marker = "extra == 'apriltag'", specifier = ">=4.5.0" },
+    { name = "scipy" },
+    { name = "tokenizers", marker = "extra == 'spatial-memory'", specifier = ">=0.21" },
+    { name = "trimesh", marker = "extra == 'apriltag'", specifier = ">=4.0.0" },
+    { name = "typer" },
+]
+provides-extras = ["apriltag", "spatial-memory"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-perception", extras = ["apriltag"], editable = "packages/dimos-perception/python" }]
+
+[[package]]
+name = "dimos-robots"
+version = "0.1.0"
+source = { editable = "packages/dimos-robots/python" }
+dependencies = [
+    { name = "av" },
+    { name = "dimos-arms" },
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-hardware" },
+    { name = "dimos-mapping" },
+    { name = "dimos-navigation" },
+    { name = "dimos-orchestration" },
+    { name = "dimos-simulation" },
+    { name = "eclipse-zenoh" },
+    { name = "filelock" },
+    { name = "gitpython" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "portal" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-robots", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av" },
+    { name = "dimos-arms", editable = "packages/dimos-arms/python" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
+    { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "eclipse-zenoh" },
+    { name = "filelock" },
+    { name = "gitpython" },
+    { name = "mujoco" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "opencv-contrib-python" },
+    { name = "pandas" },
+    { name = "portal" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+]
+provides-extras = ["onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-robots", extras = ["onnx"], editable = "packages/dimos-robots/python" }]
+
+[[package]]
+name = "dimos-simulation"
+version = "0.1.0"
+source = { editable = "packages/dimos-simulation/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-mapping" },
+    { name = "eclipse-zenoh" },
+    { name = "mjcf-to-urdf" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typing-extensions" },
+    { name = "websocket-client" },
+]
+
+[package.optional-dependencies]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-simulation", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "eclipse-zenoh" },
+    { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
+    { name = "mujoco", specifier = ">=3.3.4" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+    { name = "websocket-client", specifier = ">=1.8" },
+]
+provides-extras = ["onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-simulation", extras = ["onnx"], editable = "packages/dimos-simulation/python" }]
+
+[[package]]
+name = "dimos-teleop"
+version = "0.1.0"
+source = { editable = "packages/dimos-teleop/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "fastapi" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "fastapi", specifier = ">=0.115.6" },
+    { name = "numpy" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "pydantic" },
+    { name = "pygame-ce", specifier = ">=2.5.5" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+
+[[package]]
+name = "dimos-unitree"
+version = "0.1.0"
+source = { editable = "packages/dimos-unitree/python" }
+dependencies = [
+    { name = "aiortc" },
+    { name = "av" },
+    { name = "bleak" },
+    { name = "cryptography" },
+    { name = "dimos-contracts" },
+    { name = "dimos-control" },
+    { name = "dimos-core" },
+    { name = "dimos-hardware" },
+    { name = "dimos-mapping" },
+    { name = "dimos-navigation", extra = ["pgo"] },
+    { name = "dimos-perception" },
+    { name = "dimos-simulation" },
+    { name = "lcm" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "opencv-python", marker = "sys_platform == 'never'" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygame-ce" },
+    { name = "reactivex" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "unitree-webrtc-connect" },
+]
+
+[package.optional-dependencies]
+dds = [
+    { name = "cyclonedds" },
+    { name = "unitree-sdk2py-dimos" },
+]
+onnx = [
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.24.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-unitree", extra = ["onnx"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiortc", specifier = ">=1.14.0" },
+    { name = "av", specifier = ">=16.1" },
+    { name = "bleak", specifier = ">=3.0.2" },
+    { name = "cryptography", specifier = ">=46.0.5" },
+    { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.1" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-control", editable = "packages/dimos-control/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", extras = ["pgo"], editable = "packages/dimos-navigation/python" },
+    { name = "dimos-perception", editable = "packages/dimos-perception/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "lcm" },
+    { name = "numpy" },
+    { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
+    { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "open3d-unofficial-arm", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "opencv-contrib-python" },
+    { name = "opencv-python", specifier = "<5" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygame-ce", specifier = ">=2.5.5" },
+    { name = "reactivex" },
+    { name = "scipy" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "unitree-sdk2py-dimos", marker = "extra == 'dds'", specifier = ">=1.0.4" },
+    { name = "unitree-webrtc-connect", specifier = ">=2.1.2" },
+]
+provides-extras = ["dds", "onnx"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-unitree", extras = ["onnx"], editable = "packages/dimos-unitree/python" }]
+
+[[package]]
 name = "dimos-viewer"
 version = "0.32.0a3"
 source = { registry = "https://pypi.org/simple" }
@@ -3533,6 +3750,107 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/9e/eb/fba45b7e92c7c7354fba0a78938147f4daf665d692dfce34caae0d11133c/dimos_viewer-0.32.0a3-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:ee3e5a8bbaedd68cf398f1e14e7b18fc05a2d94abca110ec06293d4846c45e1e", size = 42255871, upload-time = "2026-10-08T19:51:25.423Z" },
     { url = "https://files.pythonhosted.org/packages/39/c5/3c30e4e64dc0df9ff4d115c7e78cd7577891e6818238312bb747ae6051ec/dimos_viewer-0.32.0a3-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:beba50c3e53c2e4ed4d73378cd12b5742a61eebdc2948ac30028831660f6692f", size = 44799139, upload-time = "2026-10-08T19:51:28.897Z" },
 ]
+
+[[package]]
+name = "dimos-visualization"
+version = "0.1.0"
+source = { editable = "packages/dimos-visualization/python" }
+dependencies = [
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "dimos-viewer" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rerun-sdk" },
+    { name = "toolz" },
+    { name = "typer" },
+    { name = "websockets" },
+    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "trimesh" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-viewer", specifier = "==0.32.0a3" },
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "reactivex" },
+    { name = "rerun-sdk", specifier = "==0.32.0" },
+    { name = "toolz", specifier = ">=1.1.0" },
+    { name = "typer" },
+    { name = "websockets", specifier = ">=16.0" },
+    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=0.0.60" },
+]
+
+[package.metadata.requires-dev]
+tests = [{ name = "trimesh" }]
+
+[[package]]
+name = "dimos-web"
+version = "0.1.0"
+source = { editable = "packages/dimos-web/python" }
+dependencies = [
+    { name = "aioquic" },
+    { name = "dimos-contracts" },
+    { name = "dimos-core" },
+    { name = "eclipse-zenoh" },
+    { name = "langchain-core" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "python-socketio" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "uvloop" },
+]
+
+[package.optional-dependencies]
+webrtc = [
+    { name = "aiortc" },
+    { name = "av" },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-web", extra = ["webrtc"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aioquic", specifier = "==1.3.0" },
+    { name = "aiortc", marker = "extra == 'webrtc'", specifier = ">=1.14.0" },
+    { name = "av", marker = "extra == 'webrtc'", specifier = ">=16.1" },
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "eclipse-zenoh" },
+    { name = "langchain-core" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "python-socketio", specifier = ">=5.16.1" },
+    { name = "reactivex" },
+    { name = "requests" },
+    { name = "starlette", specifier = ">=0.52" },
+    { name = "typing-extensions" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+    { name = "uvloop", specifier = ">=0.21" },
+]
+provides-extras = ["webrtc"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-web", extras = ["webrtc"], editable = "packages/dimos-web/python" }]
 
 [[package]]
 name = "distlib"
@@ -3581,20 +3899,15 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.13.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.12.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version == '3.11.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
 ]
 dependencies = [
-    { name = "matplotlib", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "mosek", version = "11.0.24", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "pydot", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "pyyaml", marker = "python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "matplotlib", marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "mosek", version = "11.0.24", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "pydot", marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "pyyaml", marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/31/aa4f1f5523381539e1028354cc535d5a3307d28fd33872f2b403454d8391/drake-1.45.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:b0d9bd6196dc6d3b0e660fc6351fcf236727a45ef6a7123f8dc96f85b8662ac3", size = 57314509, upload-time = "2025-09-16T19:02:10.195Z" },
@@ -5127,12 +5440,12 @@ name = "ipywidgets"
 version = "8.1.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "comm" },
-    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "jupyterlab-widgets" },
-    { name = "traitlets" },
-    { name = "widgetsnbextension" },
+    { name = "comm", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux')" },
+    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version >= '3.11' and sys_platform != 'linux')" },
+    { name = "jupyterlab-widgets", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "traitlets", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "widgetsnbextension", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c9/7c/6db60eddf38547353b06d57941f5eee22a990640ce30479fd71a810507f2/ipywidgets-8.1.9.tar.gz", hash = "sha256:bcccba38a6ec3253f7a39c943cea5b9ad01999ce071396171adbc51c6a6a8613", size = 117252, upload-time = "2026-08-18T08:54:24.123Z" }
 wheels = [
@@ -5576,16 +5889,16 @@ wheels = [
 
 [[package]]
 name = "langchain"
-version = "1.2.3"
+version = "1.2.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
     { name = "langgraph" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/78/9565319259d92818d96f30d55507ee1072fbf5c008b95a6acecf5e47c4d6/langchain-1.2.3.tar.gz", hash = "sha256:9d6171f9c3c760ca3c7c2cf8518e6f8625380962c488b41e35ebff1f1d611077", size = 548296, upload-time = "2026-01-08T20:26:30.149Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8a/ed/990ec469ee2c4876adc367a1bb10143132a54a6fd9757269d2e440d65b37/langchain-1.2.11.tar.gz", hash = "sha256:1b0f680de88c178898a69f9814025729110fc68365b2c33cd2ba978114d5fc0a", size = 566207, upload-time = "2026-03-10T19:46:14.519Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/e5/9b4f58533f8ce3013b1a993289eb11e8607d9c9d9d14699b29c6ac3b4132/langchain-1.2.3-py3-none-any.whl", hash = "sha256:5cdc7c80f672962b030c4b0d16d0d8f26d849c0ada63a4b8653a20d7505512ae", size = 106428, upload-time = "2026-01-08T20:26:29.162Z" },
+    { url = "https://files.pythonhosted.org/packages/10/24/c9fd2d6f31ef7444e163aa9295c2c661892c8b2b683b4b6dd190ffd29a2f/langchain-1.2.11-py3-none-any.whl", hash = "sha256:ccc5d23e2568efa6e3cb2dde268a267d7f090bdad47d7e1ee5f0c9769e8cb7b9", size = 112136, upload-time = "2026-03-10T19:46:12.433Z" },
 ]
 
 [[package]]
@@ -5663,7 +5976,7 @@ wheels = [
 
 [[package]]
 name = "langgraph"
-version = "1.0.8"
+version = "1.1.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
@@ -5673,9 +5986,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "xxhash" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ca/49/e9551965d8a44dd9afdc55cbcdc5a9bd18bee6918cc2395b225d40adb77c/langgraph-1.0.8.tar.gz", hash = "sha256:2630fc578846995114fd659f8b14df9eff5a4e78c49413f67718725e88ceb544", size = 498708, upload-time = "2026-02-06T12:31:13.776Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/b3/7dec224369c7938eb3227ff69542a0d0f517862a0d27945b8c395f2a781f/langgraph-1.1.10.tar.gz", hash = "sha256:3115beb58203283c98d8752a90c034f3432177d2979a1fe205f76e5f1b744500", size = 560685, upload-time = "2026-04-27T17:19:10.426Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9a/72/b0d7fc1007821a08dfc03ce232f39f209aa4aa46414ea3d125b24e35093a/langgraph-1.0.8-py3-none-any.whl", hash = "sha256:da737177c024caad7e5262642bece4f54edf4cba2c905a1d1338963f41cf0904", size = 158144, upload-time = "2026-02-06T12:31:12.489Z" },
+    { url = "https://files.pythonhosted.org/packages/80/07/057dc1aa7991115fca53f1fa6573a7cc0dd296c05360c672cc67fdb6245b/langgraph-1.1.10-py3-none-any.whl", hash = "sha256:8a4f163f72f4401648d0c11b48ee906947d938ba8cf1f474540fe591534f0d17", size = 173750, upload-time = "2026-04-27T17:19:09.073Z" },
 ]
 
 [[package]]
@@ -5693,15 +6006,15 @@ wheels = [
 
 [[package]]
 name = "langgraph-prebuilt"
-version = "1.0.7"
+version = "1.0.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
     { name = "langgraph-checkpoint" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a7/59/711aecd1a50999456850dc328f3cad72b4372d8218838d8d5326f80cb76f/langgraph_prebuilt-1.0.7.tar.gz", hash = "sha256:38e097e06de810de4d0e028ffc0e432bb56d1fb417620fb1dfdc76c5e03e4bf9", size = 163692, upload-time = "2026-01-22T16:45:22.801Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/a4/f8ac75fa7c503103f0cf7680944e28bbaaef74c19a8d163d7346869cc369/langgraph_prebuilt-1.0.13.tar.gz", hash = "sha256:ad219782a80e1718e7e7794de49e0ae307111d45cbcffab9a52725a66a609456", size = 172913, upload-time = "2026-04-30T01:48:15.742Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/47/49/5e37abb3f38a17a3487634abc2a5da87c208cc1d14577eb8d7184b25c886/langgraph_prebuilt-1.0.7-py3-none-any.whl", hash = "sha256:e14923516504405bb5edc3977085bc9622c35476b50c1808544490e13871fe7c", size = 35324, upload-time = "2026-01-22T16:45:21.784Z" },
+    { url = "https://files.pythonhosted.org/packages/69/ef/5ada0bef4013ef5ae53a0ca1de5736517f1076a54d313f156ca545ec65d5/langgraph_prebuilt-1.0.13-py3-none-any.whl", hash = "sha256:7055e9fad41fbd3593800aed0aea0a6e974b17f33ed51b80d3d3a031212dd7c0", size = 37214, upload-time = "2026-04-30T01:48:14.507Z" },
 ]
 
 [[package]]
@@ -5804,18 +6117,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/af/60/bc7622aefb2aee1c0b4ba23c1446d3e30225c8770b38d7aedbfb65ca9d5a/lark-1.2.2.tar.gz", hash = "sha256:ca807d0162cd16cef15a8feecb862d7319e7a09bdb13aef927968e45040fed80", size = 252132, upload-time = "2024-08-13T19:49:00.652Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2d/00/d90b10b962b4277f5e64a78b6609968859ff86889f5b898c1a778c06ec00/lark-1.2.2-py3-none-any.whl", hash = "sha256:c2276486b02f0f1b90be155f2c8ba4a8e194d42775786db622faccd652d8e80c", size = 111036, upload-time = "2024-08-13T19:48:58.603Z" },
-]
-
-[[package]]
-name = "lazy-loader"
-version = "0.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "packaging" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/49/ac/21a1f8aa3777f5658576777ea76bfb124b702c520bbe90edf4ae9915eafa/lazy_loader-0.5.tar.gz", hash = "sha256:717f9179a0dbed357012ddad50a5ad3d5e4d9a0b8712680d4e687f5e6e6ed9b3", size = 15294, upload-time = "2026-03-06T15:45:09.054Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/a1/8d812e53a5da1687abb10445275d41a8b13adb781bbf7196ddbcf8d88505/lazy_loader-0.5-py3-none-any.whl", hash = "sha256:ab0ea149e9c554d4ffeeb21105ac60bed7f3b4fd69b1d2360a4add51b170b005", size = 8044, upload-time = "2026-03-06T15:45:07.668Z" },
 ]
 
 [[package]]
@@ -7003,16 +7304,11 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.13.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
     "python_full_version == '3.12.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version == '3.11.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
-    "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'aarch64' and sys_platform == 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/37/e7/d04ea5c587fd8b491fbe9377fafa5feb063bb28a3a6949fb393a62230d9d/mosek-11.0.24-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:7f2ab70ad3357f9187c96237d0c49187f82f5885250a5e211b6aa20cb0a7207f", size = 8345311, upload-time = "2025-06-25T10:51:51.777Z" },
@@ -8438,14 +8734,14 @@ name = "open3d"
 version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "configargparse" },
-    { name = "dash" },
-    { name = "flask" },
-    { name = "ipywidgets" },
-    { name = "nbformat" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "werkzeug" },
+    { name = "configargparse", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "dash", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "flask", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "ipywidgets", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "nbformat", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version >= '3.11' and sys_platform != 'linux')" },
+    { name = "werkzeug", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/0b/d96a37fc2ca1452c03266c4a28bc9e34622dd05691f0f870eff48c13f041/open3d-0.20.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:025340a95094c49b7896e8881cd5b2f9a5f8fee44eddcc2331c4064333a50896", size = 54532481, upload-time = "2026-09-16T21:08:26.823Z" },
@@ -8468,6 +8764,29 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/50/d8/0e649c93a9743456deb6a03926538b600f7182e04ac1ce494dbcecc396a2/open3d-0.20.0-cp314-cp314-manylinux_2_35_aarch64.whl", hash = "sha256:d49c254377c643472ce579154fce19f143527e26577ad2c292ae8d5cd28cd8c6", size = 48461355, upload-time = "2026-09-16T21:11:44.444Z" },
     { url = "https://files.pythonhosted.org/packages/8f/1a/819a16215a5844ea9aa9922009f9b4147b38d8c40e169af7052e743fbaa9/open3d-0.20.0-cp314-cp314-manylinux_2_35_x86_64.whl", hash = "sha256:14e0928af6f83555e58dde934af85fe61f6f9f5160f883e6e720d6205c38c68a", size = 392022146, upload-time = "2026-09-16T21:10:30.242Z" },
     { url = "https://files.pythonhosted.org/packages/60/2c/859c2285cd74f013b37a48cd35d56d0b7c0fdd4a8d7e550f85ef202408a9/open3d-0.20.0-cp314-cp314-win_amd64.whl", hash = "sha256:3aaace08405330b3506962af04ae05eb759f0bf5f02842d69609d824cd407bfb", size = 79326708, upload-time = "2026-09-16T21:26:40.71Z" },
+]
+
+[[package]]
+name = "open3d-unofficial-arm"
+version = "0.19.0.post9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "configargparse", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "dash", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "flask", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "nbformat", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "werkzeug", marker = "python_full_version < '3.13' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/f9/edcfaa213800ea278804402baa65693840bc7a323b3de8a31c54ce4e42c8/open3d_unofficial_arm-0.19.0.post9.tar.gz", hash = "sha256:ee300bd557f04750db6e47ccb6c6867c6dd6cfc04169dddeb92505da9ea739ef", size = 5327, upload-time = "2026-04-16T21:21:11.152Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7d/e1/847917ccac62d6d1f680f69feb333c513cb1bf7d7ff14c9d1618a5487bec/open3d_unofficial_arm-0.19.0.post9-cp310-cp310-manylinux_2_31_aarch64.whl", hash = "sha256:f8e6923dcfe3c0a0e3ddaf30babc463aa1e71464750be100a2b382eb61d4fc6a", size = 47332813, upload-time = "2026-04-16T21:23:29.257Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/4f/c886749c286cdc1163da559c8a7447c11e6ee32cf1b9bbf3a36a3a865739/open3d_unofficial_arm-0.19.0.post9-cp310-cp310-manylinux_2_35_aarch64.whl", hash = "sha256:97a5eaf992816610b2c7d474ecc3ebe3c5044441611883ccfb1201d69030e0a4", size = 48230532, upload-time = "2026-04-16T21:23:43.001Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/63/657916febb68b6d65539ea57bc50c9e82622a1bbb5af527950d7b3f49644/open3d_unofficial_arm-0.19.0.post9-cp311-cp311-manylinux_2_35_aarch64.whl", hash = "sha256:3b407104a000f0e44b27730e84ffef85e25ce6fb9bb09e5368c462449eb4e6f0", size = 48233468, upload-time = "2026-04-16T21:23:56.067Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/9c/863a42c39d2f3d8dbed617e624b3bac04225a56be193b999009954ec0cac/open3d_unofficial_arm-0.19.0.post9-cp312-cp312-manylinux_2_31_aarch64.whl", hash = "sha256:e104c90aa35ee7c4e2470abb225522f39cff5ab2f3cf9297680be9367e846e56", size = 47305232, upload-time = "2026-04-16T21:24:09.956Z" },
+    { url = "https://files.pythonhosted.org/packages/72/01/4f2ee6cadddf2bd87dcb6f0f43fdf5acca6b24c550c695c20e328567e61a/open3d_unofficial_arm-0.19.0.post9-cp312-cp312-manylinux_2_35_aarch64.whl", hash = "sha256:4f7c325cad5c589363723967b1275a2b6fc3776ebaee4476a44f4baef5754c24", size = 48221802, upload-time = "2026-04-16T21:24:24.015Z" },
+    { url = "https://files.pythonhosted.org/packages/16/f1/7424cb61263be183284bbfcdd3c3ea6b806966135bc36df56e00f540f12a/open3d_unofficial_arm-0.19.0.post9-cp313-cp313-manylinux_2_35_aarch64.whl", hash = "sha256:1c8c7132896a0c44a72aeaf9818e4c06b1e194da7a3b3dc640ddaa1fd2b5be3e", size = 48223501, upload-time = "2026-04-16T21:24:37.007Z" },
 ]
 
 [[package]]
@@ -9870,15 +10189,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pybind11"
-version = "3.0.4"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cc/f0/35145a3c3baffeef55d4b8324caa33abaa8fa56ab345ecd4b2211d09163e/pybind11-3.0.4.tar.gz", hash = "sha256:3286b59c8a774b9ee650169302dd5a4eedc30a8617905a0560dd8ee44775130c", size = 589533, upload-time = "2026-04-19T03:08:15.925Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b3/06/c3a23c9a0263b136c519f033a58d4641e73065fefc7754e9667ec206d992/pybind11-3.0.4-py3-none-any.whl", hash = "sha256:961720ee652da51d531b7b2451a6bd2bc042b0106e6d9baa48ecb7d58034ce63", size = 314166, upload-time = "2026-04-19T03:08:14.091Z" },
-]
-
-[[package]]
 name = "pycodestyle"
 version = "2.12.1"
 source = { registry = "https://pypi.org/simple" }
@@ -10110,7 +10420,7 @@ name = "pydot"
 version = "4.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pyparsing", marker = "platform_machine != 'aarch64'" },
+    { name = "pyparsing", marker = "(python_full_version >= '3.12' and platform_machine != 'aarch64') or (platform_machine != 'aarch64' and sys_platform != 'darwin')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/35/b17cb89ff865484c6a20ef46bf9d95a5f07328292578de0b295f4a6beec2/pydot-4.0.1.tar.gz", hash = "sha256:c2148f681c4a33e08bf0e26a9e5f8e4099a82e0e2a068098f32ce86577364ad5", size = 162594, upload-time = "2025-06-17T20:09:56.454Z" }
 wheels = [
@@ -13191,6 +13501,15 @@ wheels = [
 ]
 
 [[package]]
+name = "types-pexpect"
+version = "4.9.0.20261204"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/26/b5ec42a763a0e2f50142e6cfab990006f230619bf904667c0ed8bc0f222d/types_pexpect-4.9.0.20261204.tar.gz", hash = "sha256:d6c8d24f31c00476a3a9194dbc1a5ce372424260c47dbe295a12de795b986a80", size = 13854, upload-time = "2026-12-04T02:38:00.079Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/50/2f74bcb5a6e1e1810ee61a113d2312bfbaf2ee91f4471a36c914f86e6f7a/types_pexpect-4.9.0.20261204-py3-none-any.whl", hash = "sha256:9685d6d6cae43826639de1291c8263ea5580cfa0e32bb3d7fc64f8159e0fb29e", size = 17256, upload-time = "2026-12-04T02:37:59.231Z" },
+]
+
+[[package]]
 name = "types-pyaudio"
 version = "0.2.16.20260508"
 source = { registry = "https://pypi.org/simple" }
@@ -13455,6 +13774,48 @@ wheels = [
 name = "usd-core"
 version = "26.5"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version >= '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.13.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.12.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version == '3.11.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
+    "(python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version >= '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'win32'",
+    "python_full_version == '3.13.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'win32'",
+    "python_full_version == '3.11.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
+    "python_full_version >= '3.14' and platform_machine == 'aarch64' and sys_platform == 'win32'",
+    "python_full_version == '3.13.*' and platform_machine == 'aarch64' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and platform_machine == 'aarch64' and sys_platform == 'win32'",
+    "python_full_version == '3.11.*' and platform_machine == 'aarch64' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version == '3.11.*' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'darwin'",
+    "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'darwin'",
+    "(python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'",
+    "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'win32'",
+    "python_full_version < '3.11' and platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform != 'darwin' and sys_platform != 'win32'",
+    "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform == 'win32'",
+    "python_full_version < '3.11' and platform_machine == 'aarch64' and sys_platform != 'linux' and sys_platform != 'win32'",
+]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9b/a0/639e148c16a0ec201cc4848aa3da4aba8805e17a2d9e2398eec399fd3051/usd_core-26.5-cp310-none-macosx_10_15_universal2.whl", hash = "sha256:d6a3a567e313841b7390ea7a930bf5aef08bdb912974c725becd725d83edb0f9", size = 39723088, upload-time = "2026-04-24T20:17:23.663Z" },
     { url = "https://files.pythonhosted.org/packages/d7/26/6cb620a64f3fafa38b84008d916eee47c70e5313c5d88c9087edf4d57522/usd_core-26.5-cp310-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:85a1484024cdcefd77aac32a3b98e698f655e01951d62cc4d3fb3826e232400c", size = 28820064, upload-time = "2026-04-24T20:17:27.161Z" },
@@ -13471,6 +13832,23 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/3d/57/01cc4e412feaad5aaee09d09ead2afbd5b4022e3d3b5461adcbf726ca3f8/usd_core-26.5-cp314-none-macosx_10_15_universal2.whl", hash = "sha256:5b0acd9a1d804cb73d58815365ccb141727f635f4e6764609fade3bf4ef5cbba", size = 39927684, upload-time = "2026-04-24T20:18:01.828Z" },
     { url = "https://files.pythonhosted.org/packages/fd/0d/5b87f5d7c3501bd5296b0bba7ba8a3eaf639ded53b9a17e910ee3363dfc0/usd_core-26.5-cp314-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:755c469ec762f3b69d87f5e8af8f8098e4c107bf4c15ce570a042ac2fc2dbb76", size = 28776483, upload-time = "2026-04-24T20:18:05.082Z" },
     { url = "https://files.pythonhosted.org/packages/5a/48/d29a4649df00455174a5979fc8291021199bb2115d623378364b58055bb5/usd_core-26.5-cp314-none-win_amd64.whl", hash = "sha256:7654b5dfef6e7177849aa7e69962feb82a5312ad08469983214aae5821601296", size = 14043860, upload-time = "2026-04-24T20:18:07.896Z" },
+]
+
+[[package]]
+name = "usd-core"
+version = "26.11"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "python_full_version == '3.11.*' and platform_machine == 'aarch64' and sys_platform == 'linux'",
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f6/d9/1317942521f1bf09ad1bf65119ce29ded96fd2db930ec780c33140871a4d/usd_core-26.11-cp311-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:39ed21e43b0d2624b354e3703da957d8689b1e5e186817723f432fd56e3a1781", size = 27902385, upload-time = "2026-10-21T05:53:59.591Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/96/1cb21601562c49172b5ea2cbef7311859e6f0169836e1b6dbbae497bbbab/usd_core-26.11-cp312-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f546816f4a565731bb9e1e8c168b074cfb3c2f44131e18e8df926baeb52a2d5e", size = 27722662, upload-time = "2026-10-21T05:54:13.094Z" },
+    { url = "https://files.pythonhosted.org/packages/98/50/98cc58f8916942023618314c33449bf6fb2d514a0e17a9a616d673609532/usd_core-26.11-cp313-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e1e420ae1d0d92072fa9793e0f0d499aa3c51991d50db8160f2a15c9934a4afd", size = 27720879, upload-time = "2026-10-21T05:54:24.118Z" },
+    { url = "https://files.pythonhosted.org/packages/52/d9/e35aa71ce55987db5a22e144f9acbc5ac134d094bfc574c05f86716c6b51/usd_core-26.11-cp314-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:543ea11f24416aa98e3d956374c6c443b8d621348708ef4711c02b7fb452e8db", size = 27804713, upload-time = "2026-10-21T05:54:35.544Z" },
 ]
 
 [[package]]
@@ -14223,6 +14601,385 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/55/70/2869ea2112c565caace73c9301afd1d7afcc49bdd37fac058f0178ba95d4/winrt_windows_storage_streams-3.2.1-cp314-cp314-win32.whl", hash = "sha256:5cd0dbad86fcc860366f6515fce97177b7eaa7069da261057be4813819ba37ee", size = 131701, upload-time = "2025-09-20T07:17:16.849Z" },
     { url = "https://files.pythonhosted.org/packages/f4/3d/aae50b1d0e37b5a61055759aedd42c6c99d7c17ab8c3e568ab33c0288938/winrt_windows_storage_streams-3.2.1-cp314-cp314-win_amd64.whl", hash = "sha256:3c5bf41d725369b9986e6d64bad7079372b95c329897d684f955d7028c7f27a0", size = 135566, upload-time = "2025-09-20T07:17:17.69Z" },
     { url = "https://files.pythonhosted.org/packages/bb/c3/6d3ce7a58e6c828e0795c9db8790d0593dd7fdf296e513c999150deb98d4/winrt_windows_storage_streams-3.2.1-cp314-cp314-win_arm64.whl", hash = "sha256:293e09825559d0929bbe5de01e1e115f7a6283d8996ab55652e5af365f032987", size = 134393, upload-time = "2025-09-20T07:17:18.802Z" },
+]
+
+[[package]]
+name = "workspace"
+version = "0"
+source = { virtual = "." }
+dependencies = [
+    { name = "app" },
+]
+
+[package.dev-dependencies]
+autofix = [
+    { name = "ruff" },
+]
+browser-tests = [
+    { name = "playwright" },
+]
+docs = [
+    { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'" },
+    { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'" },
+    { name = "mkdocs-material", marker = "python_full_version >= '3.11'" },
+    { name = "mkdocs-minify-plugin", marker = "python_full_version >= '3.11'" },
+    { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'" },
+    { name = "mkdocstrings", extra = ["python"], marker = "python_full_version >= '3.11'" },
+]
+gateway = [
+    { name = "av" },
+    { name = "dimos-core" },
+    { name = "dimos-web" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "keyring" },
+    { name = "packaging" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "watchfiles" },
+]
+lint = [
+    { name = "aiortc" },
+    { name = "app" },
+    { name = "deptry" },
+    { name = "dimos-cdrgen" },
+    { name = "ipython", version = "8.38.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "ipython", version = "9.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "mypy" },
+    { name = "ollama" },
+    { name = "openai-whisper" },
+    { name = "pandas-stubs" },
+    { name = "pytest" },
+    { name = "pytest-mock" },
+    { name = "python-socketio" },
+    { name = "ruff" },
+    { name = "sounddevice" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers", extra = ["torch"] },
+    { name = "trimesh" },
+    { name = "types-pexpect" },
+    { name = "types-pyaudio" },
+    { name = "types-pyyaml" },
+    { name = "types-reportlab" },
+    { name = "types-requests" },
+    { name = "watchdog" },
+]
+project-deps = [
+    { name = "app" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "ollama" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers", extra = ["torch"] },
+]
+test-tools = [
+    { name = "coverage" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-error-for-skips" },
+    { name = "pytest-mock" },
+    { name = "pytest-rerunfailures" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
+    { name = "python-dotenv" },
+    { name = "requests-mock" },
+    { name = "tqdm" },
+    { name = "traitlets" },
+]
+tests = [
+    { name = "app", extra = ["cpu"] },
+    { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "build" },
+    { name = "click" },
+    { name = "coverage" },
+    { name = "dimos-cdrgen" },
+    { name = "httpx" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "maturin" },
+    { name = "md-babel-py" },
+    { name = "ollama" },
+    { name = "pexpect", marker = "sys_platform != 'win32'" },
+    { name = "pre-commit" },
+    { name = "py-spy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-error-for-skips" },
+    { name = "pytest-mock" },
+    { name = "pytest-rerunfailures" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
+    { name = "python-dotenv" },
+    { name = "python-lsp-ruff" },
+    { name = "python-lsp-server", extra = ["all"] },
+    { name = "requests-mock" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "tqdm" },
+    { name = "traitlets" },
+    { name = "transformers", extra = ["torch"] },
+    { name = "watchdog" },
+]
+tests-self-hosted = [
+    { name = "app", extra = ["cpu", "yolo"] },
+    { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
+    { name = "build" },
+    { name = "click" },
+    { name = "coverage" },
+    { name = "dim-odom" },
+    { name = "dimos-cdrgen" },
+    { name = "empy" },
+    { name = "httpx" },
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "lark" },
+    { name = "maturin" },
+    { name = "md-babel-py" },
+    { name = "ollama" },
+    { name = "pexpect", marker = "sys_platform != 'win32'" },
+    { name = "pre-commit" },
+    { name = "py-spy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-error-for-skips" },
+    { name = "pytest-mock" },
+    { name = "pytest-rerunfailures" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
+    { name = "python-dotenv" },
+    { name = "python-lsp-ruff" },
+    { name = "python-lsp-server", extra = ["all"] },
+    { name = "requests-mock" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torchvision", version = "0.26.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.26.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "tqdm" },
+    { name = "traitlets" },
+    { name = "transformers", extra = ["torch"] },
+    { name = "watchdog" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "app", editable = "packages/app/python" }]
+
+[package.metadata.requires-dev]
+autofix = [{ name = "ruff", specifier = "==0.14.3" }]
+browser-tests = [{ name = "playwright", specifier = ">=1.55" }]
+docs = [
+    { name = "mkdocs-awesome-nav", marker = "python_full_version >= '3.11'", specifier = ">=3.3.0" },
+    { name = "mkdocs-glightbox", marker = "python_full_version >= '3.11'", specifier = ">=0.5.2" },
+    { name = "mkdocs-material", marker = "python_full_version >= '3.11'", specifier = ">=9.7.7" },
+    { name = "mkdocs-minify-plugin", marker = "python_full_version >= '3.11'", specifier = ">=0.8.0" },
+    { name = "mkdocs-redirects", marker = "python_full_version >= '3.11'", specifier = ">=1.2.3" },
+    { name = "mkdocstrings", extras = ["python"], marker = "python_full_version >= '3.11'", specifier = "==1.0.7" },
+]
+gateway = [
+    { name = "av" },
+    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-web", editable = "packages/dimos-web/python" },
+    { name = "eclipse-zenoh" },
+    { name = "fastapi" },
+    { name = "keyring", specifier = ">=25,<26" },
+    { name = "packaging" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "starlette" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "typing-extensions" },
+    { name = "uvicorn" },
+    { name = "watchfiles", specifier = ">=1.0" },
+]
+lint = [
+    { name = "aiortc", specifier = ">=1.14.0" },
+    { name = "app", editable = "packages/app/python" },
+    { name = "deptry", specifier = "==0.25.1" },
+    { name = "dimos-cdrgen", specifier = "==0.1.0" },
+    { name = "ipython" },
+    { name = "langchain", specifier = "==1.2.11" },
+    { name = "langchain-core", specifier = "==1.3.3" },
+    { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "mypy", specifier = "==1.19.0" },
+    { name = "ollama", specifier = ">=0.6.0" },
+    { name = "openai-whisper" },
+    { name = "pandas-stubs", specifier = ">=2.3.2.250926,<3" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "pytest-mock", specifier = "==3.15.0" },
+    { name = "python-socketio", specifier = ">=5.16.1" },
+    { name = "ruff", specifier = "==0.14.3" },
+    { name = "sounddevice", specifier = ">=0.5.5" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
+    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
+    { name = "trimesh", specifier = ">=4.12" },
+    { name = "types-pexpect" },
+    { name = "types-pyaudio" },
+    { name = "types-pyyaml", specifier = ">=6.0.12.20250915,<7" },
+    { name = "types-reportlab", specifier = ">=4.5.0" },
+    { name = "types-requests", specifier = ">=2.32.4.20260107,<3" },
+    { name = "watchdog", specifier = ">=3.0.0" },
+]
+project-deps = [
+    { name = "app", editable = "packages/app/python" },
+    { name = "langchain", specifier = "==1.2.11" },
+    { name = "langchain-core", specifier = "==1.3.3" },
+    { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "ollama", specifier = ">=0.6.0" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
+    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
+]
+test-tools = [
+    { name = "coverage", specifier = ">=7.0" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "pytest-cov", specifier = ">=5.0" },
+    { name = "pytest-env", specifier = "==1.1.5" },
+    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
+    { name = "pytest-mock", specifier = "==3.15.0" },
+    { name = "pytest-rerunfailures", specifier = ">=15.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
+    { name = "python-dotenv" },
+    { name = "requests-mock", specifier = "==1.12.1" },
+    { name = "tqdm", specifier = ">=4.67" },
+    { name = "traitlets", specifier = ">=5.14" },
+]
+tests = [
+    { name = "app", editable = "packages/app/python" },
+    { name = "app", extras = ["cpu"], editable = "packages/app/python" },
+    { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
+    { name = "build", specifier = ">=1.2.2" },
+    { name = "click", specifier = ">=8.3" },
+    { name = "coverage", specifier = ">=7.0" },
+    { name = "dimos-cdrgen", specifier = "==0.1.0" },
+    { name = "httpx" },
+    { name = "langchain", specifier = "==1.2.11" },
+    { name = "langchain-core", specifier = "==1.3.3" },
+    { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "maturin", specifier = ">=1.7" },
+    { name = "md-babel-py", specifier = ">=1.4.0" },
+    { name = "ollama", specifier = ">=0.6.0" },
+    { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
+    { name = "pre-commit", specifier = "==4.2.0" },
+    { name = "py-spy" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "pytest-cov", specifier = ">=5.0" },
+    { name = "pytest-env", specifier = "==1.1.5" },
+    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
+    { name = "pytest-mock", specifier = "==3.15.0" },
+    { name = "pytest-rerunfailures", specifier = ">=15.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
+    { name = "python-dotenv" },
+    { name = "python-lsp-ruff", specifier = "==2.3.0" },
+    { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
+    { name = "requests-mock", specifier = "==1.12.1" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
+    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "tqdm", specifier = ">=4.67" },
+    { name = "traitlets", specifier = ">=5.14" },
+    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
+    { name = "watchdog", specifier = ">=3.0.0" },
+]
+tests-self-hosted = [
+    { name = "app", editable = "packages/app/python" },
+    { name = "app", extras = ["cpu"], editable = "packages/app/python" },
+    { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
+    { name = "app", extras = ["yolo"], editable = "packages/app/python" },
+    { name = "build", specifier = ">=1.2.2" },
+    { name = "click", specifier = ">=8.3" },
+    { name = "coverage", specifier = ">=7.0" },
+    { name = "dim-odom", specifier = ">=0.4.1" },
+    { name = "dimos-cdrgen", specifier = "==0.1.0" },
+    { name = "empy", specifier = ">=4" },
+    { name = "httpx" },
+    { name = "langchain", specifier = "==1.2.11" },
+    { name = "langchain-core", specifier = "==1.3.3" },
+    { name = "langchain-openai", specifier = ">=1,<2" },
+    { name = "lark", specifier = ">=1.1.1" },
+    { name = "maturin", specifier = ">=1.7" },
+    { name = "md-babel-py", specifier = ">=1.4.0" },
+    { name = "ollama", specifier = ">=0.6.0" },
+    { name = "pexpect", marker = "sys_platform != 'win32'", specifier = ">=4.9" },
+    { name = "pre-commit", specifier = "==4.2.0" },
+    { name = "py-spy" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "pytest-cov", specifier = ">=5.0" },
+    { name = "pytest-env", specifier = "==1.1.5" },
+    { name = "pytest-error-for-skips", specifier = ">=2.0.2" },
+    { name = "pytest-mock", specifier = "==3.15.0" },
+    { name = "pytest-rerunfailures", specifier = ">=15.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
+    { name = "python-dotenv" },
+    { name = "python-lsp-ruff", specifier = "==2.3.0" },
+    { name = "python-lsp-server", extras = ["all"], specifier = "==1.14.0" },
+    { name = "requests-mock", specifier = "==1.12.1" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=2.9,<2.12" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=2.9,<2.12", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torchvision", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = ">=0.24,<0.27" },
+    { name = "torchvision", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torchvision", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'", specifier = ">=0.24,<0.27", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "tqdm", specifier = ">=4.67" },
+    { name = "traitlets", specifier = ">=5.14" },
+    { name = "transformers", extras = ["torch"], specifier = "==4.53.3" },
+    { name = "watchdog", specifier = ">=3.0.0" },
 ]
 
 [[package]]
