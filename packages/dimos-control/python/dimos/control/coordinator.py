@@ -565,13 +565,14 @@ class ControlCoordinator(Module):
 
     @rpc
     def set_estop(self, estopped: bool) -> bool:
-        """Emergency-stop every task and robot this coordinator drives, or clear the stop.
+        """Emergency-stop every robot this coordinator drives, or clear the stop.
 
-        Stopping makes tasks inert and sends nothing more to any robot; each
-        robot is halted by its connection module's deadman within its timeout
-        once commands stop. Clearing makes tasks live and commands each robot
-        once it reports again, held where that reading has it. Calls run one at
-        a time.
+        Stopping sends nothing more to any robot; each robot is halted by its
+        connection module's deadman within its timeout once commands stop.
+        The tasks are told and are still computed: each decides what it drops
+        and what it resumes on a clear (``ControlTask.set_estop``). Clearing
+        tells the tasks and commands each robot once it reports again, held
+        where that reading has it. Calls run one at a time.
 
         In a run the stop outlives a restart of this module, also one after
         its worker died: the coordinator that starts in its place is stopped
