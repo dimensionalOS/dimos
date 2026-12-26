@@ -392,6 +392,8 @@ detect_gpu() {
     elif has_cmd nvidia-smi && nvidia-smi --query-gpu=name --format=csv,noheader >/dev/null 2>&1; then
         DETECTED_GPU="nvidia"
         DETECTED_CUDA="$(nvidia-smi 2>/dev/null | grep -oP 'CUDA Version: \K[0-9.]+' || echo "")"
+    elif [[ -e /dev/kfd ]] && has_cmd rocminfo; then
+        DETECTED_GPU="amd"
     else
         DETECTED_GPU="none"
     fi
