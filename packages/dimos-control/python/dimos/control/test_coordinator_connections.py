@@ -322,6 +322,19 @@ class StopsOnEstop(SendsPositions):
         self.estops.append(estopped)
 
 
+class RaisesOnEstop(SendsPositions):
+    """``SendsPositions`` whose ``set_estop`` raises when it is told ``fails_on``."""
+
+    def __init__(self, positions: dict[str, float], fails_on: bool) -> None:
+        super().__init__(positions)
+        self._name = "raises_on_estop"
+        self._fails_on = fails_on
+
+    def set_estop(self, estopped: bool) -> None:
+        if estopped is self._fails_on:
+            raise RuntimeError("the task cannot do that")
+
+
 #: The fake base's axes, as a task claims them.
 GO2_BASE_AXES = ["go2/base_forward", "go2/base_lateral", "go2/base_turn"]
 
@@ -876,6 +889,16 @@ def run_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def restarted(rig: Callable[..., Rig]) -> Rig:
+    """What a restart puts in place of an ``ArmCoordinator``, after one tick with a task
+    that drives the arm."""
+    r = rig(ArmCoordinator)
+    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    r.report_arm(*AT_REST)
+    r.tick()
+    return r
+
+
 def test_an_estop_is_still_in_force_after_a_restart_of_the_coordinator(
     rig: Callable[..., Rig], run_folder: Path
 ) -> None:
@@ -907,12 +930,7 @@ def test_a_cleared_estop_does_not_come_back_after_a_restart(
     first.set_estop(True)
     first.set_estop(False)
 
-    r = rig(ArmCoordinator)
-    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
-    r.report_arm(*AT_REST)
-    r.tick()
-
-    assert r.positions_sent() == [[0.5, *AT_REST[1:]]]
+    assert restarted(rig).positions_sent() == [[0.5, *AT_REST[1:]]]
     assert list(run_folder.iterdir()) == []
 
 
@@ -961,6 +979,44 @@ def test_an_estop_that_a_restart_would_bring_back_is_not_cleared(
     r.report_arm(*AT_REST)
     r.tick()
     assert r.sent == []
+
+
+def test_a_task_that_fails_on_a_stop_keeps_it_from_no_other_task_and_from_no_restart(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    r = rig(ArmCoordinator)
+    r.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=True))
+    task = StopsOnEstop({"mock/joint2": 0.5})
+    r.coordinator.add_task(task)
+
+    with pytest.raises(RuntimeError, match="the task cannot do that"):
+        r.coordinator.set_estop(True)
+
+    r.report_arm(*AT_REST)
+    r.tick()
+    assert r.sent == []
+    assert task.estops == [True]
+    assert restarted(rig).sent == []
+
+
+def test_a_task_that_fails_on_a_clear_leaves_the_stop_in_force_also_after_a_restart(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    r = rig(ArmCoordinator)
+    task = StopsOnEstop({"mock/joint2": 0.5})
+    r.coordinator.add_task(task)
+    r.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=False))
+    r.coordinator.set_estop(True)
+
+    with pytest.raises(RuntimeError, match="the task cannot do that"):
+        r.coordinator.set_estop(False)
+
+    r.report_arm(*AT_REST)
+    r.tick()
+    assert r.sent == []
+    # Cleared, then stopped again when the clear failed.
+    assert task.estops == [True, False, True]
+    assert restarted(rig).sent == []
 
 
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(

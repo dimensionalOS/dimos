@@ -584,27 +584,42 @@ class ControlCoordinator(Module):
             OSError: If the file that keeps the stop for a restart cannot be
                 written or removed. A stop is in force all the same, but a
                 restart would clear it. A clear did not happen.
+            Exception: What a task raised in its ``set_estop``. A stop is in
+                force all the same, also after a restart. A clear did not
+                happen, and the tasks are stopped again.
         """
         file = self._estop_file()
         with self._estop_lock:
             if estopped:
                 logger.warning("E-STOP latched at coordinator")
-                self._latch_estop()
-                # After the stop, which must not wait for a disk.
-                if file is not None:
-                    try:
-                        file.touch()
-                    except OSError as error:
-                        # The caller has to learn of it: an operator would rely on the stop.
-                        raise OSError(
-                            "E-STOP is latched, but a restart of this coordinator would "
-                            f"clear it: {file} cannot be written"
-                        ) from error
+                try:
+                    self._latch_estop()
+                finally:
+                    # Also when a task raised. The robots are sent nothing by then, so
+                    # the coordinator that a restart puts in place of this one must be
+                    # stopped too.
+                    if file is not None:
+                        try:
+                            file.touch()
+                        except OSError as error:
+                            # The caller has to learn of it: an operator would rely on the stop.
+                            raise OSError(
+                                "E-STOP is latched, but a restart of this coordinator would "
+                                f"clear it: {file} cannot be written"
+                            ) from error
             else:
-                # First: a stop that a restart would bring back is not cleared.
-                if file is not None:
-                    file.unlink(missing_ok=True)
-                self._set_tasks_estop(False)
+                try:
+                    self._set_tasks_estop(False)
+                    # Only once every task is cleared: a stop that stays in force here
+                    # must stay in force for a restart.
+                    if file is not None:
+                        file.unlink(missing_ok=True)
+                except Exception:
+                    # Not cleared: the robots are still sent nothing. Their tasks are
+                    # stopped again, and what fails in that is in the log.
+                    with suppress(Exception):
+                        self._set_tasks_estop(True)
+                    raise
                 with self._hardware_lock:
                     for connection in self._connections.values():
                         connection.drop_holds()
@@ -613,6 +628,11 @@ class ControlCoordinator(Module):
         return True
 
     def _latch_estop(self) -> None:
+        """Send the robots nothing more, then stop the tasks.
+
+        Raises:
+            Exception: What a task raised. The robots are sent nothing all the same.
+        """
         # The tick loop sends while holding this lock, so a tick already
         # sending finishes first, and none sends after.
         with self._hardware_lock:
@@ -652,11 +672,24 @@ class ControlCoordinator(Module):
         return True
 
     def _set_tasks_estop(self, estopped: bool) -> None:
-        """Call ``set_estop(estopped)`` on every task, and on tasks added later."""
+        """Call ``set_estop(estopped)`` on every task, and on tasks added later.
+
+        Raises:
+            Exception: What the first task that failed raised, once every task
+                was called. A task that fails keeps the stop from no other.
+        """
+        failure: Exception | None = None
         with self._task_lock:
             self._tasks_estopped = estopped
-            for task in self._tasks.values():
-                task.set_estop(estopped)
+            for name, task in self._tasks.items():
+                try:
+                    task.set_estop(estopped)
+                except Exception as error:
+                    logger.exception("Task raised in set_estop", task_name=name, estopped=estopped)
+                    if failure is None:
+                        failure = error
+        if failure is not None:
+            raise failure
 
     @rpc
     def set_activated(self, engaged: bool) -> None:
