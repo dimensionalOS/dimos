@@ -756,12 +756,10 @@ class WavefrontFrontierExplorer(Module):
         return self.exploration_active
 
     def _exploration_loop(self) -> None:
-        """Run the exploration loop and release the movement hold on exit.
+        """Release the movement hold on exit only if this is still the current run.
 
-        Exploration can end several ways: explicit `end_exploration`, no-gain or
-        consecutive-failure self-termination, or an unexpected error. Closing the
-        tool-stream in `finally` releases the `movement` capability in every case
-        (`end_exploration`'s own `stop_tool` is then a safe no-op).
+        A direct stop relies on this cleanup. `end_exploration` also closes the
+        stream if the loop is slow to exit, unless exploration has restarted.
         """
         try:
             self._run_exploration_loop()
@@ -865,7 +863,9 @@ class WavefrontFrontierExplorer(Module):
     def end_exploration(self) -> str:
         """Cancel the exploration. The robot will stop moving and remain where it is."""
         stopped = self.stop_exploration()
-        self.stop_tool("begin_exploration")
+        with self._goal_lock:
+            if not self.exploration_active:
+                self.stop_tool("begin_exploration")
         if stopped:
             return "Stopped exploration and cancelled its goal."
         else:

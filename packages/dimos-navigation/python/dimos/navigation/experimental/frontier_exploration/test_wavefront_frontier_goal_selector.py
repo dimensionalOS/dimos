@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 import math
 from threading import Event
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -53,17 +53,27 @@ def rig(mocker: MockerFixture) -> Iterator[Rig]:
         explorer.stop()
 
 
-def test_direct_stop_wakes_goal_wait_and_releases_movement(rig: Rig, mocker: MockerFixture) -> None:
+@pytest.mark.parametrize("searching", [False, True], ids=["goal-wait", "search"])
+def test_direct_stop_cancels_at_once_and_releases_movement(
+    rig: Rig, mocker: MockerFixture, searching: bool
+) -> None:
     explorer, goals, frames = rig
-    sent = Event()
-    goals.side_effect = lambda goal: sent.set()
-    mocker.patch.object(explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    busy, cancelled = Event(), Event()
+
+    def select(*args: object) -> Vector3:
+        if searching:
+            busy.set()
+            cancelled.wait(5)  # ends only once the cancel is out
+        return Vector3(1, 1, 0)
+
+    goals.side_effect = lambda goal: (cancelled if math.isnan(goal.x) else busy).set()
+    mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
     explorer.begin_exploration()
-    assert sent.wait(2)
+    assert busy.wait(2)
     with ThreadPoolExecutor(1) as pool:
         assert pool.submit(explorer.stop_exploration).result(timeout=1)
-    first, cancel = goals.call_args_list
-    assert first.args[0].x == 1 and math.isnan(cancel.args[0].x)
+    *before, cancel = (call.args[0].x for call in goals.call_args_list)
+    assert math.isnan(cancel) and before == ([] if searching else [1])
     assert frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD
 
 
@@ -106,6 +116,27 @@ def test_old_search_cannot_release_new_movement_hold(
         old.join(timeout=2)
     assert not old.is_alive() and explorer.is_exploration_active()
     assert all(call.args[0].x != 1 for call in goals.call_args_list)
+    frames.assert_not_called()
+    explorer.end_exploration()
+    frames.assert_called_once()
+
+
+def test_restart_before_end_returns_keeps_movement_hold(rig: Rig, mocker: MockerFixture) -> None:
+    explorer, _, frames = rig
+    mocker.patch.object(explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    explorer.begin_exploration()
+    stop = explorer.stop_exploration
+
+    def stop_and_restart() -> bool:
+        stopped = stop()
+        frames.assert_called_once()
+        frames.reset_mock()
+        explorer.begin_exploration()
+        return stopped
+
+    with patch.object(explorer, "stop_exploration", stop_and_restart):
+        explorer.end_exploration()
+    assert explorer.is_exploration_active()
     frames.assert_not_called()
     explorer.end_exploration()
     frames.assert_called_once()
