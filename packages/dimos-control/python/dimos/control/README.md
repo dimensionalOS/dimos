@@ -164,6 +164,18 @@ my_xarm = xarm_coordinator("xarm7")
 | `get_joint_positions()` | Get current positions |
 | `execute_trajectory(traj)` | Execute through the sole trajectory task |
 | `cancel_trajectory()` | Cancel the sole trajectory task |
+| `set_estop(estopped)` | Emergency-stop every task and robot, or clear the stop |
+
+## Emergency Stop
+
+`set_estop(True)` makes every task inert and sends nothing more to any robot.
+Each robot is then halted by the deadman of its connection module.
+`set_estop(False)` clears the stop.
+
+In a `dimos run` the stop outlives a restart of the coordinator module, also
+one after its worker died. The coordinator keeps the stop as the file
+`estop-<instance name>` in the run's log folder, and a coordinator that finds
+the file starts stopped. A new run starts clear.
 
 ## Operator Hold
 
