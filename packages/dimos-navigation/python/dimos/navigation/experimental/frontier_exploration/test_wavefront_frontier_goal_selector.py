@@ -100,7 +100,9 @@ def test_direct_stop_cancels_at_once_and_releases_movement(
     if phase == "subscriber":
         assert states == [False, True]
     *before, cancel = goals
-    assert is_cancel(cancel) and [g.x for g in before] == ([] if phase == "search" else [1])
+    assert is_cancel(cancel) and [goal.x for goal in before] == ([] if phase == "search" else [1])
+    cancel_guard = publish.call_args.kwargs.get("cancelled")
+    assert callable(cancel_guard) and cancel_guard() is False
     assert frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD
 
 
@@ -110,10 +112,15 @@ def test_old_search_cannot_end_restarted_exploration(
 ) -> None:
     explorer, goals, frames = rig
     searching, resume, waiting = Event(), Event(), Event()
+    replacement_sent = Event()
     choose = explorer.get_exploration_goal
     if phase == "no-gain":
         explorer.explored_goals.extend([Vector3(1, 1, 0)] * 6)
         mocker.patch.object(explorer, "last_costmap", explorer.latest_costmap)
+
+    def receive(goal: PoseStamped) -> None:
+        if goal.x == 2:
+            replacement_sent.set()
 
     def select(pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
         if searching.is_set():
@@ -124,6 +131,7 @@ def test_old_search_cannot_end_restarted_exploration(
             return choose(pose, costmap)
         return Vector3(1, 1, 0)
 
+    explorer.goal_request.subscribe(receive)
     mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
     mocker.patch.object(wf, "DEFAULT_THREAD_JOIN_TIMEOUT", 0)
     explorer.begin_exploration()
@@ -159,7 +167,8 @@ def test_old_search_cannot_end_restarted_exploration(
         resume.set()
         old.join(timeout=5)
     assert not old.is_alive() and explorer.is_exploration_active()
-    assert all(g.x == 2 for g in goals[1:])
+    assert replacement_sent.wait(2)
+    assert [goal.x for goal in goals[1:]] == [2]
     frames.assert_not_called()
     explorer.end_exploration()
     frames.assert_called_once()
