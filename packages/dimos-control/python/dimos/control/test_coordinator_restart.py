@@ -25,7 +25,11 @@ from dimos.utils.testing.daemon_run import daemon_run
 from dimos.utils.testing.waiting import wait_until
 
 # The clients of the run are subprocesses, because zenoh must not be opened in the pytest process.
+# Each takes the file that has the time of the last command the base accepted before the stop.
 _STOP = """
+from pathlib import Path
+import sys
+
 from dimos.porcelain.dimos import Dimos
 from dimos.utils.testing.waiting import wait_until
 
@@ -35,11 +39,15 @@ try:
     wait_until(lambda: base.status().last_command_time is not None, timeout=30)
     assert app.ControlCoordinator.set_estop(True)
     wait_until(lambda: base.status().deadman_fired, timeout=30)
+    Path(sys.argv[1]).write_text(repr(base.status().last_command_time))
 finally:
     app.stop()
 """
 
 _CHECK_STOPPED_THEN_CLEAR = """
+from pathlib import Path
+import sys
+
 from dimos.porcelain.dimos import Dimos
 from dimos.utils.testing.waiting import wait_until
 
@@ -48,7 +56,8 @@ try:
     coordinator, base = app.ControlCoordinator, app.base
     # Half a second of ticks. A coordinator that is not stopped commands the base on each.
     wait_until(lambda: coordinator.get_tick_count() >= 50, timeout=30)
-    assert base.status().deadman_fired
+    # Not the deadman: after one command it fires again in a tenth of a second.
+    assert base.status().last_command_time == float(Path(sys.argv[1]).read_text())
     assert coordinator.set_estop(False)
     wait_until(lambda: not base.status().deadman_fired, timeout=30)
 finally:
@@ -68,8 +77,9 @@ def _worker_of(log_dir: Path, module: str) -> WorkerState:
 def test_an_estop_is_still_in_force_after_the_coordinators_worker_died_and_it_was_restarted(
     tmp_path: Path,
 ) -> None:
+    last_command_time = tmp_path / "last-command-time"
     with daemon_run(tmp_path, "coordinator-mock-twist-base") as run:
-        run.run_python(_STOP)
+        run.run_python(_STOP, str(last_command_time))
         worker = _worker_of(run.log_dir, "ControlCoordinator")
         # The mock base is in another worker, and stays up.
         assert worker.modules == ["ControlCoordinator"]
@@ -78,6 +88,6 @@ def test_an_estop_is_still_in_force_after_the_coordinators_worker_died_and_it_wa
 
         run.call_coordinator("restart_module_by_name", name="ControlCoordinator")
 
-        run.run_python(_CHECK_STOPPED_THEN_CLEAR)
+        run.run_python(_CHECK_STOPPED_THEN_CLEAR, str(last_command_time))
         assert len(run.records(ESTOP_KEPT)) == 1
         assert list(run.log_dir.glob(f"{ESTOP_FILE_PREFIX}*")) == []
