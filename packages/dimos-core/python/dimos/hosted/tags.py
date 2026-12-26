@@ -56,7 +56,8 @@ class Tag(str, Enum):  # TODO(PY311): switch to enum.StrEnum
 
 
 # Device nodes: desktop NVIDIA, then Jetson.
-GPU_DEVICES = ("/dev/nvidia0", "/dev/nvgpu", "/dev/nvhost-gpu")
+GPU_DEVICES = ("/dev/nvidia0", "/dev/nvgpu", "/dev/nvhost-gpu", "/dev/kfd")
+ROCMINFO = ["rocminfo"]
 NVIDIA_SMI = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
 NVIDIA_SMI_FREE = ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]
 
@@ -86,11 +87,25 @@ def nvidia_smi_gpus(output: str | None = None) -> list[Gpu]:
     return gpus
 
 
+def rocminfo_gpus(output: str | None = None) -> list[Gpu]:
+    """GPU marketing names reported by rocminfo on AMD ROCm hosts."""
+    if output is None:
+        try:
+            output = subprocess.run(ROCMINFO, capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+    return [Gpu(line.split(":", 1)[1].strip())
+            for line in output.splitlines() if "Marketing Name:" in line]
+
+
 def gpu_tags() -> dict[str, str]:
     if not any(Path(p).exists() for p in GPU_DEVICES):
         return {}
     if Path("/etc/nv_tegra_release").exists():
         return {"gpu": "jetson", Tag.gpu_count.value: "1"}
+    if Path("/dev/kfd").exists():
+        gpus = rocminfo_gpus() or [Gpu("AMD")]
+        return {"gpu": gpus[0].name, Tag.gpu_count.value: str(len(gpus))}
     gpus = nvidia_smi_gpus() or [Gpu("")]
     top = max(gpus, key=lambda g: g.mem_gb or 0)
     out = {"gpu": top.name, Tag.gpu_count.value: str(len(gpus))}
