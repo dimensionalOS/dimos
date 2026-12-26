@@ -632,6 +632,23 @@ class ControlCoordinator(Module):
         # An instance in a namespace has a "/" in its name.
         return Path(folder) / f"{ESTOP_FILE_PREFIX}{quote(name, safe='')}"
 
+    def _estop_is_kept(self) -> bool:
+        """Whether a coordinator of this name was stopped in this run, and not cleared.
+
+        Raises:
+            OSError: If that cannot be told. A coordinator that cannot rule
+                out a stop must not start.
+        """
+        file = self._estop_file()
+        if file is None:
+            return False
+        try:
+            # Not exists(), which is False for a file it is not allowed to look for.
+            file.stat()
+        except FileNotFoundError:
+            return False
+        return True
+
     def _set_tasks_estop(self, estopped: bool) -> None:
         """Call ``set_estop(estopped)`` on every task, and on tasks added later."""
         with self._task_lock:
@@ -803,15 +820,14 @@ class ControlCoordinator(Module):
                 "'ControlCoordinator'. Pass instance_name='ControlCoordinator' in the blueprint."
             )
 
-        super().start()
-
-        # Before the tasks are added and the first tick, so nothing moves in between.
-        # Under the lock, so a clear that arrives now is not undone.
-        file = self._estop_file()
+        # First, so that a coordinator that cannot tell has started nothing. Under the
+        # lock, so a clear that arrives now is not undone.
         with self._estop_lock:
-            if file is not None and file.exists():
-                logger.warning(ESTOP_KEPT, file=str(file))
+            if self._estop_is_kept():
+                logger.warning(ESTOP_KEPT)
                 self._latch_estop()
+
+        super().start()
 
         self._connect_robots()
 

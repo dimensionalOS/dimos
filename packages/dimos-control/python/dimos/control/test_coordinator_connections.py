@@ -962,6 +962,23 @@ def test_an_estop_that_a_restart_would_bring_back_is_not_cleared(
     assert r.sent == []
 
 
+def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    rig(ArmCoordinator).coordinator.set_estop(True)
+    stat = Path.stat
+
+    def no_access_to_the_run_folder(path: Path, **kwargs: Any) -> os.stat_result:
+        if path.parent == run_folder:
+            raise PermissionError(path)
+        return stat(path, **kwargs)
+
+    mocker.patch.object(Path, "stat", autospec=True, side_effect=no_access_to_the_run_folder)
+
+    with pytest.raises(PermissionError):
+        rig(ArmCoordinator)
+
+
 # End to end, in real worker processes.
 
 TARGET = [0.2, -0.1, 0.3, 0.0, 0.1, -0.2, 0.25]
