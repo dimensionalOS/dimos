@@ -581,8 +581,8 @@ class ControlCoordinator(Module):
             estopped: True to stop, False to clear.
 
         Raises:
-            OSError: If the stop cannot be cleared for a restart too. It is
-                then not cleared at all.
+            OSError: If the file that keeps the stop for a restart cannot be
+                removed. The stop is then not cleared.
         """
         file = self._estop_file()
         with self._estop_lock:
