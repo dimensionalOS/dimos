@@ -868,6 +868,100 @@ def test_an_estop_waits_for_a_tick_already_sending_and_a_clear_waits_for_the_sto
     assert len(r.positions_sent()) == 2
 
 
+@pytest.fixture
+def run_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The log folder of a run. A coordinator built after it is part of that run, and one
+    more of the same class and name is what a restart puts in its place."""
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_an_estop_is_still_in_force_after_a_restart_of_the_coordinator(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    rig(ArmCoordinator).coordinator.set_estop(True)
+
+    r = rig(ArmCoordinator, tasks=[joint_trajectory_task(MOCK_JOINTS)])
+    task = StopsOnEstop({"mock/joint1": 0.5})
+    r.coordinator.add_task(task)
+    r.report_arm(*AT_REST)
+    r.tick()
+
+    assert r.sent == []
+    assert task.estops == [True]
+    # The task of the config was stopped as well, before it could be given anything.
+    trajectory = JointTrajectory(
+        joint_names=MOCK_JOINTS, points=[TrajectoryPoint(positions=AT_REST)]
+    )
+    assert r.coordinator.execute_trajectory(trajectory).status is TrajectoryExecutionStatus.ESTOPPED
+    r.coordinator.set_estop(False)
+    r.report_arm(*AT_REST)
+    r.tick()
+    assert r.positions_sent() == [[0.5, *AT_REST[1:]]]
+
+
+def test_a_cleared_estop_does_not_come_back_after_a_restart(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    first = rig(ArmCoordinator).coordinator
+    first.set_estop(True)
+    first.set_estop(False)
+
+    r = rig(ArmCoordinator)
+    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    r.report_arm(*AT_REST)
+    r.tick()
+
+    assert r.positions_sent() == [[0.5, *AT_REST[1:]]]
+    assert list(run_folder.iterdir()) == []
+
+
+def test_an_estop_is_kept_for_the_coordinator_of_that_name_only(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    rig(ArmCoordinator, instance_name="robot0/arm").coordinator.set_estop(True)
+
+    stopped = rig(ArmCoordinator, instance_name="robot0/arm")
+    other = rig(ArmCoordinator, instance_name="robot1/arm")
+    for r in (stopped, other):
+        r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+        r.report_arm(*AT_REST)
+        r.tick()
+
+    assert stopped.sent == []
+    assert other.positions_sent() == [[0.5, *AT_REST[1:]]]
+
+
+def test_an_estop_that_cannot_be_kept_for_a_restart_still_stops(
+    rig: Callable[..., Rig], run_folder: Path
+) -> None:
+    r = rig(ArmCoordinator)
+    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    run_folder.rmdir()
+
+    assert r.coordinator.set_estop(True)
+
+    r.report_arm(*AT_REST)
+    r.tick()
+    assert r.sent == []
+
+
+def test_an_estop_that_a_restart_would_bring_back_is_not_cleared(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    r = rig(ArmCoordinator)
+    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    r.coordinator.set_estop(True)
+    mocker.patch.object(Path, "unlink", side_effect=PermissionError)
+
+    with pytest.raises(PermissionError):
+        r.coordinator.set_estop(False)
+
+    r.report_arm(*AT_REST)
+    r.tick()
+    assert r.sent == []
+
+
 # End to end, in real worker processes.
 
 TARGET = [0.2, -0.1, 0.3, 0.0, 0.1, -0.2, 0.25]

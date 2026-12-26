@@ -29,9 +29,12 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import functools
 import inspect
+import os
+from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from reactivex.disposable import Disposable
 
@@ -64,6 +67,12 @@ if TYPE_CHECKING:
     from dimos.core.stream import Stream
 
 logger = setup_logger()
+
+# A coordinator's emergency stop is latched while the run's log folder has the file with
+# this prefix and the coordinator's name.
+ESTOP_FILE_PREFIX = "estop-"
+# A test looks for this in the log of a run.
+ESTOP_KEPT = "E-STOP was latched before this coordinator started, and still is"
 
 
 @dataclass
@@ -564,18 +573,35 @@ class ControlCoordinator(Module):
         once it reports again, held where that reading has it. Calls run one at
         a time.
 
+        In a run the stop outlives a restart of this module, also one after
+        its worker died: the coordinator that starts in its place is stopped
+        until it is cleared. A new run starts clear.
+
         Args:
             estopped: True to stop, False to clear.
+
+        Raises:
+            OSError: If the stop cannot be cleared for a restart too. It is
+                then not cleared at all.
         """
+        file = self._estop_file()
         with self._estop_lock:
             if estopped:
                 logger.warning("E-STOP latched at coordinator")
-                # The tick loop sends while holding this lock, so a tick
-                # already sending finishes first, and none sends after.
-                with self._hardware_lock:
-                    self._estopped = True
-                self._set_tasks_estop(True)
+                self._latch_estop()
+                # After the stop, which must not wait for a disk.
+                if file is not None:
+                    try:
+                        file.touch()
+                    except OSError:
+                        logger.exception(
+                            "E-STOP is latched, but a restart of this coordinator would clear it",
+                            file=str(file),
+                        )
             else:
+                # First: a stop that a restart would bring back is not cleared.
+                if file is not None:
+                    file.unlink(missing_ok=True)
                 self._set_tasks_estop(False)
                 with self._hardware_lock:
                     for connection in self._connections.values():
@@ -583,6 +609,28 @@ class ControlCoordinator(Module):
                     self._estopped = False
                 logger.warning("E-STOP cleared at coordinator")
         return True
+
+    def _latch_estop(self) -> None:
+        # The tick loop sends while holding this lock, so a tick already
+        # sending finishes first, and none sends after.
+        with self._hardware_lock:
+            self._estopped = True
+        self._set_tasks_estop(True)
+
+    def _estop_file(self) -> Path | None:
+        """The file that is there while the stop is latched, or None outside a run.
+
+        A restarted coordinator is a new object in a new process, so only
+        something outside the process can tell it of the stop. A new run has
+        a new log folder, so it starts clear.
+        """
+        # Set by `dimos run`. A worker has it from the process that started it.
+        folder = os.environ.get("DIMOS_RUN_LOG_DIR")
+        if not folder:
+            return None
+        name = self.config.instance_name or type(self).__name__
+        # An instance in a namespace has a "/" in its name.
+        return Path(folder) / f"{ESTOP_FILE_PREFIX}{quote(name, safe='')}"
 
     def _set_tasks_estop(self, estopped: bool) -> None:
         """Call ``set_estop(estopped)`` on every task, and on tasks added later."""
@@ -756,6 +804,14 @@ class ControlCoordinator(Module):
             )
 
         super().start()
+
+        # Before the tasks are added and the first tick, so nothing moves in between.
+        # Under the lock, so a clear that arrives now is not undone.
+        file = self._estop_file()
+        with self._estop_lock:
+            if file is not None and file.exists():
+                logger.warning(ESTOP_KEPT, file=str(file))
+                self._latch_estop()
 
         self._connect_robots()
 
