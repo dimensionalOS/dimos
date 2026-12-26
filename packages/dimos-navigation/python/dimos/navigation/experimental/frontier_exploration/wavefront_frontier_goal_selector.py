@@ -781,7 +781,7 @@ class WavefrontFrontierExplorer(Module):
         max_consecutive_failures = 10  # Allow more attempts before giving up
 
         def cancelled() -> bool:
-            # The transport checks this under its send lock. Do not take _goal_lock here.
+            # Publishing can call this under the send lock, so never take _goal_lock here.
             return self.stop_event.is_set() or not self._is_current_run()
 
         while self.exploration_active and not cancelled():
@@ -813,11 +813,13 @@ class WavefrontFrontierExplorer(Module):
                     # A search can outlive both stop and a subsequent restart.
                     if cancelled():
                         return
-                    self.goal_reached_event.clear()
                 # A local subscriber may block. Let stop send the cancel in the meantime.
                 self.goal_request.publish(goal_msg, cancelled=cancelled)
-                if cancelled():
-                    return
+                with self._goal_lock:
+                    if cancelled():
+                        return
+                    # An arrival during the send may still be for the previous goal.
+                    self.goal_reached_event.clear()
                 logger.info(f"Published frontier goal: ({goal.x:.2f}, {goal.y:.2f})")
 
                 goals_published += 1

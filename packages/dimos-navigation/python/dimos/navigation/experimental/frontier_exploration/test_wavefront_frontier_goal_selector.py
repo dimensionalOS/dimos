@@ -67,6 +67,8 @@ def test_direct_stop_cancels_at_once_and_releases_movement(
 ) -> None:
     explorer, goals, frames = rig
     busy, cancelled = Event(), Event()
+    publish = mocker.spy(explorer.goal_request, "publish")
+    states: list[bool] = []
 
     def select(*args: object) -> Vector3:
         if phase == "search":
@@ -77,10 +79,14 @@ def test_direct_stop_cancels_at_once_and_releases_movement(
     def receive(goal: PoseStamped) -> None:
         if is_cancel(goal):
             cancelled.set()
+        elif phase == "subscriber":
+            check = publish.call_args.kwargs.get("cancelled", lambda: False)
+            states.append(check())
+            busy.set()
+            cancelled.wait(5)
+            states.append(check())
         else:
             busy.set()
-            if phase == "subscriber":
-                cancelled.wait(5)  # This callback only returns once the stop arrives.
 
     explorer.goal_request.subscribe(receive)
     mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
@@ -91,6 +97,8 @@ def test_direct_stop_cancels_at_once_and_releases_movement(
             assert pool.submit(explorer.stop_exploration).result(timeout=1)
         finally:
             cancelled.set()
+    if phase == "subscriber":
+        assert states == [False, True]
     *before, cancel = goals
     assert is_cancel(cancel) and [g.x for g in before] == ([] if phase == "search" else [1])
     assert frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD
