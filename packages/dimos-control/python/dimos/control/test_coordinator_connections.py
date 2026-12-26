@@ -932,14 +932,15 @@ def test_an_estop_is_kept_for_the_coordinator_of_that_name_only(
     assert other.positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
-def test_an_estop_that_cannot_be_kept_for_a_restart_still_stops(
+def test_an_estop_that_cannot_be_kept_for_a_restart_still_stops_and_tells_the_caller(
     rig: Callable[..., Rig], run_folder: Path
 ) -> None:
     r = rig(ArmCoordinator)
     r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
     run_folder.rmdir()
 
-    assert r.coordinator.set_estop(True)
+    with pytest.raises(OSError, match="a restart of this coordinator would clear it"):
+        r.coordinator.set_estop(True)
 
     r.report_arm(*AT_REST)
     r.tick()

@@ -582,7 +582,8 @@ class ControlCoordinator(Module):
 
         Raises:
             OSError: If the file that keeps the stop for a restart cannot be
-                removed. The stop is then not cleared.
+                written or removed. A stop is in force all the same, but a
+                restart would clear it. A clear did not happen.
         """
         file = self._estop_file()
         with self._estop_lock:
@@ -593,11 +594,12 @@ class ControlCoordinator(Module):
                 if file is not None:
                     try:
                         file.touch()
-                    except OSError:
-                        logger.exception(
-                            "E-STOP is latched, but a restart of this coordinator would clear it",
-                            file=str(file),
-                        )
+                    except OSError as error:
+                        # The caller has to learn of it: an operator would rely on the stop.
+                        raise OSError(
+                            "E-STOP is latched, but a restart of this coordinator would "
+                            f"clear it: {file} cannot be written"
+                        ) from error
             else:
                 # First: a stop that a restart would bring back is not cleared.
                 if file is not None:
