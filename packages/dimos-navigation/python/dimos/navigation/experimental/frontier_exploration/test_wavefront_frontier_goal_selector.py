@@ -15,7 +15,7 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 import math
-from threading import Event
+from threading import Event, current_thread
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -36,86 +36,122 @@ class MockRPC(MagicMock, RPCSpec):
     """Keep RPC local to the test."""
 
 
-Rig = tuple[wf.WavefrontFrontierExplorer, MagicMock, MagicMock]
+Rig = tuple[wf.WavefrontFrontierExplorer, list[PoseStamped], MagicMock]
+
+
+def is_cancel(goal: PoseStamped) -> bool:
+    return all(math.isnan(v) for v in (goal.x, goal.y, goal.z))
 
 
 @pytest.fixture
 def rig(mocker: MockerFixture) -> Iterator[Rig]:
-    explorer = wf.WavefrontFrontierExplorer(rpc_transport=MockRPC)
-    goals = mocker.patch.object(explorer.goal_request, "publish")
+    explorer = wf.WavefrontFrontierExplorer(rpc_transport=MockRPC, num_no_gain_attempts=1)
+    goals: list[PoseStamped] = []
+    explorer.goal_request.subscribe(goals.append)
     frames = mocker.patch("dimos.agents.mcp.tool_stream.make_transport").return_value.publish
     explorer.latest_costmap = OccupancyGrid(grid=np.zeros((20, 20), dtype=np.int8), resolution=0.1)
     explorer.latest_odometry = PoseStamped()
     try:
         yield explorer, goals, frames
     finally:
-        explorer.goal_reached_event.set()
         explorer.stop()
+        explorer.goal_reached_event.set()
+        if worker := explorer.exploration_thread:
+            worker.join(timeout=5)
+            assert not worker.is_alive()
 
 
-@pytest.mark.parametrize("searching", [False, True], ids=["goal-wait", "search"])
+@pytest.mark.parametrize("phase", ["goal-wait", "search", "subscriber"])
 def test_direct_stop_cancels_at_once_and_releases_movement(
-    rig: Rig, mocker: MockerFixture, searching: bool
+    rig: Rig, mocker: MockerFixture, phase: str
 ) -> None:
     explorer, goals, frames = rig
     busy, cancelled = Event(), Event()
 
     def select(*args: object) -> Vector3:
-        if searching:
+        if phase == "search":
             busy.set()
-            cancelled.wait(5)  # ends only once the cancel is out
+            cancelled.wait(5)
         return Vector3(1, 1, 0)
 
-    goals.side_effect = lambda goal: (cancelled if math.isnan(goal.x) else busy).set()
+    def receive(goal: PoseStamped) -> None:
+        if is_cancel(goal):
+            cancelled.set()
+        else:
+            busy.set()
+            if phase == "subscriber":
+                cancelled.wait(5)  # This callback only returns once the stop arrives.
+
+    explorer.goal_request.subscribe(receive)
     mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
     explorer.begin_exploration()
-    assert busy.wait(2)
     with ThreadPoolExecutor(1) as pool:
-        assert pool.submit(explorer.stop_exploration).result(timeout=1)
-    *before, cancel = (call.args[0].x for call in goals.call_args_list)
-    assert math.isnan(cancel) and before == ([] if searching else [1])
+        try:
+            assert busy.wait(2)
+            assert pool.submit(explorer.stop_exploration).result(timeout=1)
+        finally:
+            cancelled.set()
+    *before, cancel = goals
+    assert is_cancel(cancel) and [g.x for g in before] == ([] if phase == "search" else [1])
     assert frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD
 
 
-@pytest.mark.parametrize("during_start", [False, True], ids=["after-restart", "during-restart"])
-def test_old_search_cannot_release_new_movement_hold(
-    rig: Rig, mocker: MockerFixture, during_start: bool
+@pytest.mark.parametrize("phase", ["after-restart", "during-restart", "no-gain"])
+def test_old_search_cannot_end_restarted_exploration(
+    rig: Rig, mocker: MockerFixture, phase: str
 ) -> None:
     explorer, goals, frames = rig
-    searching, resume = Event(), Event()
+    searching, resume, waiting = Event(), Event(), Event()
+    choose = explorer.get_exploration_goal
+    if phase == "no-gain":
+        explorer.explored_goals.extend([Vector3(1, 1, 0)] * 6)
+        mocker.patch.object(explorer, "last_costmap", explorer.latest_costmap)
 
-    def select(*args: object) -> Vector3:
+    def select(pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
         if searching.is_set():
             return Vector3(2, 2, 0)
         searching.set()
         resume.wait(5)
+        if phase == "no-gain":
+            return choose(pose, costmap)
         return Vector3(1, 1, 0)
 
     mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
     mocker.patch.object(wf, "DEFAULT_THREAD_JOIN_TIMEOUT", 0)
     explorer.begin_exploration()
     old = explorer.exploration_thread
-    assert old is not None and searching.wait(2)
+    assert old is not None
     try:
+        assert searching.wait(2)
         assert "cancelled" in explorer.end_exploration()
-        assert old.is_alive() and math.isnan(goals.call_args.args[0].x)
+        assert old.is_alive() and is_cancel(goals[-1])
+        frames.assert_called_once()
         frames.reset_mock()
-        explore = explorer.explore
+        if phase != "after-restart":
+            lock, explore = explorer._goal_lock, explorer.explore
 
-        def restart() -> bool:
-            # Let the old search finish between opening the new stream and starting its loop.
-            resume.set()
-            old.join(timeout=0.25)
-            return explore()
+            def acquire() -> None:
+                if not lock.acquire(blocking=False):
+                    if current_thread() is old:
+                        waiting.set()
+                    assert lock.acquire(timeout=5)
 
-        if during_start:
+            def restart() -> bool:
+                # The old loop must contend with the restart before its replacement starts.
+                resume.set()
+                assert waiting.wait(2)
+                return explore()
+
+            observed = mocker.patch.object(explorer, "_goal_lock")
+            observed.__enter__.side_effect = acquire
+            observed.__exit__.side_effect = lock.__exit__
             mocker.patch.object(explorer, "explore", side_effect=restart)
         explorer.begin_exploration()
     finally:
         resume.set()
-        old.join(timeout=2)
+        old.join(timeout=5)
     assert not old.is_alive() and explorer.is_exploration_active()
-    assert all(call.args[0].x != 1 for call in goals.call_args_list)
+    assert all(g.x == 2 for g in goals[1:])
     frames.assert_not_called()
     explorer.end_exploration()
     frames.assert_called_once()
@@ -147,4 +183,4 @@ def test_stop_before_first_position_sends_nothing(rig: Rig) -> None:
     explorer.latest_odometry = None
     assert explorer.explore()
     assert explorer.stop_exploration()
-    goals.assert_not_called()
+    assert not goals

@@ -653,7 +653,9 @@ class WavefrontFrontierExplorer(Module):
                             f"No information gain for {self.no_gain_counter} consecutive attempts"
                         )
                         self.no_gain_counter = 0  # Reset counter when stopping due to no gain
-                        self.stop_exploration()
+                        with self._goal_lock:
+                            if not self.stop_event.is_set() and self._is_current_run():
+                                self.stop_exploration()
                         return None
                 else:
                     self.no_gain_counter = 0
@@ -743,7 +745,7 @@ class WavefrontFrontierExplorer(Module):
             self.no_gain_counter = 0
             self.goal_reached_event.set()
             if self.latest_odometry is not None:
-                self.goal_request.publish(cancel_goal("world"))
+                self.goal_request.publish(cancel_goal("world"), cancelled=lambda: False)
 
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
@@ -755,6 +757,9 @@ class WavefrontFrontierExplorer(Module):
     def is_exploration_active(self) -> bool:
         return self.exploration_active
 
+    def _is_current_run(self) -> bool:
+        return threading.current_thread() is self.exploration_thread
+
     def _exploration_loop(self) -> None:
         """Release the movement hold on exit only if this is still the current run.
 
@@ -765,18 +770,21 @@ class WavefrontFrontierExplorer(Module):
             self._run_exploration_loop()
         finally:
             with self._goal_lock:
-                if threading.current_thread() is self.exploration_thread:
+                if self._is_current_run():
                     self.stop_tool("begin_exploration")
 
     def _run_exploration_loop(self) -> None:
         """Main exploration loop running in separate thread."""
         # Track number of goals published
         goals_published = 0
-        thread = threading.current_thread()
         consecutive_failures = 0
         max_consecutive_failures = 10  # Allow more attempts before giving up
 
-        while self.exploration_active and not self.stop_event.is_set():
+        def cancelled() -> bool:
+            # The transport checks this under its send lock. Do not take _goal_lock here.
+            return self.stop_event.is_set() or not self._is_current_run()
+
+        while self.exploration_active and not cancelled():
             # Check if we have required data
             if self.latest_costmap is None or self.latest_odometry is None:
                 threading.Event().wait(0.5)
@@ -803,10 +811,13 @@ class WavefrontFrontierExplorer(Module):
 
                 with self._goal_lock:
                     # A search can outlive both stop and a subsequent restart.
-                    if self.stop_event.is_set() or thread is not self.exploration_thread:
+                    if cancelled():
                         return
                     self.goal_reached_event.clear()
-                    self.goal_request.publish(goal_msg)
+                # A local subscriber may block. Let stop send the cancel in the meantime.
+                self.goal_request.publish(goal_msg, cancelled=cancelled)
+                if cancelled():
+                    return
                 logger.info(f"Published frontier goal: ({goal.x:.2f}, {goal.y:.2f})")
 
                 goals_published += 1
@@ -816,13 +827,15 @@ class WavefrontFrontierExplorer(Module):
                 logger.info("Waiting for goal to be reached...")
                 goal_reached = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
 
-                if self.stop_event.is_set() or thread is not self.exploration_thread:
+                if cancelled():
                     return
                 if goal_reached:
                     logger.info("Goal reached, finding next frontier")
                 else:
                     logger.warning("Goal timeout after 30 seconds, finding next frontier anyway")
             else:
+                if cancelled():
+                    return
                 consecutive_failures += 1
 
                 # Only give up if we've published at least 2 goals AND had many consecutive failures
@@ -830,7 +843,9 @@ class WavefrontFrontierExplorer(Module):
                     logger.info(
                         f"Exploration complete after {goals_published} goals and {consecutive_failures} consecutive failures finding new frontiers"
                     )
-                    self.exploration_active = False
+                    with self._goal_lock:
+                        if not cancelled():
+                            self.exploration_active = False
                     break
                 elif goals_published < 2:
                     logger.info(
