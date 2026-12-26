@@ -195,6 +195,20 @@ def test_restart_with_config_changes_only_that_instance(fleet_coordinator: Modul
     assert fleet_coordinator.get_instance("robot0/sensor").get_sensitivity() == 7.5
 
 
+def test_restart_config_cannot_change_which_instance_a_module_is(
+    fleet_coordinator: ModuleCoordinator,
+) -> None:
+    fleet_coordinator.restart_module_by_name(
+        "robot0/sensor", reload_source=False, config={"instance_name": None}
+    )
+
+    # The frame has the namespace of the instance name the module was given.
+    assert fleet_coordinator.get_instance("robot0/sensor").get_frame_id() == "robot0/Sensor"
+    # Nor is the change kept for the next restart.
+    fleet_coordinator.restart_module("robot0/sensor", reload_source=False)
+    assert fleet_coordinator.get_instance("robot0/sensor").get_frame_id() == "robot0/Sensor"
+
+
 def test_load_blueprint_accepts_parsed_module_config() -> None:
     blueprint = Sensor.blueprint()
     parsed = _parsed_config(blueprint, {"sensor": {"sensitivity": 3.0}})
