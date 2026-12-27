@@ -19,6 +19,9 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import json
+import os
+from pathlib import Path
+import subprocess
 import sys
 from typing import Any, get_args, get_type_hints
 
@@ -48,6 +51,8 @@ logger = setup_logger()
 
 # the services' streams, outside every run's domain (the IMU's imu / imu_rpy are the controller's inputs)
 SERVICE_PREFIX = "dimos/m20_controller/"
+# outputs the controller sends only on change: a new reader of one in the run asks the service for them again
+ON_CHANGE_PORTS = frozenset({"dock_state", "body_height"})
 # ports the Python side serves itself (the nav goal cancel)
 PYTHON_PORTS = frozenset({"goal"})
 
@@ -131,8 +136,15 @@ class M20ControllerClient(M20ControllerApi, Module):
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
-            self._bridge(self._service[name], self._run_transport(name))
+            self._bridge(
+                self._service[name],
+                self._run_transport(name),
+                on_reader=self._request_state if name in ON_CHANGE_PORTS else None,
+            )
         # the service's on-change outputs as they stand now, for this run that joined after they were sent
+        self._request_state()
+
+    def _request_state(self) -> None:
         self._send("state_request", String(""))
 
     @rpc
@@ -149,8 +161,13 @@ class M20ControllerClient(M20ControllerApi, Module):
             raise TypeError(f"M20ControllerClient: {port} needs a zenoh transport (the service's)")
         return transport
 
-    def _bridge(self, source: ZenohTransport[Any], target: ZenohTransport[Any]) -> None:
-        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding)."""
+    def _bridge(
+        self,
+        source: ZenohTransport[Any],
+        target: ZenohTransport[Any],
+        on_reader: Callable[[], None] | None = None,
+    ) -> None:
+        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding); on_reader runs when target gains a reader."""
         source.start()
         target.start()
         qos = target.topic.qos.publisher_kwargs() if target.topic.qos is not None else {}
@@ -159,7 +176,20 @@ class M20ControllerClient(M20ControllerApi, Module):
             source.channel, lambda sample: publisher.put(sample.payload)
         )
 
+        # a fragment starting after this one (another board's) subscribes late, so it is matched, not timed
+        listener = None
+        if on_reader is not None:
+            reader_joined = on_reader
+
+            def on_matching(status: Any) -> None:
+                if status.matching:
+                    reader_joined()
+
+            listener = publisher.declare_matching_listener(on_matching)
+
         def undeclare() -> None:
+            if listener is not None:
+                listener.undeclare()
             subscriber.undeclare()
             publisher.undeclare()
 
@@ -225,9 +255,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     config, module = service
     if args.build:
-        # the module's own build (its build_command, when the binary is missing), as a run's deploy does
-        with module(**config.model_dump(exclude_unset=True)) as native:
-            native.build()
+        # only the build: starting the module would open the motor bus or UART beside the running service
+        cwd, executable = config.resolve_paths()
+        if config.build_command is not None and not Path(executable).exists():
+            config.require_nix()
+            subprocess.run(
+                config.build_command,
+                shell=True,
+                cwd=cwd,
+                env={**os.environ, **config.extra_env},
+                check=True,
+            )
         return 0
     sys.stdout.write(launch_line(config, module) + "\n")
     return 0

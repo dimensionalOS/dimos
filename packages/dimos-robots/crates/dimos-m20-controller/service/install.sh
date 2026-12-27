@@ -12,7 +12,8 @@ elif [ -f "$conf/args" ]; then
     mapfile -t saved < "$conf/args"
     set -- "${saved[@]}"
 fi
-service() { sudo -u user "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service "$@"; }
+# sudo's secure_path has no nix, which --build runs: the multi-user and the user profile's
+service() { sudo -u user env PATH="/nix/var/nix/profiles/default/bin:/home/user/.nix-profile/bin:/usr/bin:/bin" "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service "$@"; }
 service --build "$@"
 service --imu --build
 service "$@" > "$conf/launch.json.new"

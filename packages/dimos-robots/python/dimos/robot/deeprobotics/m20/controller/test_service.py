@@ -240,3 +240,17 @@ def test_the_imu_service_feeds_the_controller_and_a_run_never_does() -> None:
         assert port in imu_outputs
         assert imu_topics[port] == controller_topics[port]
     assert not {"imu", "imu_rpy"} & ports(M20ControllerClient)[0].keys()
+
+
+def test_a_reader_joining_the_run_late_gets_the_on_change_outputs_again(
+    fake_service: _FakeService, cleanup: ExitStack
+) -> None:
+    """Another board's fragment (the dock detector on NOS) can subscribe to body_height after the client started."""
+    requests = fake_service.inbox["state_request"]
+    asked = requests.mark()
+    run = _run_transports(cleanup)
+    _start_client(run, cleanup)
+    requests.wait_for(lambda request: True, since=asked)
+    late = requests.mark()
+    _inbox(run["body_height"], cleanup)
+    requests.wait_for(lambda request: True, since=late)
