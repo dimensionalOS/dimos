@@ -385,11 +385,7 @@ def _remove_write_permission(tree: Path) -> None:
     for directory, _, filenames in os.walk(tree):
         for path in (Path(directory), *(Path(directory, filename) for filename in filenames)):
             if not path.is_symlink():
-                _make_read_only(path)
-
-
-def _make_read_only(path: Path) -> None:
-    path.chmod(path.stat().st_mode & ~0o222)
+                path.chmod(path.stat().st_mode & ~0o222)
 
 
 def _remove_tree(tree: Path) -> None:
@@ -489,7 +485,7 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         _remove_write_permission(staging)
         staging.chmod(top_mode)
         staging.rename(store / reference_hash)
-        _make_read_only(store / reference_hash)
+        (store / reference_hash).chmod(top_mode & ~0o222)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
