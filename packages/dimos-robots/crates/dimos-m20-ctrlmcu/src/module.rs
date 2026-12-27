@@ -977,8 +977,9 @@ mod tests {
                         0xff,
                         0xff,
                     ];
-                    if controller.write_all(&reply).is_err()
-                        || frames_tx.send(frame.encode()).is_err()
+                    // recorded before the reply, so every frame a result was reported for is in the channel
+                    if frames_tx.send(frame.encode()).is_err()
+                        || controller.write_all(&reply).is_err()
                     {
                         return;
                     }
