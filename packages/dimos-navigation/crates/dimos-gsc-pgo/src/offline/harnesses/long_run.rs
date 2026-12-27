@@ -153,20 +153,24 @@ fn main() {
 
     // the world: points on walls every 0.25 m around and through the area, binned in 5 m cells
     let mut world: std::collections::HashMap<(i64, i64), Vec<Vec3>> = Default::default();
-    let mut wall = |a: [f64; 2], b: [f64; 2], rng: &mut Rng| {
-        let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    let mut wall = |wall_start: [f64; 2], wall_end: [f64; 2], rng: &mut Rng| {
+        let length =
+            ((wall_end[0] - wall_start[0]).powi(2) + (wall_end[1] - wall_start[1]).powi(2)).sqrt();
         for i in 0..(length / WALL_POINT_SPACING_M) as usize {
-            let f = i as f64 * WALL_POINT_SPACING_M / length;
+            let fraction = i as f64 * WALL_POINT_SPACING_M / length;
             for h in 0..6 {
-                let p = [
-                    a[0] + f * (b[0] - a[0]) + 0.05 * rng.normal(),
-                    a[1] + f * (b[1] - a[1]) + 0.05 * rng.normal(),
+                let wall_point = [
+                    wall_start[0] + fraction * (wall_end[0] - wall_start[0]) + 0.05 * rng.normal(),
+                    wall_start[1] + fraction * (wall_end[1] - wall_start[1]) + 0.05 * rng.normal(),
                     h as f64 * 0.4,
                 ];
                 world
-                    .entry(((p[0] / 5.0).floor() as i64, (p[1] / 5.0).floor() as i64))
+                    .entry((
+                        (wall_point[0] / 5.0).floor() as i64,
+                        (wall_point[1] / 5.0).floor() as i64,
+                    ))
                     .or_default()
-                    .push(p);
+                    .push(wall_point);
             }
         }
     };
@@ -327,11 +331,11 @@ fn main() {
         }
     }
     pgo.finish();
-    let n = pgo.key_poses().len();
-    let errors: Vec<f64> = (0..n)
+    let keyframe_count = pgo.key_poses().len();
+    let errors: Vec<f64> = (0..keyframe_count)
         .map(|k| {
-            let p = pgo.key_poses().position(k);
-            (p[0] - keyframe_truth[k][0]).hypot(p[1] - keyframe_truth[k][1])
+            let position = pgo.key_poses().position(k);
+            (position[0] - keyframe_truth[k][0]).hypot(position[1] - keyframe_truth[k][1])
         })
         .collect();
     let mut sorted = errors.clone();
@@ -340,11 +344,11 @@ fn main() {
         "{}",
         serde_json::json!({
             "final": true,
-            "keyframes": n,
+            "keyframes": keyframe_count,
             "nodes": pgo.simplify_stats().nodes,
-            "ate_rms_m": (errors.iter().map(|e| e * e).sum::<f64>() / n as f64).sqrt(),
-            "ate_median_m": sorted[n / 2],
-            "ate_max_m": sorted[n - 1],
+            "ate_rms_m": (errors.iter().map(|e| e * e).sum::<f64>() / keyframe_count as f64).sqrt(),
+            "ate_median_m": sorted[keyframe_count / 2],
+            "ate_max_m": sorted[keyframe_count - 1],
             "kept_closures": pgo.committed_closures().iter().filter(|c| c.gnc_weight > 0.5).count(),
             "peak_rss_mb": peak_rss,
             "peak_heap_mb": peak_heap,

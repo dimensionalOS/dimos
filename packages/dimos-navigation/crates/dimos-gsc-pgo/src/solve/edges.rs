@@ -81,13 +81,13 @@ impl Edge {
     }
     /// The same edge with its covariance times `factor` (> 0): its information divided by `factor`.
     pub fn with_covariance_scaled(&self, factor: f64) -> Edge {
-        let mut e = *self;
-        e.variances = self.variances.map(|v| v * factor);
-        e.noise = self.noise.map(|noise| Noise {
+        let mut scaled = *self;
+        scaled.variances = self.variances.map(|v| v * factor);
+        scaled.noise = self.noise.map(|noise| Noise {
             covariance: noise.covariance.map(|row| row.map(|v| v * factor)),
             whitening: noise.whitening.map(|row| row.map(|v| v / factor.sqrt())),
         });
-        e
+        scaled
     }
     /// Its whitened squared residual r.
     pub(crate) fn whitened_square(&self, r: &[f64; 6]) -> f64 {
@@ -105,13 +105,13 @@ pub(crate) const OUT_OF_PLANE: [usize; 3] = [0, 1, 5];
 pub(crate) fn in_plane(edges: &[Edge]) -> Vec<Edge> {
     edges
         .iter()
-        .map(|e| {
-            let mut e = *e;
+        .map(|edge| {
+            let mut planar = *edge;
             for k in OUT_OF_PLANE {
-                e.variances[k] = f64::INFINITY;
+                planar.variances[k] = f64::INFINITY;
             }
-            e.noise = e.noise.map(|noise| noise.in_plane());
-            e
+            planar.noise = planar.noise.map(|noise| noise.in_plane());
+            planar
         })
         .collect()
 }
@@ -129,30 +129,22 @@ pub(crate) fn step_variances(
 
 /// The reported odometry variance (xy, z, yaw, roll/pitch) of `distance` m travelled while turning `turn` rad.
 pub fn motion_variances(config: &Config, distance: f64, turn: f64) -> [f64; 4] {
-    let c = config;
+    let error_estimate = &config.robot_calibration.odometry_error_estimate;
     let variances = [
+        (error_estimate.xy_per_sqrt_m, error_estimate.xy_per_sqrt_rad),
+        (error_estimate.z_per_sqrt_m, error_estimate.z_per_sqrt_rad),
         (
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+            error_estimate.yaw_per_sqrt_m,
+            error_estimate.yaw_per_sqrt_rad,
         ),
         (
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
-        ),
-        (
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
-        ),
-        (
-            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-            c.robot_calibration
-                .odometry_error_estimate
-                .tilt_per_sqrt_rad,
+            error_estimate.tilt_per_sqrt_m,
+            error_estimate.tilt_per_sqrt_rad,
         ),
     ]
     .map(|(per_m, per_rad)| per_m * per_m * distance + per_rad * per_rad * turn);
     // planar_pose_graph: the odometry has no z or tilt to drift
-    if c.planar_pose_graph {
+    if config.planar_pose_graph {
         [variances[0], 0.0, variances[2], 0.0]
     } else {
         variances

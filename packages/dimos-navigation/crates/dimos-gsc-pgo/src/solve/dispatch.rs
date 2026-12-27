@@ -138,16 +138,17 @@ impl GscPgo {
             .filter(|&&i| self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
             .count()
             + premap.rejected) as f64;
-        let d = &config.deterministic_config;
+        let deterministic_estimates = &config.deterministic_config;
         let estimate_raw_scans = if closures == 0.0 {
-            d.solve_closure_free_scans_scale
-                * (keyframes as f64).powf(d.solve_closure_free_keyframe_power)
+            deterministic_estimates.solve_closure_free_scans_scale
+                * (keyframes as f64).powf(deterministic_estimates.solve_closure_free_keyframe_power)
         } else {
-            d.solve_scans_scale
-                * (keyframes as f64).powf(d.solve_keyframe_power)
-                * (1.0 + closures).powf(d.solve_closure_power)
-                * (1.0 + rejected).powf(d.solve_rejected_power)
-                * (1.0 + self.last_gnc_rounds as f64).powf(d.solve_rounds_power)
+            deterministic_estimates.solve_scans_scale
+                * (keyframes as f64).powf(deterministic_estimates.solve_keyframe_power)
+                * (1.0 + closures).powf(deterministic_estimates.solve_closure_power)
+                * (1.0 + rejected).powf(deterministic_estimates.solve_rejected_power)
+                * (1.0 + self.last_gnc_rounds as f64)
+                    .powf(deterministic_estimates.solve_rounds_power)
         };
         (estimate_raw_scans, hold_scans(estimate_raw_scans))
     }
@@ -205,7 +206,7 @@ impl GscPgo {
     }
     /// Start one solve of every committed closure from the odometry, so GNC judges each afresh from the dead-reckoned chain.
     fn dispatch_solve(&mut self) {
-        let n = self.key_poses.len();
+        let keyframe_count = self.key_poses.len();
         // the sightings, without any landmark whose own sightings disagree (logged once)
         let (consistent_sightings, consistent_landmark_ids) = self.consistent_sightings();
         let config = &self.config;
@@ -216,12 +217,12 @@ impl GscPgo {
             let simplify = &self.simplify;
             (0..simplify.kept.len())
                 .map(|i| simplify.kept[i])
-                .chain(simplify.decided()..n)
+                .chain(simplify.decided()..keyframe_count)
                 .collect()
         } else {
-            (0..n).collect()
+            (0..keyframe_count).collect()
         };
-        let m = node_keyframes.len();
+        let node_count = node_keyframes.len();
         let (closure_index, closures): (Vec<usize>, Vec<_>) = if simplified {
             self.simplify
                 .closures(&self.committed_closures, closure_count, config)
@@ -254,7 +255,10 @@ impl GscPgo {
             &pinned.translation_global,
             &mat3::mat_vec(&offset_rotation, &pinned.translation_local),
         );
-        let (mut rotations, mut positions) = (Vec::with_capacity(m), Vec::with_capacity(m));
+        let (mut rotations, mut positions) = (
+            Vec::with_capacity(node_count),
+            Vec::with_capacity(node_count),
+        );
         rotations.push(pinned.rotation_global);
         positions.push(pinned.translation_global);
         for &k in &node_keyframes[1..] {
@@ -269,7 +273,7 @@ impl GscPgo {
         let (odometry, priors, sightings, landmark_ids) = if simplified {
             let odometry = self
                 .simplify
-                .odometry(&self.key_poses, n)
+                .odometry(&self.key_poses, keyframe_count)
                 .iter()
                 .map(|e| e.edge(config))
                 .collect();
@@ -322,7 +326,7 @@ impl GscPgo {
             }
         };
         let start = |k: usize| (rotations[k], positions[k]);
-        let premap = self.premap_solve_inputs(m, &node, &start, &landmark_ids);
+        let premap = self.premap_solve_inputs(node_count, &node, &start, &landmark_ids);
         let mut premap_seeds = Vec::new();
         if let Some(premap) = premap {
             for (rotation, position) in premap.starts {
@@ -338,10 +342,10 @@ impl GscPgo {
             }
         }
         let premap_nodes = premap_seeds.len();
-        let free: Vec<bool> = (0..m + premap_nodes).map(|k| k > 0).collect();
+        let free: Vec<bool> = (0..node_count + premap_nodes).map(|k| k > 0).collect();
         let config = &self.config;
         let solve_config = SolveConfig {
-            covariance_tip: (premap_nodes > 0).then_some(m - 1),
+            covariance_tip: (premap_nodes > 0).then_some(node_count - 1),
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             gnc_mu_growth: config.closure_gnc_mu_growth,
             gnc_bent_state: config.gnc_bent_state_handling,
@@ -369,7 +373,8 @@ impl GscPgo {
         };
         let (solve_config_learned_evidence, prior_count, sighting_count) =
             (solve_config.learned_evidence, priors.len(), sightings.len());
-        let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
+        let (estimate_raw_scans, estimate_scans) =
+            self.solve_estimate_scans(node_count, &closure_index);
         let handed = (
             closure_index.len(),
             closure_index
@@ -382,12 +387,12 @@ impl GscPgo {
             placements: self.simplify.placements.clone(),
             key_poses: self.key_poses.clone(),
             kept: self.simplify.kept.len(),
-            keyframes: n,
+            keyframes: keyframe_count,
             closure_index,
             closures: self.committed_closures.clone(),
             closure_count,
         });
-        self.simplify.last_solve = (m, closures.len());
+        self.simplify.last_solve = (node_count, closures.len());
         let solved = self.solved.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let finished_flag = finished.clone();
@@ -418,7 +423,8 @@ impl GscPgo {
                     )
                 };
                 // the premap's nodes and closures come off before the live graph expands
-                let solution = crate::relocalization::split_premap(solution, m, live_closures);
+                let solution =
+                    crate::relocalization::split_premap(solution, node_count, live_closures);
                 let solution = match &expansion {
                     Some(expansion) => expansion.expand(solution),
                     None => solution,
@@ -438,7 +444,7 @@ impl GscPgo {
         self.note_waiting_measurements();
         self.evidence_solve_due = false;
         let dispatched = (!self.config.solve_log_path.is_empty()).then(|| SolveDispatch {
-            keyframe_time: self.key_poses.fixed(n - 1).time,
+            keyframe_time: self.key_poses.fixed(keyframe_count - 1).time,
             wall_time: wall_time(),
             closures: self.closures_dispatched,
             closures_before,
@@ -451,7 +457,7 @@ impl GscPgo {
         self.solving = Some(Solving {
             handle,
             finished,
-            keyframes: n,
+            keyframes: keyframe_count,
             closures: handed.0,
             rejected: handed.1,
             previous_gnc_rounds: self.last_gnc_rounds,

@@ -22,11 +22,11 @@ pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|line| {
-            let v: Result<Vec<f64>, String> = line
+            let numbers: Result<Vec<f64>, String> = line
                 .split(',')
                 .map(|x| x.trim().parse::<f64>().map_err(|e| format!("{line}: {e}")))
                 .collect();
-            Ok((line.to_string(), v?))
+            Ok((line.to_string(), numbers?))
         })
         .collect()
 }

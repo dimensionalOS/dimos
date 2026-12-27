@@ -237,14 +237,14 @@ pub fn consistent_closures(
         };
         chain[k] = compose(&chain[k - 1], &(e.rotation, e.translation));
         let rotation = &chain[k - 1].0;
-        let a = world(rotation, &e.variances[..3]);
-        let p = mat3::skew(&chain[k].1);
-        let ap = mat3::mat_mul(&a, &mat3::transpose(&p));
+        let rotation_covariance = world(rotation, &e.variances[..3]);
+        let position_skew = mat3::skew(&chain[k].1);
+        let rotation_lever = mat3::mat_mul(&rotation_covariance, &mat3::transpose(&position_skew));
         let step = [
             world(rotation, &e.variances[3..]),
-            a,
-            ap,
-            mat3::mat_mul(&p, &ap),
+            rotation_covariance,
+            rotation_lever,
+            mat3::mat_mul(&position_skew, &rotation_lever),
         ];
         steps[k] = std::array::from_fn(|m| mat3::add_mat(&steps[k - 1][m], &step[m]));
     }
@@ -266,18 +266,18 @@ pub fn consistent_closures(
         // the chain after B.to, laid where B puts B.to
         let laid = compose(&b_to, &invert(&chain[b.to]));
         let through_b = compose(&laid, &chain[a.to]);
-        let q = through_b.1;
+        let a_end_through_b = through_b.1;
         let after_b = stretch(
             b.to,
             a.to,
-            &mat3::mat_vec(&invert(&laid).0, &mat3::sub(&q, &laid.1)),
+            &mat3::mat_vec(&invert(&laid).0, &mat3::sub(&a_end_through_b, &laid.1)),
         );
         let rotate = |rotation: &Mat3, block: &Mat3| {
             mat3::mat_mul(&mat3::mat_mul(rotation, block), &mat3::transpose(rotation))
         };
         // B moves q by R_from δt + (R_to δφ) x (q - B.to): its translation, swung rotation and their cross-covariance
-        let swing =
-            mat3::mat_mul(&mat3::skew(&mat3::sub(&q, &b_to.1)), &b_to.0).map(|row| row.map(|v| -v));
+        let swing = mat3::mat_mul(&mat3::skew(&mat3::sub(&a_end_through_b, &b_to.1)), &b_to.0)
+            .map(|row| row.map(|v| -v));
         let cross = mat3::mat_mul(
             &mat3::mat_mul(&chain[b.from].0, &b.covariance_block(3, 0)),
             &mat3::transpose(&swing),
@@ -286,24 +286,28 @@ pub fn consistent_closures(
             rotate(&chain[a.from].0, &a.covariance_block(3, 3)),
             rotate(&chain[b.from].0, &b.covariance_block(3, 3)),
             around(
-                &mat3::sub(&q, &b_to.1),
+                &mat3::sub(&a_end_through_b, &b_to.1),
                 &rotate(&b_to.0, &b.covariance_block(0, 0)),
             ),
             cross,
             mat3::transpose(&cross),
-            stretch(a.from, b.from, &q),
+            stretch(a.from, b.from, &a_end_through_b),
             mat3::mat_mul(&mat3::mat_mul(&laid.0, &after_b), &mat3::transpose(&laid.0)),
         ]
         .iter()
         .fold([[0.0; 3]; 3], |sum, m| mat3::add_mat(&sum, m));
-        let d = mat3::sub(&through_a.1, &q);
+        let disagreement = mat3::sub(&through_a.1, &a_end_through_b);
         // inverted at unit trace: the variances are far below mat3::inverse's absolute determinant floor
         let trace = covariance[0][0] + covariance[1][1] + covariance[2][2];
         let unit: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| covariance[i][j] / trace));
         trace > 0.0
             && mat3::inverse(&unit).is_some_and(|information| {
-                let id = mat3::mat_vec(&information, &d);
-                (d[0] * id[0] + d[1] * id[1] + d[2] * id[2]) / trace < cutoff
+                let weighted_disagreement = mat3::mat_vec(&information, &disagreement);
+                (disagreement[0] * weighted_disagreement[0]
+                    + disagreement[1] * weighted_disagreement[1]
+                    + disagreement[2] * weighted_disagreement[2])
+                    / trace
+                    < cutoff
             })
     };
     let pairs: Vec<Vec<bool>> = (0..n)

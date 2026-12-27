@@ -156,7 +156,7 @@ pub fn leveled(
     information: &[[f64; 6]; 6],
 ) -> (Mat3, Vec3, [[f64; 6]; 6]) {
     // information' = B information B^T, B = diag(I, tilt)
-    let b = |i: usize, k: usize| match (i < 3, k < 3) {
+    let leveling_entry = |i: usize, k: usize| match (i < 3, k < 3) {
         (true, true) => (i == k) as u8 as f64,
         (false, false) => tilt[i - 3][k - 3],
         _ => 0.0,
@@ -165,7 +165,7 @@ pub fn leveled(
         std::array::from_fn(|j| {
             (0..6)
                 .flat_map(|k| (0..6).map(move |l| (k, l)))
-                .map(|(k, l)| b(i, k) * information[k][l] * b(j, l))
+                .map(|(k, l)| leveling_entry(i, k) * information[k][l] * leveling_entry(j, l))
                 .sum()
         })
     });
@@ -233,17 +233,17 @@ fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
         }
         a.swap(col, pivot);
         inverse.swap(col, pivot);
-        let p = a[col][col];
+        let pivot_value = a[col][col];
         for j in 0..n {
-            a[col][j] /= p;
-            inverse[col][j] /= p;
+            a[col][j] /= pivot_value;
+            inverse[col][j] /= pivot_value;
         }
         for row in 0..n {
             if row != col {
-                let f = a[row][col];
+                let elimination_factor = a[row][col];
                 for j in 0..n {
-                    a[row][j] -= f * a[col][j];
-                    inverse[row][j] -= f * inverse[col][j];
+                    a[row][j] -= elimination_factor * a[col][j];
+                    inverse[row][j] -= elimination_factor * inverse[col][j];
                 }
             }
         }
@@ -254,10 +254,12 @@ fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
 /// The chi-square value a `dof`-DoF residual stays under with probability `p`.
 pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
     // the CDF, the regularized lower incomplete gamma P(dof / 2, x / 2), with ln Γ(dof / 2) found once for the search
-    let a = dof as f64 / 2.0;
-    let ln_gamma = ln_gamma_half_integer(a);
+    let gamma_shape = dof as f64 / 2.0;
+    let ln_gamma = ln_gamma_half_integer(gamma_shape);
     crate::loop_overlap::chi2_inverse(p, |x| {
-        ln_regularized_gamma_with(a, x / 2.0, ln_gamma).0.exp()
+        ln_regularized_gamma_with(gamma_shape, x / 2.0, ln_gamma)
+            .0
+            .exp()
     })
 }
 

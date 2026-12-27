@@ -194,6 +194,10 @@ struct WorkerHandle {
 
 impl GscPgoModule {
     async fn spawn_worker(&mut self) {
+        // a bad setting stops startup here, not in the worker after the module reported ready
+        if let Err(e) = self.config.pgo().validate() {
+            panic!("gsc_pgo config: {e}");
+        }
         // the premap's clouds go out once at startup; a source that subscribed later asks again (premap_request)
         self.state.lock().expect("state").premap_requested = true;
         let stop = Arc::new(AtomicBool::new(false));

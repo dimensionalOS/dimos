@@ -186,16 +186,16 @@ pub fn column_cosine_distance(query: &Descriptor, candidate: &Descriptor, shift:
     let mut valid_cols = 0usize;
     for j in 0..cols {
         let shifted_j = (((j + shift) % cols + cols) % cols) as usize;
-        let j = j as usize;
+        let column = j as usize;
         let mut dot = 0.0f32;
         let mut query_sq = 0.0f32;
         let mut candidate_sq = 0.0f32;
         for i in 0..query.n_rings {
-            let a = query.at(i, j);
-            let b = candidate.at(i, shifted_j);
-            dot += a * b;
-            query_sq += a * a;
-            candidate_sq += b * b;
+            let query_bin = query.at(i, column);
+            let candidate_bin = candidate.at(i, shifted_j);
+            dot += query_bin * candidate_bin;
+            query_sq += query_bin * query_bin;
+            candidate_sq += candidate_bin * candidate_bin;
         }
         let query_norm = query_sq.sqrt();
         let candidate_norm = candidate_sq.sqrt();
@@ -369,8 +369,8 @@ pub fn ring_key_distances(query_key: &RingKey, candidates: &[RingKey]) -> Vec<(f
         }
         let mut sq = 0.0f32;
         for (a, b) in key.iter().zip(query_key.iter()) {
-            let d = a - b;
-            sq += d * d;
+            let difference = a - b;
+            sq += difference * difference;
         }
         distances.push((sq.sqrt(), idx));
     }

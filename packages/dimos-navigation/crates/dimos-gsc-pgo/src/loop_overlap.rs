@@ -39,7 +39,7 @@ pub(crate) type Sums = [Mat3; 4];
 
 /// `v^T m^-1 v` for a symmetric positive-definite `m` (Cramer's rule).
 fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
-    let d = det(m);
+    let determinant = det(m);
     let adjugate: Mat3 = std::array::from_fn(|i| {
         std::array::from_fn(|j| {
             let (r, c) = ([(j + 1) % 3, (j + 2) % 3], [(i + 1) % 3, (i + 2) % 3]);
@@ -49,7 +49,7 @@ fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
     (0..3)
         .map(|i| (0..3).map(|j| v[i] * adjugate[i][j] * v[j]).sum::<f64>())
         .sum::<f64>()
-        / d
+        / determinant
 }
 
 /// Prefix sums over odometry steps so any lever-arm sum is O(1); `scale` multiplies each source's variances (None = as stated).

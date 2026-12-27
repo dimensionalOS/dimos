@@ -292,9 +292,15 @@ pub(crate) fn levenberg_marquardt(
                         &exp([entry(0), entry(1), entry(2)]),
                     );
                 }
-                let p = dims - 3;
-                trial.landmark[j] =
-                    mat3::add(&trial.landmark[j], &[entry(p), entry(p + 1), entry(p + 2)]);
+                let position_offset = dims - 3;
+                trial.landmark[j] = mat3::add(
+                    &trial.landmark[j],
+                    &[
+                        entry(position_offset),
+                        entry(position_offset + 1),
+                        entry(position_offset + 2),
+                    ],
+                );
             }
             for (k, slot) in pattern.slot.iter().enumerate() {
                 if let Some(slot) = slot {
@@ -364,11 +370,11 @@ pub(crate) fn normal_equations(
             // the (a, b) block of J^T W J is ja^T W jb
             let (ja, jb) = (jacobian(a), jacobian(b));
             for (i, j, row, col) in block_entries(slot_a, slot_b) {
-                let v: f64 = (0..6).map(|k| ja[k][i] * w / divisor[k] * jb[k][j]).sum();
+                let block_value: f64 = (0..6).map(|k| ja[k][i] * w / divisor[k] * jb[k][j]).sum();
                 if row == col {
-                    diagonal[row] += v;
+                    diagonal[row] += block_value;
                 }
-                values.push(v);
+                values.push(block_value);
             }
         }
         for (k, jk) in [(e.from, &jf), (e.to, &jt)] {
@@ -386,7 +392,7 @@ pub(crate) fn normal_equations(
         let Some(slot) = pattern.slot[u.keyframe] else {
             continue;
         };
-        let r = unary_residual(u, state);
+        let position_residual = unary_residual(u, state);
         let lever_skew = mat3::mat_mul(&state.rotation[u.keyframe], &mat3::skew(&u.lever));
         // jacobian[row][col], 3 x 6
         let mut jacobian = [[0.0; 6]; 3];
@@ -408,15 +414,18 @@ pub(crate) fn normal_equations(
             })
             .collect();
         for (i, j, row, col) in block_entries(slot, slot) {
-            let v = w * (0..3).map(|m| jacobian[m][i] * info_j[m][j]).sum::<f64>();
+            let block_value = w * (0..3).map(|m| jacobian[m][i] * info_j[m][j]).sum::<f64>();
             if row == col {
-                diagonal[row] += v;
+                diagonal[row] += block_value;
             }
-            values.push(v);
+            values.push(block_value);
         }
-        let ir = mat3::mat_vec(&u.information, &r);
+        let weighted_residual = mat3::mat_vec(&u.information, &position_residual);
         for i in 0..6 {
-            gradient[6 * slot + i] -= w * (0..3).map(|m| jacobian[m][i] * ir[m]).sum::<f64>();
+            gradient[6 * slot + i] -= w
+                * (0..3)
+                    .map(|m| jacobian[m][i] * weighted_residual[m])
+                    .sum::<f64>();
         }
     }
     // landmark sightings: J^T I J over the keyframe's pose and the landmark (`Sighting::entries`)

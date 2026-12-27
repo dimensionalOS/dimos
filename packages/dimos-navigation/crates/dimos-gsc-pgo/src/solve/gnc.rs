@@ -164,9 +164,11 @@ pub(crate) fn unary_residual(u: &Unary, state: &State) -> Vec3 {
 }
 
 pub(crate) fn unary_whitened(u: &Unary, state: &State) -> f64 {
-    let r = unary_residual(u, state);
-    let ir = mat3::mat_vec(&u.information, &r);
-    r[0] * ir[0] + r[1] * ir[1] + r[2] * ir[2]
+    let residual = unary_residual(u, state);
+    let weighted_residual = mat3::mat_vec(&u.information, &residual);
+    residual[0] * weighted_residual[0]
+        + residual[1] * weighted_residual[1]
+        + residual[2] * weighted_residual[2]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -274,11 +276,11 @@ pub(crate) fn solve_core(
     let sighting_thresholds: Vec<f64> = sightings
         .iter()
         .map(|s| {
-            let p = landmarks::inlier_probability_or(
+            let inlier_probability = landmarks::inlier_probability_or(
                 s.inlier_probability,
                 config.gnc_inlier_probability,
             );
-            landmarks::inlier_cutoff(p, s.known.max(1))
+            landmarks::inlier_cutoff(inlier_probability, s.known.max(1))
         })
         .collect();
     let sighting_residuals = |state: &State| -> Vec<f64> {
@@ -477,11 +479,14 @@ pub(crate) fn solve_core(
             // IRLS: w = min(1, k / |r|) makes w r² touch Huber's ρ(r) at r, so each round lowers Σρ
             let (mut moved, mut huber_cost) = (false, 0.0);
             for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
-                let r = whitened_squared(e, &state).sqrt();
-                let (weight, rho) = if r > huber_k {
-                    (k * huber_k / r, k * (2.0 * huber_k * r - huber_k * huber_k))
+                let whitened_norm = whitened_squared(e, &state).sqrt();
+                let (weight, rho) = if whitened_norm > huber_k {
+                    (
+                        k * huber_k / whitened_norm,
+                        k * (2.0 * huber_k * whitened_norm - huber_k * huber_k),
+                    )
                 } else {
-                    (k, k * r * r)
+                    (k, k * whitened_norm * whitened_norm)
                 };
                 moved |= weight != *h;
                 huber_cost += rho;
