@@ -534,8 +534,9 @@ class PythonWorker:
             if self._lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):
                 try:
                     self._request_shutdown(conn)
-                except (BrokenPipeError, EOFError, ConnectionResetError):
+                except (BrokenPipeError, EOFError, ConnectionResetError, BlockingIOError):
                     # A worker already stopping on SIGTERM closes its pipe before cleanup.
+                    # A dead one can leave a full pipe that a child of it keeps open.
                     pass
                 finally:
                     conn.close()

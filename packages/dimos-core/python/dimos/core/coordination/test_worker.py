@@ -298,7 +298,7 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     assert worker.pid is None
 
 
-@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "busy"])
+@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "full", "busy"])
 def test_worker_shutdown_allows_slow_cleanup(
     mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, pipe: str
 ) -> None:
@@ -311,6 +311,8 @@ def test_worker_shutdown_allows_slow_cleanup(
         monkeypatch.setattr(worker, "_lock", lock)
     elif pipe == "closed":
         conn.recv_bytes.side_effect = EOFError
+    elif pipe == "full":
+        conn.send_bytes.side_effect = BlockingIOError
     else:
         conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
     monkeypatch.setattr(worker, "_conn", conn)
