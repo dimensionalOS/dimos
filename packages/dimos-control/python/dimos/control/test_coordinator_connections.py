@@ -892,11 +892,11 @@ def run_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def restarted(rig: Callable[..., Rig]) -> Rig:
     """What a restart puts in place of an ``ArmCoordinator``, after one tick with a task
     that drives the arm."""
-    r = rig(ArmCoordinator)
-    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
-    r.report_arm(*AT_REST)
-    r.tick()
-    return r
+    arm_rig = rig(ArmCoordinator)
+    arm_rig.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    return arm_rig
 
 
 def test_an_estop_is_still_in_force_after_a_restart_of_the_coordinator(
@@ -904,23 +904,26 @@ def test_an_estop_is_still_in_force_after_a_restart_of_the_coordinator(
 ) -> None:
     rig(ArmCoordinator).coordinator.set_estop(True)
 
-    r = rig(ArmCoordinator, tasks=[joint_trajectory_task(MOCK_JOINTS)])
+    arm_rig = rig(ArmCoordinator, tasks=[joint_trajectory_task(MOCK_JOINTS)])
     task = StopsOnEstop({"mock/joint1": 0.5})
-    r.coordinator.add_task(task)
-    r.report_arm(*AT_REST)
-    r.tick()
+    arm_rig.coordinator.add_task(task)
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
 
-    assert r.sent == []
+    assert arm_rig.sent == []
     assert task.estops == [True]
     # The task of the config was stopped as well, before it could be given anything.
     trajectory = JointTrajectory(
         joint_names=MOCK_JOINTS, points=[TrajectoryPoint(positions=AT_REST)]
     )
-    assert r.coordinator.execute_trajectory(trajectory).status is TrajectoryExecutionStatus.ESTOPPED
-    r.coordinator.set_estop(False)
-    r.report_arm(*AT_REST)
-    r.tick()
-    assert r.positions_sent() == [[0.5, *AT_REST[1:]]]
+    assert (
+        arm_rig.coordinator.execute_trajectory(trajectory).status
+        is TrajectoryExecutionStatus.ESTOPPED
+    )
+    arm_rig.coordinator.set_estop(False)
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert arm_rig.positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
 def test_a_cleared_estop_does_not_come_back_after_a_restart(
@@ -941,10 +944,10 @@ def test_an_estop_is_kept_for_the_coordinator_of_that_name_only(
 
     stopped = rig(ArmCoordinator, instance_name="robot0/arm")
     other = rig(ArmCoordinator, instance_name="robot1/arm")
-    for r in (stopped, other):
-        r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
-        r.report_arm(*AT_REST)
-        r.tick()
+    for each in (stopped, other):
+        each.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+        each.report_arm(*AT_REST)
+        each.tick()
 
     assert stopped.sent == []
     assert other.positions_sent() == [[0.5, *AT_REST[1:]]]
@@ -953,48 +956,48 @@ def test_an_estop_is_kept_for_the_coordinator_of_that_name_only(
 def test_an_estop_that_cannot_be_kept_for_a_restart_still_stops_and_tells_the_caller(
     rig: Callable[..., Rig], run_folder: Path
 ) -> None:
-    r = rig(ArmCoordinator)
-    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    arm_rig = rig(ArmCoordinator)
+    arm_rig.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
     run_folder.rmdir()
 
     with pytest.raises(OSError, match="a restart of this coordinator would clear it"):
-        r.coordinator.set_estop(True)
+        arm_rig.coordinator.set_estop(True)
 
-    r.report_arm(*AT_REST)
-    r.tick()
-    assert r.sent == []
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert arm_rig.sent == []
 
 
 def test_an_estop_that_a_restart_would_bring_back_is_not_cleared(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
-    r = rig(ArmCoordinator)
-    r.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
-    r.coordinator.set_estop(True)
+    arm_rig = rig(ArmCoordinator)
+    arm_rig.coordinator.add_task(SendsPositions({"mock/joint1": 0.5}))
+    arm_rig.coordinator.set_estop(True)
     mocker.patch.object(Path, "unlink", side_effect=PermissionError)
 
     with pytest.raises(PermissionError):
-        r.coordinator.set_estop(False)
+        arm_rig.coordinator.set_estop(False)
 
-    r.report_arm(*AT_REST)
-    r.tick()
-    assert r.sent == []
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert arm_rig.sent == []
 
 
 def test_a_task_that_fails_on_a_stop_keeps_it_from_no_other_task_and_from_no_restart(
     rig: Callable[..., Rig], run_folder: Path
 ) -> None:
-    r = rig(ArmCoordinator)
-    r.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=True))
+    arm_rig = rig(ArmCoordinator)
+    arm_rig.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=True))
     task = StopsOnEstop({"mock/joint2": 0.5})
-    r.coordinator.add_task(task)
+    arm_rig.coordinator.add_task(task)
 
     with pytest.raises(RuntimeError, match="the task cannot do that"):
-        r.coordinator.set_estop(True)
+        arm_rig.coordinator.set_estop(True)
 
-    r.report_arm(*AT_REST)
-    r.tick()
-    assert r.sent == []
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert arm_rig.sent == []
     assert task.estops == [True]
     assert restarted(rig).sent == []
 
@@ -1002,18 +1005,18 @@ def test_a_task_that_fails_on_a_stop_keeps_it_from_no_other_task_and_from_no_res
 def test_a_task_that_fails_on_a_clear_leaves_the_stop_in_force_also_after_a_restart(
     rig: Callable[..., Rig], run_folder: Path
 ) -> None:
-    r = rig(ArmCoordinator)
+    arm_rig = rig(ArmCoordinator)
     task = StopsOnEstop({"mock/joint2": 0.5})
-    r.coordinator.add_task(task)
-    r.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=False))
-    r.coordinator.set_estop(True)
+    arm_rig.coordinator.add_task(task)
+    arm_rig.coordinator.add_task(RaisesOnEstop({"mock/joint1": 0.5}, fails_on=False))
+    arm_rig.coordinator.set_estop(True)
 
     with pytest.raises(RuntimeError, match="the task cannot do that"):
-        r.coordinator.set_estop(False)
+        arm_rig.coordinator.set_estop(False)
 
-    r.report_arm(*AT_REST)
-    r.tick()
-    assert r.sent == []
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert arm_rig.sent == []
     # Cleared, then stopped again when the clear failed.
     assert task.estops == [True, False, True]
     assert restarted(rig).sent == []
