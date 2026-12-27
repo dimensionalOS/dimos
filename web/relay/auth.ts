@@ -113,7 +113,7 @@ function topicSources(data: Record<string, unknown>): Map<string, string> {
 }
 
 /** Parses and validates the auth file text (see the file's shape in
- * docs/web/relay.md). A JSON error is reported without V8's message, which
+ * packages/dimos-web/docs/web/relay.md). A JSON error is reported without V8's message, which
  * quotes file text. */
 export function parseAuthFile(text: string): Auth {
   let data: unknown;

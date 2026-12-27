@@ -2,7 +2,7 @@
 
 Read this before you touch any robot. These rules apply to every robot. Then read the page for your robot:
 
-- [Galaxea R1 Pro](/docs/platforms/safety/r1pro.md)
+- [Galaxea R1 Pro](/packages/dimos-robots/docs/platforms/safety/r1pro.md)
 
 ## 1. The rules
 

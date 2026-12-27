@@ -41,7 +41,7 @@ Expected result: the branch and commit match the release test record, and the in
 
 ## 6.3 Native modules built with Nix
 
-Install Nix with flakes enabled and add the Cachix substituter from [Native modules](../../docs/usage/native_modules.md).
+Install Nix with flakes enabled and add the Cachix substituter from [Native modules](../../packages/dimos-core/docs/usage/native_modules.md).
 
 ```bash
 bin/native-modules --dry-run

@@ -1,0 +1,24 @@
+name: review
+
+# Same-repo PRs: made ready for full testing on the warm GPU runners, then reviewed
+# there by the agents of .agents/review.
+
+on:
+  pull_request:
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    # main's copy of the template, not the PR's: this file runs from the PR's
+    # merge ref, and the gpu-ci runner group admits only
+    # dimensionalOS/dimos/.github/workflows/_review-template.yml@refs/heads/main.
+    uses: dimensionalOS/dimos/.github/workflows/_review-template.yml@main
+    permissions:
+      contents: read
+      pull-requests: write  # the template's job writes the review comment
