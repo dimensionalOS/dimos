@@ -69,7 +69,7 @@ POLICY = G1GrootWBCTaskConfig(
 class G1PolicyConfig(SceneConfig):
     # The robot USD its joint names and limits come from, when no scene is given.
     robot_model: Callable[[], UsdModel] = desk_model
-    # Prepended to that USD's joint paths: the G1's namespace when it is mounted on a scene.
+    # A mounted G1's robot id and "/": its joints are then that plus each joint's own name.
     joint_prefix: str = ""
     period_ns: int = 20_000_000
     command_ttl_ns: int = 100_000_000
@@ -110,7 +110,13 @@ class G1PolicyModule(Module):
         if not isinstance(scene, UsdModel):
             raise ValueError("G1PolicyModule requires its robot USD for joint names and limits")
         paths = joint_paths(scene)
-        self._joint_ids = tuple(self.config.joint_prefix + paths[name] for name in JOINTS)
+        self._joint_ids = tuple(
+            # A world names a mounted robot's joint by its robot id and the joint's own name.
+            self.config.joint_prefix + paths[name].rpartition("/")[2]
+            if self.config.joint_prefix
+            else paths[name]
+            for name in JOINTS
+        )
         joints = {joint.name: joint for joint in scene.joints}
         self._lower = np.array([joints[n].lower for n in JOINTS], dtype=float)
         self._upper = np.array([joints[n].upper for n in JOINTS], dtype=float)
