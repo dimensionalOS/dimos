@@ -1019,6 +1019,25 @@ def test_a_task_that_fails_on_a_clear_leaves_the_stop_in_force_also_after_a_rest
     assert restarted(rig).sent == []
 
 
+def test_an_estop_is_kept_for_a_restart_before_a_task_is_told_of_it(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    arm_rig = rig(ArmCoordinator)
+    task = SendsPositions({"mock/joint1": 0.5})
+    arm_rig.coordinator.add_task(task)
+    kept_when_told: list[bool] = []
+
+    def told(estopped: bool) -> None:
+        kept_when_told.append(any(run_folder.iterdir()))
+
+    mocker.patch.object(task, "set_estop", side_effect=told)
+
+    arm_rig.coordinator.set_estop(True)
+
+    # A worker that dies in a task's set_estop is restarted, and has to come back stopped.
+    assert kept_when_told == [True]
+
+
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
