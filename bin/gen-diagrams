@@ -28,5 +28,5 @@ if [[ "$#" -gt 0 ]]; then
 else
     while IFS= read -r file; do
         md-babel-py run "$file" --lang "$diagram_langs"
-    done < <(find ./docs -type f -name '*.md' | sort)
+    done < <(find ./docs ./packages/*/docs -type f -name '*.md' | sort)
 fi

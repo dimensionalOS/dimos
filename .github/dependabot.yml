@@ -26,6 +26,31 @@ updates:
     # Can't use "all" because it exceeds the 55 min timeout and fails to open any PRs.
     allow:
       - dependency-type: "direct"
+    # It reads what the workspace members declare, but it also looks the members
+    # themselves up on PyPI (dependabot-core#14004). They are not there.
+    ignore:
+      - dependency-name: "app"
+      - dependency-name: "dimos-agents"
+      - dependency-name: "dimos-arms"
+      - dependency-name: "dimos-astar"
+      - dependency-name: "dimos-contracts"
+      - dependency-name: "dimos-control"
+      - dependency-name: "dimos-core"
+      - dependency-name: "dimos-drone"
+      - dependency-name: "dimos-hardware"
+      - dependency-name: "dimos-imitation"
+      - dependency-name: "dimos-manipulation"
+      - dependency-name: "dimos-mapping"
+      - dependency-name: "dimos-models"
+      - dependency-name: "dimos-navigation"
+      - dependency-name: "dimos-orchestration"
+      - dependency-name: "dimos-perception"
+      - dependency-name: "dimos-robots"
+      - dependency-name: "dimos-simulation"
+      - dependency-name: "dimos-teleop"
+      - dependency-name: "dimos-unitree"
+      - dependency-name: "dimos-visualization"
+      - dependency-name: "dimos-web"
     schedule:
       interval: "daily"
     # https://blog.yossarian.net/2025/11/21/We-should-all-be-using-dependency-cooldowns

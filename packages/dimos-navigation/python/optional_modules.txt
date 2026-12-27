@@ -1,0 +1,17 @@
+# The modules of dimos-navigation that do not import with only what dimos-navigation
+# declares, each with the module it misses. Every other module of the wheel has to import.
+# The benchmark needs dimos-simulation, which owns dimos.simulation, and mujoco from the
+# extra `bench`. dimos_mls_planner is built from crates/ and is not on PyPI, and neither is
+# dimos_voxel_ray_tracing of dimos-mapping.
+dimos.navigation.bench.driver dimos.simulation
+dimos.navigation.bench.ground_truth dimos.simulation
+dimos.navigation.bench.paired dimos.simulation
+dimos.navigation.bench.playback mujoco
+dimos.navigation.bench.report dimos.simulation
+dimos.navigation.bench.runner dimos.simulation
+dimos.navigation.bench.scorer dimos.simulation
+dimos.navigation.bench.snapshot mujoco
+dimos.navigation.bench.suite dimos.simulation
+dimos.navigation.global_planner.mls_planner.mls_planner dimos_mls_planner
+dimos.navigation.global_planner.mls_planner.transformer dimos_mls_planner
+dimos.navigation.global_planner.mls_planner.utils.plan_rrd dimos_voxel_ray_tracing
