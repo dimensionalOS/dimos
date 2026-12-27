@@ -23,12 +23,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import typer
 
-from dimos.navigation.bench.recording_data import prepare
+from dimos.navigation.bench.recording_data import prepare, stream_scans
 from dimos.navigation.bench.recording_report import illustrate, score, write
 
 WORKER = Path(__file__).with_name("recording_worker.py")
@@ -45,15 +46,39 @@ def git(*args: str) -> str:
 @contextmanager
 def checkout(revision: str | None, folder: Path) -> Iterator[tuple[Path, str]]:
     sha = git("rev-parse", "--verify", "--end-of-options", f"{revision or 'HEAD'}^{{commit}}")
+    root = Path(git("rev-parse", "--show-toplevel"))
     if revision is None:
         dirty = " (dirty)" if git("status", "--porcelain") else ""
-        yield Path(git("rev-parse", "--show-toplevel")), f"checkout {sha[:10]}{dirty}"
+        yield root, f"checkout {sha[:10]}{dirty}"
         return
-    git("worktree", "add", "--quiet", "--detach", str(folder), sha)
-    try:
-        yield folder, sha[:10] if sha.startswith(revision) else f"{revision} {sha[:10]}"
-    finally:
-        git("worktree", "remove", str(folder))
+    # A detached source snapshot leaves no worktree registered, even after SIGKILL.
+    with TemporaryDirectory(dir=folder.parent, prefix=folder.name) as tmp:
+        cmd = [
+            "git",
+            "-c",
+            "filter.lfs.process=",
+            "-c",
+            "filter.lfs.smudge=",
+            "-c",
+            "filter.lfs.required=false",
+            "archive",
+            "--format=tar",
+            sha,
+        ]
+        with subprocess.Popen(
+            cmd,
+            cwd=root,
+            stdout=subprocess.PIPE,
+            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_NO_LAZY_FETCH="1"),
+        ) as process:
+            assert process.stdout is not None
+            with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+                archive.extractall(tmp, filter="data")
+            # Consume any tar padding before closing the pipe.
+            process.stdout.read()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, cmd)
+        yield Path(tmp), sha[:10] if sha.startswith(revision) else f"{revision} {sha[:10]}"
 
 
 def environment(root: Path, build: Path) -> dict[str, str]:
@@ -105,6 +130,19 @@ def environment(root: Path, build: Path) -> dict[str, str]:
     )
 
 
+def run_worker(
+    path: Path, data: Path, output: Path, cpu: int, root: Path, env: dict[str, str], noise: bool
+) -> None:
+    cmd = [sys.executable, "-B", str(WORKER), str(cpu), str(output), str(data)]
+    if noise:
+        cmd.append("--noise")
+    with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE) as process:
+        assert process.stdin is not None
+        stream_scans(path, process.stdin)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, cmd)
+
+
 def compare(
     files: list[Path], baseline: str, new: str | None, out: Path, *, parallel: bool = False
 ) -> str:
@@ -121,13 +159,7 @@ def compare(
             repairs[path.stem] = prepare(path, data)
             outputs = [Path(job) / side for side in ("baseline", "candidate")]
             tasks = [
-                workers.submit(
-                    subprocess.run,
-                    [sys.executable, "-B", WORKER, str(cpu), output, data],
-                    cwd=root,
-                    env=env,
-                    check=True,
-                )
+                workers.submit(run_worker, path, data, output, cpu, root, env, output == outputs[0])
                 for cpu, output, root, env in zip(pair, outputs, roots, envs, strict=True)
             ]
             for task in tasks:

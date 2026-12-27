@@ -16,14 +16,31 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
+from zlib import crc32
 
 if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+    from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
     from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
+
+
+# Replan the reference with a one-centimetre registration error, keeping poses fixed.
+SHIFTS = ((0.01, 0.0), (0.0, 0.01), (-0.01, 0.0))
+
+
+def shifted(grid: OccupancyGrid, dx: float, dy: float) -> OccupancyGrid:
+    moved = deepcopy(grid)
+    moved.origin.position.x += dx
+    moved.origin.position.y += dy
+    return moved
 
 
 def _route(
@@ -44,7 +61,34 @@ def _route(
     return [(p.x, p.y) for p in path.poses]
 
 
-def _replay(source: Path, output: Path) -> None:
+def plans(
+    planners: list[GlobalPlanner], start: PoseStamped, goals: NDArray[np.float64]
+) -> dict[str, NDArray[np.float64]]:
+    import numpy as np
+
+    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+
+    routes = {}
+    for k in np.flatnonzero(np.isfinite(goals).all(axis=1)):
+        for j, planner in enumerate(planners):
+            target = PoseStamped(*goals[k].tolist(), 0.0, ts=start.ts)
+            key = str(k) if j == 0 else f"shift{j}_{k}"
+            routes[key] = np.asarray(_route(planner, start, target)).reshape(-1, 2)
+    return routes
+
+
+def read_scan(pipe: BinaryIO, checksum: int, scan: int) -> NDArray[np.float32]:
+    import numpy as np
+
+    size = pipe.read(4)
+    length = int.from_bytes(size, "little")
+    data = pipe.read(length)
+    if len(size) != 4 or len(data) != length or crc32(data) != checksum:
+        raise ValueError(f"Lidar differs from the reference input at scan {scan}")
+    return np.frombuffer(data, dtype=np.float32).reshape(-1, 3).copy()
+
+
+def _replay(source: Path, output: Path, noise: bool) -> None:
     # Load the revision's numeric stack only after setting CPU affinity.
     import numpy as np
 
@@ -72,11 +116,14 @@ def _replay(source: Path, output: Path) -> None:
     # Use the actual costmap method without starting Module's RPC transport.
     cost = object.__new__(CostMapper)
     cost.config = Config(g=settings, **args[CostMapper])
-    planner = GlobalPlanner(
-        robot_width=nav.robot_width,
-        robot_rotation_diameter=nav.robot_rotation_diameter,
-        nerf_speed=nav.nerf_speed,
-    )
+    planners = [
+        GlobalPlanner(
+            robot_width=nav.robot_width,
+            robot_rotation_diameter=nav.robot_rotation_diameter,
+            nerf_speed=nav.nerf_speed,
+        )
+        for _ in range(1 + (len(SHIFTS) if noise else 0))
+    ]
     output.mkdir(parents=True, exist_ok=True)
     world = PGOMap(
         voxel_size=cfg.voxel_size,
@@ -85,43 +132,46 @@ def _replay(source: Path, output: Path) -> None:
         pgo=cfg.pgo,
     )
     try:
-        with np.load(source / "frames.npz") as frames, (source / "points.bin").open("rb") as data:
+        with np.load(source / "frames.npz") as frames:
             scans = zip(
-                frames["ts"], frames["poses"], frames["lengths"], frames["goals"], strict=True
+                frames["ts"],
+                frames["poses"],
+                frames["checksums"],
+                frames["goals"],
+                strict=True,
             )
             grid = None
-            for i, (ts, pose, count, goals) in enumerate(scans):
-                xyz = np.fromfile(data, "<f4", 3 * int(count)).reshape(int(count), 3)
+            for i, (ts, pose, checksum, goals) in enumerate(scans):
+                xyz = read_scan(sys.stdin.buffer, checksum, i + 1)
                 start = (
                     PoseStamped(*pose.tolist(), ts=float(ts)) if np.isfinite(pose).all() else None
                 )
                 rebuilt = world.add(PointCloud2.from_numpy(xyz, timestamp=float(ts)), start)
                 if (rebuilt or (i + 1) % cfg.emit_every == 0) and world.pgo.n_keyframes:
                     grid = cost._calculate_costmap(world.global_map())
-                    planner.handle_global_costmap(grid)
-                valid = np.flatnonzero(np.isfinite(goals).all(axis=1))
-                if not len(valid):
+                    planners[0].handle_global_costmap(grid)
+                    for planner, offset in zip(planners[1:], SHIFTS, strict=False):
+                        planner.handle_global_costmap(shifted(grid, *offset))
+                if not np.isfinite(goals).all(axis=1).any():
                     continue
                 if start is None:
                     raise ValueError(f"Missing odometry for goal at scan {i}")
                 if grid is None:
                     raise ValueError(f"No costmap published by scan {i + 1}")
-                routes = {}
-                for k in valid:
-                    target = PoseStamped(*goals[k].tolist(), 0.0, ts=float(ts))
-                    routes[str(k)] = np.asarray(_route(planner, start, target)).reshape(-1, 2)
-                np.savez(
+                np.savez_compressed(
                     output / f"{i}.npz",
                     grid=grid.grid.astype(np.int8),
                     origin=[grid.origin.position.x, grid.origin.position.y],
                     resolution=grid.resolution,
-                    **routes,
+                    **plans(planners, start, goals),
                 )
+            if sys.stdin.buffer.read(1):
+                raise ValueError("Extra lidar scans after the last expected frame")
     finally:
         world.dispose()
 
 
-def main(cpu: int, output: Path, sources: list[Path]) -> None:
+def main(cpu: int, output: Path, source: Path, *, noise: bool) -> None:
     # Open3D uses TBB, which sizes its thread pool from the available CPUs.
     if cpu >= 0:
         os.sched_setaffinity(0, {cpu})
@@ -132,15 +182,24 @@ def main(cpu: int, output: Path, sources: list[Path]) -> None:
     # Prefer this build's message bindings and native A* over ignored checkout artifacts.
     build = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0]) / "dimos"
     if (Path.cwd() / "packages/dimos-core").is_dir():
-        dimos.__path__.remove(str(build))
-        dimos.__path__.insert(0, str(build))
+        # Temporary folders can live under a symlink, e.g. /var on macOS.
+        build = build.resolve()
+        # Archives have no .git, so exclude any other editable checkout explicitly.
+        dimos.__path__[:] = [
+            str(build),
+            *(p for p in dimos.__path__ if Path(p).resolve().is_relative_to(Path.cwd())),
+        ]
         from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
 
         if not Path(min_cost_astar_ext.__file__).resolve().is_relative_to(build):
             raise ImportError(f"Expected native A* from {build}, got {min_cost_astar_ext.__file__}")
-    for source in sources:
-        _replay(source, output / source.name)
+    _replay(source, output / source.name, noise)
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), Path(sys.argv[2]), list(map(Path, sys.argv[3:])))
+    main(
+        int(sys.argv[1]),
+        Path(sys.argv[2]),
+        Path(sys.argv[3]),
+        noise="--noise" in sys.argv[4:],
+    )

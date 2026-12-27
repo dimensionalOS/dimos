@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+from typing import BinaryIO
+from zlib import crc32
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,7 +83,7 @@ def prepare(path: Path, folder: Path) -> int:
     """Read a local Go2 store in acquisition order, matching the last available odometry."""
     folder.mkdir()
     hits = []
-    stamps, poses, lengths = [], [], []
+    stamps, poses, checksums = [], [], []
     repairs = 0
     store = open_store(path, read_only=True)
     try:
@@ -92,7 +94,7 @@ def prepare(path: Path, folder: Path) -> int:
         pose = missing
         stamp = -np.inf
         consecutive = 0
-        with closing(iter(odom)) as samples, (folder / "points.bin").open("wb") as raw:
+        with closing(iter(odom)) as samples:
             sample = next(samples, None)
             for scan in lidar:
                 # Old Go2 stores have isolated rounded timestamps, including at startup.
@@ -115,8 +117,7 @@ def prepare(path: Path, folder: Path) -> int:
                 if t - stamp > 0.3:
                     pose = missing
                 points = scan.data.points_f32()
-                points.astype("<f4", copy=False).tofile(raw)
-                lengths.append(len(points))
+                checksums.append(crc32(np.ascontiguousarray(points)))
                 stamps.append(t)
                 poses.append(pose)
                 hits.append(columns(points, pose[2]))
@@ -130,6 +131,21 @@ def prepare(path: Path, folder: Path) -> int:
     frames = np.flatnonzero(np.isfinite(goals[:, :, 0]).any(axis=1))
     if not len(frames):
         raise ValueError(f"{path}: no later destinations with usable odometry")
-    np.savez(folder / "frames", ts=ts, poses=poses, lengths=lengths, goals=goals, repairs=repairs)
-    np.savez(folder / "evidence", **{str(i): evidence(ts, xy, hits, i) for i in frames})
+    np.savez_compressed(
+        folder / "frames", ts=ts, poses=poses, checksums=checksums, goals=goals, repairs=repairs
+    )
+    np.savez_compressed(folder / "evidence", **{str(i): evidence(ts, xy, hits, i) for i in frames})
     return repairs
+
+
+def stream_scans(path: Path, pipe: BinaryIO) -> None:
+    """Use the caller's read-only decoder even for revisions with older storage APIs."""
+    store = open_store(path, read_only=True)
+    try:
+        with closing(iter(store.stream("lidar", PointCloud2))) as lidar:
+            for scan in lidar:
+                points = np.ascontiguousarray(scan.data.points_f32())
+                pipe.write(points.nbytes.to_bytes(4, "little"))
+                pipe.write(points.tobytes())
+    finally:
+        store.stop()

@@ -1,17 +1,20 @@
 {% include "report_header.html" %}
 <style>
 body { padding: 0 1em; max-width: 86em; }
-h1 { font-size: clamp(20px, 2.1vw, 30px); letter-spacing: -.03em; margin: .24em 0; }
+h1 { font-size: clamp(20px, 2.08vw, 30px); letter-spacing: -.03em; margin: .28em 0; }
 .kicker { font-size: 12px; font-weight: bold; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .better, .gained { color: light-dark(#08794d,#65d997); }
 .worse, .lost { color: light-dark(#bc3335,#ff8981); }
+.lead { font-size: 18px; margin: .3em 0 .65em; }
 nav { display: flex; gap: 1.5em; flex-wrap: wrap; padding: .8em 0; font-size: 16px; }
 nav a { text-underline-offset: .28em; font-weight: 600; }
 small, .note { color: var(--muted); }
 table { width: 100%; margin: .4em 0; font-variant-numeric: tabular-nums; }
 th,td { text-align: right; }
 th:first-child, td:first-child { text-align: left; }
-summary { margin: .9em 0; }
+summary { margin: .7em 0; }
+.noise { background: var(--panel); border-left: 3px solid var(--series); padding: .75em 1em; margin: .8em 0 .25em; }
+.noise summary { margin: 0; }
 section { scroll-margin-top: 1em; }
 h2 { position: sticky; top: 0; z-index: 1; margin: .65em 0 .4em; border-bottom: 1px solid var(--line); padding: .35em 0; background: var(--page); }
 h2 a { float: right; color: var(--muted); font-weight: 400; font-size: 14px; }
@@ -21,46 +24,65 @@ h3 small { font-weight: normal; margin-left: 1em; }
 .views { display: grid; grid-template-columns: 1fr 1fr 1.42fr; gap: 1em; }
 figure { margin: 0; min-width: 0; }
 figcaption { padding-bottom: .55em; }
-figure img { width: 100%; display: block; }
+/* Reserve space so links to later places stay put as images load. */
+figure img { width: 100%; display: block; aspect-ratio: 1; }
+.camera img { aspect-ratio: auto 16 / 9; }
 aside { margin-top: 1em; padding-left: 1em; border-left: 3px solid var(--feature); }
+article summary { font-weight: 600; color: var(--series); }
 @media (max-width: 720px) { .views { grid-template-columns: 1fr 1fr; } .camera { grid-column: 1/-1; } }
 </style>
+{% set groups = [('worse','New near misses'), ('better','No longer close'), ('lost','No longer reachable'), ('gained','Now reachable')] %}
+{% macro number(n, noun) %}{{ n }} {{ noun }}{{ "s" if n != 1 }}{% endmacro %}
 <header id="top">
-<div class="kicker">Nav-bench &nbsp; / &nbsp; Go2 recordings</div>
-<h1>{{ title }}</h1>
-<div class="note">Baseline <code>{{ labels[0] }}</code> &nbsp; &rarr; &nbsp; New <code>{{ labels[1] }}</code> &nbsp; &middot; &nbsp; {{ total.cases }} recorded destinations</div>
-{% set groups = [('worse','Newly close'), ('better','No longer close'), ('lost','Goals lost'), ('gained','Goals gained')] %}
-<nav>{% for k, label in groups %}<a class="{{ k }}" href="#{{ k }}">{{ total[k] }} {{ label | lower }}</a>{% endfor %}</nav>
+<div class="kicker">Nav-bench &nbsp; / &nbsp; Go2 recordings &nbsp; / &nbsp; For review</div>
+<h1 class="{{ 'worse' if total.worse or total.lost else '' }}">{{ title }}</h1>
+<p class="lead">
+{% if total.worse %}{{ total.better }} no longer {{ "does" if total.better == 1 else "do" }}.
+{% elif total.lost %}{{ number(total.better, 'route') }} now {{ "keeps its" if total.better == 1 else "keep their" }} distance.
+{% elif total.better or total.gained %}No destinations lost.{% endif %}
+{% if total.worse %}{{ number(total.lost, 'trip') }} can no longer reach the destination. {{ total.gained }} now can.
+{% elif total.lost or total.better %}{{ number(total.gained, 'trip') }} can now reach the destination.{% endif %}
+</p>
+<div class="note">Before <code>{{ labels[0] }}</code> &nbsp; &rarr; &nbsp; After <code>{{ labels[1] }}</code> &nbsp; &middot; &nbsp; {{ total.cases }} trips tested &nbsp; &middot; &nbsp; {{ total.paired }} routes checked for distance on both sides</div>
+<details class="noise"><summary><b>How much can a 1 cm map shift change?</b> &nbsp;
+With unchanged code, three shifts produced <b>{{ noise|map(attribute="worse", default=0)|join(", ") }}</b> new near misses and <b>{{ noise|map(attribute="better", default=0)|join(", ") }}</b> that went away.</summary>
+<p>We ran the earlier version again with the map shifted 1 cm right, up and left, in that order. We kept the robot, destinations and lidar evidence fixed. A small shift can switch which way the planner goes. These runs show sensitivity, not a safety threshold.</p>
+<div class="scroll"><table><thead><tr><th>Map shift</th><th>New near misses</th><th>No longer close</th><th>Lost</th><th>Gained</th></tr></thead>
+<tbody>{% for trial in noise %}<tr><td>{{ ['Right','Up','Left'][loop.index0] }} 1 cm</td>{% for k, label in groups %}<td>{{ trial.get(k, 0) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+</details>
+<nav>{% for k, label in groups %}{% if total[k] %}<a class="{{ k }}" href="#{{ k }}">{{ label }} &middot; {{ number(spots[k], 'place') }}</a>{% endif %}{% endfor %}</nav>
 </header>
 <div class="scroll"><table>
-<thead><tr><th>Recording</th><th>Cases</th><th>Paired</th><th>Baseline close</th><th>New close</th><th class="worse">Worse</th><th class="better">Better</th><th>Lost</th><th>Gained</th></tr></thead>
+<thead><tr><th>Recording</th><th>Trips</th><th>Checked</th><th>Close before</th><th>Close after</th><th class="worse">New near misses</th><th class="better">No longer close</th><th>Lost</th><th>Gained</th></tr></thead>
 <tbody>{% for name,r in recordings.items() %}<tr><td>{{ name }}</td>
 {% for k in ['cases','paired','base','new','worse','better','lost','gained'] %}<td class="{{ k }}">{{ r[k] }}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div>
-<details><summary>What counts as close and what was left out</summary>
-<p>At every fifth scan both planners target the same later odometry positions at 4, 8, 12 and 16 seconds, 0.8 to 4 m away. The headline compares routes that end within 50 cm of the destination on both sides with some local evidence. A centre line within 15 cm of a persistent lidar column counts as close. The verdict compares totals. Nearby samples can repeat the same obstacle. A close plan does not establish a collision or predict controller behaviour.</p>
-<p>Each 5 cm column needs a return within 16 cm vertically of the body centre in five distinct scans in the previous 3 s and five from 0.25 to 4 s later. Returns must span from at least 1 s before to beyond 1.75 s after. We check 0.4 to 5 m away and exclude sampled body positions within 18 cm. Stationary people, drift and glass can fool this rule. A clear route can still cross unseen space.</p>
-<p>{{ total.cases - total.paired }} cases had a missing or off-target route or no persistent columns. Lost and gained count changes in reaching within 50 cm. {{ repairs.values()|sum }} stale or unordered lidar timestamps were repaired using the 130 ms scan period. This page contains private camera stills.</p>
+<details><summary>How we check a route and count places</summary>
+<p>Every fifth scan, both planners aim for the same recorded positions 4, 8, 12 and 16 seconds later, 0.8 to 4 m away. A trip reaches its destination if the path ends within 50 cm. Lost and gained count trips where only one version reached it. We checked for close calls only when both reached it and we had evidence of solid objects nearby. That left out {{ total.cases - total.paired }} trips.</p>
+<p>A near miss means the centre of the path passes within 15 cm of a spot that lidar repeatedly saw at body height. For a 5 cm square we need hits within 16 cm of the body's height on at least five scans in the last 3 seconds and five more from 0.25 to 4 seconds later. They must start at least 1 second before and continue beyond 1.75 seconds after. We look 0.4 to 5 m away and skip spots within 18 cm of the recorded track.</p>
+<p>Each example includes trips from the same recording with the same kind of change within half a metre of the object or destination shown. We show the closest pass first. For a lost or gained destination we show a missing path first, then the largest miss. People standing still, glass and position errors can mislead this check. A plan does not tell us whether the robot would collide or replan. We repaired {{ repairs.values()|sum }} lidar timestamps. Keep these camera images private.</p>
 </details>
-<p class="note">The blue line starts at the dot. The green cross marks the recorded destination. Dark cells are blocked, lighter cells cost less and grey is unknown. Red circles mark the same 15 cm radius on both maps. The yellow ring estimates the same spot at body height when in view.</p>
-{% for k, label in groups %}
+{% if cards %}<p class="note">The blue line starts at the dot and aims for the green cross. Dark cells block travel. Grey areas are unknown. The red circles mark the same 15 cm around the object. The yellow ring estimates its location when the camera faces it.</p>{% endif %}
+{% set wording = {'close':'Close', 'clear':'Clear', 'off target':'Ends too far away', 'no route':'No path', 'no evidence':'No objects to check'} %}
+{% for k, label in groups if total[k] %}
 <section id="{{ k }}">
-<h2 class="{{ k }}">{{ label }} &middot; {{ total[k] }} <a href="#top">Back to summary &uarr;</a></h2>
+<h2 class="{{ k }}">{{ label }} &middot; {{ number(total[k], 'trip') }} at {{ number(spots[k], 'place') }} <a href="#top">Back to summary &uarr;</a></h2>
 {% for r in cards if r.change == k %}
 <article id="{{ k }}-{{ loop.index }}">
-<h3>{{ r.recording }} &middot; {{ "%.2f"|format(r.time) }} s <small>Scan {{ r.scan }} &nbsp; / &nbsp; goal +{{ r.ahead }} s &nbsp; / &nbsp; <a href="#{{ k }}-{{ loop.index }}">{{ loop.index }} of {{ total[k] }}</a></small></h3>
+<h3>{{ r.recording }} &middot; {{ "%.2f"|format(r.time) }} s <small>Scan {{ r.scan }} &nbsp; / &nbsp; destination +{{ r.ahead }} s &nbsp; / &nbsp; <a href="#{{ k }}-{{ loop.index }}">Place {{ loop.index }} of {{ spots[k] }}</a></small></h3>
 <div class="views">
-{% for name, side in [('Baseline',r.base),('New',r.new)] %}
-<figure><figcaption><b>{{ name }}</b> &nbsp; <span class="{{ 'worse' if side.outcome=='close' else '' }}">{{ side.outcome }}{% if side.clearance is not none %} &middot; {{ "%.1f"|format(100 * side.clearance) }} cm{% endif %}</span>{% if side.error and side.error > 0.5 %} &middot; {{ "%.2f"|format(side.error) }} m away{% endif %}</figcaption>
-<img loading="lazy" alt="{{ name }} costmap and route" src="data:image/png;base64,{{ r.maps[loop.index0] }}"></figure>
+{% for name, side in [('Before',r.base),('After',r.new)] %}
+<figure><figcaption><b>{{ name }}</b> &nbsp; <span class="{{ 'worse' if side.outcome=='close' else '' }}">{{ wording[side.outcome] }}{% if side.clearance is not none %} &middot; {{ "%.1f"|format(100 * side.clearance) }} cm{% endif %}</span>{% if side.error and side.error > 0.5 %} &middot; {{ "%.2f"|format(side.error) }} m{% endif %}</figcaption>
+<img loading="lazy" alt="{{ name }} map and route" src="data:image/png;base64,{{ r.maps[loop.index0] }}"></figure>
 {% endfor %}
 <figure class="camera"><figcaption><b>Front camera</b>{% if r.camera %} &nbsp; {{ "%+d"|format(r.lag) }} ms{% endif %}</figcaption>
 {% if r.camera %}<img loading="lazy" alt="Nearest recorded frame" src="data:image/jpeg;base64,{{ r.camera }}">{% else %}No frame within 120 ms.{% endif %}
-{% if r.spot %}<aside><b>Body-height lidar returns</b> at ({{ "%.2f, %.2f"|format(r.spot[0],r.spot[1]) }}) m<br>{{ r.spot[2]|int }} earlier scans &middot; {{ r.spot[3]|int }} later scans{% if r.camera and not r.marked %} &middot; outside view{% endif %}</aside>{% endif %}
-</figure></div></article>
+{% if r.spot %}<aside><b>Lidar saw something at body height</b><br>{{ r.spot[2]|int }} earlier scans &middot; {{ r.spot[3]|int }} later scans{% if r.camera and not r.marked %} &middot; outside view{% endif %}</aside>{% endif %}
+<details><summary>{{ number(r.times|length, 'trip') }} here{% if r.times|length > 1 %} &middot; {{ "%.2f"|format(r.times[0][0]) }} to {{ "%.2f"|format(r.times[-1][0]) }} s{% endif %}</summary>
+{% for time,scan,ahead in r.times %}{{ "%.2f"|format(time) }} s &middot; scan {{ scan }} &middot; destination +{{ ahead }} s<br>{% endfor %}
+</details></figure></div></article>
 {% endfor %}
 </section>
 {% endfor %}
-
 </body>
 </html>

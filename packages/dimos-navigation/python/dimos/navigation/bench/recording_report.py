@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from importlib.resources import files
 import json
+from math import dist
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from scipy.spatial.transform import Rotation
 from dimos.memory.cli.dataset import open_store
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.navigation.bench.recording_data import HORIZONS, Float
+from dimos.navigation.bench.recording_worker import SHIFTS
 
 RADIUS = 0.15
 GOAL_TOLERANCE = 0.5
@@ -85,11 +87,20 @@ def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
             i = int(key)
             solid = evidence[key]
             with np.load(base / f"{key}.npz") as left, np.load(new / f"{key}.npz") as right:
+                map_changed = any(
+                    not np.array_equal(left[name], right[name])
+                    for name in ("grid", "resolution", "origin")
+                )
                 for k, seconds in enumerate(HORIZONS):
                     goal = goals[i, k]
                     if not np.isfinite(goal).all():
                         continue
-                    a, b = (measure(side[str(k)], goal, solid) for side in (left, right))
+                    old_path, new_path = left[str(k)], right[str(k)]
+                    a, b = measure(old_path, goal, solid), measure(new_path, goal, solid)
+                    shifts = [
+                        direction(a, measure(left[f"shift{j}_{k}"], goal, solid))
+                        for j in range(1, len(SHIFTS) + 1)
+                    ]
                     rows.append(
                         dict(
                             recording=folder.name,
@@ -103,6 +114,8 @@ def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
                             base=asdict(a),
                             new=asdict(b),
                             change=direction(a, b),
+                            changed=map_changed or not np.array_equal(old_path, new_path),
+                            shifts=shifts,
                             columns=len(solid),
                         )
                     )
@@ -183,12 +196,47 @@ def mark_column(
     return True
 
 
+def places(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep each example within half a metre of the worst one, without chaining."""
+    examples = []
+    for row in rows:
+        change = row["change"]
+        if not change:
+            continue
+        if change in ("worse", "better"):
+            side = row["new" if change == "worse" else "base"]
+            where = side["column"][:2]
+            rank = side["clearance"]
+        else:
+            missed = row["new" if change == "lost" else "base"]
+            where = row["goal"]
+            # No path first, then the greatest distance short of the destination.
+            rank = -float("inf") if missed["error"] is None else -missed["error"]
+        examples.append(dict(**row, where=where, rank=rank))
+
+    groups: list[dict[str, Any]] = []
+    for example in sorted(examples, key=lambda r: (r["rank"], r["scan"], r["ahead"])):
+        matches = [
+            (dist(example["where"], group["where"]), i)
+            for i, group in enumerate(groups)
+            if group["recording"] == example["recording"] and group["change"] == example["change"]
+        ]
+        distance, index = min(matches, default=(float("inf"), -1))
+        if distance > 0.5:
+            groups.append(dict(**example, times=[]))
+            index = len(groups) - 1
+        groups[index]["times"].append((example["time"], example["scan"], example["ahead"]))
+    for group in groups:
+        group["times"].sort()
+    return groups
+
+
 def illustrate(
     path: Path, rows: list[dict[str, Any]], left: Path, right: Path
 ) -> list[dict[str, Any]]:
     import cv2
 
-    changed = [row for row in rows if row["change"]]
+    changed = places(rows)
     if not changed:
         return []
     store = open_store(path, read_only=True)
@@ -228,7 +276,6 @@ def illustrate(
                     marked=marked,
                     lag=lag,
                     spot=spot,
-                    rank=side["clearance"] if spot else 10,
                 )
             )
         return cards
@@ -237,7 +284,8 @@ def illustrate(
 
 
 def counts(rows: list[dict[str, Any]]) -> Counter[str]:
-    result = Counter(r["change"] or "unchanged" for r in rows)
+    result = Counter(worse=0, better=0, lost=0, gained=0, paired=0, base=0, new=0)
+    result.update(r["change"] or "unchanged" for r in rows)
     result["cases"] = len(rows)
     for r in rows:
         a, b = r["base"]["outcome"], r["new"]["outcome"]
@@ -248,6 +296,27 @@ def counts(rows: list[dict[str, Any]]) -> Counter[str]:
     return result
 
 
+def headline(total: Counter[str], spots: Counter[str], changed: bool) -> str:
+    worse, better = total["worse"], total["better"]
+    lost, gained = total["lost"], total["gained"]
+    if worse:
+        risk = f"{worse} routes now pass" if worse > 1 else "1 route now passes"
+        count = spots["worse"]
+        return f"{risk} within 15 cm of something solid at {count} {'places' if count != 1 else 'place'}."
+    if lost:
+        trips = f"{lost} trips" if lost > 1 else "1 trip"
+        return f"No new near misses. {trips} can no longer reach the destination."
+    if better:
+        safer = f"{better} routes now stay" if better > 1 else "1 route now stays"
+        return f"No new near misses. Safer on these trips. {safer} clear."
+    if gained:
+        trips = f"{gained} trips" if gained > 1 else "1 trip"
+        return f"No new near misses. {trips} can now reach the destination."
+    if changed:
+        return "The maps or paths changed. No changes in close calls or destinations reached."
+    return "No difference."
+
+
 def write(
     out: Path,
     labels: tuple[str, ...],
@@ -256,13 +325,13 @@ def write(
     repairs: dict[str, int],
 ) -> str:
     total = counts(rows)
-    delta = total["worse"] - total["better"]
-    verdict = "More dangerous" if delta > 0 else "Safer" if delta < 0 else "No difference"
-    if not total["paired"]:
-        verdict = "No comparable routes"
-    title = (
-        f"{verdict} | {total['base']} to {total['new']} close in {total['paired']} paired routes"
-    )
+    spots = Counter(worse=0, better=0, lost=0, gained=0)
+    spots.update(card["change"] for card in cards)
+    title = headline(total, spots, any(r.get("changed") for r in rows))
+    noise = [
+        dict(dx=dx, dy=dy, **Counter(r["shifts"][j] or "unchanged" for r in rows))
+        for j, (dx, dy) in enumerate(SHIFTS)
+    ]
     table = {name: counts([r for r in rows if r["recording"] == name]) for name in repairs}
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     page = env.get_template("recording_template.html").render(
@@ -270,13 +339,20 @@ def write(
         title=title,
         labels=labels,
         total=total,
+        spots=spots,
+        noise=noise,
         repairs=repairs,
         cards=sorted(cards, key=lambda c: (c["rank"], c["recording"], c["scan"], c["ahead"])),
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
     out.with_suffix(".json").write_text(
-        json.dumps(dict(labels=labels, repairs=repairs, total=total, cases=rows), allow_nan=False),
+        json.dumps(
+            dict(
+                labels=labels, repairs=repairs, total=total, places=spots, noise=noise, cases=rows
+            ),
+            allow_nan=False,
+        ),
         encoding="utf-8",
     )
     return title
