@@ -346,7 +346,9 @@ impl DimSlam {
                 pin_to(&self.config.cpus);
             }
             Err(error) => {
-                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; deskewed scans are not published")
+                // every sweep waits on the mask, so running on would map nothing; exit so the module can be restarted
+                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; exiting");
+                std::process::exit(1);
             }
         }
     }
