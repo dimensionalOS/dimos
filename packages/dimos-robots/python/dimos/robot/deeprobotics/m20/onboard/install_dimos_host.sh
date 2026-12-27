@@ -67,7 +67,10 @@ install_board() {
         ssh "$ip" "printf '%s\n' $(printf '%q' "$sudo_pass") | sudo -S -p '' install -d -o \$USER -g \$USER $dest && mkdir -p ~/.local/bin ~/.local/share/uv/python"
         nice rsync -a "$HOME/.local/bin/uv" "$ip:.local/bin/uv"
         nice rsync -a "$HOME/.local/share/uv/python/" "$ip:.local/share/uv/python/"
-        nice rsync -a --delete --exclude /logs --exclude /.env "$dest/" "$ip:$dest/"
+        # AOS keeps its services' binaries through the sync, so they can restart until install.sh builds new ones
+        local keep=()
+        [ "$name" != aos ] || keep=(--exclude /packages/dimos-robots/crates/dimos-m20-controller/result --exclude /packages/dimos-hardware/crates/dimos-yesense-imu/result)
+        nice rsync -a --delete --exclude /logs --exclude /.env ${keep[@]+"${keep[@]}"} "$dest/" "$ip:$dest/"
     fi
     # ssh joins its arguments unquoted, and the sudo password is a quote.
     on_board "bash -s -- $(printf '%q ' "$name" "$lan_ip" "$lidar_listen" "$connect" "$tags" "$cpus" "$port" "${router_port:-}" "$home" "$sudo_pass")" <<'REMOTE'

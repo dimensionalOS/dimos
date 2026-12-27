@@ -6,6 +6,8 @@ After=network-online.target dimos-host.service dimos-host-router.service m20-imu
 # its IMU: without one a standing robot faults and lies down
 Wants=m20-imu.service
 Conflicts=rl_deploy.service
+# restarts until the Host's router is up (a slow start, a reboot) instead of giving up after a few quick failures
+StartLimitIntervalSec=0
 
 [Service]
 User=user

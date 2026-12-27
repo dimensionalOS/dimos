@@ -4,6 +4,8 @@ Description=M20 body IMU (dimos Yesense reader for the M20 controller)
 After=network-online.target dimos-host.service dimos-host-router.service
 # the vendor stack's reader of the same UART comes with rl_deploy's boot mode
 Conflicts=rl_deploy.service
+# restarts until the Host's router is up (a slow start, a reboot) instead of giving up after a few quick failures
+StartLimitIntervalSec=0
 
 [Service]
 User=user

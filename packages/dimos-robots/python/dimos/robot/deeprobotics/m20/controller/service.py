@@ -21,7 +21,6 @@ from collections.abc import Callable
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
 from typing import Any, get_args, get_type_hints
@@ -234,11 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     config, module = service
     if args.build:
-        # only the build: starting the module would open the motor bus or UART beside the running service
-        cwd, executable = config.resolve_paths()
-        # as NativeModule builds: when the binary is missing, or a rebuild is asked for (auto_build, BUILD_NATIVE)
-        rebuild = config.auto_build or config.g.build_native
-        if config.build_command is not None and (rebuild or not Path(executable).exists()):
+        # only the build, always (nix is a cache hit when nothing changed): starting the module would open its hardware
+        cwd, _ = config.resolve_paths()
+        if config.build_command is not None:
             config.require_nix()
             subprocess.run(
                 config.build_command,
