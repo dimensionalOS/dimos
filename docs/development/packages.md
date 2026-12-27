@@ -188,7 +188,7 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | `dimos-drone` | `drone-basic` | agents, mapping, models |
 | `dimos-unitree` | `unitree-go2-basic`, `unitree-go2`, `unitree-g1` (with the DDS extra) | agents, imitation, manipulation, models, orchestration, teleop, visualization, web |
 | `dimos-arms` | every `coordinator-*` and `*-planner-coordinator` blueprint | agents, hardware, imitation, simulation, teleop, visualization |
-| `dimos-robots` | `alfred-nav`, `m20`, `r1pro-coordinator` | visualization |
+| `dimos-robots` | `alfred-nav`, `m20`, `r1pro` | visualization |
 
 - The viewer is optional for every package. With `--viewer none` the default blueprints load
   without it. A blueprint that only shows the robot, such as `go2-nav-viewer`, does not start

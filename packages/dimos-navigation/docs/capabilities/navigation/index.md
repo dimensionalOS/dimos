@@ -31,8 +31,8 @@ Without `--simulation`, `unitree-g1` combines Point-LIO odometry from the Mid-36
 
 ## Galaxea R1 Pro
 
-| Workflow          | When to use                                                               | Blueprint   |
-|-------------------|---------------------------------------------------------------------------|-------------|
-| **3D navigation** | Navigate on a map built live from the Mid-360 LiDAR and head-camera depth | `r1pro-nav` |
+| Workflow          | When to use                                                               | Blueprint                         |
+|-------------------|---------------------------------------------------------------------------|-----------------------------------|
+| **3D navigation** | Navigate on a map built live from the Mid-360 LiDAR and head-camera depth | `r1pro --choice R1ProMode=nav`    |
 
-`r1pro-nav` cuts the robot's own body out of the LiDAR and head-depth clouds and fuses both into one ray-traced voxel map on Point-LIO odometry. It uses the MLS planner with a holonomic controller.
+`dimos run r1pro --choice R1ProMode=nav` cuts the robot's own body out of the LiDAR and head-depth clouds and fuses both into one ray-traced voxel map on Point-LIO odometry. It uses the MLS planner with a holonomic controller.
