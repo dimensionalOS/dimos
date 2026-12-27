@@ -636,21 +636,23 @@ class ControlCoordinator(Module):
         # sending finishes first, and none sends after.
         with self._hardware_lock:
             self._estopped = True
-        try:
-            # Before the tasks are told: a worker that hangs or dies in the code of a
-            # task is restarted, and the coordinator in its place must be stopped too.
-            if file is not None:
-                file.touch()
-        except OSError as error:
-            # What a task raises here is in the log. The caller has to learn of the
-            # file: an operator would rely on the stop.
-            with suppress(Exception), self._task_lock:
-                self._set_tasks_estop(True)
-            raise OSError(
-                "E-STOP is latched, but a restart of this coordinator would "
-                f"clear it: {file} cannot be written"
-            ) from error
+        # The tasks are neither ticked nor given anything until they are told: a
+        # trajectory would be taken, or run to its end, with nothing sent.
         with self._task_lock:
+            try:
+                # Before the tasks are told: a worker that hangs or dies in the code of a
+                # task is restarted, and the coordinator in its place must be stopped too.
+                if file is not None:
+                    file.touch()
+            except OSError as error:
+                # What a task raises here is in the log. The caller has to learn of the
+                # file: an operator would rely on the stop.
+                with suppress(Exception):
+                    self._set_tasks_estop(True)
+                raise OSError(
+                    "E-STOP is latched, but a restart of this coordinator would "
+                    f"clear it: {file} cannot be written"
+                ) from error
             self._set_tasks_estop(True)
 
     def _estop_file(self) -> Path | None:

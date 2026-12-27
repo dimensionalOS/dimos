@@ -1077,22 +1077,23 @@ def test_a_clear_that_comes_before_the_restarted_coordinator_starts_is_not_lost(
     assert restarted(rig).positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
-def test_the_tasks_are_given_nothing_while_the_estop_file_is_removed(
+def test_the_tasks_are_given_nothing_while_the_estop_file_is_written_or_removed(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
     coordinator = rig(ArmCoordinator).coordinator
-    coordinator.set_estop(True)
     locked_out: list[bool] = []
 
     def at_the_file(*args: Any, **kwargs: Any) -> None:
         # A tick, a trajectory and all else that a task is given wait for this lock.
         locked_out.append(coordinator._task_lock.locked())
 
+    mocker.patch.object(Path, "touch", side_effect=at_the_file)
     mocker.patch.object(Path, "unlink", side_effect=at_the_file)
 
+    coordinator.set_estop(True)
     coordinator.set_estop(False)
 
-    assert locked_out == [True]
+    assert locked_out == [True, True]
 
 
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(
