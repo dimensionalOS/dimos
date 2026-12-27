@@ -104,19 +104,14 @@ class HostedRunCoordinator:
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
         # Asked now, not remembered from launch: a failed restart or a lost unload reply would leave a memory stale.
-        fragments = self._fragments()
-        answers = self._ask_each("list_modules", fragments)
-        silent = [
-            fragment.name
-            for fragment, modules in zip(fragments, answers, strict=True)
-            if modules is None
-        ]
+        answers = self._ask_each("list_modules")
+        silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
             # A silent board may run the class too, so "none" and "this one" can't be told apart.
             raise TimeoutError(f"Can't find {class_name!r}: {', '.join(silent)} did not answer")
         holders = [
             fragment
-            for fragment, modules in zip(fragments, answers, strict=True)
+            for fragment, modules in answers
             for module in modules or []
             if module.class_name == class_name
         ]
@@ -127,24 +122,22 @@ class HostedRunCoordinator:
         return holders[0]
 
     def _gather(self, method: str) -> list[Any]:
-        fragments = self._fragments()
-        return [item for answer in self._ask_each(method, fragments) for item in answer or []]
+        return [item for _, answer in self._ask_each(method) for item in answer or []]
 
-    def _fragments(self) -> list[CoordinatorRPC]:
-        """The fragments that still run a module; one whose modules were all unloaded by name has none to ask about."""
-        return list({id(fragment): fragment for fragment in list(self._owners.values())}.values())
-
-    def _ask_each(self, method: str, fragments: list[CoordinatorRPC]) -> list[list[Any] | None]:
-        """Each fragment's answer, in order; None for one that did not answer."""
+    def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
+        """Each fragment that still runs a module, with its answer; None for one that did not answer."""
+        fragments = list(
+            {id(fragment): fragment for fragment in list(self._owners.values())}.values()
+        )
         if not fragments:
             return []
 
-        def ask(fragment: CoordinatorRPC) -> list[Any] | None:
+        def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, list[Any] | None]:
             try:
-                return list(fragment.call(method, rpc_timeout=self._fragment_timeout))
+                return fragment, list(fragment.call(method, rpc_timeout=self._fragment_timeout))
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
-                return None
+                return fragment, None
 
         with ThreadPoolExecutor(max_workers=len(fragments)) as pool:
             return list(pool.map(ask, fragments))
