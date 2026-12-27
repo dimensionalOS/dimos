@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 
 # Replan the reference with a one-centimetre registration error, keeping poses fixed.
-SHIFTS = ((0.01, 0.0), (0.0, 0.01), (-0.01, 0.0))
+SHIFTS = ((0.0, 0.01),)
 
 
 def shifted(grid: OccupancyGrid, dx: float, dy: float) -> OccupancyGrid:

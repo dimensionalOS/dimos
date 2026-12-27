@@ -38,14 +38,15 @@ poses and evidence for both versions together. Two source snapshots took about
 recording's files before starting the next one. Larger maps need more space.
 `--parallel` can run two recordings and up to four workers at once.
 
-The report compares planned routes to recorded destinations against body-height lidar
-returns from before and after each plan. It runs the mapper and global planner offline.
-It cannot predict how the controller or a later replan would react. Review new near
-misses and lost destinations even when the total improves. Each card groups trips
-from one recording within 50 cm of the worst example's object or destination.
-Expand the trip count to see the times. Three extra plans per trip shift the earlier
-map by 1 cm right, up and left while keeping the robot and evidence fixed. These
-counts show how easily a route can change. They are not a pass or fail rule.
+This checks only the map, costmap and global planner configured by `unitree-go2`.
+Every fifth scan we try recorded destinations one to sixteen seconds ahead. The
+headline counts paths after the change with lidar evidence. We measure every
+available path up to its end, even if it misses the goal. A new near miss can
+also be a newly reachable destination. Review lost trips separately.
+
+Expand a card to see other trips within 50 cm of its object or destination.
+One extra plan per trip shifts the earlier map 1 cm up to show how a small change
+can affect the route. These results cannot predict what the controller would do.
 
 The local HTML contains private camera frames. Use `--no-open --out /path/to/report.html`
 to save it and the adjacent JSON without launching a browser.

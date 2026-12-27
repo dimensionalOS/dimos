@@ -15,7 +15,7 @@
 import numpy as np
 import pytest
 
-from dimos.navigation.bench.recording_data import columns, evidence, goals_at
+from dimos.navigation.bench.recording_data import HORIZONS, columns, evidence, goals_at
 
 
 def test_goals_follow_recorded_poses_and_skip_duplicate_and_distant_destinations() -> None:
@@ -23,11 +23,13 @@ def test_goals_follow_recorded_poses_and_skip_duplicate_and_distant_destinations
     xy = np.zeros((21, 2))
     xy[[8, 12, 16, 20]] = [[1, 0], [1.1, 0], [0, 2], [5, 0]]
 
-    expected = np.full((21, 4, 2), np.nan)
-    expected[4, 0] = [1, 0]
-    expected[4, 2] = [0, 2]
-    np.testing.assert_equal(goals_at(ts, xy), expected)
-    np.testing.assert_equal(goals_at(ts.copy(), xy.copy()), expected)
+    assert HORIZONS == tuple(range(1, 17))
+    expected = np.full((16, 2), np.nan)
+    expected[3] = [1, 0]
+    expected[11] = [0, 2]
+    np.testing.assert_equal(goals_at(ts, xy)[4], expected)
+    xy[5] = [0, 1]
+    np.testing.assert_equal(goals_at(ts, xy)[4, 0], [0, 1])
 
 
 def test_missing_future_pose_does_not_substitute_a_later_destination() -> None:

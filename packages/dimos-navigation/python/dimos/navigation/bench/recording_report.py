@@ -46,17 +46,21 @@ class Route:
     column: list[float] | None = None
     error: float | None = None
 
+    @property
+    def reached(self) -> bool:
+        return self.error is not None and self.error <= GOAL_TOLERANCE
+
 
 def measure(path: Float, goal: Float, solid: Float) -> Route:
-    if len(path) < 2:
+    if not len(path):
         return Route("no route")
     if not np.isfinite(path).all():
         raise ValueError("Non-finite planner coordinates")
     error = float(np.linalg.norm(goal - path[-1]))
-    if error > GOAL_TOLERANCE:
-        return Route("off target", error=error)
     if not len(solid):
         return Route("no evidence", error=error)
+    if len(path) == 1:
+        path = np.repeat(path, 2, axis=0)
     # Project onto each segment, including its endpoints. Waypoints alone can miss a crossing.
     delta = np.diff(path, axis=0)
     offset = solid[:, None, :2] - path[:-1]
@@ -69,14 +73,16 @@ def measure(path: Float, goal: Float, solid: Float) -> Route:
     return Route("close" if distance < RADIUS else "clear", distance, solid[j].tolist(), error)
 
 
-def direction(base: Route, new: Route) -> str:
-    """Keep loss of a path or a relocated goal separate from a gain in safety."""
-    a, b = (r.outcome not in {"no route", "off target"} for r in (base, new))
-    if a != b:
-        return "gained" if b else "lost"
-    if a and {base.outcome, new.outcome} == {"clear", "close"}:
-        return "worse" if new.outcome == "close" else "better"
-    return ""
+def changes(base: Route, new: Route) -> list[str]:
+    """A trip can both gain or lose its destination and acquire a near miss."""
+    result = []
+    if new.outcome == "close" and base.outcome != "close":
+        result.append("worse")
+    elif base.outcome == "close" and new.outcome == "clear":
+        result.append("better")
+    if base.reached != new.reached:
+        result.append("gained" if new.reached else "lost")
+    return result
 
 
 def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
@@ -97,8 +103,9 @@ def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
                         continue
                     old_path, new_path = left[str(k)], right[str(k)]
                     a, b = measure(old_path, goal, solid), measure(new_path, goal, solid)
+                    events = changes(a, b)
                     shifts = [
-                        direction(a, measure(left[f"shift{j}_{k}"], goal, solid))
+                        changes(a, measure(left[f"shift{j}_{k}"], goal, solid))
                         for j in range(1, len(SHIFTS) + 1)
                     ]
                     rows.append(
@@ -113,7 +120,9 @@ def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
                             orientation=poses[i, 3:].tolist(),
                             base=asdict(a),
                             new=asdict(b),
-                            change=direction(a, b),
+                            change=events[0] if events else "",
+                            changes=events,
+                            newly_close_to_unreached="worse" in events and not a.reached,
                             changed=map_changed or not np.array_equal(old_path, new_path),
                             shifts=shifts,
                             columns=len(solid),
@@ -200,19 +209,17 @@ def places(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep each example within half a metre of the worst one, without chaining."""
     examples = []
     for row in rows:
-        change = row["change"]
-        if not change:
-            continue
-        if change in ("worse", "better"):
-            side = row["new" if change == "worse" else "base"]
-            where = side["column"][:2]
-            rank = side["clearance"]
-        else:
-            missed = row["new" if change == "lost" else "base"]
-            where = row["goal"]
-            # No path first, then the greatest distance short of the destination.
-            rank = -float("inf") if missed["error"] is None else -missed["error"]
-        examples.append(dict(**row, where=where, rank=rank))
+        for change in row["changes"]:
+            if change in ("worse", "better"):
+                side = row["new" if change == "worse" else "base"]
+                where = side["column"][:2]
+                rank = side["clearance"]
+            else:
+                missed = row["new" if change == "lost" else "base"]
+                where = row["goal"]
+                # No path first, then the greatest distance short of the destination.
+                rank = -float("inf") if missed["error"] is None else -missed["error"]
+            examples.append(dict(row, change=change, where=where, rank=rank))
 
     groups: list[dict[str, Any]] = []
     for example in sorted(examples, key=lambda r: (r["rank"], r["scan"], r["ahead"])):
@@ -284,37 +291,39 @@ def illustrate(
 
 
 def counts(rows: list[dict[str, Any]]) -> Counter[str]:
-    result = Counter(worse=0, better=0, lost=0, gained=0, paired=0, base=0, new=0)
-    result.update(r["change"] or "unchanged" for r in rows)
+    result = Counter(worse=0, better=0, lost=0, gained=0, checked=0, base=0, new=0)
     result["cases"] = len(rows)
-    for r in rows:
-        a, b = r["base"]["outcome"], r["new"]["outcome"]
-        if {a, b} <= {"close", "clear"}:
-            result["paired"] += 1
-            result["base"] += a == "close"
-            result["new"] += b == "close"
+    for row in rows:
+        result.update(row["changes"] or ["unchanged"])
+        a, b = row["base"]["outcome"], row["new"]["outcome"]
+        result["checked"] += b in ("clear", "close")
+        result["no_path"] += b == "no route"
+        result["no_evidence"] += b == "no evidence"
+        result["base"] += a == "close"
+        result["new"] += b == "close"
+        result["unreached"] += row["newly_close_to_unreached"]
     return result
 
 
 def headline(total: Counter[str], spots: Counter[str], changed: bool) -> str:
-    worse, better = total["worse"], total["better"]
-    lost, gained = total["lost"], total["gained"]
-    if worse:
-        risk = f"{worse} routes now pass" if worse > 1 else "1 route now passes"
+    checked, cases = total["checked"], total["cases"]
+    prefix = f"Checked {checked:,} of {cases:,} routes. "
+    if checked * 2 < cases or not cases:
+        prefix += "Too few routes to judge. "
+        if not total["worse"]:
+            return prefix.rstrip()
+    if n := total["worse"]:
+        risk = "1 new near miss" if n == 1 else f"{n:,} new near misses"
         count = spots["worse"]
-        return f"{risk} within 15 cm of something solid at {count} {'places' if count != 1 else 'place'}."
-    if lost:
-        trips = f"{lost} trips" if lost > 1 else "1 trip"
-        return f"No new near misses. {trips} can no longer reach the destination."
-    if better:
-        safer = f"{better} routes now stay" if better > 1 else "1 route now stays"
-        return f"No new near misses. Safer on these trips. {safer} clear."
-    if gained:
-        trips = f"{gained} trips" if gained > 1 else "1 trip"
-        return f"No new near misses. {trips} can now reach the destination."
+        return prefix + f"{risk} within 15 cm at {count} {'places' if count != 1 else 'place'}."
+    if n := total["lost"]:
+        trips = "1 trip" if n == 1 else f"{n:,} trips"
+        return prefix + f"No new near misses. {trips} can no longer reach the destination."
+    if total["better"] or total["gained"]:
+        return prefix + "No new near misses."
     if changed:
-        return "The maps or paths changed. No changes in close calls or destinations reached."
-    return "No difference."
+        return prefix + "Maps or paths changed. No changes in close calls or destinations reached."
+    return prefix + "No difference in the maps and routes tested."
 
 
 def write(
@@ -323,19 +332,30 @@ def write(
     rows: list[dict[str, Any]],
     cards: list[dict[str, Any]],
     repairs: dict[str, int],
+    *,
+    untested: list[str] | None = None,
+    skipped: list[str] | None = None,
 ) -> str:
+    untested = untested or []
+    skipped = skipped or []
     total = counts(rows)
     spots = Counter(worse=0, better=0, lost=0, gained=0)
     spots.update(card["change"] for card in cards)
     title = headline(total, spots, any(r.get("changed") for r in rows))
     noise = [
-        dict(dx=dx, dy=dy, **Counter(r["shifts"][j] or "unchanged" for r in rows))
+        dict(
+            dx=dx,
+            dy=dy,
+            **Counter(event for r in rows for event in r["shifts"][j] or ["unchanged"]),
+        )
         for j, (dx, dy) in enumerate(SHIFTS)
     ]
     table = {name: counts([r for r in rows if r["recording"] == name]) for name in repairs}
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     page = env.get_template("recording_template.html").render(
         recordings=table,
+        skipped=skipped,
+        untested=untested,
         title=title,
         labels=labels,
         total=total,
@@ -349,7 +369,15 @@ def write(
     out.with_suffix(".json").write_text(
         json.dumps(
             dict(
-                labels=labels, repairs=repairs, total=total, places=spots, noise=noise, cases=rows
+                title=title,
+                labels=labels,
+                repairs=repairs,
+                total=total,
+                places=spots,
+                noise=noise,
+                cases=rows,
+                skipped=skipped,
+                untested=untested,
             ),
             allow_nan=False,
         ),

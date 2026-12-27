@@ -27,9 +27,11 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos.navigation.bench.cli import app
+from dimos.navigation.bench.recording_data import HORIZONS
 from dimos.navigation.bench.recording_report import (
     Route,
-    direction,
+    changes,
+    counts,
     headline,
     measure,
     places,
@@ -51,41 +53,64 @@ def test_close_is_measured_along_the_whole_segment_and_strictly_under_15_cm() ->
         measure(path, path[-1], cells)
 
 
-def test_refusing_or_relocating_a_goal_never_earns_a_safety_gain() -> None:
+def test_partial_and_newly_available_paths_still_count_as_near_misses() -> None:
     path = np.array([[0, 0], [2, 0]], dtype=float)
     cells = np.array([[1, 0.1, 7, 8]])
     close = measure(path, path[-1], cells)
-    for short in (path[:0], path * 0.2):
-        missed = measure(short, path[-1], cells)
-        assert direction(close, missed) == "lost"
-        assert direction(missed, close) == "gained"
-        assert direction(missed, missed) == ""
+    missing = measure(path[:0], path[-1], cells)
+    clear = measure(path, path[-1], np.array([[1, 1.1, 7, 8]]))
+    short = measure(path * 0.6, path[-1], cells)
+    assert short.clearance == pytest.approx(0.1)
+    assert changes(clear, short) == ["worse", "lost"]
+    assert changes(missing, close) == ["worse", "gained"]
+    assert changes(missing, short) == ["worse"]
+    assert changes(close, missing) == ["lost"]
+    assert changes(close, close) == []
 
 
 def test_a_tie_still_reports_both_directions_and_separates_lost_goals(tmp_path: Path) -> None:
-    close, clear, missing = Route("close"), Route("clear"), Route("no route")
+    close, clear, missing = Route("close", error=0), Route("clear", error=0), Route("no route")
     rows = [
         dict(
             recording="hall",
             base=asdict(a),
             new=asdict(b),
-            change=direction(a, b),
-            shifts=["worse", "better", ""],
+            changes=changes(a, b),
+            newly_close_to_unreached=False,
+            shifts=[["worse"]],
         )
         for a, b in ((close, clear), (clear, close), (close, missing), (clear, clear))
     ]
     page = tmp_path / "report.html"
     cards = [
-        dict(**row, rank=0, scan=i, time=2, ahead=4, maps=["", ""], times=[(2, i, 4)])
+        dict(
+            **row,
+            change=row["changes"][0],
+            rank=0,
+            scan=i,
+            time=2,
+            ahead=4,
+            maps=["", ""],
+            times=[(2, i, 4)],
+        )
         for i, row in enumerate(rows)
-        if row["change"]
+        if row["changes"]
     ]
-    title = write(page, ("main", "<test>"), rows, cards, {"hall": 2})
+    title = write(
+        page,
+        ("main", "<test>"),
+        rows,
+        cards,
+        {"hall": 2},
+        untested=["a<b>.py"],
+        skipped=["still.db"],
+    )
 
-    assert title == "1 route now passes within 15 cm of something solid at 1 place."
+    assert title == "Checked 3 of 4 routes. 1 new near miss within 15 cm at 1 place."
     assert "&lt;test&gt;" in page.read_text()
-    assert "4, 0, 0" in page.read_text()
-    assert "0, 4, 0" in page.read_text()
+    assert "4 new near misses" in page.read_text()
+    assert "a&lt;b&gt;.py" in page.read_text()
+    assert "still.db" in page.read_text()
     visible = re.sub("<[^>]*>", " ", page.read_text().lower().split("<header")[-1])
     assert not re.search(r"\b(baseline|off target|paired|columns)\b", visible)
     total = json.loads(page.with_suffix(".json").read_text())["total"]
@@ -140,25 +165,29 @@ def test_recordings_needs_local_files_but_no_simulator(tmp_path: Path, uninstall
     assert "Expected local Go2 .db files" in result.output
 
 
-def test_new_near_misses_and_lost_destinations_take_priority() -> None:
+def test_coverage_never_hides_a_near_miss_or_claims_an_empty_check_is_clean() -> None:
     spots = Counter(worse=3, lost=1)
-    changes = Counter(worse=52, better=138, lost=47, gained=77)
-    assert headline(changes, spots, True).startswith("52 routes now pass")
-    changes["worse"] = 0
-    assert headline(changes, spots, True).startswith(
-        "No new near misses. 47 trips can no longer reach"
-    )
-    changes["lost"] = 0
-    assert "Safer" in headline(changes, spots, True)
-    assert "No difference" not in headline(Counter(gained=1), spots, True)
-    assert "No difference" not in headline(Counter(), spots, True)
-    assert headline(Counter(), spots, False) == "No difference."
+    total = Counter(cases=1000, checked=499, lost=47)
+    for checked in (0, 499):
+        total["checked"] = checked
+        assert (
+            headline(total, spots, True)
+            == f"Checked {checked} of 1,000 routes. Too few routes to judge."
+        )
+    total["worse"] = 52
+    assert "52 new near misses" in headline(total, spots, True)
+    total["checked"] = 500
+    total["worse"] = 0
+    assert "47 trips can no longer reach" in headline(total, spots, True)
+    total["lost"] = 0
+    assert "No difference" not in headline(total, spots, True)
+    assert "No difference in the maps and routes tested" in headline(total, spots, False)
 
 
 def test_each_place_stays_near_the_worst_example_in_its_recording() -> None:
     def miss(x: float, gap: float, scan: int, recording: str = "hall") -> dict:
         return dict(
-            change="worse",
+            changes=["worse"],
             recording=recording,
             scan=scan,
             time=scan / 10,
@@ -182,7 +211,7 @@ def test_each_place_stays_near_the_worst_example_in_its_recording() -> None:
 def test_group_failed_trips_by_destination_not_by_obstacle() -> None:
     rows = [
         dict(
-            change="lost",
+            changes=["lost"],
             recording="hall",
             scan=i,
             time=1.0,
@@ -219,7 +248,7 @@ def test_lidar_stream_rejects_truncated_or_changed_input() -> None:
 
 
 def test_identical_counts_can_hide_a_changed_map_or_route(tmp_path: Path) -> None:
-    goals = np.full((1, 4, 2), np.nan)
+    goals = np.full((1, len(HORIZONS), 2), np.nan)
     goals[0, 0] = [2, 0]
     np.savez(tmp_path / "frames", goals=goals, ts=[1.0], poses=np.zeros((1, 7)))
     np.savez(tmp_path / "evidence", **{"0": [[1, 0.1, 5, 5]]})
@@ -229,11 +258,42 @@ def test_identical_counts_can_hide_a_changed_map_or_route(tmp_path: Path) -> Non
     route = [[0, 0], [1, 1], [2, 0]]
     straight = [[0, 0], [2, 0]]
     grid = dict(grid=[[0]], origin=[0, 0], resolution=0.05)
-    np.savez(left / "0", **grid, **{"0": route}, shift1_0=straight, shift2_0=route, shift3_0=route)
+    np.savez(left / "0", **grid, **{"0": route}, shift1_0=straight)
     for cell, height, changed in [(0, 1, False), (1, 1, True), (0, 2, True)]:
         grid["grid"] = [[cell]]
         np.savez(right / "0", **grid, **{"0": [[0, 0], [1, height], [2, 0]]})
         (case,) = score(tmp_path, left, right)
         assert case["changed"] is changed
         assert case["change"] == ""
-        assert case["shifts"] == ["worse", "", ""]
+        assert case["shifts"] == [["worse"]]
+
+
+def test_one_trip_can_have_both_a_new_near_miss_and_a_lost_goal(tmp_path: Path) -> None:
+    goals = np.full((1, len(HORIZONS), 2), np.nan)
+    goals[0, :2] = [[2, 0], [3, 0]]
+    np.savez(tmp_path / "frames", goals=goals, ts=[1.0], poses=np.zeros((1, 7)))
+    left, right = tmp_path / "before", tmp_path / "after"
+    left.mkdir()
+    right.mkdir()
+    clear = [[0, 0], [1, 1], [2, 0]]
+    missing = np.empty((0, 2))
+    grid = dict(grid=[[0]], origin=[0, 0], resolution=0.05)
+    np.savez(left / "0", **grid, **{"0": clear, "1": missing}, shift1_0=clear, shift1_1=missing)
+    np.savez(right / "0", **grid, **{"0": [[0, 0], [1.2, 0]], "1": [[0, 0], [3, 0]]})
+    np.savez(tmp_path / "evidence", **{"0": [[1, 0.1, 5, 5]]})
+    cases = score(tmp_path, left, right)
+    assert [c["changes"] for c in cases] == [["worse", "lost"], ["worse", "gained"]]
+    total = counts(cases)
+    assert total["worse"] == total["checked"] == 2
+    assert total["unreached"] == total["lost"] == total["gained"] == 1
+    assert {c["change"]: len(c["times"]) for c in places(cases)} == {
+        "worse": 2,
+        "lost": 1,
+        "gained": 1,
+    }
+
+    np.savez(tmp_path / "evidence", **{"0": np.empty((0, 4))})
+    total = counts(score(tmp_path, left, right))
+    assert total["checked"] == total["worse"] == 0
+    assert total["no_evidence"] == 2
+    assert "No new near misses" not in headline(total, Counter(), True)

@@ -29,7 +29,7 @@ from dimos.memory.cli.dataset import open_store
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 CELL = 0.05
-HORIZONS = (4, 8, 12, 16)
+HORIZONS = tuple(range(1, 17))
 Float = NDArray[np.float64]
 Keys = NDArray[np.int64]
 
