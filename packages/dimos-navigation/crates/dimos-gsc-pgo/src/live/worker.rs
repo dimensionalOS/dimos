@@ -128,8 +128,6 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
-        // the newest scan's odometry pose, so a correction landing at shutdown goes out with it
-        let mut last_scan_pose: Option<(PoseWithTime, f64)> = None;
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -222,7 +220,6 @@ impl Worker {
             };
 
             let cur_time = cloud_with_pose.pose.second;
-            last_scan_pose = Some((cloud_with_pose.pose.clone(), cur_time));
 
             let keyframe = pgo.add_key_pose(&cloud_with_pose);
             if let Some((scan, overlap)) = pgo.pressure() {
@@ -301,9 +298,6 @@ impl Worker {
         if finish_moved {
             publisher.send(&pgo, true, last_time);
             self.log_solve(&pgo, last_time);
-            if let Some((pose, ts)) = &last_scan_pose {
-                self.publish_corrected(&pgo, pose, *ts, &frame_id, &body_frame, &odom_frame);
-            }
         }
         self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
         self.log_odometry_drift(&pgo, last_time);
