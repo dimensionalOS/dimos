@@ -129,16 +129,35 @@ impl<T> Input<T> {
     }
 }
 
+/// One message for an output's publish worker.
+pub(crate) struct Outgoing {
+    pub(crate) bytes: Vec<u8>,
+    /// held until a subscriber can hear it (Transport::publish_once_heard)
+    pub(crate) once_heard: bool,
+}
+
 #[derive(Clone)]
 pub struct Output<T> {
     pub topic: String,
     encode: fn(&T) -> Vec<u8>,
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<Outgoing>,
 }
 
 impl<T> Output<T> {
     pub async fn publish(&self, msg: &T) -> io::Result<()> {
         publish_encoded(&self.sender, (self.encode)(msg)).await
+    }
+
+    /// Publish once a subscriber can hear it: a one-off message (a request) sent before zenoh routes it is dropped.
+    pub async fn publish_once_heard(&self, msg: &T) -> io::Result<()> {
+        send_outgoing(
+            &self.sender,
+            Outgoing {
+                bytes: (self.encode)(msg),
+                once_heard: true,
+            },
+        )
+        .await
     }
 }
 
@@ -150,7 +169,7 @@ pub struct Io<T> {
     pub topic: String,
     receiver: async_channel::Receiver<T>,
     encode: fn(&T) -> Vec<u8>,
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<Outgoing>,
 }
 
 impl<T> Io<T> {
@@ -164,11 +183,22 @@ impl<T> Io<T> {
 }
 
 pub(crate) async fn publish_encoded(
-    sender: &mpsc::Sender<Vec<u8>>,
+    sender: &mpsc::Sender<Outgoing>,
     data: Vec<u8>,
 ) -> io::Result<()> {
+    send_outgoing(
+        sender,
+        Outgoing {
+            bytes: data,
+            once_heard: false,
+        },
+    )
+    .await
+}
+
+async fn send_outgoing(sender: &mpsc::Sender<Outgoing>, outgoing: Outgoing) -> io::Result<()> {
     sender
-        .send(data)
+        .send(outgoing)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "background task gone"))
 }
@@ -378,7 +408,7 @@ pub struct Builder {
     requested: BTreeSet<String>,
     routes: HashMap<String, Vec<Box<dyn Route>>>,
     // One publish queue per output channel, drained by its own worker.
-    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
+    outputs: Vec<(String, mpsc::Receiver<Outgoing>)>,
     tf: Option<crate::tf::Tf>,
     rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
     // Only a tf or hardware module gets one.
@@ -451,7 +481,7 @@ impl Builder {
         rx
     }
 
-    fn add_publisher(&mut self, topic: &str) -> mpsc::Sender<Vec<u8>> {
+    fn add_publisher(&mut self, topic: &str) -> mpsc::Sender<Outgoing> {
         let (tx, rx) = mpsc::channel(PUBLISH_CHANNEL_CAPACITY);
         self.outputs.push((topic.to_string(), rx));
         tx
@@ -588,14 +618,19 @@ impl Deliver for TopicRoutes {
 /// Spawn one worker per output channel so they don't block each other
 pub(crate) fn spawn_publish_tasks<T: Transport>(
     transport: Arc<T>,
-    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
+    outputs: Vec<(String, mpsc::Receiver<Outgoing>)>,
 ) -> tokio::task::JoinSet<()> {
     let mut tasks = tokio::task::JoinSet::new();
     for (topic, mut rx) in outputs {
         let transport = Arc::clone(&transport);
         tasks.spawn(async move {
-            while let Some(data) = rx.recv().await {
-                if let Err(e) = transport.publish(&topic, data).await {
+            while let Some(Outgoing { bytes, once_heard }) = rx.recv().await {
+                let sent = if once_heard {
+                    transport.publish_once_heard(&topic, bytes).await
+                } else {
+                    transport.publish(&topic, bytes).await
+                };
+                if let Err(e) = sent {
                     error!(topic = %topic, error = %e, "publish error");
                 }
             }
@@ -1290,7 +1325,7 @@ mod tests {
 
         io.publish(&b"outbound".to_vec()).await.expect("publish");
         let (_, rx) = &mut builder.outputs[0];
-        assert_eq!(rx.recv().await.expect("published bytes"), b"outbound");
+        assert_eq!(rx.recv().await.expect("published bytes").bytes, b"outbound");
     }
 
     #[tokio::test]
@@ -1320,6 +1355,45 @@ mod tests {
         builder.tf();
         assert_eq!(builder.outputs.len(), 1);
         assert_eq!(builder.routes.get("/tf").map(Vec::len), Some(1));
+    }
+
+    /// Records which publish each message went through.
+    struct PublishKindTransport {
+        sent: tokio::sync::mpsc::UnboundedSender<(&'static str, Vec<u8>)>,
+    }
+
+    impl crate::transport::Transport for PublishKindTransport {
+        async fn publish(&self, _channel: &str, data: Vec<u8>) -> io::Result<()> {
+            let _ = self.sent.send(("publish", data));
+            Ok(())
+        }
+
+        async fn publish_once_heard(&self, _channel: &str, data: Vec<u8>) -> io::Result<()> {
+            let _ = self.sent.send(("once_heard", data));
+            Ok(())
+        }
+
+        async fn subscribe(&self, _channel: &str, _on_msg: Dispatch) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_outputs_once_heard_publish_waits_for_a_subscriber_and_its_plain_publish_does_not() {
+        let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let mut builder = builder_with_topics(&[("ask", "/ask")]);
+        let ask = builder.output("ask", |b: &Vec<u8>| b.clone());
+        let _tasks = spawn_publish_tasks(Arc::new(PublishKindTransport { sent }), builder.outputs);
+        ask.publish_once_heard(&b"first".to_vec()).await.unwrap();
+        ask.publish(&b"second".to_vec()).await.unwrap();
+        assert_eq!(
+            received.recv().await.unwrap(),
+            ("once_heard", b"first".to_vec())
+        );
+        assert_eq!(
+            received.recv().await.unwrap(),
+            ("publish", b"second".to_vec())
+        );
     }
 
     // recv/publish concurrency
@@ -1654,7 +1728,7 @@ mod tests {
 
             let (topic, rx) = &mut builder.outputs[0];
             assert_eq!(topic, "/robot/cmd");
-            assert_eq!(rx.recv().await.expect("handler reply"), b"pong");
+            assert_eq!(rx.recv().await.expect("handler reply").bytes, b"pong");
         }
     }
 

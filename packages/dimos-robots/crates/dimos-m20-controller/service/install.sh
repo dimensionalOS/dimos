@@ -12,15 +12,24 @@ elif [ -f "$conf/args" ]; then
     mapfile -t saved < "$conf/args"
     set -- "${saved[@]}"
 fi
+# from the checkout, whose .env (BUILD_NATIVE, ...) dimos reads from the working directory
+cd "$checkout"
 service() { sudo -u user "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service "$@"; }
-# builds in the user's login shell, so nix comes from their profile (its output kept out of the launch lines)
-build() { sudo -u user -i -- "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service --build "$@"; }
-# each service's launch line, then its build, then the line in place: a failed build leaves both as they were
+# builds in the user's login shell so nix comes from their profile; arguments passed apart, so empty ones survive
+build() { sudo -u user bash -lc 'cd "$0" && exec "$@"' "$checkout" "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service --build "$@"; }
+results=("$checkout/packages/dimos-robots/crates/dimos-m20-controller/result" "$checkout/packages/dimos-hardware/crates/dimos-yesense-imu/result")
+before=()
+for result in "${results[@]}"; do before+=("$(readlink "$result" || true)"); done
+# a failed build puts both binaries back as they were, so each service's binary and launch line still agree
+restore() {
+    for index in "${!results[@]}"; do
+        [ -z "${before[$index]}" ] || sudo -u user ln -sfn "${before[$index]}" "${results[$index]}"
+    done
+}
 service "$@" > "$conf/launch.json.new"
-build "$@"
-mv "$conf/launch.json.new" "$conf/launch.json"
 service --imu "$@" > "$conf/imu_launch.json.new"
-build --imu
+build "$@" && build --imu || { restore; exit 1; }
+mv "$conf/launch.json.new" "$conf/launch.json"
 mv "$conf/imu_launch.json.new" "$conf/imu_launch.json"
 install -m 644 "$here/m20-controller.service" /etc/systemd/system/m20-controller.service
 install -m 644 "$here/m20-imu.service" /etc/systemd/system/m20-imu.service
