@@ -1,12 +1,12 @@
 name: message-codegen
 # CI integration check for the CDR message codegen layer. It runs the one test
-# file under dimos/message_codegen/ against the published dimos-cdrgen library,
+# file under packages/app/python/dimos/message_codegen/ against the published dimos-cdrgen library,
 # on Linux and macOS, in a clean virtualenv without the dimOS dev environment.
 
 on:
   pull_request:
     paths:
-      - dimos/message_codegen/**
+      - packages/app/python/dimos/message_codegen/**
       - native/cpp/include/dimos/native/cdr_codec.hpp
       - docs/development/message-source-packages.md
       - pyproject.toml
@@ -24,6 +24,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # Nothing of dimOS is installed: the test imports dimos/__init__.py from the folder of
+    # core and its own helper from the folder of the application.
+    env:
+      PYTHONPATH: ${{ github.workspace }}/packages/dimos-core/python:${{ github.workspace }}/packages/app/python
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.0.1
@@ -34,8 +38,8 @@ jobs:
       - name: Verify SDK discovery and installed Python consumer without pip
         run: |
           .venv/bin/python -c 'import importlib.util; assert importlib.util.find_spec("pip") is None'
-          .venv/bin/python -m pytest --noconftest -o addopts='' -o 'markers=native_e2e: compiled native consumer acceptance' --strict-markers -m 'not native_e2e' -q dimos/message_codegen/test_integration.py
+          .venv/bin/python -m pytest --noconftest -o addopts='' -o 'markers=native_e2e: compiled native consumer acceptance' --strict-markers -m 'not native_e2e' -q packages/app/python/dimos/message_codegen/test_integration.py
       - name: Verify compiled C++ consumer
         run: |
-          .venv/bin/python -m pytest --noconftest -o addopts='' -o 'markers=native_e2e: compiled native consumer acceptance' --strict-markers -m native_e2e -q dimos/message_codegen/test_integration.py
+          .venv/bin/python -m pytest --noconftest -o addopts='' -o 'markers=native_e2e: compiled native consumer acceptance' --strict-markers -m native_e2e -q packages/app/python/dimos/message_codegen/test_integration.py
           .venv/bin/python -c 'import importlib.util; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("catkin_pkg") is None'
