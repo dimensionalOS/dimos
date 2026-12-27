@@ -637,8 +637,9 @@ class ControlCoordinator(Module):
                 self._estopped = True
                 # Before the tasks are told, and without their lock: a worker that hangs
                 # or dies in the code of a task is restarted, and the coordinator in its
-                # place must be stopped too. Under this lock no tick starts, so a
-                # trajectory is not run to its end with nothing sent.
+                # place must be stopped too. That comes before what a task does until it
+                # is told. No tick starts under this lock, but the tick under way ends,
+                # and a task still takes a trajectory, which it drops when it is told.
                 if file is not None:
                     file.touch()
         except OSError as error:
