@@ -16,6 +16,7 @@
 
 from collections import deque
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, wait
 from dataclasses import dataclass, replace
 from functools import partial
 import json
@@ -26,6 +27,7 @@ import time
 from pydantic import FiniteFloat
 from reactivex.disposable import Disposable
 
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import RpcInfo, StreamDescriptor
 from dimos.core.module import Module, ModuleConfig
@@ -73,6 +75,7 @@ class _PendingStart:
 
     cancel: str
     cancel_requested: bool = False
+    resending: bool = False
 
 
 def _handled(item: QueueItem) -> str:
@@ -149,8 +152,8 @@ class Orchestrator(Module):
         self._wake = threading.Condition()
         # Guarded by _wake. Unlike the engine queue, this survives a fault or stop.
         self._starting: dict[int, _PendingStart] = {}
-        self._cancel_failures: set[str] = set()
-        self._stop_started = False
+        self._unconfirmed_sends: dict[str, object] = {}
+        self._stop_result: Future[None] | None = None
         self._running = False
         self._thread: threading.Thread | None = None
         # Only the engine thread touches the timers.
@@ -218,27 +221,66 @@ class Orchestrator(Module):
 
     @rpc
     def stop(self) -> None:
-        # Both an explicit stop RPC and worker teardown can call stop().
+        """Finish local cleanup. Sending a cancel does not confirm remote execution."""
         with self._wake:
-            if self._stop_started:
-                return
-            self._stop_started = True
+            previous = self._stop_result
+            if previous is None or self._can_retry_stop(previous):
+                result = self._stop_result = Future[None]()
+            else:
+                result = previous
+        if result is previous:
+            # Module.stop can itself be draining this RPC handler. Never report success
+            # before it finishes, but break that cycle if neither caller can make progress.
+            timeout = max(0.0, self.config.cancel_deadline_s) + 2 * DEFAULT_THREAD_JOIN_TIMEOUT
+            if not wait([result], timeout=min(timeout, threading.TIMEOUT_MAX)).done:
+                raise TimeoutError("Orchestrator local cleanup is still in progress")
+            return result.result()
+
         try:
-            self._halt()
-            # Joining the sender does not mean its remote handlers have run.
-            if self._thread is not None:
-                self._thread.join(timeout=2.0)
-            self._cancel_all()
-            with self._wake:
-                timeout = min(self.config.cancel_deadline_s, threading.TIMEOUT_MAX)
-                if not self._wake.wait_for(lambda: not self._starting, timeout):
-                    targets = sorted(start.cancel for start in self._starting.values())
-                    self._starting.clear()
-                    raise TimeoutError(f"Cancellation order still uncertain for {targets}")
-                if self._cancel_failures:
-                    raise RuntimeError(f"Cancel send failed for {sorted(self._cancel_failures)}")
-        finally:
+            self._stop_activities(cancel=previous is None)
+            # Module marks itself closed before stopping RPC. Close it first so a failed
+            # RPC shutdown can be retried before the worker forgets this instance.
+            self._close_rpc()
             super().stop()
+        except BaseException as error:
+            result.set_exception(error)
+            raise
+        result.set_result(None)
+
+    def _can_retry_stop(self, previous: Future[None]) -> bool:
+        if not previous.done() or previous.exception() is None:
+            return False
+        # Module._close_module skips cleanup once it has marked itself closed.
+        with self._module_closed_lock:
+            return not self._module_closed
+
+    def _stop_activities(self, *, cancel: bool) -> None:
+        self._stop_receiving()
+        if cancel:
+            self._cancel_all()
+        if self._thread is not None:
+            self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+            if self._thread.is_alive():
+                raise TimeoutError("Orchestrator engine is still running")
+        with self._wake:
+            timeout = min(self.config.cancel_deadline_s, threading.TIMEOUT_MAX)
+            self._wake.wait_for(lambda: not self._starting, timeout)
+            # A missing remote reply can time out. A local RPC send still owns the client.
+            if any(start.resending for start in self._starting.values()):
+                raise TimeoutError("Orchestrator cancel resend is still in progress")
+            pending = sorted({start.cancel for start in self._starting.values()})
+            self._starting.clear()
+            unsent = sorted(self._unconfirmed_sends)
+        # The worker removes the instance only when stop returns normally.
+        if pending or unsent:
+            logger.error(
+                "Orchestrator cannot confirm remote cancellation",
+                pending_starts=pending,
+                unconfirmed_sends=unsent,
+            )
+        error = self._close_streams()
+        if error is not None:
+            raise error
 
     def _describe(
         self, definition: OrchestratorDefinition, modules: list[RPCClient]
@@ -402,16 +444,23 @@ class Orchestrator(Module):
     def _returned(self, call: Call, value: object) -> None:
         with self._wake:
             pending = self._starting.get(call.id)
-            if pending is not None and not pending.cancel_requested:
-                del self._starting[call.id]
-                pending = None
+            if pending is not None:
+                if pending.resending:
+                    return
+                if pending.cancel_requested:
+                    pending.resending = True
+                else:
+                    del self._starting[call.id]
+                    pending = None
         if pending is not None:
             # The emergency cancel may have run first. Repeat it after the handler has run,
             # before stop closes the RPC client. Never feed this result back to the engine.
-            self._cancel_nowait(pending.cancel)
-            with self._wake:
-                self._starting.pop(call.id, None)
-                self._wake.notify_all()
+            try:
+                self._cancel_nowait(pending.cancel)
+            finally:
+                with self._wake:
+                    self._starting.pop(call.id, None)
+                    self._wake.notify_all()
             return
         checked = self._checked
         wanted = (
@@ -449,18 +498,31 @@ class Orchestrator(Module):
                 return
         self._add(StreamItem(stream, read))
 
-    def _halt(self) -> None:
-        """Take no more items and drop every stream subscription."""
+    def _stop_receiving(self) -> None:
         with self._wake:
             self._running = False
             self._queue.clear()
             self._wake.notify_all()
-            unsubscribes, self._unsubscribes = self._unsubscribes, []
-            transports, self._transports = self._transports, []
-        for unsubscribe in unsubscribes:
-            unsubscribe()
-        for transport in transports:
-            transport.stop()
+
+    def _halt(self) -> None:
+        """On a fault, stop receiving and release streams on the engine thread."""
+        self._stop_receiving()
+        self._close_streams()
+
+    def _close_streams(self) -> Exception | None:
+        """Run on the engine thread or after it has exited. Keep failed work for retry."""
+        cleanup = self._unsubscribes + [transport.stop for transport in self._transports]
+        self._unsubscribes = []
+        self._transports = []
+        first_error = None
+        for close in cleanup:
+            try:
+                close()
+            except Exception as error:
+                self._unsubscribes.append(close)
+                first_error = first_error or error
+                logger.exception("Orchestrator could not close a stream")
+        return first_error
 
     def _cancel_nowait(self, target: str) -> None:
         """A fault or stop must reach even a start that blocks until cancelled."""
@@ -468,13 +530,17 @@ class Orchestrator(Module):
             for start in self._starting.values():
                 if start.cancel == target:
                     start.cancel_requested = True
+            # A reply can trigger another send before this one returns. Only the latest
+            # attempt for this target can clear its outstanding send.
+            attempt = self._unconfirmed_sends[target] = object()
         try:
             self.rpc.call_nowait(self._address(target), ((), {}))
         except Exception:
-            # A reply thread cannot raise into stop(). Keep the error and try the other targets.
-            with self._wake:
-                self._cancel_failures.add(target)
             logger.exception("Orchestrator could not send a cancel", rpc=target)
+        else:
+            with self._wake:
+                if self._unconfirmed_sends.get(target) is attempt:
+                    del self._unconfirmed_sends[target]
 
     def _cancel_all(self) -> None:
         """Send the cancel of every activity without waiting, as a fault does."""

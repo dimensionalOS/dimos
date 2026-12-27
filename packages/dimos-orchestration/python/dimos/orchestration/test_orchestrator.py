@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 from pathlib import Path
 import threading
@@ -501,56 +501,262 @@ def test_stop_cancels_a_blocked_start_then_cancels_again_when_it_returns(
     ]
 
 
-def test_stop_reports_a_start_still_out_at_the_deadline(
+def test_concurrent_stop_waits_for_the_start_reply_and_local_cleanup(
     starting: tuple[Orchestrator, Mock, Mock],
 ) -> None:
     orchestrator, sent, close = starting
-    orchestrator.config.cancel_deadline_s = 0.0
-    with pytest.raises(TimeoutError, match="FakeBase.halt"):
+    cancelled = threading.Event()
+    unloading = threading.Event()
+    closing = threading.Event()
+    release = threading.Event()
+
+    def unload() -> None:
+        unloading.set()
         orchestrator.stop()
-    close.assert_called_once()
+
+    def cleanup() -> None:
+        closing.set()
+        assert release.wait(2.0)
+
+    sent.call_nowait.side_effect = lambda *_: cancelled.set()
+    close.side_effect = cleanup
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        explicit = pool.submit(orchestrator.stop)
+        assert cancelled.wait(2.0)
+        worker = pool.submit(unload)
+        assert unloading.wait(2.0)
+        returned_before_reply = wait([worker], timeout=0.1).done
+        sent.call.call_args.args[2]("lobby")
+        assert closing.wait(2.0)
+        returned_before_close = wait([worker], timeout=0.1).done
+        release.set()
+        explicit.result(timeout=2.0)
+        worker.result(timeout=2.0)
+
+    assert not returned_before_reply
+    assert not returned_before_close
+    assert sent.call_nowait.call_count == 2
+    close.assert_called_once_with()
+
+
+def test_a_failed_local_stop_can_be_retried_without_resending_cancels(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    close.side_effect = [OSError("close failed"), None]
+    with pytest.raises(OSError, match="close failed"):
+        orchestrator.stop()
+    orchestrator.stop()
+    orchestrator.stop()
+    assert close.call_count == 2
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_an_rpc_close_failure_is_retried_before_unload(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    module = Orchestrator(file=_written(tmp_path, JOB))
+    failure = mocker.patch.object(module.rpc, "stop", side_effect=OSError("RPC close failed"))
+    try:
+        with pytest.raises(OSError, match="RPC close failed"):
+            module.stop()
+        assert module.rpc is not None
+    finally:
+        mocker.stop(failure)
+        module.stop()
+    assert module.rpc is None
+
+
+def test_a_blocked_engine_prevents_local_close_until_a_retry(
+    starting: tuple[Orchestrator, Mock, Mock], mocker: MockerFixture
+) -> None:
+    orchestrator, sent, close = starting
+    mocker.patch("dimos.orchestration.orchestrator.DEFAULT_THREAD_JOIN_TIMEOUT", 0.05)
+    release = threading.Event()
+    engine_thread = threading.Thread(target=release.wait)
+    orchestrator._thread = engine_thread
+    engine_thread.start()
+    try:
+        with pytest.raises(TimeoutError, match="engine"):
+            orchestrator.stop()
+        close.assert_not_called()
+        sent.stop.assert_not_called()
+        sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+        sent.call.call_args.args[2]("lobby")
+    finally:
+        release.set()
+        engine_thread.join(timeout=2.0)
+    orchestrator.stop()
+    close.assert_called_once_with()
+    assert sent.call_nowait.call_count == 2
+
+
+def test_local_close_waits_for_an_in_flight_cancel_resend(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.05
+    first, resending, release = threading.Event(), threading.Event(), threading.Event()
+
+    def cancel(name: str, args: object) -> None:
+        if not first.is_set():
+            first.set()
+            assert resending.wait(2.0)
+            return
+        resending.set()
+        assert release.wait(2.0)
+
+    def reply() -> None:
+        assert first.wait(2.0)
+        sent.call.call_args.args[2]("lobby")
+
+    sent.call_nowait.side_effect = cancel
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        replying = pool.submit(reply)
+        try:
+            with pytest.raises(TimeoutError, match="resend"):
+                orchestrator.stop()
+            close.assert_not_called()
+            sent.stop.assert_not_called()
+        finally:
+            release.set()
+        replying.result(timeout=2.0)
+    orchestrator.stop()
+    close.assert_called_once_with()
+    assert sent.call_nowait.call_count == 2
+
+
+def test_unsubscribe_failure_does_not_skip_other_cleanup_or_cancellation(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    failing = Mock(side_effect=[OSError("unsubscribe failed"), None])
+    other = Mock()
+    orchestrator._unsubscribes.extend([failing, other])
+    with pytest.raises(OSError, match="unsubscribe failed"):
+        orchestrator.stop()
+    other.assert_called_once_with()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_not_called()
+    orchestrator.stop()
+    assert failing.call_count == 2
+    other.assert_called_once_with()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_called_once_with()
+
+
+@pytest.fixture
+def stop_log(mocker: MockerFixture) -> Mock:
+    return mocker.patch("dimos.orchestration.orchestrator.logger")
+
+
+def test_stop_reports_a_start_still_out_at_the_deadline(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.0
+    orchestrator.stop()
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=["FakeBase.halt"],
+        unconfirmed_sends=[],
+    )
+    close.assert_called_once_with()
     sent.call.call_args.args[2]("too late")
     sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
 
 
 def test_stop_reports_failure_to_resend_a_cancel_from_the_reply_thread(
-    starting: tuple[Orchestrator, Mock, Mock],
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
 ) -> None:
-    orchestrator, sent, _ = starting
+    orchestrator, sent, close = starting
     cancelled = threading.Event()
+    retried = threading.Event()
 
     def first_cancel(name: str, args: object) -> None:
         sent.call_nowait.side_effect = OSError("disconnected")
         cancelled.set()
+        # A successful earlier send cannot clear the post-reply failure.
+        assert retried.wait(2.0)
 
     def reply() -> None:
         assert cancelled.wait(2.0)
         sent.call.call_args.args[2]("lobby")
+        retried.set()
 
     sent.call_nowait.side_effect = first_cancel
     with ThreadPoolExecutor(max_workers=1) as pool:
         replied = pool.submit(reply)
-        with pytest.raises(RuntimeError, match="FakeBase.halt"):
-            orchestrator.stop()
+        orchestrator.stop()
         replied.result(timeout=2.0)
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=[],
+        unconfirmed_sends=["FakeBase.halt"],
+    )
     assert sent.call_nowait.call_count == 2
+    close.assert_called_once_with()
+
+
+def test_stop_does_not_report_a_recovered_fault_cancel(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call_nowait.side_effect = [OSError("temporary"), None, None]
+    orchestrator._cancel_all()
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"] * 3
+    stop_log.exception.assert_called_once_with(
+        "Orchestrator could not send a cancel", rpc="FakeBase.halt"
+    )
+    stop_log.error.assert_not_called()
+    close.assert_called_once_with()
+
+
+def test_an_earlier_cancel_failing_late_does_not_undo_a_successful_resend(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, _ = starting
+
+    def first_cancel(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = None
+        sent.call.call_args.args[2]("lobby")
+        raise OSError("late failure")
+
+    sent.call_nowait.side_effect = first_cancel
+    orchestrator.stop()
+    assert sent.call_nowait.call_count == 2
+    stop_log.error.assert_not_called()
 
 
 def test_stop_attempts_every_cancel_even_when_one_send_fails(
-    bound: tuple[Orchestrator, Mock], mocker: MockerFixture, tmp_path: Path
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture, tmp_path: Path, stop_log: Mock
 ) -> None:
     orchestrator, sent = bound
     mocker.patch.object(Module, "stop")
     job = JOB.replace('name = "mark"', 'name = "mark"\ncancel = "FakeBase.mark"')
     orchestrator._checked = bind(load_and_check(_written(tmp_path, job)), _deployed())
-    sent.call_nowait.side_effect = [OSError("disconnected"), None]
+    sent.call_nowait.side_effect = [
+        OSError("offline"),
+        OSError("temporary"),
+        OSError("offline"),
+        None,
+    ]
 
-    with pytest.raises(RuntimeError, match="FakeBase.halt"):
-        orchestrator.stop()
+    orchestrator._cancel_all()
+    orchestrator.stop()
     assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
         "FakeBase/halt",
         "FakeBase/mark",
-    ]
+    ] * 2
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=[],
+        unconfirmed_sends=["FakeBase.halt"],
+    )
 
 
 ARRIVED = {

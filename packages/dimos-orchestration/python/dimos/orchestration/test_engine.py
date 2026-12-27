@@ -81,9 +81,12 @@ WORK = OrchestratorDefinition(
         Node(
             name="Work",
             activity="power",
-            children=["Pick", "Move"],
+            children=["Pick", "Move", "Idle"],
             initial="Pick",
-            transitions=[Transition(on="failed", goto="Work")],
+            transitions=[
+                Transition(on="failed", goto="Work"),
+                Transition(on="Panel.halt", mode="immediate", goto="Work"),
+            ],
         ),
         Node(name="Pick", transitions=[Transition(goto="Move")]),
         Node(
@@ -91,8 +94,13 @@ WORK = OrchestratorDefinition(
             activity="drive",
             args={"speed": "top_speed"},
             result="drive.id",
-            transitions=[Transition(on="succeeded", goto="Pick", set={"laps": "laps + 1"})],
+            transitions=[
+                Transition(on="succeeded", goto="Pick", set={"laps": "laps + 1"}),
+                Transition(on="Panel.restart", goto="Move"),
+                Transition(on="Panel.pause", goto="Idle"),
+            ],
         ),
+        Node(name="Idle"),
     ],
 )
 MOVING: list[tuple[float, Happening, list[str]]] = [
@@ -578,7 +586,104 @@ def test_cases(case: Case, patrol: OrchestratorDefinition) -> None:
 
 
 @pytest.mark.parametrize("raised", [False, True])
-def test_a_cancel_waits_for_its_own_start_even_after_reentry(
+def test_graceful_reentry_waits_for_its_own_start(raised: bool) -> None:
+    checked = check(WORK)
+    runtime, _ = start(checked, 0.0)
+    runtime, _ = step(checked, runtime, queue_item(runtime, ("returns", "Work")), 0.1)
+    (drive,) = runtime.calls
+
+    runtime, effects = step(checked, runtime, StreamItem("Panel.restart"), 1.0)
+    assert [render(effect) for effect in effects] == [
+        "Move -on Panel.restart-> Move",
+        "set deadline Move 3.0",
+    ]
+    reply = ReturnItem(drive, 7, raised=raised)
+    runtime, effects = step(checked, runtime, reply, 1.1)
+    assert [render(effect) for effect in effects] == ["cancel Base.stop"]
+    assert "drive.id" not in runtime.blackboard
+    assert step(checked, runtime, reply, 1.2) == (runtime, [])
+    runtime, effects = step(checked, runtime, queue_item(runtime, ("canceled", "Move")), 1.3)
+    assert [render(effect) for effect in effects] == [
+        "clear deadline Move 3.0",
+        "start Base.drive(speed=0.5)",
+    ]
+
+
+@pytest.mark.parametrize("interrupt_after", ["Panel.restart", "Panel.pause"])
+def test_immediate_halt_keeps_the_deadline_of_a_graceful_exit(interrupt_after: str) -> None:
+    checked = check(WORK)
+    runtime, _ = start(checked, 0.0)
+    runtime, _ = step(checked, runtime, queue_item(runtime, ("returns", "Work")), 0.1)
+    (drive,) = runtime.calls
+    runtime, _ = step(checked, runtime, StreamItem(interrupt_after), 1.0)
+    (deadline,) = runtime.timers
+    runtime, effects = step(checked, runtime, StreamItem("Panel.halt"), 1.1)
+    assert [effect.call.rpc for effect in effects if isinstance(effect, SendCancel)] == [
+        "Base.stop",
+        "Base.disable",
+    ]
+    assert deadline in runtime.timers
+    _, expired = step(checked, runtime, TimerItem(deadline), 3.0)
+    assert [effect.node for effect in expired if isinstance(effect, FaultReport)] == ["Move"]
+    runtime, effects = step(checked, runtime, ReturnItem(drive), 1.2)
+    assert [render(effect) for effect in effects] == ["cancel Base.stop"]
+    runtime, effects = step(checked, runtime, queue_item(runtime, ("canceled", "Move")), 1.3)
+    assert effects == []
+    _, effects = step(checked, runtime, queue_item(runtime, ("canceled", "Move")), 1.4)
+    assert effects == [ClearTimer(deadline)]
+
+
+def test_a_fault_drops_the_immediate_cancel_of_a_discarded_start() -> None:
+    fail = Transition.model_validate({"if": "true", "mode": "immediate", "goto": "failed"})
+    checked = check(
+        OrchestratorDefinition(
+            root="Job",
+            activities=(Activity(name="drive", start="Base.drive", cancel="Base.stop"),),
+            nodes=(
+                Node(name="Job", children=("Move",), initial="Move", outcomes=("failed",)),
+                Node(name="Move", activity="drive", transitions=(fail,)),
+            ),
+        )
+    )
+    assert checked.problems == ()
+    _, effects = start(checked, 0.0)
+    assert [effect.node for effect in effects if isinstance(effect, FaultReport)] == ["Job"]
+    assert not any(isinstance(effect, (SendStart, SetTimer)) for effect in effects)
+    cancels = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    assert [(call.node, call.rpc) for call in cancels] == [(None, "Base.stop")]
+
+
+def test_immediate_reentry_waits_for_both_cancels_even_when_the_first_returns_last() -> None:
+    checked = check(WORK)
+    runtime, _ = start(checked, 0.0)
+    (enable,) = runtime.calls
+    runtime, effects = step(checked, runtime, StreamItem("Panel.halt"), 1.0)
+    assert [render(effect) for effect in effects] == [
+        "Work -on Panel.halt-> Work",
+        "cancel Base.disable",
+        "set deadline Work 3.0",
+    ]
+    (early,) = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    assert early.node == "Work"
+    (deadline,) = runtime.timers
+    runtime, effects = step(checked, runtime, ReturnItem(enable), 1.1)
+    assert [render(effect) for effect in effects] == ["cancel Base.disable"]
+    (ordered,) = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    runtime, effects = step(checked, runtime, ReturnItem(ordered), 1.2)
+    assert effects == []
+    assert runtime.timers == (deadline,)
+    assert step(checked, runtime, ReturnItem(ordered), 1.3) == (runtime, [])
+
+    runtime, effects = step(checked, runtime, ReturnItem(early), 1.4)
+    assert [render(effect) for effect in effects] == [
+        "clear deadline Work 3.0",
+        "start Base.enable()",
+    ]
+    assert step(checked, runtime, TimerItem(deadline), 3.0) == (runtime, [])
+
+
+@pytest.mark.parametrize("raised", [False, True])
+def test_immediate_exit_stops_a_child_again_after_its_start_returns(
     patrol: OrchestratorDefinition, raised: bool
 ) -> None:
     checked = check(patrol)
@@ -590,8 +695,13 @@ def test_a_cancel_waits_for_its_own_start_even_after_reentry(
     runtime, effects = step(checked, runtime, stop, 1.0)
     assert [render(effect) for effect in effects] == [
         "Patrolling -if estop_button-> Estopped",
+        "cancel FakeBase.stop",
         "set deadline Navigating 3.0",
     ]
+    (early,) = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    assert early.node == "Navigating"
+    runtime, effects = step(checked, runtime, ReturnItem(early), 1.05)
+    assert effects == []
     runtime, effects = step(checked, runtime, resume, 1.1)
     assert [render(effect) for effect in effects] == [
         "Estopped -if !estop_button-> Patrolling",
@@ -622,7 +732,10 @@ def test_a_start_that_never_returns_cannot_prevent_cancellation(
     (go,) = runtime.calls
     stop = StreamItem("FakeEstop.pressed", {"estop_button": True})
     runtime, effects = step(checked, runtime, stop, 1.0)
-    assert not any(isinstance(effect, SendCancel) for effect in effects)
+    (early,) = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    assert early.rpc == "FakeBase.stop"
+    runtime, effects = step(checked, runtime, ReturnItem(early), 1.1)
+    assert effects == []
 
     (deadline,) = runtime.timers
     assert deadline.due == 3.0
@@ -633,6 +746,25 @@ def test_a_start_that_never_returns_cannot_prevent_cancellation(
     ]
     assert not runtime.active
     assert step(checked, runtime, ReturnItem(go, "late"), 4.0) == (runtime, [])
+
+
+def test_an_immediate_cancel_that_raises_faults_before_the_start_returns(
+    patrol: OrchestratorDefinition,
+) -> None:
+    checked = check(patrol)
+    runtime, _ = start(checked, 0.0)
+    (go,) = runtime.calls
+    stop = StreamItem("FakeEstop.pressed", {"estop_button": True})
+    runtime, effects = step(checked, runtime, stop, 1.0)
+    (early,) = [effect.call for effect in effects if isinstance(effect, SendCancel)]
+    runtime, effects = step(checked, runtime, ReturnItem(early, raised=True), 1.1)
+    assert [render(effect) for effect in effects] == [
+        "clear deadline Navigating 3.0",
+        "cancel FakeBase.stop",
+        "fault at Navigating on cancel_return: a `cancel` that raised",
+    ]
+    assert not runtime.active
+    assert step(checked, runtime, ReturnItem(go, "late"), 1.2) == (runtime, [])
 
 
 def test_a_stale_return_and_a_cleared_timer_are_discarded() -> None:

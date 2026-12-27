@@ -55,11 +55,16 @@ class AfterTimer:
 
 @dataclass(frozen=True)
 class CancelDeadline:
-    """When a cancel must have returned, including any wait for its start."""
+    """One deadline covers the wait for the start and both cancels on immediate exit."""
 
     node: str
     due: float
     call_id: int
+    # Escalating a graceful exit must keep the timer already queued by the adapter valid.
+    early_call_id: int | None = field(default=None, compare=False)
+
+    def covers(self, call: Call) -> bool:
+        return call.id == self.call_id or call.id == self.early_call_id
 
 
 Timer = AfterTimer | CancelDeadline
@@ -247,12 +252,12 @@ class _Step:
         return runtime, self.effects
 
     def fault(self, fault: _FaultError, event: str) -> None:
-        """Stop everything. Starts and timers this step was about to send are dropped."""
+        """Drop unsent RPCs and fresh timers. Fault cancels cover every target once."""
         fresh = {e.timer for e in self.effects if isinstance(e, SetTimer)} & set(self.timers)
         self.effects = [
             effect
             for effect in self.effects
-            if not isinstance(effect, SendStart)
+            if not isinstance(effect, (SendStart, SendCancel))
             and not (isinstance(effect, SetTimer) and effect.timer in fresh)
         ]
         self.effects += [ClearTimer(timer) for timer in self.timers if timer not in fresh]
@@ -293,14 +298,27 @@ class _Step:
                 self.calls[index] = replace(waiting, phase="sent", after_start=None)
                 self.effects.append(SendCancel(self.calls[index]))
                 return
-        call = next((c for c in self.calls if c.id == item.call.id and c.phase == "sent"), None)
+        call = next(
+            (
+                candidate
+                for candidate in self.calls
+                if candidate.id == item.call.id and candidate.phase == "sent"
+            ),
+            None,
+        )
         if call is None or call.node is None:
             return
         self.calls.remove(call)
         node = self.tree.nodes[call.node]
         if call.kind == "cancel":
             self.clear_timers(
-                [t for t in self.timers if isinstance(t, CancelDeadline) and t.call_id == call.id]
+                [
+                    timer
+                    for timer in self.timers
+                    if isinstance(timer, CancelDeadline)
+                    and timer.covers(call)
+                    and not any(timer.covers(other) for other in self.calls)
+                ]
             )
             if item.raised:
                 raise _FaultError("a `cancel` that raised", node)
@@ -381,12 +399,14 @@ class _Step:
         self.blackboard.update(values)
         self.effects.append(TransitionRecord(node.name, _cause(transition), transition.goto))
         graceful = transition.mode == "graceful"
+        if not graceful:
+            self.interrupt_pending(node)
         self.leave_inside(node, graceful)
         self.complete(node, transition.goto, graceful)
 
     def complete(self, node: Node, goto: str, graceful: bool) -> None:
         """Finish a transition once everything inside its node has been left."""
-        self.leave(node)
+        self.leave(node, graceful)
         failed = self.failed_check(node, node.ensures) if graceful else None
         if failed is not None:
             goto = self.fallback(node, failed, "ensures").name
@@ -404,13 +424,20 @@ class _Step:
                 continue
             inner = self.tree.nodes[name]
             self.leave_inside(inner, graceful)
-            self.leave(inner)
+            self.leave(inner, graceful)
             if graceful and self.failed_check(inner, inner.ensures) is not None:
                 raise _FaultError("a failed `ensures` check on a node an outer node left", inner)
 
-    def leave(self, node: Node) -> None:
+    def leave(self, node: Node, graceful: bool) -> None:
         self.active.discard(node.name)
-        start = next((c for c in self.calls if c.node == node.name and c.kind == "start"), None)
+        start = next(
+            (
+                candidate
+                for candidate in self.calls
+                if candidate.node == node.name and candidate.kind == "start"
+            ),
+            None,
+        )
         if start is not None:
             self.calls.remove(start)
         self.clear_timers(
@@ -421,6 +448,12 @@ class _Step:
         activity = self.tree.activity(node)
         if activity is None or activity.cancel is None:
             return
+        early = None
+        if start is not None and not graceful:
+            # A start may block until cancelled. This cancel may also run before the start,
+            # so keep the ordered cancel below and hold the resources until both return.
+            early = self.track_call(node, "cancel", "sent", activity.resources, activity.cancel, {})
+            self.effects.append(SendCancel(early))
         call = self.track_call(
             node,
             "cancel",
@@ -433,7 +466,22 @@ class _Step:
         if call.phase == "sent":
             self.effects.append(SendCancel(call))
         due = self.now + self.limits.cancel_deadline_s
-        self.set_timer(CancelDeadline(node.name, due, call.id))
+        self.set_timer(CancelDeadline(node.name, due, call.id, early.id if early else None))
+
+    def interrupt_pending(self, leaving: Node) -> None:
+        """A graceful exit can still be pending after its node has become inactive."""
+        for index, timer in enumerate(self.timers):
+            if not isinstance(timer, CancelDeadline) or timer.early_call_id is not None:
+                continue
+            node = self.tree.nodes[timer.node]
+            if node != leaving and leaving not in self.tree.ancestors(node):
+                continue
+            waiting = next((call for call in self.calls if call.id == timer.call_id), None)
+            if waiting is None or waiting.after_start is None:
+                continue
+            early = self.track_call(node, "cancel", "sent", waiting.uses, waiting.rpc, {})
+            self.effects.append(SendCancel(early))
+            self.timers[index] = replace(timer, early_call_id=early.id)
 
     def enter(self, node: Node) -> None:
         failed = self.failed_check(node, node.requires)
