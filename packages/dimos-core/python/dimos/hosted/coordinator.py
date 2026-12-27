@@ -235,10 +235,8 @@ class HostedModuleCoordinator(ModuleCoordinator):
     def _send_on_system_modules(self, check_startup: Callable[[], None] | None = None) -> None:
         boards = type(self).boards
         if boards is not None:
-            if not self._joined:
-                boards.join()
-                self._joined = True
-            self._refresh_remote_streams(boards)
+            # Through the startup calls, so a hangup while another board is still wiring ends the wait.
+            self._startup_calls({"join_run": lambda: self._join_run(boards)}, check_startup)
         local = list(self._deployed_modules.values())
         live = [
             module for module in self._remote_modules if self._on_live_board(module.remote_name)
@@ -262,6 +260,12 @@ class HostedModuleCoordinator(ModuleCoordinator):
             rpc_name.startswith(run_module_rpc_namespace(boards.run_id, host) + "/")
             for host in boards.present()
         )
+
+    def _join_run(self, boards: RunBoards) -> None:
+        if not self._joined:
+            boards.join()
+            self._joined = True
+        self._refresh_remote_streams(boards)
 
     def _refresh_remote_streams(self, boards: RunBoards) -> None:
         present = boards.present()
