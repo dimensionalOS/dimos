@@ -1,0 +1,132 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Assembly of the `dimos` CLI: the root typer app and every command registration.
+
+Core's own commands live below dimos.cli and are wired up here, in the order that
+defines `dimos --help`. Every other command is a file in the `subcommands/` folder of
+its package and comes in through the registry. A test keeps it so.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+# Native thread-pool hygiene. Every OpenMP/BLAS runtime sizes its pool to all
+# cores and spin-waits at barriers (libgomp: ~300k pause iterations per region;
+# libomp: KMP_BLOCKTIME of active spinning after each region). With ~10 worker
+# processes each owning core-sized pools this oversubscribes ~10x: measured
+# 12% of all cycles spinning in gomp_barrier_wait_end and load avg 30-50 at
+# ~50% CPU. PASSIVE wait + small pools cut a 10 Hz open3d workload 3.7x
+# (1.10 -> 0.30 cores) and ~50 threads/worker -> ~10. Must be set before any
+# library loads its OpenMP runtime (libgomp reads env at load, OpenBLAS spawns
+# its pool at import); workers inherit via the forkserver. User env wins.
+os.environ.setdefault("KMP_BLOCKTIME", "0")
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+os.environ.setdefault("GOMP_SPINCOUNT", "0")
+os.environ.setdefault("OMP_NUM_THREADS", "4")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "2")
+# cv2 reads this at import for its parallel_for pool; replaces the eager
+# `import cv2; cv2.setNumThreads(2)` the worker entrypoint used to do.
+os.environ.setdefault("OPENCV_FOR_THREADS_NUM", "2")
+
+import typer
+
+from dimos.cli.environment import load_cli_dotenv
+
+# Load before CLI imports freeze config/state paths, so a daemon re-exec and
+# later status/stop commands resolve the same registry. Keep tests isolated.
+if "PYTEST_VERSION" not in os.environ:
+    load_cli_dotenv()
+
+from dimos.cli.cache import app as cache_app
+from dimos.cli.commands.docs import docs
+from dimos.cli.commands.global_options import create_dynamic_callback
+from dimos.cli.commands.graph import graph
+from dimos.cli.commands.host import host_app
+from dimos.cli.commands.info import list_blueprints, show_config
+from dimos.cli.commands.lifecycle import log_cmd, restart, run, status, stop
+from dimos.cli.commands.record import record_app
+from dimos.cli.commands.topic import topic_app
+from dimos.cli.commands.tuis import lcmspy, spy, top
+from dimos.cli.plugins import add_commands
+from dimos.cli.shell import shell
+from dimos.robot.all_blueprints import all_commands
+
+main = typer.Typer(
+    help="Dimensional CLI",
+    no_args_is_help=True,
+)
+
+SIMULATORS = ("mujoco", "dimsim")
+RECORDERS = ("sqlite", "mcap")
+
+# Flags with an optional value; bare `--flag` means the first choice.
+OPTIONAL_VALUE_FLAGS = {
+    "--simulation": SIMULATORS,
+    "--record": RECORDERS,
+}
+
+
+def normalize_argv(argv: list[str]) -> list[str]:
+    out: list[str] = []
+    for arg, nxt in zip(argv, [*argv[1:], None], strict=False):
+        out.append(arg)
+        choices = OPTIONAL_VALUE_FLAGS.get(arg)
+        if choices and nxt not in choices:
+            out.append(choices[0])
+    return out
+
+
+def cli_main() -> None:
+    sys.argv = normalize_argv(sys.argv)
+    main()
+
+
+main.callback()(create_dynamic_callback())  # type: ignore[no-untyped-call]
+# The packages put the tools for their hardware below this group.
+main.add_typer(
+    typer.Typer(help="Diagnose and configure robot hardware", no_args_is_help=True),
+    name="hardware",
+)
+main.command()(shell)
+main.add_typer(cache_app, name="cache")
+main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(run)
+main.command()(status)
+main.command()(stop)
+main.command("log")(log_cmd)
+main.add_typer(record_app, name="record")
+main.add_typer(host_app, name="host")
+main.command()(restart)
+main.command()(show_config)
+main.command(name="list")(list_blueprints)
+main.command()(graph)
+main.command()(docs)
+main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(spy)
+main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(lcmspy)
+main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(top)
+main.add_typer(topic_app, name="topic")
+
+from dimos.memory.cli.app import mem_app
+
+main.add_typer(mem_app, name="mem")
+
+# What the other packages bring, from their subcommands/ folders.
+add_commands(main, all_commands)
+
+if __name__ == "__main__":
+    cli_main()

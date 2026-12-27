@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "packages/*/docs/**"
       - "mkdocs.yml"
       - "pyproject.toml"
       - "uv.lock"
@@ -36,7 +37,7 @@ jobs:
       # so. Fetched by path: `lfs: true` on the checkout would also pull the robot
       # meshes and the DimSim scenes.
       - name: Fetch the LFS media the site needs
-        run: git lfs pull --include="docs/**,assets/readme/**" --exclude=""
+        run: git lfs pull --include="docs/**,packages/*/docs/**,assets/readme/**" --exclude=""
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
