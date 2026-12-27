@@ -41,7 +41,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
-from dimos.navigation.apriltag.sighting_clusterer import (
+from dimos.perception.apriltag_landmarks.sighting_clusterer import (
     STABLE_POSE_KEY,
     Detection,
     SightingClusterer,

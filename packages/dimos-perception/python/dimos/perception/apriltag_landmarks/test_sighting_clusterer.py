@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from dimos.navigation.apriltag.sighting_clusterer import (
+from dimos.perception.apriltag_landmarks.sighting_clusterer import (
     STABLE_POSE_KEY,
     SightingClusterer,
     SightingClustering,

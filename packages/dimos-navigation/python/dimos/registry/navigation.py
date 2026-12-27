@@ -19,7 +19,6 @@ all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {
-    "april-tags": "dimos.navigation.apriltag.module.AprilTags",
     "dan-holonomic-tc": "dimos.navigation.experimental.dannav.holonomic_tc.module.DanHolonomicTC",
     "dan-local-planner": "dimos.navigation.experimental.dannav.local_planner.module.DanLocalPlanner",
     "episode-driver": "dimos.navigation.bench.driver.EpisodeDriver",
@@ -45,8 +44,6 @@ all_commands: dict[str, str] = {
 # A module of a package that this one does not require, and that package.
 optional_imports: dict[str, str] = {
     "dimos.cloud.data": "app",
-    "dimos.perception.fiducial.marker_detection_stream_module": "dimos-perception",
-    "dimos.perception.fiducial.marker_tf_module": "dimos-perception",
     "dimos.simulation.scenes.mjcf": "dimos-simulation",
     "dimos.simulation.scenes.procedural": "dimos-simulation",
     "dimos.simulation.sensors.mujoco_raycaster": "dimos-simulation",
