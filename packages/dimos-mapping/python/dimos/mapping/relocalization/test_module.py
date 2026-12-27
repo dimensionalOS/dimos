@@ -686,6 +686,46 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     assert placed.points_f32().tolist() == [[3, 0, 0]]
 
 
+def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
+    import threading
+
+    from dimos.protocol.tf.tf import MultiTBuffer
+
+    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    buffer = MultiTBuffer()
+    waiting = threading.Event()
+
+    class WatchedBuffer:
+        def get(self, *args, **kwargs):
+            if kwargs.get("forward_tolerance"):
+                waiting.set()
+            return buffer.get(*args, **kwargs)
+
+        def dispose(self):
+            pass
+
+    m._tf = WatchedBuffer()
+
+    def pose(x, ts):
+        return Transform(
+            translation=Vector3(x, 0.0, 0.0), frame_id="map", child_frame_id="base_link", ts=ts
+        )
+
+    # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
+    buffer.receive_transform(pose(0.0, 99.95))
+    scan = PointCloud2.from_numpy(
+        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=100.0
+    )
+    placed = []
+    placing = threading.Thread(target=lambda: placed.append(m._place_scan(scan)))
+    placing.start()
+    waiting.wait()
+    buffer.receive_transform(pose(1.0, 100.0))
+    placing.join()
+
+    assert placed[0].points_f32().tolist() == [[1, 0, 0]]
+
+
 def test_clouds_without_a_transform_are_skipped(module):
     m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
     m._tf = SimpleNamespace(get=lambda *_, **__: None, dispose=lambda: None)
