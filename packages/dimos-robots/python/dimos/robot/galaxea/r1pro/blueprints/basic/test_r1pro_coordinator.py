@@ -25,7 +25,7 @@ def test_headless_coordinator_loads_without_viewer_teleop(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "dimos.visualization.rerun.websocket_server", None)
 
     definitions = runpy.run_path(str(Path(__file__).with_name("r1pro_coordinator.py")))
-    blueprint = definitions["r1pro_coordinator"].solidify()
+    blueprint = definitions["_r1pro_coordinator"].solidify()
 
     assert definitions["R1ProCoordinator"] in [atom.module for atom in blueprint.active_blueprints]
     assert all(port != "tele_cmd_vel" for _, port in blueprint.remapping_map)
