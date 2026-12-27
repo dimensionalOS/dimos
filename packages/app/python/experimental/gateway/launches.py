@@ -598,16 +598,14 @@ def find_launch_run_id() -> None:
 
     The run registers only once every module started: this makes its log readable from its first line, and kept if it fails.
     """
-    record = _record()
-    if record is None or record.get("run_id") or not is_launched_process(record):
-        return
-    # the scan is slow, so it runs unlocked; the save re-reads under the lock, so it never overwrites what /active saved meanwhile
-    log_dir = open_run_log_dir(int(record["pid"]))
-    if log_dir is None:
-        return
+    # under the lock, so stop() can't kill the launch mid-scan and leave it without its log
     with _lock:
+        record = _record()
+        if record is None or record.get("run_id") or not is_launched_process(record):
+            return
+        log_dir = open_run_log_dir(int(record["pid"]))
         fresh = _record()
-        if fresh is None or fresh["pid"] != record["pid"] or fresh.get("run_id"):
+        if log_dir is None or fresh is None or fresh["pid"] != record["pid"] or fresh.get("run_id"):
             return
         _save({**fresh, "run_id": log_dir.name, "log_dir": str(log_dir)})
 
@@ -620,11 +618,15 @@ def current_launch() -> dict[str, Any] | None:
     pid = int(record["pid"])
     entry = next((run for run in registry_runs() if int(run["pid"]) == pid), None)
     if entry and not record.get("ever_ran"):
-        # its own dimos says where the run logs; saved under the lock from a fresh read, as find_launch_run_id saves
         with _lock:
-            record = _record() or record
-            record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
-            _save(record)
+            fresh = _record()
+            # a relaunch replaced the record meanwhile: the entry is the old run's, so read the new one afresh
+            if fresh is None or int(fresh["pid"]) != pid:
+                return current_launch()
+            # its own dimos says where the run logs
+            fresh.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
+            _save(fresh)
+            record = fresh
     running = is_launched_process(record)
     stopping = bool(record.get("stopping"))
     if running and (stopping or (record.get("ever_ran") and not entry)):

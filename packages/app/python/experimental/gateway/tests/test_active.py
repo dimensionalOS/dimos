@@ -1164,3 +1164,21 @@ def test_a_run_id_found_in_the_log_never_overwrites_what_active_saved(
     record = launches._record()
     assert record is not None
     assert (record["run_id"], record["ever_ran"]) == ("registered", True)
+
+
+def test_a_relaunch_during_active_keeps_the_old_runs_log_off_the_new_launch(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_pid, new_pid = os.getpid(), os.getppid()
+    launches._save({"pid": old_pid, "blueprint": "demo", "started_at": 1.0})
+
+    def registry_during_a_relaunch() -> list[dict[str, Any]]:
+        # the relaunch replaces the record while /active still holds the old run's entry
+        launches._save({"pid": new_pid, "blueprint": "demo", "started_at": 2.0})
+        return [{"pid": old_pid, "run_id": "old-run", "log_dir": str(home)}]
+
+    monkeypatch.setattr(launches, "registry_runs", registry_during_a_relaunch)
+    launches.current_launch()
+    record = launches._record()
+    assert record is not None
+    assert (record["pid"], record.get("run_id"), record.get("ever_ran")) == (new_pid, None, None)
