@@ -117,7 +117,7 @@ impl GscPgo {
         for candidate in candidates.iter().filter(|c| c.match_time.is_finite()) {
             let Some(keyframe) = self
                 .keyframe_at(candidate.match_time)
-                .filter(|&k| k < self.newest_closure_target(query))
+                .filter(|&k| k <= self.newest_closure_target(query))
             else {
                 continue;
             };

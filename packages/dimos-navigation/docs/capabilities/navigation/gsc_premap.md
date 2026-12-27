@@ -63,7 +63,8 @@ The pictures show the `mid360-pointlio` blueprint. Your blueprint needs the `gsc
 [Add GSC to a blueprint](#add-gsc-to-a-blueprint)).
 
 If the blueprint is already running, you can pick **GscPGO** in the module list instead and change its config
-there. Desktop restarts just that module.
+there. Desktop restarts just that module. Restart **ScanContext** after it too, so it drops the old map and the
+old run's keyframes.
 
 ### 5. Watch it relocalize
 

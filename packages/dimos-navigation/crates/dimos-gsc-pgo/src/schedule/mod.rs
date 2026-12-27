@@ -254,22 +254,24 @@ impl GscPgo {
                 .max_by(f64::total_cmp)
                 .unwrap_or(f64::NAN)
         };
-        let c = &self.config;
+        let config = &self.config;
         let groups: [ProfileGroup; 8] = [
             (
                 "fast_match",
                 vec![
                     (
                         "fast_match_scans_fixed_overhead",
-                        c.deterministic_config.fast_match_scans_fixed_overhead,
+                        config.deterministic_config.fast_match_scans_fixed_overhead,
                     ),
                     (
                         "fast_match_scans_per_point",
-                        c.deterministic_config.fast_match_scans_per_point,
+                        config.deterministic_config.fast_match_scans_per_point,
                     ),
                     (
                         "fast_match_scans_per_source_point",
-                        c.deterministic_config.fast_match_scans_per_source_point,
+                        config
+                            .deterministic_config
+                            .fast_match_scans_per_source_point,
                     ),
                 ],
             ),
@@ -277,7 +279,8 @@ impl GscPgo {
                 "look_alike_count",
                 vec![(
                     "look_alike_count_scans_per_place_check",
-                    c.deterministic_config
+                    config
+                        .deterministic_config
                         .look_alike_count_scans_per_place_check,
                 )],
             ),
@@ -286,15 +289,19 @@ impl GscPgo {
                 vec![
                     (
                         "verification_scans_fixed_overhead",
-                        c.deterministic_config.verification_scans_fixed_overhead,
+                        config
+                            .deterministic_config
+                            .verification_scans_fixed_overhead,
                     ),
                     (
                         "verification_scans_per_round",
-                        c.deterministic_config.verification_scans_per_round,
+                        config.deterministic_config.verification_scans_per_round,
                     ),
                     (
                         "verification_scans_per_round_point",
-                        c.deterministic_config.verification_scans_per_round_point,
+                        config
+                            .deterministic_config
+                            .verification_scans_per_round_point,
                     ),
                 ],
             ),
@@ -303,11 +310,11 @@ impl GscPgo {
                 vec![
                     (
                         "solve_scans_scale",
-                        c.deterministic_config.solve_scans_scale,
+                        config.deterministic_config.solve_scans_scale,
                     ),
                     (
                         "solve_closure_free_scans_scale",
-                        c.deterministic_config.solve_closure_free_scans_scale,
+                        config.deterministic_config.solve_closure_free_scans_scale,
                     ),
                 ],
             ),
@@ -315,7 +322,7 @@ impl GscPgo {
                 "merge",
                 vec![(
                     "merge_scans_per_keyframe",
-                    c.deterministic_config.merge_scans_per_keyframe,
+                    config.deterministic_config.merge_scans_per_keyframe,
                 )],
             ),
             (
@@ -323,15 +330,15 @@ impl GscPgo {
                 vec![
                     (
                         "pressure_scans_fixed_overhead",
-                        c.deterministic_config.pressure_scans_fixed_overhead,
+                        config.deterministic_config.pressure_scans_fixed_overhead,
                     ),
                     (
                         "pressure_scans_per_keyframe",
-                        c.deterministic_config.pressure_scans_per_keyframe,
+                        config.deterministic_config.pressure_scans_per_keyframe,
                     ),
                     (
                         "pressure_scans_per_closure",
-                        c.deterministic_config.pressure_scans_per_closure,
+                        config.deterministic_config.pressure_scans_per_closure,
                     ),
                 ],
             ),
@@ -340,11 +347,13 @@ impl GscPgo {
                 vec![
                     (
                         "commonality_scans_fixed_overhead",
-                        c.deterministic_config.commonality_scans_fixed_overhead,
+                        config.deterministic_config.commonality_scans_fixed_overhead,
                     ),
                     (
                         "commonality_scans_per_buffer_loop",
-                        c.deterministic_config.commonality_scans_per_buffer_loop,
+                        config
+                            .deterministic_config
+                            .commonality_scans_per_buffer_loop,
                     ),
                 ],
             ),
@@ -353,15 +362,15 @@ impl GscPgo {
                 vec![
                     (
                         "zip_scans_fixed_overhead",
-                        c.deterministic_config.zip_scans_fixed_overhead,
+                        config.deterministic_config.zip_scans_fixed_overhead,
                     ),
                     (
                         "zip_scans_per_keyframe",
-                        c.deterministic_config.zip_scans_per_keyframe,
+                        config.deterministic_config.zip_scans_per_keyframe,
                     ),
                     (
                         "zip_scans_per_closure",
-                        c.deterministic_config.zip_scans_per_closure,
+                        config.deterministic_config.zip_scans_per_closure,
                     ),
                 ],
             ),

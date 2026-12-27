@@ -81,6 +81,7 @@ fn a_true_closure_closes_the_drift_and_a_false_one_is_rejected() {
         &SolveConfig {
             covariance_tip: None,
             gnc_inlier_probability: 0.95,
+            gnc_mu_growth: 1.4,
             gnc_bent_state: GncBentState::Rc4,
             evidence_core: false,
             learned_evidence: true,
@@ -148,6 +149,7 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
     let config = SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.95,
+        gnc_mu_growth: 1.4,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,
@@ -260,6 +262,7 @@ fn look_alike_square() -> (Vec<f64>, f64, f64) {
         &SolveConfig {
             covariance_tip: None,
             gnc_inlier_probability: 0.95,
+            gnc_mu_growth: 1.4,
             gnc_bent_state: GncBentState::Rc4,
             evidence_core: false,
             learned_evidence: true,
@@ -357,6 +360,7 @@ fn closures_agree_around_a_drifting_cycle() {
     let config = SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.99,
+        gnc_mu_growth: 1.4,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,

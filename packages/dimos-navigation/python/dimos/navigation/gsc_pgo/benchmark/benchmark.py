@@ -42,9 +42,12 @@ CRATES = HERE.parents[4] / "crates"
 CRATE = CRATES / "dimos-gsc-pgo"
 SCAN_CONTEXT_CRATE = CRATES / "dimos-scan-context"
 RECORDINGS = {
-    r["name"]: r for r in json.loads((HERE / "recordings.json").read_text())["recordings"]
+    recording["name"]: recording
+    for recording in json.loads((HERE / "recordings.json").read_text())["recordings"]
 }
 DEFAULT_TIMING = "mac"
+# what a run writes besides its a.* files
+RUN_OUTPUTS = ("solve.jsonl", "summary.json", "overshoots.jsonl", "scan_context.json", "run.log")
 # every run: the outputs the replay page reads
 FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
 
@@ -121,7 +124,8 @@ def dataset(name: str, overrides: dict[str, Path], data_dir: Path) -> Path | Non
     if not out.is_file():
         logger.info(f"{name}: pulling {upload} -> {out} (needs `dimos login`)")
         # the app package's command, which dimos-navigation can't import
-        subprocess.run(["dimos", "data", "pull", upload, "--dest", str(out)], check=True)
+        dimos = Path(sys.executable).with_name("dimos")
+        subprocess.run([str(dimos), "data", "pull", upload, "--dest", str(out)], check=True)
     return out
 
 
@@ -161,10 +165,11 @@ def run_one(
     stationary_tail_s: float,
     nondeterministic: bool = False,
     extra_args: tuple[str, ...] = (),
-) -> None:
-    # a map dir holds one run: a previous run's outputs must not be scored as this one's
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+) -> int:
+    # a previous run's outputs must not be scored as this one's (other files, such as a --db inside, stay)
+    for old_output in [*out.glob("a.*"), *(out / name for name in RUN_OUTPUTS)]:
+        old_output.unlink(missing_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(config, indent=1) + "\n")
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
@@ -178,6 +183,7 @@ def run_one(
     summary = {"recording": recording["name"], "timing": timing, "returncode": result.returncode}
     (out / "summary.json").write_text(json.dumps(summary | {"command": command}, indent=1) + "\n")
     logger.info(f"{out}: exit {result.returncode}")
+    return result.returncode
 
 
 def takes_scan_context(pgo_eval: Path) -> bool:
@@ -236,8 +242,10 @@ def run(args: argparse.Namespace) -> None:
                     )
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda job: run_one(*job), jobs))
+        exit_codes = list(pool.map(lambda job: run_one(*job), jobs))
     score(argparse.Namespace(**vars(args), write=None))
+    if failed := sum(code != 0 for code in exit_codes):
+        sys.exit(f"{failed} of {len(jobs)} replays failed (see their run.log)")
 
 
 def parse_dbs(pairs: list[str]) -> dict[str, Path]:
@@ -308,14 +316,16 @@ def print_table(scores: dict[str, Any]) -> None:
             entry = entry.get(key) if isinstance(entry, dict) else None
         return "-" if entry is None else str(entry)
 
-    print(f"{'map':24} {'side':5}" + "".join(f"{h:>11}" for h in [*columns, "overshoots"]))
+    print(
+        f"{'map':24} {'side':5}" + "".join(f"{header:>11}" for header in [*columns, "overshoots"])
+    )
     for key in sorted(scores, key=lambda k: (k.split("/", 1)[1], k)):
         entry = scores[key]
         overshoots = sum(o for o, _ in (entry["summary"].get("overshoots") or {}).values())
         side, name = key.split("/", 1)
         print(
             f"{name:24} {side:5}"
-            + "".join(f"{cell(entry, p):>11}" for p in columns.values())
+            + "".join(f"{cell(entry, path):>11}" for path in columns.values())
             + f"{overshoots:>11}"
         )
 
@@ -358,62 +368,64 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    r = commands.add_parser("run", help="run pgo-eval over the recordings, then score")
-    r.add_argument("--out", type=Path, required=True, help="output dir")
-    r.add_argument(
+    run_parser = commands.add_parser("run", help="run pgo-eval over the recordings, then score")
+    run_parser.add_argument("--out", type=Path, required=True, help="output dir")
+    run_parser.add_argument(
         "--recordings", default="all", help="comma-separated names from recordings.json, or all"
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--binary", help="candidate pgo-eval (default: this working tree's, see --build)"
     )
-    r.add_argument("--rev", help="candidate git rev, built once into the cache")
-    r.add_argument("--build", action="store_true", help="build this working tree's pgo-eval first")
-    r.add_argument("--base", help="base git rev, built once into the cache")
-    r.add_argument("--base-binary", help="base pgo-eval path")
-    r.add_argument(
+    run_parser.add_argument("--rev", help="candidate git rev, built once into the cache")
+    run_parser.add_argument(
+        "--build", action="store_true", help="build this working tree's pgo-eval first"
+    )
+    run_parser.add_argument("--base", help="base git rev, built once into the cache")
+    run_parser.add_argument("--base-binary", help="base pgo-eval path")
+    run_parser.add_argument(
         "--config",
         default="",
         help="settings laid over config.json (json object or file), both sides",
     )
-    r.add_argument("--base-config", help="settings for the base instead of --config")
-    r.add_argument(
+    run_parser.add_argument("--base-config", help="settings for the base instead of --config")
+    run_parser.add_argument(
         "--timing",
         help="deterministic_config estimates: mac, jetson or a json file (default: each "
         "recording's `timings`, else mac); a timing other than mac runs in <map>_<timing>/",
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--base-timing",
         help="timing for the base instead of --timing (an older rev's own fields; mac=FILE,jetson=FILE "
         "keeps each recording's timings)",
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--db", action="append", default=[], metavar="NAME=PATH", help="use this db for a recording"
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--data-dir",
         type=Path,
         default=CACHE_DIR / "gsc_benchmark",
         help="where cloud recordings are pulled to (default: the dimos cache)",
     )
-    r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
-    r.add_argument(
+    run_parser.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
+    run_parser.add_argument(
         "--stationary-tail-s",
         type=float,
         default=3600.0,
         help="seconds of the robot standing still after the recording, so pending solves land (default an hour)",
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--nondeterministic",
         action="store_true",
         help="simulate a real robot running as fast as possible: scans at their recorded times (1x real time), every job "
         "on the real worker pools with no holds (mode fast); not reproducible run to run; the stationary tail runs until "
         "the pipeline is idle",
     )
-    r.add_argument(
+    run_parser.add_argument(
         "--only-timing",
         help="comma-separated timing names (mac, jetson): of each recording's own timings, run only these",
     )
-    add_score_flags(r)
+    add_score_flags(run_parser)
     s = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
     s.add_argument("out", type=Path)
     s.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")

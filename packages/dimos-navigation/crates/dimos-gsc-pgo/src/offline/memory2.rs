@@ -231,9 +231,9 @@ impl Rigid {
     }
 
     pub fn is_identity(&self) -> bool {
-        let r = &self.rotation;
-        let i = mat3::identity();
-        (0..3).all(|a| (0..3).all(|b| (r[a][b] - i[a][b]).abs() < IDENTITY_TOLERANCE))
+        let rotation = &self.rotation;
+        let identity = mat3::identity();
+        (0..3).all(|a| (0..3).all(|b| (rotation[a][b] - identity[a][b]).abs() < IDENTITY_TOLERANCE))
             && mat3::norm(&self.translation) < IDENTITY_TOLERANCE
     }
 }

@@ -151,35 +151,57 @@ fn main() {
             .unwrap();
         let stated: [[f64; 2]; 4] =
             serde_json::from_value(last["odometry_error_estimate"].clone()).unwrap();
-        let mut c = config.clone();
+        let mut stated_config = config.clone();
         [
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .xy_per_sqrt_m,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .xy_per_sqrt_rad,
         ] = stated[0];
         [
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .z_per_sqrt_m,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .z_per_sqrt_rad,
         ] = stated[1];
         [
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .yaw_per_sqrt_m,
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .yaw_per_sqrt_rad,
         ] = stated[2];
         [
-            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-            c.robot_calibration
+            stated_config
+                .robot_calibration
+                .odometry_error_estimate
+                .tilt_per_sqrt_m,
+            stated_config
+                .robot_calibration
                 .odometry_error_estimate
                 .tilt_per_sqrt_rad,
         ] = stated[3];
-        let odometry = odometry_edges(&c);
+        let odometry = odometry_edges(&stated_config);
         let span = 2 * half;
         let between = |a: usize, b: usize| -> [f64; 6] {
-            let mut v = [0.0; 6];
-            for e in &odometry[a.min(b)..a.max(b)] {
-                for (sum, variance) in v.iter_mut().zip(e.variances) {
+            let mut variance_sum = [0.0; 6];
+            for edge in &odometry[a.min(b)..a.max(b)] {
+                for (sum, variance) in variance_sum.iter_mut().zip(edge.variances) {
                     *sum += variance;
                 }
             }
-            v
+            variance_sum
         };
         for i in 0..closures.len() {
             for j in i + 1..closures.len() {
@@ -200,20 +222,27 @@ fn main() {
                     mat3::mat_mul(&source_i.0, &step_r),
                     mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)),
                 );
-                let d = dimos_gsc_pgo::solve::residuals::edge_residual(
+                let residual = dimos_gsc_pgo::solve::residuals::edge_residual(
                     b,
                     (&tj.0, &tj.1),
                     (&source_j.0, &source_j.1),
                 );
-                let (ca, cb) = (a.covariance(), b.covariance());
+                let (covariance_a, covariance_b) = (a.covariance(), b.covariance());
                 let fit: Vec<Vec<f64>> = (0..6)
-                    .map(|r| (0..6).map(|q| ca[r][q] + cb[r][q]).collect())
+                    .map(|r| {
+                        (0..6)
+                            .map(|q| covariance_a[r][q] + covariance_b[r][q])
+                            .collect()
+                    })
                     .collect();
-                let (vs, vt) = (between(a.to, b.to), between(a.from, b.from));
-                let odo: Vec<f64> = (0..6).map(|k| vs[k] + vt[k]).collect();
+                let (source_variance, target_variance) =
+                    (between(a.to, b.to), between(a.from, b.from));
+                let odo: Vec<f64> = (0..6)
+                    .map(|k| source_variance[k] + target_variance[k])
+                    .collect();
                 println!(
                     "{{\"i\":{i},\"j\":{j},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}",
-                    d,
+                    residual,
                     fit,
                     odo,
                     rho(a, b)
