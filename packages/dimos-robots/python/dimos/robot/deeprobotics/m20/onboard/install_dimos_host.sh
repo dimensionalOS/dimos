@@ -141,25 +141,26 @@ else
 fi
 as_root systemctl daemon-reload
 as_root systemctl enable "$wanted" >/dev/null 2>&1
-# AOS: the controller lies a standing robot down and stops before the router restarts under it, not on a stale IMU
-if [ "$name" = aos ]; then
-    as_root systemctl stop m20-controller.service m20-imu.service >/dev/null 2>&1 || true
-fi
-# A Host reads its revision once at start, so a re-sync restarts it.
-as_root systemctl restart "$wanted"
-echo "$wanted: $(systemctl is-active "$wanted")"
 # AOS: the M20 controller and its body IMU as services in rl_deploy's and yesense_node's place, so a run stopping leaves the robot held and charging; off in vendor mode
+m20_services=
 if [ "$name" = aos ]; then
     if systemctl is-active -q rl_deploy.service; then
         as_root systemctl disable --now m20-controller.service m20-imu.service >/dev/null 2>&1 || true
     else
-        # with no arguments it keeps the controller settings it was last installed with
+        # built while the old services hold the robot (a failed build leaves them running), with the last install's settings
         as_root bash packages/dimos-robots/crates/dimos-m20-controller/service/install.sh
-        as_root systemctl enable m20-imu.service m20-controller.service >/dev/null 2>&1
-        # this revision's services (stopped above, before the router restarted)
-        as_root systemctl restart m20-imu.service m20-controller.service
-        echo "m20-imu.service: $(systemctl is-active m20-imu.service), m20-controller.service: $(systemctl is-active m20-controller.service)"
+        # the controller lies a standing robot down and stops before the router restarts under it, not on a stale IMU
+        as_root systemctl stop m20-controller.service m20-imu.service >/dev/null 2>&1 || true
+        m20_services=1
     fi
+fi
+# A Host reads its revision once at start, so a re-sync restarts it.
+as_root systemctl restart "$wanted"
+echo "$wanted: $(systemctl is-active "$wanted")"
+if [ -n "$m20_services" ]; then
+    as_root systemctl enable m20-imu.service m20-controller.service >/dev/null 2>&1
+    as_root systemctl start m20-imu.service m20-controller.service
+    echo "m20-imu.service: $(systemctl is-active m20-imu.service), m20-controller.service: $(systemctl is-active m20-controller.service)"
 fi
 REMOTE
 }

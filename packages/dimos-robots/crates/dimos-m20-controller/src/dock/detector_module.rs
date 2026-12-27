@@ -83,6 +83,9 @@ pub struct M20DockDetector {
     /// charge_manager.toml's text
     #[output(encode = std_msgs::String::encode)]
     charge_manager_config: Output<std_msgs::String>,
+    /// asks the controller for dock_state and body_height, which it sends only on change, once this module listens
+    #[output(encode = std_msgs::String::encode)]
+    state_request: Output<std_msgs::String>,
     #[config]
     config: Config,
     detector: Option<Detector>,
@@ -176,6 +179,12 @@ pub fn pose_message(header: &Header, frame_id: &str, x: f64, y: f64, yaw: f64) -
 
 impl M20DockDetector {
     async fn start(&mut self) {
+        let request = std_msgs::String {
+            data: String::new(),
+        };
+        if let Err(error) = self.state_request.publish(&request).await {
+            warn!(%error, "cannot ask the controller for its docking status and body height");
+        }
         let cfg = match crate::module::load_controller_config(&self.config.controller_config) {
             Ok(cfg) => cfg,
             Err(error) => {

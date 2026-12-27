@@ -254,3 +254,16 @@ def test_a_reader_joining_the_run_late_gets_the_on_change_outputs_again(
     late = requests.mark()
     _inbox(run["body_height"], cleanup)
     requests.wait_for(lambda request: True, since=late)
+
+
+def test_a_reader_asking_in_the_run_reaches_the_service(
+    fake_service: _FakeService, cleanup: ExitStack
+) -> None:
+    """The dock detector asks for dock_state and body_height when it starts; a reader joining an already-read key needs that."""
+    requests = fake_service.inbox["state_request"]
+    run = _run_transports(cleanup)
+    _start_client(run, cleanup)
+    asked = requests.mark()
+    _wait_matched(run["state_request"])
+    run["state_request"].publish(String(""))
+    requests.wait_for(lambda request: True, since=asked)

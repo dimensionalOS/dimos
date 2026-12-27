@@ -123,6 +123,9 @@ class M20ControllerClient(M20ControllerApi, Module):
 
     config: M20ControllerClientConfig
 
+    # a reader in the run (the dock detector) asking for the on-change outputs, passed on to the service
+    state_request: In[String]
+
     @rpc
     def start(self) -> None:
         inputs, outputs = ports()
@@ -257,7 +260,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.build:
         # only the build: starting the module would open the motor bus or UART beside the running service
         cwd, executable = config.resolve_paths()
-        if config.build_command is not None and not Path(executable).exists():
+        # as NativeModule builds: when the binary is missing, or a rebuild is asked for (auto_build, BUILD_NATIVE)
+        rebuild = config.auto_build or config.g.build_native
+        if config.build_command is not None and (rebuild or not Path(executable).exists()):
             config.require_nix()
             subprocess.run(
                 config.build_command,
