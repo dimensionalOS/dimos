@@ -83,7 +83,14 @@ DEFAULT_THREAD_JOIN_TIMEOUT = 2.0
 # Wait separately for a worker to acknowledge shutdown and to finish cleanup.
 WORKER_RESPONSE_TIMEOUT = 10.0
 # Hardware shutdown can require a pending 20 s motor command followed by 20 s to power off.
+# The stop() of one module that is unloaded gets the same time.
 WORKER_SHUTDOWN_TIMEOUT = 50.0
+# A worker that leaves a request without a reply for this long is killed. Long, because a
+# native call that keeps the interpreter lock can hold up an honest worker for many seconds.
+WORKER_REQUEST_TIMEOUT = 60.0
+# A deploy imports the module and runs its constructor, which can download a model. It gets
+# the time that the RPC to start() gets.
+WORKER_DEPLOY_TIMEOUT = 1200.0
 # Cover both worker waits plus escalation and coordinator cleanup before killing the run.
 RUN_SHUTDOWN_TIMEOUT = WORKER_RESPONSE_TIMEOUT + WORKER_SHUTDOWN_TIMEOUT + 10.0
 

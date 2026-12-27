@@ -41,6 +41,7 @@ from dimos.core.coordination.worker_watcher import (
 )
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
+from dimos.core.modules.faults import SlowStop
 from dimos.core.run_state import RunState, WorkerState
 from dimos.utils.testing.waiting import wait_until
 
@@ -148,6 +149,32 @@ def test_a_killed_worker_is_logged_and_listed(
     assert listed.exit is not None
     assert (listed.exit.code, listed.exit.signal) == (-signal.SIGKILL, "SIGKILL")
     assert listed.model_copy(update={"exit": None}) == running
+
+
+def test_a_worker_killed_for_a_missed_deadline_is_logged_with_the_reason(
+    manager: WorkerManagerPython,
+    state_dir: Path,
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_SHUTDOWN_TIMEOUT", 0.5)
+    proxy = manager.deploy(SlowStop, global_config, {"stop_seconds": 1e6})
+    request.addfinalizer(proxy.stop_rpc_client)
+
+    with capture_logs() as logs:
+        with pytest.raises(TimeoutError, match="was killed"):
+            manager.undeploy(proxy)
+        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+
+    [death] = _deaths(logs)
+    assert (death["signal"], death["modules"]) == ("SIGKILL", ["SlowStop"])
+    assert death["hint"] == (
+        "The coordinator killed it: no answer to UndeployModuleRequest for SlowStop within 0.5 s"
+    )
+    # The worker stays, and is listed as dead, until its module is unloaded.
+    wait_until(lambda: any(worker.exit for worker in _listed(state_dir) or []), timeout=5)
+    [listed] = _listed(state_dir) or []
+    assert listed.modules == ["SlowStop"]
 
 
 def test_an_exit_that_was_asked_for_is_not_a_death(
@@ -334,6 +361,7 @@ class _Orphan:
     sentinel: int
     worker_id: int = 7
     exit_code: int = 255
+    kill_reason: str | None = None
     instance_names: list[str] = field(default_factory=lambda: ["orphan"])
 
     @property

@@ -13,18 +13,24 @@
 # limitations under the License.
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 import multiprocessing
-from multiprocessing.connection import Connection
+from multiprocessing.connection import Connection, wait
 import os
 import signal
+import socket
+import struct
 import sys
 import threading
+import time
 import traceback
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import (
     DEFAULT_THREAD_JOIN_TIMEOUT,
+    WORKER_DEPLOY_TIMEOUT,
+    WORKER_REQUEST_TIMEOUT,
     WORKER_RESPONSE_TIMEOUT,
     WORKER_SHUTDOWN_TIMEOUT,
 )
@@ -57,6 +63,12 @@ if TYPE_CHECKING:
     from dimos.core.module import ModuleBase
 
 logger = setup_logger()
+
+# The tests look for this event in the log of a run.
+WORKER_UNRESPONSIVE = "Worker did not answer in time, killing it"
+
+# How often a wait for a reply checks the PID of a worker that outlived the forkserver.
+_EXIT_POLL_PERIOD_S = 1.0
 
 
 def _send(conn: Connection, message: Any) -> None:
@@ -118,46 +130,33 @@ class Actor:
 
     def __init__(
         self,
-        conn: Connection | None,
+        worker: PythonWorker | None,
         module_class: type[ModuleBase] | None,
         worker_id: int,
         module_id: int = 0,
-        lock: threading.Lock | None = None,
     ) -> None:
-        self._conn = conn
+        self._worker = worker
         self._cls = module_class
         self._worker_id = worker_id
         self._module_id = module_id
-        self._lock = lock
 
     def cbor_encode(self) -> dict[str, int]:
         """Only the ids cross a process boundary.
 
-        The connection and the lock cannot, and the class would make every
-        receiving process import the module and its dependencies; nothing reads
-        it off an actor that crossed a process boundary.
+        The worker cannot, and the class would make every receiving process
+        import the module and its dependencies; nothing reads it off an actor
+        that crossed a process boundary.
         """
         return {"worker_id": self._worker_id, "module_id": self._module_id}
 
     @classmethod
     def cbor_decode(cls, data: dict[str, int]) -> Actor:
-        return cls(None, None, data["worker_id"], data["module_id"], None)
+        return cls(None, None, data["worker_id"], data["module_id"])
 
     def _send_request_to_worker(self, request: WorkerRequest) -> Any:
-        if self._conn is None:
+        if self._worker is None:
             raise RuntimeError("Actor connection not available - cannot send requests")
-        # Encode and decode outside the lock: an unencodable argument raises to the
-        # caller, and a large result is decoded, without holding up the other modules
-        # on this worker.
-        payload = encode(request)
-        if self._lock is not None:
-            with self._lock:
-                self._conn.send_bytes(payload)
-                reply = self._conn.recv_bytes()
-        else:
-            self._conn.send_bytes(payload)
-            reply = self._conn.recv_bytes()
-        response: WorkerResponse = decode(reply)
+        response = self._worker.send_request(request, WORKER_REQUEST_TIMEOUT)
         if response.error:
             if "AttributeError" in response.error:  # TODO: better error handling
                 raise AttributeError(response.error)
@@ -220,6 +219,8 @@ class PythonWorker:
         self._worker_id: int = _worker_ids.next()
         self.dedicated: bool = False
         self._console_off = False
+        # Why the coordinator killed the worker, if it did.
+        self.kill_reason: str | None = None
 
     @property
     def module_count(self) -> int:
@@ -318,6 +319,13 @@ class PythonWorker:
         self._console_off = console_off
         ctx = get_forkserver_context()
         parent_conn, child_conn = ctx.Pipe()
+        # A wait for the reply has a deadline. This one is for a write that the worker does
+        # not take and for a reply that stops halfway: both then raise BlockingIOError.
+        seconds = int(WORKER_REQUEST_TIMEOUT)
+        stall = struct.pack("ll", seconds, int((WORKER_REQUEST_TIMEOUT - seconds) * 1e6))
+        with socket.socket(fileno=os.dup(parent_conn.fileno())) as pipe:
+            pipe.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, stall)
+            pipe.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, stall)
         self._conn = parent_conn
 
         self._process = ctx.Process(
@@ -356,27 +364,20 @@ class PythonWorker:
                     conn = self._conn
                     self._sending_deployment = True
                     try:
-                        conn.send_bytes(payload)
+                        self._write_request(conn, payload, request)
                         self._instance_names[module_id] = (
                             kwargs.get("instance_name") or module_class.__name__
                         )
                     finally:
                         self._sending_deployment = False
-                    # A forked descendant can hold the pipe open after a crash.
-                    # Check once more for a buffered reply after observing death.
-                    while not conn.poll(0.1):
-                        if (
-                            self.has_exited
-                            and not is_pid_alive(self.started_pid)
-                            and not conn.poll()
-                        ):
-                            raise EOFError
-                    response: WorkerResponse = _recv(conn)
+                    response: WorkerResponse = decode(
+                        self._wait_for_reply(conn, request, WORKER_DEPLOY_TIMEOUT)
+                    )
                     if response.error:
                         del self._instance_names[module_id]
                         raise RuntimeError(f"Failed to deploy module: {response.error}")
 
-            actor = Actor(conn, module_class, self._worker_id, module_id, self._lock)
+            actor = Actor(self, module_class, self._worker_id, module_id)
             actor.set_ref(actor).result()
 
             self._modules[module_id] = actor
@@ -390,23 +391,100 @@ class PythonWorker:
         finally:
             self._reserved = max(0, self._reserved - 1)
 
-    def undeploy_module(self, module_id: int) -> None:
-        """Stop and remove a single module from the worker process."""
+    def send_request(self, request: WorkerRequest, timeout: float) -> WorkerResponse:
+        """Send a request and wait `timeout` seconds for the reply.
+
+        Raises EOFError at once if the worker stops first. A worker that does not answer in
+        time is killed, and the call raises TimeoutError.
+        """
+        # Encode and decode outside the lock: an unencodable argument raises to the
+        # caller, and a large result is decoded, without holding up the other modules
+        # on this worker.
+        payload = encode(request)
         with self._lock:
             if self._conn is None:
                 raise RuntimeError("Worker process not started")
-            # Only a confirmed exit permits removal without a teardown reply.
-            # The child may exit before or during this request.
-            if not self.has_exited:
-                try:
-                    _send(self._conn, UndeployModuleRequest(module_id=module_id))
-                    response: WorkerResponse = _recv(self._conn)
-                except (BrokenPipeError, EOFError, ConnectionResetError):
-                    if not self.has_exited:
-                        raise
-                else:
-                    if response.error:
-                        raise RuntimeError(f"Failed to undeploy module: {response.error}")
+            self._write_request(self._conn, payload, request)
+            reply = self._wait_for_reply(self._conn, request, timeout)
+        response: WorkerResponse = decode(reply)
+        return response
+
+    def _write_request(self, conn: Connection, payload: bytes, request: WorkerRequest) -> None:
+        try:
+            conn.send_bytes(payload)
+        except BlockingIOError:
+            raise self._kill_unresponsive(request, WORKER_REQUEST_TIMEOUT) from None
+
+    def _wait_for_reply(self, conn: Connection, request: WorkerRequest, timeout: float) -> bytes:
+        """Wait for the reply, the exit of the worker and the deadline in one call."""
+        deadline = time.monotonic() + timeout
+        # The sentinel is ready once the worker exited. It also is once the forkserver did,
+        # and the worker can outlive that.
+        watched: list[Any] = [conn, self._sentinel]
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                ready = wait(watched, min(max(remaining, 0.0), _EXIT_POLL_PERIOD_S))
+                if conn in ready:
+                    return conn.recv_bytes()
+                if not is_pid_alive(self.started_pid):
+                    # A forked descendant can hold the pipe open after a crash, so no end
+                    # of the pipe follows the last reply.
+                    if conn.poll():
+                        return conn.recv_bytes()
+                    raise EOFError
+                if remaining <= 0:
+                    raise self._kill_unresponsive(request, timeout)
+                if ready:
+                    # The forkserver is gone. Only the PID tells when the worker exits.
+                    watched = [conn]
+        except BlockingIOError:
+            # The reply stopped halfway.
+            raise self._kill_unresponsive(request, WORKER_REQUEST_TIMEOUT) from None
+        except EOFError:
+            # It exited, or it closed the pipe to stop its modules after a SIGTERM.
+            raise EOFError(
+                f"Worker {self._worker_id} stopped before it answered {type(request).__name__}"
+            ) from None
+
+    def _kill_unresponsive(self, request: WorkerRequest, timeout: float) -> TimeoutError:
+        """Kill the worker, because its replies would be out of step from now on."""
+        what = type(request).__name__
+        module = self._instance_names.get(getattr(request, "module_id", -1))
+        if module is not None:
+            what += f" for {module}"
+        self.kill_reason = f"no answer to {what} within {timeout:g} s"
+        logger.error(
+            WORKER_UNRESPONSIVE,
+            worker_id=self._worker_id,
+            pid=self.started_pid,
+            request=what,
+            timeout=timeout,
+            modules=list(self._instance_names.values()),
+        )
+        with suppress(ProcessLookupError):
+            os.kill(self.started_pid, signal.SIGKILL)
+        # The caller finds the worker dead, so its next request does not go to it.
+        wait([self._sentinel], DEFAULT_THREAD_JOIN_TIMEOUT)
+        return TimeoutError(
+            f"Worker {self._worker_id} did not answer {what} within {timeout:g} s and was killed"
+        )
+
+    def undeploy_module(self, module_id: int) -> None:
+        """Stop and remove a single module from the worker process."""
+        # Only a confirmed exit permits removal without a teardown reply.
+        # The child may exit before or during this request.
+        if not self.has_exited:
+            try:
+                response = self.send_request(
+                    UndeployModuleRequest(module_id=module_id), WORKER_SHUTDOWN_TIMEOUT
+                )
+            except (BrokenPipeError, EOFError, ConnectionResetError):
+                if not self.has_exited:
+                    raise
+            else:
+                if response.error:
+                    raise RuntimeError(f"Failed to undeploy module: {response.error}")
 
         self._modules.pop(module_id, None)
         # A worker that died keeps the name, for the report of its death.
@@ -416,18 +494,14 @@ class PythonWorker:
     def suppress_console(self) -> None:
         """Send what the worker prints to its file in the run folder."""
         self._console_off = True
-        with self._lock:
-            if self._conn is None:
-                return
-            try:
-                _send(self._conn, SuppressConsoleRequest())
-                response: WorkerResponse = _recv(self._conn)
-            except (BrokenPipeError, EOFError, ConnectionResetError):
-                # The watcher reports the death. Other workers still need to detach.
-                logger.warning(
-                    "Worker exited during console redirection", worker_id=self._worker_id
-                )
-                return
+        if self._conn is None:
+            return
+        try:
+            response = self.send_request(SuppressConsoleRequest(), WORKER_REQUEST_TIMEOUT)
+        except (BrokenPipeError, EOFError, ConnectionResetError, TimeoutError):
+            # The watcher reports the death. Other workers still need to detach.
+            logger.warning("Worker exited during console redirection", worker_id=self._worker_id)
+            return
         if response.error:
             raise RuntimeError(f"Worker {self.worker_id} failed to detach output: {response.error}")
 

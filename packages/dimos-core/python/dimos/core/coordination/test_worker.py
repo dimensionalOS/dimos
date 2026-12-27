@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+import os
+from pathlib import Path
+import signal
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -21,6 +25,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.agents.annotation import skill
+from dimos.core.coordination import python_worker
 from dimos.core.coordination.python_worker import (
     Actor,
     MethodCallProxy,
@@ -29,10 +34,15 @@ from dimos.core.coordination.python_worker import (
     _WorkerState,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_messages import UndeployModuleRequest, WorkerResponse
+from dimos.core.coordination.worker_messages import (
+    CallMethodRequest,
+    UndeployModuleRequest,
+    WorkerResponse,
+)
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
+from dimos.core.modules.faults import SlowStart, SlowStop
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
@@ -123,6 +133,29 @@ class AnotherHeavyModule(Module):
         pass
 
 
+class ExitsOnRead(Module):
+    @property
+    def exits(self) -> None:
+        os._exit(3)
+
+
+@pytest.fixture
+def start_worker() -> Iterator[Callable[[], PythonWorker]]:
+    """Start workers after the test has set their timeouts."""
+    workers = []
+
+    def start() -> PythonWorker:
+        worker = PythonWorker()
+        worker.start_process()
+        workers.append(worker)
+        return worker
+
+    yield start
+
+    for worker in workers:
+        worker.shutdown()
+
+
 @pytest.fixture
 def create_worker_manager():
     manager = None
@@ -199,7 +232,7 @@ def test_undeploy_keeps_instance_until_stop_succeeds(mocker: MockerFixture) -> N
 @pytest.mark.parametrize(
     "exitcode, expectation, remaining",
     [
-        (None, pytest.raises(EOFError, match="worker pipe closed"), 1),
+        (None, pytest.raises(EOFError, match="stopped before it answered"), 1),
         (-15, nullcontext(), 0),
     ],
     ids=["unconfirmed-exit", "confirmed-exit"],
@@ -210,7 +243,8 @@ def test_undeploy_after_pipe_failure_requires_confirmed_worker_exit(
     worker = PythonWorker()
     process = mocker.Mock(exitcode=None)
     conn = mocker.Mock()
-    actor = Actor(conn, SimpleModule, worker.worker_id, 7, threading.Lock())
+    mocker.patch.object(python_worker, "wait", return_value=[conn])
+    actor = Actor(worker, SimpleModule, worker.worker_id, 7)
     monkeypatch.setattr(worker, "_process", process)
     monkeypatch.setattr(worker, "_conn", conn)
     monkeypatch.setattr(worker, "_modules", {7: actor})
@@ -327,6 +361,7 @@ def test_console_detach_continues_after_worker_exit(
     first, second = PythonWorker(), PythonWorker()
     manager._workers = [first, second]
     conn = mocker.Mock()
+    mocker.patch.object(python_worker, "wait", return_value=[conn])
     first._conn = conn
     conn.recv_bytes.side_effect = error
     redirect = mocker.patch.object(second, "suppress_console")
@@ -335,6 +370,88 @@ def test_console_detach_continues_after_worker_exit(
         redirect.assert_called_once_with()
     finally:
         manager.stop()
+
+
+def test_an_unload_whose_stop_does_not_return_kills_the_worker(
+    start_worker: Callable[[], PythonWorker], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_SHUTDOWN_TIMEOUT", 0.5)
+    worker = start_worker()
+    actor = worker.deploy_module(SlowStop, kwargs={"stop_seconds": 1e6})
+
+    with pytest.raises(
+        TimeoutError,
+        match="did not answer UndeployModuleRequest for SlowStop within 0.5 s and was killed",
+    ):
+        worker.undeploy_module(actor._module_id)
+
+    assert worker.exit_code == -signal.SIGKILL
+    assert worker.kill_reason == "no answer to UndeployModuleRequest for SlowStop within 0.5 s"
+    # The module stays until an unload finds the worker dead.
+    assert worker.module_count == 1
+    worker.undeploy_module(actor._module_id)
+    assert worker.module_count == 0
+
+
+def test_a_deploy_whose_constructor_does_not_return_kills_the_worker(
+    start_worker: Callable[[], PythonWorker], mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_DEPLOY_TIMEOUT", 0.5)
+    worker = start_worker()
+
+    with pytest.raises(TimeoutError, match="did not answer DeployModuleRequest for SlowStart"):
+        worker.deploy_module(
+            SlowStart, kwargs={"construct_when_file_exists": str(tmp_path / "never")}
+        )
+
+    assert worker.exit_code == -signal.SIGKILL
+    # The report of the death names the module that was being deployed.
+    assert worker.instance_names == ["SlowStart"]
+
+
+def test_a_request_fails_at_once_when_the_worker_exits(
+    start_worker: Callable[[], PythonWorker],
+) -> None:
+    worker = start_worker()
+    actor = worker.deploy_module(ExitsOnRead)
+
+    with pytest.raises(EOFError, match="stopped before it answered GetAttrRequest"):
+        actor.exits  # noqa: B018
+
+    assert worker.kill_reason is None
+
+
+def test_a_request_that_the_worker_does_not_take_kills_it(
+    start_worker: Callable[[], PythonWorker], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_REQUEST_TIMEOUT", 0.5)
+    worker = start_worker()
+    actor = worker.deploy_module(SimpleModule)
+    # More than the pipe holds, for a worker that does not read.
+    request = CallMethodRequest(actor._module_id, "increment", (b"x" * 5_000_000,), {})
+    os.kill(worker.started_pid, signal.SIGSTOP)
+
+    with pytest.raises(TimeoutError, match="did not answer CallMethodRequest for SimpleModule"):
+        worker.send_request(request, timeout=30)
+
+    assert worker.exit_code == -signal.SIGKILL
+
+
+def test_a_worker_that_outlives_the_forkserver_still_answers(
+    start_worker: Callable[[], PythonWorker], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = start_worker()
+    actor = worker.deploy_module(SlowStop, kwargs={"stop_seconds": 0.3})
+    read_fd, write_fd = os.pipe()
+    # The sentinel of a worker is ready from then on.
+    os.close(write_fd)
+    with os.fdopen(read_fd) as sentinel, monkeypatch.context() as patch:
+        patch.setattr(worker, "_sentinel", sentinel.fileno())
+
+        worker.undeploy_module(actor._module_id)
+
+    assert worker.module_count == 0
+    assert worker.exit_code is None
 
 
 def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_manager):
@@ -660,9 +777,9 @@ def test_module_can_opt_out_of_input_warm_up(create_worker_manager):
 
 
 def test_actor_and_method_call_proxy_cross_processes_as_ids() -> None:
-    actor = Actor(None, SimpleModule, worker_id=3, module_id=7, lock=threading.Lock())
+    actor = Actor(PythonWorker(), SimpleModule, worker_id=3, module_id=7)
     restored = decode(encode(MethodCallProxy(actor)))
     assert type(restored) is MethodCallProxy
     inner = restored._actor
     assert (inner._worker_id, inner._module_id) == (3, 7)
-    assert inner._conn is None and inner._cls is None and inner._lock is None
+    assert inner._worker is None and inner._cls is None

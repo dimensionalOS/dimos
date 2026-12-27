@@ -155,7 +155,9 @@ class WorkerWatcher:
             id=worker.worker_id, pid=worker.started_pid, modules=worker.instance_names, exit=how
         )
         hint = {}
-        if how.signal == "SIGKILL":
+        if worker.kill_reason is not None:
+            hint["hint"] = f"The coordinator killed it: {worker.kill_reason}"
+        elif how.signal == "SIGKILL":
             hint["hint"] = _SIGKILL_HINT
         elif code == UNKNOWN_EXIT_CODE:
             hint["hint"] = _UNKNOWN_HINT
