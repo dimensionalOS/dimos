@@ -13,10 +13,13 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
+import multiprocessing
+from multiprocessing.connection import Connection, wait
 import os
 from pathlib import Path
 import signal
+import struct
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -25,7 +28,9 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.agents.annotation import skill
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination import python_worker
+from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.python_worker import (
     Actor,
     MethodCallProxy,
@@ -36,6 +41,7 @@ from dimos.core.coordination.python_worker import (
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
+    SuppressConsoleRequest,
     UndeployModuleRequest,
     WorkerResponse,
 )
@@ -154,6 +160,27 @@ def start_worker() -> Iterator[Callable[[], PythonWorker]]:
 
     for worker in workers:
         worker.shutdown()
+
+
+@pytest.fixture
+def hold_pipe(
+    start_worker: Callable[[], PythonWorker],
+) -> Iterator[Callable[[PythonWorker], Connection]]:
+    """Give a worker a pipe whose far end the test holds, as a child of the worker can.
+
+    The worker has its own pipe again before it is shut down.
+    """
+    with pytest.MonkeyPatch.context() as patch, ExitStack() as pipes:
+
+        def hold(worker: PythonWorker) -> Connection:
+            near, far = multiprocessing.Pipe()
+            pipes.callback(near.close)
+            pipes.callback(far.close)
+            os.set_blocking(near.fileno(), False)
+            patch.setattr(worker, "_conn", near)
+            return far
+
+        yield hold
 
 
 @pytest.fixture
@@ -419,9 +446,8 @@ def test_a_request_fails_at_once_when_the_worker_exits(
 
 
 def test_a_request_that_the_worker_does_not_take_kills_it(
-    start_worker: Callable[[], PythonWorker], mocker: MockerFixture
+    start_worker: Callable[[], PythonWorker],
 ) -> None:
-    mocker.patch.object(python_worker, "WORKER_REQUEST_TIMEOUT", 0.5)
     worker = start_worker()
     actor = worker.deploy_module(SimpleModule)
     # More than the pipe holds, for a worker that does not read.
@@ -429,9 +455,54 @@ def test_a_request_that_the_worker_does_not_take_kills_it(
     os.kill(worker.started_pid, signal.SIGSTOP)
 
     with pytest.raises(TimeoutError, match="did not answer CallMethodRequest for SimpleModule"):
-        worker.send_request(request, timeout=30)
+        worker.send_request(request, timeout=0.5)
 
     assert worker.exit_code == -signal.SIGKILL
+
+
+def test_a_reply_that_stops_halfway_ends_at_the_deadline(
+    start_worker: Callable[[], PythonWorker], hold_pipe: Callable[[PythonWorker], Connection]
+) -> None:
+    worker = start_worker()
+    far = hold_pipe(worker)
+    # The first bytes of a reply of 100 bytes.
+    os.write(far.fileno(), struct.pack("!i", 100) + b"x" * 10)
+
+    with pytest.raises(TimeoutError, match="did not answer SuppressConsoleRequest within 0.5 s"):
+        worker.send_request(SuppressConsoleRequest(), timeout=0.5)
+
+    assert worker.exit_code == -signal.SIGKILL
+
+
+def test_a_worker_that_exits_halfway_through_its_reply_fails_the_request_at_once(
+    start_worker: Callable[[], PythonWorker], hold_pipe: Callable[[PythonWorker], Connection]
+) -> None:
+    worker = start_worker()
+    far = hold_pipe(worker)
+    os.write(far.fileno(), struct.pack("!i", 100) + b"x" * 10)
+    os.kill(worker.started_pid, signal.SIGKILL)
+    assert wait([worker.sentinel], timeout=5)
+
+    with pytest.raises(EOFError, match="stopped before it answered SuppressConsoleRequest"):
+        worker.send_request(SuppressConsoleRequest(), timeout=HUNG_TEST_TIMEOUT)
+
+    assert worker.kill_reason is None
+
+
+def test_a_pid_that_went_to_another_process_is_not_killed(
+    start_worker: Callable[[], PythonWorker],
+    hold_pipe: Callable[[PythonWorker], Connection],
+    mocker: MockerFixture,
+) -> None:
+    worker = start_worker()
+    hold_pipe(worker)
+    mocker.patch.object(python_worker, "process_identity", return_value="another process")
+
+    with pytest.raises(EOFError, match="stopped before it answered SuppressConsoleRequest"):
+        worker.send_request(SuppressConsoleRequest(), timeout=0.5)
+
+    assert is_pid_alive(worker.started_pid)
+    assert worker.kill_reason is None
 
 
 def test_a_worker_that_outlives_the_forkserver_still_answers(

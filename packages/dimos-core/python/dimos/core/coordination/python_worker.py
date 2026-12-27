@@ -18,8 +18,8 @@ from dataclasses import dataclass
 import multiprocessing
 from multiprocessing.connection import Connection, wait
 import os
+import selectors
 import signal
-import socket
 import struct
 import sys
 import threading
@@ -34,7 +34,7 @@ from dimos.constants import (
     WORKER_RESPONSE_TIMEOUT,
     WORKER_SHUTDOWN_TIMEOUT,
 )
-from dimos.core.coordination.process_lifecycle import is_pid_alive
+from dimos.core.coordination.process_lifecycle import is_pid_alive, process_identity
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
     DeployModuleRequest,
@@ -67,6 +67,8 @@ logger = setup_logger()
 
 # The tests look for this event in the log of a run.
 WORKER_UNRESPONSIVE = "Worker did not answer in time, killing it"
+
+_READ_SIZE = 1 << 16
 
 
 def _send(conn: Connection, message: Any) -> None:
@@ -195,6 +197,16 @@ def reset_forkserver_context() -> None:
 _worker_ids = SequentialIds()
 _module_ids = SequentialIds()
 
+
+class _Call:
+    """A request to a worker, and the time by which its reply has to be complete."""
+
+    def __init__(self, request: WorkerRequest, timeout: float) -> None:
+        self.request = request
+        self.timeout = timeout
+        self.deadline = time.monotonic() + timeout
+
+
 # Two threads that read the exit code of one process at once can turn it into 255: the
 # second one finds the pipe from the forkserver empty. Starting a process reads the exit
 # codes of all the others (`multiprocessing.process._cleanup`), so it takes the lock too.
@@ -211,6 +223,8 @@ class PythonWorker:
         self._reserved: int = 0
         self._process: Any = None
         self._pid: int | None = None
+        # Tells the process from a later one that got its PID.
+        self._identity: str | None = None
         self._sentinel: int | None = None
         self._stop_requested = False
         self._conn: Connection | None = None
@@ -323,13 +337,8 @@ class PythonWorker:
         self._console_off = console_off
         ctx = get_forkserver_context()
         parent_conn, child_conn = ctx.Pipe()
-        # A wait for the reply has a deadline. This one is for a write that the worker does
-        # not take and for a reply that stops halfway: both then raise BlockingIOError.
-        seconds = int(WORKER_REQUEST_TIMEOUT)
-        stall = struct.pack("ll", seconds, int((WORKER_REQUEST_TIMEOUT - seconds) * 1e6))
-        with socket.socket(fileno=os.dup(parent_conn.fileno())) as pipe:
-            pipe.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, stall)
-            pipe.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, stall)
+        # This end never blocks. A request waits for the pipe with its deadline instead.
+        os.set_blocking(parent_conn.fileno(), False)
         self._conn = parent_conn
 
         self._process = ctx.Process(
@@ -340,6 +349,7 @@ class PythonWorker:
         with _exit_code_lock:
             self._process.start()
         self._pid = self._process.pid
+        self._identity = process_identity(self.started_pid)
         self._sentinel = self._process.sentinel
         child_conn.close()
 
@@ -366,17 +376,16 @@ class PythonWorker:
                 # request unless the reply confirms that deployment failed.
                 with self._deployment_lock:
                     conn = self._conn
+                    call = _Call(request, WORKER_DEPLOY_TIMEOUT)
                     self._sending_deployment = True
                     try:
-                        self._write_request(conn, payload, request)
+                        self._write_frame(conn, call, payload)
                         self._instance_names[module_id] = (
                             kwargs.get("instance_name") or module_class.__name__
                         )
                     finally:
                         self._sending_deployment = False
-                    response: WorkerResponse = decode(
-                        self._wait_for_reply(conn, request, WORKER_DEPLOY_TIMEOUT)
-                    )
+                    response: WorkerResponse = decode(self._read_frame(conn, call))
                     if response.error:
                         del self._instance_names[module_id]
                         raise RuntimeError(f"Failed to deploy module: {response.error}")
@@ -396,7 +405,7 @@ class PythonWorker:
             self._reserved = max(0, self._reserved - 1)
 
     def send_request(self, request: WorkerRequest, timeout: float) -> WorkerResponse:
-        """Send a request and wait `timeout` seconds for the reply.
+        """Send a request and wait for the reply. Both have to be done after `timeout` seconds.
 
         Raises EOFError at once if the worker stops first. A worker that does not answer in
         time is killed, and the call raises TimeoutError.
@@ -408,70 +417,110 @@ class PythonWorker:
         with self._lock:
             if self._conn is None:
                 raise RuntimeError("Worker process not started")
-            self._write_request(self._conn, payload, request)
-            reply = self._wait_for_reply(self._conn, request, timeout)
+            call = _Call(request, timeout)
+            self._write_frame(self._conn, call, payload)
+            reply = self._read_frame(self._conn, call)
         response: WorkerResponse = decode(reply)
         return response
 
-    def _write_request(self, conn: Connection, payload: bytes, request: WorkerRequest) -> None:
-        try:
-            conn.send_bytes(payload)
-        except BlockingIOError:
-            raise self._kill_unresponsive(request, WORKER_REQUEST_TIMEOUT) from None
+    def _write_frame(self, conn: Connection, call: _Call, payload: bytes) -> None:
+        # The framing of `Connection.send_bytes`, because the worker reads with its other half.
+        size = len(payload)
+        header = struct.pack("!i", size) if size <= 0x7FFFFFFF else struct.pack("!iQ", -1, size)
+        frame = memoryview(header + payload)
+        while frame:
+            try:
+                frame = frame[os.write(conn.fileno(), frame) :]
+            except BlockingIOError:
+                self._wait_for_pipe(conn, call, selectors.EVENT_WRITE)
 
-    def _wait_for_reply(self, conn: Connection, request: WorkerRequest, timeout: float) -> bytes:
-        """Wait for the reply, the exit of the worker and the deadline in one call."""
-        deadline = time.monotonic() + timeout
-        # The sentinel is ready once the worker exited. It also is once the forkserver did,
-        # and the worker can outlive that.
-        watched: list[Connection | int] = [conn, self._exit_sentinel]
-        try:
+    def _read_frame(self, conn: Connection, call: _Call) -> bytes:
+        (size,) = struct.unpack("!i", self._read_exactly(conn, call, 4))
+        if size == -1:
+            (size,) = struct.unpack("!Q", self._read_exactly(conn, call, 8))
+        return self._read_exactly(conn, call, size)
+
+    def _read_exactly(self, conn: Connection, call: _Call, size: int) -> bytes:
+        data = bytearray()
+        while len(data) < size:
+            try:
+                chunk = os.read(conn.fileno(), min(size - len(data), _READ_SIZE))
+            except BlockingIOError:
+                self._wait_for_pipe(conn, call, selectors.EVENT_READ)
+                continue
+            if not chunk:
+                raise self._stopped_early(call)
+            data += chunk
+        return bytes(data)
+
+    def _wait_for_pipe(self, conn: Connection, call: _Call, event: int) -> None:
+        """Return once the pipe can be read, or written.
+
+        Raises EOFError once the worker is gone. At the deadline of the call the worker is
+        killed, and this raises TimeoutError.
+        """
+        # Not epoll, which refuses a sentinel that `shutdown()` closed. poll reports it as ready.
+        with selectors.PollSelector() as selector:
+            selector.register(conn, event)
+            # Ready once the worker exited. It also is once the forkserver did, and the
+            # worker can outlive that.
+            selector.register(self._exit_sentinel, selectors.EVENT_READ)
+
+            def ready(timeout: float) -> list[Any]:
+                return [key.fileobj for key, _ in selector.select(timeout)]
+
             while True:
-                remaining = deadline - time.monotonic()
-                ready = wait(watched, min(max(remaining, 0.0), POLL_PERIOD_S))
-                if conn in ready:
-                    return conn.recv_bytes()
-                if not is_pid_alive(self.started_pid):
+                remaining = call.deadline - time.monotonic()
+                found = ready(min(max(remaining, 0.0), POLL_PERIOD_S))
+                if conn in found:
+                    return
+                if not self._still_runs():
                     # A forked descendant can hold the pipe open after a crash, so no end
                     # of the pipe follows the last reply.
-                    if conn.poll():
-                        return conn.recv_bytes()
-                    raise EOFError
+                    if conn in ready(0):
+                        return
+                    raise self._stopped_early(call)
                 if remaining <= 0:
-                    raise self._kill_unresponsive(request, timeout)
-                if ready:
-                    # The forkserver is gone. Only the PID tells when the worker exits.
-                    watched = [conn]
-        except BlockingIOError:
-            # The reply stopped halfway.
-            raise self._kill_unresponsive(request, WORKER_REQUEST_TIMEOUT) from None
-        except EOFError:
-            # It exited, or it closed the pipe to stop its modules after a SIGTERM.
-            raise EOFError(
-                f"Worker {self._worker_id} stopped before it answered {type(request).__name__}"
-            ) from None
+                    raise self._kill_unresponsive(call)
+                if found:
+                    # The forkserver is gone. Only the process tells when the worker exits.
+                    selector.unregister(self._exit_sentinel)
 
-    def _kill_unresponsive(self, request: WorkerRequest, timeout: float) -> TimeoutError:
+    def _still_runs(self) -> bool:
+        """Whether the process that was started runs. Its PID can be another process by now."""
+        pid = self.started_pid
+        return is_pid_alive(pid) and process_identity(pid) == self._identity
+
+    def _stopped_early(self, call: _Call) -> EOFError:
+        # It exited, or it closed the pipe to stop its modules after a SIGTERM.
+        return EOFError(
+            f"Worker {self._worker_id} stopped before it answered {type(call.request).__name__}"
+        )
+
+    def _kill_unresponsive(self, call: _Call) -> TimeoutError:
         """Kill the worker, because its replies would be out of step from now on."""
-        what = type(request).__name__
-        module = self._instance_names.get(getattr(request, "module_id", -1))
+        what = type(call.request).__name__
+        module = self._instance_names.get(getattr(call.request, "module_id", -1))
         if module is not None:
             what += f" for {module}"
-        self.kill_reason = f"no answer to {what} within {timeout:g} s"
+        self.kill_reason = f"no answer to {what} within {call.timeout:g} s"
         logger.error(
             WORKER_UNRESPONSIVE,
             worker_id=self._worker_id,
             pid=self.started_pid,
             request=what,
-            timeout=timeout,
+            timeout=call.timeout,
             modules=list(self._instance_names.values()),
         )
-        with suppress(ProcessLookupError):
-            os.kill(self.started_pid, signal.SIGKILL)
+        # Not by the PID alone, which another process can have by now.
+        if self._still_runs():
+            with suppress(ProcessLookupError):
+                os.kill(self.started_pid, signal.SIGKILL)
         # The caller finds the worker dead, so its next request does not go to it.
         wait([self._exit_sentinel], DEFAULT_THREAD_JOIN_TIMEOUT)
         return TimeoutError(
-            f"Worker {self._worker_id} did not answer {what} within {timeout:g} s and was killed"
+            f"Worker {self._worker_id} did not answer {what} "
+            f"within {call.timeout:g} s and was killed"
         )
 
     def undeploy_module(self, module_id: int) -> None:

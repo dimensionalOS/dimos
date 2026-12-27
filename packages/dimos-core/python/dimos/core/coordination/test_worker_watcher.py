@@ -247,22 +247,21 @@ def test_worker_death_during_a_deploy_only_names_a_sent_module(
     [worker] = manager.workers
     watcher = manager._watcher
     assert watcher is not None
-    assert worker._conn is not None
-    send = worker._conn.send_bytes
+    send = worker._write_frame
     reporting = mocker.spy(watcher, "_report")
 
-    def send_during_exit(payload: bytes) -> None:
+    def send_during_exit(*frame: Any) -> None:
         if sent:
-            send(payload)
+            send(*frame)
         else:
             _kill(worker)
         # Take the exit snapshot while the sender still holds the request.
         wait_until(lambda: reporting.called, timeout=5)
         if not sent:
-            send(payload)
+            send(*frame)
 
     with capture_logs() as logs, monkeypatch.context() as patch:
-        patch.setattr(worker._conn, "send_bytes", send_during_exit)
+        patch.setattr(worker, "_write_frame", send_during_exit)
         with pytest.raises(EOFError if sent else BrokenPipeError):
             manager.deploy(DiesInInit, global_config, {})
         wait_until(lambda: bool(_deaths(logs)), timeout=5)
@@ -498,15 +497,14 @@ def test_dead_workers_blocked_send_cannot_hold_up_healthy_worker_shutdown(
     manager.start()
     manager.add_workers(2)
     dead, healthy = manager.workers
-    assert dead._conn is not None
     blocked, resume = threading.Event(), threading.Event()
 
-    def stalled_send(payload: bytes) -> None:
+    def stalled_send(*frame: Any) -> None:
         blocked.set()
         assert resume.wait(10)
         raise BrokenPipeError
 
-    mocker.patch.object(dead._conn, "send_bytes", side_effect=stalled_send)
+    mocker.patch.object(dead, "_write_frame", side_effect=stalled_send)
     mocker.patch.object(python_worker, "DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         deployment = pool.submit(dead.deploy_module, SimpleModule)
