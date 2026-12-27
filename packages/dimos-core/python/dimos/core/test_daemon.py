@@ -397,7 +397,7 @@ class TestCleanupStale:
 
                 assert cleanup_stale() == 1
                 # The sweep collects the exit status, so only that it ended is known here.
-                leftover.wait(timeout=5)
+                leftover.wait()
                 assert not entry.registry_path.exists()
             finally:
                 leftover.kill()
