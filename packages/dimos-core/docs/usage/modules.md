@@ -268,6 +268,8 @@ coordinator.load_module(WebcamModule)
 coordinator.restart_module(WebcamModule)
 ```
 
+The `stop()` of the old instance has a time limit (`WORKER_SHUTDOWN_TIMEOUT`, 50 s). If it does not return in time, its worker process is killed and `restart_module` raises `TimeoutError`. Every module of that worker dies with it, and `dimos status` lists the worker as dead. A second `restart_module` call starts the module on a new worker. Each other module of the dead worker needs a call of its own.
+
 ## Async modules (lock-free state)
 
 Modules contain a per-instance asyncio loop on a daemon thread (`self._loop`). It is possible to write modules using only `async def` methods so that everything runs on the same thread and you don't need to use locks. The module's auto-bound input handlers, async `@rpc` methods, and `process_observable` callbacks all run on `self._loop`, and each handler subscription is serialized through a dedicated dispatcher task.

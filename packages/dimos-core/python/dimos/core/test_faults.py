@@ -14,6 +14,7 @@
 
 """Break a real `dimos run demo-faults --daemon` and check what is left of it."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 import json
 import os
@@ -25,8 +26,9 @@ import psutil
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.constants import HUNG_TEST_TIMEOUT, RUN_SHUTDOWN_TIMEOUT
+from dimos.constants import HUNG_TEST_TIMEOUT, RUN_SHUTDOWN_TIMEOUT, WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV, kill_run_processes
+from dimos.core.coordination.python_worker import WORKER_UNRESPONSIVE
 from dimos.core.coordination.worker_watcher import WORKER_DIED
 from dimos.core.daemon import DAEMON_STATUS_FD_ENV
 from dimos.core.modules.faults import (
@@ -214,6 +216,41 @@ def test_a_module_restarts_after_its_worker_was_killed(tmp_path: Path) -> None:
         restarted = run.worker_pid("Faulty")
         assert restarted != killed
         run.wait_for_record(TICK_RECEIVED, pid=restarted)
+
+
+def test_a_restart_whose_stop_hangs_fails_and_does_not_wedge_the_coordinator(
+    tmp_path: Path,
+) -> None:
+    with daemon_run(tmp_path, "demo-faults", "--slowstop.stop-seconds", "1e6") as run:
+        worker = run.worker_pid("SlowStop")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            restart = pool.submit(
+                run.call_coordinator,
+                "restart_module_by_name",
+                name="slowstop",
+                rpc_timeout=WORKER_SHUTDOWN_TIMEOUT + 20,
+                error="did not answer UndeployModuleRequest for SlowStop",
+            )
+            run.wait_for_record(STOP_BEGINS, pid=worker)
+            # Far less than the restart waits for the stop().
+            run.call_coordinator("list_modules", rpc_timeout=10)
+            restart.result()
+
+        [unresponsive] = run.records(WORKER_UNRESPONSIVE)
+        assert (unresponsive["pid"], unresponsive["modules"]) == (worker, ["SlowStop"])
+        death = run.wait_for_record(WORKER_DIED, pid=worker)
+        assert death["signal"] == "SIGKILL"
+        assert "The coordinator killed it" in death["hint"]
+        wait_until(
+            lambda: run.cli("status").returncode == 1,
+            timeout=HUNG_TEST_TIMEOUT,
+            message="dimos status does not report the killed worker",
+        )
+        assert "modules: SlowStop" in run.cli("status").stdout
+
+        os.kill(run.coordinator_pid, signal.SIGTERM)
+        run.wait_until_gone(timeout=SWEEP_TIMEOUT_S)
+        assert run.registry_entries() == []
 
 
 def test_a_start_that_raises_fails_the_run(tmp_path: Path) -> None:
