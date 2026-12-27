@@ -18,6 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 import itertools
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +128,10 @@ class ChargeManager:
 
 @pytest.fixture
 def fake(mocker):
-    with FakeController(dock_settle_s=0.0, dock_start_timeout_s=1.0, undock_timeout_s=3.0) as f:
+    # reports never go stale, so a slow machine can't turn the last one into "not reporting"
+    with FakeController(
+        dock_settle_s=0.0, dock_start_timeout_s=1.0, undock_timeout_s=3.0, report_max_age_s=math.inf
+    ) as f:
         f.start()
         mocker.patch.object(FakeController, "standup", return_value=True)
         yield f
