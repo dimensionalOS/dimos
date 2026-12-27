@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "findings"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "What you checked and what you conclude, in one to three sentences."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "severity",
+          "file",
+          "line",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Path in the checkout, or empty if the finding is not about one file."
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Line in that file as checked out, or null."
+          },
+          "title": {
+            "type": "string",
+            "description": "The problem in one line."
+          },
+          "body": {
+            "type": "string",
+            "description": "Why it is a problem and the evidence: what you ran and what it printed."
+          }
+        }
+      }
+    }
+  }
+}

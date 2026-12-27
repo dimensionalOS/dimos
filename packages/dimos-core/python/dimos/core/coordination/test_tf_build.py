@@ -177,7 +177,8 @@ def test_separate_trees_only_warn(mocker: MockerFixture) -> None:
     assert "legacytfpublisher may join them" in message
 
 
-def test_build_checks_the_namespaced_tree() -> None:
+@pytest.mark.parametrize("interruptible", [False, True])
+def test_build_checks_the_namespaced_tree(interruptible: bool) -> None:
     blueprint = autoconnect(
         Odom.blueprint().namespace("robot0"),
         Odom.blueprint().namespace("robot1"),
@@ -188,6 +189,7 @@ def test_build_checks_the_namespaced_tree() -> None:
         ModuleCoordinator.build(
             blueprint,
             BlueprintConfigParser(blueprint).parse(environ={}, overrides={"g": {"viewer": "none"}}),
+            check_startup=(lambda: None) if interruptible else None,
         )
 
 

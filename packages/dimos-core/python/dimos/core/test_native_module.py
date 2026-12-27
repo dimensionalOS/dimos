@@ -18,11 +18,13 @@ Every test launches the real native_echo.py subprocess via ModuleCoordinator.bui
 The echo script writes received CLI args to a temp file for assertions.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from io import BytesIO
 import json
 from pathlib import Path
 import pickle
+from threading import Event
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +32,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.core import native_module as native_module_mod
 from dimos.core.coordination.blueprints import autoconnect
@@ -448,11 +451,42 @@ class StubLifecycleEchoModule(NativeModule):
     native_lifecycle = True
 
 
+@pytest.mark.parametrize("stage", ["_prepare_native", "_spawn_env"])
+def test_stop_prevents_launch_after_a_late_build(mocker: MockerFixture, stage: str) -> None:
+    module = StubLifecycleEchoModule(stdin_config=True)
+    preparing = Event()
+    release = Event()
+    prepare = getattr(module, stage)
+
+    def slow_prepare(**kwargs: Any) -> Any:
+        preparing.set()
+        assert release.wait(5)
+        return prepare(**kwargs)
+
+    mocker.patch.object(module, stage, side_effect=slow_prepare)
+    spawn = mocker.patch.object(
+        native_module_mod.subprocess, "Popen", side_effect=AssertionError("launched after stop")
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        build = pool.submit(module.build)
+        try:
+            assert preparing.wait(5)
+        finally:
+            try:
+                module.stop()
+            finally:
+                release.set()
+        with pytest.raises(RuntimeError, match="stopped before launch"):
+            build.result(timeout=5)
+    spawn.assert_not_called()
+
+
 def test_start_raises_when_the_process_exits_before_registering() -> None:
     module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
     try:
-        with pytest.raises(RuntimeError, match="exited before it registered"):
-            module.start()
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="exited before it registered"):
+                module.start()
     finally:
         module.stop()
 

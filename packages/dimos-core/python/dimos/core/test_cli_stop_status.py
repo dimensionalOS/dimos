@@ -28,9 +28,11 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
 from dimos.core import log_viewer, run_registry
+from dimos.core.coordination.process_lifecycle import process_identity
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import RunEntry
+from dimos.core.run_state import RunState, WorkerExit, WorkerState
 from dimos.utils.testing.domain_process import run_in_workspace
 
 if TYPE_CHECKING:
@@ -40,6 +42,8 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
+# Of another boot, so of no process that runs now.
+_OTHER_IDENTITY = "00000000-0000-0000-0000-000000000000:1"
 _OLDER_RUN_ID = "20261112-100000-aaaa-test"
 _NEWER_RUN_ID = "20261112-110000-bbbb-test"
 
@@ -75,6 +79,7 @@ def sleeper():
 
 def _entry(run_id: str, pid: int, blueprint: str = "test", **kwargs) -> RunEntry:
     defaults = dict(
+        pid_identity=process_identity(pid),
         started_at=datetime.now(timezone.utc).isoformat(),
         log_dir="/tmp/dimos-test",
         cli_args=[blueprint],
@@ -88,6 +93,13 @@ def _entry(run_id: str, pid: int, blueprint: str = "test", **kwargs) -> RunEntry
 
 class TestStatusCLI:
     """Tests for `dimos status` command."""
+
+    @pytest.fixture()
+    def log_dir(self, tmp_path: Path) -> Path:
+        # Not the registry folder, where every JSON file is taken for an entry.
+        log_dir = tmp_path / "log"
+        log_dir.mkdir()
+        return log_dir
 
     def test_status_no_instances(self):
         result = CliRunner().invoke(main, ["status"])
@@ -139,6 +151,99 @@ class TestStatusCLI:
 
         result = CliRunner().invoke(main, ["status"])
         assert "No running" in result.output
+
+    def test_status_shows_a_process_with_its_identity(self, sleeper):
+        proc = sleeper()
+        _entry("same-process", proc.pid, pid_identity=process_identity(proc.pid))
+
+        result = CliRunner().invoke(main, ["status"])
+        assert "same-process" in result.output
+
+    @pytest.mark.parametrize("args", [["status"], ["status", "--all"]], ids=["one", "all"])
+    def test_status_filters_a_pid_that_went_to_another_process(self, sleeper, args: list[str]):
+        proc = sleeper()
+        _entry("pid-reused", proc.pid, pid_identity=_OTHER_IDENTITY)
+
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 0
+        assert "No running DimOS instance" in result.output
+        assert "pid-reused" not in result.output
+
+    @pytest.mark.parametrize("args", [["status"], ["status", "--all"]], ids=["one", "all"])
+    def test_status_fails_and_names_a_dead_worker(self, sleeper, log_dir: Path, args: list[str]):
+        _entry("dead-worker", sleeper().pid, log_dir=str(log_dir))
+        died_at = (datetime.now(timezone.utc) - timedelta(minutes=7, seconds=30)).isoformat()
+        RunState(
+            workers=[
+                WorkerState(id=0, pid=101, modules=["Ticker"]),
+                WorkerState(
+                    id=1,
+                    pid=102,
+                    modules=["Faulty", "Other"],
+                    exit=WorkerExit(code=-11, signal="SIGSEGV", time=died_at),
+                ),
+                WorkerState(
+                    id=2, pid=103, modules=[], exit=WorkerExit(code=3, signal=None, time=died_at)
+                ),
+            ]
+        ).save(log_dir)
+
+        result = CliRunner().invoke(main, args)
+
+        assert result.exit_code == 1
+        assert "dead-worker" in result.output
+        dead = [line.strip() for line in result.output.splitlines() if "Dead:" in line]
+        assert dead[0].startswith("Dead:      worker 1 (PID 102), SIGSEGV, 7m 3")
+        assert dead[0].endswith("s ago, modules: Faulty, Other")
+        assert dead[1].startswith("Dead:      worker 2 (PID 103), exit code 3, 7m 3")
+        assert dead[1].endswith("s ago, modules: none")
+        assert len(dead) == 2
+
+    def test_status_reads_the_state_of_every_fragment_in_the_log_folder(
+        self, sleeper, log_dir: Path
+    ):
+        # A hosted run has its run ID as its domain.
+        _entry("hosted-run", sleeper().pid, log_dir=str(log_dir), domain_id="hosted-run")
+        died_at = datetime.now(timezone.utc).isoformat()
+        RunState(
+            host="host-a",
+            workers=[
+                WorkerState(
+                    id=0,
+                    pid=101,
+                    modules=["left_wrist"],
+                    exit=WorkerExit(code=-9, signal="SIGKILL", time=died_at),
+                )
+            ],
+        ).save(log_dir)
+        # Written later, and it has a worker with the same ID.
+        RunState(host="host-b", workers=[WorkerState(id=0, pid=201, modules=[])]).save(log_dir)
+
+        result = CliRunner().invoke(main, ["--domain-id", "hosted-run", "status"])
+
+        assert result.exit_code == 1
+        assert "Workers:   checked only for the fragments that log to this folder" in result.output
+        assert "Dead:      worker 0 (PID 101, Host host-a), SIGKILL, " in result.output
+        assert result.output.count("Dead:") == 1
+
+    def test_status_succeeds_while_every_worker_runs(self, sleeper, log_dir: Path):
+        _entry("healthy", sleeper().pid, log_dir=str(log_dir))
+        RunState(workers=[WorkerState(id=0, pid=101, modules=["Ticker"])]).save(log_dir)
+
+        result = CliRunner().invoke(main, ["status"])
+
+        assert result.exit_code == 0
+        assert "Dead:" not in result.output
+        assert "Workers:" not in result.output
+
+    def test_status_ignores_a_state_file_it_cannot_read(self, sleeper, log_dir: Path):
+        _entry("other-version", sleeper().pid, log_dir=str(log_dir))
+        (log_dir / "state.json").write_text('{"workers": "many"}')
+
+        result = CliRunner().invoke(main, ["status"])
+
+        assert result.exit_code == 0
+        assert "other-version" in result.output
 
 
 class TestLogCLI:
@@ -251,6 +356,39 @@ class TestStopCLI:
             time.sleep(0.1)
         assert proc.poll() is not None
 
+    @pytest.mark.parametrize("args", [["stop"], ["stop", "--force"]], ids=["term", "kill"])
+    def test_stop_leaves_a_pid_that_went_to_another_process(self, sleeper, args: list[str]):
+        proc = sleeper()
+        _entry("pid-reused", proc.pid, pid_identity=_OTHER_IDENTITY)
+
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 1
+        assert "No running DimOS instance" in result.output
+        assert proc.poll() is None
+
+    @pytest.mark.parametrize("year", [2000, 2100])
+    def test_stop_leaves_the_process_of_an_entry_without_an_identity(self, sleeper, year: int):
+        proc = sleeper()
+        entry = _entry(
+            "left-behind", proc.pid, pid_identity=None, started_at=f"{year}-01-01T00:00:00+00:00"
+        )
+
+        result = CliRunner().invoke(main, ["stop"])
+        assert result.exit_code == 1
+        assert f"Cannot verify that PID {proc.pid} is run left-behind" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()
+
+    def test_stop_fails_when_it_may_not_signal_the_run(self, sleeper, mocker: MockerFixture):
+        proc = sleeper()
+        entry = _entry("not-ours", proc.pid, pid_identity=process_identity(proc.pid))
+        mocker.patch.object(run_registry.os, "kill", side_effect=PermissionError)
+
+        result = CliRunner().invoke(main, ["stop"])
+        assert result.exit_code == 1
+        assert f"Not permitted to signal PID {proc.pid}" in result.output
+        assert entry.registry_path.exists()
+
     def test_stop_sigterm_kills_process(self, sleeper):
         """Verify SIGTERM actually terminates the target process."""
         proc = sleeper()
@@ -334,6 +472,22 @@ class TestRestartCLI:
         command = [sys.executable, *launcher, *stored[1:]]
         assert executed == [(sys.executable, command)]
         assert proc.wait(timeout=10) is not None
+
+    def test_force_restart_waits_for_the_old_workers(
+        self, sleeper: Callable[[], subprocess.Popen[bytes]], mocker: MockerFixture
+    ) -> None:
+        proc = sleeper()
+        _entry("old-run", proc.pid, original_argv=["dimos", "run", "test"])
+        live = mocker.patch(
+            "dimos.cli.commands.lifecycle.has_run_processes", side_effect=[True, False]
+        )
+        launch = mocker.patch.object(os, "execv")
+
+        result = CliRunner().invoke(main, ["restart", "--force"])
+
+        assert result.exit_code == 0
+        assert live.call_args_list == [mocker.call("old-run"), mocker.call("old-run")]
+        launch.assert_called_once()
 
     def test_restart_without_stored_arguments_leaves_the_run_alone(
         self, sleeper, monkeypatch: pytest.MonkeyPatch
