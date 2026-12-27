@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Check that this gpu-warm runner gives the tests what bin/ci/full-env set up for
+# them: the GPU, OpenGL on the X server, CUDA in torch, onnxruntime and Warp, WebGL
+# on the GPU in DimSim's headless Chromium, both Playwright browsers, the toolchains
+# of the native builds, and the CLI; and that the job is sandboxed. Runs every
+# check, reports each, and exits 1 if any failed. The gpu-health workflow runs it
+# daily, after bin/ci/full-env.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+export UV_NO_SYNC=1 DISPLAY="${DISPLAY:-:0}"  # UV_NO_SYNC: see bin/ci/full-env
+
+failed=()
+rows=()
+check() {  # check NAME COMMAND...: report COMMAND's last line, or all its output if it fails
+  local name=$1 out line
+  shift
+  if out=$("$@" 2>&1); then
+    printf 'ok      %-12s %s\n' "$name" "$(tail -n 1 <<<"$out")"
+    rows+=("| $name | ok |")
+  else
+    printf 'FAILED  %s\n' "$name"
+    while IFS= read -r line; do printf '        %s\n' "$line"; done <<<"$out"
+    failed+=("$name")
+    rows+=("| $name | **failed** |")
+  fi
+}
+
+py() { uv run python -c "$1"; }
+
+webgl() {  # Chromium launched by DimSim's own code for --render gpu must render WebGL on the GPU
+  local deno
+  deno=$(py 'from dimos.utils.deno import ensure_deno; print(ensure_deno())') || return 1
+  "$deno" eval --no-lock --config misc/DimSim/cli/deno.json --ext=ts '
+    import { BrowserLifecycle } from "./misc/DimSim/cli/headless/launcher.ts";
+    const life = new BrowserLifecycle();
+    let renderer = "";
+    try {
+      const page = await (await life.launch("gpu")).newPage();
+      renderer = await page.evaluate(() => {
+        const gl = document.createElement("canvas").getContext("webgl2");
+        if (!gl) return "no WebGL2 context";
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        return gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+      });
+    } finally {
+      await life.close();
+    }
+    console.log(renderer);
+    if (!renderer.includes("NVIDIA")) Deno.exit(1);'
+}
+
+toolchains() {  # bin/build-test-natives skips the PyO3 extensions, test CLIs and Nix modules without these
+  local PATH="$HOME/.cargo/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" tool
+  local missing=()
+  for tool in cargo npm nix; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+  done
+  if ((${#missing[@]})); then
+    echo "not installed: ${missing[*]}"
+    return 1
+  fi
+  echo "cargo, npm and nix are installed"
+}
+
+sandbox() {  # no root, AWS credentials, golden copy or Nix trust, and a memory cap
+  local PATH="/nix/var/nix/profiles/default/bin:$PATH" open=() cap
+  if sudo -n true 2>/dev/null; then open+=("sudo works"); fi
+  if docker info >/dev/null 2>&1; then open+=("Docker works"); fi
+  if curl -fsS -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+       http://169.254.169.254/latest/api/token >/dev/null 2>&1; then
+    open+=("the instance metadata service answers")
+  fi
+  if ls /ci >/dev/null 2>&1; then open+=("/ci, with the golden copy, is readable"); fi
+  if ! nix --extra-experimental-features nix-command store info --json 2>/dev/null \
+       | jq -e '.trusted == 0 or .trusted == false' >/dev/null; then
+    open+=("Nix trusts the runner user, or cannot say")
+  fi
+  cap=$(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max" 2>/dev/null)
+  if [[ ! $cap =~ ^[0-9]+$ ]]; then open+=("no memory cap: memory.max is ${cap:-unreadable}"); fi
+  if ((${#open[@]})); then
+    printf '%s\n' "${open[@]}"
+    return 1
+  fi
+  echo "no sudo, Docker, metadata service, /ci or Nix trust; memory capped at $((cap >> 20)) MiB"
+}
+
+check gpu nvidia-smi -L
+check opengl bash -c "glxinfo -B | grep 'OpenGL renderer string: NVIDIA'"
+check torch py 'import torch
+assert (torch.ones(1, device="cuda") + 1).item() == 2
+print("torch", torch.__version__, "on", torch.cuda.get_device_name(0))'
+check onnxruntime py 'import numpy
+import onnxruntime as ort
+from onnxruntime.datasets import get_example
+ort.preload_dlls()  # as dimos does: CUDA and cuDNN are in the nvidia wheels
+session = ort.InferenceSession(get_example("sigmoid.onnx"), providers=["CUDAExecutionProvider"])
+providers = session.get_providers()  # CPU alone when the CUDA libraries do not load
+assert providers[0] == "CUDAExecutionProvider", providers
+(result,) = session.run(None, {"x": numpy.zeros((3, 4, 5), numpy.float32)})
+assert numpy.allclose(result, 0.5), result
+print("onnxruntime", ort.__version__, "ran a model on", providers[0])'
+check warp py 'import warp as wp
+wp.config.quiet = True
+wp.init()
+assert wp.is_cuda_available(), "Warp sees no CUDA device"
+print("warp", wp.__version__, "on CUDA")'
+check webgl webgl
+check browsers py 'from playwright.sync_api import sync_playwright
+with sync_playwright() as playwright:
+    for browser in (playwright.chromium, playwright.firefox):
+        browser.launch().close()
+print("chromium and firefox launch")'
+check toolchains toolchains
+check cli bash -c 'uv run dimos --help > /dev/null && echo "dimos --help works"'
+check sandbox sandbox
+
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  (IFS=,; echo "failed=${failed[*]}") >> "$GITHUB_OUTPUT"
+fi
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '%s\n' "| Check | Result |" "| --- | --- |" "${rows[@]}" >> "$GITHUB_STEP_SUMMARY"
+fi
+((${#failed[@]} == 0))
