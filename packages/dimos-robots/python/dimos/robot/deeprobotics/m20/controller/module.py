@@ -602,9 +602,12 @@ class M20ControllerApi(CompositeResource):
             state, error = self._status.get("state"), self._dock_state.get("error_code")
         if self._charger() != CHARGE_ERROR or state != "RlControl":
             return False
-        logger.info(f"M20 clears the charge error ({error}) left by a failed dock or undock")
         with self._status_changed:
+            # an undock that took the job over first leaves the error state with its own undock
+            if self._charge_job != "dock":
+                return False
             self._clearing_charge_error = True
+        logger.info(f"M20 clears the charge error ({error}) left by a failed dock or undock")
         try:
             self._send("dock_cmd", String("cancel"))
             # the same wait as for the robot to accept a dock command; a stop ends it
@@ -727,7 +730,7 @@ class M20ControllerApi(CompositeResource):
         with self._status_changed:
             if self._charge_job == "undock":
                 raise RuntimeError("Not undocking: an undock is already under way.")
-            # the charger refuses an undock once the stop has cleared its error, so the undock waits for idle
+            # a dock's stop is already on its way, after which the charger refuses an undock: the undock waits for idle
             stopping_error = self._charge_job == "dock" and self._clearing_charge_error
             if self._charge_job == "dock":
                 # a dock under way (or still settling) is cancelled by the undock

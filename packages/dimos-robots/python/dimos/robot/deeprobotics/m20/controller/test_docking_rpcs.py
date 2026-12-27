@@ -15,11 +15,10 @@
 """dock() / undock() block and raise on the controller's charger state (the fake reports its scripted states as the command is sent)."""
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import itertools
 import json
 from pathlib import Path
-import threading
 from typing import Any
 
 import pytest
@@ -260,19 +259,30 @@ def test_a_stop_while_the_error_clears_cancels_the_dock(fake) -> None:
     assert _dock_cmds(fake) == ["cancel", "cancel"]
 
 
+def _notify(fake: FakeController) -> None:
+    with fake._status_changed:
+        fake._status_changed.notify_all()
+
+
 def test_an_undock_while_a_dock_clears_the_error_waits_for_idle(fake) -> None:
     fake.report(CHARGE_ERROR)
-    stop_sent = threading.Event()
-    fake.on_dock_cmd = lambda cmd: stop_sent.set() or []
     with ThreadPoolExecutor(2) as pool:
-        dock = pool.submit(fake.dock)
-        stop_sent.wait()
-        undock = pool.submit(fake.undock)
-        # the dock ends once the undock takes it over, before the charger reports the stop
+        undocks: list[Future[None]] = []
+
+        def undock_on_stop(cmd: str) -> list[int]:
+            # the undock arrives after the stop is sent; the charger goes idle once it took the dock over
+            undocks.append(pool.submit(fake.undock))
+            undocks[0].add_done_callback(lambda _: _notify(fake))
+            with fake._status_changed:
+                fake._status_changed.wait_for(
+                    lambda: fake._charge_job != "dock" or undocks[0].done()
+                )
+            return [CHARGE_IDLE]
+
+        fake.on_dock_cmd = undock_on_stop
         with pytest.raises(RuntimeError, match="cancelled before it started"):
-            dock.result()
-        fake.report(CHARGE_IDLE)
-        undock.result()
+            pool.submit(fake.dock).result()
+        undocks[0].result()
     assert _dock_cmds(fake) == ["cancel"]
 
 
