@@ -440,7 +440,7 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
                 module: run_coordinator_rpc_name(run_rpc.domain, host_id)
                 for module, host_id in placement.items()
             }
-            modules = HostedRunCoordinator(run_rpc, owners, {}).list_modules()
+            modules = HostedRunCoordinator(run_rpc, owners).list_modules()
             assert {module.instance_name for module in modules} >= {"Adder", "Consumer"}
 
         edge_zid = str(edge_rpc.session.zid())

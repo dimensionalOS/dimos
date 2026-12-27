@@ -17,9 +17,14 @@ from typing import Any
 
 import pytest
 
+from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.hosted.run_coordinator import HostedRunCoordinator
 
 AOS, GOS, NOS = (f"runs/r/hosts/{host}/coordinator" for host in ("aos", "gos", "nos"))
+
+
+def running(*class_names: str) -> list[ModuleDescriptor]:
+    return [ModuleDescriptor(name, f"m.{name}", []) for name in class_names]
 
 
 class FakeRPC:
@@ -44,7 +49,7 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
             "runs/r/hosts/gos/coordinator/list_streams": ["odom"],
         }
     )
-    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
 
     assert coordinator.ping() == "pong"
     assert coordinator.list_modules() == ["controller", "imu", "planner"]
@@ -57,20 +62,18 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
             f"{AOS}/restart_module_by_name": None,
             f"{AOS}/unload_module_by_name": None,
             f"{AOS}/restart_module_by_class_name": None,
+            f"{AOS}/list_modules": running("Controller"),
+            f"{GOS}/list_modules": running("Planner"),
         }
     )
-    coordinator = HostedRunCoordinator(
-        rpc,  # type: ignore[arg-type]
-        {"controller": AOS, "planner": GOS},
-        {"controller": "Controller", "planner": "Planner"},
-    )
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS})  # type: ignore[arg-type]
 
     new_config = {"rate": 1}
     coordinator.restart_module_by_name("controller", config=new_config)
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
     coordinator.unload_module_by_name("controller")
 
-    assert rpc.calls == [
+    assert [call for call in rpc.calls if not call[0].endswith("/list_modules")] == [
         (
             f"{AOS}/restart_module_by_name",
             (["controller"], {"reload_source": True, "config": new_config}),
@@ -83,18 +86,16 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
 
 
 def test_a_class_command_is_refused_when_the_class_runs_twice_or_not_at_all() -> None:
-    rpc = FakeRPC({})
-    coordinator = HostedRunCoordinator(
-        rpc,  # type: ignore[arg-type]
-        {"camera_a": AOS, "camera_b": GOS},
-        {"camera_a": "Camera", "camera_b": "Camera"},
+    rpc = FakeRPC(
+        {f"{AOS}/list_modules": running("Camera"), f"{GOS}/list_modules": running("Camera")}
     )
+    coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match="Multiple"):
         coordinator.restart_module_by_class_name("Camera")
     with pytest.raises(ValueError, match="No deployed"):
         coordinator.unload_module_by_class_name("Lidar")
-    assert rpc.calls == []
+    assert all(topic.endswith("/list_modules") for topic, _ in rpc.calls)
 
 
 class BarrierRPC(FakeRPC):
@@ -111,24 +112,26 @@ class BarrierRPC(FakeRPC):
 
 def test_fragments_are_asked_together_not_one_after_another() -> None:
     rpc = BarrierRPC({f"{GOS}/list_modules": ["planner"]}, fragments=3)
-    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS}, {})  # type: ignore[arg-type]
+    coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS, "slam": NOS})  # type: ignore[arg-type]
 
     assert coordinator.list_modules() == ["planner"]
 
 
-def test_a_class_command_finds_the_one_left_after_its_twin_is_unloaded() -> None:
+def test_a_class_command_finds_the_one_still_running_when_its_twin_is_gone() -> None:
+    # camera_a's board no longer runs it (a failed restart, or an unload whose reply was lost).
     rpc = FakeRPC(
-        {f"{AOS}/unload_module_by_name": None, f"{GOS}/restart_module_by_class_name": None}
+        {
+            f"{AOS}/unload_module_by_name": None,
+            f"{AOS}/list_modules": running(),
+            f"{GOS}/list_modules": running("Camera"),
+            f"{GOS}/restart_module_by_class_name": None,
+        }
     )
-    coordinator = HostedRunCoordinator(
-        rpc,  # type: ignore[arg-type]
-        {"camera_a": AOS, "camera_b": GOS},
-        {"camera_a": "Camera", "camera_b": "Camera"},
-    )
+    coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
+
+    coordinator.restart_module_by_class_name("Camera")
+    assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
 
     coordinator.unload_module_by_name("camera_a")
-    coordinator.restart_module_by_class_name("Camera")
-
-    assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.restart_module_by_name("camera_a")
