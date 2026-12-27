@@ -335,8 +335,9 @@ class M20ControllerApi(CompositeResource):
             Disposable(self._watch("controller_state", self._on_controller_state))
         )
         self.register_disposable(Disposable(self._watch("dock_state", self._on_dock_state)))
-        # the controller's latest fill_light message (a new object per message)
+        # the controller's latest fill_light message, and each set_lights() call's value with the event it waits on
         self._lights: Int32 | None = None
+        self._light_waits: list[tuple[int, threading.Event]] = []
         self.register_disposable(Disposable(self._watch("fill_light", self._on_fill_light)))
         self.register_disposable(Disposable(self._watch("cmd_vel", self._on_planner_cmd_vel)))
         self.register_disposable(
@@ -385,9 +386,11 @@ class M20ControllerApi(CompositeResource):
             self._battery[name] = reading
 
     def _on_fill_light(self, msg: Int32) -> None:
-        with self._status_changed:
+        with self._state_lock:
             self._lights = msg
-            self._status_changed.notify_all()
+            for packed, sent_on in self._light_waits:
+                if packed == msg.data:
+                    sent_on.set()
 
     def _on_controller_state(self, msg: String) -> None:
         with self._state_lock:
@@ -490,16 +493,16 @@ class M20ControllerApi(CompositeResource):
     def set_lights(self, front: bool, back: bool) -> bool:
         """Switch the front and back headlights (basic_server's fill lights). True once the controller sends them on."""
         packed = (int(front) << 16) | int(back)
+        # registered before sending, so a later light change can't hide this value coming back
+        wait = (packed, threading.Event())
         with self._state_lock:
-            before = self._lights
-        self._send("fill_light_cmd", Int32(packed))
-        with self._status_changed:
-            sent_on = self._status_changed.wait_for(
-                lambda: (latest := self._lights) is not None
-                and latest is not before
-                and latest.data == packed,
-                timeout=self.config.lights_timeout_s,
-            )
+            self._light_waits.append(wait)
+        try:
+            self._send("fill_light_cmd", Int32(packed))
+            sent_on = wait[1].wait(self.config.lights_timeout_s)
+        finally:
+            with self._state_lock:
+                self._light_waits.remove(wait)
         if not sent_on:
             logger.error("M20 did not report the headlights switched")
             return False
@@ -592,12 +595,14 @@ class M20ControllerApi(CompositeResource):
             out["dock"] = dict(self._dock_state)
             out["batteries"] = {k: dict(v) for k, v in self._battery.items()}
             lights = self._lights
-        # basic_server's Led report: the fill lights as last sent on (back | front << 16), None before any
-        out["lights"] = (
-            None
-            if lights is None
-            else {"front": bool(lights.data >> 16), "back": bool(lights.data & 0xFFFF)}
-        )
+        # the fill lights as last set: every change since this client started, else the controller report's held value
+        reported = out.pop("fill_light", None)
+        if lights is not None:
+            out["lights"] = {"front": bool(lights.data >> 16), "back": bool(lights.data & 0xFFFF)}
+        elif reported is not None:
+            out["lights"] = {"front": bool(reported["front"]), "back": bool(reported["back"])}
+        else:
+            out["lights"] = None
         return out
 
     def _can_sequence(self, what: str) -> bool:

@@ -450,10 +450,18 @@ impl M20Controller {
         );
         let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
         forward(led_status_rx, self.led_status.clone(), "led_status");
-        let (fill_light, fill_light_rx) = watch::channel(None::<Int32>);
-        forward(fill_light_rx, self.fill_light.clone(), "fill_light");
+        // every set in order, never only the newest: each set_lights() waits for its own value to come back
+        let (fill_light, mut fill_light_rx) = tokio::sync::mpsc::unbounded_channel::<Int32>();
+        let fill_light_output = self.fill_light.clone();
+        tokio::spawn(async move {
+            while let Some(message) = fill_light_rx.recv().await {
+                if let Err(error) = fill_light_output.publish(&message).await {
+                    warn!(%error, stream = "fill_light", "cannot publish");
+                }
+            }
+        });
         self.shared.fill_light.connect(move |data| {
-            fill_light.send_replace(Some(Int32 { data }));
+            let _ = fill_light.send(Int32 { data });
         });
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {
@@ -925,6 +933,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let mut idle_charge_enables = 0;
     let zero_requests = shared.joint_zero.clone();
     let zero_operator = shared.operator.clone();
+    let fill_light = shared.fill_light.clone();
     // the asker of the zeroing running, answered when the hardware is done
     let mut zero_asker: Option<std::sync::mpsc::Sender<i32>> = None;
     let snapshots = crate::blackbox::SyncedLog::start(
@@ -1062,6 +1071,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             // the bridge's command_ready also needs the hard stop clear (main.cpp robot_ready)
             let hard_stop_clear = imu_seen.hard_stop.clear();
             full.hard_stop = imu_seen.hard_stop.get();
+            full.fill_light = fill_light.held();
             full.ready &= hard_stop_clear;
             if let Some((asker, joints)) = zero_requests.take() {
                 let c = tick.controller;
