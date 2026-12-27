@@ -87,7 +87,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["time_ns"] > 2_000_000_000, timeout=40)
+    wait_until(lambda: sim.status()["sim_time_ns"] > 2_000_000_000, timeout=40)
     wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
 
     def scans_ready():
@@ -102,7 +102,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     assert cloud.frame_id == "world"
     assert g1_measurements["pointcloud"]
     assert cloud.ts is not None
-    assert 0 <= cloud.ts <= sim.inspect().header.time_ns / 1e9
+    assert 0 < cloud.ts <= sim.inspect().header.time_ns / 1e9
     raw = g1_measurements["lidar_raw"][-1]
     assert raw.frame_id == "lidar_mount/mid360/lidar_link"
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
@@ -119,7 +119,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
         transform for message in list(g1_measurements["tf"]) for transform in message.transforms
     ]
     sim_time = sim.inspect().header.time_ns / 1e9
-    assert all(0 <= transform.ts <= sim_time for transform in transforms)
+    assert all(0 < transform.ts <= sim_time for transform in transforms)
     parents = defaultdict(set)
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
