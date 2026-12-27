@@ -17,6 +17,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 import concurrent.futures
 import errno
+from http import HTTPStatus
 import json
 import os
 import socket
@@ -24,7 +25,7 @@ import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import Field
@@ -43,6 +44,7 @@ from dimos.core.rpc_client import RpcCall, RPCClient
 from dimos.core.transport_factory import make_transport
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
+from dimos.utils.web_origin import page_allowed
 
 if TYPE_CHECKING:
     from dimos.core.module import SkillInfo
@@ -58,7 +60,14 @@ _SSE_KEEPALIVE_INTERVAL = 20.0  # seconds
 # `_can_wait` in `_handle_tools_call`).
 DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 
-app = FastAPI()
+
+async def _refuse_other_pages(request: Request) -> None:
+    if not page_allowed(request.headers.get("origin"), request.headers.get("host")):
+        raise HTTPException(HTTPStatus.FORBIDDEN, "This web page may not use this server.")
+
+
+app = FastAPI(dependencies=[Depends(_refuse_other_pages)])
+# Only lets a browser read the answers. _refuse_other_pages decides which page gets one.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

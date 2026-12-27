@@ -89,6 +89,12 @@ web viewer listeners. They bind to all interfaces because the pinned SDK has
 no bind address option. See [Network exposure](/packages/dimos-visualization/docs/usage/visualization.md#network-exposure)
 for firewall guidance and how to disable the Rerun bridge.
 
+A web page can use the MCP server and the Rerun websocket of a run when it comes from this
+computer, or from the host it connects to under an IP address or a local name such as
+`robot.local`. Every other page is refused and named in the log. Programs are not affected.
+If you trust another page, list it in `allowed_pages` as the log names it, separated by commas:
+`dimos --allowed-pages https://ops.example.com run unitree-go2`.
+
 ## Migrating former global settings
 
 The former global names have been removed. Update CLI arguments, `.env`, JSON `g` sections, and Python `.global_config(...)` calls. Unknown fields in `g` are rejected. For environment variables and `.env` entries, `dimos run` and `dimos rerun-bridge` require migration of old credentials and hardware addresses, naming their replacements. Other former names produce a warning and are ignored. `MCP_TIMEOUT` is ignored without a migration warning; use `dimos mcp call --timeout` for each call.

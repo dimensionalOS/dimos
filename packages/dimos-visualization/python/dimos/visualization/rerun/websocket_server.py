@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+from http import HTTPStatus
 import json
 import logging
 import threading
@@ -25,6 +26,7 @@ from typing import Any, Literal, TypedDict, Union
 from pydantic import Field
 import websockets
 import websockets.asyncio.server as ws_server
+from websockets.http11 import Request, Response
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -34,6 +36,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.utils.generic import connect_host
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.web_origin import page_allowed
 from dimos.visualization.rerun.constants import RERUN_WEBSOCKET_PORT
 
 logger = setup_logger()
@@ -74,6 +77,14 @@ def _handshake_noise_filter(record: logging.LogRecord) -> bool:
     """Drop noisy "opening handshake failed" records from port scanners etc."""
     msg = record.getMessage()
     return not ("opening handshake failed" in msg or "did not receive a valid HTTP request" in msg)
+
+
+def _refuse_other_pages(
+    connection: ws_server.ServerConnection, request: Request
+) -> Response | None:
+    if page_allowed(request.headers.get("Origin"), request.headers.get("Host")):
+        return None
+    return connection.respond(HTTPStatus.FORBIDDEN, "This web page may not connect.\n")
 
 
 class RerunWebSocketConfig(ModuleConfig):
@@ -176,6 +187,7 @@ class RerunWebSocketServer(Module):
             self._handle_client,
             host=self.host,
             port=self.port,
+            process_request=_refuse_other_pages,
             ping_interval=30,
             ping_timeout=30,
             logger=ws_logger,

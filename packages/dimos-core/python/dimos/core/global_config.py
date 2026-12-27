@@ -137,6 +137,14 @@ class GlobalConfig(BaseSettings):
     build_native: bool = DEFAULT_BUILD_NATIVE
     dtop: bool = Field(default=False, description="Publish live resource stats for dtop.")
     listen_host: str = "127.0.0.1"
+    allowed_pages: str = Field(
+        default="",
+        description=(
+            "Web pages from elsewhere that may use the MCP server and the Rerun websocket, and so "
+            "move the robot, comma-separated, e.g. https://ops.example.com. Pages from this "
+            "computer always may."
+        ),
+    )
     local_relay: bool = False
     topic_metadata: bool = False
     """Publish bounded Zenoh stream descriptors for a trusted topic service."""

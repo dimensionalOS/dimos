@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 import errno
 import json
 import socket
@@ -23,6 +24,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
@@ -55,6 +57,48 @@ def test_explicit_port_in_use_fails_without_fallback() -> None:
             assert exc.value.errno == errno.EADDRINUSE
         finally:
             server.stop()
+
+
+@pytest.fixture
+def running_server(unused_tcp_port: int) -> Iterator[str]:
+    """The URL of a server that answers on a free port."""
+    server = McpServer(host="127.0.0.1", port=unused_tcp_port)
+    try:
+        server.start()
+        yield server.mcp_url()
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "status"),
+    [
+        # Coding agents and `dimos mcp`, also through a tunnel with a name of its own
+        (None, "localhost:9990", 200),
+        (None, "words-of-a-tunnel.example", 200),
+        # The MCP Inspector
+        ("http://localhost:6274", "localhost:9990", 200),
+        ("http://robot.local:6274", "robot.local:9990", 200),
+        ("https://site.example", "localhost:9990", 403),
+        ("http://site.example:9990", "site.example:9990", 403),
+        ("null", "localhost:9990", 403),
+    ],
+)
+def test_only_programs_and_own_pages_may_call(
+    running_server: str, origin: str | None, host: str, status: int
+) -> None:
+    # A page can send this type without the browser asking the server first.
+    headers = {"Host": host, "Content-Type": "text/plain"}
+    if origin is not None:
+        headers["Origin"] = origin
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+
+    called = requests.post(running_server, data=request, headers=headers, timeout=10)
+    with requests.get(running_server, headers=headers, timeout=10, stream=True) as events:
+        listened = events.status_code
+
+    assert (called.status_code, listened) == (status, status)
+    assert ("result" in called.json()) == (status == 200)
 
 
 def test_mcp_module_request_flow() -> None:
