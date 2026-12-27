@@ -72,6 +72,7 @@ impl GscPgo {
             self.config.deterministic_config.merge_scans_per_keyframe * finished.keyframes as f64;
         let slot = Arc::new(JobSlot::<Merged>::default());
         let finish = slot.clone();
+        let wake = self.fast_mode_wake();
         self.merge_pool
             .get_or_insert_with(|| SearchPool::new(1, "gsc-merge"))
             .send(Box::new(move || {
@@ -103,6 +104,10 @@ impl GscPgo {
                     seconds,
                 });
                 finish.changed.notify_all();
+                // fast mode: the idle driver lands the merge now, not at its next input
+                if let Some(wake) = &wake {
+                    wake();
+                }
             }));
         self.merge_job = Some(AdoptionJob {
             slot,

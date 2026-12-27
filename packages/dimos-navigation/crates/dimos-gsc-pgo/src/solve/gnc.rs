@@ -36,8 +36,6 @@ pub enum GncBentState {
     Gtsam,
 }
 
-/// Published GNC parameter (Yang et al. 2020, GTSAM lambdaStep): μ growth per round; 2 kept a wrong closure on huge_l1.
-const MU_GROWTH: f64 = 1.4;
 /// A closure GNC kept: its weight settles to 0 (rejected) or 1 (kept), so above half is kept.
 pub const KEPT_WEIGHT: f64 = 0.5;
 /// GTSAM GncParams defaults: least starting μ, relative cost change that stops GNC, and its round cap.
@@ -51,6 +49,8 @@ const GTSAM_LEAST_PREVIOUS_COST: f64 = 1e-7;
 pub struct SolveConfig {
     /// Probability that an inlier closure's residual is within GNC's threshold (sets the chi-square cutoff).
     pub gnc_inlier_probability: f64,
+    /// GNC's μ growth per round (`Config::closure_gnc_mu_growth`).
+    pub gnc_mu_growth: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
@@ -429,7 +429,7 @@ pub(crate) fn solve_core(
                 break;
             }
             previous_cost = round_cost;
-            mu *= MU_GROWTH;
+            mu *= config.gnc_mu_growth;
         }
     }
     // after GNC, TLS's own verdict (μ -> ∞): in iff within the cutoff; without GNC, all in

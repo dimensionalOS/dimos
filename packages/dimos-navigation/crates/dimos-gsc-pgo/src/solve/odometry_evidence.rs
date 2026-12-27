@@ -225,18 +225,21 @@ pub fn consistent_closures(
     let keyframes = odometry.iter().map(|e| e.to + 1).max().unwrap_or(0);
     let mut chain: Vec<Pose> = vec![(mat3::identity(), [0.0; 3]); keyframes];
     let mut steps = vec![[[[0.0; 3]; 3]; 4]; keyframes];
-    let mut by_from: Vec<Option<&Edge>> = vec![None; keyframes];
-    for e in odometry.iter().filter(|e| e.to == e.from + 1) {
-        by_from[e.from] = Some(e);
+    // each node's incoming odometry: the previous node's, else (graph_simplify) the older node it folds from
+    let mut by_to: Vec<Option<&Edge>> = vec![None; keyframes];
+    for e in odometry.iter().filter(|e| e.from < e.to) {
+        if by_to[e.to].is_none_or(|kept| e.from > kept.from) {
+            by_to[e.to] = Some(e);
+        }
     }
     for k in 1..keyframes {
-        let Some(e) = by_from[k - 1] else {
+        let Some(e) = by_to[k] else {
             chain[k] = chain[k - 1];
             steps[k] = steps[k - 1];
             continue;
         };
-        chain[k] = compose(&chain[k - 1], &(e.rotation, e.translation));
-        let rotation = &chain[k - 1].0;
+        chain[k] = compose(&chain[e.from], &(e.rotation, e.translation));
+        let rotation = &chain[e.from].0;
         let a = world(rotation, &e.variances[..3]);
         let p = mat3::skew(&chain[k].1);
         let ap = mat3::mat_mul(&a, &mat3::transpose(&p));
@@ -246,7 +249,7 @@ pub fn consistent_closures(
             ap,
             mat3::mat_mul(&p, &ap),
         ];
-        steps[k] = std::array::from_fn(|m| mat3::add_mat(&steps[k - 1][m], &step[m]));
+        steps[k] = std::array::from_fn(|m| mat3::add_mat(&steps[e.from][m], &step[m]));
     }
     let stretch = |a: usize, b: usize, q: &Vec3| -> Mat3 {
         let (low, high) = (a.min(b), a.max(b));

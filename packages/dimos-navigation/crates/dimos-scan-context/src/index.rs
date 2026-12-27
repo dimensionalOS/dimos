@@ -345,11 +345,14 @@ impl PremapIndex {
             .recent_keyframes_skipped
             .saturating_sub(1)
             .min(keyframes.len().saturating_sub(1));
-        if let Some(&(_, Some(cloud))) = keyframes.get(first) {
-            let range = descriptor::auto_max_range(cloud, config.scan_reach_share);
-            if range > 0.0 {
-                config.max_range_m = range;
-            }
+        // the first cloud from that keyframe on with a planar reach (a missing or flat one sets none)
+        if let Some(range) = keyframes[first..]
+            .iter()
+            .filter_map(|&(_, cloud)| cloud)
+            .map(|cloud| descriptor::auto_max_range(cloud, config.scan_reach_share))
+            .find(|&range| range > 0.0)
+        {
+            config.max_range_m = range;
         }
         let mut premap = PremapIndex::new(name, config);
         for &(time, cloud) in keyframes {

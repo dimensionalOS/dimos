@@ -212,6 +212,12 @@ pub fn solve_with_priors(
         .iter()
         .map(|r| mat3::mat_mul(&back, r))
         .collect();
+    // the uncertainty turns with the poses: primary-frame axes to map axes
+    solution.relative_position_covariance = solution
+        .relative_position_covariance
+        .iter()
+        .map(|covariance| mat3::mat_mul(&mat3::mat_mul(&back, covariance), &align_rotation))
+        .collect();
     let primary_yaw = align_rotation[1][0].atan2(align_rotation[0][0]);
     solution.world_alignment = std::iter::once((primary, primary_yaw, align_translation))
         .chain(relative.iter().map(|&(f, (r, t))| {

@@ -107,6 +107,10 @@ impl GscPgo {
             self.zip_stats.superseded += 1;
             return false;
         }
+        // an unconverged zip leaves the map as it is, as an unconverged full solve does; the next full solve holds its closures
+        if !solution.converged {
+            return false;
+        }
         self.adopt_zip(
             zipping.start,
             zipping.keyframes,
@@ -211,6 +215,7 @@ impl GscPgo {
         let solve_config = SolveConfig {
             covariance_tip: None,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
+            gnc_mu_growth: config.closure_gnc_mu_growth,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,
             learned_evidence: false,

@@ -119,10 +119,9 @@ def dataset(name: str, overrides: dict[str, Path], data_dir: Path) -> Path | Non
         return None
     out = data_dir / f"{upload}.db"
     if not out.is_file():
-        from dimos.cloud.data import CloudData
-
         logger.info(f"{name}: pulling {upload} -> {out} (needs `dimos login`)")
-        CloudData().pull(upload, out)
+        # the app package's command, which dimos-navigation can't import
+        subprocess.run(["dimos", "data", "pull", upload, "--dest", str(out)], check=True)
     return out
 
 
