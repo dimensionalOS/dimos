@@ -1038,6 +1038,23 @@ def test_an_estop_is_kept_for_a_restart_before_a_task_is_told_of_it(
     assert kept_when_told == [True]
 
 
+def test_clearing_a_coordinator_that_is_not_stopped_does_nothing(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    arm_rig = rig(ArmCoordinator)
+    task = StopsOnEstop({"mock/joint1": 0.5})
+    arm_rig.coordinator.add_task(task)
+    # A clear that fails stops the tasks again, and this coordinator goes on driving its robot.
+    mocker.patch.object(Path, "unlink", side_effect=PermissionError)
+
+    assert arm_rig.coordinator.set_estop(False)
+
+    arm_rig.report_arm(*AT_REST)
+    arm_rig.tick()
+    assert task.estops == []
+    assert arm_rig.positions_sent() == [[0.5, *AT_REST[1:]]]
+
+
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:

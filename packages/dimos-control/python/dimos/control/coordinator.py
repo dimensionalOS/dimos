@@ -200,8 +200,8 @@ class ControlCoordinator(Module):
         # command ports by kind. Filled on start; guarded by _hardware_lock.
         self._connections: dict[str, ConnectionSource] = {}
         self._command_ports: dict[str, dict[str, Out[Any]]] = {}
-        # While set, robots behind connection modules are sent nothing.
-        # Guarded by _hardware_lock.
+        # While set, robots behind connection modules are sent nothing. Guarded by
+        # _hardware_lock, and written only with _estop_lock held as well.
         self._estopped = False
         # While set, a task added is emergency-stopped too. Guarded by _task_lock.
         self._tasks_estopped = False
@@ -572,7 +572,8 @@ class ControlCoordinator(Module):
         The tasks are told and are still computed: each decides what it drops
         and what it resumes on a clear (``ControlTask.set_estop``). Clearing
         tells the tasks and commands each robot once it reports again, held
-        where that reading has it. Calls run one at a time.
+        where that reading has it. Clearing a coordinator that is not stopped
+        does nothing. Calls run one at a time.
 
         In a run the stop outlives a restart of this module, also one after
         its worker died: the coordinator that starts in its place is stopped
@@ -594,7 +595,7 @@ class ControlCoordinator(Module):
             if estopped:
                 logger.warning("E-STOP latched at coordinator")
                 self._latch_estop(file)
-            else:
+            elif self._estopped:
                 try:
                     self._set_tasks_estop(False)
                     # Only once every task is cleared: a stop that stays in force here
