@@ -200,7 +200,7 @@ async def watch_logs(
         changed = Path(path)
         if changed == launch_file:
             return "launch"
-        if changed.name == "main.jsonl" and changed.parent.parent in resolved_roots:
+        if changed.name == constants.RUN_LOG_FILE_NAME and changed.parent.parent in resolved_roots:
             return changed.parent.name
         return None
 

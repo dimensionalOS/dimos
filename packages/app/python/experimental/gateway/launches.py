@@ -588,7 +588,7 @@ def open_run_log_dir(pid: int) -> Path | None:
         with suppress(psutil.Error):
             for opened in each.open_files():
                 path = Path(opened.path)
-                if path.name == "main.jsonl":
+                if path.name == constants.RUN_LOG_FILE_NAME:
                     return path.parent
     return None
 

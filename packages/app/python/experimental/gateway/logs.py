@@ -79,11 +79,11 @@ def matches(record: dict[str, Any], query: str | None, min_level: str | None) ->
 def _run_logs(dimos_dir: Path, registered: Iterable[RunEntry]) -> Iterator[tuple[str, Path]]:
     """Yield the registry's log location first when a run also appears under a checkout."""
     for run in registered:
-        file = Path(run.log_dir) / "main.jsonl"
+        file = Path(run.log_dir) / constants.RUN_LOG_FILE_NAME
         if file.is_file():
             yield run.run_id, file
     for root in sorted(logs_dirs(dimos_dir), reverse=True):
-        for file in root.glob("*/main.jsonl"):
+        for file in root.glob(f"*/{constants.RUN_LOG_FILE_NAME}"):
             if file.is_file():
                 yield file.parent.name, file
 
