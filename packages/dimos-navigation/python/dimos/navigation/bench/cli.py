@@ -47,11 +47,11 @@ if TYPE_CHECKING:
 DEFAULT_SUITE = "v1"
 DEFAULT_BLUEPRINT = "go2-sim-nav-episode"
 
-app = typer.Typer(help="Closed-loop navigation benchmark in the simulated world.")
+app = typer.Typer(help="Compare navigation in simulated worlds or on recorded lidar.")
 
 
 def require_simulation() -> None:
-    """Every command needs the simulation and calls this first, so that its --help does not."""
+    """Simulation commands call this first, so that its --help does not."""
     try:
         with name_missing_package("nav-bench"):
             import dimos.simulation.scenes.procedural  # noqa: F401
@@ -409,3 +409,45 @@ def _summary(results: Path) -> None:
     typer.echo(f"{len(rows)} episodes")
     for outcome, count in outcomes.most_common():
         typer.echo(f"  {outcome}: {count}")
+
+
+@app.command("recordings")
+def recordings_command(
+    inputs: list[Path] = typer.Argument(..., exists=True, help="Go2 .db files or folders of them."),
+    baseline: str = typer.Option("main", "--baseline", help="Baseline commit."),
+    new: str | None = typer.Option(None, help="Candidate commit. Defaults to the working tree."),
+    out: Path | None = typer.Option(None, help="Local HTML file. Includes camera stills."),
+    open_page: bool = typer.Option(True, "--open/--no-open", help="Open the local report."),
+    parallel: bool = typer.Option(
+        False, "--parallel", help="Use up to four workers instead of one."
+    ),
+) -> None:
+    """Compare Go2 routes on real lidar. Run inside a trusted dimOS checkout."""
+    import shutil
+    import subprocess
+    import webbrowser
+
+    from dimos.constants import STATE_DIR
+    from dimos.navigation.bench.recordings import compare
+
+    files = sorted(
+        {p.resolve() for arg in inputs for p in (arg.glob("*.db") if arg.is_dir() else [arg])}
+    )
+    if not files or any(p.suffix != ".db" or not p.is_file() for p in files):
+        raise typer.BadParameter("Expected local Go2 .db files")
+    if len({p.stem for p in files}) != len(files):
+        raise typer.BadParameter("Recordings must have distinct names")
+    page = (out or STATE_DIR / "nav-bench" / "recordings.html").resolve()
+    if page.suffix != ".html":
+        raise typer.BadParameter("--out must end in .html")
+    try:
+        typer.echo(compare(files, baseline, new, page, parallel=parallel))
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
+    typer.echo(page)
+    if open_page and not webbrowser.open(page.as_uri()):
+        if os.environ.get("WSL_DISTRO_NAME") and shutil.which("explorer.exe"):
+            windows_path = subprocess.check_output(["wslpath", "-w", page], text=True).strip()
+            subprocess.run(["explorer.exe", windows_path], check=False)
+        else:
+            typer.echo("No browser found. Open the HTML file above.")
