@@ -317,6 +317,8 @@ class M20ControllerApi(CompositeResource):
         self._status: dict[str, Any] = {}
         self._status_at = 0.0
         self._charge_job: str | None = None
+        # a dock's stop of the charge error is sent: the robot goes idle without an undock
+        self._clearing_charge_error = False
         # set as reports arrive, so a brief non-idle state between dock polls still counts
         self._dock_entered = False
         self._last_goal_cancel = 0.0
@@ -601,12 +603,18 @@ class M20ControllerApi(CompositeResource):
         if self._charger() != CHARGE_ERROR or state != "RlControl":
             return False
         logger.info(f"M20 clears the charge error ({error}) left by a failed dock or undock")
-        self._send("dock_cmd", String("cancel"))
-        # the same wait as for the robot to accept a dock command; a stop ends it
-        self._wait_status(
-            lambda _: self._charger() == CHARGE_IDLE or self._charge_job != "dock",
-            self.config.dock_start_timeout_s,
-        )
+        with self._status_changed:
+            self._clearing_charge_error = True
+        try:
+            self._send("dock_cmd", String("cancel"))
+            # the same wait as for the robot to accept a dock command; a stop ends it
+            self._wait_status(
+                lambda _: self._charger() == CHARGE_IDLE or self._charge_job != "dock",
+                self.config.dock_start_timeout_s,
+            )
+        finally:
+            with self._status_changed:
+                self._clearing_charge_error = False
         return self._charger() == CHARGE_IDLE
 
     def _dock_refusal(self) -> str | None:
@@ -719,6 +727,8 @@ class M20ControllerApi(CompositeResource):
         with self._status_changed:
             if self._charge_job == "undock":
                 raise RuntimeError("Not undocking: an undock is already under way.")
+            # the charger refuses an undock once the stop has cleared its error, so the undock waits for idle
+            stopping_error = self._charge_job == "dock" and self._clearing_charge_error
             if self._charge_job == "dock":
                 # a dock under way (or still settling) is cancelled by the undock
                 self._charge_job = None
@@ -727,7 +737,7 @@ class M20ControllerApi(CompositeResource):
                 return
             self._charge_job = "undock"
         try:
-            if self._charger() != CHARGE_EXITING:
+            if self._charger() != CHARGE_EXITING and not stopping_error:
                 self._send("dock_cmd", String("undock"))
             failure = self._watch_undock()
         finally:
