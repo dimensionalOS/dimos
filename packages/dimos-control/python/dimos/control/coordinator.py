@@ -598,22 +598,18 @@ class ControlCoordinator(Module):
             elif self._estopped or self._estop_is_kept():
                 # Also a stop that is only in the file: a coordinator serves calls before
                 # it is started, and latches the stop of the one before it in its start.
-                # The tasks are neither ticked nor given anything until the clear is through
-                # or they are stopped again: a trajectory taken in between would be run
-                # with nothing sent, or dropped.
-                with self._task_lock:
-                    try:
-                        self._set_tasks_estop(False)
-                        # Only once every task is cleared: a stop that stays in force here
-                        # must stay in force for a restart.
-                        if file is not None:
-                            file.unlink(missing_ok=True)
-                    except Exception:
-                        # Not cleared: the robots are still sent nothing. Their tasks are
-                        # stopped again, and what fails in that is in the log.
-                        with suppress(Exception):
-                            self._set_tasks_estop(True)
-                        raise
+                try:
+                    self._set_tasks_estop(False)
+                    # Only once every task is cleared: a stop that stays in force here
+                    # must stay in force for a restart.
+                    if file is not None:
+                        file.unlink(missing_ok=True)
+                except Exception:
+                    # Not cleared: the robots are still sent nothing. Their tasks are
+                    # stopped again, and what fails in that is in the log.
+                    with suppress(Exception):
+                        self._set_tasks_estop(True)
+                    raise
                 with self._hardware_lock:
                     for connection in self._connections.values():
                         connection.drop_holds()
@@ -630,29 +626,25 @@ class ControlCoordinator(Module):
             Exception: What a task raised. The robots are sent nothing all the
                 same, also after a restart.
         """
+        # The tick loop sends while holding this lock, so a tick already
+        # sending finishes first, and none sends after.
+        with self._hardware_lock:
+            self._estopped = True
         try:
-            # The tick loop sends while holding this lock, so a tick already
-            # sending finishes first, and none sends after.
-            with self._hardware_lock:
-                self._estopped = True
-                # Before the tasks are told, and without their lock: a worker that hangs
-                # or dies in the code of a task is restarted, and the coordinator in its
-                # place must be stopped too. That comes before what a task does until it
-                # is told. No tick starts under this lock, but the tick under way ends,
-                # and a task still takes a trajectory, which it drops when it is told.
-                if file is not None:
-                    file.touch()
+            # Before the tasks are told: a worker that hangs or dies in the code of a
+            # task is restarted, and the coordinator in its place must be stopped too.
+            if file is not None:
+                file.touch()
         except OSError as error:
             # What a task raises here is in the log. The caller has to learn of the
             # file: an operator would rely on the stop.
-            with suppress(Exception), self._task_lock:
+            with suppress(Exception):
                 self._set_tasks_estop(True)
             raise OSError(
                 "E-STOP is latched, but a restart of this coordinator would "
                 f"clear it: {file} cannot be written"
             ) from error
-        with self._task_lock:
-            self._set_tasks_estop(True)
+        self._set_tasks_estop(True)
 
     def _estop_file(self) -> Path | None:
         """The file that is there while the stop is latched, or None outside a run.
@@ -689,21 +681,20 @@ class ControlCoordinator(Module):
     def _set_tasks_estop(self, estopped: bool) -> None:
         """Call ``set_estop(estopped)`` on every task, and on tasks added later.
 
-        Caller must hold ``_task_lock``.
-
         Raises:
             Exception: What the first task that failed raised, once every task
                 was called. A task that fails keeps the stop from no other.
         """
         failure: Exception | None = None
-        self._tasks_estopped = estopped
-        for name, task in self._tasks.items():
-            try:
-                task.set_estop(estopped)
-            except Exception as error:
-                logger.exception("Task raised in set_estop", task_name=name, estopped=estopped)
-                if failure is None:
-                    failure = error
+        with self._task_lock:
+            self._tasks_estopped = estopped
+            for name, task in self._tasks.items():
+                try:
+                    task.set_estop(estopped)
+                except Exception as error:
+                    logger.exception("Task raised in set_estop", task_name=name, estopped=estopped)
+                    if failure is None:
+                        failure = error
         if failure is not None:
             raise failure
 
