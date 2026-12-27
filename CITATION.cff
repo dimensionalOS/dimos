@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use dimOS, please cite it using the metadata from this file."
+type: software
+title: "dimOS"
+abstract: "dimOS is Dimensional’s open-source operating system, runtime, and SDK for general robotics. It brings navigation, manipulation, perception, spatial memory, and agent control into one foundation for building robot applications."
+authors:
+  - name: "Dimensional"
+    website: "https://dimensional.org/"
+repository-code: "https://github.com/dimensionalOS/dimos"
+url: "https://docs.dimensional.org/"
+license: Apache-2.0
+keywords:
+  - robotics
+  - navigation
+  - manipulation
+  - perception
+  - spatial memory
+  - agents
+  - Model Context Protocol

@@ -8,10 +8,13 @@ repo_name: dimensionalOS/dimos
 edit_uri: edit/main/docs/
 copyright: Dimensional Inc.
 
+# The hook lays packages/*/docs/ over this folder: a page of a package is on the
+# site at its path below the package's docs/ folder.
 docs_dir: docs
 site_dir: site
 
-# docs/ is a workspace as well as a page tree; keep the non-pages out.
+# docs/ is a workspace as well as a page tree; keep the non-pages out. The
+# patterns also apply below packages/*/docs/.
 exclude_docs: |
   node_modules/
   .gitattributes
@@ -32,6 +35,7 @@ hooks:
   - misc/mkdocs/hooks.py
 
 # mkdocs serve watches docs/ and the config; the theme lives outside both.
+# The hook adds packages/*/docs/.
 watch:
   - misc/mkdocs
 
@@ -90,7 +94,9 @@ markdown_extensions:
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 plugins:
-  - search
+  - search:
+      # Also split the word joiners used to keep hardware names on one line.
+      separator: '[\s\-\u2060]+'
   - mkdocstrings:
       handlers:
         python:
@@ -105,7 +111,7 @@ plugins:
             show_root_heading: true
             show_root_full_path: false
             show_docstring_attributes: true
-  # nav lives in docs/.nav.yml (and per-directory .nav.yml files)
+  # nav lives in docs/.nav.yml (and per-directory .nav.yml files, also below packages/*/docs/)
   - awesome-nav
   # click a diagram or screenshot to open it full size
   - glightbox:
@@ -113,3 +119,12 @@ plugins:
       skip_classes: [no-lightbox]
   - minify:
       minify_html: true
+  # retired usage/sensor_streams/ guides moved to usage/data_streams/
+  - redirects:
+      redirect_maps:
+        usage/sensor_streams/index.md: usage/data_streams/index.md
+        usage/sensor_streams/advanced_streams.md: usage/data_streams/advanced_streams.md
+        usage/sensor_streams/quality_filter.md: usage/data_streams/quality_filter.md
+        usage/sensor_streams/reactivex.md: usage/data_streams/reactivex.md
+        usage/sensor_streams/storage_replay.md: usage/data_streams/storage_replay.md
+        usage/sensor_streams/temporal_alignment.md: usage/data_streams/temporal_alignment.md

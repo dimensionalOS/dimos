@@ -18,7 +18,7 @@
 Publishes 29-DOF JointState messages to /g1/joint_command (positional samples
 zipped onto make_humanoid_joints("g1")). Under unitree-g1-groot-wbc, the 14 arm
 joints follow the trajectory while groot_wbc keeps the 15 leg and waist joints.
-Use the same DIMOS_TRANSPORT and, for Zenoh, ZENOH_DOMAIN in both processes.
+Use the same DIMOS_TRANSPORT and DIMOS_DOMAIN_ID (or run from the same directory) in both processes.
 """
 
 from __future__ import annotations
@@ -35,8 +35,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
-# get_data() auto-pulls + decompresses data/.lfs/<name>.tar.gz on first use.
-_DEFAULT_TRAJECTORY_NAME = "g1_wholebody_replay.json"
+_DEFAULT_TRAJECTORY_NAME = "8bffca753401f78587ba743d19fc3493/g1_wholebody_replay.json"
 
 NUM_DOF = 29
 # The g1 coordinator blueprints publish this robot's joints here.
@@ -78,7 +77,7 @@ def main() -> None:
     p.add_argument(
         "--file",
         default=None,
-        help=f"trajectory JSON path (defaults to LFS-bundled {_DEFAULT_TRAJECTORY_NAME})",
+        help=f"trajectory JSON path (defaults to the dataset {_DEFAULT_TRAJECTORY_NAME})",
     )
     p.add_argument(
         "--ramp",

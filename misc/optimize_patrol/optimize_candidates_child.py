@@ -142,7 +142,7 @@ def main() -> None:
     parser.add_argument("--n_iterations", type=int, default=3)
     args = parser.parse_args()
 
-    data = read_pointcloud(get_data("big_office.ply"))
+    data = read_pointcloud(get_data("7eabc682f75e1725a07df51bb009d395/big_office.ply"))
     cloud = PointCloud2.from_numpy(np.asarray(data.points), frame_id="")
     occupancy_grid = height_cost_occupancy(cloud)
     costmap = gradient(occupancy_grid, max_distance=1.5)
