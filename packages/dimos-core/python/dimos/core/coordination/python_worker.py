@@ -254,6 +254,12 @@ class PythonWorker:
         return None if self._stop_requested else self._sentinel
 
     @property
+    def _exit_sentinel(self) -> int:
+        """The handle behind `sentinel`. A request still waits on it during `shutdown()`."""
+        assert self._sentinel is not None, "Worker process not started"
+        return self._sentinel
+
+    @property
     def started_pid(self) -> int:
         """PID the process was started with. It stays when the process is gone."""
         assert self._pid is not None, "Worker process not started"
@@ -420,7 +426,7 @@ class PythonWorker:
         deadline = time.monotonic() + timeout
         # The sentinel is ready once the worker exited. It also is once the forkserver did,
         # and the worker can outlive that.
-        watched: list[Any] = [conn, self._sentinel]
+        watched: list[Connection | int] = [conn, self._exit_sentinel]
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -465,7 +471,7 @@ class PythonWorker:
         with suppress(ProcessLookupError):
             os.kill(self.started_pid, signal.SIGKILL)
         # The caller finds the worker dead, so its next request does not go to it.
-        wait([self._sentinel], DEFAULT_THREAD_JOIN_TIMEOUT)
+        wait([self._exit_sentinel], DEFAULT_THREAD_JOIN_TIMEOUT)
         return TimeoutError(
             f"Worker {self._worker_id} did not answer {what} within {timeout:g} s and was killed"
         )

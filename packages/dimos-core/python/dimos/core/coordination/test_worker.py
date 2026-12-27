@@ -232,7 +232,7 @@ def test_undeploy_keeps_instance_until_stop_succeeds(mocker: MockerFixture) -> N
 @pytest.mark.parametrize(
     "exitcode, expectation, remaining",
     [
-        (None, pytest.raises(EOFError, match="stopped before it answered"), 1),
+        (None, pytest.raises(EOFError, match="worker pipe closed"), 1),
         (-15, nullcontext(), 0),
     ],
     ids=["unconfirmed-exit", "confirmed-exit"],
@@ -242,18 +242,15 @@ def test_undeploy_after_pipe_failure_requires_confirmed_worker_exit(
 ):
     worker = PythonWorker()
     process = mocker.Mock(exitcode=None)
-    conn = mocker.Mock()
-    mocker.patch.object(python_worker, "wait", return_value=[conn])
     actor = Actor(worker, SimpleModule, worker.worker_id, 7)
     monkeypatch.setattr(worker, "_process", process)
-    monkeypatch.setattr(worker, "_conn", conn)
     monkeypatch.setattr(worker, "_modules", {7: actor})
 
-    def disconnect():
+    def disconnect(request, timeout):
         process.exitcode = exitcode
         raise EOFError("worker pipe closed")
 
-    conn.recv_bytes.side_effect = disconnect
+    mocker.patch.object(worker, "send_request", side_effect=disconnect)
 
     with expectation:
         worker.undeploy_module(7)
@@ -360,10 +357,8 @@ def test_console_detach_continues_after_worker_exit(
     manager = WorkerManagerPython(global_config)
     first, second = PythonWorker(), PythonWorker()
     manager._workers = [first, second]
-    conn = mocker.Mock()
-    mocker.patch.object(python_worker, "wait", return_value=[conn])
-    first._conn = conn
-    conn.recv_bytes.side_effect = error
+    first._conn = mocker.Mock()
+    mocker.patch.object(first, "send_request", side_effect=error)
     redirect = mocker.patch.object(second, "suppress_console")
     try:
         manager.suppress_console()
