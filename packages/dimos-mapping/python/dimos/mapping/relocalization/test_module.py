@@ -291,8 +291,9 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, monk
     from dimos.mapping.relocalization import utils
     from dimos.mapping.relocalization.cloud_relocalizer import MID360
 
-    # Each window goes straight to the match on the sending thread, so every window runs
+    # Each window goes straight to the match on the sending thread, so every window runs before the assert
     monkeypatch.setattr(utils, "backpressure", lambda source: source)
+    monkeypatch.setattr(relocalization, "backpressure", lambda source: source)
 
     seen = []
 
