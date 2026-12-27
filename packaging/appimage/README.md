@@ -90,9 +90,9 @@ the supported targets.
 | Path | Content |
 |---|---|
 | `AppRun` | Sets the environment and runs `dimos`. |
-| `opt/python` | CPython from uv, the locked Python packages for the architecture, the dimos wheel, the PyO3 extensions. |
+| `opt/python` | CPython from uv, the locked Python packages for the architecture, the wheels of dimos and the workspace members, the PyO3 extensions. |
 | `opt/native/<name>/` | Native modules with their libraries. `DIMOS_NATIVE_DIR` |
-| `opt/data` | The archives of [`data.tsv`](data.tsv), unpacked. `DIMOS_DATA_DIR` |
+| `opt/data` | The archives of [`data.tsv`](data.tsv), each unpacked into `opt/data/<hash>`. `DIMOS_DATA_DIR` |
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
 | `opt/robot_assets` | The robot descriptions of [`robot_descriptions.tsv`](robot_descriptions.tsv). `DIMOS_ROBOT_ASSETS_DIR` |
 | `opt/deno-dir`, `usr/bin/deno` | Deno and its module cache, for the relay and the cockpit. |
@@ -102,8 +102,9 @@ the supported targets.
 `AppRun` sets the variables in the table, and `HF_HUB_OFFLINE=1`. A value that is
 already set wins. Examples:
 
-- Recordings are not in the image. Copy `opt/data` and the recordings into one folder
-  and set `DIMOS_DATA_DIR` to it.
+- Recordings are not in the image. Copy `opt/data` and the `<hash>` folders of the
+  recordings from a data store (`~/.cache/dimos/data`) into one folder and set
+  `DIMOS_DATA_DIR` to it.
 - A model that is not in the image: set `HF_HUB_OFFLINE=0` and `HF_HOME` to a folder
   that can be written. The models of the image are then downloaded again.
 
@@ -111,12 +112,13 @@ A robot description that is not in the image is cloned into `~/.cache/dimos` on 
 use. That needs git and network.
 
 Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3.0),
-recordings, the `dds` and `unitree-dds` extras, the `dimos agent` Node harness and the
-isolated Python modules under `native/python`.
+recordings, the `dds` extra, the SDK of Unitree for DDS, the `dimos agent` Node harness
+and the isolated Python modules under `native/python`.
 
-Both images ship the same data, models and robot descriptions. On x86_64 the
-build installs the `all` and `learning` extras. The ARM build omits the `scene`
-extra because USD has no ARM wheel. Drake-based manipulation planning is also
+Both images ship the same data, models and robot descriptions. Both builds install
+the application, `packages/app`, with its `cpu` and `cuda` extras. The x86_64 build
+adds the `scene` extra. The ARM build omits it because USD
+has no ARM wheel. Drake-based manipulation planning is also
 unavailable. On ARM the lock takes torch from the PyTorch CPU index and Open3D
 from its official aarch64 wheel. Numba uses OpenMP on ARM.
 
@@ -146,7 +148,7 @@ Check a copy with `sha256sum -c dimos-<version>-<target>.AppImage.sha256`.
   (`portaudio19-dev` on Ubuntu 24.04), `libquadmath0` on x86_64 and
   `libatomic1 libgfortran5` on ARM64.
   Its glibc must not be newer than the target's.
-- It needs network: Python packages, the Nix cache, LFS, Hugging Face, GitHub.
+- It needs network: Python packages, the Nix cache, the data bucket, Hugging Face, GitHub.
 - It needs about 50 GB of disk.
 - With warm caches it takes about 11 minutes on a 32-thread machine. Four of them
   are the compression.
@@ -157,12 +159,12 @@ Check a copy with `sha256sum -c dimos-<version>-<target>.AppImage.sha256`.
 |---|---|
 | `web` | Downloads the pinned Deno, builds the SDK and the cockpit. The wheel build copies them. |
 | `python` | Copies the pinned uv-managed CPython. |
-| `wheel` | Builds the dimos wheel and the PyO3 extension wheels. |
+| `wheel` | Builds the wheels of dimos and the workspace members, and the PyO3 extension wheels. |
 | `deps` | Installs the locked packages, then the wheels. Installs ONNX Runtime for the CPU on ARM and GPU on x86_64. |
 | `relay` | Fills the Deno module cache of the relay. |
 | `native` | Builds the native modules with Nix and copies them out of the Nix store. |
 | `syslibs` | Copies the system libraries listed above. Links Open3D's TBB for x86_64 Numba. |
-| `data` | Pulls the LFS archives of `data.tsv`, checks the list, unpacks them. Adds a licence file where an archive has none. |
+| `data` | Checks the list of `data.tsv`, downloads its archives from the data bucket, checks their SHA-256 and unpacks them. Adds a licence file where an archive has none. |
 | `models` | Downloads the models of `models.tsv` at their pinned commits. |
 | `robots` | Clones the robot descriptions of `robot_descriptions.tsv`. |
 | `licences` | Writes the `licences` folder and prints the packages to review. |
@@ -214,8 +216,11 @@ Each list has one row per thing the image redistributes, with its licence.
 
 ### Data
 
-`data.tsv` lists the LFS archive stems proposed for the production image. Each
-row identifies its consumer, the robot or subsystem owner who should review it,
+`data.tsv` lists the archives of the data bucket proposed for the production image.
+Each row has the name of the archive and the SHA-256 of its `.tar.gz`. The first 32
+digits are the hash in the references of the code, as in
+`get_data("<hash>/<name>")`, and the name of the folder in `opt/data`. Each
+row also identifies its consumer, the robot or subsystem owner who should review it,
 the licence evidence, and any open question. An owner records their name or
 review reference in `reviewed_by` after checking the need for the archive and
 the terms for its contents. Ticket 04 records project approval for seven rows with
@@ -228,10 +233,10 @@ Run the inventory check from the DimOS checkout:
 python3 packaging/appimage/check_data.py
 ```
 
-The total counts compressed payload bytes even in a checkout with Git LFS
-pointers. The build runs the following command after fetching the listed
-payloads. On success stdout contains one archive path per line, ready for
-extraction into the image data directory. On failure the build must stop.
+It fails when no Python file below `dimos/` names the hash of a row. The image
+would then hold a version of the archive that the code does not ask for. The build
+runs the following command. On success stdout contains the SHA-256 of one archive
+per line, for the download. On failure the build must stop.
 
 ```sh
 python3 packaging/appimage/check_data.py --build-inputs

@@ -2,15 +2,15 @@
 
 Start with the [official installer](/docs/installation/index.md) in developer mode to provision system, Python, test, and lint dependencies.
 
-`uv run` syncs the project deps + `tests` group on demand, so the default test suite needs no upfront install: `uv run pytest --numprocesses=auto dimos` (xdist parallelizes across cores).
+`uv run` syncs the project deps + `tests` group on demand, so the default test suite needs no upfront install: `uv run pytest --numprocesses=auto` (xdist parallelizes across cores).
 
 Before the first run:
 
-- `bin/fetch-test-data` pulls the LFS archives the code references. Tests otherwise pull lazily, and a slow link trips the 600 s per-test timeout.
+- `bin/fetch-test-data` downloads the datasets the code references. Tests otherwise download lazily, and a slow link trips the 600 s per-test timeout.
 - `uv run playwright install chromium firefox` for the browser tests.
 - If tests get killed for lack of memory, pass a smaller `--numprocesses` than `auto`, which starts one worker per core regardless of RAM.
 
-Self-hosted tests need the heavy optional extras (LFS data, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
+Self-hosted tests need the heavy optional extras (large datasets, perception models, simulation, hardware SDKs, …). Sync them explicitly before running:
 
 ```bash
 uv sync --all-groups              # all dependency groups (tests-self-hosted, lint, …)
@@ -40,7 +40,7 @@ Rather than waste time on classifying tests, it's better to separate tests by ho
 
 The purpose of running tests in a loop is to get immediate feedback. The faster the loop, the easier it is to identify a problem since the source is the tiny bit of code you changed.
 
-Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need LFS, ROS, CUDA, or other heavy deps); the default suite is everything else.
+Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need large datasets, ROS, CUDA, or other heavy deps); the default suite is everything else.
 
 ## Usage
 
@@ -53,10 +53,10 @@ Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need LFS, ROS
 This is the same as:
 
 ```bash
-pytest --numprocesses=auto dimos
+pytest --numprocesses=auto
 ```
 
-The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `self_hosted`, so plain `pytest dimos` runs only the default suite; `--numprocesses=auto` parallelizes across cores via pytest-xdist.
+The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `self_hosted`, so plain `pytest` runs only the default suite; `--numprocesses=auto` parallelizes across cores via pytest-xdist.
 
 ### Self-hosted tests
 
@@ -64,7 +64,7 @@ The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `
 ./bin/pytest-slow
 ```
 
-(Shortcut for `pytest -m 'not self_hosted_large' dimos`: runs the default suite *and* self-hosted tests, excluding only `self_hosted_large`.)
+(Shortcut for `pytest -m 'not self_hosted_large'`: runs the default suite *and* self-hosted tests, excluding only `self_hosted_large`.)
 
 Before running tests it calls `bin/build-test-natives`, which builds any missing native test dependencies. It uses `cargo`, `npm` and `nix` when they are installed, and warns about the ones that are missing.
 
@@ -79,21 +79,31 @@ This includes slow agent and MCP-style integration tests in addition to slower t
 When writing or debugging a specific self-hosted test, override `-m` yourself to run it:
 
 ```bash
-pytest -m self_hosted dimos/path/to/test_something.py
+pytest -m self_hosted packages/dimos-core/python/dimos/path/to/test_something.py
 ```
 
 ## Testing on a fresh Ubuntu install
 
 Installation CI runs `scripts/test-install.sh` in fresh Ubuntu 22.04/24.04/26.04 containers on x86_64 and ARM64. On a pull request, library mode builds and installs a wheel from the PR's source distribution. Developer mode installs the checkout. Both render the Go2 graph without an audio server. To check the latest published PyPI package, run the **Test installation script** workflow manually. See [local installation checks](#test-a-checkout-locally).
 
+## Configuration
+
+Run `uv run pytest` from the repository root to collect every folder listed in `testpaths` in the root `pyproject.toml`. From a subdirectory, the same command collects tests under the current directory.
+
+No other `pyproject.toml` of the [planned package workspace](/docs/development/packages.md) gets a `[tool.pytest.ini_options]` table. A package with its own table becomes the rootdir and hides the tests of its siblings.
+
+Shared fixtures and collection hooks live in the `conftest.py` at the repository root. They apply to every collected test. It also loads [`dimos/cli/run_test_support.py`](/packages/dimos-core/python/dimos/cli/run_test_support.py), which holds the stand-ins for tests of the run command.
+
+The root run skips a folder with its own `pyproject.toml`, such as the projects below `native/python/`. Those have their own environment and their own pytest run. The workspace members are the exception. A member is the `python/` folder of a package, `packages/<package>/python/`, and the root run collects it. A Python project inside a crate, such as `packages/<package>/crates/<crate>/py/`, is not a member and is skipped.
+
 ## Writing tests
 
-Test files live next to the code they test. If you have `dimos/core/pubsub.py`, its tests go in `dimos/core/test_pubsub.py`.
+Test files live next to the code they test. If you have `packages/dimos-core/python/dimos/core/pubsub.py`, its tests go in `test_pubsub.py` next to it.
 
 When writing tests you probably want to limit the run to whatever tests you're writing:
 
 ```bash
-pytest -sv dimos/core/test_my_code.py
+pytest -sv packages/dimos-core/python/dimos/core/test_my_code.py
 ```
 
 ### Fixtures
@@ -177,11 +187,11 @@ and document their direct invocation. Do not use pytest as a manual script runne
 
 We have a few markers in use now.
 
-* `self_hosted`: used to mark tests that need the self-hosted runner (LFS, ROS, CUDA, heavy deps).
-* `self_hosted_large`: the end-to-end tests (DimSim, the rest of `dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
-* `web_browser`: the Playwright tests of the cockpit and the web SDK in `dimos/e2e_tests/` (see [Development](/docs/web/development.md#tests)).
+* `self_hosted`: used to mark tests that need the self-hosted runner (large datasets, ROS, CUDA, heavy deps).
+* `self_hosted_large`: the end-to-end tests (DimSim, the rest of `packages/app/python/dimos/e2e_tests/`) and other tests that need the large self-hosted runner.
+* `web_browser`: the Playwright tests of the cockpit and the web SDK in `packages/app/python/dimos/e2e_tests/` (see [Development](/packages/dimos-web/docs/web/development.md#tests)).
 
-`self_hosted_large` and `web_browser` tests do not run on pull requests. The `e2e` workflow runs them once a day on `main`; start it by hand on a branch (`workflow_dispatch`) to check a change before merging. Every test module under `dimos/e2e_tests/` must carry one of the two markers; `dimos/codebase_checks/test_e2e_tests_marked.py` enforces that.
+`self_hosted_large` and `web_browser` tests do not run on pull requests. The `e2e` workflow runs them once a day on `main`; start it by hand on a branch (`workflow_dispatch`) to check a change before merging. Every test module under `packages/app/python/dimos/e2e_tests/` must carry one of the two markers; `packages/app/python/dimos/codebase_checks/test_e2e_tests_marked.py` enforces that.
 
 ## Test a checkout locally
 

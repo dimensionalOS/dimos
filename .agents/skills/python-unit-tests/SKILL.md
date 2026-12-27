@@ -71,13 +71,13 @@ For call assertions, use the standard pattern: patch the target with `mocker.pat
 Focused test edit:
 
 ```bash
-uv run pytest dimos/path/to/test_file.py -k test_name
+uv run pytest packages/<package>/python/dimos/path/to/test_file.py -k test_name
 ```
 
 Explicit default marker filter:
 
 ```bash
-uv run pytest dimos/path/to/test_file.py -k test_name -m 'not (self_hosted or self_hosted_large)'
+uv run pytest packages/<package>/python/dimos/path/to/test_file.py -k test_name -m 'not (self_hosted or self_hosted_large)'
 ```
 
 Broader local check:

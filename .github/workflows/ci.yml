@@ -44,9 +44,16 @@ jobs:
           : "${PRE_COMMIT_FROM_REF:?Missing base SHA}"
           : "${PRE_COMMIT_TO_REF:?Missing head SHA}"
           policy_ref="$PRE_COMMIT_FROM_REF"
-          policy_path="dimos/utils/commit_message.py"
-          if ! git cat-file -e "${policy_ref}:${policy_path}" 2>/dev/null; then
-            echo "::error::Base commit $policy_ref has no $policy_path. Update this branch from main and retry." >&2
+          # A base commit from before core moved has the file in the second place.
+          policy_path=""
+          for candidate in packages/dimos-core/python/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
+            if git cat-file -e "${policy_ref}:${candidate}" 2>/dev/null; then
+              policy_path="$candidate"
+              break
+            fi
+          done
+          if [ -z "$policy_path" ]; then
+            echo "::error::Base commit $policy_ref has no commit_message.py. Update this branch from main and retry." >&2
             exit 1
           fi
           git show "${policy_ref}:${policy_path}" > "$RUNNER_TEMP/commit-message-policy.py"
@@ -428,17 +435,30 @@ jobs:
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install system dependencies
+        # The headers of PortAudio are for pyaudio, which the SDK of Unitree requires and
+        # which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends portaudio19-dev
       - name: Install lint dependencies
         run: uv sync --only-group lint --frozen
       - name: Check declared dependencies
-        run: uv run --no-sync deptry dimos --config pyproject.toml --github-output
+        # Each tree against the pyproject.toml of its own project. The application also
+        # holds the gateway, experimental/.
+        run: |
+          app=packages/app/python
+          uv run --no-sync deptry "$app/dimos" "$app/experimental" --config "$app/pyproject.toml" --github-output
+          for member in packages/dimos-*/python; do
+            uv run --no-sync deptry "$member/dimos" --config "$member/pyproject.toml" --github-output
+          done
       - name: Mypy
         run: uv run mypy
 
       # The deno-fmt pre-commit hook needs deno on PATH.
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
 
       - name: Install Deno
         uses: denoland/setup-deno@v2.0.5
@@ -479,24 +499,138 @@ jobs:
             cargo fmt --manifest-path "$root" --all -- --check
           done
 
-  messages:
-    # Every dimos/messages file must turn into valid Rust.
-    timeout-minutes: 20
+  packages:
+    # What a pip user gets: the public packages built as for a release, installed with pip
+    # into a fresh environment. A GitHub runner, because the self-hosted ones export a PYTHONPATH.
+    # The packages go one after the other, about half a minute each on a desktop.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
+    env:
+      # The hash of the go2_short.db dataset that core's smoke test replays, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
+      # The runner's Python does not include sqlite extensions.
+      UV_PYTHON_PREFERENCE: only-managed
+    permissions:
+      contents: read  # For checkout, and to read the last release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Fetch the LFS files that a wheel holds
+        # The meshes of the M20, in the wheel of dimos-robots. Fetched by path: `lfs: true` on
+        # the checkout would also pull the docs media and the DimSim scenes.
+        run: git lfs pull --include="packages/*/python/**" --exclude=""
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+      - name: Install system dependencies
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
+        # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 portaudio19-dev
+      - name: Cache pip's downloads
+        # Core's dependencies are 2 GB installed.
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-packages-${{ hashFiles('packages/*/python/pyproject.toml') }}
+          restore-keys: pip-packages-
+      - name: Cache the replay dataset
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
+      - name: Fetch the file lists of the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/last-release"
+          assets=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qx wheel-files.json <<<"$assets"; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern wheel-files.json --dir "$RUNNER_TEMP/last-release"
+          else
+            # A release from before the split has no file lists, so no file can have moved.
+            echo '{}' > "$RUNNER_TEMP/last-release/wheel-files.json"
+          fi
+      - name: Build the cockpit and the SDK  # the wheel of dimos-web holds them
+        uses: ./.github/actions/build-cockpit
+      - name: Check the packages
+        # The environments get the Python that runs the script, the one of .python-version.
+        run: >-
+          uv run --no-project python bin/check-packages "$RUNNER_TEMP/packages"
+          --previous "$RUNNER_TEMP/last-release/wheel-files.json"
+
+  list-packages:
+    # The public packages that hold tests, as the matrix of package-tests. dimos-astar holds
+    # none: it is one compiled module, and the tests of dimos-navigation run it.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # For checkout
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: List the public packages
+        id: list
+        run: echo "packages=$(git ls-files ':(glob)packages/dimos-*/python/**/test_*.py' | cut -d/ -f2 | sort -u | jq --raw-input --null-input --compact-output '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  package-tests:
+    # The tests of one public package in an environment that holds the package, what it
+    # requires and the test tools, and nothing else of the workspace. The tests job cannot
+    # see a test that passes only because another package is installed.
+    needs: list-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.list-packages.outputs.packages) }}
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE: ${{ matrix.package }}
+      # Needed because runner's Python does not include sqlite extensions.
+      UV_PYTHON_PREFERENCE: only-managed
+      # As in the tests job, so a test that needs a large dataset fails in both.
+      DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
         with:
-          toolchain: stable
-          components: rustfmt
-      - name: Every message makes valid Rust
-        # Here, not in the shared crates' Nix checks: those see only the .lcm files the crates use.
-        run: python3 bin/rust-messages-check
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Extract Deno version for relay tests
+        if: matrix.package == 'dimos-web'
+        id: deno-version
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+      - name: Install Deno for relay tests
+        if: matrix.package == 'dimos-web'
+        uses: denoland/setup-deno@v2.0.5
+        with:
+          deno-version: ${{ steps.deno-version.outputs.version }}
+      - name: Install system dependencies
+        # open3d links libEGL.so.1, and the sounddevice of dimos-agents loads PortAudio. Its
+        # headers are for pyaudio, which the SDK of Unitree requires and which has no wheel.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 portaudio19-dev
+      - name: Install the package
+        # `tests` is a default group of the workspace, so this includes the `tests` group of
+        # the package when it has one.
+        run: uv sync --frozen --package "$PACKAGE"
+      - name: Install the test tools
+        # `uv sync --package` does not see a group of the root, so they come from the lock.
+        run: uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
+        shell: bash  # For pipefail
+      - name: Run the tests
+        # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
+        # a sync would install the whole workspace.
+        run: uv run --no-sync pytest "packages/$PACKAGE/python" --numprocesses=logical --no-cov
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
@@ -507,6 +641,8 @@ jobs:
         include:
           - check_name: isolated-lerobot-tests
             project: native/python/lerobot
+            # The package that the contract of this project names in dimos_project_dir.
+            dimos_project: packages/dimos-imitation/python
             tests: [dimos_lerobot]
             system_packages: [portaudio19-dev, ffmpeg]
     timeout-minutes: 30
@@ -534,11 +670,12 @@ jobs:
       - name: Test isolated Python project
         working-directory: ${{ matrix.project }}
         env:
+          DIMOS_PROJECT: ${{ matrix.dimos_project }}
           TEST_PATHS: ${{ toJSON(matrix.tests) }}
         run: |
           mapfile -t tests < <(python3 -c 'import json, os; print("\n".join(json.loads(os.environ["TEST_PATHS"])))')
           env -u VIRTUAL_ENV -u UV_PYTHON -u UV_PROJECT_ENVIRONMENT \
-            uv run --frozen --group tests --with-editable "$GITHUB_WORKSPACE" pytest "${tests[@]}"
+            uv run --frozen --group tests --with-editable "$GITHUB_WORKSPACE/$DIMOS_PROJECT" pytest "${tests[@]}"
 
 
   # The PyO3 extensions, the one rust artefact nix does not build: pytest imports them, so they must
@@ -608,8 +745,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Fetch LFS data needed by doc code blocks
-        run: git lfs pull --include="data/.lfs/go2_bigoffice.db.tar.gz,data/.lfs/unitree_go2_bigoffice_map.pickle.tar.gz" --exclude=""
+      # get_data downloads the datasets that the code blocks name into ~/.cache/dimos/data.
+      # The key follows the references in the docs, so a new dataset makes a new cache.
+      - name: Hash the dataset references in the docs
+        id: datasets
+        run: echo "key=$(git grep -hoE '[0-9a-f]{32}/' -- docs ':(glob)packages/*/docs/**' README.md | sort -u | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cache the datasets needed by doc code blocks
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/dimos/data
+          key: dimos-data-docs-${{ steps.datasets.outputs.key }}
       # pyaudio needs portaudio.
       - name: Install system dependencies
         run: |
@@ -635,7 +780,7 @@ jobs:
           # cache then. restore-keys still seeds the new cache with the
           # previously cached models, so only genuinely new models are
           # downloaded.
-          key: hf-models-${{ hashFiles('docs/**/*.md') }}
+          key: hf-models-${{ hashFiles('docs/**/*.md', 'packages/*/docs/**/*.md') }}
           restore-keys: |
             hf-models-
       - name: Prefetch Hugging Face models
@@ -658,7 +803,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ~/.cache/huggingface
-          key: hf-models-${{ hashFiles('docs/**/*.md') }}
+          key: hf-models-${{ hashFiles('docs/**/*.md', 'packages/*/docs/**/*.md') }}
       - name: Run Hugging Face offline on exact cache hit
         # Zero huggingface.co requests when every model is already cached:
         # immune to rate limiting.
@@ -679,7 +824,7 @@ jobs:
 
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
 
       - name: Install Deno
         uses: denoland/setup-deno@v2.0.5
@@ -741,7 +886,7 @@ jobs:
       contents: read  # For checkout
     defaults:
       run:
-        working-directory: dimos/agents
+        working-directory: packages/dimos-agents/python/dimos/agents
 
     steps:
       - name: Checkout
@@ -751,7 +896,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: dimos/agents/package-lock.json
+          cache-dependency-path: packages/dimos-agents/python/dimos/agents/package-lock.json
       - name: Install
         run: npm ci
       - name: Typecheck
@@ -783,7 +928,7 @@ jobs:
     continue-on-error: ${{ matrix.experimental }}
     env:
       # Arm faulthandler from interpreter start — before conftest is even
-      # imported — so import-time crashes are covered too. dimos/conftest.py
+      # imported — so import-time crashes are covered too. conftest.py
       # redirects it to a per-process file under $RUNNER_TEMP/pytest-crash,
       # which is what makes a crash legible under xdist (one file per worker).
       PYTHONFAULTHANDLER: "1"
@@ -791,6 +936,9 @@ jobs:
       RUST_LOG: "zenoh::net::runtime::orchestrator=debug"
       # Needed because runner's Python does not include sqlite extensions.
       UV_PYTHON_PREFERENCE: only-managed
+      # get_data refuses to download a larger dataset from the data bucket, so tests can't
+      # pull big data on the standard runner. A test that needs it is marked self_hosted.
+      DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
       id-token: write  # For codecov-action's OIDC upload
@@ -807,7 +955,7 @@ jobs:
           python-version: ${{ matrix.pyver }}
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
       # No setup-deno cache here: its post step fails when DENO_DIR does not exist,
       # and nothing creates it until the relay tests first run deno.
       - name: Install Deno
@@ -835,12 +983,6 @@ jobs:
           sudo sysctl -w kern.ipc.maxsockbuf=6291456
           sudo sysctl -w net.inet.udp.recvspace=2097152
           sudo sysctl -w net.inet.udp.maxdgram=65535
-      - name: Cap accidental LFS downloads at 1 MiB
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo mv /usr/bin/git-lfs /usr/bin/git-lfs.orig
-          sudo install -m 0755 bin/git-lfs-guard /usr/bin/git-lfs
-          git config --global --unset-all filter.lfs.process || true
       # This leg only consumes the x86_64-linux marker, so the arm leg (and any
       # future macOS leg) skips provisioning and its binary-needing tests skip
       # too. cachix-build-linux-arm does publish arm paths now, for robot
@@ -875,11 +1017,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --group tests --frozen
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --cov=packages/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
-        run: uv run pytest -m native_e2e dimos/hardware/sensors/lidar/livox/test_e2e.py --no-cov
+        run: uv run pytest -m native_e2e packages/dimos-hardware/python/dimos/hardware/sensors/lidar/livox/test_e2e.py --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
@@ -1003,6 +1145,10 @@ jobs:
         # filesystem, making uv fall back to a minutes-long full copy.
         if: matrix.os == 'Linux'
         run: echo "UV_CACHE_DIR=$(dirname "$RUNNER_WORKSPACE")/uv-cache" >> "$GITHUB_ENV"
+      - name: Keep downloaded datasets on the workspace mount
+        # get_data unpacks them below ~/.cache by default, which is as ephemeral as
+        # the uv cache above, and `git clean` empties the checkout.
+        run: echo "DIMOS_DATA_CACHE=$(dirname "$RUNNER_WORKSPACE")/dimos-data" >> "$GITHUB_ENV"
       - name: Install uv
         uses: astral-sh/setup-uv@v10.2.0
         with:
@@ -1010,7 +1156,9 @@ jobs:
           enable-cache: false
           python-version: ${{ matrix.pyver }}
       - name: Install dependencies
-        run: uv sync --group tests-self-hosted --frozen
+        # git clean deletes the generated dimos/msgs/raw, and a plain sync installs
+        # dimos-core from uv's on-disk cache without running its build hook, which writes it.
+        run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-core
       - name: Start a PulseAudio server for PortAudio
         # Ubuntu 26.04's PortAudio is built with the PulseAudio host API and
         # Pa_Initialize fails outright when no server answers, which breaks
@@ -1035,14 +1183,12 @@ jobs:
         with:
           node-version: 24
       - name: Install the Pi and dimcode CLIs
-        # The agent eval tests (dimos/evals/agents) drive both. Installed outside
+        # The agent eval tests (packages/app/python/dimos/evals/agents) drive both. Installed outside
         # the workspace: the no_dimos evals drop PATH entries with a "dimos" path
         # component, and the CLIs must survive that.
         run: |
           bin/install-test-clis "$RUNNER_TEMP/test-clis"
           echo "$RUNNER_TEMP/test-clis/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Build C++ extensions in-place
-        run: uv run python setup.py build_ext --inplace
       - name: Source ROS environment
         # The uv venv is sealed (include-system-site-packages = false), so
         # `import rclpy` / `ament_index_python` would fail. Sourcing the ROS
@@ -1176,7 +1322,7 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Run tests
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m '${{ matrix.markers }}'
+        run: uv run pytest --cov=packages/ --junitxml=junit.xml -m '${{ matrix.markers }}'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
@@ -1241,23 +1387,19 @@ jobs:
     timeout-minutes: 30
     # The hosted runner that exposes a PMU, for the instruction counts.
     runs-on: ubuntu-24.04-arm
+    env:
+      # The hash of the go2_short.db dataset that the replay reads, as in the code's reference.
+      GO2_SHORT_HASH: 8a19846a0adf5755815fd039492c0255
     permissions:  # Restricted to run untested code. Reporting in next job.
       contents: read  # For checkout
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Cache the replay dataset archive
+      - name: Cache the replay dataset
         uses: actions/cache@v6.1.0
         with:
-          path: data/.lfs/go2_short.db.tar.gz
-          key: lfs-go2-short-${{ hashFiles('data/.lfs/go2_short.db.tar.gz') }}
-      - name: Fetch the replay dataset from LFS if not cached
-        run: |
-          if git lfs pointer --check --file data/.lfs/go2_short.db.tar.gz; then
-            git lfs pull --include="data/.lfs/go2_short.db.tar.gz" --exclude=""
-          else
-            echo "archive already smudged"
-          fi
+          path: ~/.cache/dimos/data/${{ env.GO2_SHORT_HASH }}
+          key: dimos-data-${{ env.GO2_SHORT_HASH }}
       # pyaudio build needs portaudio.
       - name: Install system dependencies
         run: |
@@ -1290,9 +1432,9 @@ jobs:
           UV_COMPILE_BYTECODE: "1"
       # The above skips dimos itself, as it's an editable install.
       - name: Compile the dimos bytecode
-        run: uv run python -m compileall -q -j 0 dimos
-      - name: Pre-extract the replay database
-        run: uv run python -c "from dimos.utils.data import get_data; print(get_data('go2_short.db'))"
+        run: uv run python -m compileall -q -j 0 dimos packages
+      - name: Fetch the replay database before the measured run
+        run: uv run python -c "from dimos.utils.data import get_data; print(get_data('$GO2_SHORT_HASH/go2_short.db'))"
       - name: Precompile the numba kernels
         run: |
           uv run python -c "
@@ -1304,7 +1446,7 @@ jobs:
           height_cost_occupancy(PointCloud2.from_numpy(points, timestamp=1.0))
           "
       - name: Run the replay under cgroup accounting
-        run: uv run pytest -m '' --no-cov dimos/robot/unitree/go2/test_replay_benchmark.py
+        run: uv run pytest -m '' --no-cov packages/dimos-unitree/python/dimos/robot/unitree/go2/test_replay_benchmark.py
         env:
           DIMOS_BENCH_METRICS: benchmark.json
           DIMOS_BENCH_PERF_EVENTS: instructions:u
@@ -1428,7 +1570,8 @@ jobs:
     - pr-description
     - lint
     - rust
-    - messages
+    - packages
+    - package-tests
     - pyo3
     - isolated-python-tests
     - md-babel
