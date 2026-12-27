@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(dir = "../../../dimos/messages", sensor_msgs::Image);
-
-use crate::lcm_msgs::sensor_msgs::Image;
+use dimos_module::lcm_msgs::sensor_msgs::Image;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use tokio::time::{sleep, Duration};
 

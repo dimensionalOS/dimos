@@ -398,6 +398,14 @@ nav.md-nav--primary > label.md-nav__title {
   background-color: color-mix(in srgb, var(--dim-brand-bright) 40%, transparent);
 }
 
+/* A backdrop filter makes the header the containing block for Material's
+ * fixed mobile search panel, leaving no room below the input for results. */
+@media screen and (max-width: 59.984375em) {
+  [data-md-toggle="search"]:checked ~ .md-header {
+    backdrop-filter: none;
+  }
+}
+
 @media screen and (min-width: 60em) {
   .md-search__output {
     border-radius: var(--dim-radius);
