@@ -38,7 +38,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
-_BUILD = "nix build -L path:.#dimos-native-module-examples"
+_BUILD = "nix build -L -f ../../../native/rust dimos-native-module-examples"
 
 
 class TfProducer(Module):
