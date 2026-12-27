@@ -18,7 +18,7 @@
 Publishes 29-DOF JointState messages to /g1/joint_command (positional samples
 zipped onto make_humanoid_joints("g1")). Under unitree-g1-groot-wbc, the 14 arm
 joints follow the trajectory while groot_wbc keeps the 15 leg and waist joints.
-Use the same DIMOS_TRANSPORT and, for Zenoh, ZENOH_DOMAIN in both processes.
+Use the same DIMOS_TRANSPORT and DIMOS_DOMAIN_ID (or run from the same directory) in both processes.
 """
 
 from __future__ import annotations

@@ -35,6 +35,7 @@ class TestPageDescription(unittest.TestCase):
                 'Read this with care & use "fast".',
             ),
             "notes": ("# Title\n\n> A note.\n\nAn introduction.", "Site summary."),
+            "branded": ("# dimOS overview\n\nAn introduction.", "An introduction."),
             "admonition": ("!!! note\n    A note.\n\nAn introduction.", "Site summary."),
             "linked": ("[An opening sentence.](#details)\n\nLater.", "An opening sentence."),
             "section": ("# Title\n\n## Instructions\n\nA later paragraph.", "Site summary."),
@@ -77,9 +78,16 @@ class TestPageDescription(unittest.TestCase):
                     markdown_extensions=["admonition", "fenced_code"],
                 )
             )
+            titles = {"notes": "Title - dimOS (Docs)", "branded": "dimOS overview - Docs"}
             for slug, (_, expected) in cases.items():
                 with self.subTest(page=slug):
                     html = LexborHTMLParser((root / "site" / slug / "index.html").read_bytes())
+                    if slug in titles:
+                        title = html.css_first("title")
+                        share = html.css_first('meta[property="og:title"]')
+                        assert title is not None and share is not None
+                        self.assertEqual(title.text(), titles[slug])
+                        self.assertEqual(share.attributes["content"], titles[slug])
                     description = html.css_first('meta[name="description"]')
                     assert description is not None
                     self.assertEqual(description.attributes["content"], expected)
