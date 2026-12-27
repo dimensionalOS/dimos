@@ -255,18 +255,34 @@ class M20ControllerConfig(NativeModuleConfig):
     busy_goal_cancel_period_s: float = Field(default=1.0, gt=0.0)
     # reset_joint_zero(): AutoSetHome's ~12 s of frames and rl_deploy's ~5 s startup after them
     joint_zero_timeout_s: float = Field(default=30.0, gt=0.0)
-    # set_lights(): how long the controller may take to send the new lights on to the MCU (raise on a slow link)
-    lights_timeout_s: float = Field(default=2.0, ge=0.0)
+    # set_lights(): how long the controller may take to send the new lights on to the MCU (raise on a slow link; None waits)
+    lights_timeout_s: float | None = Field(default=2.0, ge=0.0)
 
     def to_config_dict(self) -> dict[str, Any]:
         # the Python RPCs' fields; the native struct rejects unknown fields
         return {k: v for k, v in super().to_config_dict().items() if k not in _PYTHON_ONLY}
 
 
+# basic_server's /LED/FILL int32 (the vendor's wire layout): back in the low 16 bits, front in the high (Sides in fill_light.rs)
+_FILL_LIGHT_FRONT_SHIFT = 16
+
+
+def _pack_lights(front: bool, back: bool) -> int:
+    return int(front) << _FILL_LIGHT_FRONT_SHIFT | int(back)
+
+
+def _unpack_lights(value: int) -> dict[str, bool]:
+    return {
+        "front": bool(value >> _FILL_LIGHT_FRONT_SHIFT),
+        "back": bool(value & ((1 << _FILL_LIGHT_FRONT_SHIFT) - 1)),
+    }
+
+
 @dataclass
 class _LightWait:
-    """A set_lights() call waiting for the controller to send its request on, or a later one."""
+    """A set_lights() call's packed value, waiting for the controller to send its request on, or a later one."""
 
+    value: int
     done: threading.Event = field(default_factory=threading.Event)
     sent_on: bool = False
 
@@ -413,8 +429,11 @@ class M20ControllerApi(CompositeResource):
             # requests are handled in send order: this one was sent on, the earlier ones still waiting were replaced
             for request_id, wait in list(self._light_waits.items()):
                 wait.sent_on = request_id == msg.data
-                wait.done.set()
                 del self._light_waits[request_id]
+                if wait.sent_on:
+                    # its value is on fill_light's own queue and may land after this id, so status() shows it now
+                    self._lights = Int32(wait.value)
+                wait.done.set()
                 if wait.sent_on:
                     return
 
@@ -517,10 +536,10 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def set_lights(self, front: bool, back: bool) -> bool:
-        """Switch the front and back headlights (basic_server's fill lights). True once the controller sends them on."""
-        packed = (int(front) << 16) | int(back)
+        """Switch the headlights (basic_server's fill lights): True once the controller sent this request on to the MCU module."""
+        packed = _pack_lights(front, back)
         request_id = uuid.uuid4().hex
-        wait = _LightWait()
+        wait = _LightWait(packed)
         try:
             # registered before sending, so its echo is never missed
             with self._light_send_lock:
@@ -629,7 +648,7 @@ class M20ControllerApi(CompositeResource):
         # the fill lights as last set: every change since this client started, else the controller report's held value
         reported = out.pop("fill_light", None)
         if lights is not None:
-            out["lights"] = {"front": bool(lights.data >> 16), "back": bool(lights.data & 0xFFFF)}
+            out["lights"] = _unpack_lights(lights.data)
         elif reported is not None:
             out["lights"] = {"front": bool(reported["front"]), "back": bool(reported["back"])}
         else:

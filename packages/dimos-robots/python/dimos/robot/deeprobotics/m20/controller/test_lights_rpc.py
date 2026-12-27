@@ -91,7 +91,7 @@ def test_set_lights_packs_back_low_front_high_and_is_confirmed_by_its_own_reques
 
 def test_a_request_replaced_before_it_was_sent_on_returns_false() -> None:
     """The controller sends only its newest request on: one replaced before then never reaches the lights."""
-    with FakeController(lights_timeout_s=60) as fake:
+    with FakeController(lights_timeout_s=None) as fake:
         fake.start()
         fake.hold = True
         thread, replaced = _call_in_thread(lambda: fake.set_lights(True, False))
@@ -105,7 +105,7 @@ def test_a_request_replaced_before_it_was_sent_on_returns_false() -> None:
 
 def test_each_request_is_confirmed_only_by_its_own_id() -> None:
     """Two calls with the same value, or another client's request, never confirm a call."""
-    with FakeController(lights_timeout_s=60) as fake:
+    with FakeController(lights_timeout_s=None) as fake:
         fake.start()
         fake.hold = True
         first, first_result = _call_in_thread(lambda: fake.set_lights(True, False))
@@ -132,3 +132,15 @@ def test_a_client_that_joins_later_has_the_lights_from_the_controller_report() -
         status = fake.status()
         assert status["lights"] == {"front": True, "back": False}
         assert "fill_light" not in status
+
+
+def test_status_shows_a_confirmed_request_even_before_its_value_arrives() -> None:
+    with FakeController(lights_timeout_s=None) as fake:
+        fake.start()
+        fake.hold = True
+        thread, result = _call_in_thread(lambda: fake.set_lights(True, True))
+        (request,) = fake.wait_held(1)
+        fake.publish("fill_light_sent", String(request["id"]))
+        thread.join()
+        assert result == [True]
+        assert fake.status()["lights"] == {"front": True, "back": True}
