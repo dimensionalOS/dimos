@@ -63,6 +63,8 @@ impl SessionSettings {
             inserts.push(("listen/endpoints", json_text(&self.listen)));
         }
         inserts.push(("transport/shared_memory/enabled", json_text(&self.shm)));
+        // the session opens while no router is up yet and connects once one is, instead of failing for good
+        inserts.push(("connect/exit_on_failure", json_text(&false)));
         if self.connect_timeout_ms > 0 {
             inserts.push(("connect/timeout_ms", json_text(&self.connect_timeout_ms)));
         }
@@ -207,6 +209,8 @@ mod tests {
             config.get_json("connect/endpoints").unwrap(),
             r#"["tcp/127.0.0.1:7447"]"#
         );
+        // a client session with no router up yet still opens, and connects once one is
+        assert_eq!(config.get_json("connect/exit_on_failure").unwrap(), "false");
         // shared memory follows the launch's shm, sent only when off
         assert_eq!(
             config.get_json("transport/shared_memory/enabled").unwrap(),

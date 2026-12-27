@@ -293,9 +293,7 @@ struct DimSlam {
     unplaced_body: Option<Body>,
     early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
     /// The robot's composed USD as it is fetched, the generation the body was built from, and its label names.
-    body_usds: Option<BodyUsds>,
-    /// The fetch's open, until it finishes.
-    body_usds_opening: Option<tokio::sync::oneshot::Receiver<Result<BodyUsds, String>>>,
+    body_usds: std::sync::Arc<std::sync::OnceLock<BodyUsds>>,
     body_generation: u64,
     label_names: Vec<String>,
     /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
@@ -338,52 +336,37 @@ impl DimSlam {
         }
         let mask = &self.config.body_mask;
         if mask.enabled {
-            // Opened once off the input loop; the fetcher then picks up the robot's USD whenever it is published.
-            let (opened, opening) = tokio::sync::oneshot::channel();
+            // opened once off the input loop; its session reconnects itself and takes the robot's USD whenever published
             let (session, key_prefix, namespace) = (
                 mask.session.clone(),
                 mask.key_prefix.clone(),
                 mask.namespace.clone(),
             );
             let cpus = self.config.cpus.clone();
+            let opened = self.body_usds.clone();
             tokio::spawn(async move {
-                let result = BodyUsds::start(&session, &key_prefix, &namespace).await;
+                match BodyUsds::start(&session, &key_prefix, &namespace).await {
+                    Ok(usds) => {
+                        tracing::info!(%namespace, %key_prefix, "body mask: fetching the robot's USDs");
+                        if opened.set(usds).is_err() {
+                            tracing::warn!(
+                                "body mask: a fetch was already open; dropping this one"
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "body mask: cannot fetch the robot's USDs; sweeps stay out of the map")
+                    }
+                }
                 // its session's threads were spawned meanwhile; keep them off the filter's core
                 pin_to(&cpus);
-                let _ = opened.send(result);
             });
-            self.body_usds_opening = Some(opening);
-        }
-    }
-
-    /// Takes the USD fetch once its open finished; until then (or after a failed open) sweeps stay out of the map.
-    fn take_opened_body_usds(&mut self) {
-        let Some(opening) = self.body_usds_opening.as_mut() else {
-            return;
-        };
-        let result = match opening.try_recv() {
-            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return,
-            Ok(result) => result,
-            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                Err("the open task ended without a result".to_string())
-            }
-        };
-        self.body_usds_opening = None;
-        let mask = &self.config.body_mask;
-        match result {
-            Ok(usds) => {
-                tracing::info!(namespace = %mask.namespace, key_prefix = %mask.key_prefix, "body mask: fetching the robot's USDs");
-                self.body_usds = Some(usds);
-            }
-            Err(error) => {
-                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; sweeps stay out of the map")
-            }
         }
     }
 
     /// Rebuilds the body when a newer composed USD arrived (a part joined), then places it.
     fn refresh_body(&mut self) {
-        let Some(usds) = self.body_usds.as_ref().map(|body| &body.usds) else {
+        let Some(usds) = self.body_usds.get().map(|body| &body.usds) else {
             return;
         };
         if usds.generation() == self.body_generation {
@@ -461,7 +444,6 @@ impl DimSlam {
     async fn handle_joint_state(&mut self, msg: JointState) {
         let stamp_ns = stamp_of(&msg.header);
         let positions: Vec<(String, f64)> = msg.name.into_iter().zip(msg.position).collect();
-        self.take_opened_body_usds();
         self.refresh_body();
         if self.unplaced_body.is_some() {
             self.early_joint_states.push((stamp_ns, positions));
@@ -543,7 +525,6 @@ impl DimSlam {
             return;
         };
         let (start, age) = (std::time::Instant::now(), age_s(scan.timestamp_ns));
-        self.take_opened_body_usds();
         self.refresh_body();
         if self.unplaced_body.is_some() {
             self.place_body();
@@ -735,7 +716,7 @@ impl DimSlam {
                     filter_points_cut = mask.filter_points_cut,
                     filter_scans_unposed = mask.filter_scans_unposed,
                     stale_sweeps_skipped = self.stale_sweeps_skipped,
-                    waiting = ?self.body_usds.as_ref().map(|body| body.usds.waiting()),
+                    waiting = ?self.body_usds.get().map(|body| body.usds.waiting()),
                     unplaced = self.unplaced_body.is_some(),
                     "body mask stats"
                 );
