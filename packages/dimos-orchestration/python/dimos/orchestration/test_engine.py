@@ -577,6 +577,64 @@ def test_cases(case: Case, patrol: OrchestratorDefinition) -> None:
         assert [render(effect) for effect in effects] == expected, happening
 
 
+@pytest.mark.parametrize("raised", [False, True])
+def test_a_cancel_waits_for_its_own_start_even_after_reentry(
+    patrol: OrchestratorDefinition, raised: bool
+) -> None:
+    checked = check(patrol)
+    runtime, _ = start(checked, 0.0)
+    (go,) = runtime.calls
+    stop = StreamItem("FakeEstop.pressed", {"estop_button": True})
+    resume = StreamItem("FakeEstop.pressed", {"estop_button": False})
+
+    runtime, effects = step(checked, runtime, stop, 1.0)
+    assert [render(effect) for effect in effects] == [
+        "Patrolling -if estop_button-> Estopped",
+        "set deadline Navigating 3.0",
+    ]
+    runtime, effects = step(checked, runtime, resume, 1.1)
+    assert [render(effect) for effect in effects] == [
+        "Estopped -if !estop_button-> Patrolling",
+        NEXT,
+    ]
+    assert [(call.kind, call.phase) for call in runtime.calls] == [
+        ("cancel", "held"),
+        ("start", "held"),
+    ]
+
+    reply = ReturnItem(go, "old goal", raised=raised)
+    runtime, effects = step(checked, runtime, reply, 1.2)
+    assert [render(effect) for effect in effects] == ["cancel FakeBase.stop"]
+    assert "nav.goal" not in runtime.blackboard
+    assert step(checked, runtime, reply, 1.3) == (runtime, [])
+    runtime, effects = step(checked, runtime, queue_item(runtime, ("canceled", "Navigating")), 1.4)
+    assert [render(effect) for effect in effects] == [
+        "clear deadline Navigating 3.0",
+        "start FakeBase.go_to(name='lobby')",
+    ]
+
+
+def test_a_start_that_never_returns_cannot_prevent_cancellation(
+    patrol: OrchestratorDefinition,
+) -> None:
+    checked = check(patrol)
+    runtime, _ = start(checked, 0.0)
+    (go,) = runtime.calls
+    stop = StreamItem("FakeEstop.pressed", {"estop_button": True})
+    runtime, effects = step(checked, runtime, stop, 1.0)
+    assert not any(isinstance(effect, SendCancel) for effect in effects)
+
+    (deadline,) = runtime.timers
+    assert deadline.due == 3.0
+    runtime, effects = step(checked, runtime, TimerItem(deadline), deadline.due)
+    assert [render(effect) for effect in effects] == [
+        "cancel FakeBase.stop",
+        "fault at Navigating on timer: a `cancel` that has not returned by its deadline",
+    ]
+    assert not runtime.active
+    assert step(checked, runtime, ReturnItem(go, "late"), 4.0) == (runtime, [])
+
+
 def test_a_stale_return_and_a_cleared_timer_are_discarded() -> None:
     checked = check(WORK)
     runtime, _ = start(checked, 0.0)

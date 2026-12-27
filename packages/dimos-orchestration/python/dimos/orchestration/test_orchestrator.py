@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import threading
@@ -340,10 +341,11 @@ def test_a_request_to_the_orchestrator_reaches_the_file(tmp_path: Path, build: B
 
     def arrived_on_request() -> bool:
         base.request("arrive")
-        return "mark" in base.calls()
+        return {"mark", "halt"} <= set(base.calls())
 
     wait_until(arrived_on_request, timeout=10.0, interval=0.1, message="the request never arrived")
-    assert base.calls()[0] == "go_to lobby"
+    # The unrelated mark may run first. Only halt must follow go_to.
+    assert [call for call in base.calls() if call != "mark"] == ["go_to lobby", "halt"]
 
 
 def test_a_fault_cancels_every_activity_once(tmp_path: Path, build: Build) -> None:
@@ -363,7 +365,12 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
     )
     assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
     coordinator.get_instance(Orchestrator).stop()
-    assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
+    # Seeing the handler run does not guarantee its reply arrived before stop.
+    # Only an outstanding start warrants a second halt. Test both orders below.
+    assert _calls_with(coordinator, {"halt"}) in (
+        ["go_to lobby", "halt"],
+        ["go_to lobby", "halt", "halt"],
+    )
 
 
 def test_a_file_that_does_not_fit_the_blueprint_fails_the_build(
@@ -388,6 +395,30 @@ def bound(tmp_path: Path) -> Iterator[tuple[Orchestrator, Mock]]:
     orchestrator._close_module()
 
 
+def test_an_unrelated_start_can_run_while_a_cancel_waits_for_its_start(
+    bound: tuple[Orchestrator, Mock], tmp_path: Path
+) -> None:
+    orchestrator, sent = bound
+    job = JOB.replace('if = "status == SUCCEEDED && reached == job.goal"', 'if = "true"')
+    checked = bind(load_and_check(_written(tmp_path, job)), _deployed())
+    runtime, effects = engine.start(checked, 0.0)
+    orchestrator._perform(effects)
+    assert [call.args[0] for call in sent.call.call_args_list] == [
+        "FakeBase/go_to",
+        "FakeBase/mark",
+    ]
+
+    sent.call.call_args_list[0].args[2]("lobby")
+    runtime, effects = engine.step(checked, runtime, orchestrator._queue.popleft(), 0.1)
+    orchestrator._perform(effects)
+    assert [call.args[0] for call in sent.call.call_args_list] == [
+        "FakeBase/go_to",
+        "FakeBase/mark",
+        "FakeBase/halt",
+    ]
+    assert "job.goal" not in runtime.blackboard
+
+
 def test_no_start_is_sent_once_the_orchestrator_has_stopped(
     bound: tuple[Orchestrator, Mock],
 ) -> None:
@@ -409,6 +440,117 @@ def test_an_engine_error_cancels_every_activity(
     orchestrator._run(orchestrator._checked)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/go_to"]
     assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"]
+
+    # The first halt may have reached the base before go_to. Its reply must trigger another.
+    sent.call.call_args.args[2]("lobby")
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/halt",
+    ]
+    assert not orchestrator._queue
+
+
+@pytest.fixture
+def starting(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture
+) -> tuple[Orchestrator, Mock, Mock]:
+    """Leave go_to unanswered. The bound fixture owns the real client's cleanup."""
+    orchestrator, sent = bound
+    assert orchestrator._checked is not None
+    close = mocker.patch.object(Module, "stop")
+    _, effects = engine.start(orchestrator._checked, 0.0)
+    orchestrator._perform(effects)
+    return orchestrator, sent, close
+
+
+def test_stop_cancels_once_if_the_start_already_returned(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, _ = starting
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_worker_shutdown_after_an_explicit_stop_does_not_cancel_again(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    # The worker also calls stop during teardown, after Module has closed its RPC client.
+    orchestrator.stop()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_called_once_with()
+
+
+def test_stop_cancels_a_blocked_start_then_cancels_again_when_it_returns(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, _ = starting
+
+    def unblock(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = None
+        sent.call.call_args.args[2]("lobby")
+
+    sent.call_nowait.side_effect = unblock
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/halt",
+    ]
+
+
+def test_stop_reports_a_start_still_out_at_the_deadline(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.0
+    with pytest.raises(TimeoutError, match="FakeBase.halt"):
+        orchestrator.stop()
+    close.assert_called_once()
+    sent.call.call_args.args[2]("too late")
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_stop_reports_failure_to_resend_a_cancel_from_the_reply_thread(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, _ = starting
+    cancelled = threading.Event()
+
+    def first_cancel(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = OSError("disconnected")
+        cancelled.set()
+
+    def reply() -> None:
+        assert cancelled.wait(2.0)
+        sent.call.call_args.args[2]("lobby")
+
+    sent.call_nowait.side_effect = first_cancel
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        replied = pool.submit(reply)
+        with pytest.raises(RuntimeError, match="FakeBase.halt"):
+            orchestrator.stop()
+        replied.result(timeout=2.0)
+    assert sent.call_nowait.call_count == 2
+
+
+def test_stop_attempts_every_cancel_even_when_one_send_fails(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture, tmp_path: Path
+) -> None:
+    orchestrator, sent = bound
+    mocker.patch.object(Module, "stop")
+    job = JOB.replace('name = "mark"', 'name = "mark"\ncancel = "FakeBase.mark"')
+    orchestrator._checked = bind(load_and_check(_written(tmp_path, job)), _deployed())
+    sent.call_nowait.side_effect = [OSError("disconnected"), None]
+
+    with pytest.raises(RuntimeError, match="FakeBase.halt"):
+        orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/mark",
+    ]
 
 
 ARRIVED = {

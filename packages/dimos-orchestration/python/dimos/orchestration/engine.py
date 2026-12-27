@@ -40,6 +40,8 @@ class Call:
     uses: frozenset[str]
     rpc: str
     args: Mapping[str, Plain]
+    # A held cancel waits for this particular start, even if its node has been reentered.
+    after_start: int | None = None
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ class AfterTimer:
 
 @dataclass(frozen=True)
 class CancelDeadline:
-    """When the cancel sent on leaving a node must have returned."""
+    """When a cancel must have returned, including any wait for its start."""
 
     node: str
     due: float
@@ -285,7 +287,13 @@ class _Step:
             self.take(node, transition)
 
     def handle_return(self, item: ReturnItem) -> None:
-        call = next((call for call in self.calls if call.id == item.call.id), None)
+        for index, waiting in enumerate(self.calls):
+            if waiting.after_start == item.call.id:
+                # The node has been left. Even a start that raised may have done work.
+                self.calls[index] = replace(waiting, phase="sent", after_start=None)
+                self.effects.append(SendCancel(self.calls[index]))
+                return
+        call = next((c for c in self.calls if c.id == item.call.id and c.phase == "sent"), None)
         if call is None or call.node is None:
             return
         self.calls.remove(call)
@@ -310,7 +318,7 @@ class _Step:
     def release(self) -> None:
         """Send every held start that no cancel still out holds back."""
         for index, call in enumerate(self.calls):
-            if call.phase == "held" and not self.held_back(call.uses):
+            if call.kind == "start" and call.phase == "held" and not self.held_back(call.uses):
                 self.calls[index] = replace(call, phase="sent")
                 self.effects.append(SendStart(self.calls[index]))
 
@@ -402,15 +410,28 @@ class _Step:
 
     def leave(self, node: Node) -> None:
         self.active.discard(node.name)
-        self.calls = [c for c in self.calls if c.node != node.name or c.kind != "start"]
+        start = next((c for c in self.calls if c.node == node.name and c.kind == "start"), None)
+        if start is not None:
+            self.calls.remove(start)
         self.clear_timers(
             [t for t in self.timers if isinstance(t, AfterTimer) and t.node == node.name]
         )
+        if start is not None and start.phase == "held":
+            return  # This start was never sent.
         activity = self.tree.activity(node)
         if activity is None or activity.cancel is None:
             return
-        call = self.track_call(node, "cancel", "sent", activity.resources, activity.cancel, {})
-        self.effects.append(SendCancel(call))
+        call = self.track_call(
+            node,
+            "cancel",
+            "held" if start else "sent",
+            activity.resources,
+            activity.cancel,
+            {},
+            after_start=start.id if start else None,
+        )
+        if call.phase == "sent":
+            self.effects.append(SendCancel(call))
         due = self.now + self.limits.cancel_deadline_s
         self.set_timer(CancelDeadline(node.name, due, call.id))
 
@@ -463,9 +484,10 @@ class _Step:
         uses: frozenset[str],
         rpc: str,
         args: Mapping[str, Plain],
+        after_start: int | None = None,
     ) -> Call:
         self.calls_made += 1
-        call = Call(self.calls_made, node.name, kind, phase, uses, rpc, args)
+        call = Call(self.calls_made, node.name, kind, phase, uses, rpc, args, after_start)
         self.calls.append(call)
         return call
 
