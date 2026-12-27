@@ -11,6 +11,7 @@ dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.o
 dimos/agents/skills/test_google_maps_skill_container.py -> dimos.mapping.google_maps.models
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.relay_bridge_module
 dimos/cli/commands/lifecycle.py -> dimos.web.relay_bridge.topic_descriptors
+dimos/memory/cli/ask.py -> dimos.memory.camera_index
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.codec
 dimos/memory/cli/dataset.py -> dimos.robot.unitree.go2.dds.store
 dimos/memory/cli/render.py -> dimos.mapping.experimental.mesh
