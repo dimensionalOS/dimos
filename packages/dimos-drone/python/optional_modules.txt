@@ -1,0 +1,4 @@
+# The modules of dimos-drone that do not import with only what dimos-drone declares, each with
+# the module it misses. Every other module of the wheel has to import. The agentic blueprint
+# needs dimos-agents, to which dimos.agents.agent belongs.
+dimos.robot.drone.blueprints.agentic.drone_agentic dimos.agents.agent
