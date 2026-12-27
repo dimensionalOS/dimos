@@ -622,7 +622,7 @@ robots:
       description: UFactory xArm6, xArm7 and Lite6 arms.
       type: arm
       manufacturer: UFactory
-      dirs: [dimos/robot/manipulators/xarm, dimos/robot/xarm]
+      dirs: [dimos/robot/manipulators/xarm, dimos/robot/ufactory/xarm]
       defaults:
         recommended_config: &xarm7_connection_config
         - *robot_or_simulator

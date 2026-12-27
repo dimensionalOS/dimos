@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos.robot.xarm.modules.xarm import XArm6
+from dimos.robot.ufactory.xarm.modules.xarm import XArm6
 
 # The arm's address comes from the command line (`dimos run xarm6 --xarm6.ip=192.168.1.185`); it puts its own links and fingers on tf.
 xarm6 = XArm6.blueprint()

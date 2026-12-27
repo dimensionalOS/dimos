@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! XArmConfig's fields (dimos/robot/xarm/modules/xarm.py), as the launch line carries them.
+//! XArmConfig's fields (dimos/robot/ufactory/xarm/modules/xarm.py), as the launch line carries them.
 
 use std::time::Duration;
 
