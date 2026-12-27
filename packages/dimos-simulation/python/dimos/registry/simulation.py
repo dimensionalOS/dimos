@@ -19,15 +19,15 @@ all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {
-    "camera-render-module": "dimos.sim2.sensors.camera.render_module.CameraRenderModule",
+    "camera-render-module": "dimos.sim2.sensors.camera.modules.render_module.CameraRenderModule",
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
     "logistics": "dimos.sim2.modules.scene.Logistics",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
-    "sim-camera-module": "dimos.sim2.sensors.camera.module.SimCameraModule",
-    "sim-color-camera-module": "dimos.sim2.sensors.camera.module.SimColorCameraModule",
-    "sim-compressed-camera-module": "dimos.sim2.sensors.camera.module.SimCompressedCameraModule",
-    "sim-depth-camera-module": "dimos.sim2.sensors.camera.module.SimDepthCameraModule",
+    "sim-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCameraModule",
+    "sim-color-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimColorCameraModule",
+    "sim-compressed-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCompressedCameraModule",
+    "sim-depth-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimDepthCameraModule",
     "sim-hardware-module": "dimos.sim2.modules.hardware.SimHardwareModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",

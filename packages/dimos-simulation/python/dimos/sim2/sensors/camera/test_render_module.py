@@ -36,13 +36,13 @@ from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ACQUIRED, property_row
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.module import (
+from dimos.sim2.sensors.camera.modules.camera import (
     SimCameraModule,
     SimColorCameraModule,
     SimCompressedCameraModule,
     SimDepthCameraModule,
 )
-from dimos.sim2.sensors.camera.render_module import CameraRenderModule
+from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.utils.testing.waiting import wait_until
@@ -312,7 +312,7 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
     camera._sampling["a"] = Acquisition(10)
     camera.renderer = mocker.Mock()
     camera.renderer.render.return_value = {"a": (None, None)}
-    clock = mocker.patch("dimos.sim2.sensors.camera.render_module.time")
+    clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
     clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
     sample = WorldState(
