@@ -164,13 +164,18 @@ class WorkerManagerPython:
 
         target.undeploy_module(module_id)
 
-        if not target._modules:
-            # A worker that is dead by now was not asked to exit. Report it while it is known.
-            if self._watcher is not None:
-                self._watcher.look()
-            target.shutdown()
+        if target._modules:
+            return
+        # A worker that is dead by now was not asked to exit. Report it while it is known.
+        if self._watcher is not None:
+            self._watcher.look()
+        with self._pool_lock:
+            # stop() shuts down every worker of its snapshot. Only one of the two may.
+            if self._closed:
+                return
             self._workers.remove(target)
             self._n_workers = max(0, self._n_workers - 1)
+        target.shutdown()
 
     def deploy_parallel(self, specs: Iterable[ModuleSpec]) -> list[ModuleProxyProtocol]:
         if self._closed:
@@ -262,8 +267,10 @@ class WorkerManagerPython:
 
     def _select_worker(self, dedicated: bool = False) -> PythonWorker:
         """Pick a worker for a new module and mark it dedicated if needed."""
+        # A dead worker stays in the pool until its modules are unloaded.
+        live = [w for w in self._workers if not w.has_exited]
         if dedicated:
-            for w in self._workers:
+            for w in live:
                 if not w.dedicated and w.module_count == 0:
                     w.dedicated = True
                     return w
@@ -272,7 +279,7 @@ class WorkerManagerPython:
             w.dedicated = True
             return w
 
-        candidates = [w for w in self._workers if not w.dedicated]
+        candidates = [w for w in live if not w.dedicated]
         if not candidates:
             self.add_workers(1)
             return self._workers[-1]

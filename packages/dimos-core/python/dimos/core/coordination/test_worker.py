@@ -751,6 +751,41 @@ def test_load_balancing_distributes_modules(manager_and_modules):
     assert counts == [2, 2]
 
 
+@pytest.mark.parametrize("module_class", [SimpleModule, HeavyModule], ids=["shared", "dedicated"])
+def test_a_module_is_not_placed_on_a_dead_worker(manager_and_modules, module_class) -> None:
+    manager, modules = manager_and_modules(n_workers=1)
+    [dead] = manager.workers
+    os.kill(dead.started_pid, signal.SIGKILL)
+    assert wait([dead.sentinel], timeout=5)
+
+    modules.append(manager.deploy(module_class, global_config, {}))
+
+    [_, added] = manager.workers
+    assert added.module_names == [module_class.__name__]
+
+
+def test_a_stop_during_an_unload_shuts_the_worker_down_once(
+    manager_and_modules, mocker: MockerFixture
+) -> None:
+    manager, modules = manager_and_modules(n_workers=0)
+    proxy = manager.deploy(SimpleModule, global_config, {})
+    modules.append(proxy)
+    [worker] = manager.workers
+    unload = worker.undeploy_module
+
+    def unload_then_stop(module_id: int) -> None:
+        unload(module_id)
+        manager.stop()
+
+    mocker.patch.object(worker, "undeploy_module", side_effect=unload_then_stop)
+    shutdown = mocker.spy(worker, "shutdown")
+
+    manager.undeploy(proxy)
+
+    shutdown.assert_called_once_with()
+    assert manager.workers == []
+
+
 def test_dedicated_worker_gets_own_process(manager_and_modules):
     manager, modules = manager_and_modules(n_workers=2)
 
