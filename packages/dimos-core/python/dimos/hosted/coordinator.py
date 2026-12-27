@@ -125,6 +125,13 @@ class RunBoards:
         # Only this fragment's own handles: the pooled session is shared and closes at exit.
         for undeclare in reversed(self._undeclare):
             undeclare()
+        # This fragment is leaving the run, so every wait on another board's departure ends now.
+        with self._lock:
+            leaving = [callback for callbacks in self._on_leave.values() for callback in callbacks]
+            self._on_leave.clear()
+            self._present.clear()
+        for callback in leaving:
+            callback()
 
     def _on_token(self, sample: zenoh.Sample) -> None:
         host = str(sample.key_expr).rsplit("/", 1)[1]

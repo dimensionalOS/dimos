@@ -789,6 +789,17 @@ def test_a_hangup_while_another_board_is_wiring_ends_the_discovery_wait() -> Non
                     leftover.join()
 
 
+def test_closing_the_boards_ends_a_wait_on_another_boards_departure() -> None:
+    boards = RunBoards("run-close", "host-a", ("host-b",))
+    boards._present.add("host-b")
+    left = threading.Event()
+    boards.when_gone("host-b", left.set)
+
+    boards.close()
+
+    assert left.is_set()
+
+
 def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     asked, release = threading.Event(), threading.Event()
     board = ZenohRPC()

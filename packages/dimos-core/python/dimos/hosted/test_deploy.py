@@ -161,14 +161,14 @@ def test_every_start_is_given_the_slowest_placed_hosts_limit(mocker: MockerFixtu
     blueprint = autoconnect(
         Left.blueprint().hosted(host="a"), Right.blueprint().hosted(host="b")
     ).solidify()
-    slow = replace(_host("b"), start_timeout=600.0)
-    unplaced = replace(_host("c"), start_timeout=900.0)
+    slow = replace(_host("b"), start_timeout=threading.TIMEOUT_MAX / 2)
+    unplaced = replace(_host("c"), start_timeout=threading.TIMEOUT_MAX)
 
     with _deploy(rpc, blueprint, (_host("a"), slow, unplaced)):
         pass
 
     # The elected board answers its start only once every board is ready; a stop keeps the Host's own limit.
-    assert timeouts["hosts/a/start"] == timeouts["hosts/b/start"] == 600.0
+    assert timeouts["hosts/a/start"] == timeouts["hosts/b/start"] == threading.TIMEOUT_MAX / 2
     assert timeouts["hosts/a/stop"] == deploy.DEFAULT_RPC_TIMEOUT
 
 
