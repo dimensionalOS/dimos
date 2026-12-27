@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.sim2.sensors.imu.module import ImuConfig, SimImuModule
+from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.state import LINEAR_ACCELERATION, ORIENTATION, body_rows
 
 pytestmark = pytest.mark.self_hosted  # Motion truth is acquired from a real USD physics scene.
