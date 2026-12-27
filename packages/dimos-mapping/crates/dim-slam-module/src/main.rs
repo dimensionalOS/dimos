@@ -294,6 +294,8 @@ struct DimSlam {
     early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
     /// The robot's composed USD as it is fetched, the generation the body was built from, and its label names.
     body_usds: Option<BodyUsds>,
+    /// Opening the fetch failed at least once (logged once, retried on each sweep).
+    body_usds_failed: bool,
     body_generation: u64,
     label_names: Vec<String>,
     /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
@@ -334,8 +336,13 @@ impl DimSlam {
                 tracing::error!(%error, "dim_slam config refused; every input is dropped")
             }
         }
+        self.start_body_usds().await;
+    }
+
+    /// Opens the fetch of the robot's USDs when masking is on; a failed open is tried again on the next sweep.
+    async fn start_body_usds(&mut self) {
         let mask = &self.config.body_mask;
-        if !mask.enabled {
+        if !mask.enabled || self.body_usds.is_some() {
             return;
         }
         match BodyUsds::start(&mask.session, &mask.key_prefix, &mask.namespace).await {
@@ -346,9 +353,11 @@ impl DimSlam {
                 pin_to(&self.config.cpus);
             }
             Err(error) => {
-                // every sweep waits on the mask, so running on would map nothing; exit so the module can be restarted
-                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; exiting");
-                std::process::exit(1);
+                // sweeps stay out of the map until the mask is placed, so it is opened again on the next one
+                if !self.body_usds_failed {
+                    tracing::error!(%error, "body mask: cannot fetch the robot's USDs; trying again on each sweep");
+                }
+                self.body_usds_failed = true;
             }
         }
     }
@@ -514,6 +523,7 @@ impl DimSlam {
             return;
         };
         let (start, age) = (std::time::Instant::now(), age_s(scan.timestamp_ns));
+        self.start_body_usds().await;
         self.refresh_body();
         if self.unplaced_body.is_some() {
             self.place_body();
