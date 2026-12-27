@@ -53,6 +53,8 @@ from dimos.sim2.state import (
     POSITION,
     Rows,
 )
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import open_stage
 
 
 class MujocoBackend:
@@ -125,7 +127,16 @@ class MujocoBackend:
             )
             self._initial = self._mounted.initial
         else:
-            self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
+            # MuJoCo names a joint by its tf frame (_bind_names), which differs from its prim path once it is mounted on a spawn point.
+            frames = {
+                path: name
+                for name, path in world_frame_prims(
+                    open_stage(scene.usd, root=scene.asset_root)
+                ).items()
+            }
+            self._initial = {
+                frames.get(n, n): values[2] for n, values in usd_drives(scene.usd, root).items()
+            }
         # An actuator name need not match its driven joint (in particular, mounted grippers).
         self._drives = {
             self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
