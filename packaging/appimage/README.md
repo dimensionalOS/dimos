@@ -90,7 +90,7 @@ the supported targets.
 | Path | Content |
 |---|---|
 | `AppRun` | Sets the environment and runs `dimos`. |
-| `opt/python` | CPython from uv, the locked Python packages for the architecture, the dimos wheel, the PyO3 extensions. |
+| `opt/python` | CPython from uv, the locked Python packages for the architecture, the wheels of dimos and the workspace members, the PyO3 extensions. |
 | `opt/native/<name>/` | Native modules with their libraries. `DIMOS_NATIVE_DIR` |
 | `opt/data` | The archives of [`data.tsv`](data.tsv), each unpacked into `opt/data/<hash>`. `DIMOS_DATA_DIR` |
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
@@ -112,12 +112,13 @@ A robot description that is not in the image is cloned into `~/.cache/dimos` on 
 use. That needs git and network.
 
 Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3.0),
-recordings, the `dds` and `unitree-dds` extras, the `dimos agent` Node harness and the
-isolated Python modules under `native/python`.
+recordings, the `dds` extra, the SDK of Unitree for DDS, the `dimos agent` Node harness
+and the isolated Python modules under `native/python`.
 
-Both images ship the same data, models and robot descriptions. On x86_64 the
-build installs the `all` and `learning` extras. The ARM build omits the `scene`
-extra because USD has no ARM wheel. Drake-based manipulation planning is also
+Both images ship the same data, models and robot descriptions. Both builds install
+the application, `packages/app`, with its `cpu` and `cuda` extras. The x86_64 build
+adds the `scene` extra. The ARM build omits it because USD
+has no ARM wheel. Drake-based manipulation planning is also
 unavailable. On ARM the lock takes torch from the PyTorch CPU index and Open3D
 from its official aarch64 wheel. Numba uses OpenMP on ARM.
 
@@ -158,7 +159,7 @@ Check a copy with `sha256sum -c dimos-<version>-<target>.AppImage.sha256`.
 |---|---|
 | `web` | Downloads the pinned Deno, builds the SDK and the cockpit. The wheel build copies them. |
 | `python` | Copies the pinned uv-managed CPython. |
-| `wheel` | Builds the dimos wheel and the PyO3 extension wheels. |
+| `wheel` | Builds the wheels of dimos and the workspace members, and the PyO3 extension wheels. |
 | `deps` | Installs the locked packages, then the wheels. Installs ONNX Runtime for the CPU on ARM and GPU on x86_64. |
 | `relay` | Fills the Deno module cache of the relay. |
 | `native` | Builds the native modules with Nix and copies them out of the Nix store. |
