@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import threading
@@ -20,6 +22,8 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.coordination import python_worker
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
@@ -63,6 +67,80 @@ class RecordedTeardown(Module):
 
 class Companion(Module):
     """Keep the old worker alive after its recorded module is unloaded."""
+
+
+class GatedStop(Module):
+    """Its stop() says that it began, and returns once a file exists."""
+
+    def __init__(self, began: str, finish: str, **kwargs: Any) -> None:
+        self._began = Path(began)
+        self._finish = Path(finish)
+        super().__init__(**kwargs)
+
+    @rpc
+    def pid(self) -> int:
+        return os.getpid()
+
+    @rpc
+    def stop(self) -> None:
+        self._began.touch()
+        wait_until(self._finish.exists, timeout=HUNG_TEST_TIMEOUT)
+        super().stop()
+
+
+@pytest.fixture
+def pool() -> Iterator[ThreadPoolExecutor]:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        yield pool
+
+
+@pytest.fixture
+def gate(tmp_path: Path) -> Path:
+    """The file that a GatedStop waits for in its stop()."""
+    return tmp_path / "finish-stop"
+
+
+@pytest.fixture
+def coordinator(gate: Path, pool: ThreadPoolExecutor) -> Iterator[ModuleCoordinator]:
+    """Stopped before the pool joins its threads, so that no call of a test is left waiting."""
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=1, viewer="none"))
+    coordinator.start()
+    yield coordinator
+    gate.touch()
+    coordinator.stop()
+
+
+def test_the_modules_are_listed_while_a_restart_waits_for_a_stop(
+    coordinator: ModuleCoordinator, gate: Path, pool: ThreadPoolExecutor, tmp_path: Path
+) -> None:
+    began = tmp_path / "stop-began"
+    coordinator.load_blueprint(GatedStop.blueprint(began=str(began), finish=str(gate)))
+    restart = pool.submit(coordinator.restart_module, GatedStop, reload_source=False)
+    wait_until(began.exists, timeout=HUNG_TEST_TIMEOUT)
+
+    listed = pool.submit(coordinator.list_modules).result(timeout=5)
+
+    assert [module.class_name for module in listed] == ["GatedStop"]
+    gate.touch()
+    restart.result(timeout=HUNG_TEST_TIMEOUT)
+
+
+def test_a_restart_whose_stop_does_not_return_fails_and_can_be_repeated(
+    coordinator: ModuleCoordinator, gate: Path, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_SHUTDOWN_TIMEOUT", 0.5)
+    coordinator.load_blueprint(
+        GatedStop.blueprint(began=str(tmp_path / "stop-began"), finish=str(gate))
+    )
+    first_worker = coordinator.get_instance(GatedStop).pid()
+
+    with pytest.raises(TimeoutError, match="did not answer UndeployModuleRequest for GatedStop"):
+        coordinator.restart_module(GatedStop, reload_source=False)
+
+    # The module stays listed. Its worker was killed, so the next restart has nothing to stop.
+    assert coordinator.list_module_names() == ["GatedStop"]
+    coordinator.restart_module(GatedStop, reload_source=False)
+    assert coordinator.get_instance(GatedStop).pid() != first_worker
 
 
 def test_restart_stops_old_instance_once_before_replacement_build(
