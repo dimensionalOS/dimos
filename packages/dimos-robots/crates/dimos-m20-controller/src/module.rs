@@ -450,18 +450,11 @@ impl M20Controller {
         );
         let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
         forward(led_status_rx, self.led_status.clone(), "led_status");
-        // every set in order, never only the newest: each set_lights() waits for its own value to come back
-        let (fill_light, mut fill_light_rx) = tokio::sync::mpsc::unbounded_channel::<Int32>();
-        let fill_light_output = self.fill_light.clone();
-        tokio::spawn(async move {
-            while let Some(message) = fill_light_rx.recv().await {
-                if let Err(error) = fill_light_output.publish(&message).await {
-                    warn!(%error, stream = "fill_light", "cannot publish");
-                }
-            }
-        });
+        // the newest set only: a flood of light commands (the app's are unauthenticated) never queues
+        let (fill_light, fill_light_rx) = watch::channel(None::<Int32>);
+        forward(fill_light_rx, self.fill_light.clone(), "fill_light");
         self.shared.fill_light.connect(move |data| {
-            let _ = fill_light.send(Int32 { data });
+            fill_light.send_replace(Some(Int32 { data }));
         });
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {

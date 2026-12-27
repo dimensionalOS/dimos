@@ -335,9 +335,11 @@ class M20ControllerApi(CompositeResource):
             Disposable(self._watch("controller_state", self._on_controller_state))
         )
         self.register_disposable(Disposable(self._watch("dock_state", self._on_dock_state)))
-        # the controller's latest fill_light message, and each set_lights() call's value with the event it waits on
+        # the controller's latest fill_light message, and each waiting set_lights() call's value and event, in send order
         self._lights: Int32 | None = None
         self._light_waits: list[tuple[int, threading.Event]] = []
+        # held through a call's registration and send, so the waits are in the order the controller handles them
+        self._light_send_lock = threading.Lock()
         self.register_disposable(Disposable(self._watch("fill_light", self._on_fill_light)))
         self.register_disposable(Disposable(self._watch("cmd_vel", self._on_planner_cmd_vel)))
         self.register_disposable(
@@ -388,8 +390,12 @@ class M20ControllerApi(CompositeResource):
     def _on_fill_light(self, msg: Int32) -> None:
         with self._state_lock:
             self._lights = msg
-            for packed, sent_on in self._light_waits:
-                if packed == msg.data:
+            # the controller sends only its newest value on, so a later call's value coming back confirms the earlier calls too
+            matching = [
+                index for index, (packed, _) in enumerate(self._light_waits) if packed == msg.data
+            ]
+            if matching:
+                for _, sent_on in self._light_waits[: matching[-1] + 1]:
                     sent_on.set()
 
     def _on_controller_state(self, msg: String) -> None:
@@ -493,12 +499,13 @@ class M20ControllerApi(CompositeResource):
     def set_lights(self, front: bool, back: bool) -> bool:
         """Switch the front and back headlights (basic_server's fill lights). True once the controller sends them on."""
         packed = (int(front) << 16) | int(back)
-        # registered before sending, so a later light change can't hide this value coming back
+        # registered before sending, so its value (or a later call's) coming back is never missed
         wait = (packed, threading.Event())
-        with self._state_lock:
-            self._light_waits.append(wait)
         try:
-            self._send("fill_light_cmd", Int32(packed))
+            with self._light_send_lock:
+                with self._state_lock:
+                    self._light_waits.append(wait)
+                self._send("fill_light_cmd", Int32(packed))
             sent_on = wait[1].wait(self.config.lights_timeout_s)
         finally:
             with self._state_lock:

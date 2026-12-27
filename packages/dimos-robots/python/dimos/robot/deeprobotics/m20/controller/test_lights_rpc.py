@@ -16,6 +16,7 @@
 
 from collections.abc import Callable
 import json
+import threading
 from typing import Any
 
 from dimos.core.core import rpc
@@ -38,10 +39,12 @@ class FakeController(M20ControllerApi, Module):
         self.reports = True
         # values the controller sends on right after each echo (another light change landing first)
         self.then: list[int] = []
+        self.sent_one = threading.Event()
         super().start()
 
     def _send(self, port: str, msg: Any) -> None:
         self.sent.append((port, msg.data))
+        self.sent_one.set()
         if port == "fill_light_cmd" and self.reports:
             for data in [msg.data, *self.then]:
                 self.publish("fill_light", Int32(data))
@@ -89,3 +92,18 @@ def test_a_client_that_joins_later_has_the_lights_from_the_controller_report() -
         status = fake.status()
         assert status["lights"] == {"front": True, "back": False}
         assert "fill_light" not in status
+
+
+def test_a_call_whose_value_the_controller_coalesced_away_is_confirmed_by_the_next_calls() -> None:
+    """The controller sends only its newest value on: a later call's value coming back means the earlier was handled."""
+    with FakeController(lights_timeout_s=60) as fake:
+        fake.start()
+        fake.reports = False
+        results: list[bool] = []
+        first = threading.Thread(target=lambda: results.append(fake.set_lights(True, False)))
+        first.start()
+        fake.sent_one.wait()
+        fake.reports = True
+        assert fake.set_lights(False, True)
+        first.join()
+        assert results == [True]
