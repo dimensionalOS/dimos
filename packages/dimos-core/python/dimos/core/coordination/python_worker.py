@@ -55,6 +55,7 @@ from dimos.core.process_output import (
     limit_output_of_exited,
     redirect_output,
 )
+from dimos.core.run_state import UNKNOWN_EXIT_CODE
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -240,8 +241,13 @@ class PythonWorker:
 
     @property
     def has_exited(self) -> bool:
-        """Whether the child is confirmed dead, including an unreaped exit."""
-        return self.exit_code is not None
+        """Whether the child is confirmed dead, including an unreaped exit.
+
+        An exit code alone does not confirm it. A worker that outlived the forkserver reads
+        as exited with 255, and still runs.
+        """
+        code = self.exit_code
+        return code is not None and not (code == UNKNOWN_EXIT_CODE and self._still_runs())
 
     @property
     def exit_code(self) -> int | None:
@@ -314,7 +320,7 @@ class PythonWorker:
         A worker that died keeps the names of the modules that died with it, also when one
         of them is undeployed or was only being deployed.
         """
-        if self.has_exited and not is_pid_alive(self.started_pid):
+        if self.has_exited:
             # A send or a rejection may still be returning on the deployer's
             # thread. Only the final snapshot needs to wait for its outcome.
             while not self._deployment_lock.acquire(timeout=DEFAULT_THREAD_JOIN_TIMEOUT):

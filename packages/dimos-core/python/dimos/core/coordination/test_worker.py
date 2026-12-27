@@ -24,6 +24,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+import psutil
 import pytest
 from pytest_mock import MockerFixture
 
@@ -41,6 +42,7 @@ from dimos.core.coordination.python_worker import (
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.coordination.worker_messages import (
     CallMethodRequest,
+    GetAttrRequest,
     SuppressConsoleRequest,
     UndeployModuleRequest,
     WorkerResponse,
@@ -49,6 +51,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
 from dimos.core.modules.faults import SlowStart, SlowStop
+from dimos.core.run_state import UNKNOWN_EXIT_CODE
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
@@ -505,21 +508,22 @@ def test_a_pid_that_went_to_another_process_is_not_killed(
     assert worker.kill_reason is None
 
 
-def test_a_worker_that_outlives_the_forkserver_still_answers(
-    start_worker: Callable[[], PythonWorker], monkeypatch: pytest.MonkeyPatch
+def test_a_worker_that_outlives_the_forkserver_still_unloads_its_module(
+    start_worker: Callable[[], PythonWorker],
 ) -> None:
     worker = start_worker()
-    actor = worker.deploy_module(SlowStop, kwargs={"stop_seconds": 0.3})
-    read_fd, write_fd = os.pipe()
-    # The sentinel of a worker is ready from then on.
-    os.close(write_fd)
-    with os.fdopen(read_fd) as sentinel, monkeypatch.context() as patch:
-        patch.setattr(worker, "_sentinel", sentinel.fileno())
+    actor = worker.deploy_module(SimpleModule)
+    psutil.Process(worker.started_pid).parent().kill()
+    # From then on the sentinel is ready and the exit code reads as 255.
+    assert wait([worker.sentinel], timeout=5)
+    assert worker.exit_code == UNKNOWN_EXIT_CODE
 
-        worker.undeploy_module(actor._module_id)
+    worker.undeploy_module(actor._module_id)
 
     assert worker.module_count == 0
-    assert worker.exit_code is None
+    # The worker itself no longer has the instance.
+    gone = worker.send_request(GetAttrRequest(actor._module_id, "counter"), timeout=5)
+    assert "KeyError" in (gone.error or "")
 
 
 def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_manager):
