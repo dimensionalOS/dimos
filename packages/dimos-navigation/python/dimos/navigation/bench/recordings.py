@@ -17,10 +17,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tarfile
@@ -29,23 +30,47 @@ from typing import Any
 
 import typer
 
-from dimos.navigation.bench.recording_data import prepare, stream_scans
+from dimos.navigation.bench.recording_data import NoDestinationsError, prepare, stream_scans
 from dimos.navigation.bench.recording_report import illustrate, score, write
 
 WORKER = Path(__file__).with_name("recording_worker.py")
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(
-        ["git", *args],
-        text=True,
-        env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_NO_LAZY_FETCH="1"),
-    ).strip()
+    try:
+        return subprocess.check_output(
+            ["git", *args],
+            text=True,
+            stderr=subprocess.PIPE,
+            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_NO_LAZY_FETCH="1"),
+        ).rstrip("\n")
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise ValueError("Run this command inside a local dimOS Git checkout.") from error
+
+
+def resolve(revision: str) -> str:
+    try:
+        return git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
+    except ValueError as error:
+        raise ValueError(
+            f"Cannot find {revision!r} locally, so choose an available commit or fetch the missing history."
+        ) from error
+
+
+def changed_files(baseline: str, new: str | None) -> set[str]:
+    root = git("rev-parse", "--show-toplevel")
+    refs = [resolve(baseline)]
+    if new is not None:
+        refs.append(resolve(new))
+    paths = git("-C", root, "diff", "--name-only", "--no-renames", "-z", *refs, "--")
+    if new is None:
+        paths += git("-C", root, "ls-files", "--others", "--exclude-standard", "-z")
+    return set(paths.split("\0")) - {""}
 
 
 @contextmanager
 def checkout(revision: str | None, folder: Path) -> Iterator[tuple[Path, str]]:
-    sha = git("rev-parse", "--verify", "--end-of-options", f"{revision or 'HEAD'}^{{commit}}")
+    sha = resolve(revision or "HEAD")
     root = Path(git("rev-parse", "--show-toplevel"))
     if revision is None:
         dirty = " (dirty)" if git("status", "--porcelain") else ""
@@ -84,38 +109,36 @@ def checkout(revision: str | None, folder: Path) -> Iterator[tuple[Path, str]]:
 def environment(root: Path, build: Path) -> dict[str, str]:
     """Use this side's Python sources, generated message classes and compiled search."""
     packages = root / "packages"
-    if (packages / "dimos-core").is_dir():
-        paths = [build, *sorted(packages.glob("*/python"))]
-        core = packages / "dimos-core"
-        subprocess.run(
-            [
-                sys.executable,
-                core / "python/dimos/messages/generate_python.py",
-                build / "dimos/msgs/raw",
-                core / "msgs",
-            ],
-            check=True,
-        )
-        subprocess.run(
-            [
-                "uv",
-                "pip",
-                "install",
-                "--quiet",
-                "--offline",
-                "--python",
-                sys.executable,
-                "--no-deps",
-                "--target",
-                build,
-                packages / "dimos-astar/python",
-            ],
-            cwd=root,
-            check=True,
-        )
-    else:
-        # Monolithic revisions can need historical dependencies supplied by the caller.
-        paths = [root, *(Path(p) for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p)]
+    if not (packages / "dimos-core").is_dir():
+        raise ValueError("Choose a dimOS revision with a packages/dimos-core directory.")
+    paths = [build, *sorted(packages.glob("*/python"))]
+    core = packages / "dimos-core"
+    subprocess.run(
+        [
+            sys.executable,
+            core / "python/dimos/messages/generate_python.py",
+            build / "dimos/msgs/raw",
+            core / "msgs",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--quiet",
+            "--offline",
+            "--python",
+            sys.executable,
+            "--no-deps",
+            "--target",
+            build,
+            packages / "dimos-astar/python",
+        ],
+        cwd=root,
+        check=True,
+    )
     return dict(
         os.environ,
         PYTHONPATH=os.pathsep.join(map(str, paths)),
@@ -136,59 +159,81 @@ def run_worker(
     cmd = [sys.executable, "-B", str(WORKER), str(cpu), str(output), str(data)]
     if noise:
         cmd.append("--noise")
-    with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE) as process:
+    side = "before" if noise else "after"
+    with subprocess.Popen(
+        cmd, cwd=root, env=env, stdin=subprocess.PIPE, start_new_session=True
+    ) as process:
         assert process.stdin is not None
-        stream_scans(path, process.stdin)
-    if process.returncode:
-        raise subprocess.CalledProcessError(process.returncode, cmd)
+        try:
+            try:
+                stream_scans(path, process.stdin)
+            except BrokenPipeError:
+                # The exit status tells us why a worker stopped accepting scans.
+                pass
+            with suppress(BrokenPipeError):
+                process.stdin.close()
+            status = process.wait()
+        except BaseException:
+            process.kill()
+            process.wait()
+            with suppress(BrokenPipeError):
+                process.stdin.close()
+            raise
+    if status:
+        reason = f"exit code {status}"
+        if status < 0:
+            reason = f"signal {signal.Signals(-status).name}"
+            if -status == signal.SIGKILL:
+                reason += " (possibly out of memory)"
+        raise ValueError(f"{path.name}: {side} worker failed with {reason}.")
 
 
-def compare(
-    files: list[Path], baseline: str, new: str | None, out: Path, *, parallel: bool = False
-) -> str:
-    cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else [-1]
+def compare(files: list[Path], baseline: str, new: str | None, out: Path) -> str:
+    cpu = min(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else -1
     rows: list[dict[str, Any]] = []
     cards: list[dict[str, Any]] = []
     repairs: dict[str, int] = {}
-    concurrency = 2 if parallel else 1
+    skipped = []
+    untested = changed_files(baseline, new)
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        prepared = root / "inputs"
+        prepared.mkdir()
+        for path in sorted(files):
+            try:
+                repairs[path.stem] = prepare(path, prepared / path.stem)
+            except NoDestinationsError as error:
+                skipped.append(path.name)
+                typer.echo(f"Skipping {error}", err=True)
+        if not repairs:
+            raise ValueError("No recordings have usable later destinations.")
 
-    def replay(path: Path, pair: list[int]) -> None:
-        typer.echo(f"Replaying {path.name}")
-        with TemporaryDirectory(dir=tmp) as job, ThreadPoolExecutor(concurrency) as workers:
-            data = Path(job) / path.stem
-            repairs[path.stem] = prepare(path, data)
-            outputs = [Path(job) / side for side in ("baseline", "candidate")]
-            tasks = [
-                workers.submit(run_worker, path, data, output, cpu, root, env, output == outputs[0])
-                for cpu, output, root, env in zip(pair, outputs, roots, envs, strict=True)
-            ]
-            for task in tasks:
-                task.result()
-            left, right = (p / path.stem for p in outputs)
-            cases = score(data, left, right)
-            rows.extend(cases)
-            cards.extend(illustrate(path, cases, left, right))
-
-    with (
-        TemporaryDirectory() as tmp,
-        checkout(baseline, Path(tmp) / "base") as base,
-        checkout(new, Path(tmp) / "new") as candidate,
-        ThreadPoolExecutor(concurrency) as pool,
-    ):
-        roots, labels = zip(base, candidate, strict=True)
-        envs = list(pool.map(environment, roots, [Path(tmp) / "left", Path(tmp) / "right"]))
-        # Start the longest recording first, with at most two pairs in memory.
-        pairs = [cpus[:2], cpus[2:4]] if parallel and len(cpus) >= 4 else [(cpus * 2)[:2]]
-        pending = {}
-        for path in sorted(files, key=lambda p: -p.stat().st_size):
-            if not pairs:
-                done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                for task in done:
-                    task.result()
-                    pairs.append(pending.pop(task))
-            pair = pairs.pop(0)
-            pending[pool.submit(replay, path, pair)] = pair
-        for task in pending:
-            task.result()
-    rows.sort(key=lambda r: (r["recording"], r["scan"], r["ahead"]))
-    return write(out, labels, rows, cards, dict(sorted(repairs.items())))
+        with checkout(baseline, root / "base") as base, checkout(new, root / "new") as candidate:
+            before = environment(base[0], root / "left")
+            after = environment(candidate[0], root / "right")
+            for path in sorted(files):
+                if path.stem not in repairs:
+                    continue
+                typer.echo(f"Replaying {path.name}")
+                data = prepared / path.stem
+                with TemporaryDirectory(dir=tmp) as job:
+                    left, right = Path(job) / "before", Path(job) / "after"
+                    run_worker(path, data, left, cpu, base[0], before, True)
+                    run_worker(path, data, right, cpu, candidate[0], after, False)
+                    a, b = left / path.stem, right / path.stem
+                    for folder in (a, b):
+                        untested.difference_update(
+                            json.loads((folder / "imports.json").read_text())
+                        )
+                    cases = score(data, a, b)
+                    rows.extend(cases)
+                    cards.extend(illustrate(path, cases, a, b))
+    return write(
+        out,
+        (base[1], candidate[1]),
+        rows,
+        cards,
+        repairs,
+        untested=sorted(untested),
+        skipped=skipped,
+    )

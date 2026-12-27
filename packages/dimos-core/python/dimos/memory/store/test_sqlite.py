@@ -71,6 +71,8 @@ def test_packaged_recording_with_outstanding_wal_is_rejected(tmp_path, monkeypat
     path = tmp_path / "live.db"
     with SqliteStore(path=path) as writer:
         writer.stream("values", int).append(1, ts=1.0)
+        with pytest.raises(sqlite3.OperationalError, match="Checkpoint"):
+            SqliteStore(path=path, immutable=True)
         monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path))
         with pytest.raises(sqlite3.OperationalError, match="Checkpoint"):
             SqliteStore(path=path)

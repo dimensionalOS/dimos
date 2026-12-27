@@ -28,15 +28,15 @@ your working tree, including uncommitted changes. Use `--baseline REF` and `--ne
 to select two local commits. Each side uses the current Python environment and its own
 sources. The native A* build uses the offline uv cache populated by `uv sync --frozen`.
 Commits are unpacked into temporary directories without registering Git worktrees.
-The caller streams the same scans from the read-only recording to each worker.
+Use closed, checkpointed recordings. The reader opens an immutable snapshot so it
+does not create SQLite sidecar files beside a recording. The caller sends each
+worker the same scans. A recording without usable later destinations is skipped.
 
-Allow 4 GB of RAM and about 300 MiB of temporary disk space for a serial comparison
-on similar inputs, in addition to the uv cache, recordings and final reports.
-The longest Go2 office recording used about 62 MiB for compressed maps, routes,
-poses and evidence for both versions together. Two source snapshots took about
-67 MiB more before build files and filesystem overhead. The command releases each
-recording's files before starting the next one. Larger maps need more space.
-`--parallel` can run two recordings and up to four workers at once.
+Allow 4 GB of RAM and about 300 MiB of temporary disk space on comparable inputs,
+in addition to the uv cache, recordings and final reports. Two source snapshots
+use about 67 MiB together. The command prepares timestamps, goals and evidence
+for all recordings first, then keeps compressed maps and routes for one recording
+at a time. Larger maps and more recordings need more space.
 
 This checks only the map, costmap and global planner configured by `unitree-go2`.
 Every fifth scan we try recorded destinations one to sixteen seconds ahead. The

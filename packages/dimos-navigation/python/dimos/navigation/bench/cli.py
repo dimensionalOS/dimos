@@ -418,13 +418,12 @@ def recordings_command(
     new: str | None = typer.Option(None, help="Candidate commit. Defaults to the working tree."),
     out: Path | None = typer.Option(None, help="Local HTML file. Includes camera stills."),
     open_page: bool = typer.Option(True, "--open/--no-open", help="Open the local report."),
-    parallel: bool = typer.Option(
-        False, "--parallel", help="Use up to four workers instead of one."
-    ),
 ) -> None:
     """Compare Go2 routes on real lidar. Run inside a trusted dimOS checkout."""
     import shutil
+    import sqlite3
     import subprocess
+    import tarfile
     import webbrowser
 
     from dimos.constants import STATE_DIR
@@ -441,9 +440,16 @@ def recordings_command(
     if page.suffix != ".html":
         raise typer.BadParameter("--out must end in .html")
     try:
-        typer.echo(compare(files, baseline, new, page, parallel=parallel))
-    except ValueError as error:
-        raise typer.BadParameter(str(error)) from error
+        typer.echo(compare(files, baseline, new, page))
+    except (
+        ValueError,
+        sqlite3.Error,
+        OSError,
+        subprocess.CalledProcessError,
+        tarfile.TarError,
+    ) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
     typer.echo(page)
     if open_page and not webbrowser.open(page.as_uri()):
         if os.environ.get("WSL_DISTRO_NAME") and shutil.which("explorer.exe"):

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import sys
@@ -46,16 +47,7 @@ def shifted(grid: OccupancyGrid, dx: float, dy: float) -> OccupancyGrid:
 def _route(
     planner: GlobalPlanner, start: PoseStamped, target: PoseStamped
 ) -> list[tuple[float, float]]:
-    calculate = getattr(planner, "_calculate_path", None)
-    if calculate is not None:
-        path = calculate(target, start)
-    else:
-        # Older planners combined planning and motion. Stop before controller dispatch.
-        from dimos.mapping.occupancy.path_resampling import smooth_resample_path
-
-        goal = planner._find_safe_goal(target.position)
-        raw = planner._find_wide_path(goal, start.position) if goal else None
-        path = smooth_resample_path(raw, target, 0.1) if raw else None
+    path = planner._calculate_path(target, start)
     if path is None or isinstance(path, str):
         return []
     return [(p.x, p.y) for p in path.poses]
@@ -97,7 +89,11 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
     from dimos.mapping.costmapper import Config, CostMapper
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-    from dimos.navigation.go2.loop_closure.module import PGOVoxelMapper, PGOVoxelMapperConfig
+    from dimos.navigation.go2.loop_closure.module import (
+        PGOVoxelMapper,
+        PGOVoxelMapperConfig,
+        _pgo_config,
+    )
     from dimos.navigation.go2.loop_closure.pgo_map import PGOMap
     from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
     from dimos.navigation.go2.replanning_a_star.module import (
@@ -129,7 +125,7 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
         voxel_size=cfg.voxel_size,
         frame_id=cfg.frame_id,
         rebuild_cooldown_s=cfg.rebuild_cooldown_s,
-        pgo=cfg.pgo,
+        pgo=_pgo_config(cfg),
     )
     try:
         with np.load(source / "frames.npz") as frames:
@@ -181,19 +177,28 @@ def main(cpu: int, output: Path, source: Path, *, noise: bool) -> None:
         raise ImportError(f"Expected dimos from {Path.cwd()}, got {dimos.__file__}")
     # Prefer this build's message bindings and native A* over ignored checkout artifacts.
     build = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0]) / "dimos"
-    if (Path.cwd() / "packages/dimos-core").is_dir():
-        # Temporary folders can live under a symlink, e.g. /var on macOS.
-        build = build.resolve()
-        # Archives have no .git, so exclude any other editable checkout explicitly.
-        dimos.__path__[:] = [
-            str(build),
-            *(p for p in dimos.__path__ if Path(p).resolve().is_relative_to(Path.cwd())),
-        ]
-        from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
+    # Temporary folders can live under a symlink, e.g. /var on macOS.
+    build = build.resolve()
+    # Archives have no .git, so exclude any other editable checkout explicitly.
+    dimos.__path__[:] = [
+        str(build),
+        *(p for p in dimos.__path__ if Path(p).resolve().is_relative_to(Path.cwd())),
+    ]
+    from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
 
-        if not Path(min_cost_astar_ext.__file__).resolve().is_relative_to(build):
-            raise ImportError(f"Expected native A* from {build}, got {min_cost_astar_ext.__file__}")
-    _replay(source, output / source.name, noise)
+    if not Path(min_cost_astar_ext.__file__).resolve().is_relative_to(build):
+        raise ImportError(f"Expected native A* from {build}, got {min_cost_astar_ext.__file__}")
+    folder = output / source.name
+    _replay(source, folder, noise)
+    root = Path.cwd()
+    imported = set()
+    for module in tuple(sys.modules.values()):
+        name = getattr(module, "__file__", None)
+        if name:
+            path = Path(name).resolve()
+            if path.is_relative_to(root):
+                imported.add(path.relative_to(root).as_posix())
+    (folder / "imports.json").write_text(json.dumps(sorted(imported)), encoding="utf-8")
 
 
 if __name__ == "__main__":

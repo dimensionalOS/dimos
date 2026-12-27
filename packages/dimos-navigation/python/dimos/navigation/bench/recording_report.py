@@ -30,7 +30,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.memory.cli.dataset import open_store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.navigation.bench.recording_data import HORIZONS, Float
 from dimos.navigation.bench.recording_worker import SHIFTS
@@ -246,7 +246,7 @@ def illustrate(
     changed = places(rows)
     if not changed:
         return []
-    store = open_store(path, read_only=True)
+    store = SqliteStore(path=path, immutable=True)
     try:
         camera = store.stream("color_image") if "color_image" in store.list_streams() else None
         calibration = files("dimos.robot.unitree.go2").joinpath("front_camera_720.yaml")

@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
-from dimos.memory.cli.dataset import open_store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 CELL = 0.05
@@ -79,14 +79,20 @@ def evidence(ts: Float, xy: Float, hits: list[Keys], i: int) -> Float:
     return rows[(distance >= 0.4) & (distance <= 5) & (clearance > 0.18)]
 
 
+class NoDestinationsError(ValueError):
+    """A recording has scans but no usable trip, e.g. the robot never moved."""
+
+
 def prepare(path: Path, folder: Path) -> int:
     """Read a local Go2 store in acquisition order, matching the last available odometry."""
     folder.mkdir()
     hits = []
     stamps, poses, checksums = [], [], []
     repairs = 0
-    store = open_store(path, read_only=True)
+    store = SqliteStore(path=path, immutable=True)
     try:
+        if not {"lidar", "odom"}.issubset(store.list_streams()):
+            raise ValueError(f"{path.name} needs both lidar and odom streams.")
         lidar = store.stream("lidar", PointCloud2)
         odom = store.stream("odom")
         first, last = odom.get_time_range()
@@ -130,7 +136,7 @@ def prepare(path: Path, folder: Path) -> int:
     goals = goals_at(ts, xy)
     frames = np.flatnonzero(np.isfinite(goals[:, :, 0]).any(axis=1))
     if not len(frames):
-        raise ValueError(f"{path}: no later destinations with usable odometry")
+        raise NoDestinationsError(f"{path.name}: no later destinations with usable odometry")
     np.savez_compressed(
         folder / "frames", ts=ts, poses=poses, checksums=checksums, goals=goals, repairs=repairs
     )
@@ -139,8 +145,8 @@ def prepare(path: Path, folder: Path) -> int:
 
 
 def stream_scans(path: Path, pipe: BinaryIO) -> None:
-    """Use the caller's read-only decoder even for revisions with older storage APIs."""
-    store = open_store(path, read_only=True)
+    """Use the same read-only decoder on both sides."""
+    store = SqliteStore(path=path, immutable=True)
     try:
         with closing(iter(store.stream("lidar", PointCloud2))) as lidar:
             for scan in lidar:

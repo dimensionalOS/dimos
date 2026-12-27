@@ -297,3 +297,101 @@ def test_one_trip_can_have_both_a_new_near_miss_and_a_lost_goal(tmp_path: Path) 
     assert total["checked"] == total["worse"] == 0
     assert total["no_evidence"] == 2
     assert "No new near misses" not in headline(total, Counter(), True)
+
+
+def test_a_killed_worker_identifies_the_side_and_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.navigation.bench import recordings
+
+    worker = tmp_path / "killed.py"
+    worker.write_text("import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n")
+    monkeypatch.setattr(recordings, "WORKER", worker)
+    monkeypatch.setattr(recordings, "stream_scans", lambda _, pipe: pipe.write(bytes(1 << 20)))
+    with pytest.raises(ValueError, match="small.db: after worker failed with signal SIGKILL"):
+        recordings.run_worker(tmp_path / "small.db", tmp_path, tmp_path, -1, tmp_path, {}, False)
+
+
+def test_invalid_git_inputs_fail_without_tracebacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    (tmp_path / "sample.db").touch()
+    args = ["recordings", str(tmp_path), "--no-open"]
+    outside = CliRunner().invoke(app, args)
+    assert outside.exit_code == 1
+    assert "inside a local dimOS Git checkout" in outside.output
+    subprocess.run(["git", "init", "-q", "-b", "other"], check=True)
+    missing = CliRunner().invoke(app, args)
+    assert missing.exit_code == 1
+    assert "Cannot find 'main' locally" in missing.output
+
+
+def test_untracked_files_are_also_checked_for_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.navigation.bench.recordings import changed_files
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q", "-b", "main"], check=True)
+    src = tmp_path / "planner.py"
+    src.write_text("old")
+    subprocess.run(["git", "add", "planner.py"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        check=True,
+    )
+    src.write_text("new")
+    (tmp_path / "extra file.py").write_text("test")
+    assert changed_files("main", None) == {"planner.py", "extra file.py"}
+    assert changed_files("main", "HEAD") == set()
+
+
+def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
+    import os
+
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+    from dimos.navigation.bench.recording_data import prepare
+    from dimos.navigation.bench.recordings import run_worker
+    from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
+
+    # Flat floor, two walls, and a straight recorded walk between them.
+    floor = [[x / 20, y / 20, 0] for x in range(-20, 101) for y in range(-25, 26)]
+    walls = [[x / 20, y, 0.3] for x in range(-20, 101) for y in (-1.25, 1.25)]
+    points = np.array(floor + walls, dtype=np.float32)
+    path = tmp_path / "hall.db"
+    with SqliteStore(path=path) as store:
+        lidar = store.stream("lidar", PointCloud2)
+        odom = store.stream("odom", PoseStamped)
+        for i in range(40):
+            ts = 100.0 + i / 10
+            odom.append(PoseStamped(i / 10, 0, 0.3, ts=ts), ts=ts)
+            lidar.append(PointCloud2.from_numpy(points, timestamp=ts), ts=ts)
+
+    data = tmp_path / "hall"
+    assert prepare(path, data) == 0
+    root = Path(__file__).resolve().parents[6]
+    # Use the installed search extension. No second checkout or build is needed here.
+    native = Path(min_cost_astar_ext.__file__).resolve().parents[4]
+    paths = [native, *sorted((root / "packages").glob("*/python"))]
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)), CUDA_VISIBLE_DEVICES="")
+    out = tmp_path / "result"
+    run_worker(path, data, out, -1, root, env, True)
+    cases = score(data, out / "hall", out / "hall")
+    assert any(row["new"]["clearance"] is not None for row in cases)
+    assert all(not row["changed"] for row in cases)
+    assert not list(tmp_path.glob("hall.db-*"))
+    imported = json.loads((out / "hall" / "imports.json").read_text())
+    assert any(name.endswith("/global_planner.py") for name in imported)
