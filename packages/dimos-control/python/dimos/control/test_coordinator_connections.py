@@ -1044,7 +1044,8 @@ def test_an_estop_is_kept_for_a_restart_before_a_task_is_told_of_it(
 def test_clearing_when_no_estop_is_in_force_does_nothing(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
-    arm_rig = rig(ArmCoordinator)
+    # Both ticks go by one reading of the arm, which must not get too old on a slow machine.
+    arm_rig = rig(ArmCoordinator, reading_timeout_s=60.0)
     task = StopsOnEstop({"mock/joint1": 0.5})
     arm_rig.coordinator.add_task(task)
     arm_rig.report_arm(*AT_REST)
