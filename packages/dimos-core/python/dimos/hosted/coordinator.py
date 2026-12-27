@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from functools import partial
 import threading
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -231,7 +232,7 @@ class HostedModuleCoordinator(ModuleCoordinator):
         remote = [found for host, found in self._remote_streams.items() if host in present]
         return [*super().list_streams(), *(stream for found in remote for stream in found)]
 
-    def _send_on_system_modules(self) -> None:
+    def _send_on_system_modules(self, check_startup: Callable[[], None] | None = None) -> None:
         boards = type(self).boards
         if boards is not None:
             if not self._joined:
@@ -246,7 +247,11 @@ class HostedModuleCoordinator(ModuleCoordinator):
         for hook in ("on_system_modules", "on_system_modules_ready"):
             for module in local:
                 if hook in getattr(module, "rpcs", ()):
-                    getattr(module, hook)(modules)
+                    callback = partial(getattr(module, hook), modules)
+                    if check_startup is None:
+                        callback()
+                    else:
+                        self._startup_calls({hook: callback}, check_startup)
 
     def _on_live_board(self, rpc_name: str) -> bool:
         """Whether the module at ``rpc_name`` is on a board still in the run."""

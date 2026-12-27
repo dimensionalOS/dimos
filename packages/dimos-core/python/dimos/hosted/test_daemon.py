@@ -585,16 +585,25 @@ def test_a_watch_tick_stops_an_elected_board_still_waiting_once_its_root_is_gone
     host_setup["process"].terminate.side_effect = terminated.set
     host_setup["process"].is_alive.side_effect = lambda: not terminated.is_set()
     statuses: list[Any] = []
-    starting = threading.Thread(target=lambda: statuses.append(daemon.start(fragment)))
+
+    def start() -> None:
+        try:
+            statuses.append(daemon.start(fragment))
+        finally:
+            # A start that failed before reaching the run still lets the test go on, and fail.
+            waiting_on_the_run.set()
+
+    starting = threading.Thread(target=start, daemon=True)
     starting.start()
     waiting_on_the_run.wait()
     mocker.patch.object(daemon, "_root_alive", return_value=False)
 
     # Gone since forever, so the grace period has passed.
     daemon._watch_tick({fragment.run_id: -math.inf})
-    starting.join()
 
+    # Checked before the join: a fragment the tick left running would keep the start waiting.
     assert terminated.is_set()
+    starting.join()
     assert statuses[0].state == "absent"
     assert daemon.describe().active_run_ids == ()
 

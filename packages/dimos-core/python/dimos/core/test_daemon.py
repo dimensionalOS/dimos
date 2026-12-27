@@ -352,7 +352,10 @@ class TestCleanupStale:
             entry = _make_entry(run_id=run_id, started_at="2000-01-01T00:00:00+00:00")
         entry.save()
         with subprocess.Popen(
-            ["sleep", "300"], env=os.environ | {DIMOS_RUN_ID_ENV: run_id}
+            # python, not /bin/sleep: macOS hides a protected binary's environment, so the sweep can't find it
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            env=os.environ | {DIMOS_RUN_ID_ENV: run_id},
         ) as worker:
             try:
                 assert cleanup_stale() == 0
@@ -382,7 +385,10 @@ class TestCleanupStale:
         entry = _make_entry(run_id=f"test-{uuid.uuid4().hex[:12]}", pid=2_000_000_000)
         entry.save()
         with subprocess.Popen(
-            ["sleep", "300"], env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id}
+            # python, not /bin/sleep: macOS hides a protected binary's environment, so the sweep can't find it
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id},
         ) as leftover:
             try:
                 assert list_runs(alive_only=True) == []
