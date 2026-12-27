@@ -166,7 +166,8 @@ class ModuleCoordinator(Resource):
                 logger.error("Error stopping manager", manager=type(m).__name__, exc_info=True)
 
         # Before the RPC service, whose stop waits for the calls that are running. A load or
-        # a restart among them can wait on a worker for a long time. It ends with its worker.
+        # a restart among them can wait on a module for a long time. A request to a worker
+        # ends with the worker, and a build() or a start() is given up on from now on.
         safe_thread_map(tuple(self._managers.values()), _stop_manager)
 
         with self._rpc_lock:
@@ -192,11 +193,12 @@ class ModuleCoordinator(Resource):
     def _change(self) -> Iterator[None]:
         """Hold the lock of a change. None begins once stop() was called."""
         with self._changes_lock:
-            with self._modules_lock:
-                stopped = self._stopped
-            if stopped:
-                raise RuntimeError("The coordinator is stopping")
+            self._raise_if_stopping()
             yield
+
+    def _raise_if_stopping(self) -> None:
+        if self._stopped:
+            raise RuntimeError("The coordinator is stopping")
 
     def start_rpc_service(self, *, name: str | None = None) -> None:
         """Expose the coordinator's API as RPC methods under an optional name."""
@@ -768,15 +770,14 @@ class ModuleCoordinator(Resource):
             existing_modules=existing_classes,
         )
 
-        new_modules = [
-            proxy for name, proxy in self._deployed_modules.items() if name not in before
-        ]
-
-        if new_modules:
-            safe_thread_map(new_modules, lambda m: m.build())
-            safe_thread_map(new_modules, lambda m: m.start())
-
-        self._send_on_system_modules()
+        new_modules = {
+            name: proxy for name, proxy in self._deployed_modules.items() if name not in before
+        }
+        # Not waited for once stop() begins. A module that was stopped never answers.
+        stopping = self._raise_if_stopping
+        self._startup_calls({name: proxy.build for name, proxy in new_modules.items()}, stopping)
+        self._startup_calls({name: proxy.start for name, proxy in new_modules.items()}, stopping)
+        self._send_on_system_modules(stopping)
 
     def load_module(self, module_class: type[ModuleBase]) -> None:
         self.load_blueprint(module_class.blueprint())
@@ -794,7 +795,7 @@ class ModuleCoordinator(Resource):
         """
         with self._change():
             self._unload_module(module)
-            self._send_on_system_modules()
+            self._send_on_system_modules(self._raise_if_stopping)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         with self._change():
@@ -980,10 +981,10 @@ class ModuleCoordinator(Resource):
             with self._modules_lock:
                 self._resolved_module_refs[name, ref_name] = target_key
 
-        new_proxy.build()
-        new_proxy.start()
-
-        self._send_on_system_modules()
+        # Not waited for once stop() begins. A module that was stopped never answers.
+        self._startup_calls({name: new_proxy.build}, self._raise_if_stopping)
+        self._startup_calls({name: new_proxy.start}, self._raise_if_stopping)
+        self._send_on_system_modules(self._raise_if_stopping)
 
         return new_proxy
 

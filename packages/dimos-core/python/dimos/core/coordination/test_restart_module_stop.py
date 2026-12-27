@@ -89,6 +89,22 @@ class GatedStop(Module):
         super().stop()
 
 
+class GatedBuild(Module):
+    """If it is told to wait, its build() says that it began, and returns once a file exists."""
+
+    def __init__(self, began: str, finish: str, wait: bool = False, **kwargs: Any) -> None:
+        self._began = Path(began)
+        self._finish = Path(finish)
+        self._wait = wait
+        super().__init__(**kwargs)
+
+    @rpc
+    def build(self) -> None:
+        if self._wait:
+            self._began.touch()
+            wait_until(self._finish.exists, timeout=HUNG_TEST_TIMEOUT)
+
+
 @pytest.fixture
 def pool() -> Iterator[ThreadPoolExecutor]:
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -219,6 +235,34 @@ def test_stop_reaches_the_other_workers_while_a_restart_call_waits(
     stop.result(timeout=HUNG_TEST_TIMEOUT)
     with pytest.raises(RuntimeError, match="WorkerManager is closed"):
         restart.result(timeout=HUNG_TEST_TIMEOUT)
+
+
+def test_a_restart_call_that_waits_for_a_build_ends_when_the_coordinator_stops(
+    coordinator: ModuleCoordinator,
+    client: CoordinatorRPC,
+    gate: Path,
+    pool: ThreadPoolExecutor,
+    tmp_path: Path,
+) -> None:
+    began = tmp_path / "build-began"
+    coordinator.load_blueprint(GatedBuild.blueprint(began=str(began), finish=str(gate)))
+    restart = pool.submit(
+        client.call,
+        "restart_module_by_name",
+        "gatedbuild",
+        reload_source=False,
+        config={"wait": True},
+        rpc_timeout=HUNG_TEST_TIMEOUT,
+    )
+    wait_until(began.exists, timeout=HUNG_TEST_TIMEOUT)
+
+    stop = pool.submit(coordinator.stop)
+
+    # The build() still waits, and its worker exits after it.
+    with pytest.raises(RuntimeError, match="The coordinator is stopping"):
+        restart.result(timeout=HUNG_TEST_TIMEOUT)
+    gate.touch()
+    stop.result(timeout=HUNG_TEST_TIMEOUT)
 
 
 def test_no_change_begins_once_the_coordinator_stops(coordinator: ModuleCoordinator) -> None:

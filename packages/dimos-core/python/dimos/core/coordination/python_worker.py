@@ -413,6 +413,9 @@ class PythonWorker:
     def send_request(self, request: WorkerRequest, timeout: float) -> WorkerResponse:
         """Send a request and wait for the reply. Both have to be done after `timeout` seconds.
 
+        The time starts once the worker is free for the request. A worker takes one request
+        at a time, and a request that waits behind a long deploy is not late.
+
         Raises EOFError at once if the worker stops first. A worker that does not answer in
         time is killed, and the call raises TimeoutError.
         """
