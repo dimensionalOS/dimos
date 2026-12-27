@@ -399,6 +399,7 @@ public:
         bool heard = false;
         const ::zenoh::Publisher publisher =
             session_.declare_publisher(::zenoh::KeyExpr(zenoh_key(channel)));
+        // Never read, but held: dropping it undeclares the listener and the wait never wakes.
         const auto listener = publisher.declare_matching_listener(
             [&](const ::zenoh::MatchingStatus& status) {
                 if (status.matching) {

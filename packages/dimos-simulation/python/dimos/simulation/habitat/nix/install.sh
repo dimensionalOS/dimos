@@ -18,7 +18,8 @@ fi
 
 # Pinned to uv.lock: the native must speak the same zenoh wire version as the
 # dimos peers, or SHM payloads arrive as unreadable handles.
-./env/bin/pip install --no-input "eclipse-zenoh==1.10.2" numpy cbor2
+# cbor2 6, which dimos uses, needs python 3.10, so this env takes the last 5.x.
+./env/bin/pip install --no-input "eclipse-zenoh==1.10.2" numpy "cbor2==5.9.0"
 
 # Annotated HM3D house, no credentials. --no-replace resumes a partial download
 # by the downloader's own per-package markers; a dir check would not.

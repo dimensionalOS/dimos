@@ -24,7 +24,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import pickle
-from threading import Event
+from threading import TIMEOUT_MAX, Event
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -567,6 +567,9 @@ def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, tmp_
         tf_frames_local={"body": "base_link"},
         tf_edges=[("world", "body")],
         tf_frames_global={"world": "world"},
+        # No limit: the wait ends when the process exits.
+        default_rpc_timeout=TIMEOUT_MAX,
+        rpc_timeouts={},
     )
     try:
         with pytest.raises(RuntimeError, match="exited before it registered"):
