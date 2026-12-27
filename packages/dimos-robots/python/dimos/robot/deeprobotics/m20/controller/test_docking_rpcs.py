@@ -127,10 +127,18 @@ class ChargeManager:
 
 
 @pytest.fixture
-def fake(mocker):
+def undock_timeout_s() -> float:
+    return 3.0
+
+
+@pytest.fixture
+def fake(mocker, undock_timeout_s: float):
     # reports never go stale, so a slow machine can't turn the last one into "not reporting"
     with FakeController(
-        dock_settle_s=0.0, dock_start_timeout_s=1.0, undock_timeout_s=3.0, report_max_age_s=math.inf
+        dock_settle_s=0.0,
+        dock_start_timeout_s=1.0,
+        undock_timeout_s=undock_timeout_s,
+        report_max_age_s=math.inf,
     ) as f:
         f.start()
         mocker.patch.object(FakeController, "standup", return_value=True)
@@ -268,6 +276,8 @@ def _notify(fake: FakeController) -> None:
         fake._status_changed.notify_all()
 
 
+# the undock waits for the idle with no limit; the dock's wait for it ends at once, as the undock took the dock over
+@pytest.mark.parametrize("undock_timeout_s", [math.inf])
 def test_an_undock_while_a_dock_clears_the_error_waits_for_idle(fake) -> None:
     fake.report(CHARGE_ERROR)
     with ThreadPoolExecutor(2) as pool:
