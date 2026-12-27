@@ -1,0 +1,9 @@
+# The modules of dimos-agents that do not import with only what dimos-agents declares, each
+# with the module it misses. Every other module of the wheel has to import. They are the
+# skills that wrap another package: dimos.mapping.* belongs to dimos-mapping,
+# dimos.models.* to dimos-models and dimos.control to dimos-control.
+dimos.agents.skills.demo_google_maps_skill dimos.mapping.google_maps
+dimos.agents.skills.google_maps_skill_container dimos.mapping.google_maps
+dimos.agents.skills.osm dimos.mapping.osm
+dimos.agents.skills.person_follow dimos.models.vl.create
+dimos.agents.skills.teleop_skills dimos.control

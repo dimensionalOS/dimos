@@ -146,7 +146,7 @@ dimos stop
 
 ## 4.1b Local relay on a blueprint without a cockpit
 
-From the "Try it" section of `docs/web/index.md`. No release check of its own. Time: 2 minutes.
+From the "Try it" section of `packages/dimos-web/docs/web/index.md`. No release check of its own. Time: 2 minutes.
 
 `--local-relay` adds the relay and a default cockpit to a blueprint that does not describe one. The default page has three panels: video, 2D map and teleop. It has no 3D map.
 
