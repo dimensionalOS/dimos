@@ -212,9 +212,9 @@ class G1PolicyModule(Module):
             readings = self._readings(now_ns)
             if isinstance(readings, str):
                 self.holds += 1
-                if readings != self._holding:
+                if not self._holding:
                     logger.warning("G1 policy holding its last targets", reason=readings)
-                    self._holding = readings
+                self._holding = readings
                 if self._targets is None:
                     return None
                 return self._command(*self._targets, now_ns)
