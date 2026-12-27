@@ -385,8 +385,7 @@ class TestCleanupStale:
         entry = _make_entry(run_id=f"test-{uuid.uuid4().hex[:12]}", pid=2_000_000_000)
         entry.save()
         with subprocess.Popen(
-            # python, not /bin/sleep: macOS hides a protected binary's environment, so the sweep can't find it.
-            # It says "survived" once its stdin closes, which only a child the sweep missed can do.
+            # python, not /bin/sleep (macOS hides its environment); it prints "survived" only if the sweep missed it
             [sys.executable, "-c", "import sys; sys.stdin.read(); print('survived')"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
