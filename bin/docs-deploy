@@ -81,7 +81,7 @@ else
 fi
 
 echo "Building mkdocs site..."
-# See dimos/cli/commands/docs.py for what this silences.
+# See packages/dimos-core/python/dimos/cli/commands/docs.py for what this silences.
 export NO_MKDOCS_2_WARNING=true
 "$MKDOCS" build --strict --site-dir "$REPO_ROOT/site"
 

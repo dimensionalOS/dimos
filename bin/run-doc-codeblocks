@@ -24,7 +24,8 @@ On macOS this script does nothing and exits 0 (md-babel is intended for Linux/CI
 To run md-babel on a Mac anyway, set RUN_DOC_CODEBLOCKS_FORCE=1 or invoke
 "uv run md-babel-py" yourself (see docs/coding-agents/docs/codeblocks.md).
 
-With no paths: runs on ./docs (recursive) and ./README.md when present.
+With no paths: runs on ./docs and every ./packages/*/docs (recursive), and on
+./README.md when present.
 
 Examples:
   bin/run-doc-codeblocks --ci
@@ -120,5 +121,10 @@ if [[ ${#USER_PATHS[@]} -gt 0 ]]; then
   done
 else
   run_one_target ./docs
+  for package_docs in ./packages/*/docs; do
+    if [[ -d "$package_docs" ]]; then
+      run_one_target "$package_docs"
+    fi
+  done
   [[ -f README.md ]] && run_one_target README.md
 fi
