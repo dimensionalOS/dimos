@@ -503,6 +503,9 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
+    if explicit is None and unpacked.stat().st_mode & 0o222:
+        # A fetch killed between moving the tree into place and making its top read-only left it writable.
+        unpacked.chmod(unpacked.stat().st_mode & ~0o222)
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):
         raise ValueError(f"Reference leaves its archive: {reference}")
