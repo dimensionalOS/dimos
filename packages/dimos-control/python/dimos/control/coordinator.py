@@ -572,8 +572,7 @@ class ControlCoordinator(Module):
         The tasks are told and are still computed: each decides what it drops
         and what it resumes on a clear (``ControlTask.set_estop``). Clearing
         tells the tasks and commands each robot once it reports again, held
-        where that reading has it. Clearing a coordinator that is not stopped
-        does nothing. Calls run one at a time.
+        where that reading has it. Calls run one at a time.
 
         In a run the stop outlives a restart of this module, also one after
         its worker died: the coordinator that starts in its place is stopped
@@ -588,14 +587,17 @@ class ControlCoordinator(Module):
                 restart would clear it. A clear did not happen.
             Exception: What a task raised in its ``set_estop``. A stop is in
                 force all the same, also after a restart. A clear did not
-                happen, and the tasks are stopped again.
+                happen, and the tasks of a stopped coordinator are stopped again.
         """
         file = self._estop_file()
         with self._estop_lock:
             if estopped:
                 logger.warning("E-STOP latched at coordinator")
                 self._latch_estop(file)
-            elif self._estopped:
+            else:
+                # Also when no stop is latched here: a coordinator serves calls before it
+                # is started, and until then the stop of the one before it is only in the
+                # file.
                 # The tasks are neither ticked nor given anything until the clear is through
                 # or they are stopped again: a trajectory taken in between would be run
                 # with nothing sent, or dropped.
@@ -607,10 +609,12 @@ class ControlCoordinator(Module):
                         if file is not None:
                             file.unlink(missing_ok=True)
                     except Exception:
-                        # Not cleared: the robots are still sent nothing. Their tasks are
-                        # stopped again, and what fails in that is in the log.
-                        with suppress(Exception):
-                            self._set_tasks_estop(True)
+                        # Not cleared. The robots of a stopped coordinator are still sent
+                        # nothing, and its tasks are stopped again: what fails in that is
+                        # in the log. One that was not stopped goes on as it was.
+                        if self._estopped:
+                            with suppress(Exception):
+                                self._set_tasks_estop(True)
                         raise
                 with self._hardware_lock:
                     for connection in self._connections.values():

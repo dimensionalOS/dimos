@@ -1041,21 +1041,40 @@ def test_an_estop_is_kept_for_a_restart_before_a_task_is_told_of_it(
     assert kept_when_told == [True]
 
 
-def test_clearing_a_coordinator_that_is_not_stopped_does_nothing(
+def test_a_clear_that_fails_on_a_coordinator_that_is_not_stopped_stops_no_task(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
     arm_rig = rig(ArmCoordinator)
     task = StopsOnEstop({"mock/joint1": 0.5})
     arm_rig.coordinator.add_task(task)
-    # A clear that fails stops the tasks again, and this coordinator goes on driving its robot.
     mocker.patch.object(Path, "unlink", side_effect=PermissionError)
 
-    assert arm_rig.coordinator.set_estop(False)
+    with pytest.raises(PermissionError):
+        arm_rig.coordinator.set_estop(False)
 
+    # Stopped tasks would be those of a coordinator that goes on driving its robot.
     arm_rig.report_arm(*AT_REST)
     arm_rig.tick()
-    assert task.estops == []
+    assert task.estops == [False]
     assert arm_rig.positions_sent() == [[0.5, *AT_REST[1:]]]
+
+
+@pytest.fixture
+def not_started() -> Iterator[ControlCoordinator]:
+    """An ``ArmCoordinator`` that takes calls and is not started yet, as during a restart."""
+    coordinator = ArmCoordinator(connections=[FakeArmConfig()])
+    yield coordinator
+    coordinator.stop()
+
+
+def test_a_clear_that_comes_before_the_restarted_coordinator_starts_is_not_lost(
+    rig: Callable[..., Rig], run_folder: Path, not_started: ControlCoordinator
+) -> None:
+    rig(ArmCoordinator).coordinator.set_estop(True)
+
+    assert not_started.set_estop(False)
+
+    assert restarted(rig).positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
 def test_a_trajectory_given_while_a_clear_fails_is_refused(
