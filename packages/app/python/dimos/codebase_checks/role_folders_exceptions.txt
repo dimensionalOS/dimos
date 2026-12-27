@@ -138,7 +138,6 @@ dimos/robot/deeprobotics/m20/camera.py
 dimos/robot/deeprobotics/m20/connection.py
 dimos/robot/deeprobotics/m20/controller/dock_detector.py
 dimos/robot/deeprobotics/m20/controller/module.py
-dimos/robot/deeprobotics/m20/controller/service.py
 dimos/robot/deeprobotics/m20/ctrlmcu/module.py
 dimos/robot/deeprobotics/m20/hosts_smoke.py
 dimos/robot/deeprobotics/m20/model.py
