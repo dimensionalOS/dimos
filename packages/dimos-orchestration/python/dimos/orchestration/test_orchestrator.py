@@ -381,8 +381,7 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
 
 
 def test_the_orchestration_stops_and_starts_again_on_request(tmp_path: Path, build: Build) -> None:
-    # No status ever matches, so Going stays active with go_to under way.
-    # no cancel deadline, so the replies don't depend on how fast the engine ends
+    # Going stays active (no status matches) and there is no cancel deadline, so the replies don't depend on timing
     job = _written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99"))
     coordinator = build(_blueprint(job, cancel_deadline_s=threading.TIMEOUT_MAX))
     orchestrator = coordinator.get_instance(Orchestrator)
