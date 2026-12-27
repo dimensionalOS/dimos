@@ -1,0 +1,25 @@
+[package]
+name = "dimos-r1pro-floor-prior"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: the R1 Pro's head depth, depth2depth_cloud with a floor prior anchoring the near floor it never gets lidar for"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_r1pro_floor_prior"
+path = "src/lib.rs"
+
+[[bin]]
+name = "r1pro_head_depth"
+path = "src/bin/r1pro_head_depth.rs"
+[dependencies]
+dimos-depth2depth-cloud = { path = "../../../dimos-perception/crates/dimos-depth2depth-cloud" }
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+nalgebra = { workspace = true }
+
+[features]
+tensorrt = ["dimos-depth2depth-cloud/tensorrt"]
