@@ -12,13 +12,15 @@ elif [ -f "$conf/args" ]; then
     mapfile -t saved < "$conf/args"
     set -- "${saved[@]}"
 fi
-# sudo's secure_path has no nix, which --build runs: the multi-user and the user profile's
-service() { sudo -u user env PATH="/nix/var/nix/profiles/default/bin:/home/user/.nix-profile/bin:/usr/bin:/bin" "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service "$@"; }
-service --build "$@"
-service --imu --build
+service() { sudo -u user "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service "$@"; }
+# builds in the user's login shell, so nix comes from their profile (its output kept out of the launch lines)
+build() { sudo -u user -i -- "$checkout/.venv/bin/python" -m dimos.robot.deeprobotics.m20.controller.service --build "$@"; }
+# each service's launch line, then its build, then the line in place: a failed build leaves both as they were
 service "$@" > "$conf/launch.json.new"
+build "$@"
 mv "$conf/launch.json.new" "$conf/launch.json"
 service --imu "$@" > "$conf/imu_launch.json.new"
+build --imu
 mv "$conf/imu_launch.json.new" "$conf/imu_launch.json"
 install -m 644 "$here/m20-controller.service" /etc/systemd/system/m20-controller.service
 install -m 644 "$here/m20-imu.service" /etc/systemd/system/m20-imu.service

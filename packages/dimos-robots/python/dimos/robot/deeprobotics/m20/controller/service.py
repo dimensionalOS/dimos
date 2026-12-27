@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -51,8 +52,6 @@ logger = setup_logger()
 
 # the services' streams, outside every run's domain (the IMU's imu / imu_rpy are the controller's inputs)
 SERVICE_PREFIX = "dimos/m20_controller/"
-# outputs the controller sends only on change: a new reader of one in the run asks the service for them again
-ON_CHANGE_PORTS = frozenset({"dock_state", "body_height"})
 # ports the Python side serves itself (the nav goal cancel)
 PYTHON_PORTS = frozenset({"goal"})
 
@@ -90,12 +89,14 @@ def launch_line(config: NativeModuleConfig, module: type[NativeModule] = M20Cont
 # the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
 M20_IMU = YesenseImuConfig(
     device="/dev/ttyS9",
-    read_syscall=constants.YESENSE_READ_SYSCALL,
-    # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-    frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
+    # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
+    read_syscall=0x1CB,
+    # one frame per sync as yesense_node reads (its data_proc length): a 256 B read waits to fill (5 frames, 25 ms bursts)
+    frame_sync_bytes=0x31,
     frame_id=constants.IMU_FRAME,
-    imu_xyz=constants.IMU_XYZ_M,
-    mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
+    # in base_link: position from the vendor MJCF's imu_site, turn as yesense_node undoes it (+90 deg about x)
+    imu_xyz=(0.0632, -0.0268, -0.0435),
+    mount_rpy_rad=(math.pi / 2, 0.0, 0.0),
 )
 
 
@@ -139,15 +140,8 @@ class M20ControllerClient(M20ControllerApi, Module):
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
         for name in outputs:
-            self._bridge(
-                self._service[name],
-                self._run_transport(name),
-                on_reader=self._request_state if name in ON_CHANGE_PORTS else None,
-            )
+            self._bridge(self._service[name], self._run_transport(name))
         # the service's on-change outputs as they stand now, for this run that joined after they were sent
-        self._request_state()
-
-    def _request_state(self) -> None:
         self._send("state_request", String(""))
 
     @rpc
@@ -164,13 +158,8 @@ class M20ControllerClient(M20ControllerApi, Module):
             raise TypeError(f"M20ControllerClient: {port} needs a zenoh transport (the service's)")
         return transport
 
-    def _bridge(
-        self,
-        source: ZenohTransport[Any],
-        target: ZenohTransport[Any],
-        on_reader: Callable[[], None] | None = None,
-    ) -> None:
-        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding); on_reader runs when target gains a reader."""
+    def _bridge(self, source: ZenohTransport[Any], target: ZenohTransport[Any]) -> None:
+        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding)."""
         source.start()
         target.start()
         qos = target.topic.qos.publisher_kwargs() if target.topic.qos is not None else {}
@@ -179,20 +168,7 @@ class M20ControllerClient(M20ControllerApi, Module):
             source.channel, lambda sample: publisher.put(sample.payload)
         )
 
-        # a fragment starting after this one (another board's) subscribes late, so it is matched, not timed
-        listener = None
-        if on_reader is not None:
-            reader_joined = on_reader
-
-            def on_matching(status: Any) -> None:
-                if status.matching:
-                    reader_joined()
-
-            listener = publisher.declare_matching_listener(on_matching)
-
         def undeclare() -> None:
-            if listener is not None:
-                listener.undeclare()
             subscriber.undeclare()
             publisher.undeclare()
 
