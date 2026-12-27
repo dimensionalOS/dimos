@@ -18,56 +18,12 @@ torso, without confusing that group with the robot's hardware identity.
 The configured model owns one canonical joint namespace. Planning groups select
 subsets of that namespace; they do not rename or prefix joints.
 
-## Discovering planning groups
+## Declaring planning groups
 
-Robot configs can provide planning groups explicitly with
-`RobotModelConfig.planning_groups`. Direct `RobotModelConfig(...)` construction
-does not run discovery or synthesize groups in `model_post_init`; callers must
-pass explicit `planning_groups` there.
-
-When code uses the discovery helper instead of explicit config, dimOS discovers
-groups in this order:
-
-1. Explicit `srdf_path` provided to the helper.
-2. Conservative SRDF auto-discovery near the model path, with a warning.
-3. Fallback generation of one `manipulator` group when the
-   configured controllable joints form exactly one unambiguous serial chain.
-4. Error if no SRDF or fallback chain can provide a single valid group.
-
-Supported SRDF group forms:
-
-```xml
-<group name="arm">
-  <chain base_link="base_link" tip_link="tool0" />
-</group>
-```
-
-```xml
-<group name="arm">
-  <joint name="joint1" />
-  <joint name="joint2" />
-  <joint name="joint3" />
-</group>
-```
-
-Unsupported SRDF forms are skipped with warnings: link groups, nested group
-references, mixed group declarations, branching or non-serial groups, and SRDF
-`<end_effector>` metadata. A chain group's `tip_link` is its pose target frame.
-An ordered joint-list group can be pose-targeted only when dimOS can validate a
-unique serial target frame.
-
-## Fallback behavior
-
-When discovery runs without an SRDF, fallback uses
-`RobotModelConfig.joint_names` as the candidate controllable set.
-This field is the model's ordered canonical joint set, not an implicit
-planning group.
-
-Fallback removes terminal prismatic leaves first, including branched finger
-joints, and then requires the remaining joints to form one unambiguous serial
-chain. Internal prismatic axes remain part of the arm. The generated group name
-is always `manipulator`.
-
+Robot configs provide planning groups explicitly with
+`RobotModelConfig.planning_groups`. `RobotModelConfig(...)` construction does
+not discover or synthesize groups; callers must pass explicit
+`planning_groups`.
 
 ## Current APIs
 

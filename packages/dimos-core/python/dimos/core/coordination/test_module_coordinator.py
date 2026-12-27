@@ -1693,3 +1693,35 @@ def test_overlapping_listings_both_wait_for_a_module_still_within_its_deadline(
     assert waits[0] == waits[1]
     assert proxy.get_stream_descriptors.calls == 1
     assert listings == [[slow._replace(module="slow")]] * 2
+
+
+@pytest.mark.parametrize(
+    "phase", ["build", "start", "on_system_modules", "on_system_modules_ready"]
+)
+def test_hangup_interrupts_a_blocked_startup_rpc(phase: str, mocker: MockerFixture) -> None:
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=0, viewer="none"))
+    proxy = mocker.Mock(rpcs={"on_system_modules", "on_system_modules_ready"})
+    coordinator._deployed_modules["blocked"] = proxy
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def block(*args: Any) -> None:
+        entered.set()
+        try:
+            assert release.wait(timeout=5.0)
+        finally:
+            finished.set()
+
+    def check() -> None:
+        if entered.is_set():
+            raise RuntimeError("hangup")
+
+    getattr(proxy, phase).side_effect = block
+    try:
+        with pytest.raises(RuntimeError, match="hangup"):
+            coordinator.build_all_modules(check)
+            coordinator.start_all_modules(check)
+        assert not finished.is_set()
+    finally:
+        release.set()
+        coordinator.stop()
+    assert finished.wait(timeout=5.0)

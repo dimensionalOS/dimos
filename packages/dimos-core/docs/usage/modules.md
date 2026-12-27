@@ -189,6 +189,8 @@ class Counter(Module):
 
 The callback runs on whatever thread emits the message, so guard mutable state with a lock if multiple inputs share it.
 
+A callback that raises is called again for the next message. The exception is written to the log as a `Callback raised` record, with the module, the stream and the traceback. A callback that keeps raising gets one record every 5 seconds, with the number of failures since the record before it.
+
 ## Triggering side effects via Specs
 
 A common pattern is "subscribe to a stream, react by calling another module". Declare the other module's protocol as a `Spec` field (single-underscore, private). The coordinator binds the proxy at deploy time, so handlers can call it directly with no extra wiring:
