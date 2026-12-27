@@ -46,6 +46,7 @@ from dimos.core.coordination.worker_messages import (
     WorkerRequest,
     WorkerResponse,
 )
+from dimos.core.coordination.worker_watcher import POLL_PERIOD_S
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.process_output import (
     begin_shutdown,
@@ -66,9 +67,6 @@ logger = setup_logger()
 
 # The tests look for this event in the log of a run.
 WORKER_UNRESPONSIVE = "Worker did not answer in time, killing it"
-
-# How often a wait for a reply checks the PID of a worker that outlived the forkserver.
-_EXIT_POLL_PERIOD_S = 1.0
 
 
 def _send(conn: Connection, message: Any) -> None:
@@ -430,7 +428,7 @@ class PythonWorker:
         try:
             while True:
                 remaining = deadline - time.monotonic()
-                ready = wait(watched, min(max(remaining, 0.0), _EXIT_POLL_PERIOD_S))
+                ready = wait(watched, min(max(remaining, 0.0), POLL_PERIOD_S))
                 if conn in ready:
                     return conn.recv_bytes()
                 if not is_pid_alive(self.started_pid):
