@@ -40,22 +40,29 @@ pub fn residual_ln_ratio(
 
 /// `residual_ln_ratio` with the prior's weight given.
 fn residual_ln_ratio_weighted(sum: f64, redundancy: f64, dispatched: f64, weight: f64) -> f64 {
-    let f = |u: f64| redundancy * (u - dispatched) + sum * (dispatched - u).exp() + weight * u * u;
-    // Newton on a convex function from the likelihood's maximum, until steps stop shrinking (f64's resolution of u)
-    let mut u = dispatched + (sum / redundancy).max(f64::MIN_POSITIVE).ln();
+    let objective = |ln_ratio: f64| {
+        redundancy * (ln_ratio - dispatched)
+            + sum * (dispatched - ln_ratio).exp()
+            + weight * ln_ratio * ln_ratio
+    };
+    // Newton on a convex function from the likelihood's maximum, until steps stop shrinking (f64's resolution)
+    let mut ln_ratio = dispatched + (sum / redundancy).max(f64::MIN_POSITIVE).ln();
     let mut last_step = f64::INFINITY;
     loop {
-        let e = sum * (dispatched - u).exp();
-        let (gradient, curvature) = (redundancy - e + 2.0 * weight * u, e + 2.0 * weight);
+        let exponential_term = sum * (dispatched - ln_ratio).exp();
+        let (gradient, curvature) = (
+            redundancy - exponential_term + 2.0 * weight * ln_ratio,
+            exponential_term + 2.0 * weight,
+        );
         let step = gradient / curvature;
         if step.abs().partial_cmp(&last_step) != Some(std::cmp::Ordering::Less) {
             break;
         }
-        u -= step;
+        ln_ratio -= step;
         last_step = step.abs();
     }
-    if f(u).is_finite() {
-        u
+    if objective(ln_ratio).is_finite() {
+        ln_ratio
     } else {
         dispatched
     }

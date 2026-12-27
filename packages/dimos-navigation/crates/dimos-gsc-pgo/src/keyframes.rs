@@ -80,10 +80,10 @@ impl GscPgo {
             return None;
         }
         let (turn, tilt) = mat3::yaw_and_tilt(&pose.rotation);
-        let t = &pose.translation;
+        let translation = &pose.translation;
         let level = PoseWithTime {
             rotation: turn,
-            translation: [t[0], t[1], 0.0],
+            translation: [translation[0], translation[1], 0.0],
             ..pose.clone()
         };
         Some((level, tilt))
@@ -342,9 +342,11 @@ pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool
                 });
                 grid.get(&key).is_some_and(|near| {
                     near.iter().any(|&i| {
-                        let q = &previous[i];
-                        let tolerance = p.rounding + q.rounding;
-                        (0..3).all(|axis| ((p.odom[axis] - q.odom[axis]) as f64).abs() <= tolerance)
+                        let earlier = &previous[i];
+                        let tolerance = p.rounding + earlier.rounding;
+                        (0..3).all(|axis| {
+                            ((p.odom[axis] - earlier.odom[axis]) as f64).abs() <= tolerance
+                        })
                     })
                 })
             })

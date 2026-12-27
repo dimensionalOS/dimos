@@ -935,12 +935,12 @@ pub(crate) fn extension_clouds(
     let floor = target_idx + 2 * half_range + 1;
     let mut chosen = Vec::new();
     let mut since = 0.0;
-    let mut k = cur_idx;
-    while k > floor && chosen.len() + 1 < max_clouds {
-        k -= 1;
-        since += mat3::norm(&mat3::sub(&odometry[k + 1], &odometry[k]));
+    let mut index = cur_idx;
+    while index > floor && chosen.len() + 1 < max_clouds {
+        index -= 1;
+        since += mat3::norm(&mat3::sub(&odometry[index + 1], &odometry[index]));
         if since >= spacing {
-            chosen.push(k);
+            chosen.push(index);
             since = 0.0;
         }
     }
@@ -1237,9 +1237,9 @@ mod extension_tests {
                 forest.nearest(&probe).unwrap().1,
                 tree.nearest(&probe).unwrap().1
             );
-            let a: Vec<f32> = forest.knn(&probe, 10).iter().map(|x| x.1).collect();
-            let b: Vec<f32> = tree.knn(&probe, 10).iter().map(|x| x.1).collect();
-            assert_eq!(a, b);
+            let forest_distances: Vec<f32> = forest.knn(&probe, 10).iter().map(|x| x.1).collect();
+            let tree_distances: Vec<f32> = tree.knn(&probe, 10).iter().map(|x| x.1).collect();
+            assert_eq!(forest_distances, tree_distances);
         }
         let source: PointCloud = points
             .iter()

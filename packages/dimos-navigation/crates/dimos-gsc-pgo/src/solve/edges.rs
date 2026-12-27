@@ -274,21 +274,24 @@ mod tests {
         let closures = [edge(100, 500), edge(105, 504), edge(300, 900)];
         let ends: Vec<(usize, usize)> = closures.iter().map(|e| (e.from, e.to)).collect();
         let grouped = pass_grouped(&closures, &ends, &config);
-        let k = |_: usize| 1.0;
-        for (c, n) in [(0, 1.5), (1, 1.5), (2, 1.0)] {
+        for (closure, group_scale) in [(0, 1.5), (1, 1.5), (2, 1.0)] {
             for i in 0..6 {
-                let want = closures[c].variances[i] * k(i) * n;
-                assert!((grouped[c].variances[i] - want).abs() <= 1e-14 * want);
+                let want = closures[closure].variances[i] * group_scale;
+                assert!((grouped[closure].variances[i] - want).abs() <= 1e-14 * want);
             }
             // the whitening still inverts the covariance: |U r|^2 = r^T C^-1 r on a residual along one axis
-            let r = [0.0, 0.0, 0.0, 0.01, 0.0, 0.0];
+            let residual = [0.0, 0.0, 0.0, 0.01, 0.0, 0.0];
             let direct =
-                crate::solve::noise::Noise::from_covariance(&grouped[c].covariance()).unwrap();
-            let (a, b) = (
-                grouped[c].whitened_square(&r),
-                direct.whiten(&r).iter().map(|v| v * v).sum::<f64>(),
+                crate::solve::noise::Noise::from_covariance(&grouped[closure].covariance())
+                    .unwrap();
+            let (grouped_square, direct_square) = (
+                grouped[closure].whitened_square(&residual),
+                direct.whiten(&residual).iter().map(|v| v * v).sum::<f64>(),
             );
-            assert!((a - b).abs() <= 1e-9 * b, "{a} vs {b}");
+            assert!(
+                (grouped_square - direct_square).abs() <= 1e-9 * direct_square,
+                "{grouped_square} vs {direct_square}"
+            );
         }
     }
 }

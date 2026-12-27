@@ -299,6 +299,12 @@ impl Worker {
             publisher.send(&pgo, true, last_time);
             self.log_solve(&pgo, last_time);
         }
+        // a premap placed during shutdown gets its frame; an edge already on tf keeps its earlier sample
+        for (parent, child, rotation, translation) in
+            pgo.premap_transforms(&frame_id, &self.config.premap_world_frame)
+        {
+            self.publish_tf(&rotation, &translation, last_time, &parent, &child);
+        }
         self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
         self.log_odometry_drift(&pgo, last_time);
     }
