@@ -144,3 +144,29 @@ def test_status_shows_a_confirmed_request_even_before_its_value_arrives() -> Non
         thread.join()
         assert result == [True]
         assert fake.status()["lights"] == {"front": True, "back": True}
+
+
+def test_a_late_confirmation_never_reverts_a_newer_app_change() -> None:
+    with FakeController(lights_timeout_s=None) as fake:
+        fake.start()
+        fake.hold = True
+        thread, result = _call_in_thread(lambda: fake.set_lights(True, False))
+        (request,) = fake.wait_held(1)
+        fake.publish("fill_light", Int32(request["value"]))
+        # the app's light button after it, on the same in-order queue; the id comes on its own queue, later
+        fake.publish("fill_light", Int32(0x0000_0001))
+        fake.publish("fill_light_sent", String(request["id"]))
+        thread.join()
+        assert result == [True]
+        assert fake.status()["lights"] == {"front": False, "back": True}
+
+
+def test_stopping_ends_a_waiting_call() -> None:
+    with FakeController(lights_timeout_s=None) as fake:
+        fake.start()
+        fake.hold = True
+        thread, result = _call_in_thread(lambda: fake.set_lights(True, False))
+        fake.wait_held(1)
+        fake.stop()
+        thread.join()
+        assert result == [False]
