@@ -40,3 +40,25 @@ class G1DeskConfig(SimHardwareConfig):
 class G1Desk(SimHardwareModule):
     config: G1DeskConfig
     mounts = Mounts(PELVIS + "/imu_mount", TORSO + "/camera_mount", TORSO + "/lidar_mount")
+
+
+# The same G1 without the desk, mounted on a scene's spawn point; its paths start at the robot, not at /world.
+G1_PELVIS = "g1_29dof_rev_1_0/Geometry/pelvis"
+G1_TORSO = G1_PELVIS + "/waist_yaw_link/waist_roll_link/torso_link"
+
+
+def g1_model() -> UsdModel:
+    return skeleton_scene(
+        UsdModel.from_file(LfsPath("c21c92f4d76f2327ead5d01a98b1bca1/sim2_g1_usd/g1/g1.usda"))
+    )
+
+
+class G1Config(SimHardwareConfig):
+    usd: UsdModel = Field(default_factory=g1_model)
+
+
+class G1(SimHardwareModule):
+    """A G1 alone, to attach to a scene's spawn point; several can share one world."""
+
+    config: G1Config
+    mounts = Mounts(G1_PELVIS + "/imu_mount", G1_TORSO + "/camera_mount", G1_TORSO + "/lidar_mount")

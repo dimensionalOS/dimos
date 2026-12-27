@@ -18,6 +18,7 @@ Uses the existing GR00T task unchanged. This is a simulation demonstration,
 not a replacement connection, coordinator, or hardware firmware emulator.
 """
 
+from collections.abc import Callable
 import math
 import threading
 import time
@@ -66,6 +67,10 @@ POLICY = G1GrootWBCTaskConfig(
 
 
 class G1PolicyConfig(SceneConfig):
+    # The robot USD its joint names and limits come from, when no scene is given.
+    robot_model: Callable[[], UsdModel] = desk_model
+    # Prepended to that USD's joint paths: the G1's namespace when it is mounted on a scene.
+    joint_prefix: str = ""
     period_ns: int = 20_000_000
     command_ttl_ns: int = 100_000_000
 
@@ -101,11 +106,11 @@ class G1PolicyModule(Module):
         if self.config.period_ns <= 0 or self.config.command_ttl_ns < self.config.period_ns:
             raise ValueError("command TTL must cover a positive policy period")
         self._clock_id = self._simulation.simulation_config()["sim_clock_id"]
-        scene = self.config.scene if self.config.scene is not None else desk_model()
+        scene = self.config.scene if self.config.scene is not None else self.config.robot_model()
         if not isinstance(scene, UsdModel):
             raise ValueError("G1PolicyModule requires its robot USD for joint names and limits")
         paths = joint_paths(scene)
-        self._joint_ids = tuple(paths[name] for name in JOINTS)
+        self._joint_ids = tuple(self.config.joint_prefix + paths[name] for name in JOINTS)
         joints = {joint.name: joint for joint in scene.joints}
         self._lower = np.array([joints[n].lower for n in JOINTS], dtype=float)
         self._upper = np.array([joints[n].upper for n in JOINTS], dtype=float)

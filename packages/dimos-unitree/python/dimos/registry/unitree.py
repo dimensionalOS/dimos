@@ -39,6 +39,8 @@ all_blueprints: dict[str, str] = {
     "unitree-g1-groot-wbc": "dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc:unitree_g1_groot_wbc",
     "unitree-g1-replay-mesh": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_replay_mesh:unitree_g1_replay_mesh",
     "unitree-g1-sim2": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2:unitree_g1_sim2",
+    "unitree-g1-sim2-office": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2_office:unitree_g1_sim2_office",
+    "unitree-g1-sim2-office-three": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2_office:unitree_g1_sim2_office_three",
     "unitree-g1-teleop": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop:unitree_g1_teleop",
     "unitree-go2": "dimos.robot.unitree.go2.blueprints.smart.unitree_go2:unitree_go2",
     "unitree-go2-agentic": "dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic:unitree_go2_agentic",
