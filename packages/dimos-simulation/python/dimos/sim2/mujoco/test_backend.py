@@ -39,8 +39,8 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
-from dimos.sim2.module import SimModule
 from dimos.sim2.modules import sim as sim_protocol
+from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets

@@ -14,6 +14,4 @@
 
 """Public imports for the simulation module."""
 
-from dimos.sim2.modules.sim import SimConfig, SimModule
-
-__all__ = ["SimConfig", "SimModule"]
+from dimos.sim2.modules.sim import SimConfig as SimConfig, SimModule as SimModule
