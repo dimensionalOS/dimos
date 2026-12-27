@@ -2,7 +2,7 @@
 // Mirrored in Python at dimos/web/relay_bridge/protocol.py and pinned by the
 // golden vectors in ./fixtures/ (tested from both deno test and pytest).
 //
-// Framing (see docs/web/protocol.md for the upstream-bug rationale):
+// Framing (see packages/dimos-web/docs/web/protocol.md for the upstream-bug rationale):
 // - Control stream frame: u32-LE length | UTF-8 JSON.
 // - Datagram: raw UTF-8 JSON, no length prefix.
 // - Data frame: u32-LE headerLen | u32-LE payloadLen | header JSON | payload.
@@ -287,7 +287,7 @@ export interface PubNackMsg {
 // welcome and again after every TURN credential refresh; the robot offers once
 // with its ch->mid map and reports a track the SFU collected (rtc_stalled);
 // the viewer offers once and answers every relay-sent pull offer.
-// docs/web/protocol.md has the legs.
+// packages/dimos-web/docs/web/protocol.md has the legs.
 export interface IceServer {
   urls: string[];
   username?: string;
