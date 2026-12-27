@@ -49,7 +49,7 @@ impl PlanarFit {
     pub fn new(fit: &CrossMapFit, source: (&Mat3, &Vec3), target: (&Mat3, &Vec3)) -> PlanarFit {
         let placement = implied_placement(source, (&fit.rotation, &fit.translation), target);
         let in_premap = compose(target, (&fit.rotation, &fit.translation));
-        let c = &fit.fit_noise.covariance;
+        let fit_covariance = &fit.fit_noise.covariance;
         let pick = [2, 3, 4];
         PlanarFit {
             source: fit.source,
@@ -57,7 +57,9 @@ impl PlanarFit {
             premap_xy: [in_premap.1[0], in_premap.1[1]],
             placement_yaw: yaw_of(&placement.0),
             target_yaw: yaw_of(target.0),
-            covariance: std::array::from_fn(|i| std::array::from_fn(|j| c[pick[i]][pick[j]])),
+            covariance: std::array::from_fn(|i| {
+                std::array::from_fn(|j| fit_covariance[pick[i]][pick[j]])
+            }),
         }
     }
 }
@@ -216,9 +218,11 @@ fn add2(a: &Mat2, b: &Mat2) -> Mat2 {
 
 /// R Σ Rᵀ for the 2x2 rotation by `yaw`.
 fn turned(yaw: f64, covariance: &Mat2) -> Mat2 {
-    let r = turn_matrix(yaw);
-    let rs = mat2_mul(&r, covariance);
-    std::array::from_fn(|i| std::array::from_fn(|j| rs[i][0] * r[j][0] + rs[i][1] * r[j][1]))
+    let rotation = turn_matrix(yaw);
+    let rotated = mat2_mul(&rotation, covariance);
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| rotated[i][0] * rotation[j][0] + rotated[i][1] * rotation[j][1])
+    })
 }
 
 /// The xy block of a 3x3 covariance.
@@ -278,7 +282,7 @@ impl Hypothesis {
         // the point: a's live position minus R times a's premap position's error; its covariance and cross with the yaw
         let premap_turned = turned(yaw, &a.premap_covariance);
         let point = add2(&a.live_covariance, &premap_turned);
-        let r = turn_matrix(yaw);
+        let yaw_rotation = turn_matrix(yaw);
         // d yaw / d a.live = -live_gradient, d yaw / d a.premap = +premap_gradient; d point / d a.live = I, / d a.premap = -R
         let cross: [f64; 2] = std::array::from_fn(|i| {
             -(live_gradient[0] * a.live_covariance[0][i]
@@ -287,7 +291,7 @@ impl Hypothesis {
                     .map(|k| {
                         (premap_gradient[0] * a.premap_covariance[0][k]
                             + premap_gradient[1] * a.premap_covariance[1][k])
-                            * r[i][k]
+                            * yaw_rotation[i][k]
                     })
                     .sum::<f64>()
         });

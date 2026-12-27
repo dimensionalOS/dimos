@@ -73,8 +73,12 @@ pub fn voxel_downsample(cloud: &[[f32; 3]], leaf: f64) -> PointCloud {
     keys.iter()
         .map(|key| {
             let (sum, count) = cells[key];
-            let n = count as f32;
-            [sum[0] / n, sum[1] / n, sum[2] / n]
+            let cell_count = count as f32;
+            [
+                sum[0] / cell_count,
+                sum[1] / cell_count,
+                sum[2] / cell_count,
+            ]
         })
         .collect()
 }
@@ -187,9 +191,9 @@ impl BucketTree {
             let node = &self.nodes[index as usize];
             if node.left == 0 && node.right == 0 {
                 for i in node.start..node.end {
-                    let d = sq_dist(&self.points[i as usize], query);
-                    if d < best.1 {
-                        best = (i, d);
+                    let distance_squared = sq_dist(&self.points[i as usize], query);
+                    if distance_squared < best.1 {
+                        best = (i, distance_squared);
                     }
                 }
                 continue;
@@ -282,16 +286,16 @@ impl KdTree {
         best: &mut Vec<(f32, usize)>,
     ) {
         let node = &self.nodes[node_index as usize];
-        let p = &self.points[node.point as usize];
-        let d = sq_dist(p, query);
-        if best.len() < k || d < best[best.len() - 1].0 {
+        let node_point = &self.points[node.point as usize];
+        let distance_squared = sq_dist(node_point, query);
+        if best.len() < k || distance_squared < best[best.len() - 1].0 {
             // Insert in order; equal distances go after existing entries.
-            let pos = best.partition_point(|&(bd, _)| bd <= d);
-            best.insert(pos, (d, node.point as usize));
+            let pos = best.partition_point(|&(bd, _)| bd <= distance_squared);
+            best.insert(pos, (distance_squared, node.point as usize));
             best.truncate(k);
         }
         let axis = node.axis as usize;
-        let delta = query[axis] - p[axis];
+        let delta = query[axis] - node_point[axis];
         let (near, far) = if delta < 0.0 {
             (node.left, node.right)
         } else {

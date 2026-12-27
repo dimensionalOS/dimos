@@ -55,12 +55,12 @@ pub fn edge_residual(e: &Edge, from: (&Mat3, &Vec3), to: (&Mat3, &Vec3)) -> [f64
 }
 
 pub(crate) fn whitened_squared(e: &Edge, state: &State) -> f64 {
-    let r = edge_residual(
+    let residual = edge_residual(
         e,
         (&state.rotation[e.from], &state.position[e.from]),
         (&state.rotation[e.to], &state.position[e.to]),
     );
-    e.whitened_square(&r)
+    e.whitened_square(&residual)
 }
 
 /// An edge's residual and Jacobians at its two ends (rotation about each keyframe's own axes, then world position).
@@ -179,32 +179,32 @@ pub(crate) fn cost(
 /// Rotation by axis-angle `w` (Rodrigues).
 pub(crate) fn exp(w: Vec3) -> Mat3 {
     let angle = mat3::norm(&w);
-    let k = mat3::skew(&w);
+    let skew = mat3::skew(&w);
     // the series (1, ½) once their next terms (angle²/6, angle²/24) are under f64's resolution
     let (a, b) = if angle * angle < f64::EPSILON {
         (1.0, 0.5)
     } else {
         (angle.sin() / angle, (1.0 - angle.cos()) / (angle * angle))
     };
-    let k2 = mat3::mat_mul(&k, &k);
-    let mut r = mat3::identity();
+    let skew_squared = mat3::mat_mul(&skew, &skew);
+    let mut rotation = mat3::identity();
     for i in 0..3 {
         for j in 0..3 {
-            r[i][j] += a * k[i][j] + b * k2[i][j];
+            rotation[i][j] += a * skew[i][j] + b * skew_squared[i][j];
         }
     }
-    r
+    rotation
 }
 
 /// Axis-angle of rotation `r`.
 pub(crate) fn log(r: &Mat3) -> Vec3 {
     let angle = mat3::rotation_angle(r);
-    let v = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
+    let unnormalized_axis = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
     // the series ½ once its next term (angle²/12) is under f64's resolution
     let scale = if angle * angle < f64::EPSILON {
         0.5
     } else {
         angle / (2.0 * angle.sin())
     };
-    v.map(|x| x * scale)
+    unnormalized_axis.map(|x| x * scale)
 }

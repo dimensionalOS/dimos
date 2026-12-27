@@ -36,6 +36,8 @@ type PendingPublish = Arc<(Mutex<(Option<Publish>, bool)>, Condvar)>;
 /// Publishes the O(map) graph records off the scan thread; a newer snapshot replaces an unsent one.
 pub(crate) struct GraphPublisher {
     pending: PendingPublish,
+    /// Joined on drop, so the last snapshot is out before the module's outputs close.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl GraphPublisher {
@@ -47,7 +49,7 @@ impl GraphPublisher {
         let new_keyframe = worker.new_keyframe.clone();
         let rt = worker.rt.clone();
         let event_config = worker.config.pgo();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("gsc-publish".into())
             .spawn(move || {
                 let mut outputs = GraphOutputs::new(&event_config);
@@ -106,7 +108,10 @@ impl GraphPublisher {
                 }
             })
             .expect("spawn graph publisher thread");
-        GraphPublisher { pending }
+        GraphPublisher {
+            pending,
+            thread: Some(thread),
+        }
     }
     /// Hand over the current graph; an unsent older one is replaced, its request flag kept.
     pub(crate) fn send(&self, pgo: &GscPgo, pose_graph_requested: bool, ts: f64) {
@@ -129,5 +134,10 @@ impl Drop for GraphPublisher {
         let (lock, ready) = &*self.pending;
         lock.lock().expect("publisher").1 = true;
         ready.notify_all();
+        if let Some(thread) = self.thread.take() {
+            if thread.join().is_err() {
+                error!("graph publisher thread panicked");
+            }
+        }
     }
 }

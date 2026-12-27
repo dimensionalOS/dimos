@@ -97,12 +97,12 @@ pub fn solve_with_priors(
         .iter()
         .filter(|(f, _)| *f != primary)
         .map(|&(f, (y, t))| {
-            let r = y - yaw;
+            let relative_yaw = y - yaw;
             (
                 f,
                 (
-                    r,
-                    mat3::sub(&t, &mat3::mat_vec(&mat3::rot_z(r), &translation)),
+                    relative_yaw,
+                    mat3::sub(&t, &mat3::mat_vec(&mat3::rot_z(relative_yaw), &translation)),
                 ),
             )
         })
@@ -272,11 +272,11 @@ pub(crate) fn align_priors(
     let total: f64 = used.iter().map(|(_, _, w)| w).sum();
     let mean = |f: &dyn Fn(&Vec3, &PositionPrior) -> Vec3| {
         used.iter().fold([0.0; 3], |m, (point, p, w)| {
-            let v = f(point, p);
+            let sample = f(point, p);
             [
-                m[0] + w * v[0] / total,
-                m[1] + w * v[1] / total,
-                m[2] + w * v[2] / total,
+                m[0] + w * sample[0] / total,
+                m[1] + w * sample[1] / total,
+                m[2] + w * sample[2] / total,
             ]
         })
     };
@@ -284,11 +284,12 @@ pub(crate) fn align_priors(
     let world_mean = mean(&|_, p| p.world);
     let (mut sxx, mut sxy, mut spread, mut noise) = (0.0, 0.0, 0.0, 0.0);
     for (point, p, w) in &used {
-        let m = mat3::sub(point, &map_mean);
-        let g = mat3::sub(&p.world, &world_mean);
-        sxx += w * (m[0] * g[0] + m[1] * g[1]);
-        sxy += w * (m[0] * g[1] - m[1] * g[0]);
-        spread += w * (g[0] * g[0] + g[1] * g[1]) / total;
+        let map_offset = mat3::sub(point, &map_mean);
+        let world_offset = mat3::sub(&p.world, &world_mean);
+        sxx += w * (map_offset[0] * world_offset[0] + map_offset[1] * world_offset[1]);
+        sxy += w * (map_offset[0] * world_offset[1] - map_offset[1] * world_offset[0]);
+        spread +=
+            w * (world_offset[0] * world_offset[0] + world_offset[1] * world_offset[1]) / total;
         noise += w * (p.covariance[0][0] + p.covariance[1][1]) / total;
     }
     // squared ratio, as spread and noise are variances

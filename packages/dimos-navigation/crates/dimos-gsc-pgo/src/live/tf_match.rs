@@ -113,11 +113,11 @@ fn match_scan(
             [q.x, q.y, q.z]
         })
         .collect();
-    let r = pose.rotation.to_rotation_matrix();
-    let t = pose.translation.vector;
+    let rotation_matrix = pose.rotation.to_rotation_matrix();
+    let translation = pose.translation.vector;
     let mut pose = PoseWithTime::new(
-        std::array::from_fn(|i| std::array::from_fn(|j| r[(i, j)])),
-        [t.x, t.y, t.z],
+        std::array::from_fn(|i| std::array::from_fn(|j| rotation_matrix[(i, j)])),
+        [translation.x, translation.y, translation.z],
     );
     let sec = scan.ts.floor();
     pose.set_time(sec as i32, ((scan.ts - sec) * 1e9) as u32);

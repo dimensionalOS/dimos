@@ -157,7 +157,7 @@ pub(crate) fn relative_position_covariances(
     let tip_block: Mat3 =
         std::array::from_fn(|u| std::array::from_fn(|v| tip_columns[(6 * tip_slot + 3 + u, v)]));
     let mul = |a: &Mat3, b: &Mat3| mat3::mat_mul(a, b);
-    let t = mat3::transpose;
+    let transpose = mat3::transpose;
     Some(
         pattern
             .slot
@@ -182,7 +182,7 @@ pub(crate) fn relative_position_covariances(
                 let (turn_tip, shift_tip) = (with_tip(0), with_tip(3));
                 let swing_tip = mul(&lever, &turn_tip);
                 let swing_shift = mul(&lever, &turn_shift);
-                let swing = mul(&mul(&lever, &turn_turn), &t(&lever));
+                let swing = mul(&mul(&lever, &turn_turn), &transpose(&lever));
                 std::array::from_fn(|u| {
                     std::array::from_fn(|v| {
                         tip_block[u][v] + shift_shift[u][v] - shift_tip[u][v] - shift_tip[v][u]
