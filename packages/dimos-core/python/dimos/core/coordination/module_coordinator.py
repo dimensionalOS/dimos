@@ -132,7 +132,8 @@ class ModuleCoordinator(Resource):
         self._started = False
         self._stopped = False
         # One change of the module set (deploy, load, unload, restart) at a time. A change
-        # waits on workers, so stop() and the listings never take this lock.
+        # waits on workers, so stop() and the listings never take this lock. A change takes
+        # it with `_change()`.
         self._changes_lock = threading.RLock()
         # Held to write the tables of the deployed modules, and to read them outside a
         # change. Never held across a wait on a worker.
@@ -157,10 +158,6 @@ class ModuleCoordinator(Resource):
             self._stopped = True
 
         begin_shutdown()
-        with self._rpc_lock:
-            if self._coordinator_rpc is not None:
-                self._coordinator_rpc.stop()
-                self._coordinator_rpc = None
 
         def _stop_manager(m: WorkerManager) -> None:
             try:
@@ -168,7 +165,14 @@ class ModuleCoordinator(Resource):
             except Exception:
                 logger.error("Error stopping manager", manager=type(m).__name__, exc_info=True)
 
+        # Before the RPC service, whose stop waits for the calls that are running. A load or
+        # a restart among them can wait on a worker for a long time. It ends with its worker.
         safe_thread_map(tuple(self._managers.values()), _stop_manager)
+
+        with self._rpc_lock:
+            if self._coordinator_rpc is not None:
+                self._coordinator_rpc.stop()
+                self._coordinator_rpc = None
 
         # Workers own module.stop(). Sending fire-and-forget stop RPCs here
         # races their cleanup and invokes module-specific teardown twice.
@@ -183,6 +187,16 @@ class ModuleCoordinator(Resource):
         for client in self._remote_module_ref_clients:
             client.stop_rpc_client()
         self._remote_module_ref_clients.clear()
+
+    @contextmanager
+    def _change(self) -> Iterator[None]:
+        """Hold the lock of a change. None begins once stop() was called."""
+        with self._changes_lock:
+            with self._modules_lock:
+                stopped = self._stopped
+            if stopped:
+                raise RuntimeError("The coordinator is stopping")
+            yield
 
     def start_rpc_service(self, *, name: str | None = None) -> None:
         """Expose the coordinator's API as RPC methods under an optional name."""
@@ -348,7 +362,7 @@ class ModuleCoordinator(Resource):
         if not self._managers:
             raise ValueError("Trying to dimos.deploy before the client has started")
 
-        with self._changes_lock:
+        with self._change():
             deployed_module = self._managers[module_class.deployment].deploy(
                 module_class, global_config, kwargs
             )
@@ -378,7 +392,7 @@ class ModuleCoordinator(Resource):
             for index, module in zip(indices_by_deployment[dep], deployed, strict=True):
                 results[index] = module
 
-        with self._changes_lock:
+        with self._change():
             try:
                 safe_thread_map(list(specs_by_deployment.keys()), _deploy_group)
             except:
@@ -701,7 +715,7 @@ class ModuleCoordinator(Resource):
 
         if isinstance(blueprint, MetaBlueprint):
             blueprint = blueprint.solidify()
-        with self._changes_lock:
+        with self._change():
             self._load_blueprint(blueprint, parsed_config)
 
     def _load_blueprint(
@@ -778,12 +792,12 @@ class ModuleCoordinator(Resource):
         ``restart_module``) are responsible for rewiring. Modules that track
         the system (e.g. ``McpServer``) receive the remaining module list.
         """
-        with self._changes_lock:
+        with self._change():
             self._unload_module(module)
             self._send_on_system_modules()
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        with self._changes_lock:
+        with self._change():
             self.unload_module(self._instance_key_of_class_name(class_name))
 
     def unload_module_by_name(self, name: str) -> None:
@@ -843,7 +857,7 @@ class ModuleCoordinator(Resource):
         *,
         reload_source: bool = True,
     ) -> None:
-        with self._changes_lock:
+        with self._change():
             self._restart_module(
                 self._instance_key_of_class_name(class_name), reload_source=reload_source
             )
@@ -855,7 +869,7 @@ class ModuleCoordinator(Resource):
         reload_source: bool = True,
         config: Mapping[str, Any] | None = None,
     ) -> None:
-        with self._changes_lock:
+        with self._change():
             self._restart_module(name, reload_source=reload_source, config=config)
 
     def restart_module(
@@ -876,7 +890,7 @@ class ModuleCoordinator(Resource):
         module's config first, so a changed setting takes effect, and is kept for
         later restarts.
         """
-        with self._changes_lock:
+        with self._change():
             return self._restart_module(module, reload_source=reload_source, config=config)
 
     def _restart_module(

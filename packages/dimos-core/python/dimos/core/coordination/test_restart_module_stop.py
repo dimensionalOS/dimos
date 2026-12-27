@@ -25,6 +25,7 @@ from pytest_mock import MockerFixture
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination import python_worker
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
@@ -103,11 +104,19 @@ def gate(tmp_path: Path) -> Path:
 @pytest.fixture
 def coordinator(gate: Path, pool: ThreadPoolExecutor) -> Iterator[ModuleCoordinator]:
     """Stopped before the pool joins its threads, so that no call of a test is left waiting."""
-    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=1, viewer="none"))
+    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=2, viewer="none"))
     coordinator.start()
     yield coordinator
     gate.touch()
     coordinator.stop()
+
+
+@pytest.fixture
+def client(coordinator: ModuleCoordinator) -> Iterator[CoordinatorRPC]:
+    coordinator.start_rpc_service()
+    client = CoordinatorRPC.connect(timeout=5)
+    yield client
+    client.stop()
 
 
 def test_the_modules_are_listed_while_a_restart_waits_for_a_stop(
@@ -173,6 +182,51 @@ def test_restart_stops_old_instance_once_before_replacement_build(
         "stopped",
     ], events
     assert ["stopped", builds[0]] in events[: events.index(["build", builds[1]])], events
+
+
+def test_stop_reaches_the_other_workers_while_a_restart_call_waits(
+    coordinator: ModuleCoordinator,
+    client: CoordinatorRPC,
+    gate: Path,
+    pool: ThreadPoolExecutor,
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    # How long a shutdown tries to get the pipe of a busy worker.
+    mocker.patch.object(python_worker, "DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
+    began, record = tmp_path / "stop-began", tmp_path / "events"
+    # One worker for each of the two.
+    coordinator.load_blueprint(
+        autoconnect(
+            GatedStop.blueprint(began=str(began), finish=str(gate)),
+            RecordedTeardown.blueprint(record=str(record)),
+        ).solidify()
+    )
+    restart = pool.submit(
+        client.call,
+        "restart_module_by_class_name",
+        "GatedStop",
+        reload_source=False,
+        rpc_timeout=HUNG_TEST_TIMEOUT,
+    )
+    wait_until(began.exists, timeout=HUNG_TEST_TIMEOUT)
+
+    stop = pool.submit(coordinator.stop)
+
+    wait_until(lambda: "stopped " in record.read_text(), timeout=5)
+    assert not restart.done()
+    gate.touch()
+    stop.result(timeout=HUNG_TEST_TIMEOUT)
+    with pytest.raises(RuntimeError, match="WorkerManager is closed"):
+        restart.result(timeout=HUNG_TEST_TIMEOUT)
+
+
+def test_no_change_begins_once_the_coordinator_stops(coordinator: ModuleCoordinator) -> None:
+    coordinator.load_blueprint(Companion.blueprint())
+    coordinator.stop()
+
+    with pytest.raises(RuntimeError, match="The coordinator is stopping"):
+        coordinator.restart_module(Companion, reload_source=False)
 
 
 @pytest.mark.parametrize("rpc_name", [None, "shared-alias"])
