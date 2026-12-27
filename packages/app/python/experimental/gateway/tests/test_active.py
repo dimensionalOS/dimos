@@ -1139,3 +1139,28 @@ def test_a_starting_launch_knows_its_log_folder_from_the_file_it_has_open(tmp_pa
         assert found is not None and found.resolve() == run_dir.resolve()
     finally:
         holder.communicate()
+
+
+def test_a_run_id_found_in_the_log_never_overwrites_what_active_saved(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launches._save({"pid": os.getpid(), "blueprint": "demo", "started_at": 1.0})
+    monkeypatch.setattr(launches, "is_launched_process", lambda record: True)
+
+    def slow_scan(pid: int) -> Path:
+        # /active saves the registry's run id while the log scan is still running
+        launches._save(
+            {
+                **(launches._record() or {}),
+                "run_id": "registered",
+                "log_dir": str(home),
+                "ever_ran": True,
+            }
+        )
+        return home / "from-the-log"
+
+    monkeypatch.setattr(launches, "open_run_log_dir", slow_scan)
+    launches.find_launch_run_id()
+    record = launches._record()
+    assert record is not None
+    assert (record["run_id"], record["ever_ran"]) == ("registered", True)
