@@ -26,7 +26,6 @@ dependencies = [
     "dimos-control==0.1.0",
     "dimos-core==0.1.0",
     "dimos-mapping==0.1.0",
-    "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
     "mjcf-to-urdf>=0.1.1", # robot/assets/mjcf.py
     "mujoco>=3.3.4",
     "numpy",
@@ -77,7 +76,6 @@ DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog"]
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
-eclipse-zenoh = "zenoh"
 mjcf-to-urdf = "mjcf_to_urdf"
 Pillow = "PIL"
 websocket-client = "websocket"

@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-20T17:19:08.359569Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3567,7 +3567,6 @@ dependencies = [
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-mapping" },
-    { name = "eclipse-zenoh" },
     { name = "mjcf-to-urdf" },
     { name = "mujoco" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3598,7 +3597,6 @@ requires-dist = [
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
-    { name = "eclipse-zenoh" },
     { name = "mjcf-to-urdf", specifier = ">=0.1.1" },
     { name = "mujoco", specifier = ">=3.3.4" },
     { name = "numpy" },
