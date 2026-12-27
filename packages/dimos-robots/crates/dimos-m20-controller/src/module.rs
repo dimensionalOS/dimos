@@ -18,7 +18,7 @@
 //!   - `policy` on: rl_deploy's state machine and ONNX runners at 1 kHz (m20_controller.toml), driven by `cmd_vel`
 //!     (metric, through each runner's REAL_STEER divisor), `motion_cmd` (passive, stand, rl_control, lie_down,
 //!     joint_damping) and `gait_cmd` (vendor gait code), on the body IMU from `imu`. Gains reach the motors only
-//!     with `allow_gains`; off (the default) every command that holds a joint goes out as the sitting command.
+//!     with `allow_gains` (the default); off, every command that holds a joint goes out as the sitting command.
 //!   - docking (policy on): `dock_cmd` ("dock", "undock", "cancel") runs charge_manager's sequence (crate::dock)
 //!     on the dock pose from `dock_pose` (m20_dock_detector_module) and the packs' charge MOS; `dock_state` is its
 //!     status as JSON.
