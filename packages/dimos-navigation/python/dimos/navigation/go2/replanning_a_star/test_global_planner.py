@@ -778,6 +778,36 @@ def test_a_delayed_odometry_stop_does_not_cancel_a_replacement_goal(
         wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0)
 
 
+@pytest.mark.usefixtures("odometry_clock")
+def test_deviation_from_old_path_cannot_complete_new_goal(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    planner.handle_odom(PoseStamped(position=[1.0, 3.0, 0.3]))
+    distance = planner._local_planner.get_distance_to_path
+
+    def replace_after_measurement() -> float | None:
+        deviation = distance()
+        # Inside the replan tolerance, but still outside the arrival tolerance.
+        planner.handle_goal_request(PoseStamped(position=[1.4, 3.0, 0.3]))
+        planner._stop_planner.set()  # Run just this monitor tick.
+        return deviation
+
+    mocker.patch.object(
+        planner._local_planner, "get_distance_to_path", side_effect=replace_after_measurement
+    )
+    paths: list[Path] = []
+    with planner.path.subscribe(paths.append):
+        planner._replan_event.set()
+        planner._thread_entrypoint()
+
+    assert paths[-1].poses[-1].y == pytest.approx(3.0)
+    assert not planner.is_goal_reached()
+    assert planner.get_state() == NavigationState.FOLLOWING_PATH
+
+
 def test_an_exiting_controller_cannot_clear_the_replacement_path(
     planner_with_map: GlobalPlanner, mocker: MockerFixture
 ) -> None:
