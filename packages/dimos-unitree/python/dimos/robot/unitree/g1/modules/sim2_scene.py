@@ -16,8 +16,10 @@
 
 from pydantic import Field
 
+from dimos.core.core import rpc
 from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.scene import skeleton_scene
 from dimos.utils.data import LfsPath
@@ -62,3 +64,8 @@ class G1(SimHardwareModule):
 
     config: G1Config
     mounts = Mounts(G1_PELVIS + "/imu_mount", G1_TORSO + "/camera_mount", G1_TORSO + "/lidar_mount")
+
+    @rpc
+    def simulated_robot(self) -> SimulatedRobot:
+        # A free body the world moves, not a part welded to its spawn point; held still until the policy first commands it.
+        return SimulatedRobot(self.namespace, self.config.usd, held_until_commanded=True)
