@@ -37,12 +37,14 @@ calibration match the vendor URDF/MJCF (``fl_hipx_joint`` ...).
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 import functools
 import json
 from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any, Literal, cast
+import uuid
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -261,6 +263,14 @@ class M20ControllerConfig(NativeModuleConfig):
         return {k: v for k, v in super().to_config_dict().items() if k not in _PYTHON_ONLY}
 
 
+@dataclass
+class _LightWait:
+    """A set_lights() call waiting for the controller to send its request on, or a later one."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    sent_on: bool = False
+
+
 class M20ControllerApi(CompositeResource):
     """The ports and RPCs of the controller, over `_send` / `_watch` (the native process's topics, or the service's)."""
 
@@ -280,8 +290,8 @@ class M20ControllerApi(CompositeResource):
     gait_cmd: In[UInt32]
     # basic_server's usage mode: 0 regular, 1 navigation (cmd_vel is obeyed in 1 and 2), 2 assist
     usage_mode: In[UInt32]
-    # basic_server's /LED/FILL request: the fill lights (headlights), back | front << 16 (1 on, 0 off)
-    fill_light_cmd: In[Int32]
+    # a fill lights (headlights) request, JSON {"id", "value": back | front << 16 (1 on, 0 off)}
+    fill_light_request: In[String]
     dock_pose: In[PoseStamped]
     dock_cmd: In[String]
     dock_obstacle: In[Float32]
@@ -312,8 +322,10 @@ class M20ControllerApi(CompositeResource):
     tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
-    # basic_server's /LED/FILL for the m20_ctrlmcu module: fill_light_cmd's and the app's LED command
+    # basic_server's /LED/FILL for the m20_ctrlmcu module: fill_light_request's and the app's LED command
     fill_light: Out[Int32]
+    # the id of the fill_light_request whose value was just sent on fill_light (a request replaced before then never is)
+    fill_light_sent: Out[String]
     # nav goal cancels around docking
     goal: Out[PoseStamped]
 
@@ -335,12 +347,15 @@ class M20ControllerApi(CompositeResource):
             Disposable(self._watch("controller_state", self._on_controller_state))
         )
         self.register_disposable(Disposable(self._watch("dock_state", self._on_dock_state)))
-        # the controller's latest fill_light message, and each waiting set_lights() call's value and event, in send order
+        # the controller's latest fill_light message, and each waiting set_lights() call by request id, in send order
         self._lights: Int32 | None = None
-        self._light_waits: list[tuple[int, threading.Event]] = []
+        self._light_waits: dict[str, _LightWait] = {}
         # held through a call's registration and send, so the waits are in the order the controller handles them
         self._light_send_lock = threading.Lock()
         self.register_disposable(Disposable(self._watch("fill_light", self._on_fill_light)))
+        self.register_disposable(
+            Disposable(self._watch("fill_light_sent", self._on_fill_light_sent))
+        )
         self.register_disposable(Disposable(self._watch("cmd_vel", self._on_planner_cmd_vel)))
         self.register_disposable(
             Disposable(self._watch("controller_report", self._on_controller_report))
@@ -390,13 +405,18 @@ class M20ControllerApi(CompositeResource):
     def _on_fill_light(self, msg: Int32) -> None:
         with self._state_lock:
             self._lights = msg
-            # the controller sends only its newest value on, so a later call's value coming back confirms the earlier calls too
-            matching = [
-                index for index, (packed, _) in enumerate(self._light_waits) if packed == msg.data
-            ]
-            if matching:
-                for _, sent_on in self._light_waits[: matching[-1] + 1]:
-                    sent_on.set()
+
+    def _on_fill_light_sent(self, msg: String) -> None:
+        with self._state_lock:
+            if msg.data not in self._light_waits:
+                return
+            # requests are handled in send order: this one was sent on, the earlier ones still waiting were replaced
+            for request_id, wait in list(self._light_waits.items()):
+                wait.sent_on = request_id == msg.data
+                wait.done.set()
+                del self._light_waits[request_id]
+                if wait.sent_on:
+                    return
 
     def _on_controller_state(self, msg: String) -> None:
         with self._state_lock:
@@ -499,21 +519,25 @@ class M20ControllerApi(CompositeResource):
     def set_lights(self, front: bool, back: bool) -> bool:
         """Switch the front and back headlights (basic_server's fill lights). True once the controller sends them on."""
         packed = (int(front) << 16) | int(back)
-        # registered before sending, so its value (or a later call's) coming back is never missed
-        wait = (packed, threading.Event())
+        request_id = uuid.uuid4().hex
+        wait = _LightWait()
         try:
+            # registered before sending, so its echo is never missed
             with self._light_send_lock:
                 with self._state_lock:
-                    self._light_waits.append(wait)
-                self._send("fill_light_cmd", Int32(packed))
-            sent_on = wait[1].wait(self.config.lights_timeout_s)
+                    self._light_waits[request_id] = wait
+                self._send(
+                    "fill_light_request", String(json.dumps({"id": request_id, "value": packed}))
+                )
+            wait.done.wait(self.config.lights_timeout_s)
         finally:
             with self._state_lock:
-                self._light_waits.remove(wait)
-        if not sent_on:
-            logger.error("M20 did not report the headlights switched")
-            return False
-        return True
+                self._light_waits.pop(request_id, None)
+        if not wait.sent_on:
+            logger.error(
+                "M20 did not send the headlights on (replaced by a later request, or no reply)"
+            )
+        return wait.sent_on
 
     @rpc
     def liedown(self) -> bool:

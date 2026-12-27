@@ -40,7 +40,8 @@ impl Sides {
     }
 }
 
-type Sink = Box<dyn Fn(i32) + Send + Sync>;
+/// a set value, and the id of the request it came from (none for the app's LED command)
+type Sink = Box<dyn Fn(i32, Option<String>) + Send + Sync>;
 
 /// The held /LED/FILL value (0 at start, as DeviceControl's) and where a set one is sent.
 #[derive(Default)]
@@ -53,24 +54,28 @@ pub struct FillLight {
 
 impl FillLight {
     /// Where each set value goes (the module's fill_light output).
-    pub fn connect(&self, sink: impl Fn(i32) + Send + Sync + 'static) {
+    pub fn connect(&self, sink: impl Fn(i32, Option<String>) + Send + Sync + 'static) {
         *self.sink.lock().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(sink));
     }
 
-    /// SetLED_FILL: held, then sent (basic_server reports the requested value, not the MCU's answer).
-    pub fn set(&self, value: i32) {
-        self.update(|_| Sides::from_vendor(value));
+    /// SetLED_FILL for request `id`: held, then sent (basic_server reports the requested value, not the MCU's answer).
+    pub fn request(&self, value: i32, id: String) {
+        self.change(|_| Sides::from_vendor(value), Some(id));
     }
 
     /// The held sides changed by `change` and sent, as one step against other changes.
     pub fn update(&self, change: impl FnOnce(Sides) -> Sides) {
+        self.change(change, None);
+    }
+
+    fn change(&self, change: impl FnOnce(Sides) -> Sides, id: Option<String>) {
         let sink = self.sink.lock().unwrap_or_else(|p| p.into_inner());
         let sides = change(self.held());
         let value = sides.to_vendor();
         self.held.store(value, Ordering::Relaxed);
         info!(fill_light = ?sides, "fill lights");
         if let Some(sink) = sink.as_ref() {
-            sink(value);
+            sink(value, id);
         }
     }
 
@@ -105,10 +110,14 @@ mod tests {
         assert_eq!(light.held(), Sides::default());
         let sent = Arc::new(Mutex::new(Vec::new()));
         let into = sent.clone();
-        light.connect(move |value| into.lock().unwrap().push(value));
-        light.set(0x0001_0000);
-        assert_eq!(light.held(), Sides { front: 1, back: 0 });
-        assert_eq!(*sent.lock().unwrap(), [0x0001_0000]);
+        light.connect(move |value, id| into.lock().unwrap().push((value, id)));
+        light.request(0x0001_0000, "a".into());
+        light.update(|held| Sides { back: 1, ..held });
+        assert_eq!(light.held(), Sides { front: 1, back: 1 });
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [(0x0001_0000, Some("a".into())), (0x0001_0001, None)]
+        );
     }
 
     #[test]
@@ -116,7 +125,7 @@ mod tests {
         let light = Arc::new(FillLight::default());
         let sent = Arc::new(Mutex::new(Vec::new()));
         let into = sent.clone();
-        light.connect(move |value| into.lock().unwrap().push(value));
+        light.connect(move |value, _| into.lock().unwrap().push(value));
         let threads: Vec<_> = [true, false]
             .into_iter()
             .map(|front| {

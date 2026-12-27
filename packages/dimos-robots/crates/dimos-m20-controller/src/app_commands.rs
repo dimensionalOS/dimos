@@ -708,7 +708,7 @@ mod tests {
         let into = sent.clone();
         links
             .fill_light
-            .connect(move |value| into.lock().unwrap().push(value));
+            .connect(move |value, _| into.lock().unwrap().push(value));
         let led = |items: Value| code(&send(&app, 1101, 2, items));
         // Andrew's vendor set_lights(front=True, back=False): {"Front": 1, "Back": 0}
         assert_eq!(led(serde_json::json!({"Front": 1, "Back": 0})), error::OK);
