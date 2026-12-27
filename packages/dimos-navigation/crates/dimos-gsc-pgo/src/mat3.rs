@@ -90,16 +90,28 @@ pub fn det(m: &Mat3) -> f64 {
 
 /// The inverse of `m` (adjugate over determinant), or None when it is singular.
 pub fn inverse(m: &Mat3) -> Option<Mat3> {
-    let d = det(m);
-    if d.abs() < f64::EPSILON {
+    let determinant = det(m);
+    if determinant.abs() < f64::EPSILON {
         return None;
     }
-    let c =
+    let cofactor =
         |r0: usize, c0: usize, r1: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
     Some([
-        [c(1, 1, 2, 2) / d, -c(0, 1, 2, 2) / d, c(0, 1, 1, 2) / d],
-        [-c(1, 0, 2, 2) / d, c(0, 0, 2, 2) / d, -c(0, 0, 1, 2) / d],
-        [c(1, 0, 2, 1) / d, -c(0, 0, 2, 1) / d, c(0, 0, 1, 1) / d],
+        [
+            cofactor(1, 1, 2, 2) / determinant,
+            -cofactor(0, 1, 2, 2) / determinant,
+            cofactor(0, 1, 1, 2) / determinant,
+        ],
+        [
+            -cofactor(1, 0, 2, 2) / determinant,
+            cofactor(0, 0, 2, 2) / determinant,
+            -cofactor(0, 0, 1, 2) / determinant,
+        ],
+        [
+            cofactor(1, 0, 2, 1) / determinant,
+            -cofactor(0, 0, 2, 1) / determinant,
+            cofactor(0, 0, 1, 1) / determinant,
+        ],
     ])
 }
 /// Rotation about +z by `yaw` radians.
@@ -183,11 +195,11 @@ pub fn rotation_from_quat(q: &[f64; 4]) -> Mat3 {
 
 /// The rotation `share` of the way from `from` to `to` along the shorter arc (quaternion slerp; nlerp when they nearly coincide).
 pub fn slerp(from: &Mat3, to: &Mat3, share: f64) -> Mat3 {
-    let a = quat_from_mat(from);
-    let mut b = quat_from_mat(to);
-    let mut dot: f64 = (0..4).map(|i| a[i] * b[i]).sum();
+    let quat_from = quat_from_mat(from);
+    let mut quat_to = quat_from_mat(to);
+    let mut dot: f64 = (0..4).map(|i| quat_from[i] * quat_to[i]).sum();
     if dot < 0.0 {
-        b = b.map(|v| -v);
+        quat_to = quat_to.map(|v| -v);
         dot = -dot;
     }
     let angle = dot.min(1.0).acos();
@@ -200,7 +212,7 @@ pub fn slerp(from: &Mat3, to: &Mat3, share: f64) -> Mat3 {
         (1.0 - share, share)
     };
     rotation_from_quat(&std::array::from_fn(|i| {
-        weight_from * a[i] + weight_to * b[i]
+        weight_from * quat_from[i] + weight_to * quat_to[i]
     }))
 }
 

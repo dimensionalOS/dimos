@@ -585,9 +585,14 @@ impl GscPgo {
                             if kept + pass_gap >= k {
                                 continue;
                             }
-                            let d = mat3::norm(&mat3::sub(&self.key_poses.position(kept), &here.1));
-                            if d <= radius && best.is_none_or(|(b, i)| (d, kept) < (b, i)) {
-                                best = Some((d, kept));
+                            let distance =
+                                mat3::norm(&mat3::sub(&self.key_poses.position(kept), &here.1));
+                            if distance <= radius
+                                && best.is_none_or(|(best_distance, best_kept)| {
+                                    (distance, kept) < (best_distance, best_kept)
+                                })
+                            {
+                                best = Some((distance, kept));
                             }
                         }
                     }
