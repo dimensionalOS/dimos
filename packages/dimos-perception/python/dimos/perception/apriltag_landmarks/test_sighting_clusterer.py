@@ -98,6 +98,7 @@ def test_a_moved_medoid_supersedes_the_published_sighting():
 
 
 def test_noisy_glimpses_are_gated():
-    clusterer = SightingClusterer(SightingClustering(min_inliers=1, min_sharpness=30.0))
-    assert feed(clusterer, [{**detection(0.0, 1.0), "sharpness": 5.0}]) == []
-    assert clusterer.rejected == {"blur": 1}
+    clusterer = SightingClusterer(SightingClustering(min_inliers=1, max_distance_m=2.0))
+    far_tag = [0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 1.0]
+    assert feed(clusterer, [{**detection(0.0, 1.0), "t_cam_marker": far_tag}]) == []
+    assert clusterer.rejected == {"far": 1}

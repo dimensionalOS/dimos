@@ -36,7 +36,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.navigation.scan_context.module import ScanContextConfig
+from dimos.navigation.scan_context.modules.scan_context import ScanContextConfig
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()

@@ -39,7 +39,7 @@ from scipy.stats import mannwhitneyu, norm
 
 def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
     """Per stage, each job's (seconds, size inputs)."""
-    a = json.loads((run_dir / "a.json").read_text())
+    run_output = json.loads((run_dir / "a.json").read_text())
     out: dict[str, list[tuple[float, dict[str, float]]]] = {
         "fast_match": [],
         "verification": [],
@@ -47,10 +47,10 @@ def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
         "pressure": [],
     }
 
-    def finite(v: object) -> bool:
-        return isinstance(v, (int, float)) and math.isfinite(v)
+    def finite(value: object) -> bool:
+        return isinstance(value, (int, float)) and math.isfinite(value)
 
-    for d in a.get("closure_diagnostics", []):
+    for d in run_output.get("closure_diagnostics", []):
         search, extension = d.get("cost_search_s"), d.get("cost_extension_s")
         if finite(search) and d.get("dispatch_source_points"):
             fast = search - (extension if finite(extension) else 0.0)
@@ -87,7 +87,7 @@ def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
                         {"keyframes": s["dispatch_keyframes"], "closures": s.get("closures", 0)},
                     )
                 )
-    for keyframes, closures, seconds in a.get("pressure_calls", []):
+    for keyframes, closures, seconds in run_output.get("pressure_calls", []):
         out["pressure"].append((seconds, {"keyframes": keyframes, "closures": closures}))
     return out
 

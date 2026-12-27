@@ -80,29 +80,36 @@ def to_gtsam_frame(cov: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     return framed
 
 
-def shared_scans(a: tuple[int, int], b: tuple[int, int], half: int) -> float:
+def shared_scans(first: tuple[int, int], second: tuple[int, int], half: int) -> float:
     """solve::shared_scans: correlation of two closures' errors from the scans they share (ends = target, source)."""
 
-    def window(t: int) -> tuple[int, int]:
-        return (max(t - half, 0), t + half)
+    def window(target: int) -> tuple[int, int]:
+        return (max(target - half, 0), target + half)
 
-    def inside(k: int, w: tuple[int, int]) -> bool:
-        return w[0] <= k <= w[1]
+    def inside(scan: int, scan_window: tuple[int, int]) -> bool:
+        return scan_window[0] <= scan <= scan_window[1]
 
-    wa, wb = window(a[0]), window(b[0])
-    overlap = max(0, min(wa[1], wb[1]) + 1 - max(wa[0], wb[0]))
-    a_alone, b_alone = not inside(a[1], wa), not inside(b[1], wb)
+    first_window, second_window = window(first[0]), window(second[0])
+    overlap = max(
+        0, min(first_window[1], second_window[1]) + 1 - max(first_window[0], second_window[0])
+    )
+    first_alone, second_alone = (
+        not inside(first[1], first_window),
+        not inside(second[1], second_window),
+    )
     both = (
         overlap
-        + (a_alone and inside(a[1], wb))
-        + (b_alone and inside(b[1], wa))
-        + (a[1] == b[1] and a_alone and b_alone)
+        + (first_alone and inside(first[1], second_window))
+        + (second_alone and inside(second[1], first_window))
+        + (first[1] == second[1] and first_alone and second_alone)
     )
 
-    def size(w: tuple[int, int], alone: bool) -> int:
-        return w[1] - w[0] + 1 + alone
+    def size(scan_window: tuple[int, int], alone: bool) -> int:
+        return scan_window[1] - scan_window[0] + 1 + alone
 
-    return float(both / np.sqrt(size(wa, a_alone) * size(wb, b_alone)))
+    return float(
+        both / np.sqrt(size(first_window, first_alone) * size(second_window, second_alone))
+    )
 
 
 def main() -> None:
@@ -125,18 +132,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     run, out = args.gsc_run, args.out
-    a = json.loads((run / "a.json").read_text())
-    config = a["config"]
+    run_output = json.loads((run / "a.json").read_text())
+    config = run_output["config"]
     kf = np.fromfile(run / "a.kf", KEYFRAME)
     stated = json.loads((run / "solve.jsonl").read_text().splitlines()[0])[
         "odometry_error_estimate"
     ]
     odometry = [
         gtsam.Pose3(gtsam.Rot3(np.reshape(r[:9], (3, 3))), np.array(r[9:]))
-        for r in a["keyframe_odometry"]
+        for r in run_output["keyframe_odometry"]
     ]
-    closures = a["committed_closure_edges"]
-    commit_ts = [lat["commit"][1] for lat in a["closure_latency"]]
+    closures = run_output["committed_closure_edges"]
+    commit_ts = [lat["commit"][1] for lat in run_output["closure_latency"]]
     assert len(odometry) == len(kf) and len(closures) == len(commit_ts)
     width = args.kernel_width or float(
         np.sqrt(chi2.ppf(config["closure_gnc_inlier_probability"], POSE_DOF))
@@ -273,7 +280,7 @@ def main() -> None:
     for n in range(args.tail_updates):
         update(gtsam.NonlinearFactorGraph(), gtsam.Values(), [])
         publish(kf["ts"][-1] + n + 1, last=n == args.tail_updates - 1)
-    write_run(run, out, a, kf, states, edge_records, weights, args, width, update_s)
+    write_run(run, out, run_output, kf, states, edge_records, weights, args, width, update_s)
 
 
 def quaternions(poses: np.ndarray) -> np.ndarray:
@@ -284,7 +291,7 @@ def quaternions(poses: np.ndarray) -> np.ndarray:
 def write_run(
     run: Path,
     out: Path,
-    a: dict[str, Any],
+    run_output: dict[str, Any],
     kf: np.ndarray,
     states: list[tuple[float, np.ndarray]],
     edge_records: list[tuple[float, int, int, float]],
@@ -308,7 +315,7 @@ def write_run(
             )
             rec["q"], rec["dq"] = quaternions(poses), [0, 0, 0, 1]
             f.write(struct.pack("<dI", ts, len(rec)) + rec.tobytes())
-    closures = a["committed_closure_edges"]
+    closures = run_output["committed_closure_edges"]
     times = np.array([s[0] for s in states])
     edges = np.zeros(len(edge_records), EDGE)
     for e, (ts, i, state, w) in zip(edges, edge_records, strict=True):
@@ -323,7 +330,10 @@ def write_run(
         )
         e["confidence"], e["yank_z"], e["ts"] = 1.0 if np.isnan(w) else w, np.nan, ts
     edges.tofile(out / "a.kf.edges")
-    head = {k: a[k] for k in ("db", "odom_stream", "lidar_stream", "odom_frame", "lidar_frame")}
+    head = {
+        key: run_output[key]
+        for key in ("db", "odom_stream", "lidar_stream", "odom_frame", "lidar_frame")
+    }
     isam2 = dict(
         kernel=args.kernel,
         kernel_width=width,

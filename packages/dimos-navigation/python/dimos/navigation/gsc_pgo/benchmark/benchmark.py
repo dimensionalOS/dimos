@@ -53,7 +53,11 @@ def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
     """Build the `name` binary in `crate` (cargo, else the repo's nix dev shell) and return it."""
     cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
     if not shutil.which("cargo"):
-        cargo = ["nix", "develop", f"path:{crate.parents[3]}", "--command", *cargo]
+        # the nearest flake: the repo's, or an older rev's own crate flake
+        flake_dir = next(
+            folder for folder in (crate, *crate.parents) if (folder / "flake.nix").is_file()
+        )
+        cargo = ["nix", "develop", f"path:{flake_dir}", "--command", *cargo]
     logger.info(f"building {name} in {crate}")
     subprocess.run(cargo, cwd=crate, check=True)
     return target_dir(crate, cargo[: cargo.index("cargo")]) / "release" / name
@@ -159,7 +163,9 @@ def run_one(
     nondeterministic: bool = False,
     extra_args: tuple[str, ...] = (),
 ) -> None:
-    out.mkdir(parents=True, exist_ok=True)
+    # a map dir holds one run: a previous run's outputs must not be scored as this one's
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
     (out / "config.json").write_text(json.dumps(config, indent=1) + "\n")
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
@@ -255,6 +261,9 @@ def score(args: argparse.Namespace) -> None:
         name = summary.get("recording") or run_dir.name.removesuffix("_jetson")
         if name not in RECORDINGS:
             logger.info(f"{run_dir}: not a known recording, skipped")
+            continue
+        if summary.get("returncode", 0) != 0:
+            logger.warning(f"{run_dir}: pgo-eval exited {summary['returncode']}, not scored")
             continue
         command = summary.get("command", [])
         db = overrides.get(name) or (

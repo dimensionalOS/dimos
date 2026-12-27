@@ -65,7 +65,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here.
-include = ["dimos/**/*.py", "dimos/**/*.pyi", "dimos/**/*.html"]
+include = ["dimos/**/*.py", "dimos/**/*.pyi", "dimos/**/*.html", "dimos/**/*.json"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
 [tool.deptry]

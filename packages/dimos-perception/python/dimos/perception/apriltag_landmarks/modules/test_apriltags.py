@@ -30,7 +30,7 @@ from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
-from dimos.perception.apriltag_landmarks.module import AprilTags
+from dimos.perception.apriltag_landmarks.modules.apriltags import AprilTags
 from dimos.perception.apriltag_landmarks.sighting_clusterer import SightingClustering
 from dimos.protocol.tf.tf import MultiTBuffer
 
