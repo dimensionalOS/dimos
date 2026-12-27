@@ -162,13 +162,13 @@ pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec
 impl GscPgo {
     /// Commonality's passes, committed loops, wall seconds, and each judged loop's wall seconds (`closure_commonality`).
     pub fn commonality_stats(&self) -> (usize, usize, f64, &[f32], &[u32]) {
-        let c = &self.commonality;
+        let commonality = &self.commonality;
         (
-            c.passes,
-            c.committed_total,
-            c.seconds,
-            &c.call_seconds,
-            &c.call_buffer,
+            commonality.passes,
+            commonality.committed_total,
+            commonality.seconds,
+            &commonality.call_seconds,
+            &commonality.call_buffer,
         )
     }
     /// Keyframe `k`'s odometry path length from the first keyframe (m).

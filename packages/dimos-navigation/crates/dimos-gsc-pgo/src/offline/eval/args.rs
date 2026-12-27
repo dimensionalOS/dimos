@@ -285,22 +285,43 @@ pub(crate) fn load_config(
     }
     let mut config: EvalConfig =
         serde_json::from_value(overlay).map_err(|e| format!("config: {e}"))?;
-    let k = config.odometry_error_estimate_scale;
-    let c = &mut config.pgo;
+    let error_estimate_scale = config.odometry_error_estimate_scale;
+    let pgo_config = &mut config.pgo;
     for term in [
-        &mut c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-        &mut c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
-        &mut c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-        &mut c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
-        &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-        &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
-        &mut c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-        &mut c
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .xy_per_sqrt_m,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .xy_per_sqrt_rad,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .z_per_sqrt_m,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .z_per_sqrt_rad,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .yaw_per_sqrt_m,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .yaw_per_sqrt_rad,
+        &mut pgo_config
+            .robot_calibration
+            .odometry_error_estimate
+            .tilt_per_sqrt_m,
+        &mut pgo_config
             .robot_calibration
             .odometry_error_estimate
             .tilt_per_sqrt_rad,
     ] {
-        *term *= k;
+        *term *= error_estimate_scale;
     }
     config.pgo.validate().map_err(|e| format!("config: {e}"))?;
     Ok(config)

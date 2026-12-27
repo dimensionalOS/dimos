@@ -300,9 +300,9 @@ def live_error(
         if sel.sum() < min_live_keyframes:
             continue
         align = fit_yaw(current[sel], gt[: k + 1][sel], with_scale)
-        e = np.linalg.norm(align(current[sel]) - gt[: k + 1][sel], axis=1)
-        robot.append(e[-1])
-        whole_map.append(np.median(e))
+        errors = np.linalg.norm(align(current[sel]) - gt[: k + 1][sel], axis=1)
+        robot.append(errors[-1])
+        whole_map.append(np.median(errors))
         minute.append(int((kf["ts"][k] - kf["ts"][0]) // 60))
     robot_m, minutes = np.array(robot), np.array(minute)
     return {
@@ -437,8 +437,8 @@ def tag_spread(
             if per_tag
             else None,
             "tags": {
-                str(k): {"visits": v, "spread_m": round(s, 3)}
-                for k, (v, s) in sorted(per_tag.items())
+                str(marker_id): {"visits": visit_count, "spread_m": round(spread_m, 3)}
+                for marker_id, (visit_count, spread_m) in sorted(per_tag.items())
             },
         }
 

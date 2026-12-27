@@ -123,9 +123,9 @@ impl RangeBins {
         }
         let azimuth = q[1].atan2(q[0]) + std::f64::consts::PI;
         let elevation = (q[2] / range).clamp(-1.0, 1.0).acos();
-        let a = ((azimuth / self.step) as usize).min(self.azimuth_bins - 1);
-        let e = ((elevation / self.step) as usize).min(self.elevation_bins - 1);
-        Some((e * self.azimuth_bins + a, range))
+        let azimuth_bin = ((azimuth / self.step) as usize).min(self.azimuth_bins - 1);
+        let elevation_bin = ((elevation / self.step) as usize).min(self.elevation_bins - 1);
+        Some((elevation_bin * self.azimuth_bins + azimuth_bin, range))
     }
 }
 

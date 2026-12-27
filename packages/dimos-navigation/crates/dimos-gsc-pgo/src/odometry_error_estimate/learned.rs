@@ -31,22 +31,44 @@ impl GscPgo {
             .robot_calibration
             .lidar_range
             .odometry_error_estimate_at(range_m);
-        let c = &mut self.config;
+        let config = &mut self.config;
         [
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .xy_per_sqrt_m,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .xy_per_sqrt_rad,
         ] = xy;
         [
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .z_per_sqrt_m,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .z_per_sqrt_rad,
         ] = z;
         [
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .yaw_per_sqrt_m,
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .yaw_per_sqrt_rad,
         ] = yaw;
         [
-            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-            c.robot_calibration
+            config
+                .robot_calibration
+                .odometry_error_estimate
+                .tilt_per_sqrt_m,
+            config
+                .robot_calibration
                 .odometry_error_estimate
                 .tilt_per_sqrt_rad,
         ] = tilt;

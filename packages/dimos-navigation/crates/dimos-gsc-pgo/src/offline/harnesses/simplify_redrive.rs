@@ -90,13 +90,13 @@ fn main() {
                     <= scan
                 && committed[next_closure]["source_id"].as_u64().unwrap() as usize <= k
             {
-                let e = &committed[next_closure];
+                let closure = &committed[next_closure];
                 pgo.commit_closure(
-                    e["source_id"].as_u64().unwrap() as usize,
-                    e["target_id"].as_u64().unwrap() as usize,
-                    serde_json::from_value(e["rotation"].clone()).unwrap(),
-                    serde_json::from_value(e["translation"].clone()).unwrap(),
-                    e["score"].as_f64().unwrap(),
+                    closure["source_id"].as_u64().unwrap() as usize,
+                    closure["target_id"].as_u64().unwrap() as usize,
+                    serde_json::from_value(closure["rotation"].clone()).unwrap(),
+                    serde_json::from_value(closure["translation"].clone()).unwrap(),
+                    closure["score"].as_f64().unwrap(),
                 );
                 next_closure += 1;
             }

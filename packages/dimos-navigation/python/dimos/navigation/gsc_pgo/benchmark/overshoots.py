@@ -33,12 +33,15 @@ def summary(records: list[dict[str, Any]], worst: int) -> dict[str, Any]:
     """Per-stage counts, the summed wait, and the `worst` records by wait (then by measured / spanned)."""
     ranked = sorted(
         records,
-        key=lambda r: (r["wait_s"], r["measured_s"] / max(r["spanned_s"], 1e-12)),
+        key=lambda record: (
+            record["wait_s"],
+            record["measured_s"] / max(record["spanned_s"], 1e-12),
+        ),
         reverse=True,
     )
     return {
-        "per_stage": dict(Counter(r["stage"] for r in records)),
-        "wait_s": round(sum(r["wait_s"] for r in records), 3),
+        "per_stage": dict(Counter(record["stage"] for record in records)),
+        "wait_s": round(sum(record["wait_s"] for record in records), 3),
         "worst": ranked[:worst],
     }
 
@@ -59,7 +62,10 @@ def print_report(scores: dict[str, Any]) -> None:
         report = scores[key].get("overshoot_records")
         if report is None:
             continue
-        stages = ", ".join(f"{s} {n}" for s, n in sorted(report["per_stage"].items())) or "none"
+        stages = (
+            ", ".join(f"{stage} {count}" for stage, count in sorted(report["per_stage"].items()))
+            or "none"
+        )
         print(f"{key}: overshoots {stages}; waited {report['wait_s']} s")
         for record in report["worst"]:
             print(f"    {describe(record)}")

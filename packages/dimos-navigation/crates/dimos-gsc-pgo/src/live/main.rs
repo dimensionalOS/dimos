@@ -288,14 +288,18 @@ impl GscPgoModule {
             let v = t.translation();
             [v.x, v.y, v.z]
         };
-        let c = &msg.pose.covariance;
+        let pose_covariance = &msg.pose.covariance;
         let covariance = [
-            [c[0], c[1], c[2]],
-            [c[6], c[7], c[8]],
-            [c[12], c[13], c[14]],
+            [pose_covariance[0], pose_covariance[1], pose_covariance[2]],
+            [pose_covariance[6], pose_covariance[7], pose_covariance[8]],
+            [
+                pose_covariance[12],
+                pose_covariance[13],
+                pose_covariance[14],
+            ],
         ];
-        let p = &msg.pose.pose.position;
-        let position = [p.x, p.y, p.z];
+        let pose_position = &msg.pose.pose.position;
+        let position = [pose_position.x, pose_position.y, pose_position.z];
         if !position
             .iter()
             .chain(covariance.iter().flatten())
@@ -321,13 +325,13 @@ impl GscPgoModule {
         let ts = msg.ts;
         let sensor = &msg.frame_id;
         let body = &self.config.body_frame;
-        let p = msg.position;
+        let sighting_position = msg.position;
         let [qx, qy, qz, qw] = msg.orientation_xyzw;
-        let c = &msg.covariance;
+        let sighting_covariance = &msg.covariance;
         // the covariance is already (rotation, position), as the pose graph wants its information, zero where unknown
         let mut information: [[f64; 6]; 6] =
             dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|i| {
-                std::array::from_fn(|j| c[6 * i + j])
+                std::array::from_fn(|j| sighting_covariance[6 * i + j])
             }));
         let norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
         let seen: Mat3 = if norm > 0.0 {
@@ -343,7 +347,7 @@ impl GscPgoModule {
             mat3::identity()
         };
         let mut mount = mat3::identity();
-        let (mut rotation, mut position) = (seen, p);
+        let (mut rotation, mut position) = (seen, sighting_position);
         if !sensor.is_empty() && sensor != body {
             // no mount tf: drop rather than bias the map
             let Some(t) = self.tf.lookup(body, sensor).at(ts).get() else {
@@ -357,7 +361,7 @@ impl GscPgoModule {
         }
         // the residual in the pose graph's terms is A times the message's, A = diag(seen^T, mount), so I <- A I A^T
         let seen_t = mat3::transpose(&seen);
-        let a = |i: usize, k: usize| match (i < 3, k < 3) {
+        let to_graph_terms = |i: usize, k: usize| match (i < 3, k < 3) {
             (true, true) => seen_t[i][k],
             (false, false) => mount[i - 3][k - 3],
             _ => 0.0,
@@ -366,7 +370,7 @@ impl GscPgoModule {
             std::array::from_fn(|j| {
                 (0..6)
                     .flat_map(|k| (0..6).map(move |l| (k, l)))
-                    .map(|(k, l)| a(i, k) * information[k][l] * a(j, l))
+                    .map(|(k, l)| to_graph_terms(i, k) * information[k][l] * to_graph_terms(j, l))
                     .sum()
             })
         });

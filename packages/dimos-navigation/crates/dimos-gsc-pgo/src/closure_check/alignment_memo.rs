@@ -108,12 +108,12 @@ pub(crate) fn target_from_world((rotation, position): (&Mat3, &Vec3)) -> Mat6 {
 
 /// An ICP result as cached: converged, rotation (row-major), translation, fitness, overlap.
 pub fn encode_icp(icp: &IcpResult) -> Vec<f64> {
-    let mut v = vec![icp.converged as u8 as f64];
-    v.extend(icp.rotation.iter().flatten());
-    v.extend(icp.translation);
-    v.push(icp.fitness);
-    v.push(icp.overlap);
-    v
+    let mut record = vec![icp.converged as u8 as f64];
+    record.extend(icp.rotation.iter().flatten());
+    record.extend(icp.translation);
+    record.push(icp.fitness);
+    record.push(icp.overlap);
+    record
 }
 
 /// Where `encode_icp_logged` puts the iterations, after `encode_icp`'s 15 values.
@@ -136,16 +136,16 @@ pub const ICP_LOGGED_LEN: usize = INDEPENDENT_AT + 1;
 
 /// `encode_icp` followed by iterations, stop reason, target points, information and independent points (`decode_icp` reads either).
 pub fn encode_icp_logged(icp: &IcpResult) -> Vec<f64> {
-    let mut v = encode_icp(icp);
-    v.push(icp.iterations as f64);
-    v.push(icp.stop.code() as f64);
-    v.push(icp.target_points as f64);
+    let mut record = encode_icp(icp);
+    record.push(icp.iterations as f64);
+    record.push(icp.stop.code() as f64);
+    record.push(icp.target_points as f64);
     match &icp.information {
-        Some(information) => v.extend(information.iter().flatten()),
-        None => v.extend([f64::NAN; 36]),
+        Some(information) => record.extend(information.iter().flatten()),
+        None => record.extend([f64::NAN; 36]),
     }
-    v.push(icp.independent as f64);
-    v
+    record.push(icp.independent as f64);
+    record
 }
 
 pub fn decode_icp(v: &[f64]) -> IcpResult {
@@ -183,11 +183,13 @@ mod relative_icp_tests {
 
     fn rot(axis: Vec3, angle: f64) -> Mat3 {
         let n = mat3::norm(&axis);
-        let k = mat3::skew(&mat3::scale(&axis, 1.0 / n));
-        let k2 = mat3::mat_mul(&k, &k);
+        let skew = mat3::skew(&mat3::scale(&axis, 1.0 / n));
+        let skew_squared = mat3::mat_mul(&skew, &skew);
         std::array::from_fn(|i| {
             std::array::from_fn(|j| {
-                (i == j) as u8 as f64 + angle.sin() * k[i][j] + (1.0 - angle.cos()) * k2[i][j]
+                (i == j) as u8 as f64
+                    + angle.sin() * skew[i][j]
+                    + (1.0 - angle.cos()) * skew_squared[i][j]
             })
         })
     }

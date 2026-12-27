@@ -218,10 +218,10 @@ fn main() {
             chain.previous = Some((n, solution));
         }
     }
-    let median = |v: &[f64]| {
-        let mut v = v.to_vec();
-        v.sort_by(f64::total_cmp);
-        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    let median = |values: &[f64]| {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
     };
     for (way, name) in ["odometry", "poses"].iter().enumerate() {
         let chain = &chains[way];
