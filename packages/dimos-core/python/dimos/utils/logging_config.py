@@ -44,6 +44,28 @@ _STARTUP_LOG_FILE: tuple[Path, int] | None = None
 
 _RUN_LOG_DIR: Path | None = None
 
+_CONSOLE_OFF = False
+
+
+class _ConsoleHandler(logging.StreamHandler):  # type: ignore[type-arg]
+    """Prints the records of a dimOS logger."""
+
+
+def turn_console_off() -> None:
+    """Stop printing log records in this process, also those of loggers created later.
+
+    Handlers of other libraries stay. Their records are not in the log file.
+    """
+    global _CONSOLE_OFF
+    _CONSOLE_OFF = True
+    for name in list(logging.Logger.manager.loggerDict):
+        stdlib_logger = logging.getLogger(name)
+        stdlib_logger.handlers = [
+            handler
+            for handler in stdlib_logger.handlers
+            if not isinstance(handler, _ConsoleHandler)
+        ]
+
 
 def set_run_log_dir(log_dir: str | Path) -> None:
     """Set per-run log directory. Call BEFORE build(blueprint).
@@ -369,14 +391,15 @@ def setup_logger(*, level: int | None = None) -> Any:
     stdlib_logger.setLevel(level)
     stdlib_logger.propagate = False
 
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(level)
-    console_formatter = structlog.stdlib.ProcessorFormatter(
-        processor=_compact_console_processor,
-    )
+    if not _CONSOLE_OFF:
+        console_handler = _ConsoleHandler(sys.stdout)
+        console_handler.setLevel(level)
+        console_formatter = structlog.stdlib.ProcessorFormatter(
+            processor=_compact_console_processor,
+        )
 
-    console_handler.setFormatter(console_formatter)
-    stdlib_logger.addHandler(console_handler)
+        console_handler.setFormatter(console_formatter)
+        stdlib_logger.addHandler(console_handler)
 
     file_handler = _file_handler(log_file_path)
     file_handler.setLevel(level)

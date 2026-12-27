@@ -80,6 +80,7 @@ def host_setup(tmp_path: Path, mocker: MockerFixture) -> dict[str, Any]:
     mocker.patch("dimos.hosted.daemon.multiprocessing.get_context", return_value=context)
     tree = mocker.patch("dimos.hosted.daemon.psutil.Process")
     tree.return_value.children.return_value = []
+    prune = mocker.patch("dimos.hosted.daemon.prune_logs_in_background")
 
     fragment = HostFragment("run-1", "host-1", "revision-1", b"serialized blueprint")
     daemon = HostDaemon(
@@ -96,6 +97,7 @@ def host_setup(tmp_path: Path, mocker: MockerFixture) -> dict[str, Any]:
         "context": context,
         "ready": ready,
         "tree": tree,
+        "prune": prune,
     }
 
 
@@ -260,6 +262,14 @@ def test_status_marks_an_exited_process_failed(host_setup: dict[str, Any]) -> No
     assert daemon.status(fragment.run_id).state == "absent"
     host_setup["process"].exitcode = None
     assert daemon.start(fragment).state == "running"
+
+
+def test_a_started_fragment_prunes_the_log_folder_of_the_host(
+    host_setup: dict[str, Any], tmp_path: Path
+) -> None:
+    host_setup["daemon"].start(host_setup["fragment"])
+
+    host_setup["prune"].assert_called_once_with(tmp_path)
 
 
 def test_start_reports_child_failure(host_setup: dict[str, Any]) -> None:

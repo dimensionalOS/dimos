@@ -59,12 +59,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The G1 and the Go2 over DDS with the SDK of Unitree. cyclonedds has no wheel for every
-# Python and then builds against the CycloneDDS C library.
+# The Unitree SDK for the G1 and Go2 over DDS. Linux arm64 needs a CycloneDDS source build.
 dds = [
     # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
     "unitree-sdk2py-dimos>=1.0.4",
-    "cyclonedds>=11.1.0",
+    "cyclonedds>=11.1.1",
 ]
 # The whole-body policy of the G1 (control/tasks/g1_groot_wbc_task) and the learned gaits of
 # the simulated Go2 (simulation/go2_sim). Not a requirement: onnxruntime and onnxruntime-gpu

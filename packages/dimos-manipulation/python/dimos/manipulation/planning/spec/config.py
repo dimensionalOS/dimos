@@ -35,7 +35,8 @@ class RobotModelConfig(ModuleConfig):
 
     Attributes:
         model: Portable robot model loaded by backend adapters
-        srdf_path: Optional path to SRDF file containing planning group definitions
+        srdf_path: Optional path to an SRDF file whose disabled collision pairs the
+            RoboPlan world adds to its collision exclusions
         base_pose: Placement transform for the model's base link in the world.
         joint_names: Ordered list of controllable joints in the canonical model
             namespace. This is not a planning group.

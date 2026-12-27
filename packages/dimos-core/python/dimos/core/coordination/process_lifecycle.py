@@ -29,12 +29,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
 
 import psutil
 
+from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -63,15 +65,26 @@ def _iter_matching_processes(
     return matches
 
 
+def has_run_processes(run_id: str) -> bool:
+    """Whether any live processes still carry the old run's environment tag."""
+    return any(
+        is_pid_alive(proc.pid)
+        for proc in _iter_matching_processes(run_id, frozenset({os.getpid()}))
+    )
+
+
 def kill_run_processes(
     run_id: str,
     *,
     exclude_pids: Iterable[int] = (),
-    term_timeout: float = 2.0,
+    term_timeout: float = WORKER_SHUTDOWN_TIMEOUT,
     kill_timeout: float = 1.0,
     env_var: str = DIMOS_RUN_ID_ENV,
 ) -> int:
-    """Terminate every process tagged with `env_var == run_id`."""
+    """Terminate every process tagged with `env_var == run_id`.
+
+    A worker stops its modules on SIGTERM, so it gets the time that a shutdown gives it.
+    """
     excluded = frozenset({os.getpid(), *exclude_pids})
     targets = _iter_matching_processes(run_id, excluded, env_var=env_var)
     if not targets:
@@ -143,6 +156,26 @@ def is_pid_alive(pid: int) -> bool:
         return False
     except psutil.AccessDenied:
         return True
+
+
+def process_identity(pid: int) -> str | None:
+    """A value that still names one process after the OS gave its PID to another one.
+
+    None if the process is gone or cannot be read.
+    """
+    try:
+        if sys.platform == "linux":
+            # Not the wall-clock start time: it is computed from the boot time,
+            # which moves when the clock is stepped.
+            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            # Bytes, because the kernel can cut the command name inside a character.
+            stat = Path(f"/proc/{pid}/stat").read_bytes()
+            # The fields after the command name, which may hold spaces and
+            # parentheses. The 20th is the start time in clock ticks since boot.
+            return f"{boot_id}:{stat.rpartition(b')')[2].split()[19].decode()}"
+        return str(psutil.Process(pid).create_time())
+    except (OSError, psutil.Error):
+        return None
 
 
 def wait_for_pid_exit(pid: int, poll_interval: float = 0.5) -> None:

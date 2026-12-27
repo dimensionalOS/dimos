@@ -55,8 +55,8 @@ A file belongs to the package whose folder holds it, and a package requires what
     `subcommands/` for CLI commands, `msgs/` for the classes generated from the package's
     `.lcm` files. Existing code stays where it is and is on a list of exceptions that only
     shrinks.
-14. Generated code is not committed. The message classes are written when a package is built
-    or installed.
+14. Leave generated message classes out of Git. The build or install step creates them.
+    Commit changes to the generated [registry](#the-registry) with the source that requires them.
 
 The [layout check](/packages/app/python/dimos/codebase_checks/test_package_layout.py) enforces rules 11 and 12
 for everything below `packages/`. The [role folder check](#role-folders) enforces rule 13
