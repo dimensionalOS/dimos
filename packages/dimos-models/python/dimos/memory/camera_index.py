@@ -21,6 +21,7 @@ from contextlib import ExitStack, closing
 from hashlib import sha256
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import sqlite3
 import sys
@@ -39,32 +40,54 @@ from dimos.memory.vectorstore.sqlite import SqliteVectorStore
 from dimos.models.embedding.clip import CLIPModel
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
+MODEL = "openai/clip-vit-base-patch32"
+
 
 class CameraIndex:
-    def __init__(self, db: sqlite3.Connection, vectors: SqliteVectorStore, model: CLIPModel):
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        vectors: SqliteVectorStore,
+        model: CLIPModel,
+        model_id: str = MODEL,
+    ):
         self.db = db
         self.vectors = vectors
         self.model = model
+        self.model_id = model_id
         self.search: Search | None = None
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS source(path TEXT PRIMARY KEY, cursor INTEGER, complete INTEGER);
-            CREATE TABLE IF NOT EXISTS image(id INTEGER PRIMARY KEY, digest BLOB UNIQUE);
-            CREATE TABLE IF NOT EXISTS frame(
-                path TEXT, ordinal INTEGER, ts REAL, image INTEGER,
-                PRIMARY KEY(path,ordinal)) WITHOUT ROWID;
-        """)
-        # vec0 remembers table creation even if the first batch rolls back.
-        # Create the two CLIP ViT-B/32 tables outside the batch transaction.
-        for stream in (CENTER, FULL):
-            vectors._ensure_table(stream, 512)
-        self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        # Commit the whole schema before the first batch, even if that batch rolls back.
+        with db:
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS source(path TEXT PRIMARY KEY, cursor INTEGER, complete INTEGER);
+                CREATE TABLE IF NOT EXISTS image(id INTEGER PRIMARY KEY, digest BLOB UNIQUE);
+                CREATE TABLE IF NOT EXISTS frame(
+                    path TEXT, ordinal INTEGER, ts REAL, image INTEGER,
+                    PRIMARY KEY(path,ordinal)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS checkpoint(model TEXT);
+            """)
+            for stream in (CENTER, FULL):
+                vectors._ensure_table(stream, 512)
+
+    def check_model(self, *, bind: bool = False, planning: bool = False) -> None:
+        saved = self.db.execute("SELECT model FROM checkpoint").fetchone()
+        if saved == (self.model_id,):
+            return
+        # With an evicted cache, ask for download consent before checking the revision.
+        if planning and self.model_id == MODEL and saved and saved[0].startswith(MODEL + "@"):
+            return
+        if saved or self.db.execute("SELECT 1 FROM image LIMIT 1").fetchone():
+            raise ValueError("Unknown or different CLIP model. Choose a new camera index.")
+        if bind:
+            self.db.execute("INSERT INTO checkpoint VALUES (?)", (self.model_id,))
 
     def progress(self, key: str) -> tuple[int, bool]:
-        return self.db.execute(
-            "SELECT cursor,complete FROM source WHERE path=?", (key,)
-        ).fetchone() or (0, False)
+        row = self.db.execute("SELECT cursor,complete FROM source WHERE path=?", (key,)).fetchone()
+        return (row[0], bool(row[1])) if row else (0, False)
 
     def plan(self, keys: list[str]) -> dict[str, Any]:
+        self.check_model(planning=True)
         progress = [self.progress(key) for key in keys]
         empty = [
             key
@@ -79,11 +102,15 @@ class CameraIndex:
     ) -> None:
         self.search = None
         with self.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.check_model(bind=True)
             if self.progress(key) != (offset, False):
                 raise ValueError("Recording changed. Refresh the search.")
             pending: list[Observation[Image]] = []
             rows = []
-            for i, (ts, encoded) in enumerate(frames, offset):
+            for ordinal, (ts, encoded) in enumerate(frames, offset):
+                if not math.isfinite(ts):
+                    raise ValueError("Expected a finite frame timestamp")
                 if not encoded:
                     continue
                 data = b64decode(encoded, validate=True)
@@ -105,7 +132,7 @@ class CameraIndex:
                     if image_id is None:
                         raise RuntimeError("Missing image rowid")
                     pending.append(Observation(id=image_id, ts=ts, _data=image))
-                rows.append((key, i, ts, image_id))
+                rows.append((key, ordinal, ts, image_id))
             # Keep the standard CLIP input and the full field of view for objects near the edges.
             for name in (CENTER, FULL):
                 inputs = (
@@ -127,12 +154,10 @@ class CameraIndex:
     def ask(
         self, keys: list[str], question: str, offset: int, recordings: dict[str, str] | None = None
     ) -> dict[str, Any]:
+        self.check_model()
         if self.search is None or self.search.keys != keys:
             self.search = Search(self, keys, recordings)
         return self.search.ask(question, offset)
-
-
-MODEL = "openai/clip-vit-base-patch32"
 
 
 def cached_clip() -> Path | None:
@@ -147,21 +172,36 @@ def cached_clip() -> Path | None:
     return None
 
 
+def checkpoint_id(folder: Path | None, snapshot: Path | None) -> str:
+    """A local checkpoint can be replaced in place, including its processor."""
+    if folder is None:
+        return f"{MODEL}@{snapshot.name}" if snapshot else MODEL
+    digest = sha256(str(folder.resolve()).encode())
+    for path in sorted(folder.iterdir()):
+        if path.suffix in {".safetensors", ".bin", ".json", ".txt"} and path.is_file():
+            digest.update(path.name.encode())
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+    return digest.hexdigest()
+
+
 def run(index: Path, model_dir: Path | None) -> None:
     if index.suffix != ".sqlite" or index.is_symlink():
         raise ValueError("Choose a separate .sqlite index")
     if index.exists() and index.stat().st_size:
-        with closing(
-            sqlite3.connect(index.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
-        ) as check:
+        with closing(sqlite3.connect(index.resolve().as_uri() + "?mode=ro", uri=True)) as check:
             names = {row[0] for row in check.execute("SELECT name FROM sqlite_master")}
-            if "_streams" in names or not {"source", "image", "frame"}.issubset(names):
+            # A worker interrupted after switching to WAL can leave just the header.
+            empty_wal = not names and check.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            if "_streams" in names or (not empty_wal and not {"source", "image", "frame"} <= names):
                 raise ValueError("Refusing to write to a file that is not a camera index")
     torch.set_num_threads(2)
     local = model_dir or cached_clip()
     cleanup, db = open_disposable_sqlite_connection(index)
     with cleanup, SqliteVectorStore(conn=db) as vectors, ExitStack() as stack:
-        store = CameraIndex(db, vectors, CLIPModel(model_name=str(local) if local else MODEL))
+        model = CLIPModel(model_name=str(local) if local else MODEL)
+        store = CameraIndex(db, vectors, model, checkpoint_id(model_dir, local))
         ready = False
         for line in sys.stdin:
             try:
@@ -175,6 +215,8 @@ def run(index: Path, model_dir: Path | None) -> None:
                 else:
                     if not ready:
                         stack.enter_context(store.model)
+                        if local is None:
+                            store.model_id = checkpoint_id(None, cached_clip())
                         ready = True
                     if "frames" in request:
                         store.append(**request)

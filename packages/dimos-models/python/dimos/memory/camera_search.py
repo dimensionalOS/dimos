@@ -77,20 +77,20 @@ class Search:
         hits = []
         # Suppress repeated views globally, then adjacent frames within each recording.
         for _ in range(offset + PAGE + 1):
-            i = int(scores.argmax())
-            if not np.isfinite(scores[i]):
+            peak = int(scores.argmax())
+            if not np.isfinite(scores[peak]):
                 break
-            similarity = self.full @ self.full[i]
+            similarity = self.full @ self.full[peak]
             group = np.flatnonzero((similarity >= 0.96) & np.isfinite(scores))
             others = len(set(self.files[group])) - 1
-            best = group if others else group[scores[group] == scores[i]]
+            best = group if others else group[scores[group] == scores[peak]]
             representative = int(best[self.times[best].argmax()])
             # Also suppress neighbors of the displayed view if the newest sample displaced the peak.
-            if representative != i:
-                i = representative
-                similarity = np.maximum(similarity, self.full @ self.full[i])
-            path, ts = self.paths[i], float(self.times[i])
+            if representative != peak:
+                similarity = np.maximum(similarity, self.full @ self.full[representative])
+            path, ts = self.paths[representative], float(self.times[representative])
             hits.append(dict(key=path, ts=ts, others=others))
             scores[similarity >= 0.92] = -np.inf
-            scores[(self.files == self.files[i]) & (np.abs(self.times - ts) <= 1.5)] = -np.inf
+            same_file = self.files == self.files[representative]
+            scores[same_file & (np.abs(self.times - ts) <= 1.5)] = -np.inf
         return dict(text=text, hits=hits[offset : offset + PAGE], more=len(hits) > offset + PAGE)

@@ -61,8 +61,10 @@ def test_resume_after_partial_embedding(tmp_path):
             index.ask(["a"], "red chair", 0)
     with opened(sidecar, model) as index:
         assert index.progress("a") == (2, False)
+        assert index.plan(["a"])["progress"][0][1] is False
         index.append("a", 2, batch, True)
         assert index.progress("a") == (4, True)
+        assert index.plan(["a"])["progress"][0][1] is True
         assert [h["ts"] for h in index.ask(["a"], "Where's the chair?", 0)["hits"]] == [120]
         model.embed_text.assert_called_once_with("Where's the chair?")
         with pytest.raises(ValueError, match="changed"):
@@ -108,6 +110,94 @@ def test_first_batch_rollback_can_retry_in_same_worker(tmp_path):
         assert page["hits"][0]["others"] == 0
 
 
+def test_nonfinite_timestamp_rolls_back_batch(tmp_path):
+    model = Mock(spec=CLIPModel)
+    model.embed.return_value = Embedding(np.eye(1, 512, dtype=np.float32)[0])
+    with opened(tmp_path / "index.sqlite", model) as index:
+        with pytest.raises(ValueError, match="finite"):
+            index.append("a", 0, [(1, picture("red")), (float("inf"), picture("red"))], True)
+        assert index.progress("a") == (0, False)
+        assert index.db.execute("SELECT count(*) FROM image").fetchone() == (0,)
+
+
+@pytest.fixture
+def worker(tmp_path, monkeypatch, capsys):
+    def send(folder=None, **body):
+        monkeypatch.setattr("sys.stdin", StringIO(json.dumps(body)))
+        run(tmp_path / "index.sqlite", folder)
+        return json.loads(capsys.readouterr().out)
+
+    return send
+
+
+def test_reopen_before_first_checkpoint(tmp_path, worker):
+    path = tmp_path / "index.sqlite"
+    with closing(sqlite3.connect(path)) as reader:
+        reader.execute("PRAGMA journal_mode=WAL")
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM sqlite_master").fetchall()  # keep the schema in the WAL
+        with opened(path, Mock(spec=CLIPModel)) as index:
+            index.append("a", 0, [(1, "")], True)
+            with patch("dimos.memory.camera_index.cached_clip", return_value=None):
+                assert worker(plan=["a"])["progress"] == [[1, True]]
+
+
+def test_interrupted_schema_can_retry(tmp_path, worker):
+    def interrupt(op, name, *_):
+        if op == sqlite3.SQLITE_CREATE_TABLE and name == "frame":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    path = tmp_path / "index.sqlite"
+    cleanup, db = open_disposable_sqlite_connection(path)
+    with cleanup, SqliteVectorStore(conn=db) as vectors:
+        db.set_authorizer(interrupt)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            CameraIndex(db, vectors, Mock(spec=CLIPModel))
+        assert db.execute("SELECT name FROM sqlite_master").fetchall() == []
+    assert worker(tmp_path, plan=["a"])["progress"] == [[0, False]]
+
+
+def test_worker_rejects_another_checkpoint(tmp_path, worker):
+    weights = tmp_path / "model.safetensors"
+    weights.write_bytes(b"first")
+    batch = dict(key="a", offset=0, frames=[[1, picture("red")]], complete=True)
+    with (
+        patch("dimos.memory.camera_index.cached_clip", return_value=None),
+        patch("dimos.memory.camera_index.CLIPModel") as model,
+    ):
+        vector = Embedding(np.eye(1, 512, dtype=np.float32)[0])
+        model.return_value.embed.side_effect = [RuntimeError("interrupted"), vector, vector]
+        assert worker(**batch)["error"] == "interrupted"
+        assert worker(tmp_path, **batch) == {}
+        assert worker(tmp_path, plan=["a"])["progress"] == [[1, True]]
+        assert "model" in worker(plan=["a"])["error"]
+        assert "model" in worker(keys=["a"], question="red", offset=0)["error"]
+        assert "model" in worker(**dict(batch, key="b"))["error"]
+        other = tmp_path / "other"
+        other.mkdir()
+        assert "model" in worker(other, plan=["a"])["error"]
+        weights.write_bytes(b"other")
+        assert "model" in worker(tmp_path, plan=["a"])["error"]
+        with closing(sqlite3.connect(tmp_path / "index.sqlite")) as db:
+            db.execute("DROP TABLE checkpoint")  # old indexes did not record the model
+        assert "model" in worker(plan=["a"])["error"]
+
+
+def test_first_download_pins_the_cached_revision(tmp_path, worker):
+    snapshot = tmp_path / "revision"
+    with (
+        patch("dimos.memory.camera_index.cached_clip") as cache,
+        patch("dimos.memory.camera_index.CLIPModel"),
+    ):
+        cache.side_effect = [None, snapshot, snapshot, None, tmp_path / "new"]
+        assert worker(key="a", offset=0, frames=[], complete=True) == {}
+        for cached in (True, False):
+            reply = worker(plan=["a"])
+            assert reply["cached"] is cached and reply["progress"] == [[0, True]]
+        assert "model" in worker(plan=["a"])["error"]
+
+
 def test_full_index_is_a_worker_error(tmp_path, monkeypatch, capsys):
     def full_index(self, frames):
         # Force SQLITE_FULL on this connection without filling the disk.
@@ -141,12 +231,14 @@ def test_latest_view_pagination_and_removal(tmp_path):
     model.embed_text.return_value = Embedding(first[0])
     with opened(tmp_path / "index.sqlite", model) as index:
         keys = ["a", "b", "c"]
-        for f, path in enumerate(keys):
+        for file_index, path in enumerate(keys):
             index.db.execute("INSERT INTO source VALUES (?,50,1)", (path,))
-            for i in range(50) if f == 0 else [49 + f]:
-                index.db.execute("INSERT INTO frame VALUES (?,?,?,?)", (str(path), i, i * 3, i + 1))
+            for ordinal in range(50) if file_index == 0 else [49 + file_index]:
+                index.db.execute(
+                    "INSERT INTO frame VALUES (?,?,?,?)", (path, ordinal, ordinal * 3, ordinal + 1)
+                )
                 for stream in (CENTER, FULL):
-                    index.vectors.put(stream, i + 1, Embedding(first[i]))
+                    index.vectors.put(stream, ordinal + 1, Embedding(first[ordinal]))
         pages = [index.ask(keys, "desk", offset) for offset in (0, 24, 48)]
         assert [len(p["hits"]) for p in pages] == [24, 24, 2]
         assert [p["more"] for p in pages] == [True, True, False]
