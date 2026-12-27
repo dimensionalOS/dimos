@@ -393,6 +393,8 @@ fn run() -> Result<(), String> {
                             break Some(next);
                         }
                         if queued.1 {
+                            // a finishing job's wake takes this lock, so it is released before waiting on jobs
+                            drop(queued);
                             // with a stationary tail the robot keeps running (below); without one, the old end
                             if args.stationary_tail_s <= 0.0 {
                                 pgo.land_remaining_closure_search();

@@ -294,6 +294,8 @@ pub struct Config {
     pub closure_icp_max_iterations: u64,
     /// Chance GNC keeps a closure whose error is as its covariance states (also sets Huber, PCM and same-place cutoffs); 0.95 is 0.0.6's, GTSAM's is 0.99.
     pub closure_gnc_inlier_probability: f64,
+    /// GNC's μ growth per round (GTSAM's lambdaStep); larger rounds finish sooner but can keep a wrong closure (2 kept one on huge_l1).
+    pub closure_gnc_mu_growth: f64,
     /// Prior chance a landmark sighting is real, for one whose sender leaves `inlier_probability` unset (GNC cutoff, consistency check).
     pub landmark_inlier_probability: f64,
     /// Graph change heat (`schedule::heat`): a solve moving the pose by jump m publishes only while jump x heat < this (m^2); hand-picked on huge_l1.
@@ -397,6 +399,12 @@ impl Config {
         }
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
+        }
+        if !(self.closure_gnc_mu_growth > 1.0) {
+            return Err(format!(
+                "closure_gnc_mu_growth must be > 1 (got {})",
+                self.closure_gnc_mu_growth
+            ));
         }
         if !(self.relocalization_separation_m >= 0.0) {
             return Err(format!(
@@ -591,6 +599,7 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
+            closure_gnc_mu_growth: 1.4,
             landmark_inlier_probability: 0.9999,
             graph_change_heat_limit_m2: 100.0,
             graph_change_heat_decay_per_scan: 0.99,

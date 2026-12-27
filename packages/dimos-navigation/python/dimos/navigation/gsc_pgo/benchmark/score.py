@@ -385,6 +385,10 @@ def tag_spread(
     ts = np.array([t for t, _, _ in sightings])
     keep = np.array([m not in moving for _, m, _ in sightings], bool)
     keep &= (ts >= max(odom[0, 0], kf["ts"][0])) & (ts <= min(odom[-1, 0], kf["ts"][-1]))
+    if not keep.any():
+        return {
+            name: {"mean_spread_m": None, "tags": {}} for name in ("raw", "final", "live", "belief")
+        }
     ts, marker_ids = ts[keep], [m for (_, m, _), k in zip(sightings, keep, strict=True) if k]
     camera = np.array([[p.x, p.y, p.z] for (_, _, p), k in zip(sightings, keep, strict=True) if k])
     body_rotation, body_translation = _interp(odom, ts)
@@ -502,7 +506,8 @@ def score_run(
         return out | {"gt": None}
     scaled = bool(recording.get("fit_scale"))
     found = gt_positions(recording.get("gt", []), db, kf["ts"], kf["raw"], limits.gt_span_slack_s)
-    if found is not None:
+    # a GT source whose span misses every keyframe scores like no GT
+    if found is not None and np.isfinite(found[0][:, 0]).any():
         gt, source = found
         ok = np.isfinite(gt[:, 0])
         align, scale = fit(kf["corrected"][ok, :3], gt[ok], scaled)

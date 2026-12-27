@@ -105,14 +105,14 @@ def record(
     }
 
 
-def legacy_records(a: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
+def legacy_records(run_output: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
     """A run from before timing_records: job_ratios (as measured/1), look-alike counts from closure_diagnostics, solves
     from solve.jsonl (the estimate's inputs as dispatch logged them)."""
-    rate = a["scans_processed"] / a["data_duration_s"]
+    rate = run_output["scans_processed"] / run_output["data_duration_s"]
     has_solves = (run_dir / "solve.jsonl").is_file()
     out = [
         record(kind, r, 1.0)
-        for kind, r in a["job_ratios"]
+        for kind, r in run_output["job_ratios"]
         if math.isfinite(r) and kind != COUNT and not (kind == "solve" and has_solves)
     ]
     out += [
@@ -122,7 +122,7 @@ def legacy_records(a: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
             math.nan,
             {"place_checks": d["look_alike_place_checks"]},
         )
-        for d in a["closure_diagnostics"]
+        for d in run_output["closure_diagnostics"]
         if d.get("look_alike_count_s", 0.0) > 0.0
     ]
     if has_solves:
@@ -173,14 +173,14 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
                 # a recording's other timings (<map>_jetson/) held its jobs to another file's estimates
                 if a_path.parent.name.endswith("_jetson"):
                     continue
-                a = json.loads(a_path.read_text())
+                run_output = json.loads(a_path.read_text())
                 runs[a_path.parent.name] = (
                     [
                         record(r["job"], r["measured_scans"], r["estimate_scans"], r.get("inputs"))
-                        for r in a["timing_records"]
+                        for r in run_output["timing_records"]
                     ]
-                    if "timing_records" in a
-                    else legacy_records(a, a_path.parent)
+                    if "timing_records" in run_output
+                    else legacy_records(run_output, a_path.parent)
                 )
         elif src.suffix == ".db":
             from dimos.memory.store.sqlite import SqliteStore
@@ -194,18 +194,18 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
     return {name: recs for name, recs in runs.items() if recs}
 
 
-def solve_estimate(c: dict[str, float], i: dict[str, float]) -> float:
+def solve_estimate(coefficients: dict[str, float], inputs: dict[str, float]) -> float:
     return float(
-        c["solve_scans_scale"]
-        * i["keyframes"] ** c["solve_keyframe_power"]
-        * (1 + i["closures"]) ** c["solve_closure_power"]
-        * (1 + i["rejected"]) ** c["solve_rejected_power"]
-        * (1 + i["rounds"]) ** c.get("solve_rounds_power", 1.0)
+        coefficients["solve_scans_scale"]
+        * inputs["keyframes"] ** coefficients["solve_keyframe_power"]
+        * (1 + inputs["closures"]) ** coefficients["solve_closure_power"]
+        * (1 + inputs["rejected"]) ** coefficients["solve_rejected_power"]
+        * (1 + inputs["rounds"]) ** coefficients.get("solve_rounds_power", 1.0)
     )
 
 
 def main() -> None:
-    *sources, used, new = [Path(a) for a in sys.argv[1:]]
+    *sources, used, new = [Path(argument) for argument in sys.argv[1:]]
     old = dict(json.loads(used.read_text())["deterministic_config"])
     runs = load_runs(sources)
     every = [r for recs in runs.values() for r in recs]

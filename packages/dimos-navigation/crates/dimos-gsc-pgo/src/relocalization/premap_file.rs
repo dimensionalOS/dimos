@@ -165,7 +165,7 @@ impl PremapFile {
         }
     }
 
-    /// The recording's tf tree: a .db's `tf` stream, an .mcap's LCM tf channels (`tf`, `/tf`, `/tf_static`, ...).
+    /// The recording's tf tree: a .db's `tf` stream, an .mcap's LCM tf channels (`tf`, `/tf_static`, `dimos/tf/tf2_msgs.TFMessage`, ...).
     pub fn tf(&self) -> Result<TfTree, String> {
         match self {
             PremapFile::Db(connection) => TfTree::read(connection),
@@ -173,7 +173,7 @@ impl PremapFile {
                 let ids: Vec<u16> = channels
                     .values()
                     .filter(|c| c.message_encoding == "lcm")
-                    .filter(|c| matches!(c.topic.trim_start_matches('/'), "tf" | "tf_static"))
+                    .filter(|c| matches!(stream_name(&c.topic), "tf" | "tf_static"))
                     .map(|c| c.id)
                     .collect();
                 let mut tree = TfTree::empty();
@@ -261,6 +261,16 @@ impl PremapFile {
             }
         }
         Ok(())
+    }
+}
+
+/// A channel's stream name: its topic without a leading `/`, the recorder's `dimos/` prefix or a `/<pkg>.<Type>` suffix.
+fn stream_name(topic: &str) -> &str {
+    let name = topic.trim_start_matches('/');
+    let name = name.strip_prefix("dimos/").unwrap_or(name);
+    match name.rsplit_once('/') {
+        Some((stream, message)) if message.contains('.') => stream,
+        _ => name,
     }
 }
 
@@ -367,5 +377,17 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(victim, 1);
+    }
+
+    #[test]
+    fn tf_channels_are_found_by_stream_name() {
+        for topic in ["tf", "/tf", "dimos/tf/tf2_msgs.TFMessage"] {
+            assert_eq!(stream_name(topic), "tf");
+        }
+        assert_eq!(stream_name("/tf_static"), "tf_static");
+        assert_eq!(
+            stream_name("map/office/keyframe_poses"),
+            "map/office/keyframe_poses"
+        );
     }
 }

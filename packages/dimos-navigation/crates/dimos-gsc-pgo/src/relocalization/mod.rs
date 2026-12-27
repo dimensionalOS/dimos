@@ -365,8 +365,13 @@ impl GscPgo {
                 self.judge_placed(fit, &look_alikes, time);
             }
         }
-        // a new tag sighting of a premap landmark is placement evidence too
-        let sightings = self.landmark_sightings.len();
+        // a new tag sighting of a premap landmark is placement evidence too, once odometry has reached its time
+        let scan_time = self.scan_time;
+        let sightings = self
+            .landmark_sightings
+            .iter()
+            .filter(|sighting| sighting.0 <= scan_time)
+            .count();
         let relocalization = self.relocalization.as_mut().expect("checked above");
         if relocalization.placement.is_none() && sightings != relocalization.sightings_considered {
             relocalization.sightings_considered = sightings;

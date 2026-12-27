@@ -148,8 +148,10 @@ impl ScanContextModule {
     }
 
     async fn on_premap_keyframe_count(&mut self, msg: Int32) {
+        // a count after the premap is in comes from a restarted GSC (maybe with another map): take its premap afresh
         if self.premap.is_some() {
-            return;
+            self.premap = None;
+            self.premap_arrival = PremapArrival::default();
         }
         let count = usize::try_from(msg.data).unwrap_or(0);
         self.premap_arrival.expected = Some(count);

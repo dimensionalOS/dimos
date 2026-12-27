@@ -291,9 +291,15 @@ impl Worker {
                 }),
             );
         }
-        pgo.finish();
+        let finish_moved = pgo.finish();
         pgo.overshoot_report();
         let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+        // shutdown can still move the graph (a landing solve or closure), so it goes out before the publisher stops
+        if finish_moved {
+            publisher.send(&pgo, true, last_time);
+            self.log_solve(&pgo, last_time);
+        }
+        self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
         self.log_odometry_drift(&pgo, last_time);
     }
 

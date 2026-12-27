@@ -108,7 +108,7 @@ impl GscPgo {
                 gap(a).total_cmp(&gap(b))
             })
     }
-    /// One query's candidates (all sent for it) as keyframes; matches onto the query or later are ignored.
+    /// One query's candidates (all sent for it) as keyframes; matches inside the query's own target submap or later are ignored.
     fn resolve(&self, candidates: &[ClosureCandidate]) -> Option<PlaceQuery> {
         let first = candidates.first()?;
         let query = self.keyframe_at(first.query_time)?;
@@ -117,7 +117,7 @@ impl GscPgo {
         for candidate in candidates.iter().filter(|c| c.match_time.is_finite()) {
             let Some(keyframe) = self
                 .keyframe_at(candidate.match_time)
-                .filter(|&k| k < query)
+                .filter(|&k| k < self.newest_closure_target(query))
             else {
                 continue;
             };

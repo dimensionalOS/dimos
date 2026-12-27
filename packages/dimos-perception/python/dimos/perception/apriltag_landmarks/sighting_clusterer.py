@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-# one tag observation: ts, marker_id, poses (xyz + xyzw quat), optional quality fields (sharpness, reproj_px, tag_px, speed)
+# one tag observation: ts, marker_id, poses (xyz + xyzw quat)
 Detection = dict[str, Any]
 
 
@@ -66,23 +66,12 @@ def _huber_weights(residuals: np.ndarray, delta: float) -> np.ndarray:
 def glimpse_passes(detection: Detection, gates: SightingClustering) -> str | None:
     """None when a glimpse passes every per-glimpse quality gate, else the rejection reason
     (a gate whose field the detection lacks passes)."""
-    if detection.get("sharpness") is not None and detection["sharpness"] < gates.min_sharpness:
-        return "blur"
-    if detection.get("reproj_px") is not None and detection["reproj_px"] > gates.max_reproj_px:
-        return "reproj"
-    if detection.get("tag_px") is not None and detection["tag_px"] < gates.min_tag_px:
-        return "small"
     if detection.get("t_cam_marker") is not None:
         distance, view_angle = view_quality(detection["t_cam_marker"])
         if distance > gates.max_distance_m:
             return "far"
         if view_angle > gates.max_view_angle_deg:
             return "oblique"
-    speed = detection.get("speed")
-    if speed is not None and (
-        speed[0] > gates.max_linear_speed_mps or speed[1] > gates.max_angular_speed_dps
-    ):
-        return "motion"
     return None
 
 
@@ -98,13 +87,6 @@ class SightingClustering:
     # per-glimpse gates (`glimpse_passes`)
     max_distance_m: float = 2.0  # camera-to-tag range; PnP depth error grows with range
     max_view_angle_deg: float = 60.0  # off-axis view; PnP pose flips grow toward grazing views
-    min_sharpness: float = 30.0  # Laplacian variance over the tag ROI (blur)
-    max_reproj_px: float = 3.0  # RMS solvePnP corner reprojection error
-    min_tag_px: float = 16.0  # tag side in pixels; corners get unreliable below this
-    max_linear_speed_mps: float = (
-        1.0  # robot speed; motion blur and camera/odom time skew grow with it
-    )
-    max_angular_speed_dps: float = 90.0  # robot turn rate; same reason as the linear gate
     # the same tag seen again within this long joins the open sighting, whose medoid is recomputed
     cooldown_s: float = 5.0
     # a sighting is first published once this many detections agree with its medoid
