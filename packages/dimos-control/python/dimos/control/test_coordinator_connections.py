@@ -1077,23 +1077,68 @@ def test_a_clear_that_comes_before_the_restarted_coordinator_starts_is_not_lost(
     assert restarted(rig).positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
-def test_the_tasks_are_given_nothing_while_the_estop_file_is_written_or_removed(
+def test_the_tasks_are_given_nothing_while_the_estop_file_is_removed(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
     coordinator = rig(ArmCoordinator).coordinator
+    coordinator.set_estop(True)
     locked_out: list[bool] = []
 
     def at_the_file(*args: Any, **kwargs: Any) -> None:
         # A tick, a trajectory and all else that a task is given wait for this lock.
         locked_out.append(coordinator._task_lock.locked())
 
-    mocker.patch.object(Path, "touch", side_effect=at_the_file)
     mocker.patch.object(Path, "unlink", side_effect=at_the_file)
 
-    coordinator.set_estop(True)
     coordinator.set_estop(False)
 
-    assert locked_out == [True, True]
+    assert locked_out == [True]
+
+
+def test_no_tick_starts_while_the_estop_file_is_written(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    coordinator = rig(ArmCoordinator).coordinator
+    held_back: list[bool] = []
+
+    def at_the_file(*args: Any, **kwargs: Any) -> None:
+        # A tick reads the robots under this lock before it computes a task.
+        held_back.append(coordinator._hardware_lock.locked())
+
+    mocker.patch.object(Path, "touch", side_effect=at_the_file)
+
+    coordinator.set_estop(True)
+
+    assert held_back == [True]
+
+
+def test_an_estop_is_kept_for_a_restart_while_a_task_hangs(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    arm_rig = rig(ArmCoordinator)
+    task = SendsPositions({"mock/joint1": 0.5})
+    arm_rig.coordinator.add_task(task)
+    arm_rig.report_arm(*AT_REST)
+    hanging, release = threading.Event(), threading.Event()
+
+    def hangs(state: CoordinatorState) -> None:
+        hanging.set()
+        release.wait(5.0)
+
+    mocker.patch.object(task, "compute", side_effect=hangs)
+    ticking = threading.Thread(target=arm_rig.tick)
+    stopping = threading.Thread(target=arm_rig.coordinator.set_estop, args=(True,))
+    ticking.start()
+    hung = hanging.wait(2.0)
+    stopping.start()
+    try:
+        assert hung
+        # The worker of a task that hangs is restarted, and has to come back stopped.
+        wait_until(lambda: any(run_folder.iterdir()), timeout=2.0)
+    finally:
+        release.set()
+        ticking.join(DEFAULT_THREAD_JOIN_TIMEOUT)
+        stopping.join(DEFAULT_THREAD_JOIN_TIMEOUT)
 
 
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(

@@ -632,27 +632,27 @@ class ControlCoordinator(Module):
             Exception: What a task raised. The robots are sent nothing all the
                 same, also after a restart.
         """
-        # The tick loop sends while holding this lock, so a tick already
-        # sending finishes first, and none sends after.
-        with self._hardware_lock:
-            self._estopped = True
-        # The tasks are neither ticked nor given anything until they are told: a
-        # trajectory would be taken, or run to its end, with nothing sent.
-        with self._task_lock:
-            try:
-                # Before the tasks are told: a worker that hangs or dies in the code of a
-                # task is restarted, and the coordinator in its place must be stopped too.
+        try:
+            # The tick loop sends while holding this lock, so a tick already
+            # sending finishes first, and none sends after.
+            with self._hardware_lock:
+                self._estopped = True
+                # Before the tasks are told, and without their lock: a worker that hangs
+                # or dies in the code of a task is restarted, and the coordinator in its
+                # place must be stopped too. Under this lock no tick starts, so a
+                # trajectory is not run to its end with nothing sent.
                 if file is not None:
                     file.touch()
-            except OSError as error:
-                # What a task raises here is in the log. The caller has to learn of the
-                # file: an operator would rely on the stop.
-                with suppress(Exception):
-                    self._set_tasks_estop(True)
-                raise OSError(
-                    "E-STOP is latched, but a restart of this coordinator would "
-                    f"clear it: {file} cannot be written"
-                ) from error
+        except OSError as error:
+            # What a task raises here is in the log. The caller has to learn of the
+            # file: an operator would rely on the stop.
+            with suppress(Exception), self._task_lock:
+                self._set_tasks_estop(True)
+            raise OSError(
+                "E-STOP is latched, but a restart of this coordinator would "
+                f"clear it: {file} cannot be written"
+            ) from error
+        with self._task_lock:
             self._set_tasks_estop(True)
 
     def _estop_file(self) -> Path | None:
