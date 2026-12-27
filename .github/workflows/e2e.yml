@@ -18,7 +18,7 @@ env:
 
 jobs:
   self-hosted-large-tests:
-    # DimSim navigation e2e, the self_hosted e2e under dimos/e2e_tests and the
+    # DimSim navigation e2e, the self_hosted e2e under packages/app/python/dimos/e2e_tests and the
     # memory-hungry replay tests: everything marked self_hosted_large.
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -27,7 +27,7 @@ jobs:
       TYPESAFENAVIGATIONAGENT__API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
       DIMSIM_RENDER: gpu
       # Arm faulthandler from interpreter start — before conftest is even
-      # imported — so import-time crashes are covered too. dimos/conftest.py
+      # imported — so import-time crashes are covered too. conftest.py
       # redirects it to a per-process file under $RUNNER_TEMP/pytest-crash.
       PYTHONFAULTHANDLER: "1"
     timeout-minutes: 45
@@ -78,7 +78,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            `# Compiler toolchain for the in-tree pybind11 C++ extension.` \
+            bubblewrap \
+            `# Compiler toolchain for the A* extension, which uv builds (packages/dimos-astar).` \
             build-essential \
             `# Runtime lib for opencv-python (cv2 loads libGL.so.1 on import).` \
             libgl1 \
@@ -89,10 +90,11 @@ jobs:
             libpango-1.0-0 libxcomposite1 libxdamage1 libxkbcommon0 libxrandr2 \
             `# Rerun viewer pulls in X11 keyboard bindings when DISPLAY is set.` \
             libxkbcommon-x11-0
+      - name: Check Linux namespace permissions
+        run: bwrap --ro-bind / / --unshare-uts --unshare-net --unshare-pid --proc /proc -- /bin/true
       - name: Install dependencies
-        run: uv sync --group tests-self-hosted --frozen
-      - name: Build C++ extensions in-place
-        run: uv run python setup.py build_ext --inplace
+        # See the ci.yml self-hosted-tests job.
+        run: uv sync --group tests-self-hosted --frozen --reinstall-package dimos-core
       - name: Build DimSim and install its headless Chromium
         # Without this, it gets built in the test, creating race conditions.
         run: ./bin/dimsim-prepare
@@ -107,7 +109,7 @@ jobs:
         # skip at import here (no Playwright, no PyO3 extensions).
         env:
           DISPLAY: ":0"
-        run: uv run pytest --cov=dimos/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
+        run: uv run pytest --cov=packages/ --junitxml=junit.xml -m self_hosted_large --error-for-skips
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
@@ -181,7 +183,7 @@ jobs:
         uses: actions/checkout@v7.0.1
       - name: Extract Deno version
         id: deno-version
-        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
       # No setup-deno cache here: its post step fails when DENO_DIR does not exist,
       # and nothing creates it until the builds below first run deno.
       - name: Install Deno
@@ -222,13 +224,13 @@ jobs:
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install --with-deps chromium firefox
       - name: Cockpit + SDK browser e2e
-        run: uv run pytest -m web_browser dimos/e2e_tests --no-cov
+        run: uv run pytest -m web_browser packages/app/python/dimos/e2e_tests --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf -m web_browser dimos/e2e_tests && exit 1
+          uv run pytest --no-cov -vvvvv --lf -m web_browser packages/app/python/dimos/e2e_tests && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()
@@ -271,9 +273,8 @@ jobs:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
       - name: Install dependencies
-        # git clean deletes the generated dimos/msgs/raw, and a plain sync reinstalls
-        # dimos from uv's on-disk cache without running setup.py, which writes it.
-        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos
+        # See the ci.yml self-hosted-tests job.
+        run: uv sync --group tests --group browser-tests --frozen --reinstall-package dimos-core
       - name: Install Playwright browsers  # the e2e runs in both engines
         run: uv run playwright install chromium firefox
       - name: Configure LCM networking
@@ -295,13 +296,13 @@ jobs:
           for _ in $(seq 30); do pgrep -qf "$GITHUB_WORKSPACE/" || exit 0; sleep 0.1; done
           pkill -KILL -f "$GITHUB_WORKSPACE/" || true
       - name: Cockpit + SDK browser e2e
-        run: uv run pytest -m web_browser dimos/e2e_tests --no-cov
+        run: uv run pytest -m web_browser packages/app/python/dimos/e2e_tests --no-cov
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
           COLOR: yes
         run: >-  # `exit 1` makes sure that the job remains red with flaky runs
-          uv run pytest --no-cov -vvvvv --lf -m web_browser dimos/e2e_tests && exit 1
+          uv run pytest --no-cov -vvvvv --lf -m web_browser packages/app/python/dimos/e2e_tests && exit 1
         shell: bash
       - name: Print crash diagnostics
         if: failure()

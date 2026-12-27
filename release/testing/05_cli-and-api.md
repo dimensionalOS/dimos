@@ -136,7 +136,7 @@ Needs Graphviz. The docs images are stored in Git LFS, and a checkout cloned wit
 ```bash
 uv run dimos graph unitree-go2-agentic --rpc --output /tmp/go2-agentic.svg
 uv sync --group docs --inexact
-git lfs pull --include="docs/**,assets/readme/**" --exclude=""
+git lfs pull --include="docs/**,packages/*/docs/**,assets/readme/**" --exclude=""
 uv run dimos docs
 ```
 
