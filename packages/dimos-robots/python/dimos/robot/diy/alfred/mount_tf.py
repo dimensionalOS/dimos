@@ -32,8 +32,6 @@ from dimos.protocol.tf.static_tf_publisher import StaticTfPublisher, StaticTfPub
 from dimos.robot.diy.alfred.config import ALFRED_URDF
 
 CAMERA_LINKS = frozenset({"camera_front_link", "camera_back_link"})
-# The urdf link the Mid-360 is bolted to.
-MID360_LINK = "mid360_link"
 
 
 def _fixed_edges() -> dict[str, list[Transform]]:
@@ -87,8 +85,10 @@ def mount_transforms(root_frame: str) -> list[Transform]:
 
 class AlfredMountTfConfig(StaticTfPublisherConfig):
     root_frame: str = "base_link"
-    # urdf link -> the tf frame it is published as, for a sensor that names its own root frame.
-    renamed_links: dict[str, str] = {}
+    # The urdf link the Mid-360 is bolted to; change it if the urdf renames that link.
+    mid360_link: str = "mid360_link"
+    # The tf frame mid360_link is published as, for a Mid-360 that names its own root frame; None keeps the urdf name.
+    mid360_frame: str | None = None
 
 
 class AlfredMountTf(StaticTfPublisher):
@@ -97,7 +97,9 @@ class AlfredMountTf(StaticTfPublisher):
     config: AlfredMountTfConfig
 
     def transforms(self) -> list[Transform]:
-        renamed = self.config.renamed_links
+        renamed = (
+            {self.config.mid360_link: self.config.mid360_frame} if self.config.mid360_frame else {}
+        )
         return [
             Transform(
                 translation=transform.translation,
