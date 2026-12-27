@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# get_data downloads from this bucket, see DATA_URL in dimos/utils/data.py.
+# get_data downloads from this bucket, see DATA_URL in packages/dimos-core/python/dimos/utils/data.py.
 BUCKET = "dimos-data"
 REGION = "us-east-2"
 BUCKET_URL = f"https://{BUCKET}.s3.{REGION}.amazonaws.com"
