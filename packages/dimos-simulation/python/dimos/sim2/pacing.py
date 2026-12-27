@@ -81,6 +81,6 @@ class WallClock:
         return (self._monotonic_ns() - self._started_ns) * self.speed
 
     def _stamp(self, sim_ns: int) -> None:
-        # On the step grid, so stamps stay whole steps; never backwards, so stamps only increase.
-        start = round((self._time_ns() - sim_ns) / self.dt_ns) * self.dt_ns
+        # Down to the step grid, so stamps are whole steps and never ahead of wall time; never backwards either.
+        start = (self._time_ns() - sim_ns) // self.dt_ns * self.dt_ns
         self.start_ns = max(self.start_ns, start)
