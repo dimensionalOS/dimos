@@ -46,9 +46,9 @@ RECORDINGS = {
     for recording in json.loads((HERE / "recordings.json").read_text())["recordings"]
 }
 DEFAULT_TIMING = "mac"
-# every run: the outputs the replay page reads
 # what a run writes besides its a.* files
 RUN_OUTPUTS = ("solve.jsonl", "summary.json", "overshoots.jsonl", "scan_context.json", "run.log")
+# every run: the outputs the replay page reads
 FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
 
 
