@@ -1055,6 +1055,38 @@ def test_clearing_a_coordinator_that_is_not_stopped_does_nothing(
     assert arm_rig.positions_sent() == [[0.5, *AT_REST[1:]]]
 
 
+def test_a_trajectory_given_while_a_clear_fails_is_refused(
+    rig: Callable[..., Rig], run_folder: Path, mocker: Any
+) -> None:
+    arm_rig = rig(ArmCoordinator, tasks=[joint_trajectory_task(MOCK_JOINTS)])
+    arm_rig.coordinator.set_estop(True)
+    trajectory = JointTrajectory(
+        joint_names=MOCK_JOINTS, points=[TrajectoryPoint(positions=AT_REST)]
+    )
+    statuses: list[TrajectoryExecutionStatus] = []
+
+    def give() -> None:
+        statuses.append(arm_rig.coordinator.execute_trajectory(trajectory).status)
+
+    giving = threading.Thread(target=give)
+
+    def given_meanwhile(*args: Any, **kwargs: Any) -> None:
+        # The tasks are cleared by now, and the coordinator is not. Time for the task to
+        # take the trajectory, if it is let.
+        giving.start()
+        giving.join(0.2)
+        raise PermissionError
+
+    mocker.patch.object(Path, "unlink", side_effect=given_meanwhile)
+
+    with pytest.raises(PermissionError):
+        arm_rig.coordinator.set_estop(False)
+
+    giving.join(DEFAULT_THREAD_JOIN_TIMEOUT)
+    # Not taken and then dropped by the tasks being stopped again.
+    assert statuses == [TrajectoryExecutionStatus.ESTOPPED]
+
+
 def test_a_coordinator_that_cannot_tell_whether_an_estop_is_kept_does_not_start(
     rig: Callable[..., Rig], run_folder: Path, mocker: Any
 ) -> None:
