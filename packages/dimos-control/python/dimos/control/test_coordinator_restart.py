@@ -54,8 +54,11 @@ from dimos.utils.testing.waiting import wait_until
 app = Dimos.connect(timeout=30)
 try:
     coordinator, base = app.ControlCoordinator, app.base
-    # Half a second of ticks. A coordinator that is not stopped commands the base on each.
-    wait_until(lambda: coordinator.get_tick_count() >= 50, timeout=30)
+    # The coordinator sends its joint states once the base has reported to it. From then
+    # on a coordinator that is not stopped commands the base on each tick.
+    assert app.peek_stream("coordinator_joint_state", timeout=30) is not None
+    half_a_second_on = coordinator.get_tick_count() + 50
+    wait_until(lambda: coordinator.get_tick_count() >= half_a_second_on, timeout=30)
     # Not the deadman: after one command it fires again in a tenth of a second.
     assert base.status().last_command_time == float(Path(sys.argv[1]).read_text())
     assert coordinator.set_estop(False)
