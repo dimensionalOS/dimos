@@ -170,7 +170,11 @@ def _subscribers(rpc: ZenohRPC, zid: str) -> dict[str, dict[str, list[str]]]:
 
 
 @pytest.fixture
-def hosts(tmp_path: Path) -> Iterator[tuple[ZenohRPC, ZenohRPC, ZenohRPC]]:
+def hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[ZenohRPC, ZenohRPC, ZenohRPC]]:
+    # Pruning logs runs on a thread no test waits for, and these Hosts' logs live in tmp_path.
+    monkeypatch.setattr("dimos.hosted.daemon.prune_logs_in_background", lambda log_root: None)
     edge_port, base_port = _free_port(), _free_port()
     revision = code_revision()
     edge = HostDaemon(
