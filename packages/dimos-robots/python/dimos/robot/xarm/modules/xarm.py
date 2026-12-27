@@ -23,7 +23,6 @@ from typing import Any
 
 from pydantic import model_validator
 from scipy.spatial.transform import Rotation
-from typing_extensions import Self
 
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
@@ -74,7 +73,7 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     velocity_hold_s: float = 0.2
 
     @model_validator(mode="after")
-    def _limits_from_models(self) -> Self:
+    def _limits_from_models(self) -> XArmConfig:
         arm, gripper = arm_and_gripper_joints(self.usd)
         if self.gripper_closed_rad is None:
             if gripper.upper is None:

@@ -45,7 +45,6 @@ dependencies = [
     "reactivex",
     "scipy",
     "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py)
-    "typing_extensions", # Self before Python 3.11 (robot/xarm/modules/xarm.py)
 ]
 
 [project.optional-dependencies]
