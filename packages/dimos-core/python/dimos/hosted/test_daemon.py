@@ -758,6 +758,37 @@ def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> 
     assert wired == ["host-b wired", "host-a passed"]
 
 
+def test_a_hangup_while_another_board_is_wiring_ends_the_discovery_wait() -> None:
+    with _run_boards("run-hangup", "host-a", ("host-b",)) as host_a:
+        coordinator = HostedModuleCoordinator.__new__(
+            HostedModuleCoordinator.for_fragment((), host_a)
+        )
+        coordinator._joined = False
+        coordinator._remote_modules = []
+        coordinator._remote_streams = {}
+        coordinator._deployed_modules = {}
+        checked = threading.Event()
+
+        def check_startup() -> None:
+            # host-b never wires, so only the hangup can end the wait.
+            if checked.is_set():
+                raise RuntimeError("shutdown requested during startup")
+            checked.set()
+
+        before = set(threading.enumerate())
+        with pytest.raises(RuntimeError, match="shutdown requested"):
+            coordinator._send_on_system_modules(check_startup)
+
+        # host-b wires after all, which lets the abandoned wait end.
+        with _run_boards("run-hangup", "host-b", ("host-a",)) as host_b:
+            assert host_b is not None
+            host_b.join()
+            # The startup call's thread, not zenoh's own threads, which live for the session.
+            for leftover in set(threading.enumerate()) - before:
+                if leftover.name.endswith("(run)"):
+                    leftover.join()
+
+
 def test_a_stream_list_fetch_ends_when_its_board_leaves_the_run() -> None:
     asked, release = threading.Event(), threading.Event()
     board = ZenohRPC()
