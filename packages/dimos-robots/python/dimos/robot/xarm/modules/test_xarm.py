@@ -19,10 +19,16 @@ import pytest
 # Its arms are described in USD, read as their configs are built.
 pytest.importorskip("pxr")
 
-from dimos.robot.xarm.module import XArm6, XArm6Config, XArm7, XArm7Config, arm_and_gripper_joints
+from dimos.robot.xarm.modules.xarm import (
+    XArm6,
+    XArm6Config,
+    XArm7,
+    XArm7Config,
+    arm_and_gripper_joints,
+)
 
 # packages/dimos-robots/crates/xarm, beside this package's python/ folder.
-_RUST_CONFIG = Path(__file__).parents[4] / "crates" / "xarm" / "src" / "config.rs"
+_RUST_CONFIG = Path(__file__).parents[5] / "crates" / "xarm" / "src" / "config.rs"
 
 
 def _rust_fields() -> set[str]:

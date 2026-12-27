@@ -38,7 +38,7 @@ from dimos.msgs.std_msgs.Bool import Bool
 from dimos.robot.assets.model import JointDescription, UsdModel
 from dimos.utils.usd_utils.pxr import load_pxr
 
-_ASSETS = Path(__file__).parent / "assets"
+_ASSETS = Path(__file__).parents[1] / "assets"
 # PhysX's joint speed limit attribute, in degrees per second.
 _MAX_VELOCITY = "physxJoint:maxJointVelocity"
 
