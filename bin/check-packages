@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Check what a pip user gets from the public packages, the folders packages/dimos-*/.
+
+    bin/check-packages <folder> [--previous <wheel-files.json>]
+
+Builds every public package into <folder> as a release does and checks which wheel holds
+which file. Then, for each package: installs its wheel with pip into a fresh virtual
+environment outside the checkout, imports every module of the wheel and runs the smoke
+test of the package, python/smoke.py. Leaves <folder>/wheel-files.json, the files of each
+wheel. A release publishes that file, and --previous takes the one of the last release.
+
+Stdlib only, so it runs on a bare `python3` like the other bin/ scripts. The virtual
+environments get the Python that runs this script.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from email import message_from_bytes
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CORE = "dimos-core"
+# The one __init__.py. It joins the dimos/ folders of the installed packages.
+CORE_INIT = "dimos/__init__.py"
+# Test data, which no wheel and no sdist holds.
+FIXTURE_FOLDERS = (
+    "dimos/agents/fixtures/",
+    "dimos/agents/mcp/fixtures/",
+    "dimos/mapping/google_maps/fixtures/",
+    "dimos/robot/unitree/fixtures/",
+)
+# The models, the viewer and the robot SDKs. A package brings one of them only when it is
+# there for it. And the two builds of ONNX Runtime, which install the same files: no package
+# requires one, so that an install can pick.
+HEAVY = {
+    "onnxruntime",
+    "onnxruntime-gpu",
+    "torch",
+    "transformers",
+    "ultralytics",
+    "rerun-sdk",
+    "dimos-viewer",
+    "unitree-webrtc-connect",
+    "unitree-sdk2py-dimos",
+    "xarm-python-sdk",
+    "piper-sdk",
+    "can-motor-control",
+    "pymavlink",
+    "bosdyn-client",
+    "bosdyn-api",
+    "bosdyn-core",
+    "ftservo-python-sdk",
+}
+BRINGS = {
+    "dimos-arms": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
+    "dimos-drone": {"pymavlink"},
+    "dimos-models": {"torch", "transformers"},
+    # With dimos-arms, which it requires.
+    "dimos-robots": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
+    "dimos-unitree": {"unitree-webrtc-connect"},
+    "dimos-visualization": {"rerun-sdk", "dimos-viewer"},
+}
+# How a file of Git LFS looks in a checkout that did not fetch it.
+LFS_POINTER = b"version https://git-lfs.github.com/spec/v1"
+# A second smoke test of a package, for an install that its README names with more than the
+# package: the script next to smoke.py, and what pip adds to the environment for it.
+MORE_SMOKE_TESTS = {
+    "dimos-unitree": [("smoke_g1_simulation.py", ("dimos-unitree[onnx]", "dimos-manipulation"))],
+}
+# The largest sdist unpacks to a few megabytes. A folder of downloads or of a build is far
+# beyond that: node_modules below web/ alone has 74 MB.
+MAX_SDIST_MB = 40
+IMPORT_TIMEOUT = 120
+# os._exit: nothing that runs at exit may print after the reason.
+IMPORT_MODULE = """
+import importlib, os, sys, sysconfig
+
+# A module can put the packages of the system on sys.path, as the GStreamer camera does to
+# find gi. This environment does not hold them, so every import drops such a folder again.
+PATH = list(sys.path)
+INSIDE = tuple(
+    os.path.join(sysconfig.get_path(name), "")
+    for name in ("stdlib", "platstdlib", "purelib", "platlib")
+)
+
+class OnlyThisEnvironment:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        sys.path[:] = [entry for entry in sys.path if entry in PATH or entry.startswith(INSIDE)]
+
+sys.meta_path.insert(0, OnlyThisEnvironment)
+try:
+    importlib.import_module(sys.argv[1])
+except ModuleNotFoundError as error:
+    if error.name is None:
+        raise
+    print(f"misses {error.name}", file=sys.stderr, flush=True)
+    os._exit(1)
+"""
+INSTALLED = """
+from importlib.metadata import distributions
+print("\\n".join(distribution.metadata["Name"] for distribution in distributions()))
+"""
+
+
+def public_packages() -> list[str]:
+    return sorted(path.parent.name for path in REPO_ROOT.glob("packages/dimos-*/python"))
+
+
+def normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def build(package: str, out: Path, scratch: Path) -> Path:
+    """Build the sdist and the wheel from it into `out`, as a release does. Returns the wheel."""
+    # With the Python that the environments get: the wheel of dimos-astar is compiled for one.
+    command = ["uv", "build", "--package", package, "--no-sources", "--python", sys.executable]
+    subprocess.run([*command, "--out-dir", out], cwd=REPO_ROOT, check=True)
+    subprocess.run(
+        [*command, "--out-dir", scratch / "from-tree", "--wheel"], cwd=REPO_ROOT, check=True
+    )
+    name = f"{package.replace('-', '_')}-*.whl"
+    (wheel,) = out.glob(name)
+    (from_tree,) = (scratch / "from-tree").glob(name)
+    (sdist,) = out.glob(f"{package.replace('-', '_')}-*.tar.gz")
+    with tarfile.open(sdist) as archive:
+        sizes = {member.name: member.size for member in archive.getmembers() if member.isfile()}
+    errors = sdist_errors(sizes)
+    if errors:
+        fail(f"The sdist of {package} holds what it should not", errors)
+    check_lfs(wheel)
+    difference = wheel_files(wheel) ^ wheel_files(from_tree)
+    if difference:
+        fail(
+            f"The wheel of {package} from the sdist and the one from the tree differ in",
+            sorted(difference),
+        )
+    return wheel
+
+
+def sdist_errors(sizes: dict[str, int]) -> list[str]:
+    """What no sdist may hold. Maps a path in the sdist to its size in bytes."""
+    errors = []
+    downloads = sorted(path for path in sizes if "node_modules" in path.split("/"))
+    if downloads:
+        errors.append(f"{len(downloads)} files below node_modules, such as {downloads[0]}")
+    # A path in an sdist starts with the folder of the project, such as dimos_agents-0.1.0/.
+    recordings = sorted(
+        path for path in sizes if path.partition("/")[2].startswith(FIXTURE_FOLDERS)
+    )
+    if recordings:
+        errors.append(f"{len(recordings)} files of test data, such as {recordings[0]}")
+    megabytes = sum(sizes.values()) / 1e6
+    if megabytes > MAX_SDIST_MB:
+        errors.append(f"{megabytes:.0f} MB unpacked, more than {MAX_SDIST_MB} MB")
+    return errors
+
+
+def lfs_pointers(wheel: Path) -> list[str]:
+    """The files of a wheel that are pointers of Git LFS. A pointer is about 130 bytes."""
+    with zipfile.ZipFile(wheel) as archive:
+        return sorted(
+            info.filename
+            for info in archive.infolist()
+            if info.file_size < 1024 and archive.read(info).startswith(LFS_POINTER)
+        )
+
+
+def check_lfs(wheel: Path) -> None:
+    pointers = lfs_pointers(wheel)
+    if pointers:
+        fail(
+            f"{wheel.name} holds pointers of Git LFS in place of the files. Fetch them with "
+            '`git lfs pull --include="packages/*/python/**" --exclude=""`',
+            pointers,
+        )
+
+
+def wheel_files(wheel: Path) -> set[str]:
+    with zipfile.ZipFile(wheel) as archive:
+        return set(archive.namelist())
+
+
+def required_siblings(wheels: dict[str, Path]) -> dict[str, set[str]]:
+    """For each package, the packages of `wheels` that it always requires, directly or not.
+
+    A requirement behind a marker, such as a platform or an extra, does not count: pip may
+    leave it out.
+    """
+    direct = {}
+    for package, wheel in wheels.items():
+        with zipfile.ZipFile(wheel) as archive:
+            (metadata,) = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+            lines = message_from_bytes(archive.read(metadata)).get_all("Requires-Dist", [])
+        always = (line for line in lines if ";" not in line)
+        names = {normalize(re.match(r"[\w.-]+", line).group()) for line in always}
+        direct[package] = names & wheels.keys()
+    return {package: reachable(package, direct) for package in wheels}
+
+
+def reachable(package: str, direct: dict[str, set[str]]) -> set[str]:
+    found: set[str] = set()
+    todo = [package]
+    while todo:
+        new = direct[todo.pop()] - found
+        found |= new
+        todo.extend(new)
+    return found
+
+
+def file_errors(wheels: dict[str, set[str]]) -> list[str]:
+    """What no wheel may hold, and what only one may. Maps a package to the paths in its wheel."""
+    errors = []
+    owners: dict[str, str] = {}
+    for package, files in sorted(wheels.items()):
+        for path in sorted(files):
+            if ".dist-info/" in path:
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if path in owners:
+                errors.append(f"{path}: in {owners[path]} and in {package}")
+            owners[path] = package
+            if name == "__init__.py" and (package, path) != (CORE, CORE_INIT):
+                errors.append(f"{package}: {path}: the only __init__.py is {CORE_INIT} of {CORE}")
+            if (
+                name == "conftest.py"
+                or (name.startswith("test_") and name.endswith(".py"))
+                or path.startswith(FIXTURE_FOLDERS)
+            ):
+                errors.append(f"{package}: {path}: a test file")
+            if name.endswith((".lcm", ".rs", ".md")) or name in ("Cargo.toml", "Cargo.lock"):
+                errors.append(f"{package}: {path}: a message definition, a crate or a docs page")
+    return errors
+
+
+def message_classes() -> set[str]:
+    """Where core's wheel holds the class of each message definition."""
+    return {
+        f"dimos/msgs/raw/{definition.parent.name}/{definition.stem}.py"
+        for definition in REPO_ROOT.glob(f"packages/{CORE}/msgs/*/*.lcm")
+    }
+
+
+def moved_file_errors(
+    previous: dict[str, list[str]], wheels: dict[str, set[str]], requires: dict[str, set[str]]
+) -> list[str]:
+    """Files of the last release that now sit in a wheel which does not require their old owner.
+
+    pip installs such a wheel first and then removes the files that the old owner listed.
+    """
+    errors = []
+    for old_owner, old_files in sorted(previous.items()):
+        left = set(old_files) - wheels.get(old_owner, set())
+        for package, files in sorted(wheels.items()):
+            if package != old_owner and old_owner not in requires[package]:
+                errors.extend(
+                    f"{path}: moved from {old_owner} to {package}, which does not require it"
+                    for path in sorted(left & files)
+                )
+    return errors
+
+
+def import_errors(
+    failures: dict[str, str], modules: set[str], optional: dict[str, str]
+) -> list[str]:
+    """Compare the modules that did not import with optional_modules.txt.
+
+    `failures` maps a module to why its import failed, `optional` maps a module of the list
+    to the module it misses.
+    """
+    errors = [
+        f"{module}: {reason}"
+        for module, reason in sorted(failures.items())
+        if module not in optional or reason != f"misses {optional[module]}"
+    ]
+    for module in sorted(optional.keys() - failures.keys()):
+        problem = "it imports" if module in modules else "it is not in the wheel"
+        errors.append(f"{module}: on the list of optional modules, but {problem}")
+    return errors
+
+
+def read_optional(package: str) -> dict[str, str]:
+    lines = (REPO_ROOT / "packages" / package / "python" / "optional_modules.txt").read_text()
+    entries = (line.split() for line in lines.splitlines() if line and not line.startswith("#"))
+    return {module: misses for module, misses in entries}
+
+
+def modules_of(files: set[str]) -> set[str]:
+    paths = (Path(path) for path in files if path.endswith(".py"))
+    return {
+        ".".join(path.parent.parts if path.name == "__init__.py" else path.with_suffix("").parts)
+        for path in paths
+    }
+
+
+def import_failure(python: Path, module: str, work: Path, env: dict[str, str]) -> str:
+    """Import `module` in a process of its own. Returns why it failed, or nothing."""
+    try:
+        result = subprocess.run(
+            [python, "-c", IMPORT_MODULE, module],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=IMPORT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return f"still importing after {IMPORT_TIMEOUT} s"
+    if result.returncode == 0:
+        return ""
+    return (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[-1]
+
+
+def check_install(package: str, wheel: Path, constraints: Path, scratch: Path) -> None:
+    """Install one wheel as a user does and check what the environment can do."""
+    venv = scratch / f"venv-{package}"
+    work = scratch / f"work-{package}"
+    work.mkdir()
+    python = venv / "bin" / "python"
+    # pip keeps the network settings of the caller, but nothing of the workspace.
+    pip_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
+    # The installed code gets no dimos setting of the caller. It has config and state folders
+    # of its own and a bus of its own, as conftest.py gives the tests, so another dimos on the
+    # machine does not disturb it. The recordings folder is set too, because ~/.dimos/config.yaml
+    # in the caller's HOME can name one.
+    bucket = os.getpid() % 5000
+    env = {
+        "HOME": os.environ["HOME"],
+        "PATH": os.environ["PATH"],
+        "XDG_CONFIG_HOME": str(scratch / "config"),
+        "XDG_STATE_HOME": str(scratch / "state"),
+        "DIMOS_RECORDINGS_DIR": str(scratch / "recordings"),
+        "LCM_DEFAULT_URL": f"udpm://239.255.76.67:{7700 + bucket}?ttl=0",
+        "ZENOH_SCOUT_ADDR": f"224.0.0.224:{17700 + bucket}",
+    }
+
+    def run(*command: str | Path, env: dict[str, str] = env, **kwargs: object) -> str:
+        return subprocess.run(command, cwd=work, env=env, check=True, text=True, **kwargs).stdout
+
+    step(f"{package}: install with pip")
+    run(sys.executable, "-m", "venv", venv, env=pip_env)
+    run(python, "-m", "pip", "install", "--constraint", constraints, wheel, env=pip_env)
+    run(python, "-m", "pip", "check", env=pip_env)
+
+    step(f"{package}: import every module")
+    modules = sorted(modules_of(wheel_files(wheel)))
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        reasons = pool.map(lambda module: import_failure(python, module, work, env), modules)
+    failures = {module: reason for module, reason in zip(modules, reasons, strict=True) if reason}
+    errors = import_errors(failures, set(modules), read_optional(package))
+    if errors:
+        fail(
+            f"Modules of {package} that do not import with what it declares, and are not in "
+            "optional_modules.txt with the module they miss",
+            errors,
+        )
+    print(f"{len(modules) - len(failures)} modules import, {len(failures)} are optional")
+
+    step(f"{package}: what the environment does not hold")
+    names = run(python, "-c", INSTALLED, stdout=subprocess.PIPE).split()
+    heavy = {normalize(name) for name in names} & (HEAVY - BRINGS.get(package, set()))
+    if heavy:
+        fail(f"An install of {package} alone brought", sorted(heavy))
+
+    step(f"{package}: smoke test")
+    # A copy: a script that runs from its own folder would import the checkout's dimos/.
+    project = REPO_ROOT / "packages" / package / "python"
+    run(python, shutil.copy(project / "smoke.py", work))
+    for script, more in MORE_SMOKE_TESTS.get(package, ()):
+        step(f"{package}: {script} with {', '.join(more)}")
+        run(python, "-m", "pip", "install", "--constraint", constraints, *more, env=pip_env)
+        run(python, shutil.copy(project / script, work))
+    # An environment takes about 2 GB, and there is one per package.
+    shutil.rmtree(venv)
+
+
+def step(title: str) -> None:
+    print(f"\n=== {title}", flush=True)
+
+
+def fail(title: str, errors: list[str]) -> None:
+    sys.exit("\n".join([f"{title}:", *(f"  {error}" for error in errors)]))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("folder", type=Path, help="where the built files go, new or empty")
+    parser.add_argument("--previous", type=Path, help="wheel-files.json of the last release")
+    args = parser.parse_args()
+    out = args.folder.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        sys.exit(f"{out} is not empty")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        scratch = Path(temporary)
+
+        step("Build as for a release")
+        wheels = {package: build(package, out, scratch) for package in public_packages()}
+        files = {package: wheel_files(wheel) for package, wheel in wheels.items()}
+        (out / "wheel-files.json").write_text(
+            json.dumps({package: sorted(paths) for package, paths in files.items()}, indent=1)
+        )
+
+        step("Who owns which file")
+        errors = file_errors(files)
+        errors += [f"{CORE}: {path}: missing" for path in sorted(message_classes() - files[CORE])]
+        if args.previous:
+            previous = json.loads(args.previous.read_text())
+            errors += moved_file_errors(previous, files, required_siblings(wheels))
+        if errors:
+            fail("The wheels hold the wrong files", errors)
+
+        # Pins every sibling to its built wheel. With --find-links alone, pip may take the
+        # same version from PyPI.
+        constraints = scratch / "constraints.txt"
+        constraints.write_text(
+            "".join(f"{package} @ {wheel.as_uri()}\n" for package, wheel in wheels.items())
+        )
+        for package, wheel in wheels.items():
+            check_install(package, wheel, constraints, scratch)
+
+    print("\nThe packages are fine.")
+
+
+if __name__ == "__main__":
+    main()
