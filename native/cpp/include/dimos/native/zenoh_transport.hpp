@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Zenoh transport for dimos C++ native modules. It is the peer of
-// native/rust/dimos-module/src/zenoh.rs and reads the same launch line, so a
+// packages/dimos-core/crates/dimos-module/src/zenoh.rs and reads the same launch line, so a
 // C++ module and a rust module in one blueprint land on the same wire.
 
 #pragma once

@@ -152,8 +152,8 @@ cmd_add() {
     echo
     echo ">>> ready: $DIR"
     echo "    interactive:  cd $DIR        # direnv loads the nix shell + .venv"
-    echo "    non-interactive / agents:    direnv exec $DIR python -m pytest dimos"
-    echo "                                 direnv exec $DIR python -m mypy dimos"
+    echo "    non-interactive / agents:    direnv exec $DIR python -m pytest"
+    echo "                                 direnv exec $DIR python -m mypy"
 }
 
 case "${1:-}" in
