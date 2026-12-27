@@ -171,6 +171,10 @@ class HostedModuleCoordinator(ModuleCoordinator):
         self._run_service: CoordinatorRPC | None = None
         # Held while serving or withdrawing the run's Coordinator, so a stop never misses one served late.
         self._run_service_lock = threading.Lock()
+        # Set again by each start: whether this board joined the run, and the other boards' modules and streams.
+        self._joined = False
+        self._remote_modules: list[RPCClient] = []
+        self._remote_streams: dict[str, list[StreamDescriptor]] = {}
 
     def serve_run(self) -> str | None:
         """Answer ``Coordinator`` for the whole run once every other board is ready; else say why not."""
@@ -212,7 +216,7 @@ class HostedModuleCoordinator(ModuleCoordinator):
     def start(self) -> None:
         super().start()
         self._joined = False
-        self._remote_modules: list[RPCClient] = []
+        self._remote_modules = []
         for module in self.remote_modules:
             client = RPCClient(
                 None,
@@ -227,7 +231,7 @@ class HostedModuleCoordinator(ModuleCoordinator):
             self._remote_module_ref_clients.append(client)
             self._remote_modules.append(client)
         # Fetched once per board join: a remote module's streams are fixed by its fragment.
-        self._remote_streams: dict[str, list[StreamDescriptor]] = {}
+        self._remote_streams = {}
 
     def list_modules(self) -> list[ModuleDescriptor]:
         live = [module for module in self.remote_modules if self._on_live_board(module.rpc_name)]

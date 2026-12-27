@@ -26,6 +26,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
+from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.hosted.config import HostConfig
@@ -760,13 +761,9 @@ def test_a_fragment_starts_its_discovery_only_once_the_other_host_is_wired() -> 
 
 def test_a_hangup_while_another_board_is_wiring_ends_the_discovery_wait() -> None:
     with _run_boards("run-hangup", "host-a", ("host-b",)) as host_a:
-        coordinator = HostedModuleCoordinator.__new__(
-            HostedModuleCoordinator.for_fragment((), host_a)
+        coordinator = HostedModuleCoordinator.for_fragment((), host_a)(
+            g=GlobalConfig(n_workers=0, viewer="none")
         )
-        coordinator._joined = False
-        coordinator._remote_modules = []
-        coordinator._remote_streams = {}
-        coordinator._deployed_modules = {}
         checked = threading.Event()
 
         def check_startup() -> None:
