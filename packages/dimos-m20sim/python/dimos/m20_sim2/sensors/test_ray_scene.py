@@ -70,3 +70,17 @@ def test_rust_rays_hit_what_mujocos_rays_hit(pushers):
     both = rust_hits & reference_hits
     # Embree takes the triangles as float32.
     assert np.abs(rust[both] - reference[both]).max() < 1e-4
+
+
+def test_a_cast_leaves_out_only_bodies_the_scene_does_not_see(pushers):
+    world, sample = pushers
+    caster = RaySceneRaycaster()
+    caster.load(world)
+    caster.set_poses(sample)
+    rays = np.array([[0.0, 0.0, -1.0]])
+    origins = np.array([[0.0, 0.0, 0.5]])
+    seen = next(iter(caster._seen_bodies))
+    with pytest.raises(ValueError, match="sees"):
+        caster.cast(origins, rays, caster.geometry.model.body(seen).name)
+    unseen = next(b for b in range(caster.geometry.model.nbody) if b not in caster._seen_bodies)
+    caster.cast(origins, rays, caster.geometry.model.body(unseen).name)

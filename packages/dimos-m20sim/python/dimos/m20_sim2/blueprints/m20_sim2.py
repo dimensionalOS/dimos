@@ -321,7 +321,6 @@ def m20_sim_relocalization(premap: str | None, lidar_frames: Iterable[str]) -> B
         live_voxel_m=0.2,
         match_radius_m=15.0,
         scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
-        global_after_refusals=0,
         attempt_after_frames=list(lidar_frames),
         attempt_every_sweeps=round(1.0 / constants.AIRY_SWEEP_S),
     ).remappings([(PremapModule, "lidar", "deskewed_cloud")])
