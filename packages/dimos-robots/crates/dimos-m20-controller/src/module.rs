@@ -635,6 +635,8 @@ impl M20Controller {
     }
 
     async fn on_charge_manager_config(&mut self, msg: std_msgs::String) {
+        // a dock detector sends this as it starts, and it needs dock_state and body_height (sent only on change)
+        self.resend_on_change();
         if self.shared.vendor_read.load(Ordering::Relaxed) {
             return;
         }
@@ -657,6 +659,10 @@ impl M20Controller {
     }
 
     async fn on_state_request(&mut self, _msg: std_msgs::String) {
+        self.resend_on_change();
+    }
+
+    fn resend_on_change(&self) {
         if let Some(OnChange {
             dock_status,
             body_height,

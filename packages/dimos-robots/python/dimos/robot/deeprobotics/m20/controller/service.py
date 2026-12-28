@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from typing import Any, get_args, get_type_hints
 
 from pydantic import Field
@@ -130,6 +131,9 @@ class M20ControllerClient(M20ControllerApi, Module):
             name: ZenohTransport(SERVICE_PREFIX + name, message_type)
             for name, message_type in {**inputs, **outputs}.items()
         }
+        # sends stop at stop(): a late callback (a reader joining) would otherwise reopen a closed transport
+        self._send_lock = threading.Lock()
+        self._stopped = False
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
         # the controller's inputs the client lacks (imu, imu_rpy) come from the m20-imu service, never a run
@@ -149,8 +153,10 @@ class M20ControllerClient(M20ControllerApi, Module):
 
     @rpc
     def stop(self) -> None:
-        # stop: a zero velocity; the service keeps the robot as it is
+        # stop: a zero velocity, the last send; the service keeps the robot as it is
         self._send("cmd_vel", Twist.zero())
+        with self._send_lock:
+            self._stopped = True
         super().stop()
         for transport in self._service.values():
             transport.stop()
@@ -196,7 +202,9 @@ class M20ControllerClient(M20ControllerApi, Module):
         return True
 
     def _send(self, port: str, msg: Any) -> None:
-        self._service[port].publish(msg)
+        with self._send_lock:
+            if not self._stopped:
+                self._service[port].publish(msg)
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
         return self._service[port].subscribe(callback)
