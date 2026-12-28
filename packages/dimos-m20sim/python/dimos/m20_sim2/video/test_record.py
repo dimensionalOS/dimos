@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+
 import numpy as np
 
 from dimos.m20_sim2.video.record import load_clouds, write_cloud
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
-def test_clouds_written_by_the_recorder_read_back_whole(tmp_path):
+def test_clouds_written_by_the_recorder_read_back_whole(tmp_path: Path) -> None:
     path = tmp_path / "run.events.clouds"
     sent = {
         "local_map": PointCloud2.from_numpy(
