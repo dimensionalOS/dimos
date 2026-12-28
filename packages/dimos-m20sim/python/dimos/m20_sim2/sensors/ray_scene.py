@@ -190,6 +190,9 @@ class RaySceneRaycaster:
         blind = {model.body(name).id for name in excluded_bodies}
         # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
         self._scene = RayScene(model, self.geometry.data, groups=(0,), blind_to=blind)
+        self._seen_bodies = {
+            int(model.geom_bodyid[g]) for g in range(model.ngeom) if _seen(model, g, (0,), blind)
+        }
 
     def set_poses(self, sample: WorldState) -> None:
         self.geometry.set_poses(sample)
@@ -202,10 +205,12 @@ class RaySceneRaycaster:
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
-        if exclude_body is not None:
-            raise ValueError(
-                "a ray scene leaves bodies out when it loads (excluded_bodies), not per cast"
-            )
+        # a lidar casts from its own body; the scene leaves bodies out when it loads, so it takes only one it does not see
+        if (
+            exclude_body is not None
+            and self.geometry.model.body(exclude_body).id in self._seen_bodies
+        ):
+            raise ValueError(f"a ray scene sees {exclude_body!r}: leave it out when it loads")
         if len(origins) and not np.all(origins == origins[0]):
             raise ValueError("a ray scene casts from one origin at a time")
         if not len(origins):

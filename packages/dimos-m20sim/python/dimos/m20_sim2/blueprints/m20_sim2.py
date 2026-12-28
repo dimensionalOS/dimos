@@ -119,6 +119,10 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     )
 
 
+# The image-based light a USD dome of intensity 1 lights the AIC scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
+DOME_LUX = 30_000.0
+
+
 def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
     raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
@@ -155,7 +159,9 @@ def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
                 "usdcam": CameraRenderModule.blueprint(
                     renderer=partial(UsdcamRenderer, environment=environment), cameras=names
                 ),
-                "mujoco": CameraRenderModule.blueprint(renderer=MujocoRenderer, cameras=names),
+                "mujoco": CameraRenderModule.blueprint(
+                    renderer=partial(MujocoRenderer, dome_lux=DOME_LUX), cameras=names
+                ),
             },
         ),
         *(
@@ -334,7 +340,6 @@ def m20_sim_relocalization(premap: str | None, lidar_frames: Iterable[str]) -> B
         live_voxel_m=0.2,
         match_radius_m=15.0,
         scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
-        global_after_refusals=0,
         attempt_after_frames=list(lidar_frames),
         attempt_every_sweeps=round(1.0 / constants.AIRY_SWEEP_S),
     ).remappings([(PremapModule, "lidar", "deskewed_cloud")])

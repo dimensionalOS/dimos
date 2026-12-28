@@ -190,6 +190,6 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
 
 
 def test_camera_render_module_can_make_it():
-    # CameraRenderModule.open_sensor makes its renderer with its dome_lux.
-    made = partial(UsdcamRenderer, environment=None)(dome_lux=1.0)
+    # CameraRenderModule.open_sensor calls its renderer factory with no arguments.
+    made = partial(UsdcamRenderer, environment=None)()
     assert isinstance(made, UsdcamRenderer) and made.pid is None

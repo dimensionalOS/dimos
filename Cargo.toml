@@ -3,6 +3,8 @@
 
 [workspace]
 resolver = "2"
+# Its own workspace: bevy's feature unification (portable-atomic std, bytemuck) broke other members' nix builds.
+exclude = ["packages/dimos-simulation/crates/dimos-sim2-usdcam"]
 members = [
     "examples/native-modules/rust",
     "packages/dimos-core/crates/dimos-hardware-loader",
@@ -33,7 +35,6 @@ members = [
     "packages/dimos-robots/crates/dimos-m20-controller",
     "packages/dimos-robots/crates/dimos-m20-ctrlmcu",
     "packages/dimos-robots/crates/dimos-r1pro-floor-prior",
-    "packages/dimos-simulation/crates/dimos-sim2-usdcam",
     "packages/dimos-unitree/crates/dimos-go2-dds",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
