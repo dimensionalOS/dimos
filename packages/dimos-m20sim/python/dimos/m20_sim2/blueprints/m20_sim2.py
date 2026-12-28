@@ -21,6 +21,8 @@ from functools import partial
 import math
 from pathlib import Path
 
+from pydantic import BaseModel, Field
+
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
@@ -85,9 +87,6 @@ CAMERA_MOUNTS = {
     "front_camera": M20_MOUNTS.front_camera_optical,
     "rear_camera": M20_MOUNTS.rear_camera_optical,
 }
-# The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
-CAMERA_SIZE = (640, 360)
-CAMERA_HZ = 10.0
 
 
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
@@ -119,12 +118,20 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     )
 
 
-# The image-based light a USD dome of intensity 1 lights the AIC scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
-DOME_LUX = 30_000.0
+class M20CamerasConfig(BaseModel):
+    # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
+    width: int = Field(default=640, gt=0)
+    height: int = Field(default=360, gt=0)
+    hz: float = Field(default=10.0, gt=0)
+    # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
+    dome_lux: float = Field(default=30_000.0, ge=0)
 
 
-def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
+def m20_cameras(
+    spawn: Mount, environment: str | None = None, config: M20CamerasConfig | None = None
+) -> MetaBlueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
+    config = config or M20CamerasConfig()
     raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
     names = tuple(
         f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
@@ -133,7 +140,10 @@ def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
         *(
             on_mount(
                 M20CameraSim.blueprint(
-                    attached_to=mount.name, sensor=m20_camera(*CAMERA_SIZE, CAMERA_HZ)
+                    attached_to=mount.name,
+                    sensor=m20_camera(config.width, config.height, config.hz),
+                    # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
+                    tf_hz=config.hz,
                 ).remappings(
                     [
                         (M20CameraSim, "color_image", raws[topic]),
@@ -160,7 +170,7 @@ def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
                     renderer=partial(UsdcamRenderer, environment=environment), cameras=names
                 ),
                 "mujoco": CameraRenderModule.blueprint(
-                    renderer=partial(MujocoRenderer, dome_lux=DOME_LUX), cameras=names
+                    renderer=partial(MujocoRenderer, dome_lux=config.dome_lux), cameras=names
                 ),
             },
         ),
@@ -324,12 +334,14 @@ def m20_sim_nav_stack(
     )
 
 
-def m20_sim_relocalization(premap: str | None, lidar_frames: Iterable[str]) -> Blueprint:
-    """The real blueprint's continuous relocalization (``m20_relocalization``, its values) against ``premap``: the first fix places the premap in world, later ones move world -> map (the odometry frame); without a premap the world is the map."""
+def m20_sim_relocalization(
+    premap: str | None, lidar_frames: Iterable[str], premap_frame: str
+) -> Blueprint:
+    """The real blueprint's continuous relocalization (``m20_relocalization``, its values) against ``premap``, whose frame is ``premap_frame``: the first fix places the premap in world, later ones move world -> map (the odometry frame); without a premap the world is the map."""
     return PremapModule.blueprint(
         map_file=premap,
         world_frame=constants.WORLD_FRAME,
-        map_frame="premap",
+        map_frame=premap_frame,
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         live_cloud="lidar",
         lidar_live_map=True,
@@ -376,7 +388,8 @@ def m20_sim2_in(
             base_frame=f"{spawn.name}/{constants.BASE_FRAME}",
             odom_frame=constants.MAP_FRAME,
         ),
-        m20_sim_relocalization(premap, lidar_frames),
+        # the premap was mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
+        m20_sim_relocalization(premap, lidar_frames, premap_frame=spawn.frame.partition("/")[0]),
         # the real m20_patrol.toml's workflow with the twin as its M20 (m20_sim2_patrol.toml: the same but for its goals)
         ChoiceAtom(
             name="M20Orchestrator",

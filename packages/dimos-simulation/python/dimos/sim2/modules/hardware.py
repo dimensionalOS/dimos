@@ -25,6 +25,7 @@ from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
@@ -101,4 +102,5 @@ class SimHardwareModule(HardwareModule):
                     ts=stamp,
                 )
         if edges:
-            self.tfbuffer.publish(*edges)
+            # Straight onto the tf port (which checks and drops edges as tfbuffer does): a tfbuffer would subscribe to, and decode, every tf message of the system, which a device that only publishes never reads.
+            self.tf.publish(TFMessage(*edges))
