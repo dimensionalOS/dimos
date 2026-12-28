@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import STREAM_QUERY_TIMEOUT_S
+from dimos.hosted.protocol import run_coordinator_rpc_name, run_module_rpc_namespace
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -43,16 +44,23 @@ FRAGMENT_TIMEOUT_S = STREAM_QUERY_TIMEOUT_S + 0.5
 
 
 class HostedRunCoordinator:
-    """``Coordinator`` for a hosted run over the named fragments; ``fragment_timeout`` bounds each one's answer."""
+    """``Coordinator`` for run ``run_id`` over its Hosts' fragments; ``fragment_timeout`` bounds each one's answer."""
 
     def __init__(
         self,
         rpc: RPCSpec,
-        fragment_names: Iterable[str],
+        run_id: str,
+        host_ids: Iterable[str],
         fragment_timeout: float = FRAGMENT_TIMEOUT_S,
     ) -> None:
         # Only the fragments are kept: what each runs is asked when needed, since loads and unloads change it.
-        self._fragments = [CoordinatorRPC(rpc, name) for name in sorted(set(fragment_names))]
+        self._fragments = [
+            (
+                CoordinatorRPC(rpc, run_coordinator_rpc_name(run_id, host_id)),
+                run_module_rpc_namespace(run_id, host_id),
+            )
+            for host_id in sorted(set(host_ids))
+        ]
         self._fragment_timeout = fragment_timeout
 
     @property
@@ -95,21 +103,23 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment running ``name``, and its key there; its key, reported name or whole address all match."""
+        """The fragment running ``name``, and its key there; its key, its whole address or its reported name match."""
         answers = self._ask_each("list_modules")
-        holders = []
-        for fragment, modules in answers:
-            prefix = fragment.name.removesuffix("/coordinator") + "/modules/"
+        exact, reported = [], []
+        for (fragment, modules), (_, namespace) in zip(answers, self._fragments, strict=True):
             for module in modules or []:
-                key = module.rpc_name.removeprefix(prefix)
-                if name in (key, module.instance_name, module.rpc_name):
-                    holders.append((fragment, key))
+                key = module.rpc_name.removeprefix(namespace + "/")
+                if name in (key, module.rpc_name):
+                    exact.append((fragment, key))
+                elif name == module.instance_name:
+                    reported.append((fragment, key))
+        silent = [fragment.name for fragment, modules in answers if modules is None]
+        # Keys are unique in a run, so a key match stands while a board is silent; a reported name may be a class name.
+        holders = exact or ([] if silent else reported)
         if len(holders) > 1:
             raise ValueError(f"Multiple modules named {name!r} are deployed")
         if holders:
-            # Names are unique in a run, so a match stands even while another board is silent.
             return holders[0]
-        silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
         raise ValueError(f"{name!r} is not deployed")
@@ -137,7 +147,8 @@ class HostedRunCoordinator:
 
     def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
         """Each fragment with its answer; None for one that did not answer."""
-        if not self._fragments:
+        fragments = [fragment for fragment, _ in self._fragments]
+        if not fragments:
             return []
 
         def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, list[Any] | None]:
@@ -147,12 +158,12 @@ class HostedRunCoordinator:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
                 return fragment, None
 
-        with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
-            return list(pool.map(ask, self._fragments))
+        with ThreadPoolExecutor(max_workers=len(fragments)) as pool:
+            return list(pool.map(ask, fragments))
 
 
 def serve_hosted_run_coordinator(
-    rpc: RPCSpec, fragment_names: Iterable[str]
+    rpc: RPCSpec, run_id: str, host_ids: Iterable[str]
 ) -> CoordinatorRPC | None:
     """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
 
@@ -160,7 +171,7 @@ def serve_hosted_run_coordinator(
     session would not link to that router, which has multicast off, and every fragment would time out.
     """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, fragment_names))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, run_id, host_ids))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None

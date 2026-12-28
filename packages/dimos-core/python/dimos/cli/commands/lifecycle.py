@@ -158,7 +158,6 @@ def _run_hosted(
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
-    from dimos.hosted.protocol import run_coordinator_rpc_name
     from dimos.hosted.run_coordinator import serve_hosted_run_coordinator
     from dimos.protocol.service.zenohservice import ZenohConfig, split_csv
 
@@ -218,13 +217,7 @@ def _run_hosted(
                 served = None
                 if global_config.serve_coordinator_rpc:
                     global_config.update(transport="zenoh", domain_id=entry.run_id)
-                    served = serve_hosted_run_coordinator(
-                        run_rpc,
-                        {
-                            run_coordinator_rpc_name(entry.run_id, host_id)
-                            for host_id in placement.values()
-                        },
-                    )
+                    served = serve_hosted_run_coordinator(run_rpc, entry.run_id, placement.values())
                 try:
                     stop.wait()
                 except KeyboardInterrupt:
