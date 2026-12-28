@@ -62,13 +62,13 @@ G1_BASE_MODEL = RobotModel.from_root_link("base_link", name="g1").with_added_joi
     *(
         JointDescription(
             name=name,
-            type="continuous" if i == 2 else "prismatic",
+            type="continuous" if index == 2 else "prismatic",
             parent_link="base_link",
-            child_link=f"g1_body_control_{i}",
+            child_link=f"g1_body_control_{index}",
             axis=axis,
             velocity=speed,
         )
-        for i, (name, axis, speed) in enumerate(
+        for index, (name, axis, speed) in enumerate(
             zip(
                 G1_BASE_JOINTS,
                 ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
@@ -140,6 +140,9 @@ class G1Connection(ConnectionModule):
         self._state_lock = threading.Lock()
         self._state: int | None = None
         self._state_at = -float("inf")
+        # Guards _transition_id and every SetFsmId, so a superseded request is never sent.
+        self._fsm_lock = threading.RLock()
+        self._transition_id = 0
         self._stop_event = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -157,13 +160,20 @@ class G1Connection(ConnectionModule):
 
     @rpc
     def stop(self) -> None:
-        self._stop_event.set()
+        with self._fsm_lock:
+            self._stop_event.set()
         for thread in self._threads:
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         self._threads = []
         super().stop()
 
     def connect(self) -> None:
+        turn = self.limits[f"{G1_BASE_JOINTS[2]}/{Interface.VELOCITY}"]
+        floor = self.config.in_place_turn_floor
+        if turn.hi is not None and floor > turn.hi:
+            raise ValueError(
+                f"in_place_turn_floor {floor} rad/s is above the model's turn limit {turn.hi} rad/s"
+            )
         sdk = _open_sdk(self.config.network_interface)
         self._loco, self._get_fsm_id_api = sdk.loco, sdk.get_fsm_id_api
         self._ensure_motion_mode(sdk.switcher)
@@ -181,9 +191,10 @@ class G1Connection(ConnectionModule):
     def damp(self) -> bool:
         """Go limp but resisting motion. The gantry must be holding the robot."""
         try:
-            self.halt()
-        except Exception as e:
-            logger.warning("G1 did not take zero velocity before damp", error=str(e))
+            with self._hardware_lock:
+                self.halt()
+        except Exception as error:
+            logger.warning("G1 did not take zero velocity before damp", error=str(error))
         return self._transition(LocoState.DAMP, allowed_from=None)
 
     @rpc
@@ -199,7 +210,8 @@ class G1Connection(ConnectionModule):
     @rpc
     def stop_movement(self) -> None:
         """Command zero velocity. The robot keeps its current mode."""
-        self.halt()
+        with self._hardware_lock:
+            self.halt()
 
     @rpc
     def get_state(self) -> str:
@@ -243,10 +255,8 @@ class G1Connection(ConnectionModule):
 
     def _transition(self, target: LocoState, allowed_from: set[LocoState] | None) -> bool:
         state = self._read_state()
-        if state == target:
-            return True
-        if allowed_from is not None and state not in allowed_from:
-            allowed = ", ".join(s.name for s in allowed_from)
+        if state != target and allowed_from is not None and state not in allowed_from:
+            allowed = ", ".join(allowed_state.name for allowed_state in allowed_from)
             logger.error(
                 "G1 transition refused from this state",
                 target=target.name,
@@ -254,14 +264,22 @@ class G1Connection(ConnectionModule):
                 allowed=allowed,
             )
             return False
-        code = self._loco.SetFsmId(int(target))
+        # An accepted request supersedes any older one, so the older one can never undo it.
+        with self._fsm_lock:
+            self._transition_id += 1
+            transition_id = self._transition_id
+        if state == target:
+            return True
+        code = self._send_fsm_id(target, transition_id)
+        if code is None:
+            return False
         if code != 0:
             logger.error("G1 SetFsmId failed", target=target.name, code=code)
             return False
         period = 1.0 / self.config.state_poll_hz
         sent_at = time.monotonic()
         for _ in range(round(self.config.transition_timeout_s / period)):
-            if self._stop_event.wait(period):
+            if self._stop_event.wait(period) or self._superseded(target, transition_id):
                 return False
             state = self._read_state()
             if state == target:
@@ -270,10 +288,25 @@ class G1Connection(ConnectionModule):
             # Never against a mode change made elsewhere, such as damp on the remote.
             still_allowed = allowed_from is None or state in allowed_from
             if still_allowed and time.monotonic() - sent_at >= _FSM_RESEND_S:
-                self._loco.SetFsmId(int(target))
+                if self._send_fsm_id(target, transition_id) is None:
+                    return False
                 sent_at = time.monotonic()
         logger.error("G1 transition timed out", target=target.name, state=_state_name(state))
         return False
+
+    def _superseded(self, target: LocoState, transition_id: int) -> bool:
+        with self._fsm_lock:
+            superseded = transition_id != self._transition_id
+        if superseded:
+            logger.info("G1 transition superseded by a newer request", target=target.name)
+        return superseded
+
+    def _send_fsm_id(self, target: LocoState, transition_id: int) -> int | None:
+        """Request ``target``, or return None without sending if a newer request superseded it."""
+        with self._fsm_lock:
+            if self._stop_event.is_set() or self._superseded(target, transition_id):
+                return None
+            return int(self._loco.SetFsmId(int(target)))
 
     def _read_state(self) -> int | None:
         state: int | None = None
@@ -284,8 +317,8 @@ class G1Connection(ConnectionModule):
                 state = int(json.loads(data)["data"])
             else:
                 logger.warning("G1 state query failed", code=code)
-        except Exception as e:
-            logger.warning("G1 state query failed", error=str(e))
+        except Exception as error:
+            logger.warning("G1 state query failed", error=str(error))
         with self._state_lock:
             # An answer to an older question than the stored one says nothing new.
             if asked_at > self._state_at:
@@ -305,14 +338,14 @@ class G1Connection(ConnectionModule):
         while not self._stop_event.is_set():
             try:
                 sample = lowstate.Read(period)
-            except Exception as e:
-                logger.warning("G1 low state read failed", error=str(e))
+            except Exception as error:
+                logger.warning("G1 low state read failed", error=str(error))
                 sample = None
             if sample is not None:
                 try:
                     self.joint_state.publish(_joint_state(sample))
-                except Exception as e:
-                    logger.warning("G1 joint state publish failed", error=str(e))
+                except Exception as error:
+                    logger.warning("G1 joint state publish failed", error=str(error))
             self._stop_event.wait(period)
         lowstate.Close()
 
@@ -346,13 +379,12 @@ def _state_name(state: int | None) -> str:
 
 
 def _joint_state(sample: LowState_) -> JointState:
-    motors = sample.motor_state
-    count = len(G1_JOINT_NAMES)
+    motors = [sample.motor_state[index] for index in range(len(G1_JOINT_NAMES))]
     return JointState(
         name=G1_JOINT_NAMES,
-        position=[float(motors[i].q) for i in range(count)],
-        velocity=[float(motors[i].dq) for i in range(count)],
-        effort=[float(motors[i].tau_est) for i in range(count)],
+        position=[float(motor.q) for motor in motors],
+        velocity=[float(motor.dq) for motor in motors],
+        effort=[float(motor.tau_est) for motor in motors],
     )
 
 
@@ -365,7 +397,7 @@ class _Sdk(NamedTuple):
 
 def _open_sdk(network_interface: str) -> _Sdk:
     """The Unitree SDK's clients on one DDS interface."""
-    # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
+    # Lazy SDK imports - file must import cleanly outside the `dds` extra of dimos-unitree.
     from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
     from unitree_sdk2py.g1.loco.g1_loco_api import ROBOT_API_ID_LOCO_GET_FSM_ID

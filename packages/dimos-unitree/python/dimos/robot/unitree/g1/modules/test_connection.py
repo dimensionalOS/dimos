@@ -65,7 +65,11 @@ class FakeLocoClient:
         return 0, json.dumps({"data": self.state})
 
     def moving_calls(self) -> list[tuple[float, ...]]:
-        return [c.args for c in self.SetVelocity.call_args_list if c.args[:3] != (0.0, 0.0, 0.0)]
+        return [
+            call.args
+            for call in self.SetVelocity.call_args_list
+            if call.args[:3] != (0.0, 0.0, 0.0)
+        ]
 
 
 class FakeSwitcher:
@@ -163,7 +167,10 @@ def _drive(conn: G1Connection, twist: Twist) -> None:
 
 
 def _low_state() -> SimpleNamespace:
-    motors = [SimpleNamespace(q=0.1 * i, dq=-0.1 * i, tau_est=float(i)) for i in range(MOTOR_SLOTS)]
+    motors = [
+        SimpleNamespace(q=0.1 * slot, dq=-0.1 * slot, tau_est=float(slot))
+        for slot in range(MOTOR_SLOTS)
+    ]
     return SimpleNamespace(motor_state=motors)
 
 
@@ -258,6 +265,49 @@ def test_stopping_ends_a_step_in_progress(connect: Connect) -> None:
     assert results == [False]
 
 
+def test_damp_cancels_a_pending_step(
+    connect: Connect, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.02)
+    conn, loco = connect(LocoState.DAMP, transition_timeout_s=5.0)
+    loco.obeys = False
+    set_fsm_id = mocker.spy(loco, "SetFsmId")
+    results: list[bool] = []
+    step = threading.Thread(target=lambda: results.append(conn.ready()))
+    step.start()
+    wait_until(lambda: set_fsm_id.call_count > 0, timeout=2.0, interval=0.01)
+    assert conn.damp()
+    loco.obeys = True
+    step.join(timeout=2.0)
+    assert results == [False]
+    assert conn.get_state() == "DAMP"
+
+
+def test_refused_step_leaves_a_pending_damp_running(
+    connect: Connect, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.02)
+    conn, loco = connect(LocoState.WALKING, transition_timeout_s=5.0)
+    loco.busy = 1
+    set_fsm_id = mocker.spy(loco, "SetFsmId")
+    results: list[bool] = []
+    step = threading.Thread(target=lambda: results.append(conn.damp()))
+    step.start()
+    wait_until(lambda: set_fsm_id.call_count > 0, timeout=2.0, interval=0.01)
+    assert not conn.ready()
+    step.join(timeout=2.0)
+    assert results == [True]
+    assert conn.get_state() == "DAMP"
+
+
+def test_no_step_is_sent_after_stop(connect: Connect, mocker: MockerFixture) -> None:
+    conn, loco = connect(LocoState.LOCKED_STAND)
+    conn.stop()
+    set_fsm_id = mocker.spy(loco, "SetFsmId")
+    assert not conn.walk()
+    set_fsm_id.assert_not_called()
+
+
 def test_damp_stops_the_robot_first(connect: Connect) -> None:
     conn, loco = connect(LocoState.WALKING)
     _drive(conn, FORWARD)
@@ -269,7 +319,7 @@ def test_refused_velocity_halts_and_shows_in_the_status(connect: Connect) -> Non
     conn, loco = connect(LocoState.WALKING)
     loco.SetVelocity.return_value = 3104
     _drive(conn, FORWARD)
-    calls = [c.args for c in loco.SetVelocity.call_args_list]
+    calls = [call.args for call in loco.SetVelocity.call_args_list]
     assert calls == [(0.4, 0.0, 0.1, TTL), (0.0, 0.0, 0.0, TTL)]
     assert "SetVelocity" in (conn.status().last_error or "")
 
@@ -278,6 +328,12 @@ def test_slow_turn_in_place_is_raised_to_the_floor(connect: Connect) -> None:
     conn, loco = connect(LocoState.WALKING)
     _drive(conn, Twist(linear=Vector3(0.0, 0.0, 0.0), angular=Vector3(0.0, 0.0, -0.3)))
     assert loco.moving_calls() == [(0.0, 0.0, -0.9, TTL)]
+
+
+def test_turn_floor_above_the_model_limit_is_refused_at_start(connect: Connect) -> None:
+    slow_turn = connection.G1_BASE_MODEL.with_joint_velocity_limits({"g1/base_turn": 0.5})
+    with pytest.raises(ValueError, match="in_place_turn_floor"):
+        connect(LocoState.WALKING, model=slow_turn, in_place_turn_floor=0.9)
 
 
 def test_remote_mode_change_closes_the_gate(connect: Connect) -> None:
@@ -318,7 +374,7 @@ def test_stopping_mid_walk_leaves_the_robot_still(connect: Connect) -> None:
     conn.stop()
     conn._on_twist(FORWARD)
 
-    calls = [c.args for c in loco.SetVelocity.call_args_list]
+    calls = [call.args for call in loco.SetVelocity.call_args_list]
     assert calls[0] == (0.4, 0.0, 0.1, TTL)
     assert calls[-1] == (0.0, 0.0, 0.0, TTL)
     assert loco.moving_calls() == [(0.4, 0.0, 0.1, TTL)]
@@ -330,9 +386,9 @@ def test_joint_state_carries_the_motor_readings(connect: Connect) -> None:
     sent = conn.joint_state.transport.sent
     wait_until(lambda: len(sent) > 0, timeout=2.0, interval=0.01)
     assert sent[0].name == G1_JOINT_NAMES
-    assert sent[0].position == pytest.approx([0.1 * i for i in range(JOINTS)])
-    assert sent[0].velocity == pytest.approx([-0.1 * i for i in range(JOINTS)])
-    assert sent[0].effort == pytest.approx([float(i) for i in range(JOINTS)])
+    assert sent[0].position == pytest.approx([0.1 * slot for slot in range(JOINTS)])
+    assert sent[0].velocity == pytest.approx([-0.1 * slot for slot in range(JOINTS)])
+    assert sent[0].effort == pytest.approx([float(slot) for slot in range(JOINTS)])
 
 
 def test_joint_state_survives_a_failed_read_and_a_bad_sample(connect: Connect) -> None:

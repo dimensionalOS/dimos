@@ -7,8 +7,6 @@ dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
 dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
 dimos.robot.unitree.g1.manip_config onnxruntime
-# cyclonedds and unitree_sdk2py are in the extra `dds`. The G1 itself is driven with them.
-dimos.robot.unitree.g1.demo_g1_probe cyclonedds
 # The rest needs a package that dimos-unitree does not require: dimos.agents.* belongs to
 # dimos-agents, dimos.imitation.* to dimos-imitation, dimos.models.* to dimos-models,
 # dimos.orchestration to dimos-orchestration, dimos.teleop.* to dimos-teleop and
