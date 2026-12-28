@@ -75,8 +75,16 @@ def main() -> None:
     spawn = AicLoop.mounts.robot_open
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out")
-    parser.add_argument("--seconds", type=float, default=PLAN[-1][0], help="how long to record")
-    parser.add_argument("--drive", action="store_true", help="walk the M20 on PLAN")
+    parser.add_argument(
+        "--seconds", type=float, default=0.0, help="how long to record (0: the plan's length)"
+    )
+    parser.add_argument("--drive", action="store_true", help="walk the M20 on --plan")
+    parser.add_argument(
+        "--plan",
+        type=Path,
+        default=None,
+        help="a JSON list of [seconds from the start, vx m/s, wz rad/s] for --drive, a null vx ending the walk (default: PLAN)",
+    )
     parser.add_argument(
         "--hz", type=float, default=30.0, help="world states kept a second (the video's frame rate)"
     )
@@ -137,6 +145,8 @@ def main() -> None:
         help="also write the battery, nav status and orchestrator states seen here (json lines)",
     )
     args = parser.parse_args()
+    plan = [tuple(step) for step in json.loads(args.plan.read_text())] if args.plan else PLAN
+    seconds = args.seconds or plan[-1][0]
     app = Dimos.connect(timeout=args.connect_timeout)
     sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
@@ -188,7 +198,7 @@ def main() -> None:
             yaw = Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
             steer(float(row[POSITION][0]), float(row[POSITION][1]), float(yaw))
         if args.drive:
-            _, vx, wz = [p for p in PLAN if p[0] <= time.time() - start][-1]
+            _, vx, wz = [p for p in plan if p[0] <= time.time() - start][-1]
             if vx is None:
                 done.set()
             else:
@@ -318,7 +328,7 @@ def main() -> None:
     goal_runner = threading.Thread(target=run_goals, daemon=True) if goals else None
     if goal_runner is not None:
         goal_runner.start()
-    done.wait(args.seconds)
+    done.wait(seconds)
     done.set()
     settling.cancel()
     over.put(None)

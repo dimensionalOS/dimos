@@ -20,11 +20,12 @@ import argparse
 import json
 import pickle
 import subprocess
-from typing import Any
+from typing import Any, Literal, get_args
 
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import BaseModel, Field
 from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
@@ -95,69 +96,75 @@ def _caption(frame: NDArray[np.uint8], lines: list[str]) -> None:
         )
 
 
+class RenderConfig(BaseModel):
+    """The renderer's defaults, each a command-line option."""
+
+    body: str = Field(
+        default=f"{AicLoop.mounts.robot_open.name}/{constants.BASE_FRAME}",
+        description="the body the camera chases",
+    )
+    caption: str = Field(
+        default="",
+        description="the first line of text on every frame (default: names the physics and the renderer)",
+    )
+    plain: bool = Field(default=False, description="no text on the frames (label them afterwards)")
+    renderer: Literal["mujoco", "usdcam", "both"] = Field(
+        default="mujoco",
+        description="what draws the frames: MuJoCo Filament, usdcam, or both side by side",
+    )
+    environment: str = Field(
+        default=str(AIC_LOOP_LOOKS.expanduser()),
+        description="usdcam: the USD drawn in place of the scene's own (its textured original); '' keeps the scene's",
+    )
+    look: str = Field(default="{}", description="usdcam: Look fields as JSON")
+    offset: list[float] = Field(
+        default=[-3.2, -1.6, 1.6],
+        description="the camera's place from the body (m, in its heading frame): behind, to its right, above",
+    )
+    focal: float = Field(default=0.75, description="the focal length, as a share of the width")
+    follow: float = Field(
+        default=0.1,
+        description="how much of the way to the body the aim moves each frame (0..1; lower is smoother)",
+    )
+    turn: float = Field(
+        default=0.05,
+        description="how much of the turn to the body's heading the camera makes each frame (0..1; lower is smoother)",
+    )
+    aim_height: float = Field(default=0.1, description="how far above the body the camera aims (m)")
+    width: int = Field(default=1280, description="the video's width (px)")
+    height: int = Field(default=720, description="the video's height (px)")
+    fps: float = Field(default=0.0, description="frames a second (0: the rate it was recorded at)")
+    dome_lux: float = Field(
+        default=M20CamerasConfig.model_fields["dome_lux"].default,
+        description="the image-based light a USD dome of intensity 1 gives (the camera renderer module's)",
+    )
+    frames: int = Field(default=0, description="only the first N frames (0: all)")
+    png: str = Field(
+        default="", description="also save every Nth frame as <png><n>.png (N = --png-every)"
+    )
+    png_every: int = Field(default=90, description="frames between saved pngs")
+
+
 def main() -> None:
     import cv2
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording")
     parser.add_argument("out")
-    parser.add_argument(
-        "--body",
-        default=f"{AicLoop.mounts.robot_open.name}/{constants.BASE_FRAME}",
-        help="the body the camera chases",
-    )
-    parser.add_argument("--caption", default="", help="default: names the physics and the renderer")
-    parser.add_argument(
-        "--plain", action="store_true", help="no text on the frames (label them afterwards)"
-    )
-    parser.add_argument(
-        "--offset",
-        nargs=3,
-        type=float,
-        default=[-3.2, -1.6, 1.6],
-        help="the camera's place from the body (m, in its heading frame): behind, to its right, above",
-    )
-    parser.add_argument(
-        "--focal", type=float, default=0.75, help="the focal length, as a share of the width"
-    )
-    parser.add_argument(
-        "--follow",
-        type=float,
-        default=0.1,
-        help="how much of the way to the body the aim moves each frame (0..1; lower is smoother)",
-    )
-    parser.add_argument(
-        "--turn",
-        type=float,
-        default=0.05,
-        help="how much of the turn to the body's heading the camera makes each frame (0..1; lower is smoother)",
-    )
-    parser.add_argument(
-        "--aim-height", type=float, default=0.1, help="how far above the body the camera aims (m)"
-    )
-    parser.add_argument("--width", type=int, default=1280, help="the video's size (px)")
-    parser.add_argument("--height", type=int, default=720, help="the video's size (px)")
-    parser.add_argument(
-        "--fps", type=float, default=0.0, help="frames a second (0: the rate it was recorded at)"
-    )
-    parser.add_argument("--renderer", choices=("mujoco", "usdcam", "both"), default="mujoco")
-    parser.add_argument(
-        "--environment",
-        default=str(AIC_LOOP_LOOKS.expanduser()),
-        help="usdcam: the USD drawn in place of the scene's own (its textured original); '' keeps the scene's",
-    )
-    parser.add_argument("--look", default="{}", help="usdcam: Look fields as JSON")
-    parser.add_argument(
-        "--dome-lux",
-        type=float,
-        default=M20CamerasConfig.model_fields["dome_lux"].default,
-        help="the image-based light a USD dome of intensity 1 gives (the camera renderer module's)",
-    )
-    parser.add_argument("--frames", type=int, default=0, help="only the first N frames (0: all)")
-    parser.add_argument(
-        "--png", default="", help="also save every Nth frame as <png><n>.png (N = --png-every)"
-    )
-    parser.add_argument("--png-every", type=int, default=90)
+    for name, value in RenderConfig():
+        flag = f"--{name.replace('_', '-')}"
+        field = RenderConfig.model_fields[name]
+        if isinstance(value, bool):
+            parser.add_argument(flag, action="store_true", help=field.description)
+        elif isinstance(value, list):
+            parser.add_argument(
+                flag, type=float, nargs=len(value), default=value, help=field.description
+            )
+        else:
+            choices = get_args(field.annotation) or None
+            parser.add_argument(
+                flag, type=type(value), default=value, choices=choices, help=field.description
+            )
     args = parser.parse_args()
 
     recording: dict[str, Any] = pickle.load(open(args.recording, "rb"))
