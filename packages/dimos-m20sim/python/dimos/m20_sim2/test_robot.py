@@ -20,6 +20,7 @@ pytest.importorskip("pxr")
 
 from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.m20_sim2.robot import (
+    M20_LOOK,
     M20_MOUNTS,
     STAND_HEIGHT_M,
     M20Body,
@@ -41,6 +42,23 @@ def test_the_body_stands_with_a_mount_per_device():
     assert imu[:3, 3] == pytest.approx(
         [x + y for x, y in zip(constants.IMU_XYZ_M, (0, 0, STAND_HEIGHT_M), strict=True)]
     )
+
+
+def test_its_physics_needs_no_textured_look():
+    usd = m20_sim_usd()
+    assert M20_LOOK not in usd.usd
+    assert M20BodyConfig().usd == usd
+
+
+def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
+    try:
+        usd = m20_sim_usd(textured=True)
+    except FileNotFoundError as error:
+        # Without the archive it must say what is missing and how to run without it.
+        assert "RobotCameras=off" in str(error)
+        return
+    assert M20_LOOK in usd.usd
+    assert M20BodyConfig(textured=True).usd == usd
 
 
 def test_its_legs_start_in_the_standing_pose():
