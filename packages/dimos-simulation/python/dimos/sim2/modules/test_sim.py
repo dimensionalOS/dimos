@@ -81,9 +81,11 @@ def test_wrong_clock_and_duplicate_commands_are_rejected(make_sim, command):
 
 def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, command):
     samples: Queue[WorldState] = Queue()
+    # On its own clock, so a slow machine drops no sim time between the samples it checks.
     sim = make_sim(
         joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         on_observations=samples.put,
+        wall_time=False,
     )
     initial = sim.inspect()
     action = command(initial.header, positions=(0.3,))
@@ -101,7 +103,10 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, com
 
 
 def test_command_expiry_holds_motor_while_physics_continues(make_sim, command):
-    sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
+    # On its own clock, so a slow machine drops no sim time inside the windows it checks.
+    sim = make_sim(
+        joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",), wall_time=False
+    )
     action = command(sim.inspect().header, positions=(0.6,), ttl=0.1)
     # Give RPC delivery time without changing the 100 ms active command window.
     action.apply_at_ns += 500_000_000
