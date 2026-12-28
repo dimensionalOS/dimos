@@ -135,7 +135,8 @@ class ObjectPlacer(Module):
             if points is None:
                 continue
             is_new = not sighting.placed
-            sighting.place(points, best_yaw(self._groups.around(points)))
+            yaw = best_yaw(self._groups.surroundings(points))
+            sighting.place(self._groups.whole_object(points), yaw)
             sighting.move(self._correction.at(sighting.ts))
             if is_new:
                 self._map.add(sighting)

@@ -28,6 +28,7 @@ from dimos.perception.object_map.yaw import mean_yaw
 
 SAME_OBJECT = 0.6  # meters
 SAME_BOX = 0.6  # overlap, from 0 to 1
+SMALLEST_MOVE = 0.001
 MAX_SIGHTINGS = 50
 
 
@@ -41,6 +42,8 @@ class Sighting:
     box: BoundingBox
     world_to_optical: Transform
     placed: bool = False
+    changed: bool = False
+    correction: NDArray[np.float64] = field(init=False)
     seen_points: NDArray[np.float64] = field(init=False)
     seen_yaw: float = field(init=False)
     points: NDArray[np.float64] = field(init=False)
@@ -51,10 +54,16 @@ class Sighting:
         self.placed = True
         self.seen_points = points
         self.seen_yaw = yaw
-        self.move(np.eye(4))
+        self._apply(np.eye(4))
 
     def move(self, correction: NDArray[np.float64]) -> None:
         """Shift along with the map."""
+        if np.abs(correction - self.correction).max() > SMALLEST_MOVE:
+            self._apply(correction)
+
+    def _apply(self, correction: NDArray[np.float64]) -> None:
+        self.changed = True
+        self.correction = correction
         self.points = self.seen_points @ correction[:3, :3].T + correction[:3, 3]
         self.yaw = self.seen_yaw + float(np.arctan2(correction[1, 0], correction[0, 0]))
         self.center = (self.points.min(axis=0) + self.points.max(axis=0)) / 2
@@ -70,6 +79,8 @@ class MapObject:
 
     def refresh(self) -> None:
         """Agree on one label and one box."""
+        for sighting in self.sightings:
+            sighting.changed = False
         self.label = Counter(s.label for s in self.sightings).most_common(1)[0][0]
         self.score = max(s.score for s in self.sightings if s.label == self.label)
         self.yaw = mean_yaw([s.yaw for s in self.sightings])
@@ -128,17 +139,16 @@ class ObjectMap:
     def refresh(self) -> None:
         """Use moved sightings, and join objects that met."""
         strays = []
-        kept: list[MapObject] = []
-        for found in self.objects:
+        for found in [o for o in self.objects if any(s.changed for s in o.sightings)]:
             strays += found.drop_strays()
+            self.objects.remove(found)
             if not found.sightings:
                 continue
-            match = _closest(kept, found.center, found.sightings)
+            match = _closest(self.objects, found.center, found.sightings)
             if match is None:
-                kept.append(found)
+                self.objects.append(found)
             else:
                 match.absorb(found.sightings)
-        self.objects = kept
         for sighting in strays:
             self.add(sighting)
 

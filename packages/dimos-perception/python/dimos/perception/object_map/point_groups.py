@@ -19,7 +19,9 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 STEP = 0.15  # meters
-REACH = 1.0  # meters
+SURROUNDINGS = 1.0  # meters
+GROWTH = 0.4  # share of the object's size
+MAX_GROWTH = 0.3  # meters
 
 
 class PointGroups:
@@ -32,11 +34,19 @@ class PointGroups:
         links = coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(points), len(points)))
         _, self._groups = connected_components(links, directed=False)
 
-    def around(self, object_points: NDArray[np.float64]) -> NDArray[np.float64]:
-        """The nearby part of the group holding these points."""
-        _, nearest = self._tree.query(object_points)
+    def whole_object(self, seen: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Grow the seen points over the object."""
+        size = float(np.ptp(seen[:, :2], axis=0).max())
+        return self._around(seen, float(np.clip(GROWTH * size, STEP, MAX_GROWTH)))
+
+    def surroundings(self, seen: NDArray[np.float64]) -> NDArray[np.float64]:
+        """The object and what it touches."""
+        return self._around(seen, SURROUNDINGS)
+
+    def _around(self, seen: NDArray[np.float64], reach: float) -> NDArray[np.float64]:
+        """Points near the seen ones, in their group."""
+        _, nearest = self._tree.query(seen)
         group = np.bincount(self._groups[nearest]).argmax()
-        away, _ = cKDTree(object_points).query(self._points, distance_upper_bound=REACH)
-        near = np.isfinite(away)
-        around: NDArray[np.float64] = self._points[near & (self._groups == group)]
+        away, _ = cKDTree(seen).query(self._points, distance_upper_bound=reach)
+        around: NDArray[np.float64] = self._points[np.isfinite(away) & (self._groups == group)]
         return around

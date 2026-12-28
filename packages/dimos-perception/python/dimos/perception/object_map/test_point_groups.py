@@ -23,10 +23,10 @@ def row(start, stop, y=0.0):
     return np.column_stack([x, np.full(len(x), y), np.full(len(x), 0.5)])
 
 
-def test_group_grows_past_the_seen_points():
-    shelf = row(0.0, 0.8)
+def test_object_grows_past_the_seen_points():
+    shelf = row(0.0, 0.7)
 
-    around = PointGroups(shelf).around(shelf[:2])
+    around = PointGroups(shelf).whole_object(shelf[:6])
 
     assert len(around) == len(shelf)
 
@@ -34,14 +34,24 @@ def test_group_grows_past_the_seen_points():
 def test_gap_splits_groups():
     chair, wall = row(0.0, 0.5), row(0.0, 0.5, y=0.3)
 
-    around = PointGroups(np.vstack([chair, wall])).around(chair)
+    around = PointGroups(np.vstack([chair, wall])).whole_object(chair)
 
     assert around[:, 1] == pytest.approx(np.zeros(len(chair)))
 
 
-def test_far_part_of_a_long_group_is_left_out():
+@pytest.mark.parametrize(("size", "growth"), [(0.2, 0.1), (0.6, 0.2), (3.0, 0.2)])
+def test_growth_follows_size_up_to_a_limit(size, growth):
+    wall = row(0.0, 5.0)
+    seen = wall[wall[:, 0] < size + 0.05]
+
+    whole = PointGroups(wall).whole_object(seen)
+
+    assert whole[:, 0].max() == pytest.approx(size + growth)
+
+
+def test_surroundings_stop_a_meter_away():
     wall = row(0.0, 5.0)
 
-    around = PointGroups(wall).around(wall[:1])
+    around = PointGroups(wall).surroundings(wall[:1])
 
     assert around[:, 0].max() < 1.0
