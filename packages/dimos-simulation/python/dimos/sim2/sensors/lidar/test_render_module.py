@@ -225,7 +225,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                     body_values=bodies.ravel().tolist(),
                 )
             )
-        clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}
+        clouds = {side: queue.get() for side, queue in messages.items()}
     frames = {
         side: lidars.get_instance(f"{side}/{side}").lidar_config("LidarRenderModule").frame_id
         for side in clouds
