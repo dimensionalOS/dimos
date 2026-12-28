@@ -34,8 +34,8 @@ Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
-# How far an orientation quaternion's length may be from 1, as float32 round trips leave it.
-UNIT_QUATERNION_TOLERANCE = 1e-6
+# How far an orientation quaternion's length may be from 1: a float32 rounding step for each of its components.
+UNIT_QUATERNION_TOLERANCE = (ORIENTATION.stop - ORIENTATION.start) * float(np.finfo(np.float32).eps)
 LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
