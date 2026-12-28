@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -49,9 +50,6 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
 logger = setup_logger()
-
-# How far back the lidar pose history reaches (ns): two Airy sweeps, so a sweep that arrives late is still covered.
-HISTORY_NS = round(2 * constants.AIRY_SWEEP_S * 1e9)
 
 
 def deskew(
@@ -95,6 +93,8 @@ class SimSlamConfig(TfModuleConfig):
     rate_hz: float = 60.0
     # The prim where the map frame is in the world USD (the robot's top prim on its spawn point, where its odometry starts).
     map_prim: str
+    # How many Airy sweeps back the lidar pose history reaches; a slower machine, whose sweeps arrive later, needs more.
+    history_sweeps: int = Field(default=2, ge=1)
 
 
 class SimSlam(TfModule):
@@ -110,6 +110,7 @@ class SimSlam(TfModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._sampling = Acquisition(self.config.rate_hz)
+        self._history_ns = round(self.config.history_sweeps * constants.AIRY_SWEEP_S * 1e9)
         self._map_from_world: np.ndarray | None = None
         # Every sample's body poses (time ns, ids, rows), for deskewing the sweeps cast from them.
         self._poses: deque[tuple[int, list[str], NDArray[np.float64]]] = deque()
@@ -177,7 +178,7 @@ class SimSlam(TfModule):
             else:
                 return
         self._poses.append((time_ns, list(sample.body_ids), body_rows(sample)))
-        while len(self._poses) > 2 and self._poses[1][0] < time_ns - HISTORY_NS:
+        while len(self._poses) > 2 and self._poses[1][0] < time_ns - self._history_ns:
             self._poses.popleft()
 
     def _send_covered(self) -> None:
