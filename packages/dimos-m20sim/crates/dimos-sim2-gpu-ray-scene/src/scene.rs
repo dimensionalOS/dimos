@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A ray scene on the GPU: the static triangles and each moving body's in acceleration structures built once, planes and
-//! rounded geoms tested analytically, and a lidar's whole sweep cast, noised and packed in one submission.
+//! A ray scene on the GPU: the static triangles and each moving body's in acceleration structures built once, planes and rounded geoms tested analytically, and a lidar's whole sweep cast, noised and packed in one submission.
 
 use std::iter;
 use std::sync::mpsc;
@@ -732,8 +731,7 @@ impl Scene {
         Ok(out)
     }
 
-    /// Distance to the nearest hit within `reach` (-1 on a miss) and its normal (facing the ray), of each world-frame unit
-    /// direction from `origin`, the scene posed by `poses`.
+    /// Distance to the nearest hit within `reach` (-1 on a miss) and its normal (facing the ray), of each world-frame unit direction from `origin`, the scene posed by `poses`.
     pub fn cast(
         &mut self,
         poses: &Poses,
