@@ -15,7 +15,7 @@ path = "src/bin/fiducial_detector.rs"
 
 [dependencies]
 dimos-module = { workspace = true }
-locus-core = { version = "=0.11.0", default-features = false, features = ["non_rectified"] }
+locus-core = { version = "=0.11.1", default-features = false, features = ["non_rectified"] }
 nalgebra = { workspace = true }
 ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format"] }
 serde = { workspace = true, features = ["derive"] }
