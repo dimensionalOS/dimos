@@ -160,6 +160,10 @@ class RayScene:
             shape_mat[n:],
         )
 
+    def poses(self) -> Poses:
+        """Where the moving bodies, planes and rounded geoms are now, for the GPU sweep, which casts in another scene."""
+        return self._poses
+
     def cast(
         self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
