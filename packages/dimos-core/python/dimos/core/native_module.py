@@ -369,10 +369,6 @@ class NativeModule(Module):
             self._cwd, self._executable = self.config.resolve_paths()
             self.config.executable = self._executable
 
-    @property
-    def _rpc_address(self) -> str:
-        return self.config.rpc_name or self.config.instance_name or type(self).__name__
-
     @classmethod
     def native_rpc_names(cls) -> list[str]:
         """The ``@native_rpc`` methods, which the native process serves."""

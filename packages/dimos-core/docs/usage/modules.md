@@ -268,6 +268,41 @@ coordinator.load_module(WebcamModule)
 coordinator.restart_module(WebcamModule)
 ```
 
+## Following other modules
+
+Every module publishes events about itself, and any module can follow them with `watch_modules`. Nothing waits for the whole blueprint. A module reacts to each module as it comes and goes, also to those loaded later.
+
+| Event | Published when |
+| --- | --- |
+| `module_started` | `start()` returned. Carries the module's skills. |
+| `module_ready` | Other modules can use it. This follows `module_started` at once unless the class sets `ready_when_started = False` and calls `announce_ready()` itself. |
+| `module_stopped` | The module stopped. |
+| `module_crashed` | `start()` raised (with the error and traceback), or the module's process died. |
+
+```python skip
+from dimos.core.core import rpc
+from dimos.core.module import Module
+from dimos.core.module_events import ModuleEvent
+
+
+class Fleet(Module):
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self._planners = {}
+        self.watch_modules(self._on_module_event)
+
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        if event.event == "module_started" and "plan_to_pose" in event.rpcs:
+            self._planners[event.name] = self.module_client(event)
+        elif event.gone:
+            self._planners.pop(event.name, None)
+```
+
+The callback first gets the events of the modules that already run. All calls come on one thread, so it may block. `event.name` is the module's deployed name, `event.rpc_name` its RPC address and `event.rpcs` its RPC names. `module_client(event)` gives a client for those RPCs.
+
+The events travel on Zenoh under `<prefix>module_events/<rpc address>` as CBOR maps, whatever transport the streams use. Zenoh keeps a module's events while the module is up, so a late watcher misses nothing. A process outside the stack can follow them with `ModuleEventWatcher` from `dimos.core.module_events`.
+
 ## Async modules (lock-free state)
 
 Modules contain a per-instance asyncio loop on a daemon thread (`self._loop`). It is possible to write modules using only `async def` methods so that everything runs on the same thread and you don't need to use locks. The module's auto-bound input handlers, async `@rpc` methods, and `process_observable` callbacks all run on `self._loop`, and each handler subscription is serialized through a dedicated dispatcher task.

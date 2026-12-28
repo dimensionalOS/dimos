@@ -43,6 +43,5 @@ def test_feed_logs_source_duration_and_completion(tmp_path, mocker):
             speed=1.0,
             loop=False,
         )
-        feed.on_system_modules_ready([])
         assert feed.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=str(path))]

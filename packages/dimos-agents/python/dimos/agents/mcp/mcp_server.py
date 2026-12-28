@@ -39,13 +39,13 @@ from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
 from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.rpc_client import RpcCall, RPCClient
+from dimos.core.rpc_client import RpcCall
 from dimos.core.transport_factory import make_transport
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
     from dimos.core.module import SkillInfo
+    from dimos.core.module_events import ModuleEvent
 
 logger = setup_logger()
 
@@ -398,11 +398,26 @@ class McpServerConfig(ModuleConfig):
 
 class McpServer(Module):
     config: McpServerConfig
+    # Ready each time the tool list follows a module that started or went.
+    ready_when_started = False
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
     _socket: socket.socket | None = None
     _bound_port: int | None = None
     _tool_stream_cleanup: Callable[[], None] | None = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # The skills of each running module that has any, by its RPC address.
+        self._module_skills: dict[str, list[SkillInfo]] = {}
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # Before any module of the blueprint starts, so that their events come as they
+        # are published. A watcher that joins later has to fetch them, which takes longer
+        # than the first request of a client that was waiting for the blueprint.
+        self.watch_modules(self._on_module_event)
 
     @rpc
     def start(self) -> None:
@@ -439,22 +454,30 @@ class McpServer(Module):
         self._bound_port = None
         super().stop()
 
-    @rpc
-    def on_system_modules(self, modules: list[RPCClient]) -> None:
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        """Offer the skills of a module that started, and drop those of one that went."""
+        if event.event == "module_started":
+            skills = list(event.skills)
+        elif event.gone:
+            skills = []
+        else:
+            return
+        if skills == self._module_skills.get(event.rpc_name, []):
+            return
+        if skills:
+            self._module_skills[event.rpc_name] = skills
+        else:
+            del self._module_skills[event.rpc_name]
         # TODO: this is a bit hacky, also not thread-safe
-        assert self.rpc is not None
-        # One RPC per module, in parallel: a worker still warming up blocks
-        # its call on the langchain import.
-        per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
-        app.state.skills = [skill_info for skills in per_module for skill_info in skills]
+        app.state.skills = [s for skills in self._module_skills.values() for s in skills]
         app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
         app.state.rpc_calls = {
-            skill_info.func_name: RpcCall(
-                None, self.rpc, skill_info.func_name, module.remote_name, []
-            )
-            for module, skills in zip(modules, per_module, strict=True)
-            for skill_info in skills
+            s.func_name: RpcCall(None, self.rpc, s.func_name, rpc_name, [])
+            for rpc_name, skills in self._module_skills.items()
+            for s in skills
         }
+        # This server has skills itself, so its own start gives the first module_ready.
+        self.announce_ready()
 
     @skill
     def server_status(self) -> str:

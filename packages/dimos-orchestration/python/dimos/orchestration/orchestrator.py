@@ -28,6 +28,7 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import RpcInfo, StreamDescriptor
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out, Transport
 from dimos.msgs.std_msgs.Bool import Bool
@@ -64,6 +65,15 @@ logger = setup_logger()
 
 # A start may run for as long as its node is active, so its RPC gets no practical deadline.
 _START_TIMEOUT_S = 365 * 24 * 3600.0
+# How long start() waits for the modules the file names. After it, a module that has not
+# started is reported as not deployed.
+_MODULES_WAIT_S = 60.0
+
+
+def _named_modules(definition: OrchestratorDefinition) -> set[str]:
+    """Every module a definition names in an RPC or a stream."""
+    targets = [t for a in definition.activities for t in (a.start, a.cancel) if t]
+    return {target.partition(".")[0] for target in [*targets, *streams(definition)]}
 
 
 def _handled(item: QueueItem) -> str:
@@ -129,13 +139,15 @@ class Orchestrator(Module):
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)
-        self._definition: OrchestratorDefinition | None = None
         self._checked: CheckedDefinition | None = None
         self._rpcs: Mapping[str, RpcInfo] = {}
         # The RPCs and streams the file uses, as the state message describes them to a viewer.
         self._interface: dict[str, Plain] = {"rpcs": {}, "streams": {}}
         # Each deployed module's RPC address, by the name the file uses for it.
         self._addresses: dict[str, str] = {}
+        # The modules that have started, by the name they were deployed under.
+        self._modules: dict[str, RPCClient] = {}
+        self._modules_changed = threading.Condition()
         self._queue: deque[QueueItem] = deque()
         self._wake = threading.Condition()
         self._running = False
@@ -153,22 +165,38 @@ class Orchestrator(Module):
     @rpc
     def start(self) -> None:
         super().start()
-        self._definition = load_and_check(self.config.file)
+        definition = load_and_check(self.config.file)
         if self.orchestrator_state_request.transport is not None:
             self.register_disposable(
                 Disposable(self.orchestrator_state_request.subscribe(self._on_state_request))
             )
+        # A file may name this module, which says it has started only when start() returns.
+        name = self.config.instance_name or type(self).__name__
+        self._modules[name] = RPCClient(
+            None, None, self._rpc_address, type(self).rpcs, rpc=self.rpc, instance_name=name
+        )
+        self.watch_modules(self._on_module_event)
 
-    @rpc
-    def on_system_modules(self, modules: list[RPCClient]) -> None:
-        """Check the file against the running blueprint, then start the engine. Runs once."""
-        definition = self._definition
-        if definition is None or self._checked is not None:
-            logger.info("Orchestrator ignores a change to the system's modules")
-            return
-        namespace = (self.config.instance_name or "").rpartition("/")[0]
+        def named_modules_started() -> bool:
+            resolved = resolve(definition, self.namespace, set(self._modules), self.config.aliases)
+            return _named_modules(resolved) <= self._modules.keys()
+
+        with self._modules_changed:
+            if not self._modules_changed.wait_for(named_modules_started, _MODULES_WAIT_S):
+                logger.warning("Modules the file names have not started", waited_s=_MODULES_WAIT_S)
+            modules = list(self._modules.values())
+        self._bind(definition, modules)
+
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        if event.event == "module_started":
+            with self._modules_changed:
+                self._modules[event.name] = self.module_client(event)
+                self._modules_changed.notify_all()
+
+    def _bind(self, definition: OrchestratorDefinition, modules: list[RPCClient]) -> None:
+        """Check the file against the modules that run, then start the engine."""
         self._addresses = {module.instance_name: module.remote_name for module in modules}
-        definition = resolve(definition, namespace, set(self._addresses), self.config.aliases)
+        definition = resolve(definition, self.namespace, set(self._addresses), self.config.aliases)
         deployed, descriptors = self._describe(definition, modules)
         checked = bind(definition, deployed)
         if checked.problems:

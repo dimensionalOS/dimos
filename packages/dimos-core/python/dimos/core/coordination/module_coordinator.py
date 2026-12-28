@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, wait
 from contextlib import contextmanager, suppress
 import dataclasses
-from functools import partial
 import importlib
 import inspect
 import shutil
@@ -412,17 +411,15 @@ class ModuleCoordinator(Resource):
         if not self._deployed_modules:
             raise ValueError("No modules deployed. Call deploy() before start_all_modules().")
 
-        durations = self._startup_calls(
+        return self._startup_calls(
             {name: module.start for name, module in self._deployed_modules.items()}, check_startup
         )
-        self._send_on_system_modules(check_startup)
-        return durations
 
     @staticmethod
     def _startup_calls(
         calls: dict[str, Callable[[], Any]], check_startup: Callable[[], None] | None
     ) -> dict[str, float]:
-        # Build, start and discovery RPCs may wait for hardware for minutes. On
+        # Build and start RPCs may wait for hardware for minutes. On
         # hangup, shut down the workers without joining blocked client threads.
         def run(call: Callable[[], Any], duration: Future[float]) -> None:
             try:
@@ -511,23 +508,6 @@ class ModuleCoordinator(Resource):
         finally:
             with self._modules_lock:
                 self._transport_observers.remove(callback)
-
-    def _send_on_system_modules(self, check_startup: Callable[[], None] | None = None) -> None:
-        """Refresh module discovery, then notify consumers of the completed discovery.
-
-        Both phases run on startup and whenever the deployed module list changes.
-        """
-        modules = list(self._deployed_modules.values())
-        for hook in ("on_system_modules", "on_system_modules_ready"):
-            for module in modules:
-                # Only an @rpc counts: a plain method would be fetched over the worker
-                # pipe as a bound method, which cannot cross it.
-                if hook in getattr(module, "rpcs", ()):
-                    callback = partial(getattr(module, hook), modules)
-                    if check_startup is None:
-                        callback()
-                    else:
-                        self._startup_calls({hook: callback}, check_startup)
 
     def _connect_streams(
         self, blueprint: Blueprint, transports: Mapping[tuple[str, type], Transport[Any]]
@@ -751,8 +731,6 @@ class ModuleCoordinator(Resource):
             safe_thread_map(new_modules, lambda m: m.build())
             safe_thread_map(new_modules, lambda m: m.start())
 
-        self._send_on_system_modules()
-
     def load_module(self, module_class: type[ModuleBase]) -> None:
         self.load_blueprint(module_class.blueprint())
 
@@ -765,11 +743,10 @@ class ModuleCoordinator(Resource):
         empty. Stream transports and other modules' references are left
         intact — callers that expect the module to come back (e.g.
         ``restart_module``) are responsible for rewiring. Modules that track
-        the system (e.g. ``McpServer``) receive the remaining module list.
+        the system (e.g. ``McpServer``) get its ``module_stopped`` event.
         """
         with self._modules_lock:
             self._unload_module(module)
-            self._send_on_system_modules()
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         with self._modules_lock:
@@ -949,8 +926,6 @@ class ModuleCoordinator(Resource):
 
         new_proxy.build()
         new_proxy.start()
-
-        self._send_on_system_modules()
 
         return new_proxy
 

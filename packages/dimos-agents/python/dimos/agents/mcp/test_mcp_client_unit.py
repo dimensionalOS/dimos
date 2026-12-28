@@ -135,7 +135,7 @@ def test_agent_without_an_mcp_server_runs_with_no_tools() -> None:
             patch("langchain.agents.create_agent") as create,
             patch("dimos.agents.agent.init_model"),
         ):
-            client.on_system_modules_ready([])
+            client._refresh_tools()
         assert create.call_args.kwargs["tools"] == []
     finally:
         client.stop()
@@ -167,7 +167,7 @@ def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture)
     rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
     start = mocker.patch.object(mcp_client._thread, "start")
     with ThreadPoolExecutor(max_workers=1) as pool:
-        ready = pool.submit(mcp_client.on_system_modules_ready, [])
+        ready = pool.submit(mcp_client._refresh_tools)
         try:
             assert retrying.wait(5)
         finally:
@@ -178,7 +178,7 @@ def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture)
     start.assert_not_called()
 
 
-def test_stop_releases_the_ready_handler_during_a_slow_tools_list(
+def test_stop_releases_the_tools_refresh_during_a_slow_tools_list(
     mcp_client: Agent, mocker: MockerFixture
 ) -> None:
     listing, resume, finished = Event(), Event(), Event()
@@ -194,7 +194,7 @@ def test_stop_releases_the_ready_handler_during_a_slow_tools_list(
     requests_sent = mocker.patch.object(mcp_client._http_client, "post", side_effect=slow_post)
     rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
     with ThreadPoolExecutor(max_workers=1) as pool:
-        ready = pool.submit(mcp_client.on_system_modules_ready, [])
+        ready = pool.submit(mcp_client._refresh_tools)
         try:
             assert listing.wait(5)
             mcp_client.stop()
@@ -382,7 +382,7 @@ def configured_mcp_client(mcp_client: Agent, monkeypatch: pytest.MonkeyPatch) ->
     return mcp_client
 
 
-def test_on_system_modules_ready_uses_responses_api_model(
+def test_refresh_tools_uses_responses_api_model(
     configured_mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Production agents use the Responses API required for Luna tool calls."""
@@ -392,7 +392,7 @@ def test_on_system_modules_ready_uses_responses_api_model(
     configured_mcp_client.config.model = "gpt-5.6-luna"
 
     with patch("langchain.agents.create_agent") as create_agent:
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     model = create_agent.call_args.kwargs["model"]
     assert isinstance(model, ChatOpenAI)
@@ -402,7 +402,7 @@ def test_on_system_modules_ready_uses_responses_api_model(
 
 
 @pytest.mark.parametrize("model_name", ["gpt-4o", "ollama:qwen3:8b", "huggingface:Qwen/Qwen3-8B"])
-def test_on_system_modules_ready_resolves_non_reasoning_models(
+def test_refresh_tools_resolves_non_reasoning_models(
     configured_mcp_client: Agent, model_name: str
 ) -> None:
     """Models without Responses reasoning support use provider resolution."""
@@ -413,7 +413,7 @@ def test_on_system_modules_ready_resolves_non_reasoning_models(
         patch("langchain.agents.create_agent"),
         patch("langchain.chat_models.init_chat_model", return_value=resolved_model) as init,
     ):
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     init.assert_called_once_with(model=model_name)
 
@@ -434,7 +434,7 @@ def test_the_run_log_names_the_model_backend_and_trace_dir(
         patch("dimos.agents.agent.init_model", return_value=ChatOllama()),
         patch("dimos.agents.agent.logger") as logger,
     ):
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     logger.info.assert_called_once_with(
         "Agent model ready.",
@@ -460,7 +460,7 @@ def test_set_trace_dir_rebuilds_the_model_with_capture(
         configured_mcp_client.set_trace_dir("/eval/case/raw")  # no agent yet: stored only
         assert init.call_count == 0
 
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
         assert init.call_args.kwargs["trace_dir"] == Path("/eval/case/raw")
 
         configured_mcp_client.set_trace_dir(None)

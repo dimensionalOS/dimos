@@ -47,7 +47,7 @@ from dimos.agents.utils import pretty_print_langchain_message
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
-from dimos.core.rpc_client import RPCClient
+from dimos.core.module_events import ModuleEvent
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
@@ -102,6 +102,9 @@ class AgentConfig(ModuleConfig):
 
 class Agent(BaseAgent[HumanMessage, AIMessage]):
     config: AgentConfig
+
+    # Ready each time it has the tools of its MCP server.
+    ready_when_started = False
 
     # Injected when the blueprint has an McpServer.
     _mcp_server: McpServerSpec | None = None
@@ -298,9 +301,22 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         # /mcp, which the server fans out to from the same LCM topic.
         self._tool_stream_cleanup = tool_stream.subscribe(self._on_tool_stream_message)
 
-    @rpc
-    def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
-        # McpServer must finish collecting skills before we fetch and bind its tools.
+        if self._mcp_server is None:
+            # No module says when a server outside the blueprint, or none, has its tools.
+            self._refresh_tools()
+        else:
+            # A model that cannot be built fails the start here. The tools follow.
+            self._rebuild_agent()
+            self.watch_modules(self._on_module_event)
+
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        # McpServer says module_ready each time its tool list changed.
+        if event.event == "module_ready" and "mcp_url" in event.rpcs:
+            self._refresh_tools()
+
+    def _refresh_tools(self) -> None:
+        """Fetch the MCP server's tools and bind them, then start taking messages."""
+        bound = self._tool_registry
         if self._server_url() is None:
             logger.info("No MCP server; the agent runs without tools.")
             self._agent_tools = []
@@ -308,10 +324,14 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             self._agent_tools = self._fetch_tools()
         if self._stop_event.is_set():
             return
-        self._rebuild_agent()
+        # The server says it is ready once for each module with skills. Building again
+        # with the same tools would only start the model over.
+        if self._state_graph is None or self._tool_registry != bound:
+            self._rebuild_agent()
         with self._lock:
             if not self._stop_event.is_set() and not self._thread.is_alive():
                 self._thread.start()
+        self.announce_ready()
 
     def _rebuild_agent(self) -> None:
         # ~2s: pulls transformers+torch; deferred to keep module import light.

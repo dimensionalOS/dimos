@@ -46,7 +46,15 @@ from dimos.core.introspection.module.info import (
     extract_rpc_info,
 )
 from dimos.core.introspection.module.render import render_module_io
+from dimos.core.module_events import (
+    ModuleEvent,
+    ModuleEventPublisher,
+    ModuleEventWatcher,
+    SkillInfo as SkillInfo,
+    run_namespace,
+)
 from dimos.core.resource import CompositeResource
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, RemoteOut, Transport, TransportSpec
 from dimos.core.transport import PubSubTransport
 from dimos.core.transport_factory import rpc_backend
@@ -65,7 +73,6 @@ if TYPE_CHECKING:
 
     from dimos.core.coordination.blueprints import Blueprint
     from dimos.core.introspection.module.info import ModuleInfo
-    from dimos.core.rpc_client import RPCClient
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -73,17 +80,8 @@ else:
     from typing_extensions import TypeVar
 
 
-@dataclass(frozen=True)
-class SkillInfo:
-    class_name: str
-    func_name: str
-    args_schema: str
-    uses: tuple[str, ...] = ()
-    lifecycle: str = "instant"
-
-
 # Skill metadata derives from the class, so one build serves every instance.
-# The lock makes a worker's deploy warm-up and McpServer's later request share it.
+# The lock makes a worker's deploy warm-up and the module's start share it.
 _skills_by_class: dict[type, list[SkillInfo]] = {}
 _skills_lock = threading.Lock()
 
@@ -169,6 +167,11 @@ class ModuleBase(Configurable, CompositeResource):
     # of the shell's banner that says what the helper is for.
     shell_helper: ClassVar[str | None] = None
 
+    # When True, ``module_ready`` follows ``module_started`` at once. Set False where
+    # other modules can only use this one after more work, and call ``announce_ready``
+    # each time that work is done.
+    ready_when_started: ClassVar[bool] = True
+
     _rpc: RPCSpec | None = None
     _tf: TF | None = None
     _loop: asyncio.AbstractEventLoop | None = None
@@ -190,6 +193,9 @@ class ModuleBase(Configurable, CompositeResource):
         self._tools = {}
         self._tools_lock = threading.Lock()
         self._loop, self._loop_thread = get_loop()
+        self._events = ModuleEventPublisher(
+            self.config.instance_name or type(self).__name__, self._rpc_address, type(self).rpcs
+        )
         try:
             self.rpc = self.config.rpc_transport(  # type: ignore[call-arg]
                 rpc_timeouts=self.config.rpc_timeouts,
@@ -200,8 +206,9 @@ class ModuleBase(Configurable, CompositeResource):
             self.rpc.start()  # type: ignore[attr-defined]
             self.rpc.serve_module_rpc(
                 self,
-                name=self.config.rpc_name or self.config.instance_name,
+                name=self._rpc_address,
                 skip=self.rpcs_served_by_process,
+                replace={"start": self._start_and_announce},
             )
         except ValueError:
             ...
@@ -210,6 +217,11 @@ class ModuleBase(Configurable, CompositeResource):
     def name(self) -> str:
         """Name for this module to be used for blueprint configs."""
         return self.__name__.lower()  # type: ignore[attr-defined,no-any-return]
+
+    @property
+    def _rpc_address(self) -> str:
+        """Where this module's RPCs are served."""
+        return self.config.rpc_name or self.config.instance_name or type(self).__name__
 
     @property
     def namespace(self) -> str:
@@ -255,6 +267,50 @@ class ModuleBase(Configurable, CompositeResource):
         super().stop()
         self._close_module()
 
+    def _start_and_announce(self) -> None:
+        """The ``start`` that other processes call: it also publishes how the start went."""
+        try:
+            self.start()
+        except Exception as error:
+            self._events.publish("module_crashed", error=error)
+            raise
+        try:
+            skills = self.get_skills()
+        except ImportError:
+            skills = []  # no agent stack installed, so nothing will use skills
+        except Exception:
+            # A skill that cannot be described is not offered. The module still runs.
+            logger.exception("Could not describe the module's skills", module=type(self).__name__)
+            skills = []
+        self._events.publish("module_started", skills=skills)
+        if self.ready_when_started:
+            self._events.publish("module_ready")
+
+    def announce_ready(self) -> None:
+        """Publish ``module_ready``: what this module offers to other modules is up to date.
+
+        During ``start()`` it is held back until ``module_started`` is out.
+        """
+        self._events.publish("module_ready")
+
+    def watch_modules(self, callback: Callable[[ModuleEvent], None]) -> None:
+        """Call ``callback`` with each event of this coordinator's modules until this module stops.
+
+        A module publishes ``module_started``, with its skills, and ``module_ready`` when
+        it starts, and ``module_stopped`` when it stops. ``module_crashed`` says its
+        ``start()`` raised or its process died. The events of the modules that already
+        run come first, and all calls are made on one thread.
+        """
+        watcher = ModuleEventWatcher(callback, run_namespace(self._rpc_address))
+        watcher.start()
+        self.register_disposable(Disposable(watcher.stop))
+
+    def module_client(self, event: ModuleEvent) -> RPCClient:
+        """A client for the RPCs of the module that ``event`` is about."""
+        return RPCClient(
+            None, None, event.rpc_name, event.rpcs, rpc=self.rpc, instance_name=event.name
+        )
+
     def _close_module(self) -> None:
         with self._module_closed_lock:
             if self._module_closed:
@@ -263,6 +319,7 @@ class ModuleBase(Configurable, CompositeResource):
 
         self._close_all_tools()
         self._close_rpc()
+        self._events.close()
 
         # Save into local variables to avoid race when stopping concurrently
         # (from RPC and worker shutdown)

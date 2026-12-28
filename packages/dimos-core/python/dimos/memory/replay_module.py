@@ -38,7 +38,6 @@ from reactivex import interval
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
 from dimos.memory.store.base import Store
@@ -113,9 +112,9 @@ class ReplayModule(Module):
     """Publishes each ``Out`` port from the recorded stream of the same name, in recorded order.
 
     Subclass it and declare the ports to replay; a class that declares none gets one
-    per stream in its ``dataset``. ``start()`` fills the playback buffer, the clock
-    starts in ``on_system_modules_ready`` once every subscriber is listening, and
-    ``stop()`` stops reading before the recording closes.
+    per stream in its ``dataset``. ``start()`` fills the playback buffer and then starts
+    the clock, and ``stop()`` stops reading before the recording closes. A module whose
+    own ``start()`` is still running then misses the first frames.
     """
 
     config: ReplayModuleConfig
@@ -134,7 +133,7 @@ class ReplayModule(Module):
         super().__init__(**kwargs)
         self._rows: dict[str, Stream[Any]] = {}
         self._stopped = Event()
-        # RPCs run on their own threads, so start() and on_system_modules_ready() take turns.
+        # RPCs run on their own threads, so two start() calls take turns.
         self._start_lock = Lock()
         self._buffer = _Buffer(self.config.buffer_size, self._stopped)
         self._reader: Thread | None = None
@@ -159,6 +158,9 @@ class ReplayModule(Module):
         with self._start_lock:
             if self._store is None:  # a second start() does nothing
                 self._start()
+                # After a subclass's own _start, which may subscribe to these ports.
+                if not self._stopped.is_set():
+                    self._play()
 
     def _start(self) -> None:
         """Open the recording and fill the playback buffer; runs once, under the start lock."""
@@ -211,14 +213,6 @@ class ReplayModule(Module):
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         """The recorded stream that feeds *port* (the one of the same name), or None to not replay it."""
         return port
-
-    @rpc
-    def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
-        # Every module has started, so every subscriber is listening for the first frame.
-        with self._start_lock:
-            if self._reader is None or self._publisher is not None or self._stopped.is_set():
-                return  # not started, already playing, or stopped
-            self._play()
 
     def _play(self) -> None:
         for port, msg in self._static:

@@ -69,7 +69,6 @@ def test_player_stops_mid_replay(player: RecordingPlayer | SpotReplay) -> None:
     started = threading.Event()
     with Disposable(player.tf.subscribe(lambda _: started.set())):
         player.start()
-        player.on_system_modules_ready([])
         assert started.wait(HUNG_TEST_TIMEOUT)
         # Both streams still hold an open cursor here.
         player.stop()
@@ -141,7 +140,6 @@ def test_player_can_stop_from_replay_callback(
     with Disposable(player.tf.subscribe(stop_on_frame)):
         player.start()
         store = player._store
-        player.on_system_modules_ready([])
         assert stopped.wait(HUNG_TEST_TIMEOUT)
 
     assert len(received) == 1
@@ -182,6 +180,5 @@ def test_player_logs_source_duration_and_completion(player, mocker):
         speed=1.0,
         loop=False,
     )
-    player.on_system_modules_ready([])
     assert player.replay_done.wait(HUNG_TEST_TIMEOUT)
     assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=path)]
