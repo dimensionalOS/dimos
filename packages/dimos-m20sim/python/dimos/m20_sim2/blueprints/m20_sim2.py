@@ -303,7 +303,10 @@ def m20_sim2_in(
         *extra,
     )
     # one worker per module of its default choices
-    return composed.global_config(n_workers=len(composed.solidify().blueprints), transport="zenoh")
+    # no Rerun: its bridge held 11.5 GB of logged clouds, and the dim-controller shows the robot (--viewer rerun brings it back)
+    return composed.global_config(
+        n_workers=len(composed.solidify().blueprints), transport="zenoh", viewer="none"
+    )
 
 
 class AicBatteryConfig(SimBatteryConfig):
