@@ -38,7 +38,8 @@ from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
 ENCODERS = EncoderConfig(joints=None, hz=50)
-CAMERA = CameraConfig("camera")
+# The desk scene authors its camera mount with optical axes.
+CAMERA = CameraConfig("camera_optical", mount_axes="ros")
 LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
 LIDAR = LidarConfig(
     "mid360/lidar_link",

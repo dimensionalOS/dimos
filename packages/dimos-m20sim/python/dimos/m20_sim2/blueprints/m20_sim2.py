@@ -37,7 +37,7 @@ from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
 from dimos.m20_sim2.modules.controller import M20ControllerSim, M20ControllerSimConfig
-from dimos.m20_sim2.modules.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
+from dimos.m20_sim2.modules.robot import CAMERA_OPTICAL, M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
 from dimos.m20_sim2.modules.slam import SimSlam
 from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
@@ -75,11 +75,8 @@ ROBOT_STREAMS = WALK_STREAMS | {
     "battery_right",
 }
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
-# Each camera's topic (the real one's) and the optical frame it is mounted on.
-CAMERA_MOUNTS = {
-    "front_camera": M20_MOUNTS.front_camera_optical,
-    "rear_camera": M20_MOUNTS.rear_camera_optical,
-}
+# Each camera's topic (the real one's) and the camera frame (x forward, z up) it is mounted on.
+CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
 
 # sim2's physics on MuJoCo, stepping on wall time, observed as often as its fastest sensors sample (both IMUs).
 _SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
@@ -138,7 +135,9 @@ def m20_cameras(
             on_mount(
                 M20CameraSim.blueprint(
                     attached_to=mount.name,
-                    sensor=m20_camera(config.width, config.height, config.hz),
+                    sensor=m20_camera(
+                        config.width, config.height, config.hz, CAMERA_OPTICAL[topic]
+                    ),
                     # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
                     tf_hz=config.hz,
                 ).remappings(
@@ -318,7 +317,10 @@ def m20_sim2_in(
         *extra,
     )
     # one worker per module of its default choices
-    return composed.global_config(n_workers=len(composed.solidify().blueprints), transport="zenoh")
+    # no Rerun: its bridge held 11.5 GB of logged clouds, and the dim-controller shows the robot (--viewer rerun brings it back)
+    return composed.global_config(
+        n_workers=len(composed.solidify().blueprints), transport="zenoh", viewer="none"
+    )
 
 
 class AicBatteryConfig(SimBatteryConfig):
