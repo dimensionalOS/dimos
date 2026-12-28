@@ -16,11 +16,13 @@ from contextlib import ExitStack
 from functools import partial
 import json
 from pathlib import Path
+import shutil
 import sys
 
 import numpy as np
 import pytest
 
+from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -204,6 +206,8 @@ def _sample(scene: UsdModel, box_y: float):
 @pytest.mark.self_hosted
 def test_usdcam_draws_the_scene_where_its_bodies_are():
     """Needs a GPU and cargo (the worker is built from this checkout)."""
+    if prebuilt_native_dir() is None and shutil.which("cargo") is None:
+        pytest.skip("the usdcam worker is neither prebuilt nor buildable here (no cargo)")
     scene = UsdModel.from_layer(_STAGE)
     camera = CameraConfig("world/post/camera", depth=False)
     small = CameraConfig(
