@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from functools import partial
 import json
 import os
 import subprocess
@@ -131,8 +130,8 @@ class M20ControllerClient(M20ControllerApi, Module):
             name: ZenohTransport(SERVICE_PREFIX + name, message_type)
             for name, message_type in {**inputs, **outputs}.items()
         }
-        # sends stop at stop(): a late callback (a reader joining) would otherwise reopen a closed transport
-        self._send_lock = threading.Lock()
+        # state requests stop at stop(): a late one (a reader joining) would otherwise reopen a closed transport
+        self._request_lock = threading.Lock()
         self._stopped = False
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
@@ -140,22 +139,21 @@ class M20ControllerClient(M20ControllerApi, Module):
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
 
-        request_state = partial(self._send, "state_request", String(""))
         # the service's on-change outputs again whenever a reader in the run (the dock detector) starts listening
         for name in outputs:
             self._bridge(
                 self._service[name],
                 self._run_transport(name),
-                on_first_reader=request_state if name in ON_CHANGE_OUTPUTS else None,
+                on_first_reader=self._request_state if name in ON_CHANGE_OUTPUTS else None,
             )
         # and now, for the client's own reading of them and any reader already listening
-        request_state()
+        self._request_state()
 
     @rpc
     def stop(self) -> None:
-        # stop: a zero velocity, the last send; the service keeps the robot as it is
+        # stop: a zero velocity; the service keeps the robot as it is
         self._send("cmd_vel", Twist.zero())
-        with self._send_lock:
+        with self._request_lock:
             self._stopped = True
         super().stop()
         for transport in self._service.values():
@@ -201,10 +199,13 @@ class M20ControllerClient(M20ControllerApi, Module):
     def _can_sequence(self, what: str) -> bool:
         return True
 
-    def _send(self, port: str, msg: Any) -> None:
-        with self._send_lock:
+    def _request_state(self) -> None:
+        with self._request_lock:
             if not self._stopped:
-                self._service[port].publish(msg)
+                self._send("state_request", String(""))
+
+    def _send(self, port: str, msg: Any) -> None:
+        self._service[port].publish(msg)
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
         return self._service[port].subscribe(callback)
