@@ -39,8 +39,9 @@ from dimos.perception.detection.detectors.base import Detector
 from dimos.perception.object_map.map_correction import MapCorrection
 from dimos.perception.object_map.object_map import MapObject, ObjectMap, Sighting
 from dimos.perception.object_map.placement import place_box
+from dimos.perception.object_map.point_groups import PointGroups
 from dimos.perception.object_map.recent_lidar import RecentLidar
-from dimos.perception.object_map.wall_yaw import wall_yaw
+from dimos.perception.object_map.yaw import best_yaw
 
 MOVING_LABELS = {"person"}
 POSE_TOLERANCE = 0.2  # seconds
@@ -79,7 +80,6 @@ class ObjectPlacer(Module):
     def start(self) -> None:
         self._lidar = RecentLidar()
         self._cloud: PointCloud2 | None = None
-        self._yaw = 0.0
         self._map = ObjectMap()
         self._correction = MapCorrection()
         self._waiting: list[Sighting] = []
@@ -110,8 +110,11 @@ class ObjectPlacer(Module):
             self._lidar.add(scan)
             if self._cloud is not None and scan.ts - self._cloud.ts < RETRY_EVERY:
                 return
-            self._cloud = self._lidar.cloud()
-            self._yaw = wall_yaw(self._cloud.points_f32()) if len(self._cloud) else 0.0
+            cloud = self._lidar.cloud()
+            if len(cloud) == 0:
+                return
+            self._cloud = cloud
+            self._groups = PointGroups(cloud.points_f32())
             # More lidar gives a better position.
             self._place(self._waiting, self._cloud)
             self._waiting = [s for s in self._waiting if scan.ts - s.ts < RETRY_FOR]
@@ -132,7 +135,7 @@ class ObjectPlacer(Module):
             if points is None:
                 continue
             is_new = not sighting.placed
-            sighting.place(points, self._yaw)
+            sighting.place(points, best_yaw(self._groups.around(points)))
             sighting.move(self._correction.at(sighting.ts))
             if is_new:
                 self._map.add(sighting)

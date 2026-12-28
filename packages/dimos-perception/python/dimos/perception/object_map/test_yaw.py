@@ -15,7 +15,7 @@
 import numpy as np
 import pytest
 
-from dimos.perception.object_map.wall_yaw import mean_yaw, wall_yaw
+from dimos.perception.object_map.yaw import best_yaw, mean_yaw
 
 
 def room(degrees):
@@ -29,8 +29,8 @@ def room(degrees):
 
 
 @pytest.mark.parametrize("degrees", [0, 21, 45, 81])
-def test_finds_the_wall_direction(degrees):
-    assert np.degrees(wall_yaw(room(degrees))) == pytest.approx(degrees)
+def test_finds_the_direction_of_flat_sides(degrees):
+    assert np.degrees(best_yaw(room(degrees))) == pytest.approx(degrees)
 
 
 def test_mean_yaw_wraps_at_a_quarter_turn():

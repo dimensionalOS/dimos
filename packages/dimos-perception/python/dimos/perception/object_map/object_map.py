@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.perception.object_map.map_correction import MapCorrection
 from dimos.perception.object_map.placement import BoundingBox
-from dimos.perception.object_map.wall_yaw import mean_yaw
+from dimos.perception.object_map.yaw import mean_yaw
 
 SAME_OBJECT = 0.6  # meters
 SAME_BOX = 0.6  # overlap, from 0 to 1

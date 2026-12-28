@@ -21,9 +21,9 @@ ALONG = np.stack([-np.sin(YAWS), np.cos(YAWS)])
 STRIP = 0.1  # meters
 
 
-def wall_yaw(points: NDArray[np.float64]) -> float:
-    """Direction of the walls, from 0 to 90 degrees."""
-    # Flat walls pile up into few strips.
+def best_yaw(points: NDArray[np.float64]) -> float:
+    """Direction the flat sides run, 0 to 90 degrees."""
+    # Flat sides pile up into few strips.
     scores = _pile_up(points[:, :2] @ ACROSS) + _pile_up(points[:, :2] @ ALONG)
     return float(YAWS[scores.argmax()])
 
