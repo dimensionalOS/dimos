@@ -23,9 +23,9 @@ pub type PointCloud = Vec<[f32; 3]>;
 pub fn transform_cloud(cloud: &[[f32; 3]], rotation: &Mat3, translation: &Vec3) -> PointCloud {
     cloud
         .iter()
-        .map(|p| {
-            let v = [p[0] as f64, p[1] as f64, p[2] as f64];
-            let out = mat3::add(&mat3::mat_vec(rotation, &v), translation);
+        .map(|point| {
+            let point_f64 = [point[0] as f64, point[1] as f64, point[2] as f64];
+            let out = mat3::add(&mat3::mat_vec(rotation, &point_f64), translation);
             [out[0] as f32, out[1] as f32, out[2] as f32]
         })
         .collect()
@@ -53,23 +53,23 @@ pub fn voxel_downsample(cloud: &[[f32; 3]], leaf: f64) -> PointCloud {
     let inv_leaf = (1.0 / leaf) as f32;
     let mut cells: std::collections::HashMap<(i64, i64, i64), ([f32; 3], u32)> =
         std::collections::HashMap::new();
-    for p in cloud {
-        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+    for point in cloud {
+        if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
             continue;
         }
         let key = (
-            (p[0] * inv_leaf).floor() as i64,
-            (p[1] * inv_leaf).floor() as i64,
-            (p[2] * inv_leaf).floor() as i64,
+            (point[0] * inv_leaf).floor() as i64,
+            (point[1] * inv_leaf).floor() as i64,
+            (point[2] * inv_leaf).floor() as i64,
         );
         let entry = cells.entry(key).or_insert(([0.0; 3], 0));
-        entry.0[0] += p[0];
-        entry.0[1] += p[1];
-        entry.0[2] += p[2];
+        entry.0[0] += point[0];
+        entry.0[1] += point[1];
+        entry.0[2] += point[2];
         entry.1 += 1;
     }
     let mut keys: Vec<(i64, i64, i64)> = cells.keys().copied().collect();
-    keys.sort_by_key(|&(x, y, z)| (z, y, x));
+    keys.sort_by_key(|&(cell_x, cell_y, cell_z)| (cell_z, cell_y, cell_x));
     keys.iter()
         .map(|key| {
             let (sum, count) = cells[key];
@@ -125,7 +125,10 @@ impl BucketTree {
         if !points.is_empty() {
             tree.build_node(points, &mut indices, 0, leaf_points);
         }
-        tree.points = indices.iter().map(|&i| points[i as usize]).collect();
+        tree.points = indices
+            .iter()
+            .map(|&index| points[index as usize])
+            .collect();
         tree.original = indices;
         tree
     }
@@ -152,25 +155,33 @@ impl BucketTree {
         // split the widest axis at its median
         let mut low = [f32::MAX; 3];
         let mut high = [f32::MIN; 3];
-        for &i in indices.iter() {
-            for k in 0..3 {
-                low[k] = low[k].min(points[i as usize][k]);
-                high[k] = high[k].max(points[i as usize][k]);
+        for &point_index in indices.iter() {
+            for axis_index in 0..3 {
+                low[axis_index] = low[axis_index].min(points[point_index as usize][axis_index]);
+                high[axis_index] = high[axis_index].max(points[point_index as usize][axis_index]);
             }
         }
         let axis = (0..3)
-            .max_by(|&a, &b| (high[a] - low[a]).total_cmp(&(high[b] - low[b])))
+            .max_by(|&first_axis, &second_axis| {
+                (high[first_axis] - low[first_axis])
+                    .total_cmp(&(high[second_axis] - low[second_axis]))
+            })
             .unwrap_or(0);
         let mid = indices.len() / 2;
-        indices.select_nth_unstable_by(mid, |&a, &b| {
-            points[a as usize][axis].total_cmp(&points[b as usize][axis])
+        indices.select_nth_unstable_by(mid, |&first_index, &second_index| {
+            points[first_index as usize][axis].total_cmp(&points[second_index as usize][axis])
         });
         let split = points[indices[mid] as usize][axis];
         let (left_half, right_half) = indices.split_at_mut(mid);
         let left = self.build_node(points, left_half, offset, leaf_points);
         let right = self.build_node(points, right_half, offset + mid, leaf_points);
-        let n = &mut self.nodes[node as usize];
-        (n.axis, n.split, n.left, n.right) = (axis as u8, split, left, right);
+        let current_node = &mut self.nodes[node as usize];
+        (
+            current_node.axis,
+            current_node.split,
+            current_node.left,
+            current_node.right,
+        ) = (axis as u8, split, left, right);
         node
     }
     /// Nearest point: (index in the built-from cloud, squared distance).
@@ -190,10 +201,10 @@ impl BucketTree {
             }
             let node = &self.nodes[index as usize];
             if node.left == 0 && node.right == 0 {
-                for i in node.start..node.end {
-                    let distance_squared = sq_dist(&self.points[i as usize], query);
+                for point_index in node.start..node.end {
+                    let distance_squared = sq_dist(&self.points[point_index as usize], query);
                     if distance_squared < best.1 {
-                        best = (i, distance_squared);
+                        best = (point_index, distance_squared);
                     }
                 }
                 continue;
@@ -233,9 +244,9 @@ impl KdTree {
         }
         let axis = (depth % 3) as u8;
         let mid = indices.len() / 2;
-        indices.select_nth_unstable_by(mid, |&a, &b| {
-            self.points[a as usize][axis as usize]
-                .partial_cmp(&self.points[b as usize][axis as usize])
+        indices.select_nth_unstable_by(mid, |&first_index, &second_index| {
+            self.points[first_index as usize][axis as usize]
+                .partial_cmp(&self.points[second_index as usize][axis as usize])
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let point = indices[mid];
@@ -268,31 +279,33 @@ impl KdTree {
     }
 
     /// k nearest neighbours, ascending by squared distance (includes the query if in the cloud; ties keep the earlier find).
-    pub fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)> {
-        if self.root < 0 || k == 0 {
+    pub fn knn(&self, query: &[f32; 3], neighbor_count: usize) -> Vec<(usize, f32)> {
+        if self.root < 0 || neighbor_count == 0 {
             return Vec::new();
         }
         // The k best (sq_dist, index), kept sorted ascending.
-        let mut best: Vec<(f32, usize)> = Vec::with_capacity(k + 1);
-        self.knn_recursive(self.root, query, k, &mut best);
-        best.iter().map(|&(d, i)| (i, d)).collect()
+        let mut best: Vec<(f32, usize)> = Vec::with_capacity(neighbor_count + 1);
+        self.knn_recursive(self.root, query, neighbor_count, &mut best);
+        best.iter()
+            .map(|&(distance, index)| (index, distance))
+            .collect()
     }
 
     fn knn_recursive(
         &self,
         node_index: i32,
         query: &[f32; 3],
-        k: usize,
+        neighbor_count: usize,
         best: &mut Vec<(f32, usize)>,
     ) {
         let node = &self.nodes[node_index as usize];
         let node_point = &self.points[node.point as usize];
         let distance_squared = sq_dist(node_point, query);
-        if best.len() < k || distance_squared < best[best.len() - 1].0 {
+        if best.len() < neighbor_count || distance_squared < best[best.len() - 1].0 {
             // Insert in order; equal distances go after existing entries.
             let pos = best.partition_point(|&(bd, _)| bd <= distance_squared);
             best.insert(pos, (distance_squared, node.point as usize));
-            best.truncate(k);
+            best.truncate(neighbor_count);
         }
         let axis = node.axis as usize;
         let delta = query[axis] - node_point[axis];
@@ -302,15 +315,15 @@ impl KdTree {
             (node.right, node.left)
         };
         if near >= 0 {
-            self.knn_recursive(near, query, k, best);
+            self.knn_recursive(near, query, neighbor_count, best);
         }
-        let worst = if best.len() < k {
+        let worst = if best.len() < neighbor_count {
             f32::MAX
         } else {
             best[best.len() - 1].0
         };
         if far >= 0 && delta * delta <= worst {
-            self.knn_recursive(far, query, k, best);
+            self.knn_recursive(far, query, neighbor_count, best);
         }
     }
 }
@@ -320,15 +333,15 @@ pub trait NearestIndex: Sync {
     /// Nearest neighbour: `(point_index, squared_distance)`.
     fn nearest(&self, query: &[f32; 3]) -> Option<(usize, f32)>;
     /// k nearest neighbours, ascending by squared distance.
-    fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)>;
+    fn knn(&self, query: &[f32; 3], neighbor_count: usize) -> Vec<(usize, f32)>;
 }
 
 impl NearestIndex for KdTree {
     fn nearest(&self, query: &[f32; 3]) -> Option<(usize, f32)> {
         KdTree::nearest(self, query)
     }
-    fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)> {
-        KdTree::knn(self, query, k)
+    fn knn(&self, query: &[f32; 3], neighbor_count: usize) -> Vec<(usize, f32)> {
+        KdTree::knn(self, query, neighbor_count)
     }
 }
 
@@ -352,8 +365,11 @@ impl KdForest {
         self.points.extend_from_slice(new);
         self.trees.push((first, KdTree::build(new, leaf_points)));
         while self.trees.len() >= 2 {
-            let n = self.trees.len();
-            let (older, newer) = (self.trees[n - 2].1.len(), self.trees[n - 1].1.len());
+            let tree_count = self.trees.len();
+            let (older, newer) = (
+                self.trees[tree_count - 2].1.len(),
+                self.trees[tree_count - 1].1.len(),
+            );
             if older > 2 * newer {
                 break;
             }
@@ -369,30 +385,33 @@ impl NearestIndex for KdForest {
     fn nearest(&self, query: &[f32; 3]) -> Option<(usize, f32)> {
         self.trees
             .iter()
-            .filter_map(|(first, tree)| tree.nearest(query).map(|(i, d)| (first + i, d)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter_map(|(first, tree)| {
+                tree.nearest(query)
+                    .map(|(index, distance)| (first + index, distance))
+            })
+            .min_by(|first_result, second_result| first_result.1.total_cmp(&second_result.1))
     }
-    fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)> {
+    fn knn(&self, query: &[f32; 3], neighbor_count: usize) -> Vec<(usize, f32)> {
         let mut all: Vec<(usize, f32)> = self
             .trees
             .iter()
             .flat_map(|(first, tree)| {
-                tree.knn(query, k)
+                tree.knn(query, neighbor_count)
                     .into_iter()
-                    .map(move |(i, d)| (first + i, d))
+                    .map(move |(index, distance)| (first + index, distance))
             })
             .collect();
-        all.sort_by(|a, b| a.1.total_cmp(&b.1));
-        all.truncate(k);
+        all.sort_by(|first_result, second_result| first_result.1.total_cmp(&second_result.1));
+        all.truncate(neighbor_count);
         all
     }
 }
 
 #[inline]
-fn sq_dist(a: &[f32; 3], b: &[f32; 3]) -> f32 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    let dz = a[2] - b[2];
+fn sq_dist(first_point: &[f32; 3], second_point: &[f32; 3]) -> f32 {
+    let dx = first_point[0] - second_point[0];
+    let dy = first_point[1] - second_point[1];
+    let dz = first_point[2] - second_point[2];
     dx * dx + dy * dy + dz * dz
 }
 
@@ -424,18 +443,18 @@ mod bucket_tree_tests {
             crate::gsc_pgo::Config::default().kd_tree_leaf_points,
         );
         for _ in 0..2000 {
-            let q = [
+            let query = [
                 next() * 30.0 - 13.0,
                 next() * 30.0 - 13.0,
                 next() * 6.0 - 1.0,
             ];
-            let (i, d) = tree.nearest(&q).unwrap();
+            let (index, distance) = tree.nearest(&query).unwrap();
             let brute = cloud
                 .iter()
-                .map(|p| super::sq_dist(p, &q))
+                .map(|point| super::sq_dist(point, &query))
                 .fold(f32::MAX, f32::min);
-            assert_eq!(d, brute);
-            assert_eq!(super::sq_dist(&cloud[i], &q), d);
+            assert_eq!(distance, brute);
+            assert_eq!(super::sq_dist(&cloud[index], &query), distance);
         }
     }
 }

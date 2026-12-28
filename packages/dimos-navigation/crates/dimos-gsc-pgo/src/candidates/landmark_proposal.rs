@@ -49,7 +49,7 @@ pub type LandmarkSightingRecord = (f64, u64, Mat3, Vec3, [[f64; 6]; 6], f64);
 impl GscPgo {
     /// `inputs_only`: a landmark re-seen on a later visit proposes a closure onto its first visit (one per submap span).
     pub(crate) fn propose_from_landmarks(&mut self) {
-        let Some(newest_time) = self.key_poses.last().map(|k| k.time) else {
+        let Some(newest_time) = self.key_poses.last().map(|pose| pose.time) else {
             return;
         };
         let half_range = self.config.target_half_range(1);
@@ -70,8 +70,8 @@ impl GscPgo {
             let full = crate::solve::landmarks::known_inverse(&information);
             // the position block only (a rotation-only sighting places nothing)
             let covariance: Mat3 =
-                std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
-            if (0..3).any(|i| covariance[i][i] <= 0.0) {
+                std::array::from_fn(|row| std::array::from_fn(|column| full[3 + row][3 + column]));
+            if (0..3).any(|axis| covariance[axis][axis] <= 0.0) {
                 continue;
             }
             let sighting = PlacedSighting {

@@ -33,7 +33,8 @@ pub fn relative_icp(
     target: (&Mat3, &Vec3),
     forward: bool,
 ) {
-    let rotation: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| encoded[1 + 3 * i + j]));
+    let rotation: Mat3 =
+        std::array::from_fn(|row| std::array::from_fn(|column| encoded[1 + 3 * row + column]));
     let translation: Vec3 = [encoded[10], encoded[11], encoded[12]];
     let ((rs, ps), (rt, pt)) = (source, target);
     let back = mat3::transpose(rt);
@@ -48,22 +49,23 @@ pub fn relative_icp(
         )
     } else {
         // R = Rt R_rel Rs^T, t = pt + Rt t_rel - R ps
-        let r = mat3::mat_mul(&mat3::mat_mul(rt, &rotation), &mat3::transpose(rs));
-        let t = mat3::sub(
+        let world_rotation = mat3::mat_mul(&mat3::mat_mul(rt, &rotation), &mat3::transpose(rs));
+        let world_translation = mat3::sub(
             &mat3::add(pt, &mat3::mat_vec(rt, &translation)),
-            &mat3::mat_vec(&r, ps),
+            &mat3::mat_vec(&world_rotation, ps),
         );
-        (r, t)
+        (world_rotation, world_translation)
     };
-    for i in 0..3 {
-        for j in 0..3 {
-            encoded[1 + 3 * i + j] = rotation[i][j];
+    for row in 0..3 {
+        for column in 0..3 {
+            encoded[1 + 3 * row + column] = rotation[row][column];
         }
-        encoded[10 + i] = translation[i];
+        encoded[10 + row] = translation[row];
     }
     // the information is about a world-frame correction, so it is stored in the target's frame (I_target = M⁻ᵀ I_world M⁻¹)
     if let Some(values) = encoded.get_mut(INFORMATION_AT..INFORMATION_AT + 36) {
-        let information: Mat6 = std::array::from_fn(|i| std::array::from_fn(|j| values[6 * i + j]));
+        let information: Mat6 =
+            std::array::from_fn(|row| std::array::from_fn(|column| values[6 * row + column]));
         let to_world = world_from_target((rt, pt));
         let moved = if forward {
             mat6_mul(&mat6_mul(&transpose6(&to_world), &information), &to_world)
@@ -102,7 +104,7 @@ pub(crate) fn world_from_target((rotation, position): (&Mat3, &Vec3)) -> Mat6 {
 /// M = [[Rᵀ, 0], [-Rᵀ [p]x, Rᵀ]]: a world correction (ω, τ) in `frame`'s coordinates.
 pub(crate) fn target_from_world((rotation, position): (&Mat3, &Vec3)) -> Mat6 {
     let back = mat3::transpose(rotation);
-    let lever = mat3::mat_mul(&back, &mat3::skew(position)).map(|row| row.map(|v| -v));
+    let lever = mat3::mat_mul(&back, &mat3::skew(position)).map(|row| row.map(|value| -value));
     blocks6(&back, &[[0.0; 3]; 3], &lever, &back)
 }
 
@@ -148,29 +150,41 @@ pub fn encode_icp_logged(icp: &IcpResult) -> Vec<f64> {
     record
 }
 
-pub fn decode_icp(v: &[f64]) -> IcpResult {
+pub fn decode_icp(encoded: &[f64]) -> IcpResult {
     IcpResult {
-        converged: v[0] != 0.0,
-        rotation: std::array::from_fn(|i| std::array::from_fn(|j| v[1 + 3 * i + j])),
-        translation: [v[10], v[11], v[12]],
-        fitness: v[13],
-        overlap: v[14],
-        target_points: v.get(TARGET_POINTS_AT).map_or(0, |&n| n as usize),
-        independent: v.get(INDEPENDENT_AT).map_or(0, |&n| n as usize),
+        converged: encoded[0] != 0.0,
+        rotation: std::array::from_fn(|row| {
+            std::array::from_fn(|column| encoded[1 + 3 * row + column])
+        }),
+        translation: [encoded[10], encoded[11], encoded[12]],
+        fitness: encoded[13],
+        overlap: encoded[14],
+        target_points: encoded
+            .get(TARGET_POINTS_AT)
+            .map_or(0, |&stored_value| stored_value as usize),
+        independent: encoded
+            .get(INDEPENDENT_AT)
+            .map_or(0, |&stored_value| stored_value as usize),
         // entries cached before the information was logged have none
-        information: v
+        information: encoded
             .get(INFORMATION_AT..INFORMATION_AT + 36)
-            .filter(|values| values.iter().all(|x| x.is_finite()))
-            .map(|values| std::array::from_fn(|i| std::array::from_fn(|j| values[6 * i + j]))),
+            .filter(|values| values.iter().all(|value| value.is_finite()))
+            .map(|values| {
+                std::array::from_fn(|row| std::array::from_fn(|column| values[6 * row + column]))
+            }),
         // entries cached before these were logged read as 0 iterations, stop by `converged`
-        iterations: v.get(ITERATIONS_AT).map_or(0, |&n| n as u32),
-        stop: v.get(STOP_AT).map_or(
-            if v[0] != 0.0 {
+        iterations: encoded
+            .get(ITERATIONS_AT)
+            .map_or(0, |&stored_value| stored_value as u32),
+        stop: encoded.get(STOP_AT).map_or(
+            if encoded[0] != 0.0 {
                 crate::closure_check::connection_fit::IcpStop::Converged
             } else {
                 crate::closure_check::connection_fit::IcpStop::Diverged
             },
-            |&c| crate::closure_check::connection_fit::IcpStop::from_code(c as u8),
+            |&stored_value| {
+                crate::closure_check::connection_fit::IcpStop::from_code(stored_value as u8)
+            },
         ),
     }
 }
@@ -182,14 +196,14 @@ mod relative_icp_tests {
     use crate::solve::Mat6;
 
     fn rot(axis: Vec3, angle: f64) -> Mat3 {
-        let n = mat3::norm(&axis);
-        let skew = mat3::skew(&mat3::scale(&axis, 1.0 / n));
+        let axis_norm = mat3::norm(&axis);
+        let skew = mat3::skew(&mat3::scale(&axis, 1.0 / axis_norm));
         let skew_squared = mat3::mat_mul(&skew, &skew);
-        std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                (i == j) as u8 as f64
-                    + angle.sin() * skew[i][j]
-                    + (1.0 - angle.cos()) * skew_squared[i][j]
+        std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                (row == column) as u8 as f64
+                    + angle.sin() * skew[row][column]
+                    + (1.0 - angle.cos()) * skew_squared[row][column]
             })
         })
     }
@@ -209,28 +223,46 @@ mod relative_icp_tests {
         // back at the same graph: the correction itself
         let mut same = stored.clone();
         relative_icp(&mut same, (&rs, &ps), (&rt, &pt), false);
-        for (a, b) in same.iter().zip(&encoded) {
-            assert!((a - b).abs() < 1e-12, "{same:?} vs {encoded:?}");
+        for (recovered_value, original_value) in same.iter().zip(&encoded) {
+            assert!(
+                (recovered_value - original_value).abs() < 1e-12,
+                "{same:?} vs {encoded:?}"
+            );
         }
         // under a graph moved by (rg, pg) the relative pose is unchanged
         let (rg, pg) = (rot([0.1, 1.0, 0.3], 0.9), [40.0, -25.0, 7.0]);
-        let moved = |r: &Mat3, p: &Vec3| {
+        let moved = |rotation: &Mat3, position: &Vec3| {
             (
-                mat3::mat_mul(&rg, r),
-                mat3::add(&mat3::mat_vec(&rg, p), &pg),
+                mat3::mat_mul(&rg, rotation),
+                mat3::add(&mat3::mat_vec(&rg, position), &pg),
             )
         };
         let ((rs2, ps2), (rt2, pt2)) = (moved(&rs, &ps), moved(&rt, &pt));
         let mut replayed = stored.clone();
         relative_icp(&mut replayed, (&rs2, &ps2), (&rt2, &pt2), false);
-        let relative = |r: &Mat3, t: &Vec3, rs: &Mat3, ps: &Vec3, rt: &Mat3, pt: &Vec3| {
+        let relative = |correction_rotation: &Mat3,
+                        correction_translation: &Vec3,
+                        rs: &Mat3,
+                        ps: &Vec3,
+                        rt: &Mat3,
+                        pt: &Vec3| {
             let back = mat3::transpose(rt);
             (
-                mat3::mat_mul(&back, &mat3::mat_mul(r, rs)),
-                mat3::mat_vec(&back, &mat3::sub(&mat3::add(&mat3::mat_vec(r, ps), t), pt)),
+                mat3::mat_mul(&back, &mat3::mat_mul(correction_rotation, rs)),
+                mat3::mat_vec(
+                    &back,
+                    &mat3::sub(
+                        &mat3::add(
+                            &mat3::mat_vec(correction_rotation, ps),
+                            correction_translation,
+                        ),
+                        pt,
+                    ),
+                ),
             )
         };
-        let r2: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| replayed[1 + 3 * i + j]));
+        let r2: Mat3 =
+            std::array::from_fn(|row| std::array::from_fn(|column| replayed[1 + 3 * row + column]));
         let t2 = [replayed[10], replayed[11], replayed[12]];
         let (want_r, want_t) = relative(&rc, &tc, &rs, &ps, &rt, &pt);
         let (got_r, got_t) = relative(&r2, &t2, &rs2, &ps2, &rt2, &pt2);
@@ -244,18 +276,26 @@ mod relative_icp_tests {
 
     /// A positive definite 6x6 with every entry populated.
     fn information() -> Mat6 {
-        let a: Mat6 =
-            std::array::from_fn(|i| std::array::from_fn(|j| ((3 * i + 5 * j) % 7) as f64 - 2.5));
-        std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 1.0 } else { 0.0 }
+        let basis: Mat6 = std::array::from_fn(|row| {
+            std::array::from_fn(|column| ((3 * row + 5 * column) % 7) as f64 - 2.5)
+        });
+        std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                (0..6)
+                    .map(|basis_row| basis[basis_row][row] * basis[basis_row][column])
+                    .sum::<f64>()
+                    + if row == column { 1.0 } else { 0.0 }
             })
         })
     }
 
-    fn quadratic(information: &Mat6, x: &[f64; 6]) -> f64 {
+    fn quadratic(information: &Mat6, vector: &[f64; 6]) -> f64 {
         (0..6)
-            .map(|i| (0..6).map(|j| x[i] * information[i][j] * x[j]).sum::<f64>())
+            .map(|row| {
+                (0..6)
+                    .map(|column| vector[row] * information[row][column] * vector[column])
+                    .sum::<f64>()
+            })
             .sum()
     }
 
@@ -265,13 +305,19 @@ mod relative_icp_tests {
         let (rs, ps) = (rot([1.0, 0.2, 0.1], -0.4), [8.0, 1.0, -0.3]);
         let (rt, pt) = (rot([0.3, -0.5, 1.0], 0.7), [3.0, -2.0, 0.5]);
         let (rc, tc) = (rot([0.1, 0.9, -0.2], 0.25), [0.4, -0.7, 0.2]);
-        let measure = |r: &Mat3, t: &Vec3| {
+        let measure = |correction_rotation: &Mat3, correction_translation: &Vec3| {
             let back = mat3::transpose(&rt);
             (
-                mat3::mat_mul(&back, &mat3::mat_mul(r, &rs)),
+                mat3::mat_mul(&back, &mat3::mat_mul(correction_rotation, &rs)),
                 mat3::mat_vec(
                     &back,
-                    &mat3::sub(&mat3::add(&mat3::mat_vec(r, &ps), t), &pt),
+                    &mat3::sub(
+                        &mat3::add(
+                            &mat3::mat_vec(correction_rotation, &ps),
+                            correction_translation,
+                        ),
+                        &pt,
+                    ),
                 ),
             )
         };
@@ -321,27 +367,32 @@ mod relative_icp_tests {
         let mut stored = encoded.clone();
         relative_icp(&mut stored, (&rs, &ps), (&rt, &pt), true);
         let (rg, pg) = (rot([0.1, 1.0, 0.3], 0.9), [40.0, -25.0, 7.0]);
-        let moved = |r: &Mat3, p: &Vec3| {
+        let moved = |rotation: &Mat3, position: &Vec3| {
             (
-                mat3::mat_mul(&rg, r),
-                mat3::add(&mat3::mat_vec(&rg, p), &pg),
+                mat3::mat_mul(&rg, rotation),
+                mat3::add(&mat3::mat_vec(&rg, position), &pg),
             )
         };
         let ((rs2, ps2), (rt2, pt2)) = (moved(&rs, &ps), moved(&rt, &pt));
         let mut replayed = stored.clone();
         relative_icp(&mut replayed, (&rs2, &ps2), (&rt2, &pt2), false);
-        let decoded = |v: &[f64]| -> Mat6 {
-            std::array::from_fn(|i| std::array::from_fn(|j| v[18 + 6 * i + j]))
+        let decoded = |record: &[f64]| -> Mat6 {
+            std::array::from_fn(|row| std::array::from_fn(|column| record[18 + 6 * row + column]))
         };
-        let measurement = |v: &[f64], rs: &Mat3, ps: &Vec3, rt: &Mat3, pt: &Vec3| {
-            let r: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| v[1 + 3 * i + j]));
+        let measurement = |record: &[f64], rs: &Mat3, ps: &Vec3, rt: &Mat3, pt: &Vec3| {
+            let rotation: Mat3 = std::array::from_fn(|row| {
+                std::array::from_fn(|column| record[1 + 3 * row + column])
+            });
             let back = mat3::transpose(rt);
             (
-                mat3::mat_mul(&back, &mat3::mat_mul(&r, rs)),
+                mat3::mat_mul(&back, &mat3::mat_mul(&rotation, rs)),
                 mat3::mat_vec(
                     &back,
                     &mat3::sub(
-                        &mat3::add(&mat3::mat_vec(&r, ps), &[v[10], v[11], v[12]]),
+                        &mat3::add(
+                            &mat3::mat_vec(&rotation, ps),
+                            &[record[10], record[11], record[12]],
+                        ),
                         pt,
                     ),
                 ),
@@ -353,9 +404,9 @@ mod relative_icp_tests {
             super::closure_information(&decoded(&encoded), (&rt, &pt), (&before.0, &before.1));
         let got =
             super::closure_information(&decoded(&replayed), (&rt2, &pt2), (&after.0, &after.1));
-        for (w, g) in want.iter().flatten().zip(got.iter().flatten()) {
+        for (want_value, got_value) in want.iter().flatten().zip(got.iter().flatten()) {
             assert!(
-                (w - g).abs() < 1e-9 * w.abs().max(1.0),
+                (want_value - got_value).abs() < 1e-9 * want_value.abs().max(1.0),
                 "{want:?} vs {got:?}"
             );
         }

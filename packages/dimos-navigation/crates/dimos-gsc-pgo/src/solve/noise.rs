@@ -30,21 +30,29 @@ pub struct Noise {
 /// An edge's residual components a planar solve keeps (yaw, x, y; `OUT_OF_PLANE` are the rest).
 pub(crate) const IN_PLANE: [usize; 3] = [2, 3, 4];
 
-/// Symmetric `a`'s eigen-decomposition with eigenvalues floored at N·ε·largest; None without a positive one.
-fn resolved_eigen<const N: usize>(a: &[[f64; N]; N]) -> Option<([f64; N], [[f64; N]; N])> {
+/// Symmetric `matrix`'s eigen-decomposition with eigenvalues floored at N·ε·largest; None without a positive one.
+fn resolved_eigen<const N: usize>(matrix: &[[f64; N]; N]) -> Option<([f64; N], [[f64; N]; N])> {
     // Jacobi's stop is absolute, so it runs at unit scale
-    let scale = a.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
+    let scale = matrix
+        .iter()
+        .flatten()
+        .fold(0.0, |max_abs: f64, entry| max_abs.max(entry.abs()));
     if !(scale > 0.0 && scale.is_finite()) {
         return None;
     }
-    let unit = std::array::from_fn(|i| std::array::from_fn(|j| 0.5 * (a[i][j] + a[j][i]) / scale));
+    let unit = std::array::from_fn(|row| {
+        std::array::from_fn(|col| 0.5 * (matrix[row][col] + matrix[col][row]) / scale)
+    });
     let (values, vectors) = mat3::jacobi_eigen(unit);
     let largest = values.iter().copied().fold(0.0, f64::max);
     if largest <= 0.0 {
         return None;
     }
     let floor = N as f64 * f64::EPSILON * largest;
-    Some((values.map(|v| v.max(floor) * scale), vectors))
+    Some((
+        values.map(|eigenvalue| eigenvalue.max(floor) * scale),
+        vectors,
+    ))
 }
 
 /// R of W = QR (Householder), each row signed so the diagonal is >= 0: upper triangular with RᵀR = WᵀW.
@@ -101,16 +109,19 @@ fn from_eigen<const N: usize>(
     information: [f64; N],
     vectors: &[[f64; N]; N],
 ) -> ([[f64; N]; N], [[f64; N]; N]) {
-    let covariance = std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
+    let covariance = std::array::from_fn(|row| {
+        std::array::from_fn(|col| {
             (0..N)
-                .map(|k| vectors[i][k] * vectors[j][k] / information[k])
+                .map(|component| {
+                    vectors[row][component] * vectors[col][component] / information[component]
+                })
                 .sum()
         })
     });
     // W = diag(sqrt λ) Vᵀ has WᵀW = the information; its R factor is the triangular one
-    let root =
-        std::array::from_fn(|k| std::array::from_fn(|j| information[k].sqrt() * vectors[j][k]));
+    let root = std::array::from_fn(|component| {
+        std::array::from_fn(|row| information[component].sqrt() * vectors[row][component])
+    });
     (covariance, upper_triangular_factor(root))
 }
 
@@ -127,7 +138,7 @@ impl Noise {
     /// From a covariance, each variance at least f64's resolution beside the largest (`resolved_eigen`).
     pub fn from_covariance(covariance: &Mat6) -> Option<Noise> {
         let (values, vectors) = resolved_eigen(covariance)?;
-        let (covariance, whitening) = from_eigen(values.map(|v| 1.0 / v), &vectors);
+        let (covariance, whitening) = from_eigen(values.map(|variance| 1.0 / variance), &vectors);
         Some(Noise {
             covariance,
             whitening,
@@ -135,8 +146,8 @@ impl Noise {
     }
     /// `variance` (> 0) on every component, uncorrelated.
     pub fn isotropic(variance: f64) -> Option<Noise> {
-        Noise::from_covariance(&std::array::from_fn(|i| {
-            std::array::from_fn(|j| if i == j { variance } else { 0.0 })
+        Noise::from_covariance(&std::array::from_fn(|row| {
+            std::array::from_fn(|col| if row == col { variance } else { 0.0 })
         }))
     }
     /// The noise of J r: covariance J Σ Jᵀ.
@@ -148,15 +159,17 @@ impl Noise {
     }
     /// `SolveConfig::planar`: only the in-plane components' marginal (its covariance block) is weighed.
     pub(crate) fn in_plane(&self) -> Noise {
-        let block: Mat3 = std::array::from_fn(|i| {
-            std::array::from_fn(|j| self.covariance[IN_PLANE[i]][IN_PLANE[j]])
+        let block: Mat3 = std::array::from_fn(|block_row| {
+            std::array::from_fn(|block_col| {
+                self.covariance[IN_PLANE[block_row]][IN_PLANE[block_col]]
+            })
         });
         let mut whitening = [[0.0; 6]; 6];
         if let Some((values, vectors)) = resolved_eigen(&block) {
-            let (_, root) = from_eigen(values.map(|v| 1.0 / v), &vectors);
-            for (i, &row) in IN_PLANE.iter().enumerate() {
-                for (j, &col) in IN_PLANE.iter().enumerate() {
-                    whitening[row][col] = root[i][j];
+            let (_, root) = from_eigen(values.map(|variance| 1.0 / variance), &vectors);
+            for (block_row, &row) in IN_PLANE.iter().enumerate() {
+                for (block_col, &col) in IN_PLANE.iter().enumerate() {
+                    whitening[row][col] = root[block_row][block_col];
                 }
             }
         }
@@ -165,32 +178,46 @@ impl Noise {
             whitening,
         }
     }
-    pub(crate) fn whiten(&self, r: &[f64; 6]) -> [f64; 6] {
-        std::array::from_fn(|i| (i..6).map(|k| self.whitening[i][k] * r[k]).sum())
+    pub(crate) fn whiten(&self, residual: &[f64; 6]) -> [f64; 6] {
+        std::array::from_fn(|row| {
+            (row..6)
+                .map(|column| self.whitening[row][column] * residual[column])
+                .sum()
+        })
     }
-    pub(crate) fn whiten_jacobian(&self, j: &Mat6) -> Mat6 {
-        std::array::from_fn(|i| {
-            std::array::from_fn(|c| (i..6).map(|k| self.whitening[i][k] * j[k][c]).sum())
+    pub(crate) fn whiten_jacobian(&self, jacobian: &Mat6) -> Mat6 {
+        std::array::from_fn(|row| {
+            std::array::from_fn(|col| {
+                (row..6)
+                    .map(|component| self.whitening[row][component] * jacobian[component][col])
+                    .sum()
+            })
         })
     }
 }
 
-pub fn mat6_mul(a: &Mat6, b: &Mat6) -> Mat6 {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..6).map(|k| a[i][k] * b[k][j]).sum()))
+pub fn mat6_mul(left: &Mat6, right: &Mat6) -> Mat6 {
+    std::array::from_fn(|row| {
+        std::array::from_fn(|col| {
+            (0..6)
+                .map(|component| left[row][component] * right[component][col])
+                .sum()
+        })
+    })
 }
 
-pub fn transpose6(a: &Mat6) -> Mat6 {
-    std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
+pub fn transpose6(matrix: &Mat6) -> Mat6 {
+    std::array::from_fn(|row| std::array::from_fn(|col| matrix[col][row]))
 }
 
-/// The 6x6 with 3x3 blocks [[a, b], [c, d]].
-pub fn blocks6(a: &Mat3, b: &Mat3, c: &Mat3, d: &Mat3) -> Mat6 {
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| match (i < 3, j < 3) {
-            (true, true) => a[i][j],
-            (true, false) => b[i][j - 3],
-            (false, true) => c[i - 3][j],
-            (false, false) => d[i - 3][j - 3],
+/// The 6x6 with 3x3 blocks [[top_left, top_right], [bottom_left, bottom_right]].
+pub fn blocks6(top_left: &Mat3, top_right: &Mat3, bottom_left: &Mat3, bottom_right: &Mat3) -> Mat6 {
+    std::array::from_fn(|row| {
+        std::array::from_fn(|col| match (row < 3, col < 3) {
+            (true, true) => top_left[row][col],
+            (true, false) => top_right[row][col - 3],
+            (false, true) => bottom_left[row - 3][col],
+            (false, false) => bottom_right[row - 3][col - 3],
         })
     })
 }

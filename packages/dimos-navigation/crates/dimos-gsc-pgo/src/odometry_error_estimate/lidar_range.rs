@@ -64,7 +64,7 @@ impl Default for LidarRangeConfig {
 impl LidarRangeConfig {
     /// An error naming the first setting out of its allowed range, if any.
     pub fn validate(&self) -> Result<(), String> {
-        let not_positive = |x: f64| x.is_nan() || x <= 0.0;
+        let not_positive = |value: f64| value.is_nan() || value <= 0.0;
         if self.window_scans == 0 {
             return Err("lidar_range.window_scans must be > 0".into());
         }
@@ -216,7 +216,7 @@ mod tests {
             .filter_map(|_| range.add(40.0, &lidar_config))
             .skip(2)
             .collect();
-        let steps: Vec<f64> = moves.windows(2).map(|w| w[1] - w[0]).collect();
-        assert!(steps.windows(2).all(|s| s[1] < s[0]), "{moves:?}");
+        let steps: Vec<f64> = moves.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(steps.windows(2).all(|pair| pair[1] < pair[0]), "{moves:?}");
     }
 }

@@ -35,7 +35,7 @@ pub fn load_premap(
     body_frame: &str,
     landmark_id: &mut dyn FnMut(&str) -> u64,
 ) -> Result<Premap, String> {
-    let file = PremapFile::open(path).map_err(|e| format!("premap {e}. {HOW_TO_BUILD}"))?;
+    let file = PremapFile::open(path).map_err(|error| format!("premap {error}. {HOW_TO_BUILD}"))?;
     let stream = |leaf: &str| file.stream(name, leaf);
     let missing: Vec<String> = REQUIRED_STREAMS
         .iter()
@@ -68,7 +68,7 @@ pub fn load_premap(
     } else {
         file.tf()?
             .lookup(&frame, body_frame)
-            .map_err(|e| format!("premap keyframe frame {frame:?} -> {body_frame}: {e}"))?
+            .map_err(|error| format!("premap keyframe frame {frame:?} -> {body_frame}: {error}"))?
     };
     let frame_in_body = body_in_frame.inverse();
     let mut keyframes: Vec<PremapKeyframe> = poses
@@ -128,8 +128,8 @@ pub fn load_premap(
     let landmarks = file
         .read(&stream("landmarks"), |_, data| {
             let constraint = LocationConstraint::decode(data).ok()?;
-            let covariance: Mat3 = std::array::from_fn(|i| {
-                std::array::from_fn(|j| constraint.covariance[(3 + i) * 6 + 3 + j])
+            let covariance: Mat3 = std::array::from_fn(|row| {
+                std::array::from_fn(|column| constraint.covariance[(3 + row) * 6 + 3 + column])
             });
             Some(PremapLandmark {
                 id: landmark_id(&constraint.to_id),
@@ -197,8 +197,9 @@ fn edge_in_body(from: usize, to: usize, message: &Odometry, body_in_frame: &Rigi
         .compose(body_in_frame);
     // ROS order (translation, rotation) to the edge's (rotation, translation)
     let ros = &message.pose.covariance;
-    let swap = |i: usize| (i + 3) % 6;
-    let covariance = std::array::from_fn(|i| std::array::from_fn(|j| ros[swap(i) * 6 + swap(j)]));
+    let swap = |index: usize| (index + 3) % 6;
+    let covariance =
+        std::array::from_fn(|row| std::array::from_fn(|column| ros[swap(row) * 6 + swap(column)]));
     // a perturbation of the sensor-frame step seen in the body frame (the mount's adjoint)
     let noise = Noise::from_covariance(&covariance)?.transformed(&target_from_world((
         &body_in_frame.rotation,
@@ -272,28 +273,37 @@ mod tests {
     /// One premap's streams (leaf, ts, payload) and its keyframes' frame: three keyframes 1 m apart, their two odometry edges.
     fn premap_streams() -> Vec<(&'static str, f64, Vec<u8>)> {
         let mut rows = Vec::new();
-        for i in 0..3 {
-            let ts = 10.0 + i as f64;
+        for keyframe in 0..3 {
+            let ts = 10.0 + keyframe as f64;
             let mut pose = dimos_module::lcm_msgs::geometry_msgs::PoseStamped {
                 header: crate::publish::make_header("world", ts),
                 ..Default::default()
             };
-            pose.pose.position.x = i as f64;
+            pose.pose.position.x = keyframe as f64;
             pose.pose.orientation.w = 1.0;
             rows.push(("keyframe_poses", ts, pose.encode()));
-            let cloud: Vec<[f32; 3]> = (0..50).map(|k| [k as f32 * 0.1, i as f32, 0.5]).collect();
-            let cloud =
-                crate::publish::build_xyz_cloud(&cloud, ts as i32, 0, &format!("keyframe/{i}"));
+            let cloud: Vec<[f32; 3]> = (0..50)
+                .map(|point_index| [point_index as f32 * 0.1, keyframe as f32, 0.5])
+                .collect();
+            let cloud = crate::publish::build_xyz_cloud(
+                &cloud,
+                ts as i32,
+                0,
+                &format!("keyframe/{keyframe}"),
+            );
             rows.push(("keyframes", ts, cloud.encode()));
-            if i > 0 {
+            if keyframe > 0 {
                 let mut edge = crate::publish::build_odometry(
                     &mat3::identity(),
                     &[1.0, 0.0, 0.0],
                     ts,
-                    &format!("keyframe/{}", i - 1),
-                    &format!("keyframe/{i}"),
+                    &format!("keyframe/{}", keyframe - 1),
+                    &format!("keyframe/{keyframe}"),
                 );
-                edge.pose.covariance = std::array::from_fn(|k| if k % 7 == 0 { 0.01 } else { 0.0 });
+                edge.pose.covariance =
+                    std::array::from_fn(
+                        |entry_index| if entry_index % 7 == 0 { 0.01 } else { 0.0 },
+                    );
                 rows.push(("odometry_edges", ts, edge.encode()));
             }
         }
@@ -375,13 +385,23 @@ mod tests {
         remove_if_present(&db);
         remove_if_present(&mcap);
         assert_eq!(from_db.keyframes.len(), 3);
-        for (a, b) in from_db.keyframes.iter().zip(&from_mcap.keyframes) {
+        for (from_db_keyframe, from_mcap_keyframe) in
+            from_db.keyframes.iter().zip(&from_mcap.keyframes)
+        {
             assert_eq!(
-                (a.time, a.position, a.rotation),
-                (b.time, b.position, b.rotation)
+                (
+                    from_db_keyframe.time,
+                    from_db_keyframe.position,
+                    from_db_keyframe.rotation
+                ),
+                (
+                    from_mcap_keyframe.time,
+                    from_mcap_keyframe.position,
+                    from_mcap_keyframe.rotation
+                )
             );
-            assert_eq!(a.cloud.as_ref().unwrap().len(), 50);
-            assert_eq!(a.cloud, b.cloud);
+            assert_eq!(from_db_keyframe.cloud.as_ref().unwrap().len(), 50);
+            assert_eq!(from_db_keyframe.cloud, from_mcap_keyframe.cloud);
         }
         assert_eq!(from_db.odometry_edges.len(), 2);
         assert_eq!(

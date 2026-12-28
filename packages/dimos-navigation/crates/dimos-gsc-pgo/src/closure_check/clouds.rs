@@ -45,11 +45,11 @@ pub struct KeyframeClouds {
 }
 
 impl KeyframeClouds {
-    pub(crate) fn get(&self, k: usize, body: &Arc<PointCloud>) -> Arc<KeyframeCloud> {
+    pub(crate) fn get(&self, keyframe_id: usize, body: &Arc<PointCloud>) -> Arc<KeyframeCloud> {
         self.entries
             .lock()
             .unwrap()
-            .entry(k)
+            .entry(keyframe_id)
             .or_insert_with(|| {
                 Arc::new(KeyframeCloud {
                     body: body.clone(),
@@ -59,9 +59,9 @@ impl KeyframeClouds {
             })
             .clone()
     }
-    /// Drop keyframe `k`'s entry (it was simplified away and no search can ask for it again).
-    pub(crate) fn forget(&self, k: usize) {
-        self.entries.lock().unwrap().remove(&k);
+    /// Drop keyframe `keyframe_id`'s entry (it was simplified away and no search can ask for it again).
+    pub(crate) fn forget(&self, keyframe_id: usize) {
+        self.entries.lock().unwrap().remove(&keyframe_id);
     }
 }
 
@@ -70,12 +70,12 @@ impl ClosureSearch {
     pub(crate) fn stacked_cloud(&self, ids: impl Iterator<Item = usize>) -> PointCloud {
         let resolution = self.config.submap_resolution;
         let mut cloud = PointCloud::new();
-        for k in ids {
-            let key_pose = &self.key_poses.get(k);
+        for keyframe_id in ids {
+            let key_pose = &self.key_poses.get(keyframe_id);
             if let Some(body_cloud) = &key_pose.body_cloud {
                 cloud.extend(transform_cloud(
                     self.keyframe_clouds
-                        .get(k, body_cloud)
+                        .get(keyframe_id, body_cloud)
                         .voxelized(resolution),
                     &key_pose.rotation_global,
                     &key_pose.translation_global,

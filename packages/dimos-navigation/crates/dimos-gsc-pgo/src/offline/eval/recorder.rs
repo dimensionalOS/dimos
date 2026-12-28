@@ -55,7 +55,7 @@ impl Recorder {
     ) -> Result<Recorder, String> {
         let create = |suffix: &str, path: &std::path::Path| {
             std::fs::File::create(format!("{}{suffix}", path.display()))
-                .map_err(|e| format!("create {suffix} dump: {e}"))
+                .map_err(|error| format!("create {suffix} dump: {error}"))
         };
         let events = match event_dump {
             Some(path) => Some((create(".closures", path)?, create(".edges", path)?)),
@@ -76,7 +76,7 @@ impl Recorder {
             scan_thread_ms: Vec::new(),
             step_waits_s: 0.0,
             premap_log: None,
-            event_dump: event_dump.map(|p| p.to_path_buf()),
+            event_dump: event_dump.map(|path| path.to_path_buf()),
             premap_db: None,
         })
     }
@@ -118,18 +118,21 @@ impl Recorder {
         scan_context: &serde_json::Value,
     ) -> Result<(), String> {
         if let Some(path) = keyframe_clouds {
-            let file = std::fs::File::create(path).map_err(|e| format!("create {path:?}: {e}"))?;
+            let file =
+                std::fs::File::create(path).map_err(|error| format!("create {path:?}: {error}"))?;
             self.keyframe_clouds = Some(std::io::BufWriter::new(file));
             let config_path = format!("{}.json", path.display());
-            let json = serde_json::to_string_pretty(scan_context).map_err(|e| e.to_string())?;
-            std::fs::write(&config_path, json).map_err(|e| format!("write {config_path}: {e}"))?;
+            let json =
+                serde_json::to_string_pretty(scan_context).map_err(|error| error.to_string())?;
+            std::fs::write(&config_path, json)
+                .map_err(|error| format!("write {config_path}: {error}"))?;
         }
         if let Some(path) = closure_candidates {
-            let bytes = std::fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
+            let bytes = std::fs::read(path).map_err(|error| format!("read {path:?}: {error}"))?;
             self.closure_candidates =
-                read_candidates(&bytes).map_err(|e| format!("parse {path:?}: {e}"))?;
+                read_candidates(&bytes).map_err(|error| format!("parse {path:?}: {error}"))?;
             self.closure_candidates
-                .sort_by(|a, b| a.query_time.total_cmp(&b.query_time));
+                .sort_by(|first, second| first.query_time.total_cmp(&second.query_time));
         }
         Ok(())
     }
@@ -150,7 +153,7 @@ impl Recorder {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
-            .map_err(|e| format!("start {binary:?}: {e}"))?;
+            .map_err(|error| format!("start {binary:?}: {error}"))?;
         let (input, output) = (child.stdin.take(), child.stdout.take());
         self.scan_context = Some(ScanContextStream {
             input: std::io::BufWriter::new(input.expect("piped")),
@@ -161,7 +164,10 @@ impl Recorder {
 
     /// A new keyframe: write its cloud, and hand over the candidates for it (they arrive with it, as from a module that never lags).
     fn place_recognition(&mut self, pgo: &mut GscPgo) {
-        let time = pgo.key_poses().last().map_or(f64::NAN, |kp| kp.time);
+        let time = pgo
+            .key_poses()
+            .last()
+            .map_or(f64::NAN, |keyframe_pose| keyframe_pose.time);
         if let Some(stream) = &mut self.scan_context {
             let cloud = pgo.newest_keyframe_cloud().map(|cloud| &cloud[..]);
             let answered = stream.answer(time, pgo.look_alike_pressure() as f32, cloud);
@@ -169,8 +175,10 @@ impl Recorder {
                 Ok(candidates) => candidates
                     .into_iter()
                     .for_each(|candidate| pgo.add_closure_candidate(candidate)),
-                Err(e) => {
-                    eprintln!("pgo-eval: the scan context stream failed, no more candidates: {e}");
+                Err(error) => {
+                    eprintln!(
+                        "pgo-eval: the scan context stream failed, no more candidates: {error}"
+                    );
                     self.scan_context = None;
                 }
             }
@@ -180,8 +188,8 @@ impl Recorder {
             // the pressure GSC had when it made the keyframe, as its `pressure` output last sent it
             let pressure = pgo.look_alike_pressure() as f32;
             let written = write_keyframe(out, time, pressure, cloud);
-            if let Err(e) = written {
-                eprintln!("pgo-eval: writing the keyframe clouds failed: {e}");
+            if let Err(error) = written {
+                eprintln!("pgo-eval: writing the keyframe clouds failed: {error}");
                 self.keyframe_clouds = None;
             }
         }
@@ -225,19 +233,19 @@ impl Recorder {
     /// With `--event-dump`, append pose changes (once a keyframe moved past the event thresholds, as the module publishes) and the new closure-edge events.
     pub(crate) fn dump(&mut self, pgo: &GscPgo, ts: f64) -> Result<(), String> {
         self.dump_premap(pgo, ts)
-            .map_err(|e| format!("write premap dump: {e}"))?;
+            .map_err(|error| format!("write premap dump: {error}"))?;
         let Some((events, edges)) = &mut self.events else {
             return Ok(());
         };
         if let Some(changes) = self.heard.take_changes(pgo.key_poses()) {
             append_pose_changes(events, ts, &changes)
-                .map_err(|e| format!("write event dump: {e}"))?;
+                .map_err(|error| format!("write event dump: {error}"))?;
         }
         let new_edges = &pgo.closure_edge_events()[self.edges_written..];
         if !new_edges.is_empty() {
             edges
                 .write_all(&closure_edge_records(new_edges, pgo.key_poses()))
-                .map_err(|e| format!("write edge dump: {e}"))?;
+                .map_err(|error| format!("write edge dump: {error}"))?;
             self.edges_written += new_edges.len();
         }
         Ok(())
@@ -248,8 +256,8 @@ impl Recorder {
         let (Some(premap), Some(path)) = (pgo.premap(), &self.event_dump) else {
             return Ok(());
         };
-        let yaw = |r: &dimos_gsc_pgo::mat3::Mat3| r[1][0].atan2(r[0][0]);
-        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        let yaw = |rotation: &dimos_gsc_pgo::mat3::Mat3| rotation[1][0].atan2(rotation[0][0]);
+        let round = |value: f64| (value * 1000.0).round() / 1000.0;
         if self.premap_log.is_none() {
             let mut out = std::io::BufWriter::new(std::fs::File::create(format!(
                 "{}.premap",
@@ -258,13 +266,13 @@ impl Recorder {
             let keyframes: Vec<[f64; 5]> = premap
                 .keyframes
                 .iter()
-                .map(|k| {
+                .map(|keyframe| {
                     [
-                        k.time,
-                        round(k.position[0]),
-                        round(k.position[1]),
-                        round(k.position[2]),
-                        round(yaw(&k.rotation)),
+                        keyframe.time,
+                        round(keyframe.position[0]),
+                        round(keyframe.position[1]),
+                        round(keyframe.position[2]),
+                        round(yaw(&keyframe.rotation)),
                     ]
                 })
                 .collect();
@@ -273,14 +281,20 @@ impl Recorder {
                 "{}",
                 serde_json::json!({
                     "kind": "premap", "name": premap.name, "keyframes": keyframes,
-                    "db": self.premap_db.as_ref().and_then(|p| std::fs::canonicalize(p).ok()),
+                    "db": self.premap_db.as_ref().and_then(|db_path| std::fs::canonicalize(db_path).ok()),
                 })
             )?;
             self.premap_log = Some((out, 0, 0));
         }
         let (out, written, version) = self.premap_log.as_mut().expect("opened above");
         for event in &pgo.relocalization_events()[*written..] {
-            let finite = |v: f64| if v.is_finite() { Some(round(v)) } else { None };
+            let finite = |value: f64| {
+                if value.is_finite() {
+                    Some(round(value))
+                } else {
+                    None
+                }
+            };
             writeln!(
                 out,
                 "{}",
@@ -288,10 +302,10 @@ impl Recorder {
                     "kind": "event", "t": event.time, "source": event.source, "target": event.target,
                     "outcome": event.outcome, "confidence": finite(event.confidence),
                     "yank_stdevs": finite(event.yank_stdevs),
-                    "placement": event.placement.iter().map(|&v| finite(v)).collect::<Vec<_>>(),
-                    "fit": event.fit.map(|(f, z_offset, z_variance)| serde_json::json!({
-                        "source_xy": f.source_xy, "premap_xy": f.premap_xy, "placement_yaw": f.placement_yaw,
-                        "target_yaw": f.target_yaw, "covariance": f.covariance, "z_offset": z_offset, "z_variance": z_variance,
+                    "placement": event.placement.iter().map(|&value| finite(value)).collect::<Vec<_>>(),
+                    "fit": event.fit.map(|(fit_info, z_offset, z_variance)| serde_json::json!({
+                        "source_xy": fit_info.source_xy, "premap_xy": fit_info.premap_xy, "placement_yaw": fit_info.placement_yaw,
+                        "target_yaw": fit_info.target_yaw, "covariance": fit_info.covariance, "z_offset": z_offset, "z_variance": z_variance,
                     })),
                 })
             )?;
@@ -303,7 +317,9 @@ impl Recorder {
             {
                 let poses: Vec<[f64; 3]> = poses
                     .iter()
-                    .map(|(r, p)| [round(p[0]), round(p[1]), round(yaw(r))])
+                    .map(|(rotation, position)| {
+                        [round(position[0]), round(position[1]), round(yaw(rotation))]
+                    })
                     .collect();
                 let (anchors, closures) = pgo.premap_closure_report();
                 writeln!(
@@ -314,8 +330,8 @@ impl Recorder {
                         "placement": [round(placement.translation[0]), round(placement.translation[1]),
                                       round(placement.translation[2]), round(yaw(&placement.rotation))],
                         "anchors": anchors,
-                        "closures_kept": closures.iter().filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
-                        "closures_rejected": closures.iter().filter(|&&w| w <= dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
+                        "closures_kept": closures.iter().filter(|&&weight| weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
+                        "closures_rejected": closures.iter().filter(|&&weight| weight <= dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
                         "poses": poses,
                     })
                 )?;
@@ -341,7 +357,7 @@ pub(crate) fn write_keyframe(
     let bytes: Vec<u8> = cloud
         .iter()
         .flatten()
-        .flat_map(|v| v.to_le_bytes())
+        .flat_map(|component| component.to_le_bytes())
         .collect();
     out.write_all(&bytes)
 }

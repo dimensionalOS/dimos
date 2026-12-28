@@ -53,14 +53,14 @@ pub struct ClosureCandidate {
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
-    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
-        if self.0.len() < n {
+    fn take(&mut self, count: usize) -> io::Result<&[u8]> {
+        if self.0.len() < count {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "ClosureCandidate too short",
             ));
         }
-        let (head, rest) = self.0.split_at(n);
+        let (head, rest) = self.0.split_at(count);
         self.0 = rest;
         Ok(head)
     }
@@ -78,7 +78,7 @@ impl Reader<'_> {
         let length =
             u32::from_be_bytes(self.take(size_of::<u32>())?.try_into().expect("4 bytes")) as usize;
         String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 }
 
@@ -162,7 +162,7 @@ mod tests {
         let mut bytes = 12.5f64.to_be_bytes().to_vec();
         bytes.extend(2u32.to_be_bytes());
         bytes.extend(b"sc");
-        for value in (0..45).map(|i| i as f64) {
+        for value in (0..45).map(|index| index as f64) {
             bytes.extend(value.to_be_bytes());
         }
         bytes.extend(0.5f64.to_be_bytes());

@@ -100,44 +100,61 @@ impl Pattern {
         let mut count = 0;
         let slot: Vec<Option<usize>> = free
             .iter()
-            .map(|&f| f.then(|| (count, count += 1).0))
+            .map(|&is_free| is_free.then(|| (count, count += 1).0))
             .collect();
         let mut size = 6 * count.max(1);
-        let landmark_at: Vec<usize> = landmark_dims.iter().map(|&d| (size, size += d).0).collect();
+        let landmark_at: Vec<usize> = landmark_dims
+            .iter()
+            .map(|&landmark_dim| (size, size += landmark_dim).0)
+            .collect();
         let mut indices: Vec<Pair<usize, usize>> = Vec::new();
-        for e in edges {
-            for (_, _, a, b) in blocks(&slot, e) {
-                indices.extend(block_entries(a, b).map(|(_, _, r, c)| Pair::new(r, c)));
+        for edge in edges {
+            for (_, _, slot_a, slot_b) in blocks(&slot, edge) {
+                indices.extend(
+                    block_entries(slot_a, slot_b).map(|(_, _, row, col)| Pair::new(row, col)),
+                );
             }
         }
         // position priors after the edges (their keyframe's own block), in `normal_equations` fill order
-        for u in unary {
-            if let Some(a) = slot[u.keyframe] {
-                indices.extend(block_entries(a, a).map(|(_, _, r, c)| Pair::new(r, c)));
+        for prior in unary {
+            if let Some(slot) = slot[prior.keyframe] {
+                indices
+                    .extend(block_entries(slot, slot).map(|(_, _, row, col)| Pair::new(row, col)));
             }
         }
         // landmark sightings after those, in `normal_equations` fill order
-        for s in sightings {
+        for sighting in sightings {
             indices.extend(
-                s.entries(&slot, landmark_at[s.landmark], landmark_dims[s.landmark])
-                    .map(|(_, _, r, c)| Pair::new(r, c)),
+                sighting
+                    .entries(
+                        &slot,
+                        landmark_at[sighting.landmark],
+                        landmark_dims[sighting.landmark],
+                    )
+                    .map(|(_, _, row, col)| Pair::new(row, col)),
             );
         }
         let held: Vec<bool> = if planar {
             (0..size)
-                .map(|i| i < 6 * count && OUT_OF_PLANE.contains(&(i % 6)))
+                .map(|index| index < 6 * count && OUT_OF_PLANE.contains(&(index % 6)))
                 .collect()
         } else {
             Vec::new()
         };
         let held_entries = if planar {
-            indices.iter().map(|p| held[p.row] || held[p.col]).collect()
+            indices
+                .iter()
+                .map(|entry| held[entry.row] || held[entry.col])
+                .collect()
         } else {
             Vec::new()
         };
-        let gauge_entries = indices.iter().map(|p| p.row < 6 || p.col < 6).collect();
+        let gauge_entries = indices
+            .iter()
+            .map(|entry| entry.row < 6 || entry.col < 6)
+            .collect();
         // the damping diagonal last, so the matrix is never structurally singular
-        indices.extend((0..size).map(|i| Pair::new(i, i)));
+        indices.extend((0..size).map(|index| Pair::new(index, index)));
         let (symbolic, order) = SymbolicSparseColMat::try_new_from_indices(size, size, &indices)
             .expect("pose graph pattern");
         // faer's default symbolic LL^T (what `SymbolicLlt::try_new` builds), kept so each factorization picks its parallelism
@@ -171,23 +188,37 @@ impl Pattern {
 /// The blocks an edge adds to, in fill order: keyframes (a, b) and their slots, slot a >= slot b.
 fn blocks<'a>(
     slot: &'a [Option<usize>],
-    e: &Edge,
+    edge: &Edge,
 ) -> impl Iterator<Item = (usize, usize, usize, usize)> + 'a {
-    let (low, high) = if slot[e.from] <= slot[e.to] {
-        (e.from, e.to)
+    let (low, high) = if slot[edge.from] <= slot[edge.to] {
+        (edge.from, edge.to)
     } else {
-        (e.to, e.from)
+        (edge.to, edge.from)
     };
-    [(e.from, e.from), (e.to, e.to), (high, low)]
+    [(edge.from, edge.from), (edge.to, edge.to), (high, low)]
         .into_iter()
-        .filter_map(move |(a, b)| Some((a, b, slot[a]?, slot[b]?)))
+        .filter_map(move |(keyframe_a, keyframe_b)| {
+            Some((keyframe_a, keyframe_b, slot[keyframe_a]?, slot[keyframe_b]?))
+        })
 }
 
 /// Lower-triangle (row, col) indices of the 6x6 block at slots (a, b).
-fn block_entries(a: usize, b: usize) -> impl Iterator<Item = (usize, usize, usize, usize)> {
+fn block_entries(
+    slot_a: usize,
+    slot_b: usize,
+) -> impl Iterator<Item = (usize, usize, usize, usize)> {
     (0..6)
-        .flat_map(move |i| (0..6).map(move |j| (i, j, 6 * a + i, 6 * b + j)))
-        .filter(|&(_, _, r, c)| r >= c)
+        .flat_map(move |block_row| {
+            (0..6).map(move |block_col| {
+                (
+                    block_row,
+                    block_col,
+                    6 * slot_a + block_row,
+                    6 * slot_b + block_col,
+                )
+            })
+        })
+        .filter(|&(_, _, matrix_row, matrix_col)| matrix_row >= matrix_col)
 }
 
 /// The least Levenberg-Marquardt damping with any effect: λ·D under ε·D vanishes beside H's diagonal in f64.
@@ -204,7 +235,7 @@ pub(crate) fn cost_resolution(cost: f64, terms: usize) -> f64 {
 /// The damping diagonal: JᵀWJ's diagonal floored at ε·max so H + λD stays positive definite.
 pub(crate) fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + '_ {
     let floor = f64::EPSILON * diagonal.iter().copied().fold(0.0, f64::max);
-    diagonal.iter().map(move |d| d.max(floor))
+    diagonal.iter().map(move |value| value.max(floor))
 }
 
 /// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16); true on convergence, false if stalled or out of iterations.
@@ -253,17 +284,20 @@ pub(crate) fn levenberg_marquardt(
         let damped: Vec<f64> = damping_diagonal(&diagonal).collect();
         // the step at `damping` and the decrease the model predicts for it, gᵀh + λ hᵀDh (cost Σr², (H + λD) h = g)
         let mut step_at = |damping: f64| -> Option<(Mat<f64>, f64)> {
-            for (i, d) in damped.iter().enumerate() {
-                values[filled + i] = damping * d;
+            for (index, value) in damped.iter().enumerate() {
+                values[filled + index] = damping * value;
             }
             let hessian =
                 SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)
                     .expect("pose graph hessian");
             let llt = Factor::new(pattern, &hessian)?;
-            let mut step = Mat::<f64>::from_fn(size, 1, |i, _| gradient[i]);
+            let mut step = Mat::<f64>::from_fn(size, 1, |row, _| gradient[row]);
             llt.solve_in_place(step.as_mut());
             let predicted = (0..size)
-                .map(|i| step[(i, 0)] * (gradient[i] + damping * damped[i] * step[(i, 0)]))
+                .map(|index| {
+                    step[(index, 0)]
+                        * (gradient[index] + damping * damped[index] * step[(index, 0)])
+                })
                 .sum::<f64>();
             Some((step, predicted))
         };
@@ -283,18 +317,21 @@ pub(crate) fn levenberg_marquardt(
                     || step_at(LEAST_DAMPING).is_some_and(|(_, undamped)| undamped <= resolution);
             }
             let mut trial = state.clone();
-            for j in 0..trial.landmark.len() {
-                let (at, dims) = (pattern.landmark_at[j], pattern.landmark_dims[j]);
-                let entry = |i: usize| step[(at + i, 0)];
+            for landmark in 0..trial.landmark.len() {
+                let (at, dims) = (
+                    pattern.landmark_at[landmark],
+                    pattern.landmark_dims[landmark],
+                );
+                let entry = |offset: usize| step[(at + offset, 0)];
                 if dims == 6 {
-                    trial.landmark_rotation[j] = mat3::mat_mul(
-                        &trial.landmark_rotation[j],
+                    trial.landmark_rotation[landmark] = mat3::mat_mul(
+                        &trial.landmark_rotation[landmark],
                         &exp([entry(0), entry(1), entry(2)]),
                     );
                 }
                 let position_offset = dims - 3;
-                trial.landmark[j] = mat3::add(
-                    &trial.landmark[j],
+                trial.landmark[landmark] = mat3::add(
+                    &trial.landmark[landmark],
                     &[
                         entry(position_offset),
                         entry(position_offset + 1),
@@ -302,10 +339,11 @@ pub(crate) fn levenberg_marquardt(
                     ],
                 );
             }
-            for (k, slot) in pattern.slot.iter().enumerate() {
+            for (keyframe, slot) in pattern.slot.iter().enumerate() {
                 if let Some(slot) = slot {
-                    let delta: Vec<f64> = (0..6).map(|i| step[(6 * slot + i, 0)]).collect();
-                    (trial.rotation[k], trial.position[k]) = state.retract(k, &delta);
+                    let delta: Vec<f64> = (0..6).map(|index| step[(6 * slot + index, 0)]).collect();
+                    (trial.rotation[keyframe], trial.position[keyframe]) =
+                        state.retract(keyframe, &delta);
                 }
             }
             let trial_cost = cost(
@@ -361,39 +399,47 @@ pub(crate) fn normal_equations(
     let mut diagonal = vec![0.0; pattern.size];
     let weighted = odometry
         .iter()
-        .map(|e| (e, 1.0))
+        .map(|edge| (edge, 1.0))
         .chain(closures.iter().zip(closure_weights.iter().copied()));
-    for (e, w) in weighted {
-        let ((r, jf, jt), divisor) = e.whitened(linearize(e, state));
-        let jacobian = |k: usize| if k == e.from { &jf } else { &jt };
-        for (a, b, slot_a, slot_b) in blocks(&pattern.slot, e) {
-            // the (a, b) block of J^T W J is ja^T W jb
-            let (ja, jb) = (jacobian(a), jacobian(b));
-            for (i, j, row, col) in block_entries(slot_a, slot_b) {
-                let block_value: f64 = (0..6).map(|k| ja[k][i] * w / divisor[k] * jb[k][j]).sum();
+    for (edge, weight) in weighted {
+        let ((residual, jf, jt), divisor) = edge.whitened(linearize(edge, state));
+        let jacobian = |keyframe: usize| if keyframe == edge.from { &jf } else { &jt };
+        for (keyframe_a, keyframe_b, slot_a, slot_b) in blocks(&pattern.slot, edge) {
+            // the (keyframe_a, keyframe_b) block of J^T W J is ja^T W jb
+            let (ja, jb) = (jacobian(keyframe_a), jacobian(keyframe_b));
+            for (block_row, block_col, row, col) in block_entries(slot_a, slot_b) {
+                let block_value: f64 = (0..6)
+                    .map(|residual_dim| {
+                        ja[residual_dim][block_row] * weight / divisor[residual_dim]
+                            * jb[residual_dim][block_col]
+                    })
+                    .sum();
                 if row == col {
                     diagonal[row] += block_value;
                 }
                 values.push(block_value);
             }
         }
-        for (k, jk) in [(e.from, &jf), (e.to, &jt)] {
-            if let Some(slot) = pattern.slot[k] {
-                for i in 0..6 {
-                    gradient[6 * slot + i] -= (0..6)
-                        .map(|m| jk[m][i] * w / divisor[m] * r[m])
+        for (keyframe, jk) in [(edge.from, &jf), (edge.to, &jt)] {
+            if let Some(slot) = pattern.slot[keyframe] {
+                for dof in 0..6 {
+                    gradient[6 * slot + dof] -= (0..6)
+                        .map(|residual_dim| {
+                            jk[residual_dim][dof] * weight / divisor[residual_dim]
+                                * residual[residual_dim]
+                        })
                         .sum::<f64>();
                 }
             }
         }
     }
     // position priors: residual p_k + R_k lever - z; Jacobian -R_k [lever]x on rotation, identity on position
-    for (u, w) in unary.iter().zip(unary_weights) {
-        let Some(slot) = pattern.slot[u.keyframe] else {
+    for (prior, weight) in unary.iter().zip(unary_weights) {
+        let Some(slot) = pattern.slot[prior.keyframe] else {
             continue;
         };
-        let position_residual = unary_residual(u, state);
-        let lever_skew = mat3::mat_mul(&state.rotation[u.keyframe], &mat3::skew(&u.lever));
+        let position_residual = unary_residual(prior, state);
+        let lever_skew = mat3::mat_mul(&state.rotation[prior.keyframe], &mat3::skew(&prior.lever));
         // jacobian[row][col], 3 x 6
         let mut jacobian = [[0.0; 6]; 3];
         for row in 0..3 {
@@ -405,75 +451,96 @@ pub(crate) fn normal_equations(
         let info_j: Vec<[f64; 6]> = (0..3)
             .map(|row| {
                 let mut out = [0.0; 6];
-                for (col, o) in out.iter_mut().enumerate() {
-                    *o = (0..3)
-                        .map(|m| u.information[row][m] * jacobian[m][col])
+                for (col, value) in out.iter_mut().enumerate() {
+                    *value = (0..3)
+                        .map(|residual_dim| {
+                            prior.information[row][residual_dim] * jacobian[residual_dim][col]
+                        })
                         .sum();
                 }
                 out
             })
             .collect();
-        for (i, j, row, col) in block_entries(slot, slot) {
-            let block_value = w * (0..3).map(|m| jacobian[m][i] * info_j[m][j]).sum::<f64>();
+        for (block_row, block_col, row, col) in block_entries(slot, slot) {
+            let block_value = weight
+                * (0..3)
+                    .map(|residual_dim| {
+                        jacobian[residual_dim][block_row] * info_j[residual_dim][block_col]
+                    })
+                    .sum::<f64>();
             if row == col {
                 diagonal[row] += block_value;
             }
             values.push(block_value);
         }
-        let weighted_residual = mat3::mat_vec(&u.information, &position_residual);
-        for i in 0..6 {
-            gradient[6 * slot + i] -= w
+        let weighted_residual = mat3::mat_vec(&prior.information, &position_residual);
+        for dof in 0..6 {
+            gradient[6 * slot + dof] -= weight
                 * (0..3)
-                    .map(|m| jacobian[m][i] * weighted_residual[m])
+                    .map(|residual_dim| {
+                        jacobian[residual_dim][dof] * weighted_residual[residual_dim]
+                    })
                     .sum::<f64>();
         }
     }
     // landmark sightings: J^T I J over the keyframe's pose and the landmark (`Sighting::entries`)
-    for (s, w) in sightings.iter().zip(sighting_weights) {
+    for (sighting, weight) in sightings.iter().zip(sighting_weights) {
         let (at, dims) = (
-            pattern.landmark_at[s.landmark],
-            pattern.landmark_dims[s.landmark],
+            pattern.landmark_at[sighting.landmark],
+            pattern.landmark_dims[sighting.landmark],
         );
-        let (r, jacobian) = s.linearize(state, dims);
+        let (residual, jacobian) = sighting.linearize(state, dims);
         let info_j: Vec<[f64; 12]> = (0..6)
             .map(|row| {
                 std::array::from_fn(|col| {
                     (0..6)
-                        .map(|m| s.information[row][m] * jacobian[m][col])
+                        .map(|residual_dim| {
+                            sighting.information[row][residual_dim] * jacobian[residual_dim][col]
+                        })
                         .sum()
                 })
             })
             .collect();
-        for (i, j, row, col) in s.entries(&pattern.slot, at, dims) {
-            let v = w * (0..6).map(|m| jacobian[m][i] * info_j[m][j]).sum::<f64>();
+        for (component_a, component_b, row, col) in sighting.entries(&pattern.slot, at, dims) {
+            let block_value = weight
+                * (0..6)
+                    .map(|residual_dim| {
+                        jacobian[residual_dim][component_a] * info_j[residual_dim][component_b]
+                    })
+                    .sum::<f64>();
             if row == col {
-                diagonal[row] += v;
+                diagonal[row] += block_value;
             }
-            values.push(v);
+            values.push(block_value);
         }
-        let ir = landmarks::mat_vec6(&s.information, &r);
-        let pull = |i: usize| w * (0..6).map(|m| jacobian[m][i] * ir[m]).sum::<f64>();
-        if let Some(slot) = pattern.slot[s.keyframe] {
-            for i in 0..6 {
-                gradient[6 * slot + i] -= pull(i);
+        let ir = landmarks::mat_vec6(&sighting.information, &residual);
+        let pull = |component: usize| {
+            weight
+                * (0..6)
+                    .map(|residual_dim| jacobian[residual_dim][component] * ir[residual_dim])
+                    .sum::<f64>()
+        };
+        if let Some(slot) = pattern.slot[sighting.keyframe] {
+            for dof in 0..6 {
+                gradient[6 * slot + dof] -= pull(dof);
             }
         }
-        for i in 0..dims {
-            gradient[at + i] -= pull(6 + i);
+        for offset in 0..dims {
+            gradient[at + offset] -= pull(6 + offset);
         }
     }
     // planar: a held dof's rows and columns are cleared, so the step leaves it where it is
     if !pattern.held.is_empty() {
-        for (v, _) in values
+        for (value, _) in values
             .iter_mut()
             .zip(&pattern.held_entries)
-            .filter(|(_, &h)| h)
+            .filter(|(_, &held)| held)
         {
-            *v = 0.0;
+            *value = 0.0;
         }
-        for (i, _) in pattern.held.iter().enumerate().filter(|(_, &h)| h) {
-            gradient[i] = 0.0;
-            diagonal[i] = 0.0;
+        for (index, _) in pattern.held.iter().enumerate().filter(|(_, &held)| held) {
+            gradient[index] = 0.0;
+            diagonal[index] = 0.0;
         }
     }
     (values, gradient, diagonal)

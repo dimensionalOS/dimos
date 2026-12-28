@@ -127,27 +127,27 @@ impl Stack {
         let resolution = search.config.submap_resolution;
         let inverse = (1.0 / resolution) as f32;
         let mut fresh = PointCloud::new();
-        for &k in ids {
-            if !self.keyframes.insert(k) {
+        for &keyframe_id in ids {
+            if !self.keyframes.insert(keyframe_id) {
                 continue;
             }
-            let key_pose = &search.key_poses.get(k);
+            let key_pose = &search.key_poses.get(keyframe_id);
             let Some(body) = &key_pose.body_cloud else {
                 continue;
             };
-            let cloud = search.keyframe_clouds.get(k, body);
-            for p in transform_cloud(
+            let cloud = search.keyframe_clouds.get(keyframe_id, body);
+            for point in transform_cloud(
                 cloud.voxelized(resolution),
                 &key_pose.rotation_global,
                 &key_pose.translation_global,
             ) {
                 let key = (
-                    (p[0] * inverse).floor() as i64,
-                    (p[1] * inverse).floor() as i64,
-                    (p[2] * inverse).floor() as i64,
+                    (point[0] * inverse).floor() as i64,
+                    (point[1] * inverse).floor() as i64,
+                    (point[2] * inverse).floor() as i64,
                 );
-                if p.iter().all(|v| v.is_finite()) && self.voxels.insert(key) {
-                    fresh.push(p);
+                if point.iter().all(|component| component.is_finite()) && self.voxels.insert(key) {
+                    fresh.push(point);
                 }
             }
         }
@@ -188,7 +188,7 @@ impl Place {
     ) -> Place {
         let half_range = search.config.target_half_range(1);
         let ids: Vec<usize> = (keyframe.saturating_sub(half_range)..=keyframe + half_range)
-            .filter(|&k| k < target_end && k < search.key_poses.len())
+            .filter(|&keyframe_id| keyframe_id < target_end && keyframe_id < search.key_poses.len())
             .collect();
         let extends = evidence.is_finite() && !ids.is_empty();
         let mut stack = Stack::default();
@@ -206,34 +206,39 @@ impl Place {
             cost,
         }
     }
-    /// Widen the stack to `range_half` and add keyframes near where the single fit puts cloud `j`; returns that spot.
+    /// Widen the stack to `range_half` and add keyframes near where the single fit puts cloud `cloud_keyframe_id`; returns that spot.
     fn grow(
         &mut self,
         search: &ClosureSearch,
         positions: &[Vec3],
-        j: usize,
+        cloud_keyframe_id: usize,
         range_half: usize,
         target_end: usize,
     ) -> Vec3 {
         let widened: Vec<usize> = (self.keyframe.saturating_sub(range_half)
             ..=self.keyframe + range_half)
-            .filter(|&k| k < target_end && !self.ids.contains(&k))
+            .filter(|&keyframe_id| keyframe_id < target_end && !self.ids.contains(&keyframe_id))
             .collect();
         self.stack.add(search, &widened);
         self.ids.extend(widened);
         let placed = mat3::add(
-            &mat3::mat_vec(&self.first.rotation, &positions[j]),
+            &mat3::mat_vec(&self.first.rotation, &positions[cloud_keyframe_id]),
             &self.first.translation,
         );
         let mut near: Vec<(f64, usize)> = (0..target_end)
-            .filter(|k| !self.ids.contains(k))
-            .map(|k| (mat3::norm(&mat3::sub(&positions[k], &placed)), k))
-            .filter(|&(d, _)| d < search.mean_reach)
+            .filter(|keyframe_id| !self.ids.contains(keyframe_id))
+            .map(|keyframe_id| {
+                (
+                    mat3::norm(&mat3::sub(&positions[keyframe_id], &placed)),
+                    keyframe_id,
+                )
+            })
+            .filter(|&(distance, _)| distance < search.mean_reach)
             .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
         let added: Vec<usize> = near
             .into_iter()
-            .map(|(_, k)| k)
+            .map(|(_, keyframe_id)| keyframe_id)
             .take(self.submap_size)
             .collect();
         self.stack.add(search, &added);
@@ -291,9 +296,9 @@ impl ClosureSearch {
                 } else {
                     f64::NAN
                 };
-                let mut v = crate::closure_check::alignment_memo::encode_icp_logged(&icp);
-                v.push(evidence);
-                v
+                let mut entry = crate::closure_check::alignment_memo::encode_icp_logged(&icp);
+                entry.push(evidence);
+                entry
             },
         );
         let at = crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
@@ -303,25 +308,25 @@ impl ClosureSearch {
         )
     }
 
-    /// Refine cloud `j` onto `place`'s stack via the memo: [source points, `encode_icp_logged`, likelihood ratio or NaN].
+    /// Refine cloud `keyframe_id` onto `place`'s stack via the memo: [source points, `encode_icp_logged`, likelihood ratio or NaN].
     #[allow(clippy::too_many_arguments)]
     fn round_fit(
         &self,
         place: &Place,
-        j: usize,
+        keyframe_id: usize,
         params: &IcpParams,
         inliers: f64,
         tag: &str,
         memo: &PlaceMemo,
     ) -> Vec<f64> {
         memo(place.keyframe, tag, 1, &mut || {
-            let key_pose = &self.key_poses.get(j);
+            let key_pose = &self.key_poses.get(keyframe_id);
             let Some(body) = &key_pose.body_cloud else {
                 return vec![f64::NAN; ROUND_LIKELIHOOD_AT + 1];
             };
             let source = transform_cloud(
                 self.keyframe_clouds
-                    .get(j, body)
+                    .get(keyframe_id, body)
                     .voxelized(self.config.submap_resolution),
                 &key_pose.rotation_global,
                 &key_pose.translation_global,
@@ -351,11 +356,11 @@ impl ClosureSearch {
                         .push((tag.to_string(), structure));
                 }
             }
-            let mut v = vec![source.len() as f64];
-            v.extend(crate::closure_check::alignment_memo::encode_icp_logged(
+            let mut entry = vec![source.len() as f64];
+            entry.extend(crate::closure_check::alignment_memo::encode_icp_logged(
                 &icp,
             ));
-            v.push(if icp.converged {
+            entry.push(if icp.converged {
                 self.likelihood_ratio(
                     &source,
                     target_points,
@@ -368,7 +373,7 @@ impl ClosureSearch {
             } else {
                 f64::NAN
             });
-            v
+            entry
         })
     }
 
@@ -398,9 +403,13 @@ impl ClosureSearch {
         let positions: Vec<Vec3> = self
             .key_poses
             .iter()
-            .map(|k| k.translation_global)
+            .map(|keyframe| keyframe.translation_global)
             .collect();
-        let odometry: Vec<Vec3> = self.key_poses.iter().map(|k| k.translation_local).collect();
+        let odometry: Vec<Vec3> = self
+            .key_poses
+            .iter()
+            .map(|keyframe| keyframe.translation_local)
+            .collect();
         let clouds = extension_clouds(
             &odometry,
             target_idx,
@@ -435,15 +444,18 @@ impl ClosureSearch {
             point_to_plane: self.config.closure_icp_point_to_plane,
             settled_motion: self.grid_resolution(self.config.submap_resolution),
         };
-        let record_all = self.icp_cache.as_ref().is_some_and(|c| c.records());
+        let record_all = self.icp_cache.as_ref().is_some_and(|cache| cache.records());
         let config = &self.config.deterministic_config;
-        let points = |k: usize| {
-            self.key_poses.body_cloud(k).as_ref().map_or(0, |body| {
-                self.keyframe_clouds
-                    .get(k, body)
-                    .voxelized(self.config.submap_resolution)
-                    .len()
-            })
+        let points = |keyframe_id: usize| {
+            self.key_poses
+                .body_cloud(keyframe_id)
+                .as_ref()
+                .map_or(0, |body| {
+                    self.keyframe_clouds
+                        .get(keyframe_id, body)
+                        .voxelized(self.config.submap_resolution)
+                        .len()
+                })
         };
         // the look-alikes' single fits, each charged as a fast match's fit of the source onto that place's submap
         let source_cloud =
@@ -492,8 +504,8 @@ impl ClosureSearch {
                 )
             })
             .collect();
-        diag.look_alike_keyframes = places.iter().map(|p| p.keyframe).collect();
-        diag.look_alike_costs = places.iter().map(|p| p.cost).collect();
+        diag.look_alike_keyframes = places.iter().map(|place| place.keyframe).collect();
+        diag.look_alike_costs = places.iter().map(|place| place.cost).collect();
         diag.look_alike_fits = places.len();
         // a look-alike whose term is below f64 resolution of the target's cannot move the sum: skip its rounds
         for place in &mut places {
@@ -568,13 +580,13 @@ impl ClosureSearch {
         let mut margin = single_margin;
         diag.extension_clouds_planned = clouds.len();
         // (alignment, likelihood ratio, evidence); no evidence if unfit or > closure_search_radius from the single fit
-        let scored = |round: &[f64], j: usize, placed: &Vec3| {
+        let scored = |round: &[f64], keyframe_id: usize, placed: &Vec3| {
             let icp =
                 crate::closure_check::alignment_memo::decode_icp(&round[1..ROUND_LIKELIHOOD_AT]);
             let likelihood = round[ROUND_LIKELIHOOD_AT];
             let moved = mat3::norm(&mat3::sub(
                 &mat3::add(
-                    &mat3::mat_vec(&icp.rotation, &positions[j]),
+                    &mat3::mat_vec(&icp.rotation, &positions[keyframe_id]),
                     &icp.translation,
                 ),
                 placed,
@@ -586,23 +598,23 @@ impl ClosureSearch {
             };
             (icp, likelihood, evidence)
         };
-        for (step, &j) in clouds.iter().enumerate() {
+        for (step, &keyframe_id) in clouds.iter().enumerate() {
             let round_started = std::time::Instant::now();
             let step = step + 1;
             // widen each place's stack for this many clouds, then add keyframes near where this cloud lands there
             let range_half = self.config.target_half_range(step + 1);
-            let placed = target.grow(self, &positions, j, range_half, target_end);
+            let placed = target.grow(self, &positions, keyframe_id, range_half, target_end);
             let look_alike_placed: Vec<Option<Vec3>> = places
                 .iter_mut()
                 .map(|place| {
                     place
                         .extends
-                        .then(|| place.grow(self, &positions, j, range_half, target_end))
+                        .then(|| place.grow(self, &positions, keyframe_id, range_half, target_end))
                 })
                 .collect();
             // report this round's estimated cost to the deterministic schedule before its fits start: one fit per place
             if let Some(progress) = &self.progress {
-                let source_points = points(j) as f64;
+                let source_points = points(keyframe_id) as f64;
                 let fit = |place: &Place| {
                     config.verification_scans_per_round
                         + config.verification_scans_per_round_point
@@ -619,18 +631,26 @@ impl ClosureSearch {
                 );
             }
             // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
-            let round = self.round_fit(&target, j, &params, inliers, &format!("xi{j}"), memo);
-            let (icp, likelihood, evidence) = scored(&round, j, &placed);
+            let round = self.round_fit(
+                &target,
+                keyframe_id,
+                &params,
+                inliers,
+                &format!("xi{keyframe_id}"),
+                memo,
+            );
+            let (icp, likelihood, evidence) = scored(&round, keyframe_id, &placed);
             target.evidence += evidence;
             // the same cloud onto each look-alike in parallel; evidence added in place order so sums are deterministic
-            let tag = format!("la{target_idx}xi{j}");
+            let tag = format!("la{target_idx}xi{keyframe_id}");
             let evidences: Vec<Option<f64>> = places
                 .par_iter()
                 .zip(look_alike_placed.par_iter())
                 .map(|(place, placed)| {
                     placed.as_ref().map(|placed| {
-                        let round = self.round_fit(place, j, &params, inliers, &tag, memo);
-                        scored(&round, j, placed).2
+                        let round =
+                            self.round_fit(place, keyframe_id, &params, inliers, &tag, memo);
+                        scored(&round, keyframe_id, placed).2
                     })
                 })
                 .collect();
@@ -647,14 +667,18 @@ impl ClosureSearch {
             });
             // the target-pass keyframe nearest where this cloud landed: the target side this round fit
             let landing = mat3::add(
-                &mat3::mat_vec(&icp.rotation, &positions[j]),
+                &mat3::mat_vec(&icp.rotation, &positions[keyframe_id]),
                 &icp.translation,
             );
             let target_keyframe = (target_idx.saturating_sub(range_half)..=target_idx + range_half)
-                .filter(|&k| k < target_end && k < positions.len())
-                .min_by(|&a, &b| {
-                    let from = |k: usize| mat3::norm(&mat3::sub(&positions[k], &landing));
-                    from(a).total_cmp(&from(b)).then(a.cmp(&b))
+                .filter(|&candidate_keyframe_id| {
+                    candidate_keyframe_id < target_end && candidate_keyframe_id < positions.len()
+                })
+                .min_by(|&left, &right| {
+                    let from = |candidate_keyframe_id: usize| {
+                        mat3::norm(&mat3::sub(&positions[candidate_keyframe_id], &landing))
+                    };
+                    from(left).total_cmp(&from(right)).then(left.cmp(&right))
                 })
                 .unwrap_or(target_idx);
             let current = Placement {
@@ -662,29 +686,29 @@ impl ClosureSearch {
                 translation: icp.translation,
                 information: icp.information,
                 floor: round_floor,
-                keyframe: j,
+                keyframe: keyframe_id,
                 target_keyframe,
             };
             // diagnostics: this round against the original single fit, at the fits' own covariances
-            if let Some((d, fits, source_drift, target_drift)) =
+            if let Some((difference, fits, source_drift, target_drift)) =
                 original.difference(&current, &source_position, &sums)
             {
                 diag.extension_round_differences.push(RoundDifference {
-                    keyframe: j,
+                    keyframe: keyframe_id,
                     target_keyframe,
                     original_target_keyframe: target_idx,
-                    difference: d,
+                    difference,
                     fits,
-                    drift: std::array::from_fn(|i| {
-                        std::array::from_fn(|k| source_drift[i][k] + target_drift[i][k])
+                    drift: std::array::from_fn(|row| {
+                        std::array::from_fn(|col| source_drift[row][col] + target_drift[row][col])
                     }),
                 });
             }
             // 0.0.6's agreement ruler: gap between consecutive placements (shift, turn at mean reach) over the ruler
-            let at = |p: &Placement| {
+            let at = |placement: &Placement| {
                 mat3::add(
-                    &mat3::mat_vec(&p.rotation, &source_position),
-                    &p.translation,
+                    &mat3::mat_vec(&placement.rotation, &source_position),
+                    &placement.translation,
                 )
             };
             let shift = mat3::norm(&mat3::sub(&at(&current), &at(&previous)));
@@ -772,9 +796,9 @@ pub(crate) fn log_posterior_odds(target: f64, look_alikes: &[f64]) -> f64 {
         gaps.iter()
             .copied()
             .enumerate()
-            .fold((0, f64::NEG_INFINITY), |best, (i, g)| {
-                if g > best.1 {
-                    (i, g)
+            .fold((0, f64::NEG_INFINITY), |best, (index, gap)| {
+                if gap > best.1 {
+                    (index, gap)
                 } else {
                     best
                 }
@@ -782,8 +806,8 @@ pub(crate) fn log_posterior_odds(target: f64, look_alikes: &[f64]) -> f64 {
     let rest: f64 = gaps
         .iter()
         .enumerate()
-        .filter(|&(i, _)| i != top_at)
-        .map(|(_, g)| (g - top).exp())
+        .filter(|&(index, _)| index != top_at)
+        .map(|(_, gap)| (gap - top).exp())
         .sum();
     -(top + rest.ln_1p())
 }
@@ -848,10 +872,22 @@ struct Placement {
 impl Placement {
     /// Whether both alignments are finite where they place the source keyframe.
     fn finite_with(&self, current: &Placement, source: &Vec3) -> bool {
-        let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
+        let at = |placement: &Placement| {
+            mat3::add(
+                &mat3::mat_vec(&placement.rotation, source),
+                &placement.translation,
+            )
+        };
         let (placed, before) = (at(current), at(self));
-        placed.iter().chain(&before).all(|v| v.is_finite())
-            && current.rotation.iter().flatten().all(|v| v.is_finite())
+        placed
+            .iter()
+            .chain(&before)
+            .all(|component| component.is_finite())
+            && current
+                .rotation
+                .iter()
+                .flatten()
+                .all(|component| component.is_finite())
     }
     /// (current - this alignment at `source`, summed fit covariances, source-side drift, target-side drift); None if unknown.
     fn difference(
@@ -863,11 +899,23 @@ impl Placement {
         if !self.finite_with(current, source) {
             return None;
         }
-        let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
+        let at = |placement: &Placement| {
+            mat3::add(
+                &mat3::mat_vec(&placement.rotation, source),
+                &placement.translation,
+            )
+        };
         let (placed, before) = (at(current), at(self));
-        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed);
-        let between = |a: usize, b: usize, at: &Vec3| {
-            crate::loop_overlap::odometry_relative_covariance(sums, a.min(b), a.max(b), at)
+        let fit = |placement: &Placement| {
+            covariance_at(&placement.information?, &placement.floor, &placed)
+        };
+        let between = |first_keyframe_id: usize, second_keyframe_id: usize, at: &Vec3| {
+            crate::loop_overlap::odometry_relative_covariance(
+                sums,
+                first_keyframe_id.min(second_keyframe_id),
+                first_keyframe_id.max(second_keyframe_id),
+                at,
+            )
         };
         let turn_by = blocks6(
             &self.rotation,
@@ -880,8 +928,10 @@ impl Placement {
             &transpose6(&turn_by),
         );
         let target_drift = between(self.target_keyframe, current.target_keyframe, &placed);
-        let (a, b) = (fit(self)?, fit(current)?);
-        let fits: Mat6 = std::array::from_fn(|i| std::array::from_fn(|k| a[i][k] + b[i][k]));
+        let (self_fit, current_fit) = (fit(self)?, fit(current)?);
+        let fits: Mat6 = std::array::from_fn(|row| {
+            std::array::from_fn(|col| self_fit[row][col] + current_fit[row][col])
+        });
         let turn = rotation_vector(&mat3::mat_mul(
             &current.rotation,
             &mat3::transpose(&self.rotation),
@@ -910,17 +960,23 @@ fn covariance_at(information: &Mat6, floor: &[f64; 6], at: &Vec3) -> Option<Mat6
 
 /// The rotation vector (axis x angle) of a rotation matrix.
 fn rotation_vector(rotation: &Mat3) -> Vec3 {
-    let q = mat3::quat_from_mat(rotation);
-    let (w, v) = if q[0] < 0.0 {
-        (-q[0], [-q[1], -q[2], -q[3]])
+    let quaternion = mat3::quat_from_mat(rotation);
+    let (cos_half_angle, sin_half_axis) = if quaternion[0] < 0.0 {
+        (
+            -quaternion[0],
+            [-quaternion[1], -quaternion[2], -quaternion[3]],
+        )
     } else {
-        (q[0], [q[1], q[2], q[3]])
+        (quaternion[0], [quaternion[1], quaternion[2], quaternion[3]])
     };
-    let half_sine = mat3::norm(&v);
+    let half_sine = mat3::norm(&sin_half_axis);
     if half_sine == 0.0 {
         return [0.0; 3];
     }
-    mat3::scale(&v, 2.0 * half_sine.atan2(w) / half_sine)
+    mat3::scale(
+        &sin_half_axis,
+        2.0 * half_sine.atan2(cos_half_angle) / half_sine,
+    )
 }
 
 /// Extension source clouds walking back from `cur_idx`, `spacing` odometry apart, > 2 half_range after target, <= max - 1.
@@ -972,23 +1028,25 @@ mod extension_tests {
     fn the_sides_never_share_a_keyframe() {
         let half_range = 5;
         // one metre of odometry per keyframe
-        let odometry: Vec<[f64; 3]> = (0..60).map(|k| [k as f64, 0.0, 0.0]).collect();
+        let odometry: Vec<[f64; 3]> = (0..60)
+            .map(|keyframe_id| [keyframe_id as f64, 0.0, 0.0])
+            .collect();
         for (target_idx, cur_idx) in [(20, 22), (20, 32), (20, 59), (0, 5), (40, 59)] {
             let clouds = extension_clouds(&odometry, target_idx, cur_idx, half_range, 5, 3.0);
             let oldest_source = clouds.iter().copied().chain([cur_idx]).min().unwrap();
             let target_end = oldest_source.saturating_sub(half_range);
             let submap: Vec<usize> = (target_idx.saturating_sub(half_range)
                 ..=target_idx + half_range)
-                .filter(|&k| k < target_end)
+                .filter(|&keyframe_id| keyframe_id < target_end)
                 .collect();
-            for &s in clouds.iter().chain([&cur_idx]) {
+            for &keyframe_id in clouds.iter().chain([&cur_idx]) {
                 assert!(
-                    !submap.contains(&s),
-                    "{target_idx}->{cur_idx}: {s} on both sides"
+                    !submap.contains(&keyframe_id),
+                    "{target_idx}->{cur_idx}: {keyframe_id} on both sides"
                 );
                 assert!(
-                    s >= target_end + half_range,
-                    "{target_idx}->{cur_idx}: {s} within the gap"
+                    keyframe_id >= target_end + half_range,
+                    "{target_idx}->{cur_idx}: {keyframe_id} within the gap"
                 );
             }
             for pair in std::iter::once(cur_idx)
@@ -1014,8 +1072,8 @@ mod extension_tests {
         let mut fit_evidence = 0.0;
         let margins: Vec<f64> = clouds
             .iter()
-            .map(|e| {
-                fit_evidence += e;
+            .map(|evidence| {
+                fit_evidence += evidence;
                 place_margin(fit_evidence, 0.0, base, &[])
             })
             .collect();
@@ -1073,11 +1131,16 @@ mod extension_tests {
 
     /// The scans an extension stacks up: the corner sampled at a different spacing each (separate scans of one place).
     fn scans() -> Vec<Vec<[f32; 3]>> {
-        (0..16).map(|k| corner(0.06 + 0.01 * k as f32)).collect()
+        (0..16)
+            .map(|scan_index| corner(0.06 + 0.01 * scan_index as f32))
+            .collect()
     }
 
-    fn shifted(points: &[[f32; 3]], x: f32) -> Vec<[f32; 3]> {
-        points.iter().map(|p| [p[0] + x, p[1], p[2]]).collect()
+    fn shifted(points: &[[f32; 3]], x_shift: f32) -> Vec<[f32; 3]> {
+        points
+            .iter()
+            .map(|point| [point[0] + x_shift, point[1], point[2]])
+            .collect()
     }
 
     /// An identical second place: clouds never move the odds, so it never passes, though the plain sequential test would.
@@ -1123,7 +1186,7 @@ mod extension_tests {
         let target = corner(0.05);
         let look_alike: Vec<[f32; 3]> = shifted(&corner(0.05), 50.0)
             .into_iter()
-            .filter(|p| p[1] > 0.05 || p[2] < 0.05)
+            .filter(|point| point[1] > 0.05 || point[2] < 0.05)
             .collect();
         let scans = scans();
         let first = place_evidence(&scans[0], &target, &[0.04, -0.03, 0.0]);
@@ -1190,11 +1253,13 @@ mod extension_tests {
         assert!(
             far_scores
                 .iter()
-                .all(|&m| place_verdict(m, base, range.at(0)) == Some(true)),
+                .all(|&margin| place_verdict(margin, base, range.at(0)) == Some(true)),
             "{far_scores:?}"
         );
         assert!(
-            near_scores.iter().all(|&m| (m - 0.1).abs() < 1e-2),
+            near_scores
+                .iter()
+                .all(|&margin| (margin - 0.1).abs() < 1e-2),
             "{near_scores:?}"
         );
         for (step, &margin) in near_scores.iter().enumerate() {
@@ -1231,20 +1296,25 @@ mod extension_tests {
             &points,
             crate::gsc_pgo::Config::default().kd_tree_leaf_points,
         );
-        for q in points.iter().step_by(37) {
-            let probe = [q[0] + 0.01, q[1] - 0.02, q[2]];
+        for point in points.iter().step_by(37) {
+            let probe = [point[0] + 0.01, point[1] - 0.02, point[2]];
             assert_eq!(
                 forest.nearest(&probe).unwrap().1,
                 tree.nearest(&probe).unwrap().1
             );
-            let forest_distances: Vec<f32> = forest.knn(&probe, 10).iter().map(|x| x.1).collect();
-            let tree_distances: Vec<f32> = tree.knn(&probe, 10).iter().map(|x| x.1).collect();
+            let forest_distances: Vec<f32> = forest
+                .knn(&probe, 10)
+                .iter()
+                .map(|result| result.1)
+                .collect();
+            let tree_distances: Vec<f32> =
+                tree.knn(&probe, 10).iter().map(|result| result.1).collect();
             assert_eq!(forest_distances, tree_distances);
         }
         let source: PointCloud = points
             .iter()
             .step_by(3)
-            .map(|p| [p[0] + 0.05, p[1] - 0.03, p[2]])
+            .map(|point| [point[0] + 0.05, point[1] - 0.03, point[2]])
             .collect();
         let params = IcpParams {
             max_iterations: 30,
@@ -1253,7 +1323,7 @@ mod extension_tests {
             point_to_plane: false,
             settled_motion: 0.0,
         };
-        let a = icp(
+        let forest_fit = icp(
             &source,
             forest.points(),
             &forest,
@@ -1261,7 +1331,7 @@ mod extension_tests {
             &[0.0; 3],
             &params,
         );
-        let b = icp(
+        let tree_fit = icp(
             &source,
             &points,
             &tree,
@@ -1269,11 +1339,11 @@ mod extension_tests {
             &[0.0; 3],
             &params,
         );
-        assert!(mat3::norm(&mat3::sub(&a.translation, &b.translation)) < 1e-9);
+        assert!(mat3::norm(&mat3::sub(&forest_fit.translation, &tree_fit.translation)) < 1e-9);
         assert!(
-            mat3::norm(&mat3::sub(&a.translation, &[-0.05, 0.03, 0.0])) < 0.01,
+            mat3::norm(&mat3::sub(&forest_fit.translation, &[-0.05, 0.03, 0.0])) < 0.01,
             "{:?}",
-            a.translation
+            forest_fit.translation
         );
     }
 
@@ -1286,14 +1356,15 @@ mod extension_tests {
                 .wrapping_add(1442695040888963407);
             ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
         };
-        let n = (4.0 / step) as usize;
+        let samples_per_side = (4.0 / step) as usize;
         let mut points = Vec::new();
-        for i in 0..n {
-            for j in 0..n {
-                let (u, v) = (0.01 + i as f32 * step, 0.01 + j as f32 * step);
-                points.push([u, v, jitter()]);
-                points.push([jitter(), u, v * 0.5]);
-                points.push([u, jitter(), v * 0.5]);
+        for row in 0..samples_per_side {
+            for col in 0..samples_per_side {
+                let (row_position, col_position) =
+                    (0.01 + row as f32 * step, 0.01 + col as f32 * step);
+                points.push([row_position, col_position, jitter()]);
+                points.push([jitter(), row_position, col_position * 0.5]);
+                points.push([row_position, jitter(), col_position * 0.5]);
             }
         }
         points

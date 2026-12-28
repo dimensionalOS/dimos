@@ -98,11 +98,14 @@ impl GscPgo {
     pub fn odometry_error_estimate_for_next_run(&self) -> ([[f64; 2]; 4], [bool; 4]) {
         let stated = self.config_odometry_error_estimate();
         let noise = self.learned_odometry_error_estimate();
-        let measured =
-            std::array::from_fn(|k| self.learned_odometry_error_estimate_ln_sd[k].is_some());
+        let measured = std::array::from_fn(|source| {
+            self.learned_odometry_error_estimate_ln_sd[source].is_some()
+        });
         // the learned odometry error estimate scales each source's variances, so its drift (a standard deviation) by the square root
         (
-            std::array::from_fn(|k| stated[k].map(|d| d * noise[k].sqrt())),
+            std::array::from_fn(|source| {
+                stated[source].map(|factor| factor * noise[source].sqrt())
+            }),
             measured,
         )
     }
@@ -128,22 +131,22 @@ impl GscPgo {
         // from the solved graph's residuals per source against the checks the graph gave it (`odometry_error_estimate_evidence`)
         let mut ln_odometry = self.learned_odometry_error_estimate_ln;
         if let Some(evidence) = evidence {
-            for c in 0..4 {
-                let (sum, r) = evidence[c];
+            for source in 0..4 {
+                let (sum, redundancy) = evidence[source];
                 // any redundancy measures it (the prior keeps a weak one near the stated estimate)
-                if r > 0.0 && sum.is_finite() {
+                if redundancy > 0.0 && sum.is_finite() {
                     // the solve whitens at the stated estimate, so the residuals' ln scale is 0
                     let (dispatched, prior_sd) =
-                        (0.0, self.learned_odometry_error_estimate_prior()[c]);
-                    ln_odometry[c] = crate::odometry_error_estimate::residual_ln_ratio(
-                        sum, r, dispatched, c, prior_sd,
+                        (0.0, self.learned_odometry_error_estimate_prior()[source]);
+                    ln_odometry[source] = crate::odometry_error_estimate::residual_ln_ratio(
+                        sum, redundancy, dispatched, source, prior_sd,
                     );
-                    self.learned_odometry_error_estimate_ln_sd[c] =
+                    self.learned_odometry_error_estimate_ln_sd[source] =
                         Some(crate::odometry_error_estimate::residual_ln_ratio_sd(
                             sum,
                             dispatched,
-                            ln_odometry[c],
-                            c,
+                            ln_odometry[source],
+                            source,
                             prior_sd,
                         ));
                 }

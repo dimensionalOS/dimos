@@ -155,17 +155,17 @@ pub(crate) struct Unary {
     pub(crate) information: Mat3,
 }
 
-pub(crate) fn unary_residual(u: &Unary, state: &State) -> Vec3 {
+pub(crate) fn unary_residual(prior: &Unary, state: &State) -> Vec3 {
     let sensor = mat3::add(
-        &state.position[u.keyframe],
-        &mat3::mat_vec(&state.rotation[u.keyframe], &u.lever),
+        &state.position[prior.keyframe],
+        &mat3::mat_vec(&state.rotation[prior.keyframe], &prior.lever),
     );
-    mat3::sub(&sensor, &u.position)
+    mat3::sub(&sensor, &prior.position)
 }
 
-pub(crate) fn unary_whitened(u: &Unary, state: &State) -> f64 {
-    let residual = unary_residual(u, state);
-    let weighted_residual = mat3::mat_vec(&u.information, &residual);
+pub(crate) fn unary_whitened(prior: &Unary, state: &State) -> f64 {
+    let residual = unary_residual(prior, state);
+    let weighted_residual = mat3::mat_vec(&prior.information, &residual);
     residual[0] * weighted_residual[0]
         + residual[1] * weighted_residual[1]
         + residual[2] * weighted_residual[2]
@@ -210,15 +210,19 @@ pub(crate) fn solve_core(
         (rotations, positions)
     };
     // each landmark starts where its first sighting puts it from the starting estimate
-    let landmark_count = sightings.iter().map(|s| s.landmark + 1).max().unwrap_or(0);
+    let landmark_count = sightings
+        .iter()
+        .map(|sighting| sighting.landmark + 1)
+        .max()
+        .unwrap_or(0);
     let mut landmark: Vec<Option<(Mat3, Vec3)>> = vec![None; landmark_count];
-    for s in sightings {
-        landmark[s.landmark].get_or_insert_with(|| {
+    for sighting in sightings {
+        landmark[sighting.landmark].get_or_insert_with(|| {
             (
-                mat3::mat_mul(&rotations[s.keyframe], &s.rotation),
+                mat3::mat_mul(&rotations[sighting.keyframe], &sighting.rotation),
                 mat3::add(
-                    &positions[s.keyframe],
-                    &mat3::mat_vec(&rotations[s.keyframe], &s.position),
+                    &positions[sighting.keyframe],
+                    &mat3::mat_vec(&rotations[sighting.keyframe], &sighting.position),
                 ),
             )
         });
@@ -226,15 +230,18 @@ pub(crate) fn solve_core(
     let sightings: Vec<Sighting> = sightings.iter().map(Sighting::new).collect();
     // a landmark is a pose once any sighting knows its rotation, else a point
     let mut landmark_dims = vec![3; landmark_count];
-    for s in sightings.iter().filter(|s| s.knows_rotation()) {
-        landmark_dims[s.landmark] = 6;
+    for sighting in sightings
+        .iter()
+        .filter(|sighting| sighting.knows_rotation())
+    {
+        landmark_dims[sighting.landmark] = 6;
     }
     let (landmark_rotation, landmark): (Vec<Mat3>, Vec<Vec3>) = landmark
         .into_iter()
         .zip(&landmark_dims)
-        .map(|(l, &dims)| match l {
-            Some((r, p)) if dims == 6 => (r, p),
-            Some((_, p)) => (mat3::identity(), p),
+        .map(|(landmark_pose, &dims)| match landmark_pose {
+            Some((rotation, position)) if dims == 6 => (rotation, position),
+            Some((_, position)) => (mat3::identity(), position),
             None => (mat3::identity(), [0.0; 3]),
         })
         .unzip();
@@ -260,7 +267,7 @@ pub(crate) fn solve_core(
     let residual = |state: &State| -> Vec<f64> {
         closures
             .iter()
-            .map(|e| whitened_squared(e, state))
+            .map(|closure| whitened_squared(closure, state))
             .collect()
     };
     // GNC's starting mu from the start's residuals (as GTSAM's GncOptimizer): worse start, gentler tightening
@@ -268,26 +275,30 @@ pub(crate) fn solve_core(
     let mut weights = vec![1.0; closures.len()];
     // position priors: GNC-weighted the same way, against the 3-DoF cutoff
     let unary_threshold = crate::loop_overlap::chi2_inverse_3dof(config.gnc_inlier_probability);
-    let unary_residuals =
-        |state: &State| -> Vec<f64> { unary.iter().map(|u| unary_whitened(u, state)).collect() };
+    let unary_residuals = |state: &State| -> Vec<f64> {
+        unary
+            .iter()
+            .map(|prior| unary_whitened(prior, state))
+            .collect()
+    };
     let unary_worst = unary_residuals(&state).into_iter().fold(0.0, f64::max);
     let mut unary_weights = vec![1.0; unary.len()];
     // landmark sightings: the same, each against its own cutoff (infinite for a known inlier)
     let sighting_thresholds: Vec<f64> = sightings
         .iter()
-        .map(|s| {
+        .map(|sighting| {
             let inlier_probability = landmarks::inlier_probability_or(
-                s.inlier_probability,
+                sighting.inlier_probability,
                 config.gnc_inlier_probability,
             );
-            landmarks::inlier_cutoff(inlier_probability, s.known.max(1))
+            landmarks::inlier_cutoff(inlier_probability, sighting.known.max(1))
         })
         .collect();
     let sighting_residuals = |state: &State| -> Vec<f64> {
         sightings
             .iter()
             .zip(&sighting_thresholds)
-            .map(|(s, t)| s.whitened(state) / t)
+            .map(|(sighting, threshold)| sighting.whitened(state) / threshold)
             .collect()
     };
     let sighting_worst = sighting_residuals(&state).into_iter().fold(0.0, f64::max);
@@ -339,25 +350,25 @@ pub(crate) fn solve_core(
         .flatten()
         .fold(f64::INFINITY, f64::min)
         .max(GTSAM_LEAST_START_MU);
-        // the μ from which residual r's TLS weight is 0 or 1: r <= μ/(μ+1) c̄² or r >= (μ+1)/μ c̄² (never, at r = c̄²)
-        let settles_at = |r: f64, threshold: f64| {
-            if r < threshold {
-                r / (threshold - r)
-            } else if r > threshold {
-                threshold / (r - threshold)
+        // the μ from which a residual's TLS weight is 0 or 1: residual <= μ/(μ+1) c̄² or residual >= (μ+1)/μ c̄² (never, at residual = c̄²)
+        let settles_at = |residual: f64, threshold: f64| {
+            if residual < threshold {
+                residual / (threshold - residual)
+            } else if residual > threshold {
+                threshold / (residual - threshold)
             } else {
                 f64::INFINITY
             }
         };
-        let tls = |r: f64, threshold: f64, mu: f64| {
-            if mu >= settles_at(r, threshold) {
-                if r < threshold {
+        let tls = |residual: f64, threshold: f64, mu: f64| {
+            if mu >= settles_at(residual, threshold) {
+                if residual < threshold {
                     1.0
                 } else {
                     0.0
                 }
             } else {
-                ((threshold * mu * (mu + 1.0) / r).sqrt() - mu).clamp(0.0, 1.0)
+                ((threshold * mu * (mu + 1.0) / residual).sqrt() - mu).clamp(0.0, 1.0)
             }
         };
         // GTSAM's GncOptimizer stops (all weights 0/1, cost change under tol, round cap), not its weightsTol: huge_l1 stopped round one
@@ -384,14 +395,14 @@ pub(crate) fn solve_core(
         while gnc_iterations < GTSAM_MAX_ITERATIONS {
             gnc_iterations += 1;
             gnc_mu = mu;
-            for (w, &r) in weights.iter_mut().zip(&r2) {
-                *w = tls(r, threshold, mu);
+            for (weight, &residual) in weights.iter_mut().zip(&r2) {
+                *weight = tls(residual, threshold, mu);
             }
-            for (w, &r) in unary_weights.iter_mut().zip(&u2) {
-                *w = tls(r, unary_threshold, mu);
+            for (weight, &residual) in unary_weights.iter_mut().zip(&u2) {
+                *weight = tls(residual, unary_threshold, mu);
             }
-            for (w, &r) in sighting_weights.iter_mut().zip(&s2) {
-                *w = tls(r, 1.0, mu);
+            for (weight, &residual) in sighting_weights.iter_mut().zip(&s2) {
+                *weight = tls(residual, 1.0, mu);
             }
             if config.gnc_bent_state == GncBentState::Gtsam {
                 state = start_state.clone();
@@ -416,7 +427,7 @@ pub(crate) fn solve_core(
                 .iter()
                 .chain(&unary_weights)
                 .chain(&sighting_weights)
-                .all(|&w| w == 0.0 || w == 1.0);
+                .all(|&weight| weight == 0.0 || weight == 1.0);
             let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
             // (GTSAM floors the previous cost at 1e-7)
             if settled
@@ -438,7 +449,7 @@ pub(crate) fn solve_core(
     let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
         residuals
             .iter()
-            .map(|&r| if r <= threshold { 1.0 } else { 0.0 })
+            .map(|&residual| if residual <= threshold { 1.0 } else { 0.0 })
             .collect()
     };
     let (kept, unary_kept, sighting_kept) = if gnc_ran {
@@ -476,21 +487,23 @@ pub(crate) fn solve_core(
                 config.lm_relative_error_tolerance,
                 config.lm_max_iterations,
             );
-            // IRLS: w = min(1, k / |r|) makes w r² touch Huber's ρ(r) at r, so each round lowers Σρ
+            // IRLS: weight = min(1, kept_weight / |whitened_norm|) makes weight * whitened_norm² touch Huber's ρ(whitened_norm) at whitened_norm, so each round lowers Σρ
             let (mut moved, mut huber_cost) = (false, 0.0);
-            for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
-                let whitened_norm = whitened_squared(e, &state).sqrt();
+            for (huber_weight, (closure, &kept_weight)) in
+                huber.iter_mut().zip(closures.iter().zip(&kept))
+            {
+                let whitened_norm = whitened_squared(closure, &state).sqrt();
                 let (weight, rho) = if whitened_norm > huber_k {
                     (
-                        k * huber_k / whitened_norm,
-                        k * (2.0 * huber_k * whitened_norm - huber_k * huber_k),
+                        kept_weight * huber_k / whitened_norm,
+                        kept_weight * (2.0 * huber_k * whitened_norm - huber_k * huber_k),
                     )
                 } else {
-                    (k, k * whitened_norm * whitened_norm)
+                    (kept_weight, kept_weight * whitened_norm * whitened_norm)
                 };
-                moved |= weight != *h;
+                moved |= weight != *huber_weight;
                 huber_cost += rho;
-                *h = weight;
+                *huber_weight = weight;
             }
             let total = huber_cost
                 + cost(
@@ -562,15 +575,15 @@ pub(crate) fn solve_core(
             .iter()
             .zip(&huber)
             .enumerate()
-            .filter(|(_, (_, &w))| w > 0.0)
-            .map(|(i, (e, _))| (i, *e))
+            .filter(|(_, (_, &weight))| weight > 0.0)
+            .map(|(index, (closure, _))| (index, *closure))
             .collect();
-        let edges: Vec<Edge> = kept_closures.iter().map(|&(_, e)| e).collect();
+        let edges: Vec<Edge> = kept_closures.iter().map(|&(_, closure)| closure).collect();
         let consistent = consistent_closures(&edges, odometry, config);
         let mut weights = vec![0.0; closures.len()];
-        for ((i, _), held) in kept_closures.iter().zip(consistent) {
+        for ((index, _), held) in kept_closures.iter().zip(consistent) {
             if held {
-                weights[*i] = huber[*i];
+                weights[*index] = huber[*index];
             }
         }
         weights

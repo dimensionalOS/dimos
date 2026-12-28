@@ -32,15 +32,24 @@ pub(crate) fn fit_information(
 ) -> Option<[[f64; 6]; 6]> {
     let pairs: Vec<Correspondence> = moved
         .par_iter()
-        .filter_map(|p| {
-            tree.nearest(p)
-                .filter(|&(_, d)| d as f64 <= params.inlier_squared_distance)
-                .map(|(i, d)| (*p, target[i], d, i))
+        .filter_map(|point| {
+            tree.nearest(point)
+                .filter(|&(_, squared_distance)| {
+                    squared_distance as f64 <= params.inlier_squared_distance
+                })
+                .map(|(nearest_index, squared_distance)| {
+                    (
+                        *point,
+                        target[nearest_index],
+                        squared_distance,
+                        nearest_index,
+                    )
+                })
         })
         .collect();
     if params.point_to_plane {
-        pairs.par_iter().for_each(|&(_, _, _, i)| {
-            normal_at(i, target, tree, normals);
+        pairs.par_iter().for_each(|&(_, _, _, target_index)| {
+            normal_at(target_index, target, tree, normals);
         });
     }
     let mut information = [[0.0; 6]; 6];
@@ -49,7 +58,10 @@ pub(crate) fn fit_information(
     let cell = params.inlier_squared_distance.sqrt();
     let mut cells = std::collections::HashSet::new();
     for (from_point, to_point, _, target_index) in &pairs {
-        let (from_point, to_point) = (from_point.map(|v| v as f64), to_point.map(|v| v as f64));
+        let (from_point, to_point) = (
+            from_point.map(|component| component as f64),
+            to_point.map(|component| component as f64),
+        );
         // (Jacobian row, residual) per residual of this pair
         let rows: Vec<([f64; 6], f64)> = if params.point_to_plane {
             let Some(normal) = normal_at(*target_index, target, tree, normals) else {
@@ -66,36 +78,39 @@ pub(crate) fn fit_information(
             vec![(
                 row,
                 (0..3)
-                    .map(|k| (from_point[k] - to_point[k]) * normal[k])
+                    .map(|axis| (from_point[axis] - to_point[axis]) * normal[axis])
                     .sum(),
             )]
         } else {
             // d(ω x p + τ)/d(ω, τ) = [-[p]x, I]
             let skew = mat3::skew(&from_point);
             (0..3)
-                .map(|a| {
+                .map(|axis| {
                     let mut row = [0.0; 6];
-                    for c in 0..3 {
-                        row[c] = -skew[a][c];
+                    for column in 0..3 {
+                        row[column] = -skew[axis][column];
                     }
-                    row[3 + a] = 1.0;
-                    (row, from_point[a] - to_point[a])
+                    row[3 + axis] = 1.0;
+                    (row, from_point[axis] - to_point[axis])
                 })
                 .collect()
         };
         for (row, residual) in rows {
-            for a in 0..6 {
-                for b in 0..6 {
-                    information[a][b] += row[a] * row[b];
+            for row_index in 0..6 {
+                for column_index in 0..6 {
+                    information[row_index][column_index] += row[row_index] * row[column_index];
                 }
             }
             squares += residual * residual;
             residuals += 1;
         }
-        magnitude += from_point.iter().map(|v| v * v).sum::<f64>();
+        magnitude += from_point
+            .iter()
+            .map(|component| component * component)
+            .sum::<f64>();
         used += 1;
         cells.insert(if cell > 0.0 {
-            from_point.map(|v| (v / cell).floor() as i64)
+            from_point.map(|component| (component / cell).floor() as i64)
         } else {
             [used as i64, 0, 0]
         });
@@ -111,7 +126,7 @@ pub(crate) fn fit_information(
     // σ² is no finer than the f32 points it is measured from: their rounding, uniform over an ulp (ulp² / 12)
     let ulp = f32::EPSILON as f64 * (magnitude / used as f64).sqrt();
     let variance = (squares / (residual_count * (1.0 - 6.0 / independent))).max(ulp * ulp / 12.0);
-    Some(information.map(|row| row.map(|v| v / variance * independent / residual_count)))
+    Some(information.map(|row| row.map(|entry| entry / variance * independent / residual_count)))
 }
 
 /// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).
@@ -141,23 +156,28 @@ pub(crate) fn fit_structure(
         .map(|_| std::sync::OnceLock::new())
         .collect();
     let mut points: Vec<([f64; 3], f64)> = Vec::new();
-    for p in moved {
-        let Some((i, d)) = tree.nearest(p) else {
+    for point in moved {
+        let Some((nearest_index, squared_distance)) = tree.nearest(point) else {
             continue;
         };
-        if d as f64 > params.inlier_squared_distance {
+        if squared_distance as f64 > params.inlier_squared_distance {
             continue;
         }
-        let (p, q) = (p.map(|v| v as f64), target[i].map(|v| v as f64));
+        let (point, target_point) = (
+            point.map(|component| component as f64),
+            target[nearest_index].map(|component| component as f64),
+        );
         let residual = if params.point_to_plane {
-            match normal_at(i, target, tree, &normals) {
-                Some(n) => (0..3).map(|k| (p[k] - q[k]) * n[k]).sum(),
+            match normal_at(nearest_index, target, tree, &normals) {
+                Some(normal) => (0..3)
+                    .map(|axis| (point[axis] - target_point[axis]) * normal[axis])
+                    .sum(),
                 None => continue,
             }
         } else {
-            mat3::norm(&mat3::sub(&p, &q))
+            mat3::norm(&mat3::sub(&point, &target_point))
         };
-        points.push((p, residual));
+        points.push((point, residual));
     }
     if points.is_empty() {
         return None;
@@ -172,24 +192,31 @@ pub(crate) fn fit_structure(
         let size = cell * (1u64 << step) as f64;
         let occupied: std::collections::HashSet<[i64; 3]> = points
             .iter()
-            .map(|(p, _)| p.map(|v| (v / size).floor() as i64))
+            .map(|(point, _)| point.map(|component| (component / size).floor() as i64))
             .collect();
         out.cells[step] = occupied.len();
     }
-    let mean_square = points.iter().map(|(_, r)| r * r).sum::<f64>() / points.len() as f64;
+    let mean_square = points
+        .iter()
+        .map(|(_, residual)| residual * residual)
+        .sum::<f64>()
+        / points.len() as f64;
     out.residual_variance = mean_square;
     let stride = (points.len() / correlogram_sample).max(1);
     let sample: Vec<&([f64; 3], f64)> = points.iter().step_by(stride).collect();
     let mut sums = [0.0; FIT_STRUCTURE_LADDER];
-    for a in 0..sample.len() {
-        for b in a + 1..sample.len() {
-            let separation = mat3::norm(&mat3::sub(&sample[a].0, &sample[b].0));
-            let Some(step) =
-                (0..FIT_STRUCTURE_LADDER).find(|&s| separation < cell * (1u64 << s) as f64)
+    for first_sample in 0..sample.len() {
+        for second_sample in first_sample + 1..sample.len() {
+            let separation = mat3::norm(&mat3::sub(
+                &sample[first_sample].0,
+                &sample[second_sample].0,
+            ));
+            let Some(step) = (0..FIT_STRUCTURE_LADDER)
+                .find(|&candidate_step| separation < cell * (1u64 << candidate_step) as f64)
             else {
                 continue;
             };
-            sums[step] += sample[a].1 * sample[b].1;
+            sums[step] += sample[first_sample].1 * sample[second_sample].1;
             out.correlation_pairs[step] += 1;
         }
     }
@@ -233,19 +260,24 @@ pub(crate) fn quantization_floor(
 /// A closure's noise (`Edge` order): the fit's covariance plus the independent grid floor (`quantization_floor`).
 pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Noise> {
     let fit = Noise::from_information(information)?.covariance;
-    Noise::from_covariance(&std::array::from_fn(|i| {
-        std::array::from_fn(|j| fit[i][j] + if i == j { floor[i] } else { 0.0 })
+    Noise::from_covariance(&std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            fit[row][column] + if row == column { floor[row] } else { 0.0 }
+        })
     }))
 }
 
 /// A closure's sd (m) along its least-constrained translation direction.
 pub(crate) fn weakest_translation_sd(noise: &Noise) -> f64 {
-    let translation: [[f64; 3]; 3] =
-        std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+    let translation: [[f64; 3]; 3] = std::array::from_fn(|row| {
+        std::array::from_fn(|column| noise.covariance[3 + row][3 + column])
+    });
     mat3::jacobi_eigen(translation)
         .0
         .iter()
-        .fold(0.0f64, |m, v| m.max(*v))
+        .fold(0.0f64, |max_eigenvalue, eigenvalue| {
+            max_eigenvalue.max(*eigenvalue)
+        })
         .sqrt()
 }
 
@@ -258,7 +290,9 @@ mod fit_information_tests {
     /// Points on z = height over a 4 m square, every 0.1 m.
     fn plane(height: f32) -> Vec<[f32; 3]> {
         (0..40)
-            .flat_map(|i| (0..40).map(move |j| [i as f32 * 0.1, j as f32 * 0.1, height]))
+            .flat_map(|row| {
+                (0..40).map(move |column| [row as f32 * 0.1, column as f32 * 0.1, height])
+            })
             .collect()
     }
 
@@ -273,7 +307,7 @@ mod fit_information_tests {
         // the source sits 1 cm above, offset in-plane by half a spacing, so every residual is the same gap
         let source: Vec<[f32; 3]> = plane(0.01)
             .iter()
-            .map(|p| [p[0] + 0.05, p[1] + 0.05, p[2]])
+            .map(|point| [point[0] + 0.05, point[1] + 0.05, point[2]])
             .collect();
         let params = IcpParams {
             max_iterations: 1,
@@ -288,9 +322,9 @@ mod fit_information_tests {
         let information =
             fit_information(&source, &target, &tree, &params, &normals).expect("enough residuals");
         let noise = Noise::from_information(&information).expect("a positive direction");
-        let variance = |k: usize| noise.covariance[k][k];
+        let variance = |state_index: usize| noise.covariance[state_index][state_index];
         assert!(
-            (0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0),
+            (0..6).all(|state_index| variance(state_index).is_finite() && variance(state_index) > 0.0),
             "{:?}",
             noise.covariance
         );
@@ -351,12 +385,15 @@ mod fit_information_tests {
         };
         let (along, across) = ((4.0 / step) as usize, 40);
         let mut points = Vec::new();
-        for i in 0..along {
-            for j in 0..across {
-                let (u, v) = (0.025 + i as f32 * step, 0.025 + j as f32 * 0.1);
-                points.push([u, v, jitter()]);
-                points.push([jitter(), u, v * 0.5]);
-                points.push([u, jitter(), v * 0.5]);
+        for along_step in 0..along {
+            for across_step in 0..across {
+                let (along_position, across_position) = (
+                    0.025 + along_step as f32 * step,
+                    0.025 + across_step as f32 * 0.1,
+                );
+                points.push([along_position, across_position, jitter()]);
+                points.push([jitter(), along_position, across_position * 0.5]);
+                points.push([along_position, jitter(), across_position * 0.5]);
             }
         }
         points
@@ -366,10 +403,14 @@ mod fit_information_tests {
     #[test]
     fn denser_points_on_the_same_surfaces_leave_the_covariance_unchanged() {
         let target: Vec<[f32; 3]> = (0..80)
-            .flat_map(|i| {
-                (0..80).flat_map(move |j| {
-                    let (u, v) = (i as f32 * 0.05, j as f32 * 0.05);
-                    [[u, v, 0.0], [0.0, u, v * 0.5], [u, 0.0, v * 0.5]]
+            .flat_map(|row| {
+                (0..80).flat_map(move |column| {
+                    let (row_position, column_position) = (row as f32 * 0.05, column as f32 * 0.05);
+                    [
+                        [row_position, column_position, 0.0],
+                        [0.0, row_position, column_position * 0.5],
+                        [row_position, 0.0, column_position * 0.5],
+                    ]
                 })
             })
             .collect();
@@ -395,11 +436,11 @@ mod fit_information_tests {
                 .covariance
         };
         let (sparse, dense) = (covariance(&corner(0.1)), covariance(&corner(0.05)));
-        for k in 0..6 {
-            let ratio = dense[k][k] / sparse[k][k];
+        for axis in 0..6 {
+            let ratio = dense[axis][axis] / sparse[axis][axis];
             assert!(
                 (ratio - 1.0).abs() < 0.1,
-                "axis {k}: dense / sparse variance {ratio}"
+                "axis {axis}: dense / sparse variance {ratio}"
             );
         }
     }
@@ -407,28 +448,40 @@ mod fit_information_tests {
     /// The whitening's square is the information: |U r|² = rᵀ I r, and the covariance is its inverse.
     #[test]
     fn noise_whitens_with_its_information() {
-        let a: [[f64; 6]; 6] =
-            std::array::from_fn(|i| std::array::from_fn(|j| ((2 * i + 3 * j) % 5) as f64 - 1.5));
-        let information: [[f64; 6]; 6] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 0.5 } else { 0.0 }
+        let basis_matrix: [[f64; 6]; 6] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| ((2 * row + 3 * column) % 5) as f64 - 1.5)
+        });
+        let information: [[f64; 6]; 6] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                (0..6)
+                    .map(|contracted_row| {
+                        basis_matrix[contracted_row][row] * basis_matrix[contracted_row][column]
+                    })
+                    .sum::<f64>()
+                    + if row == column { 0.5 } else { 0.0 }
             })
         });
         let noise = Noise::from_information(&information).unwrap();
-        for i in 0..6 {
-            for j in 0..6 {
+        for row in 0..6 {
+            for column in 0..6 {
                 let square: f64 = (0..6)
-                    .map(|k| noise.whitening[k][i] * noise.whitening[k][j])
+                    .map(|contracted_row| {
+                        noise.whitening[contracted_row][row]
+                            * noise.whitening[contracted_row][column]
+                    })
                     .sum();
                 assert!(
-                    (square - information[i][j]).abs() < 1e-9 * information[i][i].abs().max(1.0)
+                    (square - information[row][column]).abs()
+                        < 1e-9 * information[row][row].abs().max(1.0)
                 );
                 let identity: f64 = (0..6)
-                    .map(|k| noise.covariance[i][k] * information[k][j])
+                    .map(|contracted_row| {
+                        noise.covariance[row][contracted_row] * information[contracted_row][column]
+                    })
                     .sum();
-                assert!((identity - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9);
-                if j < i {
-                    assert_eq!(noise.whitening[i][j], 0.0, "upper triangular");
+                assert!((identity - if row == column { 1.0 } else { 0.0 }).abs() < 1e-9);
+                if column < row {
+                    assert_eq!(noise.whitening[row][column], 0.0, "upper triangular");
                 }
             }
         }
@@ -461,23 +514,25 @@ mod fit_information_tests {
                 .covariance
         };
         let perfect = noise(&target);
-        for i in 0..6 {
-            for j in 0..6 {
-                let want = if i == j { floor[i] } else { 0.0 };
+        for row in 0..6 {
+            for column in 0..6 {
+                let want = if row == column { floor[row] } else { 0.0 };
                 assert!(
-                    (perfect[i][j] - want).abs() <= 1e-9 * floor[i.max(j)],
-                    "({i}, {j}): {} vs {want}",
-                    perfect[i][j]
+                    (perfect[row][column] - want).abs() <= 1e-9 * floor[row.max(column)],
+                    "({row}, {column}): {} vs {want}",
+                    perfect[row][column]
                 );
             }
         }
         let shifted: Vec<[f32; 3]> = corner(0.05)
             .iter()
-            .map(|p| [p[0] + 0.01, p[1] - 0.004, p[2] + 0.003])
+            .map(|point| [point[0] + 0.01, point[1] - 0.004, point[2] + 0.003])
             .collect();
         let covariance = noise(&shifted);
-        let excess: Mat6 = std::array::from_fn(|i| {
-            std::array::from_fn(|j| covariance[i][j] - if i == j { floor[i] } else { 0.0 })
+        let excess: Mat6 = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                covariance[row][column] - if row == column { floor[row] } else { 0.0 }
+            })
         });
         let lowest = mat3::jacobi_eigen(excess)
             .0

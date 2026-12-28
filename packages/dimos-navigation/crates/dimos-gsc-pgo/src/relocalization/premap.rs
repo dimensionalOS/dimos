@@ -65,25 +65,27 @@ pub struct Premap {
 impl Premap {
     /// The keyframe nearest data time `time`.
     pub fn keyframe_at(&self, time: f64) -> Option<usize> {
-        let after = self.keyframes.partition_point(|k| k.time < time);
+        let after = self
+            .keyframes
+            .partition_point(|keyframe| keyframe.time < time);
         [
             after.checked_sub(1),
             (after < self.keyframes.len()).then_some(after),
         ]
         .into_iter()
         .flatten()
-        .min_by(|&a, &b| {
-            let gap = |k: usize| (self.keyframes[k].time - time).abs();
-            gap(a).total_cmp(&gap(b))
+        .min_by(|&candidate_a, &candidate_b| {
+            let gap = |keyframe: usize| (self.keyframes[keyframe].time - time).abs();
+            gap(candidate_a).total_cmp(&gap(candidate_b))
         })
     }
     /// Landmark `landmark` as seen from its time-nearest keyframe: (keyframe, body-frame position, body-frame covariance).
     pub fn landmark_in_keyframe(&self, landmark: &PremapLandmark) -> Option<(usize, Vec3, Mat3)> {
-        let k = self.keyframe_at(landmark.time)?;
-        let keyframe = &self.keyframes[k];
+        let keyframe_index = self.keyframe_at(landmark.time)?;
+        let keyframe = &self.keyframes[keyframe_index];
         let back = mat3::transpose(&keyframe.rotation);
         Some((
-            k,
+            keyframe_index,
             mat3::mat_vec(&back, &mat3::sub(&landmark.position, &keyframe.position)),
             mat3::mat_mul(
                 &mat3::mat_mul(&back, &landmark.covariance),
@@ -97,19 +99,26 @@ impl Premap {
         half_range: usize,
         resolution: f64,
     ) -> Vec<Option<Arc<PointCloud>>> {
-        let by_odometry = self.keyframes.iter().all(|k| k.odometry.is_some());
+        let by_odometry = self
+            .keyframes
+            .iter()
+            .all(|keyframe| keyframe.odometry.is_some());
         let pose = |keyframe: &PremapKeyframe| match keyframe.odometry {
             Some(odometry) if by_odometry => odometry,
             _ => (keyframe.rotation, keyframe.position),
         };
         (0..self.keyframes.len())
-            .map(|k| {
-                let window = k.saturating_sub(half_range)..=k;
-                let poses = window.clone().map(|j| {
-                    let (rotation, position) = pose(&self.keyframes[j]);
-                    (rotation, position, self.keyframes[j].cloud.clone())
+            .map(|keyframe_index| {
+                let window = keyframe_index.saturating_sub(half_range)..=keyframe_index;
+                let poses = window.clone().map(|window_index| {
+                    let (rotation, position) = pose(&self.keyframes[window_index]);
+                    (
+                        rotation,
+                        position,
+                        self.keyframes[window_index].cloud.clone(),
+                    )
                 });
-                let (rotation, position) = pose(&self.keyframes[k]);
+                let (rotation, position) = pose(&self.keyframes[keyframe_index]);
                 aggregate_cloud((&rotation, &position), poses, resolution)
             })
             .collect()
@@ -121,7 +130,7 @@ impl Premap {
         }
         self.odometry_edges
             .iter()
-            .map(|e| (e.variances[3] + e.variances[4]) / 2.0)
+            .map(|edge| (edge.variances[3] + edge.variances[4]) / 2.0)
             .sum::<f64>()
             / self.odometry_edges.len() as f64
     }

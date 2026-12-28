@@ -139,7 +139,7 @@ fn independent_inliers<'a>(
         return points.count();
     }
     points
-        .map(|p| p.map(|v| (v as f64 / cell).floor() as i64))
+        .map(|point| point.map(|component| (component as f64 / cell).floor() as i64))
         .collect::<std::collections::HashSet<_>>()
         .len()
 }
@@ -189,15 +189,19 @@ pub fn icp_with_early_stop(
     };
     let centroid = source
         .iter()
-        .fold([0.0f64; 3], |c, p| {
-            [c[0] + p[0] as f64, c[1] + p[1] as f64, c[2] + p[2] as f64]
+        .fold([0.0f64; 3], |sum, point| {
+            [
+                sum[0] + point[0] as f64,
+                sum[1] + point[1] as f64,
+                sum[2] + point[2] as f64,
+            ]
         })
-        .map(|v| v / source.len().max(1) as f64);
+        .map(|axis_sum| axis_sum / source.len().max(1) as f64);
     let spread = (source
         .iter()
-        .map(|p| {
+        .map(|point| {
             (0..3)
-                .map(|k| (p[k] as f64 - centroid[k]).powi(2))
+                .map(|axis| (point[axis] as f64 - centroid[axis]).powi(2))
                 .sum::<f64>()
         })
         .sum::<f64>()
@@ -213,10 +217,12 @@ pub fn icp_with_early_stop(
             let moved = transform_cloud(source, &rotation, &translation);
             let pairs: Vec<Correspondence> = moved
                 .par_iter()
-                .filter_map(|p| {
-                    tree.nearest(p)
-                        .filter(|&(_, d)| d <= limit)
-                        .map(|(i, d)| (*p, target[i], d, i))
+                .filter_map(|moved_point| {
+                    tree.nearest(moved_point)
+                        .filter(|&(_, distance)| distance <= limit)
+                        .map(|(target_index, distance)| {
+                            (*moved_point, target[target_index], distance, target_index)
+                        })
                 })
                 .collect();
             if pairs.len() < 3 {
@@ -242,7 +248,7 @@ pub fn icp_with_early_stop(
                 &mat3::add(&mat3::mat_vec(&step_rotation, &placed), &step_translation),
                 &placed,
             )) + turn * spread;
-            let mse = pairs.iter().map(|p| p.2 as f64).sum::<f64>() / pairs.len() as f64;
+            let mse = pairs.iter().map(|pair| pair.2 as f64).sum::<f64>() / pairs.len() as f64;
             let settled = step_motion < params.settled_motion;
             let fixed_point = step_motion <= rounding
                 || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse;
@@ -265,12 +271,12 @@ pub fn icp_with_early_stop(
             if let Some(gate) = fitness_gate {
                 let inliers: Vec<&Correspondence> = pairs
                     .iter()
-                    .filter(|p| p.2 as f64 <= params.inlier_squared_distance)
+                    .filter(|pair| pair.2 as f64 <= params.inlier_squared_distance)
                     .collect();
                 let latest = if inliers.is_empty() {
                     f64::MAX
                 } else {
-                    inliers.iter().map(|p| p.2 as f64).sum::<f64>() / inliers.len() as f64
+                    inliers.iter().map(|pair| pair.2 as f64).sum::<f64>() / inliers.len() as f64
                 };
                 let improvement =
                     previous_fitness.map_or(0.0, |previous| (previous - latest).max(0.0));
@@ -287,7 +293,7 @@ pub fn icp_with_early_stop(
                     // the bound is only found for a fit that could stop
                     reachable
                         > gate.bound(independent_inliers(
-                            inliers.iter().map(|p| &p.0),
+                            inliers.iter().map(|pair| &pair.0),
                             params.inlier_squared_distance,
                         ))
                 };
@@ -335,15 +341,15 @@ pub fn icp_with_early_stop(
 /// Points a surface normal or thickness is fit to: a voxelized point's 3 x 3 patch (itself and its 8 grid neighbours).
 pub const SURFACE_PATCH: usize = 9;
 
-/// Target point `i`'s surface normal (least-spread direction of its patch), found once per ICP; None under 3 points.
+/// Target point `point_index`'s surface normal (least-spread direction of its patch), found once per ICP; None under 3 points.
 fn normal_at(
-    i: usize,
+    point_index: usize,
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
 ) -> Option<[f64; 3]> {
-    *normals[i].get_or_init(|| {
-        let neighbours = tree.knn(&target[i], SURFACE_PATCH);
+    *normals[point_index].get_or_init(|| {
+        let neighbours = tree.knn(&target[point_index], SURFACE_PATCH);
         (neighbours.len() >= 3).then(|| least_spread_direction(target, &neighbours))
     })
 }
@@ -406,17 +412,20 @@ pub fn fit_quality(
 ) -> (f64, f64, usize) {
     let inliers: Vec<(&[f32; 3], f64)> = points
         .par_iter()
-        .filter_map(|p| tree.nearest(p).map(|(_, d)| (p, d as f64)))
-        .filter(|&(_, d)| d <= inlier_squared_distance)
+        .filter_map(|point| {
+            tree.nearest(point)
+                .map(|(_, distance)| (point, distance as f64))
+        })
+        .filter(|&(_, distance)| distance <= inlier_squared_distance)
         .collect();
     if inliers.is_empty() {
         return (f64::MAX, 0.0, 0);
     }
     let overlap = inliers.len() as f64 / points.len() as f64;
     (
-        inliers.iter().map(|p| p.1).sum::<f64>() / inliers.len() as f64 / overlap,
+        inliers.iter().map(|point| point.1).sum::<f64>() / inliers.len() as f64 / overlap,
         overlap,
-        independent_inliers(inliers.iter().map(|p| p.0), inlier_squared_distance),
+        independent_inliers(inliers.iter().map(|point| point.0), inlier_squared_distance),
     )
 }
 
@@ -427,32 +436,37 @@ fn plane_fit(
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
 ) -> Option<(Mat3, Vec3)> {
-    let normal_of = |i: usize| normal_at(i, target, tree, normals);
+    let normal_of = |point_index: usize| normal_at(point_index, target, tree, normals);
     // compute normals in parallel first; the sum below stays in order
-    pairs.par_iter().for_each(|&(_, _, _, i)| {
-        normal_of(i);
+    pairs.par_iter().for_each(|&(_, _, _, target_index)| {
+        normal_of(target_index);
     });
     let mut information = [[0.0; 6]; 6];
     let mut gradient = [0.0; 6];
     let mut used = 0;
-    for (p, q, _, i) in pairs {
-        let Some(n) = normal_of(*i) else {
+    for (moved_point, target_point, _, target_index) in pairs {
+        let Some(normal) = normal_of(*target_index) else {
             continue;
         };
-        let (p, q) = (p.map(|v| v as f64), q.map(|v| v as f64));
+        let (moved_point, target_point) = (
+            moved_point.map(|component| component as f64),
+            target_point.map(|component| component as f64),
+        );
         let row = [
-            p[1] * n[2] - p[2] * n[1],
-            p[2] * n[0] - p[0] * n[2],
-            p[0] * n[1] - p[1] * n[0],
-            n[0],
-            n[1],
-            n[2],
+            moved_point[1] * normal[2] - moved_point[2] * normal[1],
+            moved_point[2] * normal[0] - moved_point[0] * normal[2],
+            moved_point[0] * normal[1] - moved_point[1] * normal[0],
+            normal[0],
+            normal[1],
+            normal[2],
         ];
-        let gap = (0..3).map(|k| (p[k] - q[k]) * n[k]).sum::<f64>();
-        for a in 0..6 {
-            gradient[a] -= row[a] * gap;
-            for b in 0..6 {
-                information[a][b] += row[a] * row[b];
+        let gap = (0..3)
+            .map(|axis| (moved_point[axis] - target_point[axis]) * normal[axis])
+            .sum::<f64>();
+        for dof_row in 0..6 {
+            gradient[dof_row] -= row[dof_row] * gap;
+            for dof_col in 0..6 {
+                information[dof_row][dof_col] += row[dof_row] * row[dof_col];
             }
         }
         used += 1;
@@ -463,19 +477,27 @@ fn plane_fit(
     let (values, vectors) = mat3::jacobi_eigen(information);
     let floor = values[5].abs() * 6.0 * f64::EPSILON;
     let mut step = [0.0; 6];
-    for k in 0..6 {
-        if values[k] > floor {
-            let along = (0..6).map(|a| vectors[a][k] * gradient[a]).sum::<f64>() / values[k];
-            for a in 0..6 {
-                step[a] += vectors[a][k] * along;
+    for mode in 0..6 {
+        if values[mode] > floor {
+            let along = (0..6)
+                .map(|dof| vectors[dof][mode] * gradient[dof])
+                .sum::<f64>()
+                / values[mode];
+            for dof in 0..6 {
+                step[dof] += vectors[dof][mode] * along;
             }
         }
     }
     let turn = [step[0], step[1], step[2]];
     let angle = mat3::norm(&turn);
     let rotation = if angle > 0.0 {
-        let s = (angle / 2.0).sin() / angle;
-        mat3::mat_from_quat(&[(angle / 2.0).cos(), turn[0] * s, turn[1] * s, turn[2] * s])
+        let scale = (angle / 2.0).sin() / angle;
+        mat3::mat_from_quat(&[
+            (angle / 2.0).cos(),
+            turn[0] * scale,
+            turn[1] * scale,
+            turn[2] * scale,
+        ])
     } else {
         mat3::identity()
     };
@@ -488,13 +510,13 @@ fn rigid_fit(pairs: &[Correspondence]) -> (Mat3, Vec3) {
     let mean = |pick: fn(&Correspondence) -> [f32; 3]| {
         let mut sum = [0.0; 3];
         for pair in pairs {
-            for (k, v) in pick(pair).iter().enumerate() {
-                sum[k] += *v as f64 / pair_count;
+            for (axis, component) in pick(pair).iter().enumerate() {
+                sum[axis] += *component as f64 / pair_count;
             }
         }
         sum
     };
-    let (from_mean, to_mean) = (mean(|p| p.0), mean(|p| p.1));
+    let (from_mean, to_mean) = (mean(|pair| pair.0), mean(|pair| pair.1));
     let mut covariance = [[0.0; 3]; 3];
     for (from_point, to_point, _, _) in pairs {
         for row in 0..3 {
@@ -554,18 +576,21 @@ mod fitness_gate_tests {
         let single = 0.004 * crate::solve::landmarks::chi2_inverse(0.95, 3);
         assert!((gate.bound(1) - single).abs() < 1e-12);
         let mut previous = gate.bound(1);
-        for n in [2, 10, 100, 1000, 5000] {
-            let bound = gate.bound(n);
-            assert!(bound < previous && bound > 3.0 * 0.004, "{n}: {bound}");
+        for point_count in [2, 10, 100, 1000, 5000] {
+            let bound = gate.bound(point_count);
+            assert!(
+                bound < previous && bound > 3.0 * 0.004,
+                "{point_count}: {bound}"
+            );
             previous = bound;
         }
         // large n: the mean of 3n unit-variance squares is within ~1.645 sd (sqrt(2 / 3n)) of 1
-        let n = 5000;
-        let expected = 3.0 * 0.004 * (1.0 + 1.6449 * (2.0 / (3.0 * n as f64)).sqrt());
+        let point_count = 5000;
+        let expected = 3.0 * 0.004 * (1.0 + 1.6449 * (2.0 / (3.0 * point_count as f64)).sqrt());
         assert!(
-            (gate.bound(n) - expected).abs() < 2e-3 * expected,
+            (gate.bound(point_count) - expected).abs() < 2e-3 * expected,
             "{} vs {expected}",
-            gate.bound(n)
+            gate.bound(point_count)
         );
         assert_eq!(gate.bound(0), f64::NEG_INFINITY);
     }
@@ -573,7 +598,7 @@ mod fitness_gate_tests {
     /// Correct fits (Gaussian gaps of the stated variance) pass at least `probability` of the time, whatever their overlap.
     #[test]
     fn correct_fits_pass_at_the_stated_probability() {
-        let (sigma, n) = (0.02f64, 40);
+        let (sigma, point_count) = (0.02f64, 40);
         let gate = FitnessGate {
             variance: sigma * sigma,
             probability: 0.95,
@@ -589,16 +614,16 @@ mod fitness_gate_tests {
         let mut passed = 0;
         for _ in 0..trials {
             // n independent 3-D gaps, Box-Muller per axis
-            let mean_square = (0..3 * n)
+            let mean_square = (0..3 * point_count)
                 .map(|_| {
-                    let g = (-2.0 * uniform().ln()).sqrt()
+                    let gap = (-2.0 * uniform().ln()).sqrt()
                         * (2.0 * std::f64::consts::PI * uniform()).cos()
                         * sigma;
-                    g * g
+                    gap * gap
                 })
                 .sum::<f64>()
-                / n as f64;
-            passed += (mean_square <= gate.bound(n)) as usize;
+                / point_count as f64;
+            passed += (mean_square <= gate.bound(point_count)) as usize;
         }
         let rate = passed as f64 / trials as f64;
         assert!((rate - 0.95).abs() < 0.015, "pass rate {rate}");
@@ -645,14 +670,15 @@ mod coarse_to_fine_tests {
                 .wrapping_add(1442695040888963407);
             ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
         };
-        let n = (size / step) as usize;
+        let grid_count = (size / step) as usize;
         let mut points = Vec::new();
-        for i in 0..n {
-            for j in 0..n {
-                let (u, v) = (0.01 + i as f32 * step, 0.01 + j as f32 * step);
-                points.push([u, v, jitter()]);
-                points.push([jitter(), u, v * 0.5]);
-                points.push([u, jitter(), v * 0.5]);
+        for row in 0..grid_count {
+            for col in 0..grid_count {
+                let (first_coord, second_coord) =
+                    (0.01 + row as f32 * step, 0.01 + col as f32 * step);
+                points.push([first_coord, second_coord, jitter()]);
+                points.push([jitter(), first_coord, second_coord * 0.5]);
+                points.push([first_coord, jitter(), second_coord * 0.5]);
             }
         }
         points
@@ -660,15 +686,15 @@ mod coarse_to_fine_tests {
 
     /// Clutter only the target sees (a box standing in the room): wrong pairs for a fit that reaches it.
     fn clutter(at: [f32; 2], side: f32, step: f32) -> Vec<[f32; 3]> {
-        let n = (side / step) as usize;
+        let grid_count = (side / step) as usize;
         let mut points = Vec::new();
-        for i in 0..=n {
-            for k in 0..=n {
-                let (a, h) = (i as f32 * step, k as f32 * step);
-                points.push([at[0] + a, at[1], h]);
-                points.push([at[0] + a, at[1] + side, h]);
-                points.push([at[0], at[1] + a, h]);
-                points.push([at[0] + side, at[1] + a, h]);
+        for row in 0..=grid_count {
+            for col in 0..=grid_count {
+                let (offset, height) = (row as f32 * step, col as f32 * step);
+                points.push([at[0] + offset, at[1], height]);
+                points.push([at[0] + offset, at[1] + side, height]);
+                points.push([at[0], at[1] + offset, height]);
+                points.push([at[0] + side, at[1] + offset, height]);
             }
         }
         points

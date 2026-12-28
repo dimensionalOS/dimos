@@ -47,7 +47,7 @@ impl Edge {
             to,
             rotation,
             translation,
-            variances: std::array::from_fn(|k| noise.covariance[k][k]),
+            variances: std::array::from_fn(|component| noise.covariance[component][component]),
             noise: Some(noise),
         }
     }
@@ -55,45 +55,59 @@ impl Edge {
     pub fn covariance(&self) -> Mat6 {
         match &self.noise {
             Some(noise) => noise.covariance,
-            None => std::array::from_fn(|i| {
-                std::array::from_fn(|j| if i == j { self.variances[i] } else { 0.0 })
+            None => std::array::from_fn(|row| {
+                std::array::from_fn(|col| if row == col { self.variances[row] } else { 0.0 })
             }),
         }
     }
     /// The 3x3 covariance block of components `row..row + 3` with `col..col + 3` (0 = rotation, 3 = translation).
     pub fn covariance_block(&self, row: usize, col: usize) -> Mat3 {
         let covariance = self.covariance();
-        std::array::from_fn(|i| std::array::from_fn(|j| covariance[row + i][col + j]))
+        std::array::from_fn(|row_offset| {
+            std::array::from_fn(|col_offset| covariance[row + row_offset][col + col_offset])
+        })
     }
     /// The residual and Jacobians, whitened when correlated, with each component's divisor (variance, or 1 once whitened).
-    pub(crate) fn whitened(&self, (r, jf, jt): Linearized) -> (Linearized, [f64; 6]) {
+    pub(crate) fn whitened(&self, (residual, jf, jt): Linearized) -> (Linearized, [f64; 6]) {
         match &self.noise {
             Some(noise) => (
                 (
-                    noise.whiten(&r),
+                    noise.whiten(&residual),
                     noise.whiten_jacobian(&jf),
                     noise.whiten_jacobian(&jt),
                 ),
                 [1.0; 6],
             ),
-            None => ((r, jf, jt), self.variances),
+            None => ((residual, jf, jt), self.variances),
         }
     }
     /// The same edge with its covariance times `factor` (> 0): its information divided by `factor`.
     pub fn with_covariance_scaled(&self, factor: f64) -> Edge {
         let mut scaled = *self;
-        scaled.variances = self.variances.map(|v| v * factor);
+        scaled.variances = self.variances.map(|variance| variance * factor);
         scaled.noise = self.noise.map(|noise| Noise {
-            covariance: noise.covariance.map(|row| row.map(|v| v * factor)),
-            whitening: noise.whitening.map(|row| row.map(|v| v / factor.sqrt())),
+            covariance: noise
+                .covariance
+                .map(|row| row.map(|covariance_value| covariance_value * factor)),
+            whitening: noise
+                .whitening
+                .map(|row| row.map(|whitening_value| whitening_value / factor.sqrt())),
         });
         scaled
     }
-    /// Its whitened squared residual r.
-    pub(crate) fn whitened_square(&self, r: &[f64; 6]) -> f64 {
+    /// Its whitened squared residual `residual`.
+    pub(crate) fn whitened_square(&self, residual: &[f64; 6]) -> f64 {
         match &self.noise {
-            Some(noise) => noise.whiten(r).iter().map(|v| v * v).sum(),
-            None => (0..6).map(|k| r[k] * r[k] / self.variances[k]).sum(),
+            Some(noise) => noise
+                .whiten(residual)
+                .iter()
+                .map(|value| value * value)
+                .sum(),
+            None => (0..6)
+                .map(|component| {
+                    residual[component] * residual[component] / self.variances[component]
+                })
+                .sum(),
         }
     }
 }
@@ -107,8 +121,8 @@ pub(crate) fn in_plane(edges: &[Edge]) -> Vec<Edge> {
         .iter()
         .map(|edge| {
             let mut planar = *edge;
-            for k in OUT_OF_PLANE {
-                planar.variances[k] = f64::INFINITY;
+            for component in OUT_OF_PLANE {
+                planar.variances[component] = f64::INFINITY;
             }
             planar.noise = planar.noise.map(|noise| noise.in_plane());
             planar
@@ -161,31 +175,40 @@ pub(crate) fn mean_step_variances(key_poses: &KeyFrames, config: &Config) -> [f6
         );
     }
     let mut sum = [0.0; 4];
-    for k in 1..key_poses.len() {
-        let step = step_variances(config, key_poses.fixed(k - 1), key_poses.fixed(k));
-        for c in 0..4 {
-            sum[c] += step[c];
+    for keyframe in 1..key_poses.len() {
+        let step = step_variances(
+            config,
+            key_poses.fixed(keyframe - 1),
+            key_poses.fixed(keyframe),
+        );
+        for component in 0..4 {
+            sum[component] += step[component];
         }
     }
-    sum.map(|s| s / (key_poses.len() - 1) as f64)
+    sum.map(|total| total / (key_poses.len() - 1) as f64)
 }
 
 /// The odometry as pose-graph edges, each at its step's `step_variances`.
 pub(crate) fn odometry_edges(key_poses: &KeyFrames, config: &Config) -> Vec<Edge> {
     (1..key_poses.len())
-        .map(|k| (k - 1, [key_poses.fixed(k - 1), key_poses.fixed(k)]))
-        .map(|(i, pair)| {
+        .map(|keyframe| {
+            (
+                keyframe - 1,
+                [key_poses.fixed(keyframe - 1), key_poses.fixed(keyframe)],
+            )
+        })
+        .map(|(from, pair)| {
             let back = mat3::transpose(&pair[0].rotation_local);
-            let [xy, z, yaw, tilt] = step_variances(config, pair[0], pair[1]);
+            let [xy, z_variance, yaw, tilt] = step_variances(config, pair[0], pair[1]);
             Edge {
-                from: i,
-                to: i + 1,
+                from,
+                to: from + 1,
                 rotation: mat3::mat_mul(&back, &pair[1].rotation_local),
                 translation: mat3::mat_vec(
                     &back,
                     &mat3::sub(&pair[1].translation_local, &pair[0].translation_local),
                 ),
-                variances: [tilt, tilt, yaw, xy, xy, z],
+                variances: [tilt, tilt, yaw, xy, xy, z_variance],
                 noise: None,
             }
         })
@@ -195,13 +218,13 @@ pub(crate) fn odometry_edges(key_poses: &KeyFrames, config: &Config) -> Vec<Edge
 /// Committed closures as pose-graph edges, each at its fit's covariance (`CommittedClosure::noise`).
 pub(crate) fn closure_edges(closures: impl Iterator<Item = CommittedClosure>) -> Vec<Edge> {
     closures
-        .map(|l| {
+        .map(|closure| {
             Edge::correlated(
-                l.target_id,
-                l.source_id,
-                l.rotation_offset,
-                l.translation_offset,
-                l.noise,
+                closure.target_id,
+                closure.source_id,
+                closure.rotation_offset,
+                closure.translation_offset,
+                closure.noise,
             )
         })
         .collect()
@@ -215,16 +238,16 @@ pub fn in_pass_group_of(ends: (usize, usize), others: &[(usize, usize)], span: u
 }
 
 /// Correlation of two closures' errors from their shared scans, |A ∩ B| / sqrt(|A| |B|), for per-scan-mean errors.
-pub fn shared_scans(a: (usize, usize), b: (usize, usize), half: usize) -> f64 {
-    let window = |t: usize| (t.saturating_sub(half), t + half);
-    let inside = |k: usize, (lo, hi): (usize, usize)| lo <= k && k <= hi;
-    let (wa, wb) = (window(a.0), window(b.0));
+pub fn shared_scans(first_ends: (usize, usize), second_ends: (usize, usize), half: usize) -> f64 {
+    let window = |scan: usize| (scan.saturating_sub(half), scan + half);
+    let inside = |scan: usize, (lo, hi): (usize, usize)| lo <= scan && scan <= hi;
+    let (wa, wb) = (window(first_ends.0), window(second_ends.0));
     let overlap = (wa.1.min(wb.1) + 1).saturating_sub(wa.0.max(wb.0));
-    let (a_alone, b_alone) = (!inside(a.1, wa), !inside(b.1, wb));
+    let (a_alone, b_alone) = (!inside(first_ends.1, wa), !inside(second_ends.1, wb));
     let both = overlap
-        + (a_alone && inside(a.1, wb)) as usize
-        + (b_alone && inside(b.1, wa)) as usize
-        + (a.1 == b.1 && a_alone && b_alone) as usize;
+        + (a_alone && inside(first_ends.1, wb)) as usize
+        + (b_alone && inside(second_ends.1, wa)) as usize
+        + (first_ends.1 == second_ends.1 && a_alone && b_alone) as usize;
     let size = |(lo, hi): (usize, usize), alone: bool| (hi - lo + 1 + alone as usize) as f64;
     both as f64 / (size(wa, a_alone) * size(wb, b_alone)).sqrt()
 }
@@ -235,12 +258,12 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
     closures
         .iter()
         .enumerate()
-        .map(|(i, e)| {
+        .map(|(index, edge)| {
             let shared: f64 = (0..ends.len())
-                .filter(|&j| j != i)
-                .map(|j| shared_scans(ends[i], ends[j], half))
+                .filter(|&other_index| other_index != index)
+                .map(|other_index| shared_scans(ends[index], ends[other_index], half))
                 .sum();
-            e.with_covariance_scaled(1.0 + shared)
+            edge.with_covariance_scaled(1.0 + shared)
         })
         .collect()
 }
@@ -258,11 +281,11 @@ mod tests {
         assert_eq!(shared_scans((100, 500), (300, 900), half), 0.0);
         // targets 5 apart (half 5): 6 of each 11-keyframe submap shared, different sources outside both: 6 / 12
         assert!((shared_scans((100, 500), (105, 504), half) - 0.5).abs() < 1e-15);
-        let noise = Noise::from_covariance(&std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
-                if i == j {
-                    1e-4 * (i + 1) as f64
-                } else if i + j == 5 {
+        let noise = Noise::from_covariance(&std::array::from_fn(|row| {
+            std::array::from_fn(|col| {
+                if row == col {
+                    1e-4 * (row + 1) as f64
+                } else if row + col == 5 {
                     1e-5
                 } else {
                     0.0
@@ -272,12 +295,12 @@ mod tests {
         .unwrap();
         let edge = |from, to| Edge::correlated(from, to, mat3::identity(), [1.0, 0.0, 0.0], noise);
         let closures = [edge(100, 500), edge(105, 504), edge(300, 900)];
-        let ends: Vec<(usize, usize)> = closures.iter().map(|e| (e.from, e.to)).collect();
+        let ends: Vec<(usize, usize)> = closures.iter().map(|edge| (edge.from, edge.to)).collect();
         let grouped = pass_grouped(&closures, &ends, &config);
         for (closure, group_scale) in [(0, 1.5), (1, 1.5), (2, 1.0)] {
-            for i in 0..6 {
-                let want = closures[closure].variances[i] * group_scale;
-                assert!((grouped[closure].variances[i] - want).abs() <= 1e-14 * want);
+            for component in 0..6 {
+                let want = closures[closure].variances[component] * group_scale;
+                assert!((grouped[closure].variances[component] - want).abs() <= 1e-14 * want);
             }
             // the whitening still inverts the covariance: |U r|^2 = r^T C^-1 r on a residual along one axis
             let residual = [0.0, 0.0, 0.0, 0.01, 0.0, 0.0];
@@ -286,7 +309,11 @@ mod tests {
                     .unwrap();
             let (grouped_square, direct_square) = (
                 grouped[closure].whitened_square(&residual),
-                direct.whiten(&residual).iter().map(|v| v * v).sum::<f64>(),
+                direct
+                    .whiten(&residual)
+                    .iter()
+                    .map(|value| value * value)
+                    .sum::<f64>(),
             );
             assert!(
                 (grouped_square - direct_square).abs() <= 1e-9 * direct_square,

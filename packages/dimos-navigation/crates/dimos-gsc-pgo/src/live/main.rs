@@ -99,10 +99,13 @@ type Shared<T> = Arc<Mutex<T>>;
 
 /// `name`'s index in `names`, appended if new.
 pub(crate) fn index_of(names: &mut Vec<String>, name: &str) -> usize {
-    names.iter().position(|n| n == name).unwrap_or_else(|| {
-        names.push(name.to_string());
-        names.len() - 1
-    })
+    names
+        .iter()
+        .position(|existing_name| existing_name == name)
+        .unwrap_or_else(|| {
+            names.push(name.to_string());
+            names.len() - 1
+        })
 }
 
 // ---- module ----------------------------------------------------------------------
@@ -195,8 +198,8 @@ struct WorkerHandle {
 impl GscPgoModule {
     async fn spawn_worker(&mut self) {
         // a bad setting stops startup here, not in the worker after the module reported ready
-        if let Err(e) = self.config.pgo().validate() {
-            panic!("gsc_pgo config: {e}");
+        if let Err(error) = self.config.pgo().validate() {
+            panic!("gsc_pgo config: {error}");
         }
         // the premap's clouds go out once at startup; a source that subscribed later asks again (premap_request)
         self.state.lock().expect("state").premap_requested = true;
@@ -254,7 +257,7 @@ impl GscPgoModule {
             match tokio::task::spawn_blocking(move || thread.join()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => error!("PGO worker thread panicked"),
-                Err(e) => error!(error = %e, "joining the PGO worker thread failed"),
+                Err(error) => error!(error = %error, "joining the PGO worker thread failed"),
             }
         }
     }
@@ -286,11 +289,11 @@ impl GscPgoModule {
             [0.0; 3]
         } else {
             // no mount tf: drop rather than bias the map
-            let Some(t) = self.tf.lookup(body, mount).at(ts).get() else {
+            let Some(transform) = self.tf.lookup(body, mount).at(ts).get() else {
                 return;
             };
-            let v = t.translation();
-            [v.x, v.y, v.z]
+            let translation = transform.translation();
+            [translation.x, translation.y, translation.z]
         };
         let pose_covariance = &msg.pose.covariance;
         let covariance = [
@@ -307,7 +310,7 @@ impl GscPgoModule {
         if !position
             .iter()
             .chain(covariance.iter().flatten())
-            .all(|v| v.is_finite())
+            .all(|value| value.is_finite())
         {
             warn!(frame = %msg.header.frame_id, "world position not finite; dropped");
             return;
@@ -334,17 +337,17 @@ impl GscPgoModule {
         let sighting_covariance = &msg.covariance;
         // the covariance is already (rotation, position), as the pose graph wants its information, zero where unknown
         let mut information: [[f64; 6]; 6] =
-            dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|i| {
-                std::array::from_fn(|j| sighting_covariance[6 * i + j])
+            dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|row| {
+                std::array::from_fn(|col| sighting_covariance[6 * row + col])
             }));
         let norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
         let seen: Mat3 = if norm > 0.0 {
             mat3::rotation_from_quat(&[qw, qx, qy, qz])
         } else {
-            for (i, row) in information.iter_mut().enumerate() {
-                for (j, v) in row.iter_mut().enumerate() {
-                    if i < 3 || j < 3 {
-                        *v = 0.0;
+            for (row_index, row) in information.iter_mut().enumerate() {
+                for (col_index, value) in row.iter_mut().enumerate() {
+                    if row_index < 3 || col_index < 3 {
+                        *value = 0.0;
                     }
                 }
             }
@@ -354,27 +357,38 @@ impl GscPgoModule {
         let (mut rotation, mut position) = (seen, sighting_position);
         if !sensor.is_empty() && sensor != body {
             // no mount tf: drop rather than bias the map
-            let Some(t) = self.tf.lookup(body, sensor).at(ts).get() else {
+            let Some(transform) = self.tf.lookup(body, sensor).at(ts).get() else {
                 return;
             };
-            let r = t.rotation().to_rotation_matrix();
-            mount = std::array::from_fn(|i| std::array::from_fn(|j| r[(i, j)]));
-            let v = t.translation();
+            let rotation_matrix = transform.rotation().to_rotation_matrix();
+            mount =
+                std::array::from_fn(|row| std::array::from_fn(|col| rotation_matrix[(row, col)]));
+            let translation = transform.translation();
             rotation = mat3::mat_mul(&mount, &seen);
-            position = mat3::add(&mat3::mat_vec(&mount, &position), &[v.x, v.y, v.z]);
+            position = mat3::add(
+                &mat3::mat_vec(&mount, &position),
+                &[translation.x, translation.y, translation.z],
+            );
         }
         // the residual in the pose graph's terms is A times the message's, A = diag(seen^T, mount), so I <- A I A^T
         let seen_t = mat3::transpose(&seen);
-        let to_graph_terms = |i: usize, k: usize| match (i < 3, k < 3) {
-            (true, true) => seen_t[i][k],
-            (false, false) => mount[i - 3][k - 3],
+        let to_graph_terms = |new_component: usize, old_component: usize| match (
+            new_component < 3,
+            old_component < 3,
+        ) {
+            (true, true) => seen_t[new_component][old_component],
+            (false, false) => mount[new_component - 3][old_component - 3],
             _ => 0.0,
         };
-        let information: [[f64; 6]; 6] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| {
+        let information: [[f64; 6]; 6] = std::array::from_fn(|row| {
+            std::array::from_fn(|col| {
                 (0..6)
-                    .flat_map(|k| (0..6).map(move |l| (k, l)))
-                    .map(|(k, l)| to_graph_terms(i, k) * information[k][l] * to_graph_terms(j, l))
+                    .flat_map(|old_row| (0..6).map(move |old_col| (old_row, old_col)))
+                    .map(|(old_row, old_col)| {
+                        to_graph_terms(row, old_row)
+                            * information[old_row][old_col]
+                            * to_graph_terms(col, old_col)
+                    })
                     .sum()
             })
         });
@@ -382,7 +396,7 @@ impl GscPgoModule {
             .iter()
             .chain(rotation.iter().flatten())
             .chain(information.iter().flatten())
-            .all(|v| v.is_finite())
+            .all(|value| value.is_finite())
         {
             warn!(landmark = %msg.to_id, "landmark sighting not finite; dropped");
             return;
@@ -409,8 +423,8 @@ impl GscPgoModule {
         let ts = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
         let points = match extract_xyz(&msg) {
             Ok(points) => points,
-            Err(e) => {
-                error!(error = %e, "lidar PointCloud2 parse failed; dropped");
+            Err(error) => {
+                error!(error = %error, "lidar PointCloud2 parse failed; dropped");
                 return;
             }
         };

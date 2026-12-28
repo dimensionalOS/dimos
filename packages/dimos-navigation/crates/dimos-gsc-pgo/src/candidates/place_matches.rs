@@ -79,13 +79,14 @@ impl GscPgo {
     pub(crate) fn search_by_position(&self, query: usize) -> Option<usize> {
         let here = self.key_poses.position(query);
         (0..self.newest_closure_target(query))
-            .map(|k| mat3::norm(&mat3::sub(&self.key_poses.position(k), &here)))
+            .map(|keyframe| mat3::norm(&mat3::sub(&self.key_poses.position(keyframe), &here)))
             .enumerate()
-            .filter(|&(k, d)| {
-                d <= self.config.closure_search_radius && !self.key_poses.is_removed(k)
+            .filter(|&(keyframe, distance)| {
+                distance <= self.config.closure_search_radius
+                    && !self.key_poses.is_removed(keyframe)
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .min_by(|candidate_a, candidate_b| candidate_a.1.total_cmp(&candidate_b.1))
+            .map(|(keyframe, _)| keyframe)
     }
     /// The keyframe at data time `time`: the exact one, else the nearest.
     pub(crate) fn keyframe_at(&self, time: f64) -> Option<usize> {
@@ -103,9 +104,9 @@ impl GscPgo {
         [after.checked_sub(1), (after < len).then_some(after)]
             .into_iter()
             .flatten()
-            .min_by(|&a, &b| {
-                let gap = |k: usize| (self.key_poses.fixed(k).time - time).abs();
-                gap(a).total_cmp(&gap(b))
+            .min_by(|&candidate_a, &candidate_b| {
+                let gap = |keyframe: usize| (self.key_poses.fixed(keyframe).time - time).abs();
+                gap(candidate_a).total_cmp(&gap(candidate_b))
             })
     }
     /// One query's candidates (all sent for it) as keyframes; matches inside the query's own target submap or later are ignored.
@@ -114,10 +115,13 @@ impl GscPgo {
         let query = self.keyframe_at(first.query_time)?;
         let mut proposal = None;
         let mut walked = Vec::new();
-        for candidate in candidates.iter().filter(|c| c.match_time.is_finite()) {
+        for candidate in candidates
+            .iter()
+            .filter(|candidate| candidate.match_time.is_finite())
+        {
             let Some(keyframe) = self
                 .keyframe_at(candidate.match_time)
-                .filter(|&k| k <= self.newest_closure_target(query))
+                .filter(|&keyframe| keyframe <= self.newest_closure_target(query))
             else {
                 continue;
             };
@@ -134,7 +138,7 @@ impl GscPgo {
                 walked.push(found);
             }
         }
-        walked.sort_by_key(|m| m.rank);
+        walked.sort_by_key(|found| found.rank);
         Some(PlaceQuery {
             query,
             distinctiveness: first.distinctiveness,
@@ -161,7 +165,7 @@ impl GscPgo {
             .key_poses
             .len()
             .checked_sub(1)
-            .map(|k| self.key_poses.fixed(k).time);
+            .map(|keyframe| self.key_poses.fixed(keyframe).time);
         let mut groups: Vec<Vec<ClosureCandidate>> = Vec::new();
         for candidate in inbox.drain(..) {
             // a prior map's candidates are their own query (`match_map`), answered apart from the live run's
@@ -199,7 +203,8 @@ impl GscPgo {
                 self.closure_candidate_inbox.extend(group);
             }
         }
-        complete.sort_by(|a, b| a[0].query_time.total_cmp(&b[0].query_time));
+        complete
+            .sort_by(|group_a, group_b| group_a[0].query_time.total_cmp(&group_b[0].query_time));
         let (cross_map, live): (Vec<_>, Vec<_>) = complete
             .into_iter()
             .partition(|group| !group[0].match_map.is_empty());
@@ -216,18 +221,20 @@ impl GscPgo {
         let premap_loaded = self.relocalization.is_some();
         let Some(proposal) = group
             .iter()
-            .find(|c| c.proposed && c.match_time.is_finite())
+            .find(|candidate| candidate.proposed && candidate.match_time.is_finite())
             .filter(|_| premap_loaded)
         else {
             return;
         };
         let mut walked: Vec<&ClosureCandidate> = group
             .iter()
-            .filter(|c| c.rank >= 0 && c.match_time.is_finite())
+            .filter(|candidate| candidate.rank >= 0 && candidate.match_time.is_finite())
             .collect();
-        walked.sort_by_key(|c| c.rank);
-        let look_alikes: Vec<(f64, f64)> =
-            walked.iter().map(|c| (c.match_time, c.guess_yaw)).collect();
+        walked.sort_by_key(|candidate| candidate.rank);
+        let look_alikes: Vec<(f64, f64)> = walked
+            .iter()
+            .map(|candidate| (candidate.match_time, candidate.guess_yaw))
+            .collect();
         if let Some(query) = self.keyframe_at(proposal.query_time) {
             self.take_cross_map(
                 query,
@@ -278,10 +285,14 @@ mod tests {
     #[test]
     fn a_newer_query_supersedes_an_incomplete_older_one() {
         let mut pgo = GscPgo::new(Config::default());
-        for k in 0..20 {
-            let position = [k as f64, 0.0, 0.0];
-            pgo.key_poses
-                .push(KeyFixed::new(mat3::identity(), position, k as f64, None));
+        for keyframe in 0..20 {
+            let position = [keyframe as f64, 0.0, 0.0];
+            pgo.key_poses.push(KeyFixed::new(
+                mat3::identity(),
+                position,
+                keyframe as f64,
+                None,
+            ));
         }
         // one of its three candidates arrived: it waits
         pgo.add_closure_candidate(candidate(15.0, 2));
@@ -289,7 +300,11 @@ mod tests {
         assert_eq!(pgo.closure_candidate_inbox.len(), 1);
         // the next query's lone record completes it, and the older one is given up
         pgo.add_closure_candidate(candidate(16.0, 0));
-        let answered: Vec<usize> = pgo.complete_queries().iter().map(|q| q.query).collect();
+        let answered: Vec<usize> = pgo
+            .complete_queries()
+            .iter()
+            .map(|place_query| place_query.query)
+            .collect();
         assert_eq!(answered, vec![16]);
         assert_eq!(pgo.closure_candidates_superseded(), 1);
         assert!(pgo.closure_candidate_inbox.is_empty());

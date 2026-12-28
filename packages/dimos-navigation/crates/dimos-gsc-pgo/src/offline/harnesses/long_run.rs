@@ -55,8 +55,8 @@ impl Rng {
         (self.0.wrapping_mul(XORSHIFT64_STAR_MULTIPLIER) >> 11) as f64 / (1u64 << 53) as f64
     }
     fn normal(&mut self) -> f64 {
-        let (u, v) = (self.next().max(SMALLEST_UNIFORM), self.next());
-        (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+        let (magnitude_uniform, angle_uniform) = (self.next().max(SMALLEST_UNIFORM), self.next());
+        (-2.0 * magnitude_uniform.ln()).sqrt() * (std::f64::consts::TAU * angle_uniform).cos()
     }
 }
 
@@ -66,8 +66,8 @@ fn rss_mb() -> f64 {
         .args(["-o", "rss=", "-p", &pid])
         .output()
         .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<f64>().ok())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|text| text.trim().parse::<f64>().ok())
         .map_or(f64::NAN, |kb| kb / 1024.0)
 }
 
@@ -124,22 +124,22 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let hours: f64 = args
         .get(1)
-        .and_then(|a| a.parse().ok())
+        .and_then(|argument| argument.parse().ok())
         .expect("usage: long_run <hours> [overlay]");
     let flag = |name: &str| {
         args.iter()
-            .position(|a| a == name)
-            .and_then(|i| args.get(i + 1))
+            .position(|argument| argument == name)
+            .and_then(|position| args.get(position + 1))
             .cloned()
     };
-    let report_s =
-        flag("--report-minutes").map_or(30.0, |m| m.parse::<f64>().unwrap()) * SECONDS_PER_MINUTE;
-    let mut rng = Rng(flag("--seed").map_or(DEFAULT_SEED, |s| s.parse().unwrap()));
+    let report_s = flag("--report-minutes").map_or(30.0, |minutes| minutes.parse::<f64>().unwrap())
+        * SECONDS_PER_MINUTE;
+    let mut rng = Rng(flag("--seed").map_or(DEFAULT_SEED, |seed| seed.parse().unwrap()));
     let mut config_json = serde_json::to_value(Config::default()).unwrap();
-    if let Some(overlay) = args.get(2).filter(|a| a.starts_with('{')) {
+    if let Some(overlay) = args.get(2).filter(|argument| argument.starts_with('{')) {
         let overlay: serde_json::Value = serde_json::from_str(overlay).unwrap();
-        for (k, v) in overlay.as_object().unwrap() {
-            config_json[k] = v.clone();
+        for (key, value) in overlay.as_object().unwrap() {
+            config_json[key] = value.clone();
         }
     }
     let config: Config = serde_json::from_value(config_json).unwrap();
@@ -156,13 +156,13 @@ fn main() {
     let mut wall = |wall_start: [f64; 2], wall_end: [f64; 2], rng: &mut Rng| {
         let length =
             ((wall_end[0] - wall_start[0]).powi(2) + (wall_end[1] - wall_start[1]).powi(2)).sqrt();
-        for i in 0..(length / WALL_POINT_SPACING_M) as usize {
-            let fraction = i as f64 * WALL_POINT_SPACING_M / length;
-            for h in 0..6 {
+        for point_index in 0..(length / WALL_POINT_SPACING_M) as usize {
+            let fraction = point_index as f64 * WALL_POINT_SPACING_M / length;
+            for height_level in 0..6 {
                 let wall_point = [
                     wall_start[0] + fraction * (wall_end[0] - wall_start[0]) + 0.05 * rng.normal(),
                     wall_start[1] + fraction * (wall_end[1] - wall_start[1]) + 0.05 * rng.normal(),
-                    h as f64 * 0.4,
+                    height_level as f64 * 0.4,
                 ];
                 world
                     .entry((
@@ -174,18 +174,18 @@ fn main() {
             }
         }
     };
-    for (a, b) in [
+    for (wall_start, wall_end) in [
         ([-6.0, -6.0], [46.0, -6.0]),
         ([46.0, -6.0], [46.0, 36.0]),
         ([46.0, 36.0], [-6.0, 36.0]),
         ([-6.0, 36.0], [-6.0, -6.0]),
     ] {
-        wall(a, b, &mut rng);
+        wall(wall_start, wall_end, &mut rng);
     }
     for _ in 0..40 {
-        let (x, y) = (rng.next() * 40.0, rng.next() * 30.0);
+        let (point_x, point_y) = (rng.next() * 40.0, rng.next() * 30.0);
         let (dx, dy) = (rng.normal() * 2.0, rng.normal() * 2.0);
-        wall([x, y], [x + dx, y + dy], &mut rng);
+        wall([point_x, point_y], [point_x + dx, point_y + dy], &mut rng);
     }
 
     let (speed, rate) = (0.6, 10.0);
@@ -230,13 +230,13 @@ fn main() {
         let cell = ((gt[0] / 5.0).floor() as i64, (gt[1] / 5.0).floor() as i64);
         for cx in -3..=3 {
             for cy in -3..=3 {
-                for p in world.get(&(cell.0 + cx, cell.1 + cy)).into_iter().flatten() {
-                    let (rx, ry) = (p[0] - gt[0], p[1] - gt[1]);
+                for point in world.get(&(cell.0 + cx, cell.1 + cy)).into_iter().flatten() {
+                    let (rx, ry) = (point[0] - gt[0], point[1] - gt[1]);
                     if rx.hypot(ry) < 15.0 && rng.next() < POINT_KEEP_PROBABILITY {
                         cloud.push([
                             (cos * rx + sin * ry + 0.01 * rng.normal()) as f32,
                             (-sin * rx + cos * ry + 0.01 * rng.normal()) as f32,
-                            (p[2] - 0.5) as f32,
+                            (point[2] - 0.5) as f32,
                         ]);
                     }
                 }
@@ -249,36 +249,39 @@ fn main() {
             pose,
         }) {
             keyframe_truth.push(gt);
-            let n = pgo.key_poses().len();
+            let keyframe_count = pgo.key_poses().len();
             // every 10th keyframe: a closure from truth onto the nearest older keyframe that still holds its cloud
-            if n.is_multiple_of(10) && n > 100 {
-                let here = keyframe_truth[n - 1];
-                let target = (0..n - 60)
-                    .filter(|&k| !pgo.key_poses().is_removed(k))
-                    .map(|k| {
+            if keyframe_count.is_multiple_of(10) && keyframe_count > 100 {
+                let here = keyframe_truth[keyframe_count - 1];
+                let target = (0..keyframe_count - 60)
+                    .filter(|&keyframe_id| !pgo.key_poses().is_removed(keyframe_id))
+                    .map(|keyframe_id| {
                         (
-                            ((keyframe_truth[k][0] - here[0])
-                                .hypot(keyframe_truth[k][1] - here[1])),
-                            k,
+                            ((keyframe_truth[keyframe_id][0] - here[0])
+                                .hypot(keyframe_truth[keyframe_id][1] - here[1])),
+                            keyframe_id,
                         )
                     })
-                    .filter(|&(d, _)| d < CLOSURE_MAX_DISTANCE_M)
-                    .min_by(|a, b| a.partial_cmp(b).unwrap());
+                    .filter(|&(distance, _)| distance < CLOSURE_MAX_DISTANCE_M)
+                    .min_by(|left, right| left.partial_cmp(right).unwrap());
                 if let Some((_, target)) = target {
                     // relative pose from truth (yaw only), source in the target's frame, plus ICP-sized noise
-                    let (t, s) = (keyframe_truth[target], here);
-                    let (t_yaw, s_yaw) = (t[2], s[2]);
-                    let (c, si) = (t_yaw.cos(), t_yaw.sin());
-                    let (rx, ry) = (s[0] - t[0], s[1] - t[1]);
+                    let (target_truth, source_truth) = (keyframe_truth[target], here);
+                    let (t_yaw, s_yaw) = (target_truth[2], source_truth[2]);
+                    let (cos_yaw, sin_yaw) = (t_yaw.cos(), t_yaw.sin());
+                    let (rx, ry) = (
+                        source_truth[0] - target_truth[0],
+                        source_truth[1] - target_truth[1],
+                    );
                     let outlier = rng.next() < OUTLIER_PROBABILITY;
                     let noise = if outlier { 3.0 } else { 0.02 };
                     pgo.commit_closure(
-                        n - 1,
+                        keyframe_count - 1,
                         target,
                         mat3::rot_z(s_yaw - t_yaw + CLOSURE_YAW_NOISE * rng.normal()),
                         [
-                            c * rx + si * ry + noise * rng.normal(),
-                            -si * rx + c * ry + noise * rng.normal(),
+                            cos_yaw * rx + sin_yaw * ry + noise * rng.normal(),
+                            -sin_yaw * rx + cos_yaw * ry + noise * rng.normal(),
                             0.0,
                         ],
                         CLOSURE_SCORE,
@@ -295,10 +298,12 @@ fn main() {
             let solves = &pgo.solve_records()[last_report.1..];
             let pressure = &pgo.pressure_calls()[last_report.2..];
             let stats = pgo.simplify_stats();
-            let mean = |v: &mut dyn Iterator<Item = f64>| {
-                let (s, c) = v.fold((0.0, 0usize), |(s, c), x| (s + x, c + 1));
-                if c > 0 {
-                    s / c as f64
+            let mean = |values: &mut dyn Iterator<Item = f64>| {
+                let (sum, count) = values.fold((0.0, 0usize), |(sum, count), value| {
+                    (sum + value, count + 1)
+                });
+                if count > 0 {
+                    sum / count as f64
                 } else {
                     f64::NAN
                 }
@@ -316,10 +321,10 @@ fn main() {
                 "rss_mb": rss,
                 "heap_mb": heap_mb(),
                 "solves": solves.len(),
-                "solve_mean_s": mean(&mut solves.iter().map(|s| s.2)),
-                "solve_max_s": solves.iter().map(|s| s.2).fold(f64::NAN, f64::max),
+                "solve_mean_s": mean(&mut solves.iter().map(|solve_record| solve_record.2)),
+                "solve_max_s": solves.iter().map(|solve_record| solve_record.2).fold(f64::NAN, f64::max),
                 "pressure_calls": pressure.len(),
-                "pressure_mean_ms": mean(&mut pressure.iter().map(|p| p.2 * 1e3)),
+                "pressure_mean_ms": mean(&mut pressure.iter().map(|pressure_record| pressure_record.2 * 1e3)),
                 "wall_s": started.elapsed().as_secs_f64(),
             });
             println!("{line}");
@@ -333,9 +338,10 @@ fn main() {
     pgo.finish();
     let keyframe_count = pgo.key_poses().len();
     let errors: Vec<f64> = (0..keyframe_count)
-        .map(|k| {
-            let position = pgo.key_poses().position(k);
-            (position[0] - keyframe_truth[k][0]).hypot(position[1] - keyframe_truth[k][1])
+        .map(|keyframe_id| {
+            let position = pgo.key_poses().position(keyframe_id);
+            (position[0] - keyframe_truth[keyframe_id][0])
+                .hypot(position[1] - keyframe_truth[keyframe_id][1])
         })
         .collect();
     let mut sorted = errors.clone();
@@ -346,10 +352,10 @@ fn main() {
             "final": true,
             "keyframes": keyframe_count,
             "nodes": pgo.simplify_stats().nodes,
-            "ate_rms_m": (errors.iter().map(|e| e * e).sum::<f64>() / keyframe_count as f64).sqrt(),
+            "ate_rms_m": (errors.iter().map(|error| error * error).sum::<f64>() / keyframe_count as f64).sqrt(),
             "ate_median_m": sorted[keyframe_count / 2],
             "ate_max_m": sorted[keyframe_count - 1],
-            "kept_closures": pgo.committed_closures().iter().filter(|c| c.gnc_weight > 0.5).count(),
+            "kept_closures": pgo.committed_closures().iter().filter(|closure| closure.gnc_weight > 0.5).count(),
             "peak_rss_mb": peak_rss,
             "peak_heap_mb": peak_heap,
             "wall_s": started.elapsed().as_secs_f64(),

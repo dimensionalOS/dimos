@@ -39,7 +39,7 @@ impl TimingRecord {
             "seconds": self.seconds,
             "measured_scans": self.measured_scans,
             "estimate_scans": self.estimate_raw_scans,
-            "inputs": self.inputs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
+            "inputs": self.inputs.iter().map(|(name, value)| (name.to_string(), serde_json::json!(value))).collect::<serde_json::Map<_, _>>(),
         })
     }
 }
@@ -250,7 +250,7 @@ impl GscPgo {
         let largest = |values: Vec<f64>| -> f64 {
             values
                 .into_iter()
-                .filter(|v| v.is_finite())
+                .filter(|value| value.is_finite())
                 .max_by(f64::total_cmp)
                 .unwrap_or(f64::NAN)
         };
@@ -381,7 +381,7 @@ impl GscPgo {
                 let ratios: Vec<f64> = self
                     .job_ratios
                     .iter()
-                    .filter(|(k, _)| *k == name)
+                    .filter(|(kind, _)| *kind == name)
                     .map(|&(_, ratio)| ratio)
                     .collect();
                 let count = ratios.len();

@@ -115,10 +115,10 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--event-dump" => event_dump = Some(PathBuf::from(value()?)),
             "--live" => live = true,
             "--neighbour-fits" => neighbour_fits = true,
-            "--until-s" => until_s = value()?.parse().map_err(|e| format!("{e}"))?,
-            "--start-s" => start_s = value()?.parse().map_err(|e| format!("{e}"))?,
+            "--until-s" => until_s = value()?.parse().map_err(|error| format!("{error}"))?,
+            "--start-s" => start_s = value()?.parse().map_err(|error| format!("{error}"))?,
             "--stationary-tail-s" => {
-                stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?
+                stationary_tail_s = value()?.parse().map_err(|error| format!("{error}"))?
             }
             "--keyframe-clouds" => keyframe_clouds = Some(PathBuf::from(value()?)),
             "--closure-candidates" => closure_candidates = Some(PathBuf::from(value()?)),
@@ -192,23 +192,45 @@ pub(crate) fn stated_odometry_error_estimate(odom_child_frame: &str) -> Option<[
     match odom_child_frame {
         // livox_frame: the Mid-360 frame name Point-LIO recordings like office555 use
         "mid360_link" | "livox_frame" => {
-            let c = PgoConfig::default();
+            let defaults = PgoConfig::default();
             Some([
                 [
-                    c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
-                    c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .xy_per_sqrt_m,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .xy_per_sqrt_rad,
                 ],
                 [
-                    c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
-                    c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .z_per_sqrt_m,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .z_per_sqrt_rad,
                 ],
                 [
-                    c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
-                    c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .yaw_per_sqrt_m,
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .yaw_per_sqrt_rad,
                 ],
                 [
-                    c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-                    c.robot_calibration
+                    defaults
+                        .robot_calibration
+                        .odometry_error_estimate
+                        .tilt_per_sqrt_m,
+                    defaults
+                        .robot_calibration
                         .odometry_error_estimate
                         .tilt_per_sqrt_rad,
                 ],
@@ -240,8 +262,9 @@ pub(crate) fn load_config(
 ) -> Result<EvalConfig, String> {
     let mut overlay = match path {
         Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|e| format!("{path:?}: {e}"))?;
-            serde_json::from_str(&text).map_err(|e| format!("config {path:?}: {e}"))?
+            let text =
+                std::fs::read_to_string(path).map_err(|error| format!("{path:?}: {error}"))?;
+            serde_json::from_str(&text).map_err(|error| format!("config {path:?}: {error}"))?
         }
         None => serde_json::Value::Object(Default::default()),
     };
@@ -284,7 +307,7 @@ pub(crate) fn load_config(
         None => {}
     }
     let mut config: EvalConfig =
-        serde_json::from_value(overlay).map_err(|e| format!("config: {e}"))?;
+        serde_json::from_value(overlay).map_err(|error| format!("config: {error}"))?;
     let error_estimate_scale = config.odometry_error_estimate_scale;
     let pgo_config = &mut config.pgo;
     for term in [
@@ -323,6 +346,9 @@ pub(crate) fn load_config(
     ] {
         *term *= error_estimate_scale;
     }
-    config.pgo.validate().map_err(|e| format!("config: {e}"))?;
+    config
+        .pgo
+        .validate()
+        .map_err(|error| format!("config: {error}"))?;
     Ok(config)
 }

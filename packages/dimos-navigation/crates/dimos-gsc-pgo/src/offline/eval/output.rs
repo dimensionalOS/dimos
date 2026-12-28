@@ -182,8 +182,8 @@ pub(crate) fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(f64::total_cmp);
     match values.len() {
         0 => f64::NAN,
-        n if n % 2 == 1 => values[n / 2],
-        n => (values[n / 2 - 1] + values[n / 2]) / 2.0,
+        count if count % 2 == 1 => values[count / 2],
+        count => (values[count / 2 - 1] + values[count / 2]) / 2.0,
     }
 }
 
@@ -209,15 +209,23 @@ impl Speed {
                 at("search") - at("icp") - at("extended_icp"),
             ),
         ]);
-        let times: Vec<f64> = pgo.key_poses().iter().map(|k| k.time).collect();
+        let times: Vec<f64> = pgo
+            .key_poses()
+            .iter()
+            .map(|keyframe| keyframe.time)
+            .collect();
         let (mut lag_keyframes, mut lag_s) = (Vec::new(), Vec::new());
         for &(keyframes, dispatched_at, seconds) in pgo.solve_records() {
             let done = dispatched_at + seconds;
-            let first = times.partition_point(|&t| t < done);
+            let first = times.partition_point(|&time| time < done);
             lag_keyframes.push(first.saturating_sub(keyframes - 1));
-            lag_s.push(times.get(first).map_or(seconds, |&t| t - dispatched_at));
+            lag_s.push(
+                times
+                    .get(first)
+                    .map_or(seconds, |&time| time - dispatched_at),
+            );
         }
-        let solve_s: Vec<f64> = pgo.solve_records().iter().map(|r| r.2).collect();
+        let solve_s: Vec<f64> = pgo.solve_records().iter().map(|record| record.2).collect();
         Speed {
             scan: Pace::of(scan, data_s),
             search_workers: Pace::of(search, data_s),
@@ -226,7 +234,7 @@ impl Speed {
             solves: solve_s.len(),
             solve_median_s: median(solve_s.clone()),
             solve_max_s: solve_s.iter().copied().fold(f64::NAN, f64::max),
-            lag_median_keyframes: median(lag_keyframes.iter().map(|&k| k as f64).collect()),
+            lag_median_keyframes: median(lag_keyframes.iter().map(|&lag| lag as f64).collect()),
             lag_max_keyframes: lag_keyframes.iter().copied().max().unwrap_or(0),
             lag_median_s: median(lag_s.clone()),
             lag_max_s: lag_s.iter().copied().fold(f64::NAN, f64::max),

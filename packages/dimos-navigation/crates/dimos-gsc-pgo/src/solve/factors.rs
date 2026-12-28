@@ -103,12 +103,18 @@ impl GscPgo {
                 let lever = mat3::add(&mount, &gap.translation);
                 // the gap's odometry error estimate in the map frame: its shift moves the sensor, its turn swings the mount
                 let swing = mat3::skew(&mount);
-                let gap_covariance: Mat3 = std::array::from_fn(|i| {
-                    std::array::from_fn(|j| {
+                let gap_covariance: Mat3 = std::array::from_fn(|row| {
+                    std::array::from_fn(|col| {
                         (0..3)
-                            .map(|c| swing[i][c] * gap.turn_variances[c] * swing[j][c])
+                            .map(|axis| {
+                                swing[row][axis] * gap.turn_variances[axis] * swing[col][axis]
+                            })
                             .sum::<f64>()
-                            + if i == j { gap.shift_variances[i] } else { 0.0 }
+                            + if row == col {
+                                gap.shift_variances[row]
+                            } else {
+                                0.0
+                            }
                     })
                 });
                 let to_map = self.key_poses.get(gap.keyframe).rotation_global;
@@ -129,7 +135,7 @@ impl GscPgo {
     /// The keyframe nearest `time`: the first for a time before it, the newest for a time after it; None without keyframes.
     pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<usize> {
         let keyframe_count = self.key_poses.len();
-        let time_of = |k: usize| self.key_poses.fixed(k).time;
+        let time_of = |keyframe: usize| self.key_poses.fixed(keyframe).time;
         if keyframe_count == 0 {
             return None;
         }
@@ -169,20 +175,20 @@ impl GscPgo {
         };
         self.world_positions_waiting
             .iter()
-            .any(|&i| self.world_positions[i].0 <= newest)
+            .any(|&index| self.world_positions[index].0 <= newest)
             || self
                 .landmark_sightings_waiting
                 .iter()
-                .any(|&i| self.landmark_sightings[i].0 <= newest)
+                .any(|&index| self.landmark_sightings[index].0 <= newest)
     }
     /// The fixes and sightings newer than the newest scan, which a solve now leaves out (`waiting_measurement_ready`).
     pub(crate) fn note_waiting_measurements(&mut self) {
         let newest = self.newest_odometry_time().unwrap_or(f64::NEG_INFINITY);
         self.world_positions_waiting = (0..self.world_positions.len())
-            .filter(|&i| self.world_positions[i].0 > newest)
+            .filter(|&index| self.world_positions[index].0 > newest)
             .collect();
         self.landmark_sightings_waiting = (0..self.landmark_sightings.len())
-            .filter(|&i| self.landmark_sightings[i].0 > newest)
+            .filter(|&index| self.landmark_sightings[index].0 > newest)
             .collect();
     }
     /// The raw odometry pose (rotation, translation) at `time`, interpolated between the scans around it; None outside them.
@@ -238,7 +244,7 @@ impl GscPgo {
             .copied()
             .unwrap_or(mat3::identity());
         // its error estimate as an odometry edge's
-        let [xy, z, yaw, tilt_variance] = crate::solve::edges::motion_variances(
+        let [xy, z_variance, yaw, tilt_variance] = crate::solve::edges::motion_variances(
             &self.config,
             mat3::norm(&translation),
             mat3::angular_distance(&keyframe_rotation, &rotation_at),
@@ -249,7 +255,7 @@ impl GscPgo {
             translation: mat3::mat_vec(&tilt, &translation),
             tilt,
             turn_variances: [tilt_variance, tilt_variance, yaw],
-            shift_variances: [xy, xy, z],
+            shift_variances: [xy, xy, z_variance],
         })
     }
     /// A body-frame sighting at `time` carried to its nearest keyframe through the odometry between them, plus that odometry's error estimate.
@@ -272,24 +278,27 @@ impl GscPgo {
         let measured_back = mat3::transpose(&rotation);
         let swing = mat3::skew(&offset);
         let turn_jacobian: [[f64; 3]; 6] = std::array::from_fn(|row| {
-            std::array::from_fn(|c| {
+            std::array::from_fn(|axis| {
                 if row < 3 {
-                    measured_back[row][c]
+                    measured_back[row][axis]
                 } else {
-                    -swing[row - 3][c]
+                    -swing[row - 3][axis]
                 }
             })
         });
         let mut covariance = crate::solve::landmarks::known_inverse(&information);
-        let known: [bool; 6] = std::array::from_fn(|i| covariance[i][i] > 0.0);
-        for i in (0..6).filter(|&i| known[i]) {
-            for j in (0..6).filter(|&j| known[j]) {
-                covariance[i][j] += (0..3)
-                    .map(|c| turn_jacobian[i][c] * turn_variances[c] * turn_jacobian[j][c])
+        let known: [bool; 6] =
+            std::array::from_fn(|component| covariance[component][component] > 0.0);
+        for row in (0..6).filter(|&row| known[row]) {
+            for col in (0..6).filter(|&col| known[col]) {
+                covariance[row][col] += (0..3)
+                    .map(|axis| {
+                        turn_jacobian[row][axis] * turn_variances[axis] * turn_jacobian[col][axis]
+                    })
                     .sum::<f64>();
             }
-            if i >= 3 {
-                covariance[i][i] += shift_variances[i - 3];
+            if row >= 3 {
+                covariance[row][row] += shift_variances[row - 3];
             }
         }
         Some((
@@ -309,10 +318,13 @@ impl GscPgo {
                 |&(time, id, rotation, position, information, inlier_probability)| {
                     let (keyframe, rotation, position, information) =
                         self.sighting_from_keyframe(time, &rotation, &position, &information)?;
-                    let landmark = ids.iter().position(|&i| i == id).unwrap_or_else(|| {
-                        ids.push(id);
-                        ids.len() - 1
-                    });
+                    let landmark = ids
+                        .iter()
+                        .position(|&existing_id| existing_id == id)
+                        .unwrap_or_else(|| {
+                            ids.push(id);
+                            ids.len() - 1
+                        });
                     Some(LandmarkSighting {
                         keyframe,
                         landmark,
@@ -337,14 +349,16 @@ impl GscPgo {
         // group agreement outweighs one sighting's chi-square against the odometry error estimate, which can be wrong
         let sightings: Vec<LandmarkSighting> = sightings
             .into_iter()
-            .map(|s| {
-                if agreeing.contains(&s.landmark) && !inconsistent.contains_key(&s.landmark) {
+            .map(|sighting| {
+                if agreeing.contains(&sighting.landmark)
+                    && !inconsistent.contains_key(&sighting.landmark)
+                {
                     LandmarkSighting {
                         inlier_probability: 1.0,
-                        ..s
+                        ..sighting
                     }
                 } else {
-                    s
+                    sighting
                 }
             })
             .collect();
@@ -360,14 +374,20 @@ impl GscPgo {
         let mut kept_ids: Vec<u64> = Vec::new();
         let sightings = sightings
             .into_iter()
-            .filter(|s| !inconsistent.contains_key(&s.landmark))
-            .map(|s| {
-                let id = ids[s.landmark];
-                let landmark = kept_ids.iter().position(|&i| i == id).unwrap_or_else(|| {
-                    kept_ids.push(id);
-                    kept_ids.len() - 1
-                });
-                LandmarkSighting { landmark, ..s }
+            .filter(|sighting| !inconsistent.contains_key(&sighting.landmark))
+            .map(|sighting| {
+                let id = ids[sighting.landmark];
+                let landmark = kept_ids
+                    .iter()
+                    .position(|&existing_id| existing_id == id)
+                    .unwrap_or_else(|| {
+                        kept_ids.push(id);
+                        kept_ids.len() - 1
+                    });
+                LandmarkSighting {
+                    landmark,
+                    ..sighting
+                }
             })
             .collect();
         (sightings, kept_ids)
@@ -384,41 +404,43 @@ impl GscPgo {
         // each sighting where it puts its landmark on the current map, that position's covariance, its inlier probability
         let mut placed: Vec<PlacedLandmark> = sightings
             .iter()
-            .filter_map(|s| {
-                let full = crate::solve::landmarks::known_inverse(&s.information);
+            .filter_map(|sighting| {
+                let full = crate::solve::landmarks::known_inverse(&sighting.information);
                 let covariance: Mat3 =
-                    std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
-                if (0..3).any(|i| covariance[i][i] <= 0.0) {
+                    std::array::from_fn(|row| std::array::from_fn(|col| full[3 + row][3 + col]));
+                if (0..3).any(|axis| covariance[axis][axis] <= 0.0) {
                     return None;
                 }
-                let rotation = self.key_poses.get(s.keyframe).rotation_global;
+                let rotation = self.key_poses.get(sighting.keyframe).rotation_global;
                 Some(PlacedLandmark {
-                    landmark: s.landmark,
-                    keyframe: s.keyframe,
+                    landmark: sighting.landmark,
+                    keyframe: sighting.keyframe,
                     world: mat3::add(
-                        &self.key_poses.position(s.keyframe),
-                        &mat3::mat_vec(&rotation, &s.position),
+                        &self.key_poses.position(sighting.keyframe),
+                        &mat3::mat_vec(&rotation, &sighting.position),
                     ),
                     covariance: mat3::mat_mul(
                         &mat3::mat_mul(&rotation, &covariance),
                         &mat3::transpose(&rotation),
                     ),
                     inlier_probability: crate::solve::landmarks::inlier_probability_or(
-                        s.inlier_probability,
+                        sighting.inlier_probability,
                         default_probability,
                     ),
                 })
             })
             .collect();
-        placed.sort_by_key(|p| p.keyframe);
+        placed.sort_by_key(|placed_landmark| placed_landmark.keyframe);
         // a visit: sightings each within the target submap's half range of keyframes of the one before (as `landmark_proposal`)
         let half_range = self.config.target_half_range(1);
         let mut visits: Vec<&[PlacedLandmark]> = Vec::new();
         let mut start = 0;
-        for i in 1..=placed.len() {
-            if i == placed.len() || placed[i].keyframe > placed[i - 1].keyframe + half_range {
-                visits.push(&placed[start..i]);
-                start = i;
+        for index in 1..=placed.len() {
+            if index == placed.len()
+                || placed[index].keyframe > placed[index - 1].keyframe + half_range
+            {
+                visits.push(&placed[start..index]);
+                start = index;
             }
         }
         let mut inconsistent = std::collections::BTreeMap::new();
@@ -451,11 +473,16 @@ impl GscPgo {
                         None,
                     )
                 });
-                for (a, b) in (0..seen.len()).flat_map(|a| (a + 1..seen.len()).map(move |b| (a, b)))
-                {
-                    let (first, second) = (seen[a], seen[b]);
-                    let p = first.inlier_probability.min(second.inlier_probability);
-                    let cutoff = crate::solve::landmarks::inlier_cutoff(1.0 - (1.0 - p) / pairs, 3);
+                for (first_index, second_index) in (0..seen.len()).flat_map(|first_index| {
+                    (first_index + 1..seen.len())
+                        .map(move |second_index| (first_index, second_index))
+                }) {
+                    let (first, second) = (seen[first_index], seen[second_index]);
+                    let probability = first.inlier_probability.min(second.inlier_probability);
+                    let cutoff = crate::solve::landmarks::inlier_cutoff(
+                        1.0 - (1.0 - probability) / pairs,
+                        3,
+                    );
                     let drift = crate::loop_overlap::odometry_covariance(
                         sums,
                         first.keyframe,
@@ -491,12 +518,12 @@ pub(crate) struct PlacedLandmark {
     inlier_probability: f64,
 }
 
-/// `v^T m^-1 v`; infinite for a singular `m`.
-fn squared_mahalanobis(v: &Vec3, m: &Mat3) -> f64 {
-    match mat3::inverse(m) {
+/// `offset^T covariance^-1 offset`; infinite for a singular `covariance`.
+fn squared_mahalanobis(offset: &Vec3, covariance: &Mat3) -> f64 {
+    match mat3::inverse(covariance) {
         Some(back) => {
-            let scaled = mat3::mat_vec(&back, v);
-            (0..3).map(|i| v[i] * scaled[i]).sum()
+            let scaled = mat3::mat_vec(&back, offset);
+            (0..3).map(|axis| offset[axis] * scaled[axis]).sum()
         }
         None => f64::INFINITY,
     }
@@ -506,14 +533,20 @@ fn squared_mahalanobis(v: &Vec3, m: &Mat3) -> f64 {
 fn common_drift(before: &[Vec3], after: &[Vec3]) -> (Mat3, Vec3) {
     let count = before.len() as f64;
     let mean = |points: &[Vec3]| -> Vec3 {
-        std::array::from_fn(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / count)
+        std::array::from_fn(|axis| points.iter().map(|point| point[axis]).sum::<f64>() / count)
     };
     let (centre_before, centre_after) = (mean(before), mean(after));
     // the turn: 2D Procrustes on the centred xy (none from a single landmark)
     let (mut cross, mut dot) = (0.0, 0.0);
-    for (b, a) in before.iter().zip(after) {
-        let (bx, by) = (b[0] - centre_before[0], b[1] - centre_before[1]);
-        let (ax, ay) = (a[0] - centre_after[0], a[1] - centre_after[1]);
+    for (before_point, after_point) in before.iter().zip(after) {
+        let (bx, by) = (
+            before_point[0] - centre_before[0],
+            before_point[1] - centre_before[1],
+        );
+        let (ax, ay) = (
+            after_point[0] - centre_after[0],
+            after_point[1] - centre_after[1],
+        );
         cross += bx * ay - by * ax;
         dot += bx * ax + by * ay;
     }
@@ -542,27 +575,33 @@ fn judge_across_visits(
                 .map(|(landmark, seen)| {
                     let count = seen.len() as f64;
                     let world = std::array::from_fn(|axis| {
-                        seen.iter().map(|s| s.world[axis]).sum::<f64>() / count
+                        seen.iter()
+                            .map(|sighting| sighting.world[axis])
+                            .sum::<f64>()
+                            / count
                     });
-                    let covariance = std::array::from_fn(|i| {
-                        std::array::from_fn(|j| {
-                            seen.iter().map(|s| s.covariance[i][j]).sum::<f64>() / count
+                    let covariance = std::array::from_fn(|row| {
+                        std::array::from_fn(|col| {
+                            seen.iter()
+                                .map(|sighting| sighting.covariance[row][col])
+                                .sum::<f64>()
+                                / count
                         })
                     });
-                    let p = seen
+                    let probability = seen
                         .iter()
-                        .map(|s| s.inlier_probability)
+                        .map(|sighting| sighting.inlier_probability)
                         .fold(1.0, f64::min);
-                    (landmark, (world, covariance, p, seen[0].keyframe))
+                    (landmark, (world, covariance, probability, seen[0].keyframe))
                 })
                 .collect()
         })
         .collect();
-    for (a, before) in summaries.iter().enumerate() {
-        for after in &summaries[a + 1..] {
+    for (visit_index, before) in summaries.iter().enumerate() {
+        for after in &summaries[visit_index + 1..] {
             let mut common: Vec<usize> = before
                 .keys()
-                .filter(|l| after.contains_key(l))
+                .filter(|landmark| after.contains_key(landmark))
                 .copied()
                 .collect();
             let tests = common.len() as f64;
@@ -571,24 +610,33 @@ fn judge_across_visits(
                 let worst = common
                     .iter()
                     .map(|&landmark| {
-                        let others: Vec<usize> =
-                            common.iter().copied().filter(|&o| o != landmark).collect();
+                        let others: Vec<usize> = common
+                            .iter()
+                            .copied()
+                            .filter(|&other_landmark| other_landmark != landmark)
+                            .collect();
                         let positions = |side: &std::collections::BTreeMap<
                             usize,
                             (Vec3, Mat3, f64, usize),
                         >|
                          -> Vec<Vec3> {
-                            others.iter().map(|o| side[o].0).collect()
+                            others
+                                .iter()
+                                .map(|other_landmark| side[other_landmark].0)
+                                .collect()
                         };
                         let (turn, shift) = common_drift(&positions(before), &positions(after));
                         let (from, to) = (&before[&landmark], &after[&landmark]);
                         let predicted = mat3::add(&mat3::mat_vec(&turn, &from.0), &shift);
                         // its own two covariances, plus the fit's: the others' mean pair covariance over their count
-                        let fit: Mat3 = std::array::from_fn(|i| {
-                            std::array::from_fn(|j| {
+                        let fit: Mat3 = std::array::from_fn(|row| {
+                            std::array::from_fn(|col| {
                                 others
                                     .iter()
-                                    .map(|o| before[o].1[i][j] + after[o].1[i][j])
+                                    .map(|other_landmark| {
+                                        before[other_landmark].1[row][col]
+                                            + after[other_landmark].1[row][col]
+                                    })
                                     .sum::<f64>()
                                     / (others.len() * others.len()) as f64
                             })
@@ -598,12 +646,17 @@ fn judge_across_visits(
                         let covariance = mat3::add_mat(&mat3::add_mat(&turned, &to.1), &fit);
                         let off = mat3::sub(&to.0, &predicted);
                         let squared = squared_mahalanobis(&off, &covariance);
-                        let p = from.2.min(to.2);
-                        let cutoff =
-                            crate::solve::landmarks::inlier_cutoff(1.0 - (1.0 - p) / tests, 3);
+                        let probability = from.2.min(to.2);
+                        let cutoff = crate::solve::landmarks::inlier_cutoff(
+                            1.0 - (1.0 - probability) / tests,
+                            3,
+                        );
                         (landmark, squared, cutoff, mat3::norm(&off), from.3, to.3)
                     })
-                    .max_by(|x, y| (x.1 / x.2).total_cmp(&(y.1 / y.2)))
+                    .max_by(|candidate, other_candidate| {
+                        (candidate.1 / candidate.2)
+                            .total_cmp(&(other_candidate.1 / other_candidate.2))
+                    })
                     .expect("three or more");
                 let (landmark, squared, cutoff, apart, first, second) = worst;
                 if squared <= cutoff {
@@ -617,7 +670,7 @@ fn judge_across_visits(
                         common.len() - 1
                     )
                 });
-                common.retain(|&l| l != landmark);
+                common.retain(|&remaining_landmark| remaining_landmark != landmark);
             }
         }
     }
@@ -658,7 +711,11 @@ mod tests {
             }
         }
         // halfway between two keyframes, and between two scans
-        let keyframe_times: Vec<f64> = pgo.key_poses().iter().map(|k| k.time).collect();
+        let keyframe_times: Vec<f64> = pgo
+            .key_poses()
+            .iter()
+            .map(|keyframe| keyframe.time)
+            .collect();
         assert!(keyframe_times.len() > 4, "{keyframe_times:?}");
         let seen_at = (keyframe_times[2] + keyframe_times[3]) / 2.0 + 0.03;
         let tag = [6.0, 2.0, 0.5];
@@ -722,7 +779,11 @@ mod tests {
                 pose,
             });
         }
-        let keyframe_times: Vec<f64> = pgo.key_poses().iter().map(|k| k.time).collect();
+        let keyframe_times: Vec<f64> = pgo
+            .key_poses()
+            .iter()
+            .map(|keyframe| keyframe.time)
+            .collect();
         let fixed_at = (keyframe_times[2] + keyframe_times[3]) / 2.0 + 0.03;
         let antenna = [-0.3, 0.2, 0.4];
         let (rotation, translation) = pose_at(fixed_at);
@@ -748,8 +809,8 @@ mod tests {
         assert!(error < 1e-9, "prior places the antenna {error} m off");
         assert!(old_error > fix_variance.sqrt(), "old {old_error}");
         // only the gap's odometry error estimate on top of the fix's own
-        assert!((0..3).all(|i| prior.covariance[i][i] >= fix_variance));
-        assert!((0..3).all(|i| prior.covariance[i][i] < fix_variance * 1.5));
+        assert!((0..3).all(|axis| prior.covariance[axis][axis] >= fix_variance));
+        assert!((0..3).all(|axis| prior.covariance[axis][axis] < fix_variance * 1.5));
     }
 
     /// The robot stops after its newest keyframe and sees a tag: a solve places it from that keyframe at once, and a later keyframe keeps it there.
@@ -954,7 +1015,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![moved]
         );
-        let solved: Vec<u64> = pgo.landmarks().iter().map(|l| l.0).collect();
+        let solved: Vec<u64> = pgo.landmarks().iter().map(|landmark| landmark.0).collect();
         assert_eq!(solved, vec![0, 1, 2, 3, 5, 6]);
         let last = pgo.key_poses().last().unwrap();
         let error = mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1));
@@ -973,19 +1034,26 @@ mod tests {
             let along = time - 20.0 * side as f64;
             let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
             let heading = side as f64 * std::f64::consts::FRAC_PI_2;
-            let (c, s) = (heading.cos(), heading.sin());
-            let [x, y] = corners[side];
-            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+            let (cos_heading, sin_heading) = (heading.cos(), heading.sin());
+            let [corner_x, corner_y] = corners[side];
+            (
+                mat3::rot_z(heading),
+                [
+                    corner_x + cos_heading * along,
+                    corner_y + sin_heading * along,
+                    0.0,
+                ],
+            )
         };
         let drift = |time: f64| [time, 0.0, 0.0];
         // stated odometry sd 9 m over the loop: 80 m is far past the default cutoff, so GNC drops an unmarked tag
-        let end_error = |p: f64| {
+        let end_error = |probability: f64| {
             let tags = [0.3, 79.9].map(|time| TagSeen {
                 time,
                 id: 9,
                 tag: [-3.0, 1.0, 0.5],
                 sd: 2.0,
-                p,
+                p: probability,
             });
             let pgo = drive(truth, drift, 1.0, 80.0, &tags);
             let last = pgo.key_poses().last().unwrap();
@@ -1008,9 +1076,16 @@ mod tests {
             let along = time - 20.0 * side as f64;
             let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
             let heading = side as f64 * std::f64::consts::FRAC_PI_2;
-            let (c, s) = (heading.cos(), heading.sin());
-            let [x, y] = corners[side];
-            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+            let (cos_heading, sin_heading) = (heading.cos(), heading.sin());
+            let [corner_x, corner_y] = corners[side];
+            (
+                mat3::rot_z(heading),
+                [
+                    corner_x + cos_heading * along,
+                    corner_y + sin_heading * along,
+                    0.0,
+                ],
+            )
         };
         // the drift turns the end too, so the board's tags shift and rotate together
         let drift = |time: f64| [time, 0.1 * time, 0.0];
@@ -1047,8 +1122,14 @@ mod tests {
             (2.0, mat3::identity(), [1.0, 0.0, 0.0]),
         ];
         pgo.scan_odometry = vec![vec![(3.0, mat3::identity(), [3.0, 0.0, 0.0])]];
-        assert_eq!(pgo.odometry_at(1.5).map(|o| o.1), Some([0.5, 0.0, 0.0]));
-        assert_eq!(pgo.odometry_at(2.5).map(|o| o.1), Some([2.0, 0.0, 0.0]));
+        assert_eq!(
+            pgo.odometry_at(1.5).map(|odometry| odometry.1),
+            Some([0.5, 0.0, 0.0])
+        );
+        assert_eq!(
+            pgo.odometry_at(2.5).map(|odometry| odometry.1),
+            Some([2.0, 0.0, 0.0])
+        );
         assert!(pgo.odometry_at(0.5).is_none());
     }
 
@@ -1060,9 +1141,16 @@ mod tests {
             let along = time - 20.0 * side as f64;
             let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
             let heading = side as f64 * std::f64::consts::FRAC_PI_2;
-            let (c, s) = (heading.cos(), heading.sin());
-            let [x, y] = corners[side];
-            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+            let (cos_heading, sin_heading) = (heading.cos(), heading.sin());
+            let [corner_x, corner_y] = corners[side];
+            (
+                mat3::rot_z(heading),
+                [
+                    corner_x + cos_heading * along,
+                    corner_y + sin_heading * along,
+                    0.0,
+                ],
+            )
         };
         let drift = |time: f64| [0.96 * time, 0.0, 0.0];
         let board = |id: u64| [-2.0, id as f64 * 0.3 - 1.5, 0.5];
@@ -1104,9 +1192,9 @@ mod tests {
             ..Config::default()
         });
         pgo.set_wait_for_due_jobs(true);
-        for k in 0..20 {
-            let mut pose = PoseWithTime::new(mat3::identity(), [k as f64, 0.0, 0.0]);
-            pose.set_time(k, 0);
+        for scan in 0..20 {
+            let mut pose = PoseWithTime::new(mat3::identity(), [scan as f64, 0.0, 0.0]);
+            pose.set_time(scan, 0);
             pgo.add_key_pose(&CloudWithPose {
                 cloud: None::<Arc<Vec<[f32; 3]>>>,
                 pose,

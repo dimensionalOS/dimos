@@ -345,8 +345,8 @@ impl ClosureEdgeEvent {
                 [f64::NAN; 3]
             }
         };
-        for v in at(self.source_id).into_iter().chain(at(self.target_id)) {
-            data.extend_from_slice(&(v as f32).to_le_bytes());
+        for coordinate in at(self.source_id).into_iter().chain(at(self.target_id)) {
+            data.extend_from_slice(&(coordinate as f32).to_le_bytes());
         }
         data.extend_from_slice(&(self.source_id as u32).to_le_bytes());
         data.extend_from_slice(&(self.target_id as u32).to_le_bytes());
@@ -360,16 +360,16 @@ impl ClosureEdgeEvent {
 impl GscPgo {
     /// Cumulative wall seconds per stage: submaps, ICP, extended ICP, pose-graph solves.
     pub fn stage_seconds(&self) -> [(&'static str, f64); 8] {
-        let t = &self.timing;
+        let timing = &self.timing;
         [
-            ("scan", t.scan_s),
-            ("pressure", t.pressure_s),
-            ("propose", t.propose_s),
-            ("search", t.search_s),
-            ("submap", t.submap_s),
-            ("icp", t.icp_s),
-            ("extended_icp", t.extended_icp_s),
-            ("solve", t.solve_s),
+            ("scan", timing.scan_s),
+            ("pressure", timing.pressure_s),
+            ("propose", timing.propose_s),
+            ("search", timing.search_s),
+            ("submap", timing.submap_s),
+            ("icp", timing.icp_s),
+            ("extended_icp", timing.extended_icp_s),
+            ("solve", timing.solve_s),
         ]
     }
     /// Per finished solve: the keyframes it was dispatched over, its newest keyframe's time, and its seconds.
@@ -387,7 +387,9 @@ impl GscPgo {
         &self.closure_edge_events
     }
     fn newest_keyframe_time(&self) -> f64 {
-        self.key_poses.last().map_or(f64::NAN, |k| k.time)
+        self.key_poses
+            .last()
+            .map_or(f64::NAN, |keyframe| keyframe.time)
     }
     /// An event's data time: in fast mode work lands between keyframes, so the newer of the newest scan and keyframe.
     fn event_time(&self) -> f64 {
