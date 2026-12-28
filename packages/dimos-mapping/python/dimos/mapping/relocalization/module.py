@@ -261,7 +261,9 @@ class PremapModule(Module):
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
         """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
         tolerance = self.config.scan_tf_tolerance_s
-        if scan.ts is not None and not self._has_pose_since(scan):
+        # the pose closest to its stamp, from both sides
+        to_live = self.tfbuffer.get(self._live_frame, scan.frame_id, scan.ts, tolerance, warn=False)
+        if scan.ts is not None and not self._has_pose_since(scan, to_live):
             # A scan can land before its pose: wait (woken by tf arrivals, up to the tolerance) for one in [stamp, stamp + tolerance]
             middle = scan.ts + tolerance / 2
             self.tfbuffer.get(
@@ -273,16 +275,20 @@ class PremapModule(Module):
                 forward_tolerance=tolerance,
                 warn=False,
             )
-        # then the pose closest to its stamp, from both sides
-        to_live = self.tfbuffer.get(self._live_frame, scan.frame_id, scan.ts, tolerance, warn=False)
+            to_live = self.tfbuffer.get(
+                self._live_frame, scan.frame_id, scan.ts, tolerance, warn=False
+            )
         if to_live is None:
             logger.warning(
                 f"scan skipped: no transform from {scan.frame_id!r} to {self._live_frame!r} at its stamp"
             )
         return to_live
 
-    def _has_pose_since(self, scan: PointCloud2) -> bool:
-        """Whether tf already holds a pose at or after *scan*'s stamp (no later one can land closer, so there's nothing to wait for)."""
+    def _has_pose_since(self, scan: PointCloud2, at_stamp: Transform | None) -> bool:
+        """Whether every link to *scan*'s frame already has a pose near its stamp and tf has moved past it, so waiting can't find a closer one."""
+        if at_stamp is None:
+            # some link (a mount, say) has nothing near the stamp yet, however fresh the others are
+            return False
         latest = self.tfbuffer.get(self._live_frame, scan.frame_id, warn=False)
         return latest is not None and latest.ts >= scan.ts
 

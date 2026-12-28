@@ -686,7 +686,7 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     assert placed.points_f32().tolist() == [[3, 0, 0]]
 
 
-def _waits_for_pose(module, scan_ts, poses, late_pose):
+def _waits_for_pose(module, scan_ts, poses, late_pose, frame_id="base_link"):
     """Place a scan at *scan_ts* with *poses* buffered; *late_pose* arrives the moment the lookup would wait. Returns (placed x, each wait's result: whether the late pose ended it)."""
     from dimos.protocol.tf.tf import MultiTBuffer
 
@@ -707,7 +707,7 @@ def _waits_for_pose(module, scan_ts, poses, late_pose):
     m._tf = DeliverOnWait()
     m._tf.receive_transform(*poses)
     scan = PointCloud2.from_numpy(
-        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=scan_ts
+        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id=frame_id, timestamp=scan_ts
     )
     placed = m._place_scan(scan)
     return placed.points_f32().tolist()[0][0], waits
@@ -752,6 +752,20 @@ def test_a_scan_across_a_tf_gap_takes_the_closest_pose_without_waiting(module):
     )
     assert waits == []
     assert placed_x == 0.0
+
+
+def test_a_scan_whose_mount_lands_late_waits_for_it_despite_fresh_odometry(module):
+    # odometry is past the stamp, but the lidar's mount has nothing near it until it lands
+    mount = dict(frame_id="base_link", child_frame_id="front_lidar")
+    placed_x, waits = _waits_for_pose(
+        module,
+        100.0,
+        [_pose(1.0, 100.0), _pose(2.0, 100.25), Transform(ts=99.0, **mount)],
+        late_pose=Transform(ts=100.0, **mount),
+        frame_id="front_lidar",
+    )
+    assert waits == [True]
+    assert placed_x == 1.0
 
 
 def test_clouds_without_a_transform_are_skipped(module):
