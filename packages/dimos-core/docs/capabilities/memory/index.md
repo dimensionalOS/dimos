@@ -215,3 +215,17 @@ plot_mosaic(matches.map(lambda obs: obs.data).to_list(), "assets/grid.png")
 ![output](assets/grid.png)
 
 For live cameras, [`SemanticSearch`](/packages/dimos-models/python/dimos/memory/semantic_search.py) indexes incoming frames. To ask about the current view instead, see [Visual questions on a Unitree Go2](/packages/dimos-agents/docs/capabilities/agents/vision.md).
+
+To find a moment in camera recordings, describe it in the search field of the
+[Recordings app](https://github.com/dimensionalOS/dim-recordings). The app runs
+`dimos mem ask --index FILE.sqlite --stdio`, which needs `dimos-models`, and sends it one JSON
+request per line. Each gets one line back:
+
+| Request | Answer |
+|---|---|
+| `{"plan": [KEY]}` | How many pictures of each recording are indexed, and whether it's complete |
+| `{"key": KEY, "offset": 0, "frames": [[TIME, PICTURE]], "complete": true}` | `{}` once they are indexed. `PICTURE` is a base64-encoded image file |
+| `{"keys": [KEY], "question": "a guitar", "offset": 0}` | Up to 24 moments as `key` and `ts`, closest first |
+
+`KEY` is any name for one camera of one recording. You get the closest pictures even if the robot
+never saw a guitar. A request that fails gets an `error`, and the worker goes on.

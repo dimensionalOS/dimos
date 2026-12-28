@@ -34,6 +34,7 @@ class Search:
     ):
         self.model = store.model
         self.keys = keys
+        self.recordings = recordings
         rows: list[tuple[str, float, int]] = []
         for key in keys:
             # One row per exact image per recording, even for hours of identical frames.

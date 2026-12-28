@@ -122,6 +122,8 @@ class CameraIndex:
                     try:
                         with PILImage.open(BytesIO(data)) as picture:
                             pixels = np.asarray(picture.convert("RGB"))
+                    except MemoryError:
+                        raise  # The picture is fine. Take the batch back and let it be retried.
                     except Exception:
                         # Pillow can also raise SyntaxError while reading a later PNG chunk.
                         continue
@@ -155,9 +157,10 @@ class CameraIndex:
         self, keys: list[str], question: str, offset: int, recordings: dict[str, str] | None = None
     ) -> dict[str, Any]:
         self.check_model()
-        if self.search is None or self.search.keys != keys:
-            self.search = Search(self, keys, recordings)
-        return self.search.ask(question, offset)
+        cached = self.search
+        if cached is None or (cached.keys, cached.recordings) != (keys, recordings):
+            cached = self.search = Search(self, keys, recordings)
+        return cached.ask(question, offset)
 
 
 def cached_clip() -> Path | None:
@@ -166,7 +169,13 @@ def cached_clip() -> Path | None:
         path = try_to_load_from_cache(MODEL, file)
         if isinstance(path, str):
             folder = Path(path).parent
-            required = ("config.json", "preprocessor_config.json", "vocab.json", "merges.txt")
+            required = (
+                "config.json",
+                "preprocessor_config.json",
+                "tokenizer_config.json",
+                "vocab.json",
+                "merges.txt",
+            )
             if all((folder / part).is_file() for part in required):
                 return folder
     return None

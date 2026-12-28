@@ -23,9 +23,12 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 import pytest
+import torch
+from typer.testing import CliRunner
 
 from dimos.memory.camera_index import CameraIndex, checkpoint_id, run
 from dimos.memory.camera_search import CENTER, FULL
+from dimos.memory.cli.app import mem_app
 from dimos.memory.type.embedding import Embedding
 from dimos.memory.utils.sqlite import open_disposable_sqlite_connection
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
@@ -36,6 +39,14 @@ def picture(color: str) -> str:
     data = BytesIO()
     Image.new("RGB", (8, 16), color).save(data, format="JPEG")
     return b64encode(data.getvalue()).decode()
+
+
+@pytest.fixture(autouse=True)
+def keep_torch_threads():
+    # run() limits them, which is meant for a process of its own.
+    threads = torch.get_num_threads()
+    yield
+    torch.set_num_threads(threads)
 
 
 @contextmanager
@@ -106,8 +117,20 @@ def test_first_batch_rollback_can_retry_in_same_worker(tmp_path):
         index.append("depth", 0, [(30, ""), (31, "AAAA")], True)
         assert index.plan(["left", "right", "depth"])["empty"] == ["depth"]
         model.embed_text.return_value = vector
-        page = index.ask(["left", "right"], "red", 0, {"left": "one", "right": "one"})
-        assert page["hits"][0]["others"] == 0
+        for right, others in (("one", 0), ("two", 1)):
+            page = index.ask(["left", "right"], "red", 0, {"left": "one", "right": right})
+            assert page["hits"][0]["others"] == others
+
+
+def test_running_out_of_memory_does_not_skip_a_picture(tmp_path):
+    model = Mock(spec=CLIPModel)
+    with opened(tmp_path / "index.sqlite", model) as index:
+        with (
+            patch("dimos.memory.camera_index.PILImage.open", side_effect=MemoryError),
+            pytest.raises(MemoryError),
+        ):
+            index.append("a", 0, [(1, picture("red"))], True)
+        assert index.progress("a") == (0, False)
 
 
 def test_nonfinite_timestamp_rolls_back_batch(tmp_path):
@@ -259,6 +282,7 @@ def test_incomplete_clip_cache_needs_consent(monkeypatch, tmp_path):
     for part in (
         "config.json",
         "preprocessor_config.json",
+        "tokenizer_config.json",
         "vocab.json",
         "merges.txt",
         "model.safetensors",
@@ -279,3 +303,33 @@ def test_a_moved_checkpoint_keeps_its_id(tmp_path: Path) -> None:
 
     (moved / "model.safetensors").write_bytes(b"other weights")
     assert checkpoint_id(moved, None) != before
+
+
+def test_a_match_near_the_edge_of_a_picture_counts(tmp_path):
+    query, other, third = np.eye(3, 512, dtype=np.float32)
+    model = Mock(spec=CLIPModel)
+    model.embed_text.return_value = Embedding(query)
+    # The center crop misses the first match. The second one is weaker, but in the center.
+    views = [(other, query), (0.6 * query + 0.8 * third, third)]
+    with opened(tmp_path / "index.sqlite", model) as index:
+        index.db.execute("INSERT INTO source VALUES ('a',2,1)")
+        for ordinal, (center, full) in enumerate(views):
+            index.db.execute(
+                "INSERT INTO frame VALUES ('a',?,?,?)", (ordinal, ordinal * 3, ordinal + 1)
+            )
+            index.vectors.put(CENTER, ordinal + 1, Embedding(center))
+            index.vectors.put(FULL, ordinal + 1, Embedding(full))
+        assert [hit["ts"] for hit in index.ask(["a"], "desk", 0)["hits"]] == [0, 3]
+
+
+def test_command_answers_one_request_per_line(tmp_path):
+    command = ["ask", "--index", str(tmp_path / "index.sqlite")]
+    with (
+        patch("dimos.memory.camera_index.cached_clip", return_value=None),
+        patch("dimos.memory.camera_index.CLIPModel"),
+    ):
+        result = CliRunner().invoke(mem_app, [*command, "--stdio"], input='{"plan": ["a"]}\n{}\n')
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    assert replies[0] == {"cached": False, "progress": [[0, False]], "empty": []}
+    assert "error" in replies[1]
+    assert CliRunner().invoke(mem_app, command).exit_code == 2
