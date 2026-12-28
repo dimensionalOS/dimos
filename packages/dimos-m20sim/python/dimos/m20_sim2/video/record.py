@@ -152,7 +152,9 @@ def main() -> None:
             # slow down while facing away, so it turns on the spot rather than swinging wide
             twist = Twist(
                 linear=Vector3(args.speed * max(0.0, math.cos(error)), 0, 0),
-                angular=Vector3(0, 0, args.turn_gain * error),
+                angular=Vector3(
+                    0, 0, max(-args.max_turn, min(args.max_turn, args.turn_gain * error))
+                ),
             )
             cmd_vel.publish(twist)
             on_cmd_vel(twist)

@@ -57,3 +57,23 @@ def test_where_the_body_is_is_left_to_slam():
     assert (ids["map"], ids["base_link"]) not in edges
     assert ("robot_open", ids["map"]) in edges
     assert ids["map"] == "robot_open/map" and ids["base_link"] == "robot_open/base_link"
+
+
+def test_only_its_collision_shapes_touch_the_world():
+    mujoco = pytest.importorskip("mujoco")
+    from importlib import import_module
+
+    try:
+        import_module("mujoco._usd")
+    except ImportError:
+        pytest.skip("MuJoCo's USD reader is not installed")
+    from dimos.sim2.scene import usd_layer
+
+    model = mujoco.MjSpec.from_file(str(usd_layer(m20_sim_usd()))).compile()
+    touching = {
+        mujoco.mjtGeom(model.geom_type[g]).name
+        for g in range(model.ngeom)
+        if model.geom_contype[g] or model.geom_conaffinity[g]
+    }
+    # its visual meshes' hulls once touched the ground beside the wheels' cylinders and turned it standing still
+    assert "mjGEOM_MESH" not in touching

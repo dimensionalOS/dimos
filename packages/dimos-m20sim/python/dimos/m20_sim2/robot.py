@@ -64,6 +64,10 @@ def m20_sim_usd() -> UsdModel:
     body.GetAttribute("xformOp:transform").Set(
         pxr.Gf.Matrix4d().SetTranslate(pxr.Gf.Vec3d(0.0, 0.0, STAND_HEIGHT_M))
     )
+    # Its visual meshes carry MjcMeshCollisionAPI, which makes MuJoCo collide them: the wheels' tilted mesh hulls touched the ground beside their cylinders and turned the M20 12 deg/s standing still.
+    for prim in stage.Traverse():
+        if prim.IsA(pxr.UsdGeom.Mesh):
+            pxr.UsdPhysics.CollisionAPI(prim).CreateCollisionEnabledAttr(False)
     joints = {prim.GetName(): prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Joint)}
     for joint, radians in constants.STAND_JOINT_POSITIONS.items():
         drive = pxr.UsdPhysics.DriveAPI(joints[joint], "angular")
