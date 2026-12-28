@@ -21,7 +21,6 @@ from dimos.simulation.sensors.constants import (
     AIRY_DATASHEET_RANGE_M,
     AIRY_MAX_RANGE_M,
     DATASHEET_REFLECTIVITY,
-    TYPICAL_SURFACE_REFLECTIVITY,
 )
 from dimos.simulation.sensors.lidar import Raycaster, ReturnModel, SimLidar
 
@@ -33,8 +32,6 @@ RETURNS = ReturnModel(
     max_range=AIRY_MAX_RANGE_M,
     reference_range_m=AIRY_DATASHEET_RANGE_M,
     reference_reflectivity=DATASHEET_REFLECTIVITY,
-    # About 42 m on the Airy.
-    default_reflectivity=TYPICAL_SURFACE_REFLECTIVITY,
     noise_floor_m=0.01,
     noise_per_m=0.0005,
     incidence_exponent=0.5,

@@ -16,9 +16,8 @@
 
 # Lidar datasheets quote detection range on a target of this reflectivity (10%).
 DATASHEET_REFLECTIVITY = 0.1
-# Concrete, asphalt and painted walls reflect between 10% and 40% at 905 nm, a lidar's wavelength.
-TYPICAL_SURFACE_REFLECTIVITY = 0.2
 
-# RoboSense's Airy datasheet: 30 m on a 10% target, up to 120 m across (60 m on bright ones).
+# RoboSense's Airy datasheet: 30 m on a 10% target.
 AIRY_DATASHEET_RANGE_M = 30.0
+# RoboSense's Airy datasheet: up to 120 m across, so 60 m on a bright target.
 AIRY_MAX_RANGE_M = 60.0
