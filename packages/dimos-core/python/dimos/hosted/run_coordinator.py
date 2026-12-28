@@ -101,19 +101,19 @@ class HostedRunCoordinator:
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
         """The fragment running the module whose key (as a local coordinator takes it) or address is ``name``, and its key."""
-        answers = self._ask_each("list_modules")
+        answers = self._ask_each("module_keys")
         holders = [
-            (fragment, module.key)
-            for fragment, modules in answers
-            for module in modules or []
-            if name in (module.key, module.rpc_name)
+            (fragment, key)
+            for fragment, keys in answers
+            for key, address in (keys or {}).items()
+            if name in (key, address)
         ]
         if len(holders) > 1:
             raise ValueError(f"Multiple modules named {name!r} are deployed")
         if holders:
             # Keys are unique in a run, so a match stands while another board is silent.
             return holders[0]
-        silent = [fragment.name for fragment, modules in answers if modules is None]
+        silent = [fragment.name for fragment, keys in answers if keys is None]
         if silent:
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
         raise ValueError(f"{name!r} is not deployed")
@@ -139,14 +139,14 @@ class HostedRunCoordinator:
     def _gather(self, method: str) -> list[Any]:
         return [item for _, answer in self._ask_each(method) for item in answer or []]
 
-    def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
+    def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, Any]]:
         """Each fragment with its answer; None for one that did not answer."""
         if not self._fragments:
             return []
 
-        def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, list[Any] | None]:
+        def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, Any]:
             try:
-                return fragment, list(fragment.call(method, rpc_timeout=self._fragment_timeout))
+                return fragment, fragment.call(method, rpc_timeout=self._fragment_timeout)
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
                 return fragment, None

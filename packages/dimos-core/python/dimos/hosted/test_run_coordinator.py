@@ -28,7 +28,7 @@ def running(host: str, **classes_by_key: str) -> list[ModuleDescriptor]:
     """What ``host``'s fragment reports for unnamed modules: the class as instance name, the key only in the address."""
     namespace = run_module_rpc_namespace("r", host)
     return [
-        ModuleDescriptor(class_name, f"m.{class_name}", [], f"{namespace}/{key}", class_name, key)
+        ModuleDescriptor(class_name, f"m.{class_name}", [], f"{namespace}/{key}", class_name)
         for key, class_name in classes_by_key.items()
     ]
 
@@ -42,6 +42,11 @@ class FakeRPC:
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
         self.calls.append((topic, args))
+        listing = topic.removesuffix("/module_keys") + "/list_modules"
+        if topic.endswith("/module_keys") and topic not in self.answers and listing in self.answers:
+            # A launched module's key is the last part of its address.
+            keys = {d.rpc_name.rsplit("/", 1)[-1]: d.rpc_name for d in self.answers[listing]}
+            return keys, None
         if topic not in self.answers:
             raise TimeoutError(topic)
         return self.answers[topic], None
@@ -79,7 +84,9 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
     coordinator.unload_module_by_name("controller")
 
-    assert [call for call in rpc.calls if not call[0].endswith("/list_modules")] == [
+    assert [
+        call for call in rpc.calls if not call[0].endswith(("/list_modules", "/module_keys"))
+    ] == [
         (
             f"{AOS}/restart_module_by_name",
             (["controller"], {"reload_source": True, "config": new_config}),
@@ -145,7 +152,7 @@ def test_commands_follow_what_each_board_runs_now_not_the_launch_placement() -> 
     assert rpc.calls[-1][0] == f"{AOS}/restart_module_by_name"
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.unload_module_by_name("camera_a")
-    assert rpc.calls[-1][0].endswith("/list_modules")
+    assert rpc.calls[-1][0].endswith("/module_keys")
 
 
 def test_an_unnamed_module_is_found_by_its_key_or_address_not_its_class() -> None:
@@ -173,12 +180,7 @@ def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:
     namespace = run_module_rpc_namespace("r", "aos")
     rpc = FakeRPC(
         {
-            f"{AOS}/list_modules": [
-                ModuleDescriptor(
-                    "Camera", "m.Camera", [], f"{namespace}/lidar", "Camera", "camera"
-                ),
-                ModuleDescriptor("Lidar", "m.Lidar", [], f"{namespace}/Lidar", "Lidar", "lidar"),
-            ],
+            f"{AOS}/module_keys": {"camera": f"{namespace}/lidar", "lidar": f"{namespace}/Lidar"},
             f"{AOS}/unload_module_by_name": None,
         }
     )

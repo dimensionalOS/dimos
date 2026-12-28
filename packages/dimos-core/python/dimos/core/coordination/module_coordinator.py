@@ -89,8 +89,6 @@ class ModuleDescriptor(NamedTuple):
     # Wire address and human-readable deployed name, defaulted for older descriptors.
     rpc_name: str = ""
     instance_name: str = ""
-    # The coordinator's own key for it, which restart_module_by_name and unload_module_by_name take.
-    key: str = ""
 
     @property
     def display_name(self) -> str:
@@ -203,6 +201,7 @@ class ModuleCoordinator(Resource):
             "ping": self.ping,
             "list_modules": self.list_modules,
             "list_streams": self.list_streams,
+            "module_keys": self.module_keys,
             "load_blueprint_by_name": self.load_blueprint_by_name,
             "load_blueprint": self.load_blueprint,
             "restart_module_by_class_name": self.restart_module_by_class_name,
@@ -240,10 +239,14 @@ class ModuleCoordinator(Resource):
                         rpc_names=list(cls.rpcs.keys()),
                         rpc_name=self._deployed_modules[name].remote_name,
                         instance_name=self._deployed_modules[name].instance_name,
-                        key=name,
                     )
                 )
             return descriptors
+
+    def module_keys(self) -> dict[str, str]:
+        """Each module's key, as restart_module_by_name and unload_module_by_name take it, to its RPC address."""
+        with self._modules_lock:
+            return {name: proxy.remote_name for name, proxy in self._deployed_modules.items()}
 
     def list_streams(self) -> list[StreamDescriptor]:
         """Describe the wired streams of deployed modules using their existing RPCs."""
