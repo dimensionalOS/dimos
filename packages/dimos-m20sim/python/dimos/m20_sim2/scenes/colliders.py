@@ -30,6 +30,11 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+# Float64's resolution: a triangle with less area is degenerate.
+_EPS = float(np.finfo(np.float64).eps)
+# The usual tolerance for a float64 result of a few operations (its square root): a grid point this close to a triangle's edge is on it.
+_SQRT_EPS = _EPS**0.5
+
 ColliderKind = Literal["auto", "support", "box", "hull", "skip"]
 
 
@@ -197,12 +202,12 @@ def _rasterize(
         )
         (x0, y0), (x1, y1), (x2, y2) = xy
         det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
-        if abs(det) < 1e-12:
+        if abs(det) < _EPS:
             continue
         w0 = ((y1 - y2) * (gx - x2) + (x2 - x1) * (gy - y2)) / det
         w1 = ((y2 - y0) * (gx - x2) + (x0 - x2) * (gy - y2)) / det
         w2 = 1 - w0 - w1
-        inside = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
+        inside = (w0 >= -_SQRT_EPS) & (w1 >= -_SQRT_EPS) & (w2 >= -_SQRT_EPS)
         if not inside.any():
             continue
         z = (w0 * tri[0, 2] + w1 * tri[1, 2] + w2 * tri[2, 2]).astype(np.float32)
@@ -225,7 +230,7 @@ def _tilted_box(
     ex = np.array([1.0, 0.0, a]) / np.linalg.norm([1.0, 0.0, a])
     ey = np.cross(normal, ex)
     half = np.array(
-        [size[0] / 2 * np.hypot(1, a), size[1] / 2 / max(abs(ey[1]), 1e-6), thickness / 2]
+        [size[0] / 2 * np.hypot(1, a), size[1] / 2 / max(abs(ey[1]), _SQRT_EPS), thickness / 2]
     )
     top = np.array([cx, cy, a * cx + b * cy + c])
     return _Box(top - normal * half[2], np.c_[ex, ey, normal], half)
