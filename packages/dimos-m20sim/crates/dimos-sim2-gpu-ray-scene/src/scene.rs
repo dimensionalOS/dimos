@@ -401,6 +401,17 @@ impl Scene {
         }
         let (device, queue) = open(options)?;
         let limits = device.limits();
+        // A workgroup smaller than one subgroup leaves lanes idle; larger than the device allows does not compile.
+        let fewest = device.adapter_info().subgroup_min_size;
+        let most = limits
+            .max_compute_invocations_per_workgroup
+            .min(limits.max_compute_workgroup_size_x);
+        if !(fewest..=most).contains(&options.workgroup_size) {
+            return Err(error(format!(
+                "the workgroup size must be from this GPU's subgroup size {fewest} to its workgroup limit {most}, not {}",
+                options.workgroup_size
+            )));
+        }
         // Every mesh's vertices and indices in one buffer each, the static mesh first.
         let all: Vec<&Triangles> = description
             .fixed

@@ -97,8 +97,8 @@ def _cargo_build(rebuild: bool) -> Path:
 class GpuLidarConfig(BaseModel):
     """How the GPU work is tuned."""
 
-    # Threads a compute workgroup (a power of two; 256 fills an NVIDIA or Apple GPU's SIMD groups 8 deep).
-    workgroup_size: int = Field(default=256, ge=32)
+    # Threads a compute workgroup (a power of two; 256 fills an NVIDIA or Apple GPU's SIMD groups 8 deep); the GPU's subgroup and workgroup limits bound it when a scene opens.
+    workgroup_size: int = Field(default=256, gt=0)
     # The discrete GPU over the integrated one, where a machine has both.
     high_performance: bool = True
 
