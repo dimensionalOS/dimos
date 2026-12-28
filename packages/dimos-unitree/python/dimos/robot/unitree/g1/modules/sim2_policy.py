@@ -51,6 +51,7 @@ from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBo
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.pacing import Waker
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -171,19 +172,23 @@ class G1PolicyModule(Module):
         """One act() per period of wall time; a tick that came late skips the ones it missed."""
         period = self.config.period_ns / 1e9
         due = time.monotonic()
-        while not self._stopping.wait(max(0.0, due - time.monotonic())):
-            try:
-                action = self.act(time.time_ns())
-            except Exception:
-                # Thread boundary: a failed step stops walking, as a raising handler stopped it before.
-                logger.exception("G1 policy step failed; it stops walking")
-                return
-            if action is not None:
-                self.actions.publish(action)
-            due += period
-            late = time.monotonic() - due
-            if late >= 0:
-                due += math.ceil(late / period) * period
+        waker = Waker(self._stopping)
+        try:
+            while not waker.wait(due - time.monotonic()):
+                try:
+                    action = self.act(time.time_ns())
+                except Exception:
+                    # Thread boundary: a failed step stops walking, as a raising handler stopped it before.
+                    logger.exception("G1 policy step failed; it stops walking")
+                    return
+                if action is not None:
+                    self.actions.publish(action)
+                due += period
+                late = time.monotonic() - due
+                if late >= 0:
+                    due += math.ceil(late / period) * period
+        finally:
+            waker.close()
 
     def _readings(self, now_ns: int) -> tuple[JointState, Imu] | str:
         """The joint state and IMU sample to step on now, or why it cannot step."""

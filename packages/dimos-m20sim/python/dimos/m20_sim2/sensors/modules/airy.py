@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -29,14 +29,13 @@ from scipy.spatial.transform import Rotation
 from dimos.core.core import rpc
 from dimos.core.stream import Out
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, MIN_COS_INCIDENCE
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarDeviceConfig, SimLidarDevice
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
@@ -83,7 +82,7 @@ def _directions(k: NDArray[np.int64]) -> NDArray[np.float64]:
 
 @dataclass(frozen=True)
 class AiryReturns:
-    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, grazing dropout, range noise."""
+    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, a detection range by target reflectivity, grazing dropout, range noise."""
 
     model: ReturnModel = RETURNS
 
@@ -92,10 +91,13 @@ class AiryReturns:
         ranges: NDArray[np.float64],
         cos_incidence: NDArray[np.float64],
         rng: np.random.Generator,
+        reflectivity: float | NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
+        """Measured ranges (negative: no return) of hits on targets of ``reflectivity`` (the model's default_reflectivity when None)."""
         m = self.model
         cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= m.max_range)
+        reach = m.detection_range(m.default_reflectivity if reflectivity is None else reflectivity)
+        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= reach)
         incidence = np.degrees(np.arccos(cosine))
         keep &= rng.random(len(ranges)) < np.interp(
             incidence, m.incidence_deg, m.incidence_p_return
@@ -107,9 +109,11 @@ class AiryReturns:
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 
 
-class M20AirySimConfig(LidarModuleConfig):
+class M20AirySimConfig(LidarDeviceConfig):
     """Its sensor is the Airy, from these fields when none is given."""
 
+    # The M20LidarRenderModule that casts its sweeps (with the other Airy's, on one scene).
+    renderer_name: str = "M20LidarRenderModule"
     # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
     keep_every: int = Field(default=2, ge=1)
     # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
@@ -120,12 +124,12 @@ class M20AirySimConfig(LidarModuleConfig):
     lidar_frame: str = "lidar_link"
     # Its built-in IMU's rate; lower it to spare a slow machine the extra world samples.
     imu_hz: float = Field(default=AIRY_IMU_HZ, gt=0)
+    # The reflectivity of surfaces the scene gives none (it sets the detection range: 30 m at 0.1, 60 m from 0.4).
+    surface_reflectivity: float = Field(default=RETURNS.default_reflectivity, gt=0, le=1)
 
     @model_validator(mode="before")
     @classmethod
     def describe_airy(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "raycaster" not in data:
-            data = {**data, "raycaster": RaySceneRaycaster}
         if isinstance(data, dict) and "sensor" not in data:
             fields = cls.model_fields
             sensor = LidarConfig(
@@ -135,7 +139,15 @@ class M20AirySimConfig(LidarModuleConfig):
                 motion_hz=data.get("motion_hz", fields["motion_hz"].default),
                 min_range=RETURNS.blind_range,
                 max_range=RETURNS.max_range,
-                response=AiryReturns,
+                response=partial(
+                    AiryReturns,
+                    replace(
+                        RETURNS,
+                        default_reflectivity=data.get(
+                            "surface_reflectivity", fields["surface_reflectivity"].default
+                        ),
+                    ),
+                ),
                 # its points only: a truth cloud is no stream the real Airy has
                 publish_truth=False,
                 excluded_bodies=tuple(data.get("excluded_links", ())),
@@ -144,8 +156,8 @@ class M20AirySimConfig(LidarModuleConfig):
         return data
 
 
-class M20AirySim(SimLidarModule):
-    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
+class M20AirySim(SimLidarDevice):
+    """An Airy twin: ``lidar`` (its sweeps, which the M20LidarRenderModule casts) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
     config: M20AirySimConfig
@@ -166,7 +178,7 @@ class M20AirySim(SimLidarModule):
     @rpc
     def start(self) -> None:
         super().start()
-        # Every observation, as the sweep's history takes them: the async handler's LATEST mailbox drops the ones that come while a sweep is cast or packed, and the real Airy's IMU never skips a sample for its lidar.
+        # Every observation: the async handler's LATEST mailbox drops the ones that come while it is busy, and the real Airy's IMU never skips a sample.
         self.register_disposable(Disposable(self.observations.subscribe(self._sample_imu)))
 
     def _sample_imu(self, truth: WorldState) -> None:
