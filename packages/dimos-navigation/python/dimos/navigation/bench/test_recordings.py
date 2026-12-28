@@ -14,6 +14,8 @@
 
 
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from io import BytesIO
 import json
@@ -24,8 +26,10 @@ from zlib import crc32
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
+from dimos.navigation.bench import recordings
 from dimos.navigation.bench.cli import app
 from dimos.navigation.bench.recording_data import HORIZONS
 from dimos.navigation.bench.recording_report import (
@@ -490,3 +494,36 @@ def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("hall.db-*"))
     imported = json.loads((out / "hall" / "imports.json").read_text())
     assert any(name.endswith("/global_planner.py") for name in imported)
+
+
+def test_each_side_is_replayed_with_its_own_sources(tmp_path: Path, mocker: MockerFixture) -> None:
+    @contextmanager
+    def checkout(revision: str | None, folder: Path) -> Iterator[tuple[Path, str]]:
+        yield folder, revision or "working tree"
+
+    def replay(
+        path: Path, data: Path, output: Path, cpu: int, root: Path, env: str, noise: bool
+    ) -> None:
+        (output / path.stem).mkdir(parents=True)
+        (output / path.stem / "imports.json").write_text("[]")
+        (output / path.stem / "sources").write_text(f"{root.name} {env}")
+
+    def score(data: Path, old: Path, current: Path) -> list[str]:
+        return [(old / "sources").read_text(), (current / "sources").read_text()]
+
+    mocker.patch.object(recordings, "changed_files", return_value=set())
+    mocker.patch.object(recordings, "prepare", return_value=0)
+    mocker.patch.object(recordings, "checkout", checkout)
+    mocker.patch.object(
+        recordings, "environment", side_effect=lambda root, _: f"env of {root.name}"
+    )
+    mocker.patch.object(recordings, "run_worker", replay)
+    mocker.patch.object(recordings, "score", score)
+    mocker.patch.object(recordings, "illustrate", return_value=[])
+    write = mocker.patch.object(recordings, "write")
+
+    recordings.compare([tmp_path / "hall.db"], "main", None, tmp_path / "report.html")
+
+    _, labels, rows, *_ = write.call_args.args
+    assert labels == ("main", "working tree")
+    assert rows == ["base env of base", "new env of new"]
