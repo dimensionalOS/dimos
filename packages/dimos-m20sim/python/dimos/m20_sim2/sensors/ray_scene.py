@@ -120,6 +120,8 @@ class RayScene:
         self._shape_rows = np.where(model.body_weldid[shape_bodies] != 0, shape_bodies - 1, -1)
         self._shape_pos = model.geom_pos[shapes].copy()
         self._shape_mat = _matrices(model.geom_quat[shapes][:, [1, 2, 3, 0]])
+        # Whether anything the rays see moves (a moving body's triangles, or a plane or rounded geom on one), so the GPU sweep can skip re-posing a still scene.
+        self.moves = bool(len(bodies)) or bool(np.any(self._shape_rows >= 0))
         self._plane_count = len(planes)
         # Where the data poses them now, until set_poses.
         self._poses: Poses = tuple(
