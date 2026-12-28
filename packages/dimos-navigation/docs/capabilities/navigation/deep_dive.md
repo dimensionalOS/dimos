@@ -106,7 +106,7 @@ class HeightCostConfig(OccupancyConfig):
 
 ### 4. Navigation Costmap ([`ReplanningAStarPlanner`](/packages/dimos-navigation/python/dimos/navigation/go2/replanning_a_star/module.py))
 
-The planner processes the terrain gradient and computes its own planning costmap, preferring safe free paths but willing to path aggressively through tight spaces when it has to.
+The planner processes the terrain gradient and computes its own planning costmap, preferring safe free paths but willing to path aggressively through tight spaces when it has to. Unseen floor can be a drop, so paths keep 0.4 m away from it where they can.
 
 We run the planner in a constant loop so it dynamically reacts to obstacles as they appear.
 
@@ -120,7 +120,7 @@ All visualization layers shown together:
 
 ## Frontier Exploration
 
-The [`WavefrontFrontierExplorer`](/packages/dimos-navigation/python/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, and drives to the best one where the robot fits through and can turn. After each drive, it picks the next. A place it couldn't reach is tried again after all the others. Exploration ends when nothing that's worth a drive is left, or after 15 drives in a row without new floor (`num_no_gain_attempts`). It then says where there's more to see. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`.
+The [`WavefrontFrontierExplorer`](/packages/dimos-navigation/python/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, and drives to the best one where the robot fits through and can turn. It looks at a frontier from at least 0.6 m away, because unseen floor can be a drop, and only goes closer in narrow passages. After each drive, it picks the next. A place it couldn't reach is tried again after all the others. Exploration ends when nothing that's worth a drive is left, or after 15 drives in a row without new floor (`num_no_gain_attempts`). It then says where there's more to see. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`.
 
 ## Patrolling
 

@@ -31,7 +31,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star import global_planner
@@ -107,6 +107,34 @@ def planner() -> Iterator[GlobalPlanner]:
     planner = GlobalPlanner(robot_width=0.3, robot_rotation_diameter=0.6)
     yield planner
     planner.stop()
+
+
+@pytest.mark.parametrize(
+    ("other_way", "goal_x", "distance"),
+    [(True, 2.0, 0.4), (True, 2.8, 0.4), (False, 2.0, 0.2)],
+    ids=["other-way", "goal-by-the-edge", "only-way"],
+)
+def test_keeps_off_unseen_floor_where_it_can(
+    planner: GlobalPlanner, other_way: bool, goal_x: float, distance: float
+) -> None:
+    """Unseen floor can be a drop, and an open edge is the farthest from every obstacle."""
+    grid = np.zeros((80, 80), dtype=np.int8)
+    grid[:, 60:] = CostValues.UNKNOWN  # The edge is at x = 3 m.
+    grid[30:50, 15 if other_way else 0 : 50] = CostValues.OCCUPIED  # A cabinet 0.5 m from it.
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(goal_x, 3.4, 0), Vector3(2.0, 0.8, 0))
+
+    assert path is not None
+    beside_the_cabinet = [3.0 - pose.x for pose in path.poses if 1.5 <= pose.y < 2.5]
+    assert min(beside_the_cabinet) > distance - 0.01
+
+
+def test_still_finds_a_way_to_unseen_floor(planner: GlobalPlanner) -> None:
+    grid = np.zeros((80, 80), dtype=np.int8)
+    grid[:, 60:] = CostValues.UNKNOWN
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    assert planner._find_wide_path(Vector3(3.5, 2.0, 0), Vector3(1.0, 2.0, 0))
 
 
 @pytest.fixture

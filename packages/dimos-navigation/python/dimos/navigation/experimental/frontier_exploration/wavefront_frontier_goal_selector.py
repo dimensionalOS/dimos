@@ -239,15 +239,23 @@ class WavefrontFrontierExplorer(Module):
         clearance = math.ceil(max(_FRONTIER_CLEARANCE, half_width) / resolution)
         interior = reachable & (turning.grid == CostValues.FREE)
         interior &= ndimage.distance_transform_edt(free) > clearance
-        away, closest = ndimage.distance_transform_edt(~interior, return_indices=True)
-        # Unseen floor can be a drop, and the robot takes a moment to stop. So stand
-        # farther back wherever there's room.
-        roomy = interior & (ndimage.distance_transform_edt(~unknown) * resolution > _OFF_THE_EDGE)
-        if roomy.any():
-            back, behind = ndimage.distance_transform_edt(~roomy, return_indices=True)
-            rows, cols = closest
-            near = back[rows, cols] * resolution <= _SAME_PLACE
-            closest = np.where(near, behind[:, rows, cols], closest)
+
+        # Unseen floor can be a drop, and the robot takes a moment to stop. So keep a
+        # distance. Only go closer in a narrow passage, to look around the next bend,
+        # and to the frontier itself only if there's no room to turn either.
+        to_edge = ndimage.distance_transform_edt(~boundary) * resolution
+        to_obstacle = ndimage.distance_transform_edt(costmap.grid <= CostValues.FREE) * resolution
+        narrow = self._is_far(reachable & (to_obstacle > _OFF_THE_EDGE), _OFF_THE_EDGE, resolution)
+        cramped = narrow & self._is_far(interior, _SAME_PLACE, resolution)
+        options = [
+            (self._find_closest(places), where)
+            for places, where in (
+                (interior & (to_edge > _OFF_THE_EDGE), reachable),
+                (interior, narrow),
+                (reachable, cramped),
+            )
+            if places.any()
+        ]
 
         # How much floor is still unseen around each cell, in square meters.
         lookahead = self.config.lookahead_distance
@@ -271,12 +279,12 @@ class WavefrontFrontierExplorer(Module):
 
             # A frontier can be as long as the building. Look from where the most is
             # unseen, preferably nearby, and not from where the last drives failed.
-            # Only go to the frontier itself if there's no room to turn nearby, because
-            # it can be the edge of a drop.
-            itself = cells[:, away[cells[0], cells[1]] * resolution > _SAME_PLACE]
-            views = np.hstack((closest[:, cells[0], cells[1]], itself)) if interior.any() else cells
+            rows, cols = cells
+            views = np.hstack([at[:, rows, cols][:, where[rows, cols]] for at, where in options])
+            if not views.size:
+                continue
             rows, cols = np.unique(views, axis=1)
-            cramped = ~interior[rows, cols]
+            exposed = -to_edge[rows, cols].clip(max=_OFF_THE_EDGE)
             x = costmap.origin.position.x + (cols + 0.5) * resolution
             y = costmap.origin.position.y + (rows + 0.5) * resolution
             gain = unseen[rows, cols]
@@ -286,11 +294,27 @@ class WavefrontFrontierExplorer(Module):
             if not useful.any():
                 continue
             failures = self._count_near(self.failed_goals, x, y)
-            best = np.lexsort((-gain / (1 + distance / lookahead), cramped, failures, ~useful))[0]
+            best = np.lexsort((-gain / (1 + distance / lookahead), exposed, failures, ~useful))[0]
             frontiers.append(Vector3(x[best], y[best], 0))
             sizes.append(size)
 
         return self._rank_frontiers(frontiers, sizes, robot_pose, inflated)
+
+    @staticmethod
+    def _is_far(places: NDArray[np.bool_], limit: float, resolution: float) -> NDArray[np.bool_]:
+        """Tell for each cell if all of these places are farther away than the limit."""
+        if not places.any():
+            return np.ones_like(places)
+        distance: NDArray[np.float64] = ndimage.distance_transform_edt(~places)
+        return distance * resolution > limit
+
+    @staticmethod
+    def _find_closest(places: NDArray[np.bool_]) -> NDArray[np.int32]:
+        """Return the row and column of the closest of these places for each cell."""
+        closest: NDArray[np.int32] = ndimage.distance_transform_edt(
+            ~places, return_distances=False, return_indices=True
+        )
+        return closest
 
     def _update_exploration_direction(
         self, robot_pose: Vector3, goal_pose: Vector3 | None = None
