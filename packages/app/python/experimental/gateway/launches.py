@@ -594,10 +594,7 @@ def open_run_log_dir(pid: int) -> Path | None:
 
 
 def find_launch_run_id() -> None:
-    """Saves a starting launch's run id from the log its dimos has open (the log watcher calls it when a run's log is written).
-
-    The run registers only once every module started: this makes its log readable from its first line, and kept if it fails.
-    """
+    """Saves a starting launch's run id from the log its dimos has open, before the run registers (all modules up)."""
     # under the lock, so stop() can't kill the launch mid-scan and leave it without its log
     with _lock:
         record = _record()

@@ -478,8 +478,7 @@ class Active(Body):
     startedAt: str | None
     logDir: str | None
     domain: str | None
-    """The running run's zenoh domain: its streams are at `dimos-domains/<domain>/`, or at `dimos/` when "" (a plain
-    run); null when nothing runs or the gateway can't tell."""
+    """The run's zenoh domain (streams at `dimos-domains/<domain>/`, `dimos/` when ""); null when unknown."""
     launch: Launch | None
 
 
