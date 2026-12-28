@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from contextlib import ExitStack
+from functools import partial
 
 import numpy as np
 import pytest
@@ -186,3 +187,9 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
             160,
             3,
         )
+
+
+def test_camera_render_module_can_make_it():
+    # CameraRenderModule.open_sensor makes its renderer with its dome_lux.
+    made = partial(UsdcamRenderer, environment=None)(dome_lux=1.0)
+    assert isinstance(made, UsdcamRenderer) and made.pid is None

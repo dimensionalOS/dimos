@@ -94,6 +94,8 @@ class UsdcamRenderer:
     load_timeout_s: float = 600.0
     # Seconds a draw may take before the worker counts as hung.
     frame_timeout_s: float = 5.0
+    # CameraRenderModule's dome_lux, which it hands every renderer; usdcam lights a dome as its USD says, so it is unused.
+    dome_lux: float | None = None
 
     def __post_init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
