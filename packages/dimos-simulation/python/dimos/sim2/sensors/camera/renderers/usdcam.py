@@ -90,7 +90,7 @@ class UsdcamRenderer:
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
     executable: str | None = None
     build_command: str = "cargo build --release --message-format=json -p dimos-sim2-usdcam"
-    # Seconds the worker may take to load a scene (a cold load bakes it; a warm one reads usdcam's cache).
+    # Seconds the worker may take to load a scene or draw a camera's first frame (a cold load bakes the scene).
     load_timeout_s: float = 600.0
     # Seconds a draw may take before the worker counts as hung.
     frame_timeout_s: float = 5.0
@@ -102,10 +102,12 @@ class UsdcamRenderer:
         self._cameras: dict[str, int] = {}
         self._mounts: list[_Mount] = []
         self._bodies: tuple[str, ...] = ()
+        self._body_paths: tuple[str, ...] = ()
         self._revision = ""
         self._layout: tuple[str, ...] | None = None
         self._order: NDArray[np.intp] = np.empty(0, dtype=np.intp)
         self._cancelled = threading.Event()
+        self._drawn: set[str] = set()
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         if self._process is not None:
@@ -130,7 +132,8 @@ class UsdcamRenderer:
         offsets = np.cumsum([0] + [c.width * c.height * 3 for c in cameras])
         request = {
             "usd": str(usd),
-            "bodies": list(bodies),
+            # usdcam finds a gprim's body by prim path; draws pose them in the same order as ``bodies``.
+            "bodies": list(self._body_paths),
             "hidden": hidden,
             "cameras": [
                 {
@@ -193,7 +196,10 @@ class UsdcamRenderer:
             "views": views,
             "bodies": rows[:, :7].tolist(),
         }
-        self._ask(request, self.frame_timeout_s)
+        # A camera's first draw builds its GPU pipelines and uploads the scene's textures, as long as a load.
+        first = not self._drawn.issuperset(camera_ids)
+        self._ask(request, self.load_timeout_s if first else self.frame_timeout_s)
+        self._drawn.update(camera_ids)
         return {name: (self._images[name].copy(), _NO_DEPTH) for name in camera_ids}
 
     def _optical(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
@@ -232,6 +238,7 @@ class UsdcamRenderer:
             prim.GetPath() for prim in stage.Traverse() if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)
         ]
         bodies = tuple(names.get(str(p)[1:], str(p)[1:]) for p in body_paths)
+        self._body_paths = tuple(str(p) for p in body_paths)
         index = {str(p): i for i, p in enumerate(body_paths)}
         _hide_colliders(pxr, stage, body_paths)
         transforms = pxr.UsdGeom.XformCache()
@@ -346,6 +353,7 @@ class UsdcamRenderer:
                 process.wait()
         self._images.clear()
         self._cameras.clear()
+        self._drawn.clear()
         self._layout = None
         if self._memory is not None:
             self._memory.close()

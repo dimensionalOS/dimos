@@ -17,10 +17,13 @@ from contextlib import ExitStack
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix, _pose
-from dimos.sim2.state import body_rows
+from dimos.sim2.state import BODY_WIDTH, body_rows
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 LEFT = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
@@ -96,35 +99,90 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
     assert UsdcamRenderer(environment=str(textured))._stage(scene, (COLOR,))[0] == usd
 
 
+# A lit floor, a red box on a moving body and a camera on a fixed post looking at it.
+_STAGE = """#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "world" {
+    def Mesh "floor" {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5, -5, 0), (5, -5, 0), (5, 5, 0), (-5, 5, 0)]
+        color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+    }
+    def DistantLight "sun" {
+        float inputs:intensity = 2
+    }
+    def DomeLight "sky" {
+        float inputs:intensity = 1
+    }
+    def Xform "box" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Cube "shape" {
+            double size = 0.5
+            color3f[] primvars:displayColor = [(0.9, 0.1, 0.1)]
+        }
+    }
+    def Xform "post" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "camera" {
+            matrix4d xformOp:transform = ((0, -1, 0, 0), (0, 0, -1, 0), (1, 0, 0, 0), (-3, 0, 0.25, 1))
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+    }
+}
+"""
+
+
+def _sample(scene: UsdModel, box_y: float):
+    rows = np.zeros((2, BODY_WIDTH))
+    rows[:, 6] = 1
+    rows[0, :3] = (0, box_y, 0.25)
+    return WorldState(
+        header=SampleHeader(
+            clock_id="test", epoch=0, time_ns=0, source_id="test", frame_id="world"
+        ),
+        model_revision=scene_revision(scene),
+        body_ids_length=2,
+        body_ids=["world/box", "world/post"],
+        body_values_length=rows.size,
+        body_values=rows.ravel().tolist(),
+    )
+
+
 @pytest.mark.self_hosted
-def test_usdcam_draws_the_scene_where_its_bodies_are(
-    mujoco_usd, world, poses, backend, motor_commands
-):
+def test_usdcam_draws_the_scene_where_its_bodies_are():
     """Needs a GPU and cargo (the worker is built from this checkout)."""
+    scene = UsdModel.from_layer(_STAGE)
+    camera = CameraConfig("world/post/camera", depth=False)
+    small = CameraConfig(
+        "world/post/camera", depth=False, width=160, height=120, fx=94.18, fy=94.18, cx=80, cy=60
+    )
     with ExitStack() as cleanup:
         renderer = UsdcamRenderer()
         cleanup.callback(renderer.close)
-        cameras = (
-            COLOR,
-            CameraConfig(
-                RIGHT, depth=False, width=160, height=120, fx=94.18, fy=94.18, cx=80, cy=60
-            ),
-        )
-        renderer.load(world, cameras)
-        sample = poses()
-        images = renderer.render(sample, (LEFT, RIGHT))
-        rgb, depth = images[LEFT]
-        assert rgb.shape == (240, 320, 3) and rgb.std() > 5 and depth.size == 0
-        assert images[RIGHT][0].shape == (120, 160, 3)
-        backend.apply_action(motor_commands(), [])
-        for _ in range(300):
-            backend.step()
-        after = renderer.render(poses(), (LEFT,))[LEFT][0]
-        changed = np.count_nonzero(np.max(np.abs(after.astype(float) - rgb), axis=-1) > 10)
-        assert changed > 0.01 * rgb.shape[0] * rgb.shape[1]
+        renderer.load(scene, (camera,))
+        centered = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
+        assert centered.shape == (240, 320, 3)
+        red = (centered[..., 0].astype(int) - centered[..., 1]) > 60
+        # The box faces the camera at the image's centre.
+        assert red[120, 160] and red.mean() > 0.01
+        moved = renderer.render(_sample(scene, 1.0), (camera.frame_id,))[camera.frame_id][0]
+        moved_red = (moved[..., 0].astype(int) - moved[..., 1]) > 60
+        # +y in the world is left in the image (optical x is world -y): the box went left.
+        columns = np.nonzero(moved_red.any(axis=0))[0]
+        assert not moved_red[120, 160] and columns.mean() < 160
         # A returned image is the caller's: a later draw leaves it as it was.
-        saved = rgb.copy()
-        replay = renderer.render(sample, (LEFT,))[LEFT][0]
-        np.testing.assert_array_equal(rgb, saved)
-        differs = np.max(np.abs(replay.astype(float) - rgb), axis=-1) > 5
-        assert np.count_nonzero(differs) <= 1e-3 * differs.size
+        np.testing.assert_array_equal(red, (centered[..., 0].astype(int) - centered[..., 1]) > 60)
+        replay = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
+        assert np.mean(np.abs(replay.astype(int) - centered) > 5) < 1e-3
+    with ExitStack() as cleanup:
+        renderer = UsdcamRenderer()
+        cleanup.callback(renderer.close)
+        renderer.load(scene, (small,))
+        assert renderer.render(_sample(scene, 0.0), (small.frame_id,))[small.frame_id][0].shape == (
+            120,
+            160,
+            3,
+        )
