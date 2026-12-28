@@ -33,7 +33,7 @@ class MujocoRaycaster:
         )
         self.geometry.select_surfaces(excluded_bodies)
         # mj_ray's group mask: the scene's visible surfaces only.
-        self._groups = np.zeros(mujoco.mjNGROUP, dtype=np.uint8)
+        self._groups = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
         self._groups[SCENE_VISUAL_GROUP] = 1
 
     def set_poses(self, sample: WorldState) -> None:
