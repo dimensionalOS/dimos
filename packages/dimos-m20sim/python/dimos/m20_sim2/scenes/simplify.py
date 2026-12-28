@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cache
 import io
 from pathlib import Path
@@ -69,7 +69,6 @@ class Simplification:
     keep_lights: bool = True
     # Visual meshes are merged per material and per square of this size (m), as a ray or a draw costs per mesh; 0 keeps them.
     merge_cell_m: float = 0.0
-    notes: dict[str, str] = field(default_factory=dict)
 
 
 def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:

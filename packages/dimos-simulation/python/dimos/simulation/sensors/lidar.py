@@ -23,7 +23,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY
+from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY, MIN_COS_INCIDENCE
 
 
 class Raycaster(Protocol):
@@ -136,7 +136,7 @@ class SimLidar:
         keep &= self._rng.random(n) < np.interp(incidence, self._p_knots, self._p_return)
         sigma = (
             np.hypot(rm.noise_floor_m, rm.noise_per_m * dist)
-            / np.maximum(cos_inc, 0.05) ** rm.incidence_exponent
+            / np.maximum(cos_inc, MIN_COS_INCIDENCE) ** rm.incidence_exponent
         )
         ranges = dist[keep] + self._rng.standard_normal(int(keep.sum())) * sigma[keep]
         points: NDArray[np.float32] = (dirs[keep] * ranges[:, None] + lens).astype(np.float32)

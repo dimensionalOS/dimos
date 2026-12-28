@@ -15,6 +15,7 @@
 """Sensor rays cast in Rust (the sim2_ray_scene extension, from jeff/feat/m20_sim2's sim2): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
 from collections.abc import Collection
+import sys
 
 import mujoco
 import numpy as np
@@ -215,11 +216,8 @@ class RaySceneRaycaster:
             raise ValueError("a ray scene casts from one origin at a time")
         if not len(origins):
             return np.zeros(0), np.zeros((0, 3))
-        return self._scene.cast(origins[0], directions, _MAX_RANGE_M)
+        # Any finite hit counts (the lidar's range model cuts its returns); a miss is infinitely far, past the largest float.
+        return self._scene.cast(origins[0], directions, sys.float_info.max)
 
     def close(self) -> None:
         pass
-
-
-# A ray's reach; the lidar's own range model cuts its returns.
-_MAX_RANGE_M = 1e6

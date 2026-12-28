@@ -24,7 +24,6 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.m20_sim2.constants import AIC_WALK_CAMERA_HEIGHT_M
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR, AIC_WALK
 from dimos.m20_sim2.scenes.simplify import SCENE
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
@@ -47,6 +46,8 @@ logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
+# The height the recording aic_loop1's camera rode over the ground on its walk (m), measured on the recording.
+AIC_WALK_CAMERA_HEIGHT_M = 1.26
 
 
 @dataclass(frozen=True)

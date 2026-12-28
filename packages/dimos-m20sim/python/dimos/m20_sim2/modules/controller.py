@@ -45,6 +45,7 @@ from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.robot.deeprobotics.m20.controller.module import M20ControllerConfig
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import BODY_WIDTH
@@ -104,7 +105,9 @@ class M20ControllerSimConfig(M20BodyConfig):
     # Seconds a cmd_vel is followed for (the real blueprint's command_timeout_s, the vendor bridge's).
     command_timeout_s: float = Field(default=constants.CMD_VEL_TIMEOUT_S, gt=0)
     # The real controller's cmd_vel clamp (m/s, m/s, rad/s).
-    cmd_vel_limits: tuple[float, float, float] = (2.0, 1.0, 2.0)
+    cmd_vel_limits: tuple[float, float, float] = M20ControllerConfig.model_fields[
+        "cmd_vel_limits"
+    ].default
     # A joint state or IMU sample older than this (s, from its stamp) is not stepped on: the real safety.imu_timeout_s.
     reading_timeout_s: float = Field(
         default_factory=lambda: float(real_controller()["safety"]["imu_timeout_s"]), gt=0
@@ -336,7 +339,7 @@ class M20ControllerSim(M20Body):
         values = (*joints.position, *joints.velocity, q.x, q.y, q.z, q.w, w.x, w.y, w.z)
         if not np.isfinite(values).all():
             return "a reading is not finite"
-        if math.hypot(q.x, q.y, q.z, q.w) < 0.5:
+        if math.hypot(q.x, q.y, q.z, q.w) == 0:
             return "the IMU's orientation is no rotation"
         return joints, imu
 
