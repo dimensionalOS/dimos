@@ -45,6 +45,7 @@ from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
+from dimos.utils.testing.waiting import wait_until
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -213,6 +214,14 @@ class _Dog(HardwareModule):
         return SimulatedRobot(self.namespace, self.config.usd)
 
 
+def _published(sim_module: Any) -> bool:
+    try:
+        sim_module.snapshot()
+    except RuntimeError:
+        return False
+    return True
+
+
 def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
     blueprint = autoconnect(
         sim({"mujoco": SimModule.blueprint(backend=MujocoBackend)}, default="mujoco"),
@@ -232,6 +241,8 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
             "scene/dog/toy/Geometry/base/head",
         } <= frames
         mirror = DeviceState()
+        # The first observation goes out on the publisher's thread, a moment after physics starts.
+        wait_until(lambda: _published(sim_module), timeout=10)
         mirror.apply(sim_module.snapshot())
         # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
         assert mirror.entity("dog") is not None
