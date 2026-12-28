@@ -28,7 +28,7 @@ from pytest_mock import MockerFixture
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
-from dimos.core.module import PeekNotFound
+from dimos.core.module import Module, PeekNotFound
 from dimos.core.run_registry import RunEntry
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
@@ -470,6 +470,12 @@ def test_instance_ids_are_the_coordinators_keys() -> None:
     assert live.instance_id("robot0/go2connection") == "robot0:go2connection"
     assert live.instance_id("fleet/robot0/go2connection") == "fleet:robot0:go2connection"
     assert live.instance_id("GO2Connection") == "go2connection"
+
+    # An unnamed module is listed under its class; the id the gateway sends is the key its coordinator holds.
+    class GO2Connection(Module):
+        pass
+
+    assert live.instance_id(GO2Connection.__name__) == GO2Connection.name
 
 
 def _terminal_entry(**fields: Any) -> RunEntry:

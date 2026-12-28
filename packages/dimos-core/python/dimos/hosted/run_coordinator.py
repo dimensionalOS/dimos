@@ -102,38 +102,23 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment and key of the one module ``name`` names, by the same rule as a local coordinator."""
-        # Both at once, so a silent board costs one wait, not two.
-        methods = ("module_keys", "list_modules")
-        with ThreadPoolExecutor(max_workers=len(methods)) as pool:
-            keys, listings = pool.map(self._ask_each, methods)
-        modules = []
-        for (fragment, keys_to_addresses), (_, listed) in zip(keys, listings, strict=True):
-            listed_names = {module.rpc_name: module.instance_name for module in listed or []}
-            for key, address in (keys_to_addresses or {}).items():
-                modules.append((fragment, key, address, listed_names.get(address)))
-        silent = sorted(
-            {
-                fragment.name
-                for answers in (keys, listings)
-                for fragment, answer in answers
-                if answer is None
-            }
-        )
+        """The fragment and key of the one module whose key or address is ``name``, as on a local coordinator."""
+        answers = self._ask_each("module_keys")
+        silent = [fragment.name for fragment, keys in answers if keys is None]
         if silent:
             # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-        # A key, else an address, else a listed name, as on a local coordinator.
-        for holders in (
-            [(fragment, key) for fragment, key, _, _ in modules if key == name],
-            [(fragment, key) for fragment, key, address, _ in modules if address == name],
-            [(fragment, key) for fragment, key, _, listed in modules if listed == name],
-        ):
-            if len(holders) > 1:
-                raise ValueError(f"Multiple modules named {name!r} are deployed")
-            if holders:
-                return holders[0]
-        raise ValueError(f"{name!r} is not deployed")
+        holders = [
+            (fragment, key)
+            for fragment, keys in answers
+            for key, address in keys.items()
+            if name in (key, address)
+        ]
+        if len(holders) > 1:
+            raise ValueError(f"Multiple modules named {name!r} are deployed")
+        if not holders:
+            raise ValueError(f"{name!r} is not deployed")
+        return holders[0]
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
         """The one fragment running ``class_name``; asked now, as a remembered map would go stale."""

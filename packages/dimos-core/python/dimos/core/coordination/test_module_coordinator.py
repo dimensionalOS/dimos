@@ -920,15 +920,15 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
             provider.stop()
 
 
-def test_an_unnamed_module_is_found_by_the_name_list_modules_reports(dynamic_coordinator) -> None:
+def test_a_retried_unload_is_refused_instead_of_finding_another_module(dynamic_coordinator) -> None:
+    # A ModuleC named "ModuleA", and an unnamed ModuleA, listed as "ModuleA" too.
+    dynamic_coordinator.load_blueprint(ModuleC.blueprint(instance_name="ModuleA"))
     dynamic_coordinator.load_blueprint(ModuleA.blueprint())
-    (reported,) = [module.instance_name for module in dynamic_coordinator.list_modules()]
-    assert reported == "ModuleA" != ModuleA.name
 
-    dynamic_coordinator.unload_module_by_name(reported)
-    assert dynamic_coordinator.list_modules() == []
+    dynamic_coordinator.unload_module_by_name("ModuleA")
     with pytest.raises(ValueError, match="not deployed"):
-        dynamic_coordinator.unload_module_by_name(reported)
+        dynamic_coordinator.unload_module_by_name("ModuleA")
+    assert [module.class_name for module in dynamic_coordinator.list_modules()] == ["ModuleA"]
 
 
 def test_a_module_is_found_by_its_address_but_not_once_it_is_gone(dynamic_coordinator) -> None:
