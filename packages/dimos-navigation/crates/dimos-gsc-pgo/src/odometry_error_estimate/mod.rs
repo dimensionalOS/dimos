@@ -68,19 +68,19 @@ fn residual_ln_ratio_weighted(sum: f64, redundancy: f64, dispatched: f64, weight
     }
 }
 
-/// The posterior standard deviation of `residual_ln_ratio`'s result `u` (from the curvature of the same function).
+/// The posterior standard deviation of `residual_ln_ratio`'s result `ln_ratio` (from the curvature of the same function).
 pub fn residual_ln_ratio_sd(
     sum: f64,
     dispatched: f64,
-    u: f64,
+    ln_ratio: f64,
     component: usize,
     prior_sd: f64,
 ) -> f64 {
-    let curvature = sum * (dispatched - u).exp() + 2.0 * prior_weight(component, prior_sd);
+    let curvature = sum * (dispatched - ln_ratio).exp() + 2.0 * prior_weight(component, prior_sd);
     (2.0 / curvature).sqrt()
 }
 
-/// Prior weight on u² (-2 ln units): 1 / sd² when sd > 0, else a unit-information prior (axes / 2).
+/// Prior weight on ln_ratio² (-2 ln units): 1 / sd² when sd > 0, else a unit-information prior (axes / 2).
 fn prior_weight(component: usize, sd: f64) -> f64 {
     if sd > 0.0 {
         1.0 / (sd * sd)

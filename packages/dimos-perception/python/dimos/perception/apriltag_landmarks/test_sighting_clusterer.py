@@ -91,7 +91,7 @@ def test_a_moved_medoid_supersedes_the_published_sighting():
     # the same medoid again: nothing new to send
     assert feed(clusterer, [detection(0.2, 1.0)]) == []
     # the tag's agreed position moves to 1.1 m: the medoid moves, republished under the same id
-    updates = feed(clusterer, [detection(0.3 + 0.1 * i, 1.1) for i in range(4)])
+    updates = feed(clusterer, [detection(0.3 + 0.1 * step, 1.1) for step in range(4)])
     assert updates
     assert all(update.sighting_id == first.sighting_id and update.supersedes for update in updates)
     assert updates[-1].medoid[STABLE_POSE_KEY][0] == pytest.approx(1.1)

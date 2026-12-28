@@ -548,7 +548,7 @@ impl Config {
         if !(self.deterministic_config.parallel_fit_width >= 1.0) {
             return Err("parallel_fit_width must be >= 1".into());
         }
-        if let Some((name, value)) = estimates.iter().find(|(_, v)| !(*v >= 0.0)) {
+        if let Some((name, value)) = estimates.iter().find(|(_, estimate)| !(*estimate >= 0.0)) {
             return Err(format!("{name} must be >= 0 (got {value})"));
         }
         Ok(())
