@@ -19,10 +19,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
+import math
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+import tomllib
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -73,6 +75,8 @@ ROBOT_STREAMS = WALK_STREAMS | {
     "battery_left",
     "battery_right",
 }
+# The patrol workflow the orchestrator runs (the real m20_patrol.toml but for its goals).
+PATROL_TOML = Path(__file__).parent / "m20_sim2_patrol.toml"
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 # Each camera's topic (the real one's) and the camera frame (x forward, z up) it is mounted on.
 CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
@@ -293,7 +297,7 @@ def m20_sim2_in(
             default="on",
             choices={
                 "on": Orchestrator.blueprint(
-                    file=Path(__file__).parent / "m20_sim2_patrol.toml",
+                    file=PATROL_TOML,
                     aliases={"M20": f"{spawn.name}/{M20ControllerSim.name}"},
                 ),
                 "off": autoconnect(),
@@ -308,19 +312,40 @@ def m20_sim2_in(
     )
 
 
+def patrol_constants() -> dict[str, Any]:
+    with PATROL_TOML.open("rb") as file:
+        return dict(tomllib.load(file)["constants"])
+
+
+def patrol_loop_m() -> float:
+    """The straight length of one lap of the patrol's stops, back to the first."""
+    stops = [AIC_LOCATIONS[name] for name in patrol_constants()["goals"]]
+    return sum(
+        math.dist((a.x, a.y), (b.x, b.y))
+        for a, b in zip(stops, stops[1:] + stops[:1], strict=False)
+    )
+
+
 class AicBatteryConfig(SimBatteryConfig):
     """The battery of the AIC loop patrol, on the scene's charger."""
 
     # 80% at start, so a patrol runs before it needs the charger.
     initial: float = Field(default=0.8, ge=0.0, le=1.0)
-    # Two patrol loops (about 130 m) bring it under the patrol's 50% low mark.
-    drain_per_m: float = Field(default=0.002, ge=0.0)
+    # Per metre walked; by default one lap of the patrol's stops (straight between them, the walked path is longer) brings it from initial to the patrol's low mark, so it charges late in its first lap.
+    drain_per_m: float = Field(default=-1.0)
     # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
     charge_per_s: float = Field(default=0.02, ge=0.0)
     charger_xy: tuple[float, float] | None = (
         AIC_LOCATIONS["charger"].x,
         AIC_LOCATIONS["charger"].y,
     )
+
+    @model_validator(mode="after")
+    def drain_over_one_lap(self) -> AicBatteryConfig:
+        if self.drain_per_m < 0:
+            low = patrol_constants()["low_battery"]
+            self.drain_per_m = (self.initial - low) / patrol_loop_m()
+        return self
 
 
 # The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.

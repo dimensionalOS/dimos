@@ -63,6 +63,9 @@ class Simplification:
     roughness: float = 0.8
     # Meshes this big or bigger that cross the square's edge keep only their faces inside it.
     clip_min_points: int = 64
+    # A path (x, y points) the scene is kept along: prims farther than corridor_m from every point are dropped too (empty: the square alone).
+    corridor: tuple[tuple[float, float], ...] = ()
+    corridor_m: float = 0.0
     keep_lights: bool = True
     # Visual meshes are merged per material and per square of this size (m), as a ray or a draw costs per mesh; 0 keeps them.
     merge_cell_m: float = 0.0
@@ -306,6 +309,23 @@ def _sort_geometry(prim: Any) -> bool:
     return True
 
 
+class _Corridor:
+    """Whether an xy box comes within ``width`` of a path's points; with no path, every box does."""
+
+    def __init__(self, path: tuple[tuple[float, float], ...], width: float) -> None:
+        from scipy.spatial import cKDTree
+
+        self._tree = cKDTree(np.asarray(path, dtype=np.float64)) if path else None
+        self._width = width
+
+    def reaches(self, lo: NDArray[np.float64], hi: NDArray[np.float64]) -> bool:
+        if self._tree is None:
+            return True
+        # the box's nearest point to each path point is within its half diagonal of its middle
+        middle, half = (lo + hi) / 2, float(np.linalg.norm(hi - lo)) / 2
+        return bool(self._tree.query_ball_point(middle, self._width + half, return_length=True))
+
+
 def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, int]:
     """Write ``source`` cut down as ``how`` says into the folder ``out`` (scene.usda naming geometry.usdc), returning counts of what was kept and dropped."""
     original = Usd.Stage.Open(str(source))
@@ -325,6 +345,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         ],
     )
     xforms = UsdGeom.XformCache()
+    near = _Corridor(how.corridor, how.corridor_m)
     counts = {"dropped": 0, "clipped": 0, "kept_gprims": 0, "materials": 0, "lights": 0}
     remove: list[str] = []
     colors: dict[str, tuple[float, float, float]] = {}
@@ -344,7 +365,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
                 remove.append(path)
             elif not prim.IsA(UsdLux.DomeLight):
                 where = np.asarray(xforms.GetLocalToWorldTransform(prim).ExtractTranslation())[:2]
-                if ((where < low) | (where > high)).any():
+                if ((where < low) | (where > high)).any() or not near.reaches(where, where):
                     remove.append(path)
                     continue
             counts["lights"] += 1
@@ -355,7 +376,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         if box.IsEmpty():
             continue
         lo, hi = np.asarray(box.GetMin())[:2], np.asarray(box.GetMax())[:2]
-        if (hi < low).any() or (lo > high).any():
+        if (hi < low).any() or (lo > high).any() or not near.reaches(lo, hi):
             remove.append(path)
             counts["dropped"] += 1
             iterator.PruneChildren()
