@@ -45,3 +45,23 @@ def test_every_location_it_goes_to_is_in_the_premap():
         constants["predock_location"],
     ):
         assert name in AIC_LOCATIONS
+
+
+def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
+    from dimos.m20_sim2.battery import SimBattery
+    from dimos.m20_sim2.blueprints.m20_sim2 import AicBatteryConfig, patrol_loop_m
+
+    constants = tomllib.loads(SIM.read_text())["constants"]
+    battery = SimBattery(AicBatteryConfig())
+    battery.update(walked_m=0.9 * patrol_loop_m(), dt_s=0.0)
+    assert battery.percentage > constants["low_battery"]
+    battery.update(walked_m=0.1 * patrol_loop_m(), dt_s=0.0)
+    assert battery.percentage <= constants["low_battery"] + 1e-9
+
+
+def test_the_stops_go_around_the_whole_block():
+    constants = tomllib.loads(SIM.read_text())["constants"]
+    stops = [AIC_LOCATIONS[name] for name in constants["goals"]]
+    xs, ys = [s.x for s in stops], [s.y for s in stops]
+    # the block is about 190 x 250 m: the stops span most of it, not one corner
+    assert max(xs) - min(xs) > 100 and max(ys) - min(ys) > 150

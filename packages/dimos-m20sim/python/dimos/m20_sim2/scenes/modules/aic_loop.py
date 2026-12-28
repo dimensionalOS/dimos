@@ -17,8 +17,11 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
@@ -39,6 +42,8 @@ AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3189_2026-12-20
 # The live scene the checkpoint was saved from: its looks layers (textures, the night's lamps, sky and RenderSettings) are what usdcam draws, where the checkpoint draws flat.
 AIC_LOOP_LOOKS = AIC_LOOP_DATASET / "sim_live" / "live" / "scene.usda"
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
+# The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
+AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
 # Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg. A robot's USD stands on its own origin (the M20's body link is authored at its standing height), so the spawn point is on the floor, its volume the space above it the M20 takes; the M20's USD as authored has its legs straight, its wheels 4 cm under its origin, so the volume reaches 0.1 m under the floor.
 ROBOT_OPEN = Spawn(
@@ -83,14 +88,39 @@ class AicLoop(SimScene):
     mounts = Mounts(robot_open=ROBOT_OPEN.path.lstrip("/"))
 
 
+def walk_xy(trajectory: Path, spacing_m: float) -> NDArray[np.float64]:
+    """The walk's points (x, y), one every ``spacing_m`` along it."""
+    points = np.load(trajectory)["T_map_cam"][:, :2, 3]
+    kept = [points[0]]
+    for point in points[1:]:
+        if np.linalg.norm(point - kept[-1]) >= spacing_m:
+            kept.append(point)
+    return np.asarray(kept)
+
+
+def along_walk(how: Simplification, trajectory: Path) -> Simplification:
+    """``how`` kept along the walk in ``trajectory``: everything within one Airy range of it (what the lidars see from it), in the square holding that."""
+    walk = walk_xy(trajectory, how.merge_cell_m / 2)
+    low, high = walk.min(0) - AIRY_RETURNS.max_range, walk.max(0) + AIRY_RETURNS.max_range
+    return replace(
+        how,
+        center=tuple((low + high) / 2),
+        half_size_m=float((high - low).max() / 2),
+        corridor=tuple(map(tuple, walk)),
+        corridor_m=AIRY_RETURNS.max_range,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=AIC_LOOP_SOURCE)
     parser.add_argument("--out", type=Path, default=None)
-    parser.add_argument("--half-size", type=float, default=AIC_LOOP.half_size_m)
+    parser.add_argument(
+        "--walk", type=Path, default=AIC_WALK, help="keep the scene along this walk"
+    )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
-    how = Simplification(**{**vars(AIC_LOOP), "half_size_m": args.half_size})
+    how = along_walk(AIC_LOOP, args.walk.expanduser())
     logger.info(
         "AIC loop scene built", out=str(out), **simplify_scene(args.source.expanduser(), out, how)
     )
