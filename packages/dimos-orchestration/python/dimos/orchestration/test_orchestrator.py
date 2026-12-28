@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 import json
 from pathlib import Path
 import threading
@@ -613,10 +613,11 @@ def test_stop_keeps_the_start_until_stream_cleanup_can_be_retried(
     close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("backend", [ZenohRPC, LCMRPC])
-def test_stop_rpc_returns_while_undeploy_drains_its_own_pool(
-    tmp_path: Path, mocker: MockerFixture, backend: type[ZenohRPC] | type[LCMRPC]
-) -> None:
+@pytest.fixture(params=[ZenohRPC, LCMRPC])
+def stop_during_drain(
+    request: pytest.FixtureRequest, tmp_path: Path, mocker: MockerFixture
+) -> Iterator[tuple[Orchestrator, Future[None]]]:
+    backend = request.param
     pool = CallPool(max_workers=1)
     mocker.patch(f"{backend.__module__}.CallPool", return_value=pool)
     mocker.patch("dimos.protocol.service.lcmservice.lcm_mod.LCM")
@@ -639,14 +640,38 @@ def test_stop_rpc_returns_while_undeploy_drains_its_own_pool(
 
     mocker.patch.object(pool, "shutdown", side_effect=drain)
     try:
-        request = pool.get().submit(request_stop)
-        module.stop()
-        request.result(timeout=2.0)
-        assert module.rpc is None
+        yield module, pool.get().submit(request_stop)
     finally:
         draining.set()
         shutdown()
         Module.stop(module)
+
+
+def test_stop_rpc_reports_pending_while_undeploy_drains_its_pool(
+    stop_during_drain: tuple[Orchestrator, Future[None]],
+) -> None:
+    module, request = stop_during_drain
+    module.stop()
+    with pytest.raises(RuntimeError, match="shutdown is still in progress"):
+        request.result(timeout=2.0)
+    assert module.rpc is None
+
+
+def test_stop_rpc_cannot_confirm_a_close_that_later_fails(
+    stop_during_drain: tuple[Orchestrator, Future[None]], mocker: MockerFixture
+) -> None:
+    module, request = stop_during_drain
+    close = mocker.patch.object(module.rpc, "stop", side_effect=OSError("RPC close failed"))
+    try:
+        with pytest.raises(OSError, match="RPC close failed"):
+            module.stop()
+    finally:
+        mocker.stop(close)
+    with pytest.raises(RuntimeError, match="shutdown is still in progress"):
+        request.result(timeout=2.0)
+    assert module.rpc is not None
+    module.stop()
+    assert module.rpc is None
 
 
 def test_concurrent_stop_waits_for_the_start_reply_and_local_cleanup(

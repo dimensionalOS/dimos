@@ -233,9 +233,9 @@ class Orchestrator(Module):
     def stop(self) -> None:
         """Stop activities and close the module.
 
-        A stop handler joining an external shutdown returns before its own pool
-        is drained. Local callers wait for the final result. Neither confirms
-        execution of a remote cancel.
+        A stop handler joining an external shutdown raises RuntimeError if its
+        own pool must drain before shutdown can finish. Other callers wait for
+        the final result. Neither confirms execution of a remote cancel.
         """
         client = self.rpc
         handler = isinstance(client, RPCSpec) and client.in_handler_thread()
@@ -255,8 +255,10 @@ class Orchestrator(Module):
             timeout = min(timeout, threading.TIMEOUT_MAX)
             if not wait(outcomes, timeout=timeout, return_when=FIRST_COMPLETED).done:
                 raise TimeoutError("Orchestrator local cleanup is still in progress")
-            if stop.finished.done():
-                stop.finished.result()
+            if not stop.finished.done():
+                # The owner needs this handler to exit before it can close the RPC client.
+                raise RuntimeError("Orchestrator shutdown is still in progress")
+            stop.finished.result()
             return
 
         try:
