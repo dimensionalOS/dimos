@@ -89,7 +89,7 @@ class UsdcamRenderer:
     hide_camera_bodies: bool = True
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
     executable: str | None = None
-    build_command: str = "cargo build --release --message-format=json --manifest-path packages/dimos-simulation/crates/dimos-sim2-usdcam/Cargo.toml"
+    build_command: str = "cargo build --release --message-format=json -p dimos-sim2-usdcam"
     # Seconds the worker may take to load a scene or draw a camera's first frame (a cold load bakes the scene).
     load_timeout_s: float = 600.0
     # Seconds a draw may take before the worker counts as hung.
