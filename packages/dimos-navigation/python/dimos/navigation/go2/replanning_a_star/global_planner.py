@@ -510,11 +510,11 @@ class GlobalPlanner(Resource):
         unseen = ndimage.binary_opening(grid == CostValues.UNKNOWN, structure=np.ones((3, 3)))
         if unseen.any():
             distance = ndimage.distance_transform_edt(~unseen) * costmap.resolution
-            passable = grid < CostValues.OCCUPIED
             if clearance < _UNSEEN_FLOOR_CLEARANCE:
                 # Almost any detour is better than a way across, or right along the edge.
-                close = passable & (distance < _UNSEEN_FLOOR_CLEARANCE)
-                grid[passable] = grid[passable].clip(min=0) // 10
+                seen = (grid >= CostValues.FREE) & (grid < CostValues.OCCUPIED)
+                close = seen & (distance < _UNSEEN_FLOOR_CLEARANCE)
+                grid[seen] //= 10
                 grid[close] = 10 + 50 * (1 - distance[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
                 grid[unseen] = CostValues.OCCUPIED - 1
             grid[distance < clearance] = CostValues.OCCUPIED

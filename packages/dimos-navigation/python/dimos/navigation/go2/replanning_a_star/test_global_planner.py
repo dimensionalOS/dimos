@@ -181,20 +181,28 @@ def test_takes_the_detour_around_unseen_floor(planner: GlobalPlanner, radius: in
     assert across and min(across) > 5.3
 
 
-@pytest.mark.parametrize("radius", [0, 6], ids=["all-seen", "blind-spot"])
+@pytest.mark.parametrize(
+    ("width", "radius"),
+    [(10, 0), (10, 6), (18, 10)],
+    ids=["all-seen", "blind-spot", "large-blind-spot"],
+)
 def test_only_crosses_unseen_floor_if_there_is_no_way_around(
-    planner: GlobalPlanner, radius: int
+    planner: GlobalPlanner, width: int, radius: int
 ) -> None:
-    grid = np.full((100, 40), CostValues.OCCUPIED, dtype=np.int8)
-    grid[4:96, 4:36] = CostValues.FREE  # A gallery of 0.5 m around a stairwell of 0.6 m.
-    grid[14:96, 14:26] = CostValues.UNKNOWN
-    _add_blind_spot(grid, 88, 8, radius)
+    grid = np.full((100, 2 * width + 20), CostValues.OCCUPIED, dtype=np.int8)
+    grid[4:96, 4:-4] = CostValues.FREE  # A gallery around a stairwell of 0.6 m.
+    grid[4 + width : 96, 4 + width : 16 + width] = CostValues.UNKNOWN
+    stairs = grid == CostValues.UNKNOWN
+    middle = 3 + width // 2
+    _add_blind_spot(grid, 88, middle, radius)
     planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    start = Vector3(0.05 * (middle + 0.5), 4.425, 0)
+    goal = Vector3(0.05 * (grid.shape[1] - middle - 0.5), 4.425, 0)
 
-    path = planner._find_wide_path(Vector3(1.575, 4.425, 0), Vector3(0.425, 4.425, 0))
+    path = planner._find_wide_path(goal, start)
 
     assert path is not None
-    assert not any(0.75 <= pose.x < 1.25 and pose.y >= 0.75 for pose in path.poses)
+    assert not any(stairs[round(pose.y / 0.05), round(pose.x / 0.05)] for pose in path.poses)
 
 
 def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> None:
@@ -209,6 +217,30 @@ def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> Non
 
     assert path is not None
     assert min(np.hypot(pose.x - 3.0, pose.y - y) for pose in path.poses for y in (1.3, 4.5)) > 0.3
+
+
+@pytest.mark.parametrize(
+    ("strip", "drop", "radius"),
+    [(13, 40, 0), (13, 40, 5), (5, 12, 0)],
+    ids=["all-seen", "blind-spot", "by-the-edge"],
+)
+def test_does_not_follow_a_thin_strip_of_unseen_floor(
+    planner: GlobalPlanner, strip: int, drop: int, radius: int
+) -> None:
+    """It's too thin for a drop, but a foot could still get caught in it."""
+    grid = np.zeros((40, 130), dtype=np.int8)
+    grid[[0, 27]] = CostValues.OCCUPIED  # A hallway, or a gallery that ends at the drop.
+    grid[drop:] = CostValues.UNKNOWN
+    grid[strip : strip + 2, 35:105] = CostValues.UNKNOWN
+    _add_blind_spot(grid, strip, 14, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    y = 0.05 * (strip + 0.5)
+
+    path = planner._find_wide_path(Vector3(5.925, y, 0), Vector3(0.725, y, 0))
+
+    assert path is not None
+    cells = [(round(pose.y / 0.05), round(pose.x / 0.05)) for pose in path.poses if pose.x > 1.2]
+    assert not any(grid[cell] == CostValues.UNKNOWN for cell in cells)
 
 
 def test_unseen_floor_farther_away_does_not_change_the_way(planner: GlobalPlanner) -> None:
