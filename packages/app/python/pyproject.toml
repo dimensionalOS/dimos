@@ -30,6 +30,7 @@ dependencies = [
     "dimos-drone==0.1.0",
     "dimos-hardware[oak]==0.1.0", # the Luxonis OAK cameras
     "dimos-imitation==0.1.0",
+    "dimos-m20sim==0.1.0",
     "dimos-manipulation==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-models==0.1.0",
@@ -155,6 +156,7 @@ DEP002 = [
     "dimos-drone",
     "dimos-hardware",
     "dimos-imitation",
+    "dimos-m20sim",
     "dimos-manipulation",
     "dimos-mapping",
     "dimos-models",
