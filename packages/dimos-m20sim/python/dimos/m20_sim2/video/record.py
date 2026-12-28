@@ -1,0 +1,132 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Record a running M20 sim2 blueprint for a video: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``python -m dimos.m20_sim2.video.render`` then renders the recording."""
+
+from __future__ import annotations
+
+import argparse
+import pickle
+import threading
+import time
+
+from dimos.core.transport_factory import make_transport
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.porcelain.dimos import Dimos
+
+# (seconds from the start of driving, vx m/s, wz rad/s); a None ends the walk.
+# A goal's nav_status at or past this (PREEMPTED, SUCCEEDED, ABORTED, ...) says it is over.
+SUCCEEDED_OR_OVER = 2
+
+PLAN: list[tuple[float, float | None, float | None]] = [
+    (0, 0.0, 0.0),
+    (3, 0.8, 0.0),
+    (13, 0.8, 0.35),
+    (20, 1.2, 0.0),
+    (30, 0.6, -0.4),
+    (36, 0.0, 0.0),
+    (39, None, None),
+]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out")
+    parser.add_argument("--seconds", type=float, default=PLAN[-1][0], help="how long to record")
+    parser.add_argument("--drive", action="store_true", help="walk the M20 on PLAN")
+    parser.add_argument("--hz", type=float, default=30.0)
+    parser.add_argument(
+        "--goals",
+        nargs="*",
+        default=[],
+        help="x,y nav goals in --frame, sent one after another to the planner",
+    )
+    parser.add_argument("--frame", default="dimpi5_loop", help="the frame the goals are in")
+    args = parser.parse_args()
+    app = Dimos.connect(timeout=30)
+    sim = app.SimModule
+    world_usd = sim.get_world_usd()
+    lock = threading.Lock()
+    states: list[bytes] = []
+    commands: list[tuple[int, float, float]] = []
+    step_ns = round(1e9 / args.hz)
+    next_ns = [0]
+    done = threading.Event()
+
+    def on_state(msg: WorldState) -> None:
+        t = msg.header.time_ns
+        with lock:
+            if t >= next_ns[0] and not done.is_set():
+                next_ns[0] = t + step_ns
+                states.append(msg.lcm_encode())
+
+    def on_cmd_vel(twist: Twist) -> None:
+        if not done.is_set():
+            commands.append((time.time_ns(), twist.linear.x, twist.angular.z))
+
+    observations = make_transport("observations", WorldState)
+    unsubscribe = observations.subscribe(on_state)
+    cmd_vel = make_transport("cmd_vel", Twist)
+    statuses: list[int] = []
+    if not args.drive:
+        cmd_vel.subscribe(on_cmd_vel)
+        status = make_transport("nav_status", GoalStatus)
+        status.subscribe(lambda message: statuses.append(message.status))
+    goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
+    planner = app.get_module("MLSPlannerNative") if goals else None
+    sent = 0
+    start = time.time()
+    while (elapsed := time.time() - start) < args.seconds:
+        if (
+            planner is not None
+            and sent < len(goals)
+            and (sent == 0 or (statuses and statuses[-1] >= SUCCEEDED_OR_OVER))
+        ):
+            x, y = goals[sent]
+            statuses.clear()
+            planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, 0.0)))
+            print("goal", sent, (x, y), flush=True)
+            sent += 1
+        if (
+            planner is not None
+            and sent == len(goals)
+            and statuses
+            and statuses[-1] >= SUCCEEDED_OR_OVER
+        ):
+            print("goals done, last status", statuses[-1], flush=True)
+            break
+        if args.drive:
+            segment = [p for p in PLAN if p[0] <= elapsed][-1]
+            if segment[1] is None:
+                break
+            vx, wz = segment[1], segment[2] or 0.0
+            cmd_vel.publish(Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz)))
+            on_cmd_vel(Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz)))
+        time.sleep(0.1)
+    done.set()
+    unsubscribe()
+    observations.stop()
+    status = sim.status()
+    with open(args.out, "wb") as f:
+        pickle.dump({"usd": world_usd, "states": states, "commands": commands, "status": status}, f)
+    print("recorded", len(states), "states; sim", status)
+    app.stop()
+
+
+if __name__ == "__main__":
+    main()
