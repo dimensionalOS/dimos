@@ -24,7 +24,6 @@ import numpy as np
 from PIL import Image
 import pytest
 import torch
-from typer.testing import CliRunner
 
 from dimos.memory.camera_index import CameraIndex, checkpoint_id, run
 from dimos.memory.camera_search import CENTER, FULL
@@ -322,14 +321,16 @@ def test_a_match_near_the_edge_of_a_picture_counts(tmp_path):
         assert [hit["ts"] for hit in index.ask(["a"], "desk", 0)["hits"]] == [0, 3]
 
 
-def test_command_answers_one_request_per_line(tmp_path):
+def test_command_answers_one_request_per_line(tmp_path, monkeypatch, capsys):
     command = ["ask", "--index", str(tmp_path / "index.sqlite")]
+    monkeypatch.setattr("sys.stdin", StringIO('{"plan": ["a"]}\n{}\n'))
     with (
         patch("dimos.memory.camera_index.cached_clip", return_value=None),
         patch("dimos.memory.camera_index.CLIPModel"),
     ):
-        result = CliRunner().invoke(mem_app, [*command, "--stdio"], input='{"plan": ["a"]}\n{}\n')
-    replies = [json.loads(line) for line in result.stdout.splitlines()]
+        mem_app([*command, "--stdio"], standalone_mode=False)
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert replies[0] == {"cached": False, "progress": [[0, False]], "empty": []}
     assert "error" in replies[1]
-    assert CliRunner().invoke(mem_app, command).exit_code == 2
+    with pytest.raises(SystemExit, match="2"):
+        mem_app(command)
