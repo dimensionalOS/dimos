@@ -105,10 +105,11 @@ def test_a_command_reaches_the_policy_clamped(twin, monkeypatch):
         "act",
         lambda observed, command: seen.append(command) or np.r_[M20Policy.default_pose],
     )
+    # the command is followed from the controller's wall clock, held here at NOW
+    monkeypatch.setattr(controller.time, "time", lambda: NOW / 1e9)
     readings(twin, NOW)
     twin.move(Twist(linear=Vector3(9.0, 0.0, 0.0), angular=Vector3(0.0, 0.0, 0.5)))
-    readings(twin, controller.time.time_ns())
-    twin.act(controller.time.time_ns())
+    twin.act(NOW)
     assert seen[-1][0] == twin.config.cmd_vel_limits[0]
     assert seen[-1][2] == 0.5
 

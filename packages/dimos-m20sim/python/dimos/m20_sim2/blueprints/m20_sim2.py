@@ -240,7 +240,7 @@ def m20_sim2_in(
 ) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
-    return autoconnect(
+    composed = autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         scene,
         SIM_WORLD,
@@ -289,7 +289,9 @@ def m20_sim2_in(
             },
         ),
         *extra,
-    ).global_config(n_workers=10, transport="zenoh")
+    )
+    # one worker per module of its default choices
+    return composed.global_config(n_workers=len(composed.solidify().blueprints), transport="zenoh")
 
 
 class AicBatteryConfig(SimBatteryConfig):
