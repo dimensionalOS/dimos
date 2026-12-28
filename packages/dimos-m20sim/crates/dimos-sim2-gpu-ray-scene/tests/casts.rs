@@ -243,3 +243,63 @@ fn casts_noise_and_dropout_from_the_return_model() {
     // The same seed repeats the sweep.
     assert_eq!(lidar.sweep(&mut scene, &sweep).unwrap(), bytes);
 }
+
+#[test]
+fn casts_only_once_every_mesh_is_built() {
+    // A large static grid and nine body boxes around the origin: a TLAS built over an unfinished BLAS misses or misplaces them.
+    let mut grid = (Vec::new(), Vec::new());
+    let side = 400u32;
+    for i in 0..=side {
+        for j in 0..=side {
+            grid.0
+                .push([i as f32 * 0.25 - 50.0, j as f32 * 0.25 - 50.0, -3.0]);
+        }
+    }
+    for i in 0..side {
+        for j in 0..side {
+            let v = i * (side + 1) + j;
+            grid.1.push([v, v + 1, v + side + 1]);
+            grid.1.push([v + 1, v + side + 2, v + side + 1]);
+        }
+    }
+    let angles: Vec<f64> = (0..9)
+        .map(|k| std::f64::consts::TAU * k as f64 / 9.0)
+        .collect();
+    let directions: Vec<[f64; 3]> = angles.iter().map(|a| [a.cos(), a.sin(), 0.0]).collect();
+    let placed: Vec<([f64; 3], [f64; 9])> = directions
+        .iter()
+        .map(|d| ([d[0] * 4.0, d[1] * 4.0, 0.0], IDENTITY))
+        .collect();
+    for _ in 0..12 {
+        let description = SceneDescription {
+            fixed: Some(grid.clone()),
+            bodies: (0..9).map(|_| cube([0.0; 3], 0.5)).collect(),
+            planes: vec![],
+            rounded: vec![],
+        };
+        let mut scene = Scene::new(&description, &options()).expect("a GPU with ray queries");
+        assert!(
+            scene.meshes_built(),
+            "Scene::new returned before the GPU built its meshes"
+        );
+        let hits = scene
+            .cast(&poses(&placed, &[], &[]), [0.0; 3], &directions, 100.0)
+            .unwrap();
+        for (hit, angle) in hits.iter().zip(&angles) {
+            // The ray through the box's center enters its near face: 4 m out less at most its half diagonal.
+            assert!(
+                hit.0 >= 4.0 - 0.5 * 2f64.sqrt() - 1e-4 && hit.0 <= 3.5 + 1e-4,
+                "angle {angle}: {hit:?}"
+            );
+        }
+        let down = scene
+            .cast(
+                &poses(&placed, &[], &[]),
+                [0.3, 0.2, 0.0],
+                &[[0.0, 0.0, -1.0]],
+                100.0,
+            )
+            .unwrap();
+        assert!(close(down[0].0, 3.0), "{down:?}");
+    }
+}

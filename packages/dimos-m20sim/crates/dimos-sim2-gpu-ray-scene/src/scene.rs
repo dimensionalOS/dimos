@@ -15,7 +15,8 @@
 //! A ray scene on the GPU: the static triangles and each moving body's in acceleration structures built once, planes and rounded geoms tested analytically, and a lidar's whole sweep cast, noised and packed in one submission.
 
 use std::iter;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 use wgpu::util::DeviceExt;
 
@@ -271,6 +272,8 @@ pub struct Scene {
     tlases: Vec<wgpu::Tlas>,
     /// The body poses each TLAS was last built with.
     tlas_poses: Vec<Option<Vec<[f32; 12]>>>,
+    /// Set once the GPU has finished building every mesh's BLAS.
+    built: Arc<AtomicBool>,
     cast_pipeline: wgpu::ComputePipeline,
     sweep_pipeline: wgpu::ComputePipeline,
     count_pipeline: wgpu::ComputePipeline,
@@ -435,7 +438,17 @@ impl Scene {
             label: Some("blas"),
         });
         encoder.build_acceleration_structures(geometries.iter(), iter::empty());
-        queue.submit(Some(encoder.finish()));
+        // A TLAS names its BLASes only through its instances, which no backend orders a later submission after (wgpu's Metal acceleration-structure barrier is a no-op), so the BLASes are finished before any TLAS is built on them.
+        let built = Arc::new(AtomicBool::new(false));
+        let done = built.clone();
+        let submission = queue.submit(Some(encoder.finish()));
+        queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: None,
+            })
+            .map_err(|e| error(format!("the GPU did not build the meshes: {e}")))?;
 
         let mut shapes: Vec<Shape> = Vec::new();
         for size in &description.planes {
@@ -526,6 +539,7 @@ impl Scene {
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             ),
             workgroup: options.workgroup_size,
+            built,
             has_fixed: description.fixed.is_some(),
             meshes,
             vertices,
@@ -540,6 +554,11 @@ impl Scene {
             queue,
         };
         Ok(scene)
+    }
+
+    /// Whether the GPU has finished building the meshes' BLASes (always, once `new` returns).
+    pub fn meshes_built(&self) -> bool {
+        self.built.load(Ordering::Acquire)
     }
 
     pub fn body_count(&self) -> usize {
