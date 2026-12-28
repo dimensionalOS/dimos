@@ -1,0 +1,3 @@
+# The test fixtures are raw bytes: no line-ending conversion.
+tests/data/*.u8 binary
+tests/data/*.i16 binary
