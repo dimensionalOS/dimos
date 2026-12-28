@@ -27,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.m20_sim2.blueprints.m20_sim2 import DOME_LUX
+from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -85,7 +85,7 @@ def main() -> None:
     parser.add_argument(
         "--dome-lux",
         type=float,
-        default=DOME_LUX,
+        default=M20CamerasConfig.model_fields["dome_lux"].default,
         help="the image-based light a USD dome of intensity 1 gives (the camera renderer module's)",
     )
     parser.add_argument("--frames", type=int, default=0, help="only the first N frames (0: all)")

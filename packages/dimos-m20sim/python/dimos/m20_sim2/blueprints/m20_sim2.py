@@ -21,6 +21,8 @@ from functools import partial
 import math
 from pathlib import Path
 
+from pydantic import BaseModel, Field
+
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
@@ -80,9 +82,6 @@ ROBOT_STREAMS = frozenset(
 )
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
-# The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
-CAMERA_SIZE = (640, 360)
-CAMERA_HZ = 10.0
 
 
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
@@ -114,18 +113,25 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     )
 
 
-# The image-based light a USD dome of intensity 1 lights the AIC scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
-DOME_LUX = 30_000.0
+class M20CamerasConfig(BaseModel):
+    # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
+    width: int = Field(default=640, gt=0)
+    height: int = Field(default=360, gt=0)
+    hz: float = Field(default=10.0, gt=0)
+    # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
+    dome_lux: float = Field(default=30_000.0, ge=0)
 
 
-def m20_cameras(spawn: Mount) -> Blueprint:
+def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> Blueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
+    config = config or M20CamerasConfig()
     raws = {mount.name: f"_{mount.name}_raw" for mount in CAMERA_MOUNTS}
     cameras = autoconnect(
         *(
             on_mount(
                 M20CameraSim.blueprint(
-                    attached_to=mount.name, sensor=m20_camera(*CAMERA_SIZE, CAMERA_HZ)
+                    attached_to=mount.name,
+                    sensor=m20_camera(config.width, config.height, config.hz),
                 ).remappings(
                     [
                         (M20CameraSim, "color_image", raws[mount.name]),
@@ -145,7 +151,7 @@ def m20_cameras(spawn: Mount) -> Blueprint:
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
         CameraRenderModule.blueprint(
-            renderer=partial(MujocoRenderer, dome_lux=DOME_LUX),
+            renderer=partial(MujocoRenderer, dome_lux=config.dome_lux),
             cameras=tuple(
                 f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS
             ),
