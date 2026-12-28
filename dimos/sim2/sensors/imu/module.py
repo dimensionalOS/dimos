@@ -32,6 +32,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
 from dimos.sim2.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.module import SimModule
+from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
@@ -51,6 +52,7 @@ class ImuConfig:
 
 class ImuModuleConfig(SimHardwareConfig):
     sensor: ImuConfig
+    publish_sim_time: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -69,6 +71,7 @@ class SimImuModule(SimHardwareModule):
     config: ImuModuleConfig
     observations: In[WorldState]
     imu: Out[Imu]
+    sim_imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -130,5 +133,7 @@ class SimImuModule(SimHardwareModule):
         self._publication_rate.begin()
         sample = self.measure(truth)
         if sample is not None:
-            self.imu.publish(sample)
+            if self.config.publish_sim_time:
+                self.sim_imu.publish(sample)
+            self.imu.publish(public_measurement(truth, sample))
             self._publication_rate.published()

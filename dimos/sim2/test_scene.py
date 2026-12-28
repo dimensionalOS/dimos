@@ -41,6 +41,7 @@ from dimos.sim2.scene import (
     scene_usd,
     spawn_volume_paths,
 )
+from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
@@ -405,13 +406,17 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
     world = DeviceState()
     bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
-    sim._next_pose_ns = 0
+    sim._pose_timer = Acquisition(sim.config.object_pose_rate_hz)
     world.on_frame(sim._publish_scene_objects)
     world.apply(acquisition(1.0, bodies))
     monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
-    for t in (0.01, 0.04):
-        world.apply(acquisition(1 + t, bodies))
-    assert capture.call_count == 2
+    # The wall clock jumps forward and back, but the next sample is still due
+    # after 40 ms of physics at 25 Hz.
+    for elapsed_ms, wall, count in ((10, 1.17, 1), (40, 0.95, 2)):
+        frame = acquisition(wall, bodies)
+        frame.header.sequence = frame.header.time_ns = (1000 + elapsed_ms) * 1_000_000
+        world.apply(frame)
+        assert capture.call_count == count
     poses = sim._object_transforms(world)
     assert len(poses) == 1
     pose = poses[0]

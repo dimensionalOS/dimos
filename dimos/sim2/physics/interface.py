@@ -18,6 +18,7 @@ SimModule calls every operation on its physics thread, between native steps.
 """
 
 from collections.abc import Mapping
+import time
 from typing import Protocol, runtime_checkable
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -30,6 +31,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.projection import ACQUIRED, property_row
 from dimos.sim2.state import Rows, validate_state
 
 
@@ -77,6 +79,10 @@ def capture(
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_ids or backend.joint_ids)
     cbor_observations = backend.read_cbor_observations()
+    # Mounted backends already stamp contacts and device state together. Bare
+    # scenes need the same acquisition stamp before workers queue or render it.
+    if not any(row.entity_id == "world" and row.key == ACQUIRED for row in cbor_observations):
+        cbor_observations = [*cbor_observations, property_row("world", ACQUIRED, time.time_ns())]
     sec, nsec = divmod(header.time_ns, 1_000_000_000)
     joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
     sample = WorldState(

@@ -23,6 +23,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import ACQUIRED, wall_stamp
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -165,9 +166,10 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, 
     assert isinstance(first, WorldState)
     assert cbor2.loads(bytes(first.cbor_observations[0].value)) == {"temperature_c": 21.5}
     sim.submit(command(first.header))
-    wait_until(lambda: sim.inspect().cbor_observations_length == 0, timeout=3)
+    wait_until(lambda: sim.inspect().cbor_observations_length == 1, timeout=3)
     second = sim.inspect()
-    assert second.cbor_observations == []
+    assert [(p.entity_id, p.key) for p in second.cbor_observations] == [("world", ACQUIRED)]
+    assert wall_stamp(second) is not None
     assert second.model_revision == first.model_revision
     stamp = second.joint_truth.header.stamp
     assert stamp.sec * 10**9 + stamp.nsec == second.header.time_ns

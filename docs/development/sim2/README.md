@@ -41,11 +41,35 @@ velocity and gravity-subtracted acceleration into its own axes.
 Mounted devices announce their robot and joint layout through the hardware
 composition. The physics owner resolves mounts once at startup. A device
 reads its rows from the same complete observation through `DeviceState`
-and submits named joint targets through `ActionCommand`. The acquisition
-wall timestamp travels with the sample for comparison with real sensors.
-Only simulation time advances sampling schedules, command deadlines and
-expiry. A camera checks image age before and after rendering, so a slow
-renderer cannot publish an old frame with a new timestamp.
+and submits named joint targets through `ActionCommand`.
+
+## Timing
+
+The physics owner records two values in each complete `WorldState`.
+
+* `header.time_ns` advances by one fixed step per solve. It drives acquisition
+  rates, rolling scan geometry, policy ticks and `ActionCommand` deadlines.
+* `world.acquired_at_ns` records when the host captured that state. Public IMU,
+  encoder, camera and TF messages use this stamp, even if they leave different
+  workers later. A camera checks image age before and after rendering. Old
+  recordings without this field retain their original elapsed timestamps.
+
+The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
+between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
+until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
+the measured joint position unless a new command has arrived. A slow policy
+can still miss its deadline while physics continues.
+
+The G1 blueprint opts into `publish_sim_time=True` on its IMU and encoder.
+The policy joins `sim_imu` and `sim_joint_state` at each new 20 ms boundary.
+These are the same readings as `imu` and `joint_state` with elapsed timestamps.
+The timeout on a live velocity request still uses host monotonic time.
+
+A rolling scan uses the recorded wall time at its start. The public cloud's
+point offsets interpolate between acquisition stamps, so the scan and TF
+stay aligned when the simulator slows down. A backwards wall jump, missing
+stamp in a partially stamped scan or offset exceeding the uint32 limit drops
+that scan and increments `gaps`. The next complete window can publish normally.
 
 ## Observations
 
@@ -130,6 +154,24 @@ a new clock identity. Sensor `statistics()` distinguish input loss, acquisition
 gaps and processing overruns.
 
 ## Validation
+
+Run the [pause test](/dimos/sim2/test_timing.py) with the simulation dependencies
+above. It uses a virtual host clock, real MuJoCo steps and a local scene.
+It requires neither a display nor G1 weights.
+
+```sh skip
+python -m pytest -q --no-cov --error-for-skips -m "" dimos/sim2/test_timing.py
+```
+
+On a graphics host, the [G1 integration test](/dimos/robot/unitree/g1/test_sim2_observations.py)
+also checks the transform chain at the raw Mid360 scan timestamp and the
+commands issued by GR00T.
+
+```sh skip
+python -m pytest -q --no-cov --error-for-skips -m self_hosted dimos/robot/unitree/g1/test_sim2_observations.py
+```
+
+For the full Sim2 and hardware file suite, run
 
 ```sh skip
 pytest -m "" dimos/sim2 dimos/hardware/test_hardware_file_client.py

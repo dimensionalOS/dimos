@@ -73,8 +73,9 @@ class G1PolicyConfig(SceneConfig):
 class G1PolicyModule(Module):
     _simulation: SimModule
     config: G1PolicyConfig
-    imu: In[Imu]
-    joint_state: In[JointState]
+    # Only physics-time measurements can set the command validity window.
+    sim_imu: In[Imu]
+    sim_joint_state: In[JointState]
     cmd_vel: In[Twist]
     actions: Out[ActionCommand]
 
@@ -133,10 +134,10 @@ class G1PolicyModule(Module):
         with self._lock:
             self._arm_targets[index - 15] = position
 
-    async def handle_joint_state(self, sample: JointState) -> None:
+    async def handle_sim_joint_state(self, sample: JointState) -> None:
         self._receive(sample)
 
-    async def handle_imu(self, sample: Imu) -> None:
+    async def handle_sim_imu(self, sample: Imu) -> None:
         self._receive(sample)
 
     def _control_time(self, stamp: float) -> int | None:

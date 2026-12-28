@@ -16,6 +16,7 @@
 
 from collections import defaultdict, deque
 from contextlib import ExitStack
+import time
 import uuid
 
 import numpy as np
@@ -26,21 +27,26 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     LIDAR,
     LIDAR_MODEL,
     unitree_g1_sim2,
 )
-from dimos.robot.unitree.g1.sim2_policy import G1PolicyModule
+from dimos.robot.unitree.g1.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.module import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import wall_stamp
 from dimos.sim2.sensors.camera.module import SimCameraModule
 from dimos.sim2.sensors.lidar.module import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
@@ -50,7 +56,12 @@ pytestmark = pytest.mark.self_hosted
 
 
 @pytest.fixture
-def deployed_g1(tmp_path, monkeypatch):
+def deployed_g1_start():
+    return time.time()
+
+
+@pytest.fixture
+def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
@@ -69,20 +80,27 @@ def g1_measurements(deployed_g1):
     samples = {}
     with ExitStack() as cleanup:
         for topic, message in (
+            ("actions", ActionCommand),
+            ("camera_mount/camera_info", CameraInfo),
             ("global_map", PointCloud2),
             ("lidar_raw", PointCloud2),
             ("pointcloud", PointCloud2),
             ("imu", Imu),
+            ("joint_state", JointState),
             ("tf", TFMessage),
         ):
-            samples[topic] = deque(maxlen=100)
+            # Four modules publish TF at 50 Hz. Retain the scan start through
+            # renderer startup and the first map integration.
+            samples[topic] = deque(maxlen=1000 if topic == "tf" else 100)
             transport = deployed_g1.transports[(topic, message)]
             cleanup.callback(transport.stop)
             cleanup.callback(transport.subscribe(samples[topic].append))
         yield samples
 
 
-def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1_measurements):
+def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
+    deployed_g1, g1_measurements, deployed_g1_start
+):
     sim = deployed_g1.get_instance(SimModule)
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
@@ -96,13 +114,15 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
         return stats["acquisitions"] >= 3
 
     wait_until(scans_ready, timeout=20, message=str(lidar.statistics()))
-    wait_until(lambda: bool(g1_measurements["global_map"]), timeout=40)
+    wait_until(
+        lambda: all(g1_measurements.values()) and len(g1_measurements["actions"]) >= 2,
+        timeout=40,
+    )
     cloud = g1_measurements["global_map"][-1]
     assert len(cloud) > 300
     assert cloud.frame_id == "world"
     assert g1_measurements["pointcloud"]
     assert cloud.ts is not None
-    assert 0 <= cloud.ts <= sim.inspect().header.time_ns / 1e9
     raw = g1_measurements["lidar_raw"][-1]
     assert raw.frame_id == "lidar_mount/mid360/lidar_link"
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
@@ -118,8 +138,30 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     transforms = [
         transform for message in list(g1_measurements["tf"]) for transform in message.transforms
     ]
-    sim_time = sim.inspect().header.time_ns / 1e9
-    assert all(0 <= transform.ts <= sim_time for transform in transforms)
+    samples = (
+        cloud,
+        raw,
+        g1_measurements["imu"][-1],
+        g1_measurements["joint_state"][-1],
+        g1_measurements["camera_mount/camera_info"][-1],
+    )
+    actions = list(g1_measurements["actions"])
+    latest = sim.inspect()
+    acquired = wall_stamp(latest)
+    assert acquired is not None
+    # Public streams share the physics owner's acquisition clock. The controller
+    # sends commands in the elapsed time domain of the WorldState header.
+    assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
+    assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
+    config = G1PolicyConfig()
+    for action in actions:
+        assert action.header.clock_id == latest.header.clock_id
+        assert action.based_on_time_ns == action.apply_at_ns <= latest.header.time_ns
+        assert action.based_on_time_ns % config.period_ns == 0
+        assert action.valid_until_ns == action.based_on_time_ns + config.command_ttl_ns
+    buffer = MultiTBuffer()
+    buffer.receive_transform(*transforms)
+    assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
     parents = defaultdict(set)
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)

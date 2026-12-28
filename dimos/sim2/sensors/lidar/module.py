@@ -17,10 +17,12 @@
 from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
+from itertools import pairwise
 import math
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import model_validator
 from scipy.spatial.transform import Rotation
 
@@ -31,10 +33,41 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import sensor_model
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.hardware import SimHardwareConfig, SimHardwareModule
+from dimos.sim2.projection import wall_stamp_ns
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
+
+
+def _scan_timing(
+    history: deque[WorldState], start_ns: int, offsets: NDArray[np.int64]
+) -> tuple[float, NDArray[np.uint32]] | None:
+    """Map firing times through the recorded acquisitions bracketing this sweep."""
+    window = []
+    for state in reversed(history):
+        window.append(state)
+        if state.header.time_ns <= start_ns:
+            break
+    window.reverse()
+    stamps = [wall_stamp_ns(state) for state in window]
+    wall = [stamp for stamp in stamps if stamp is not None]
+    if not wall:
+        # Legacy recordings have no wall stamps.
+        origin, relative = start_ns, offsets
+    else:
+        if len(wall) != len(window) or any(b < a for a, b in pairwise(wall)):
+            return None
+        # Interpolate small differences. Epoch nanoseconds lose precision as floats.
+        sim = [state.header.time_ns - start_ns for state in window]
+        elapsed = [stamp - wall[0] for stamp in wall]
+        first = round(float(np.interp(0, sim, elapsed)))
+        origin = wall[0] + first
+        relative = np.rint(np.interp(offsets, sim, elapsed)).astype(np.int64) - first
+    # PointCloud2 encodes unsigned nanosecond offsets. Never wrap a long stall.
+    if relative.size and (relative.min() < 0 or relative.max() > np.iinfo(np.uint32).max):
+        return None
+    return origin / 1e9, relative.astype(np.uint32)
 
 
 class LidarModuleConfig(PoseSensorConfig, SimHardwareConfig):
@@ -141,11 +174,15 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             channels.append(lines[indices[keep]])
         # Each raw point is in the sensor axes at its own firing time. No
         # simulator pose is used to deskew these estimator inputs.
-        offsets_out = np.concatenate(times).astype(np.uint32)
+        timing = _scan_timing(self._history, start, np.concatenate(times))
+        if timing is None:
+            self.count("gaps")
+            return None
+        stamp, offsets_out = timing
         raw = PointCloud2.from_numpy(
             np.concatenate(raw_points).astype(np.float32),
             frame_id=c.frame_id,
-            timestamp=start / 1e9,
+            timestamp=stamp,
             offset_times=offsets_out,
             lines=np.concatenate(channels),
             tags=np.zeros(len(offsets_out), dtype=np.uint8),
@@ -153,7 +190,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         world = PointCloud2.from_numpy(
             np.concatenate(world_points).astype(np.float32),
             frame_id="world",
-            timestamp=start / 1e9,
+            timestamp=stamp,
             offset_times=offsets_out,
         )
         return raw, world
