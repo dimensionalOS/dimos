@@ -104,7 +104,13 @@ class _PoseSensorModule(Module, ABC):
             finally:
                 self.close_sensor()
         except Exception as error:
-            # Worker boundary; visible to caller through statistics(), never swallowed.
+            # Worker boundary: logged as an error (a scene that will not load fails loudly) and kept in statistics().
+            logger.error(
+                "Simulated sensor stopped",
+                sensor=type(self).__name__,
+                error=repr(error),
+                exc_info=True,
+            )
             with self._stats_lock:
                 self._stats["error"] = repr(error)
 
