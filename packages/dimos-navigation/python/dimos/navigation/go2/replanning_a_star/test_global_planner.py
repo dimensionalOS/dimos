@@ -787,13 +787,14 @@ def test_deviation_from_old_path_cannot_complete_new_goal(
     planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
     planner.handle_odom(PoseStamped(position=[1.0, 3.0, 0.3]))
     distance = planner._local_planner.get_distance_to_path
+    deviations: list[float | None] = []
 
     def replace_after_measurement() -> float | None:
-        deviation = distance()
+        deviations.append(distance())
         # Inside the replan tolerance, but still outside the arrival tolerance.
         planner.handle_goal_request(PoseStamped(position=[1.4, 3.0, 0.3]))
         planner._stop_planner.set()  # Run just this monitor tick.
-        return deviation
+        return deviations[-1]
 
     mocker.patch.object(
         planner._local_planner, "get_distance_to_path", side_effect=replace_after_measurement
@@ -803,6 +804,8 @@ def test_deviation_from_old_path_cannot_complete_new_goal(
         planner._replan_event.set()
         planner._thread_entrypoint()
 
+    # The robot was far enough off its old path for a replan.
+    assert deviations[0] is not None and deviations[0] > planner._max_path_deviation
     assert paths[-1].poses[-1].y == pytest.approx(3.0)
     assert not planner.is_goal_reached()
     assert planner.get_state() == NavigationState.FOLLOWING_PATH
