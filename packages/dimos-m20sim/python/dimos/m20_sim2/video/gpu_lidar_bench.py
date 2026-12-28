@@ -343,8 +343,8 @@ def main() -> None:
         results["subscriber"] = out.strip()
         print("subscriber", results["subscriber"])
     if args.json:
-        with open(args.json, "w") as out:
-            json.dump(results, out, indent=1)
+        with open(args.json, "w") as file:
+            json.dump(results, file, indent=1)
 
 
 if __name__ == "__main__":
