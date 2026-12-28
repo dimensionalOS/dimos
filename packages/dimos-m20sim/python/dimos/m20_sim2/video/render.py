@@ -61,6 +61,12 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
     eye: NDArray[np.float64]
     target: NDArray[np.float64]
 
+    def _camera_view(
+        self, scene: UsdModel, camera: CameraConfig
+    ) -> tuple[str | None, NDArray[np.float64]]:
+        # Placed by hand each frame, not from a USD Camera prim.
+        return None, np.eye(4)
+
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
         camera = self._camera_ids[camera_ids[0]]

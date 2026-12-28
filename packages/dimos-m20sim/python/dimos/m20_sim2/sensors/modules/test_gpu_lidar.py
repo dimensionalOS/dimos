@@ -22,10 +22,10 @@ import pytest
 from dimos.m20_sim2.sensors.modules.airy import AiryScan
 from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuRaySceneRaycaster,
-    GpuSweepLidarModule,
     PackedPointCloud2,
     gpu_ray_scene_native,
 )
+from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.m20_sim2.sensors.test_ray_scene import pushers  # noqa: F401
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -153,8 +153,16 @@ class _DownwardAiry(AiryScan):
         return directions * [1.0, 1.0, -1.0], offsets, lines
 
 
+class _Recorder:
+    def __init__(self) -> None:
+        self.messages: list = []
+
+    def publish(self, message: PointCloud2) -> None:
+        self.messages.append(message)
+
+
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
-def test_the_gpu_module_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(world, poses):
+def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(world, poses):
     sensor = LidarConfig(
         LIDAR_FRAME,
         pattern=partial(_DownwardAiry, 3),
@@ -163,37 +171,41 @@ def test_the_gpu_module_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(w
         max_range=100.0,
         publish_truth=False,
     )
-    modules = [
-        cls(scene=world, usd=world, sensor=sensor, raycaster=raycaster)
-        for cls, raycaster in (
-            (GpuSweepLidarModule, GpuRaySceneRaycaster),
-            (SimLidarModule, RaySceneRaycaster),
-        )
-    ]
+    gpu = M20LidarRenderModule(lidars=("lidar",), lidar_backend="gpu")
+    sent = _Recorder()
+    gpu.add_lidar(sensor, sent, _Recorder(), "lidar")
+    cpu = SimLidarModule(scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster)
+    modules = (gpu, cpu)
     for module in modules:
         module.open_sensor(world)
-    assert modules[0]._gpu is not None
+    assert gpu._sweeps[LIDAR_FRAME].gpu is not None
     try:
         # The sensor slides along x through the sweep, 2 ms a sample, as sim2's motion test moves it.
-        scans: list = [None, None]
+        cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
             index = sample.body_ids.index(LIDAR_FRAME)
             sample.body_values[index * BODY_WIDTH] += tick * 0.002
-            for i, module in enumerate(modules):
-                scan = module.measure(sample)
-                if scan is not None:
-                    scans[i] = scan[0]
+            gpu.acquire(sample, latest=True)
+            scan = cpu.measure(sample)
+            if scan is not None:
+                cpu_scan = scan[0]
     finally:
         for module in modules:
             module.close_sensor()
             module.dispose()
-    gpu, cpu = scans
-    assert isinstance(gpu, PackedPointCloud2) and gpu.frame_id == cpu.frame_id and gpu.ts == cpu.ts
-    assert len(cpu.points_f32()) // 3 > 1000
-    keys = [c.offset_times_u32().astype(np.int64) * 256 + c.lines_u8() for c in (gpu, cpu)]
+    (gpu_scan,) = sent.messages
+    assert cpu_scan is not None
+    assert isinstance(gpu_scan, PackedPointCloud2)
+    assert gpu_scan.frame_id == cpu_scan.frame_id and gpu_scan.ts == cpu_scan.ts
+    assert len(cpu_scan.points_f32()) // 3 > 1000
+    keys = [
+        c.offset_times_u32().astype(np.int64) * 256 + c.lines_u8() for c in (gpu_scan, cpu_scan)
+    ]
     common, mine, theirs = np.intersect1d(*keys, return_indices=True)
     assert len(common) >= 0.999 * max(map(len, keys))
     np.testing.assert_allclose(
-        gpu.points_f32().reshape(-1, 3)[mine], cpu.points_f32().reshape(-1, 3)[theirs], atol=1e-3
+        gpu_scan.points_f32().reshape(-1, 3)[mine],
+        cpu_scan.points_f32().reshape(-1, 3)[theirs],
+        atol=1e-3,
     )

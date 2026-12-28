@@ -203,7 +203,7 @@ def gpu_stage(
     step: int,
     stages: Stages,
 ) -> tuple[int, int, int]:
-    """One sweep as GpuSweepLidarModule makes it: one GPU submission (cast, returns and packing), its bytes published."""
+    """One sweep as GpuLidarSweep makes it: one GPU submission (cast, returns and packing), its bytes published."""
     with stages("cast"):
         steps, offsets = scan.steps(sweep * SWEEP_NS, SWEEP_NS)
         buckets = np.minimum(offsets * batches // SWEEP_NS, batches - 1).astype(np.uint32)

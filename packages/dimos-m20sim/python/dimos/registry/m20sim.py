@@ -23,12 +23,12 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "aic-loop": "dimos.m20_sim2.scenes.modules.aic_loop.AicLoop",
-    "gpu-sweep-lidar-module": "dimos.m20_sim2.sensors.modules.gpu_lidar.GpuSweepLidarModule",
     "m20-airy-sim": "dimos.m20_sim2.sensors.modules.airy.M20AirySim",
     "m20-body": "dimos.m20_sim2.modules.robot.M20Body",
     "m20-camera-sim": "dimos.m20_sim2.sensors.modules.cameras.M20CameraSim",
     "m20-controller-sim": "dimos.m20_sim2.modules.controller.M20ControllerSim",
     "m20-h264-encoder-sim": "dimos.m20_sim2.sensors.modules.cameras.M20H264EncoderSim",
+    "m20-lidar-render-module": "dimos.m20_sim2.sensors.modules.lidar_render.M20LidarRenderModule",
     "m20-yesense-imu-sim": "dimos.m20_sim2.sensors.modules.yesense.M20YesenseImuSim",
     "sim-slam": "dimos.m20_sim2.modules.slam.SimSlam",
 }
