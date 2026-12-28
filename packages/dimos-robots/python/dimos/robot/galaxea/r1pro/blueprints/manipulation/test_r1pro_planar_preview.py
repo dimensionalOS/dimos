@@ -16,7 +16,6 @@
 
 import os
 import platform
-import threading
 
 import pytest
 
@@ -106,8 +105,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     manager = PlanExecutionManager(
         joint_names=manipulation.model.joint_names,
         coordinator=coordinator,
-        # Never waited on: the test waits on the mock base's odometry instead.
-        default_timeout=0.0,
+        default_timeout=1.0,
         bindings=manipulation.trajectory_tasks,
     )
     wires = {
@@ -120,12 +118,6 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     for coordinator_port, mock_port in wires.items():
         coordinator.set_transport(coordinator_port, transports[coordinator_port])
         mock.set_transport(mock_port, transports[coordinator_port])
-    arrived = threading.Event()
-    transports["odometry"].subscribe(
-        lambda odometry: arrived.set()
-        if abs(odometry.x - 0.2) <= PlanarBaseTrajectoryTaskConfig.position_goal_tolerance
-        else None
-    )
     mock.start()
     coordinator.start()
     try:
@@ -134,9 +126,14 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
             trajectory=_forward(0.2, duration=0.5),
             status=PlanningStatus.SUCCESS,
         )
-        result = manager.execute(plan, blocking=False)
-        assert result.status is ExecutionStatus.ACCEPTED, result.message
-        arrived.wait()
+        # No wall-clock limit: the task itself ends the run (completed, or failed after its settle_timeout).
+        result = manager.execute(plan)
+        while result.status is ExecutionStatus.TIMED_OUT:
+            result = manager.wait()
+        assert result.status is ExecutionStatus.COMPLETED, result.message
+        assert transports["odometry"].sent[-1].x == pytest.approx(
+            0.2, abs=PlanarBaseTrajectoryTaskConfig.position_goal_tolerance
+        )
     finally:
         manager.close()
         coordinator.stop()
