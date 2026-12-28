@@ -35,7 +35,7 @@ import dimos
 from dimos.core.coordination.process_lifecycle import process_identity
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
 from dimos.utils.testing.install import link_dimos
-from experimental.gateway import launches, shared_config
+from experimental.gateway import constants, launches, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
 from experimental.gateway.state import State
@@ -1127,7 +1127,7 @@ def test_a_starting_launch_knows_its_log_folder_from_the_file_it_has_open(tmp_pa
         [
             sys.executable,
             "-c",
-            f"import sys; log_file = open({str(run_dir / 'main.jsonl')!r}, 'a'); print('open', flush=True); sys.stdin.read()",
+            f"import sys; log_file = open({str(run_dir / constants.RUN_LOG_FILE_NAME)!r}, 'a'); print('open', flush=True); sys.stdin.read()",
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
