@@ -22,7 +22,7 @@ import sys
 from typing import Any
 
 import mujoco
-from mujoco import mjrf
+from mujoco import mjrf  # type: ignore[attr-defined]  # MuJoCo 4.0
 from mujoco.studio import window as _window  # noqa: F401 -- registers Filament material resources
 import numpy as np
 from numpy.typing import NDArray
@@ -50,7 +50,7 @@ _UNLIT_AMBIENT = (0.45, 0.45, 0.45)
 _UNLIT_DIFFUSE = (0.7, 0.7, 0.7)
 
 
-def calibrated_camera(camera: mujoco.MjvGLCamera) -> Any:
+def calibrated_camera(camera: mujoco.MjvGLCamera) -> Any:  # type: ignore[name-defined]  # MuJoCo 4.0
     """Preserve asymmetric intrinsics omitted by MuJoCo 4's View convenience conversion."""
     return mjrf.Camera(
         pos=camera.pos,
@@ -151,7 +151,7 @@ class _NativeMujocoRenderer:
             model.cam_quat[camera] = Rotation.from_matrix(
                 axes.reshape(3, 3) @ np.diag([1, -1, -1])
             ).as_quat(scalar_first=True)
-        mujoco.mj_camlight(self.geometry.model, self.geometry.data)
+        mujoco.mj_camlight(self.geometry.model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         self._load_geometry(scene, cameras)
@@ -224,9 +224,9 @@ class _NativeMujocoRenderer:
             cameras = {}
             for name, (x, y, w, h) in rects.items():
                 camera = mujoco.MjvCamera()
-                camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
-                camera.fixedcamid = self._camera_ids[name]
-                cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)
+                camera.type = mujoco.mjtCamera.mjCAMERA_FIXED  # type: ignore[attr-defined]  # MuJoCo 4.0
+                camera.fixedcamid = self._camera_ids[name]  # type: ignore[attr-defined]  # MuJoCo 4.0
+                cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)  # type: ignore[attr-defined]  # MuJoCo 4.0
                 request = mjrf.RenderRequest()
                 request.scene = self._scene
                 request.target = self._targets[kind]
@@ -280,10 +280,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
     photometric renderer. Light transforms remain attached to their rigid body.
     A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only).
     """
-    pxr = load_pxr()
     # USD is optional during blueprint discovery; load it only for a camera scene.
-    # load_pxr() must register MuJoCo's schemas before the first pxr import.
-    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
+    pxr = load_pxr()
+    Gf, UsdGeom, UsdLux, UsdPhysics = pxr.Gf, pxr.UsdGeom, pxr.UsdLux, pxr.UsdPhysics
 
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
@@ -331,8 +330,8 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
             texture = spec.add_texture(
                 name=f"{prim.GetPath()}/environment",
-                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,  # type: ignore[attr-defined]  # MuJoCo 4.0
+                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,  # type: ignore[attr-defined]  # MuJoCo 4.0
                 width=16,
                 height=16,
                 rgb1=np.clip(color, 0.0, 1.0),
@@ -340,7 +339,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             )
             spec.worldbody.add_light(
                 name=f"{prim.GetPath()}/image",
-                type=mujoco.mjtLightType.mjLIGHT_IMAGE,
+                type=mujoco.mjtLightType.mjLIGHT_IMAGE,  # type: ignore[attr-defined]  # MuJoCo 4.0
                 texture=texture.name,
                 intensity=dome_lux * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,

@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-21T05:30:38.697003Z"
+exclude-newer = "2026-12-21T11:39:55.796303Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3151,12 +3151,19 @@ dependencies = [
     { name = "dimos-orchestration" },
     { name = "dimos-robots" },
     { name = "dimos-simulation" },
+    { name = "mujoco", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux') or (platform_machine == 'aarch64' and sys_platform == 'linux')" },
+    { name = "mujoco", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "opencv-contrib-python" },
     { name = "pillow" },
     { name = "pydantic" },
+    { name = "reactivex" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
+    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
 ]
 
 [package.optional-dependencies]
@@ -3180,10 +3187,14 @@ requires-dist = [
     { name = "dimos-robots", editable = "packages/dimos-robots/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
     { name = "dimos-simulation", extras = ["sim2", "onnx"], marker = "extra == 'sim2'", editable = "packages/dimos-simulation/python" },
+    { name = "mujoco" },
     { name = "numpy" },
+    { name = "opencv-contrib-python" },
     { name = "pillow" },
     { name = "pydantic" },
+    { name = "reactivex" },
     { name = "scipy" },
+    { name = "usd-core", marker = "python_full_version >= '3.11' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
 ]
 provides-extras = ["sim2"]
 
