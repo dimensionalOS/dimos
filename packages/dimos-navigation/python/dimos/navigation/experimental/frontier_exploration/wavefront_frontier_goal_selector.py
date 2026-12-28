@@ -108,7 +108,7 @@ class WavefrontFrontierExplorer(Module):
         super().__init__(**kwargs)
         self.explored_goals: list[Vector3] = []  # goals the robot has reached
         self.failed_goals: list[Vector3] = []  # goals it hasn't, once per failed drive
-        self._most_known = 0.0  # square meters
+        self._most_floor = 0.0  # square meters
         self._no_gain_in_a_row = 0
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # current exploration direction
 
@@ -204,10 +204,10 @@ class WavefrontFrontierExplorer(Module):
     def detect_frontiers(self, robot_pose: Vector3, costmap: OccupancyGrid) -> list[Vector3]:
         """Rank the best place to look from at each frontier, among those the robot can reach."""
         # Like the planner, go across floor that the lidar missed, for example in a doorway.
-        # But only once nothing else is left, because it can also be a wall.
-        return self._detect_frontiers(robot_pose, costmap) or self._detect_frontiers(
-            robot_pose, costmap, across_unknown=True
-        )
+        # But only after everything else had a try, because it can also be a wall.
+        goals = self._detect_frontiers(robot_pose, costmap)
+        across = self._detect_frontiers(robot_pose, costmap, across_unknown=True)
+        return goals + [goal for goal in across if goal not in goals]
 
     def _detect_frontiers(
         self, robot_pose: Vector3, costmap: OccupancyGrid, across_unknown: bool = False
@@ -220,7 +220,8 @@ class WavefrontFrontierExplorer(Module):
         # Measure the boundary before inflation. A doorway can have a long
         # enough frontier but just a single safe cell left down the middle.
         boundary = free & ndimage.binary_dilation(unknown)
-        labels, count = ndimage.label(boundary, structure=np.ones((3, 3), dtype=bool))
+        diagonal = np.ones((3, 3), dtype=bool)  # The planner takes diagonal steps, too.
+        labels, count = ndimage.label(boundary, structure=diagonal)
 
         # Match the planner's 10% travel margin. A stop needs more room
         # than passing through a doorway.
@@ -238,7 +239,7 @@ class WavefrontFrontierExplorer(Module):
         # under the robot, or too close to an obstacle. So start from the nearest safe one.
         rows, cols = np.nonzero(safe)
         nearest = np.argmin((rows - robot.y) ** 2 + (cols - robot.x) ** 2)
-        areas, _ = ndimage.label(safe)
+        areas, _ = ndimage.label(safe, structure=diagonal)
         reachable = areas == areas[rows[nearest], cols[nearest]]
 
         # Match the planner's turning clearance at stops, not in transit.
@@ -246,8 +247,6 @@ class WavefrontFrontierExplorer(Module):
         clearance = math.ceil(max(_FRONTIER_CLEARANCE, half_width) / resolution)
         interior = reachable & (turning.grid == CostValues.FREE)
         interior &= ndimage.distance_transform_edt(free) > clearance
-        if not interior.any():
-            return []
         closest = ndimage.distance_transform_edt(
             ~interior, return_distances=False, return_indices=True
         )
@@ -275,7 +274,7 @@ class WavefrontFrontierExplorer(Module):
             # A frontier can be as long as the building. Look from where the most is
             # unseen, preferably nearby, and not from where the last drives failed.
             # Places where the robot can turn come before the frontier itself.
-            views = np.hstack((closest[:, cells[0], cells[1]], cells))
+            views = np.hstack((closest[:, cells[0], cells[1]], cells)) if interior.any() else cells
             rows, cols = np.unique(views, axis=1)
             cramped = ~interior[rows, cols]
             x = costmap.origin.position.x + (cols + 0.5) * resolution
@@ -345,53 +344,15 @@ class WavefrontFrontierExplorer(Module):
         return min_distance
 
     def _compute_distance_to_obstacles(self, frontier: Vector3, costmap: OccupancyGrid) -> float:
-        """
-        Compute the minimum distance from a frontier point to the nearest obstacle.
-
-        Args:
-            frontier: Frontier point in world coordinates
-            costmap: Costmap to check for obstacles
-
-        Returns:
-            Minimum distance to nearest obstacle in meters
-        """
-        # Convert frontier to grid coordinates
-        grid_pos = costmap.world_to_grid(frontier)
-        grid_x, grid_y = int(grid_pos.x), int(grid_pos.y)
-
-        # Check if frontier is within costmap bounds
-        if grid_x < 0 or grid_x >= costmap.width or grid_y < 0 or grid_y >= costmap.height:
-            return 0.0  # Consider out-of-bounds as obstacle
-
-        min_distance = float("inf")
-        search_radius = (
-            int(self.config.safe_distance / costmap.resolution) + 5
-        )  # Search a bit beyond minimum
-
-        # Search in a square around the frontier point
-        for dy in range(-search_radius, search_radius + 1):
-            for dx in range(-search_radius, search_radius + 1):
-                check_x = grid_x + dx
-                check_y = grid_y + dy
-
-                # Skip if out of bounds
-                if (
-                    check_x < 0
-                    or check_x >= costmap.width
-                    or check_y < 0
-                    or check_y >= costmap.height
-                ):
-                    continue
-
-                # Check if this cell is an obstacle
-                if costmap.grid[check_y, check_x] >= self.config.occupancy_threshold:
-                    # Calculate distance in meters
-                    distance = np.sqrt(dx**2 + dy**2) * costmap.resolution
-                    min_distance = min(min_distance, distance)
-
-        # If no obstacles found within search radius, return the safe distance
-        # This indicates the frontier is safely away from obstacles
-        return min_distance if min_distance != float("inf") else self.config.safe_distance
+        """Return the distance to the nearest obstacle, or the safe distance if none is nearby."""
+        center = costmap.world_to_grid(frontier)
+        x, y = int(center.x), int(center.y)
+        radius = math.ceil(self.config.safe_distance / costmap.resolution)
+        left, top = max(x - radius, 0), max(y - radius, 0)
+        nearby = costmap.grid[top : y + radius + 1, left : x + radius + 1]
+        rows, cols = np.nonzero(nearby >= self.config.occupancy_threshold)
+        distances = np.hypot(rows + top - y, cols + left - x) * costmap.resolution
+        return float(distances.min(initial=self.config.safe_distance))
 
     def _compute_comprehensive_frontier_score(
         self, frontier: Vector3, frontier_size: int, robot_pose: Vector3, costmap: OccupancyGrid
@@ -514,12 +475,11 @@ class WavefrontFrontierExplorer(Module):
             self.failed_goals.append(goal)
 
         # Only new floor keeps a run going. So it ends in any finite building.
-        known = self._count_costmap_information(costmap) * costmap.resolution**2
-        if known >= self._most_known + _NEW_FLOOR:
-            self._most_known = known
+        floor = np.count_nonzero(costmap.grid == CostValues.FREE) * costmap.resolution**2
+        self._no_gain_in_a_row += 1
+        if floor >= self._most_floor + _NEW_FLOOR:
             self._no_gain_in_a_row = 0
-        else:
-            self._no_gain_in_a_row += 1
+        self._most_floor = max(self._most_floor, floor)
 
     def mark_explored_goal(self, goal: Vector3) -> None:
         """Mark a goal as explored."""
@@ -534,7 +494,7 @@ class WavefrontFrontierExplorer(Module):
         """
         self.explored_goals = []
         self.failed_goals = []
-        self._most_known = 0.0
+        self._most_floor = 0.0
         self._no_gain_in_a_row = 0
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # Reset exploration direction
 

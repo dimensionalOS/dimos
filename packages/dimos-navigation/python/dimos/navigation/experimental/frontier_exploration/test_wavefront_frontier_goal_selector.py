@@ -230,15 +230,28 @@ def test_goal_is_behind_a_door_only_if_the_robot_gets_through(
     assert any(goal.x > 1 for goal in goals) == passable
 
 
-def test_crosses_floor_the_lidar_missed_once_nothing_else_is_left(rig: Rig) -> None:
+def test_search_takes_diagonal_steps_like_the_planner(rig: Rig) -> None:
+    explorer, _, _ = rig
+    costmap = OccupancyGrid(width=61, height=41, resolution=0.05)
+    costmap.grid[:, :45] = 0
+    costmap.grid[:15, 20] = 100
+    costmap.grid[20:, 26] = 100
+    assert explorer.detect_frontiers(Vector3(0.4, 1, 0), costmap)
+
+
+@pytest.mark.parametrize("arrived", [True, False])
+def test_crosses_floor_the_lidar_missed_after_everything_else(rig: Rig, arrived: bool) -> None:
     explorer, _, _ = rig
     costmap = two_rooms(doorway=13, floor=-1)
     robot = Vector3(0.5, 1.0, 0)
     goals = []
-    while (goal := explorer.get_exploration_goal(robot, costmap)) is not None:
+    for _ in range(20):
+        goal = explorer.get_exploration_goal(robot, costmap)
+        if goal is None:
+            break
         goals.append(goal.x)
-        explorer._record_drive(goal, True, costmap)
-    assert goals[0] < 1 < goals[-1]
+        explorer._record_drive(goal, arrived, costmap)
+    assert goals[0] < 1 < max(goals)
 
 
 @pytest.mark.parametrize(
@@ -251,13 +264,14 @@ def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> 
     assert explorer.detect_frontiers(Vector3(x, 1.0, 0), costmap)
 
 
-def test_goes_to_the_frontier_itself_where_it_cannot_turn_on_the_way(rig: Rig) -> None:
+@pytest.mark.parametrize(("room", "x"), [(0, 1.2), (100, 1.8)], ids=["from-a-room", "inside"])
+def test_goes_to_the_frontier_itself_where_it_cannot_turn(rig: Rig, room: int, x: float) -> None:
     explorer, _, _ = rig
     costmap = OccupancyGrid(width=80, height=60, resolution=0.05)
-    costmap.grid[:, :30] = 0
+    costmap.grid[:, :30] = room
     costmap.grid[:, 30:60] = 100
     costmap.grid[25:36, 30:60] = 0  # A long passage, 55 cm wide.
-    robot = Vector3(1.2, 1.5, 0)
+    robot = Vector3(x, 1.5, 0)
     explorer._record_drive(robot, True, costmap)
     goal = explorer.get_exploration_goal(robot, costmap)
     assert goal is not None and goal.x > 2.5
@@ -360,7 +374,7 @@ def test_unreached_places_are_retried_then_reported(
         places = {goal.y for goal in sent}
         assert len(sent) == 16  # The first map is new floor.
         assert len({goal.y for goal in sent[: len(places)]}) == len(places) < 16
-        assert "more to see at: (" in report
+        assert "more to see at: (" in report and report.count("(") == 1
 
     explorer.latest_costmap = seen(41)
     sent, report = explore_until_done(rig, mocker, lambda goal: answer)
@@ -368,15 +382,22 @@ def test_unreached_places_are_retried_then_reported(
     assert "complete" in report
 
 
-def test_new_floor_keeps_exploration_going(rig: Rig, mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    ("columns", "goes_on"),
+    [((16, 16, 20), True), ((16, 16, 16), False), ((16, 18, 20), False)],
+    ids=["new-floor", "only-new-walls", "too-little-each-time"],
+)
+def test_only_new_floor_keeps_exploration_going(
+    rig: Rig, mocker: MockerFixture, columns: tuple[int, ...], goes_on: bool
+) -> None:
     explorer, _, _ = rig
     mocker.patch.object(explorer.config, "num_no_gain_attempts", 2)
-    robot = Vector3(0.5, 2.05, 0)
-    for columns in (16, 16, 20, 20):
-        explorer._record_drive(Vector3(1, 1, 0), False, seen(columns))
-    assert explorer.get_exploration_goal(robot, seen(20)) is not None
-    explorer._record_drive(Vector3(1, 1, 0), True, seen(20))
-    assert explorer.get_exploration_goal(robot, seen(20)) is None
+    for drive, seen_columns in enumerate(columns):
+        costmap = seen(seen_columns)
+        costmap.grid[:, 41 - 10 * drive :] = 100
+        explorer._record_drive(Vector3(1, 1, 0), True, costmap)
+    goal = explorer.get_exploration_goal(Vector3(0.5, 2.05, 0), seen(20))
+    assert (goal is not None) == goes_on
 
 
 @pytest.mark.parametrize("arrived", [True, False], ids=["arrived", "stuck-right-before-it"])
