@@ -33,7 +33,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, DIMOS_PROJECT_ROOT
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
-from dimos.m20_sim2.robot import M20Body, M20BodyConfig
+from dimos.m20_sim2.modules.robot import M20Body, M20BodyConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand

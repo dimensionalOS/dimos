@@ -138,6 +138,8 @@ class M20AirySimConfig(LidarModuleConfig):
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
     # The sensor's frame under the twin's hardware root.
     lidar_frame: str = "lidar_link"
+    # Its built-in IMU's rate; lower it to spare a slow machine the extra world samples.
+    imu_hz: float = Field(default=AIRY_IMU_HZ, gt=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -175,7 +177,7 @@ class M20AirySim(GpuSweepLidarModule):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._imu_sampling = Acquisition(AIRY_IMU_HZ)
+        self._imu_sampling = Acquisition(self.config.imu_hz)
         self._gravity_world = np.zeros(3)
 
     @rpc

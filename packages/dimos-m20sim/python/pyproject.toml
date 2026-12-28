@@ -29,7 +29,7 @@ dependencies = [
     "dimos-orchestration==0.1.0",
     "dimos-robots==0.1.0",
     "dimos-simulation==0.1.0",
-    "av", # the camera twins' H.264 (m20_sim2/sensors/cameras.py)
+    "av", # the camera twins' H.264 (m20_sim2/sensors/modules/cameras.py)
     "mujoco", # the Airys' ray scene and the video renderer
     "numpy",
     "opencv-contrib-python", # the video renderer (m20_sim2/video/render.py)

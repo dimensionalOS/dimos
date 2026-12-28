@@ -28,6 +28,7 @@ from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
+from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
@@ -55,8 +56,6 @@ CAMERA_OPTICAL = {
     camera: M20CameraRelayConfig.model_fields[f"{camera}_optical_frame_id"].default
     for camera in ("front_camera", "rear_camera")
 }
-# The body link's height standing in the policy's default pose (the vendor MJCF's home keyframe), and a little to settle.
-STAND_HEIGHT_M = M20_STAND_HEIGHT + 0.02
 
 M20_MOUNTS = Mounts(
     **{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES},
@@ -68,10 +67,10 @@ M20_MOUNTS = Mounts(
 _BUILDING = threading.Lock()
 
 
-def m20_sim_usd(textured: bool = False) -> UsdModel:
-    """m20.usda with the IMU's mount added on its body link and its leg drives aimed at the standing pose; ``textured`` adds its textured look from the data bucket."""
+def m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
+    """m20.usda with the IMU's mount added on its body link, the body ``settle_m`` above its standing height and its leg drives aimed at the standing pose; ``textured`` adds its textured look from the data bucket."""
     with _BUILDING:
-        return _m20_sim_usd(textured)
+        return _m20_sim_usd(textured, settle_m)
 
 
 def _textured_look() -> Path:
@@ -85,7 +84,7 @@ def _textured_look() -> Path:
 
 
 @cache
-def _m20_sim_usd(textured: bool) -> UsdModel:
+def _m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
     pxr = load_pxr()
     text = M20_USD.read_text()
     if textured:
@@ -103,12 +102,13 @@ def _m20_sim_usd(textured: bool) -> UsdModel:
     imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
     for camera, optical in CAMERA_OPTICAL.items():
         frame = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/{camera}/{optical}")
-        # Columns x right = -y, y down = -z, z forward = +x of the camera frame.
-        frame.AddOrientOp().Set(pxr.Gf.Quatf(0.5, -0.5, 0.5, -0.5))
-    # The body link starts at its standing height over the robot's origin (m20.usda authors it 1 m up, from the vendor MJCF's free body), so a robot set on a floor stands on it rather than dropping 0.4 m.
+        # The camera-to-optical rotation every dimos camera uses (x right, y down, z forward).
+        q = OPTICAL_ROTATION
+        frame.AddOrientOp().Set(pxr.Gf.Quatf(q.w, q.x, q.y, q.z))
+    # The body link starts at its standing height (the vendor MJCF's home keyframe) plus settle_m over the robot's origin (m20.usda authors it 1 m up, from the vendor MJCF's free body), so a robot set on a floor stands on it rather than dropping 0.4 m.
     body = stage.GetPrimAtPath(f"/{M20_BODY}")
     body.GetAttribute("xformOp:transform").Set(
-        pxr.Gf.Matrix4d().SetTranslate(pxr.Gf.Vec3d(0.0, 0.0, STAND_HEIGHT_M))
+        pxr.Gf.Matrix4d().SetTranslate(pxr.Gf.Vec3d(0.0, 0.0, M20_STAND_HEIGHT + settle_m))
     )
     # Its visual meshes carry MjcMeshCollisionAPI, which makes MuJoCo collide them: the wheels' tilted mesh hulls touched the ground beside their cylinders and turned the M20 12 deg/s standing still.
     for prim in stage.Traverse():
@@ -124,14 +124,25 @@ def _m20_sim_usd(textured: bool) -> UsdModel:
 class M20BodyConfig(SimHardwareConfig):
     # Its textured look from the data bucket, for a camera renderer to draw; off, physics needs no download.
     textured: bool = False
-    usd: UsdModel = Field(default_factory=m20_sim_usd)
+    # How far above its standing height the body starts, so it settles onto the floor instead of starting inside it.
+    settle_m: float = Field(default=0.02, ge=0.0)
+    usd: UsdModel = Field(
+        default_factory=lambda: m20_sim_usd(False, M20BodyConfig.model_fields["settle_m"].default)
+    )
 
     @model_validator(mode="before")
     @classmethod
-    def _textured_usd(cls, data: Any) -> Any:
-        # usd is a field of the base config, so it is filled before textured: built here from textured instead.
-        if isinstance(data, dict) and "usd" not in data and data.get("textured"):
-            return {**data, "usd": m20_sim_usd(textured=True)}
+    def _usd_from_settings(cls, data: Any) -> Any:
+        # usd is a field of the base config, filled before textured and settle_m, so a usd built from them is set here.
+        if (
+            isinstance(data, dict)
+            and "usd" not in data
+            and ({"textured", "settle_m"} & data.keys())
+        ):
+            defaults = cls.model_fields
+            textured = data.get("textured", defaults["textured"].default)
+            settle_m = data.get("settle_m", defaults["settle_m"].default)
+            return {**data, "usd": m20_sim_usd(textured, settle_m)}
         return data
 
     # On tf (under the robot's namespace) the body link is base_link, as the controller calls it on the robot.

@@ -19,8 +19,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from dimos.m20_sim2 import controller
-from dimos.m20_sim2.controller import M20ControllerSim, real_target_limits
+from dimos.m20_sim2.modules import controller
+from dimos.m20_sim2.modules.controller import M20ControllerSim, real_target_limits
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

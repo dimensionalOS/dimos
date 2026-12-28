@@ -5,7 +5,7 @@ modules are in `dimos-simulation`. Each module of the real M20 (`dimos-robots`) 
 here that takes and publishes the same streams: the controller (the body and its walking
 policy on `cmd_vel`), the two Airy lidars, the Yesense body IMU and the two cameras.
 
-- `python -m dimos.m20_sim2.scenes.aic_loop` builds the AIC loop scene once (a city block
+- `python -m dimos.m20_sim2.scenes.modules.aic_loop` builds the AIC loop scene once (a city block
   rebuilt from a recording, cut to what MuJoCo's USD reader loads) into dimos's data folder, and
   `python -m dimos.m20_sim2.scenes.aic_premap` maps it into the premap the robot relocalizes
   against, with the patrol's named locations.
