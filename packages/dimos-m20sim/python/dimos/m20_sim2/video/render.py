@@ -78,10 +78,12 @@ def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -
     # the scale that makes a line of text (glyphs and descenders) fill its line less its spacing
     (_, glyph), descent = cv2.getTextSize("Mg", font, 1.0, 1)
     scale = line / ((glyph + descent) * config.caption_line_spacing)
+    # Strokes grow with the text; the outline is four strokes wide, as it was at 720 p.
+    stroke = max(1, round(scale))
     for k, text in enumerate(lines):
         at = (line // 2, line * (k + 1))
-        cv2.putText(frame, text, at, font, scale, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(frame, text, at, font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(frame, text, at, font, scale, (0, 0, 0), 4 * stroke, cv2.LINE_AA)
+        cv2.putText(frame, text, at, font, scale, (255, 255, 255), stroke, cv2.LINE_AA)
 
 
 class RenderConfig(BaseModel):
