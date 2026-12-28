@@ -308,6 +308,8 @@ def test_list_modules_returns_structured_instance_information(running_app):
 
     assert len(modules) == 1
     assert modules[0].instance_name == "StressTestModule"
+    # Listed under its class, but its key is what restart and unload take.
+    assert modules[0].key == "stresstestmodule"
     assert modules[0].class_name == "StressTestModule"
     assert modules[0].qualified_path.endswith(".StressTestModule")
     assert repr(modules[0]).startswith("<Module StressTestModule")
@@ -406,6 +408,8 @@ def test_connected_run_by_name_adds_module(running_app, client):
         "StressTestModule",
         "MemoryModule",
     }
+    # A connected client learns each key from the coordinator too.
+    assert {module.key for module in client.list_modules()} >= {"stresstestmodule", "memorymodule"}
 
 
 def test_connected_run_by_class_adds_module(client):

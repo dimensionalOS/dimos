@@ -74,6 +74,21 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
     assert coordinator.list_streams() == ["odom"]
 
 
+def test_module_keys_are_every_answering_boards_keys() -> None:
+    rpc = FakeRPC(
+        {
+            f"{AOS}/list_modules": running("aos", FrontCam="Camera"),
+            f"{GOS}/list_modules": running("gos", planner="Planner"),
+        }
+    )
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos", "nos"])  # type: ignore[arg-type]
+
+    assert coordinator.module_keys() == {
+        "FrontCam": address("aos", "FrontCam"),
+        "planner": address("gos", "planner"),
+    }
+
+
 def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     rpc = FakeRPC(
         {
@@ -182,16 +197,21 @@ def test_a_module_is_found_by_its_key_or_address_not_its_listed_name() -> None:
         coordinator.restart_module_by_name("Adder")
 
 
-def test_a_name_that_is_one_modules_key_and_anothers_address_is_refused() -> None:
+def test_a_key_wins_over_another_modules_address() -> None:
     camera_address = address("gos", "camera")
     rpc = FakeRPC(
-        {f"{GOS}/module_keys": {"camera": camera_address, camera_address: address("gos", "other")}}
+        {
+            f"{GOS}/module_keys": {
+                "camera": camera_address,
+                camera_address: address("gos", "other"),
+            },
+            f"{GOS}/unload_module_by_name": None,
+        }
     )
     coordinator = HostedRunCoordinator(rpc, "r", ["gos"])  # type: ignore[arg-type]
 
-    with pytest.raises(ValueError, match="Multiple"):
-        coordinator.unload_module_by_name(camera_address)
-    assert not any(topic.endswith("/unload_module_by_name") for topic, _ in rpc.calls)
+    coordinator.unload_module_by_name(camera_address)
+    assert rpc.calls[-1] == (f"{GOS}/unload_module_by_name", ([camera_address], {"exact": True}))
 
 
 def test_a_retried_unload_of_a_gone_module_is_refused_and_touches_nothing() -> None:

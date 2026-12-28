@@ -484,15 +484,13 @@ class ModuleCoordinator(Resource):
         return names[0]
 
     def _key_of_name(self, name: str) -> str:
-        """The key of the one module whose key or RPC address is ``name``; a name that matches none is refused."""
-        keys = sorted(
-            key for key, proxy in self._deployed_modules.items() if name in (key, proxy.remote_name)
-        )
-        if len(keys) > 1:
-            raise ValueError(f"Multiple modules named {name!r} are deployed ({', '.join(keys)})")
-        if not keys:
-            raise ValueError(f"{name!r} is not deployed")
-        return keys[0]
+        """``name`` if it is a key, else the key of the one module whose RPC address it is; anything else is refused."""
+        if name in self._deployed_modules:
+            return name
+        for key, proxy in self._deployed_modules.items():
+            if proxy.remote_name == name:
+                return key
+        raise ValueError(f"{name!r} is not deployed")
 
     def get_instance(self, module: type[ModuleBase] | str) -> ModuleProxy:
         if isinstance(module, str):

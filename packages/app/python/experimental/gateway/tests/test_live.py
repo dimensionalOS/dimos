@@ -28,7 +28,7 @@ from pytest_mock import MockerFixture
 from dimos.core.domain_id import default_domain_id
 from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
-from dimos.core.module import Module, PeekNotFound
+from dimos.core.module import PeekNotFound
 from dimos.core.run_registry import RunEntry
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
@@ -87,6 +87,7 @@ class FakeDimos:
                 "robot0/speaker",
                 rpcs=speaker,
                 instance_name="robot0/speaker",
+                key="robot0/speaker",
                 class_name="Speaker",
                 qualified_path="x.Speaker",
             ),
@@ -94,6 +95,7 @@ class FakeDimos:
                 "robot1/speaker",
                 rpcs=speaker,
                 instance_name="robot1/speaker",
+                key="robot1/speaker",
                 class_name="Speaker",
                 qualified_path="x.Speaker",
             ),
@@ -101,6 +103,7 @@ class FakeDimos:
                 "Camera",
                 rpcs=[],
                 instance_name="Camera",
+                key="camera",
                 class_name="Camera",
                 qualified_path="x.Camera",
                 documentation="A camera.",
@@ -324,6 +327,28 @@ def test_restart_and_stop_go_by_instance_not_class(
     ]
 
 
+def test_a_named_module_is_restarted_and_stopped_by_its_exact_key(
+    client: TestClient, dimos: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A module named "FrontCam" keeps its case as its key; a lowercased "frontcam" would name nothing.
+    front = ModuleInfo(
+        "FrontCam",
+        rpcs=[],
+        instance_name="FrontCam",
+        key="FrontCam",
+        class_name="Camera",
+        qualified_path="x.Camera",
+    )
+    listed = FakeDimos.list_modules
+    monkeypatch.setattr(FakeDimos, "list_modules", lambda self: [*listed(self), front])
+
+    assert client.post("/active/modules/FrontCam/restart").json() == {"ok": True, "error": None}
+    assert client.post("/active/modules/FrontCam/stop").json() == {"ok": True, "error": None}
+    assert client.post("/active/modules/frontcam/stop").status_code == 404
+    calls = [call for call in dimos["apps"][-1].calls if call[0] in ("restart", "unload")]
+    assert calls == [("restart", "FrontCam", True, None), ("unload", "FrontCam")]
+
+
 def test_modules_deployed_or_removed_are_an_event(dimos: dict[str, Any]) -> None:
     import asyncio
     import json
@@ -470,12 +495,11 @@ def test_instance_ids_are_the_coordinators_keys() -> None:
     assert live.instance_id("robot0/go2connection") == "robot0:go2connection"
     assert live.instance_id("fleet/robot0/go2connection") == "fleet:robot0:go2connection"
     assert live.instance_id("GO2Connection") == "go2connection"
-
-    # An unnamed module is listed under its class; the id the gateway sends is the key its coordinator holds.
-    class GO2Connection(Module):
-        pass
-
-    assert live.instance_id(GO2Connection.__name__) == GO2Connection.name
+    # The key the coordinator reports wins over the rebuild, so a named module keeps its case.
+    named = ModuleInfo("FrontCam", instance_name="FrontCam", key="FrontCam")
+    assert live.module_id_of(named) == "FrontCam"
+    old = ModuleInfo("GO2Connection", instance_name="GO2Connection")
+    assert live.module_id_of(old) == "go2connection"
 
 
 def _terminal_entry(**fields: Any) -> RunEntry:

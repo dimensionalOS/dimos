@@ -66,6 +66,7 @@ class HostedRunCoordinator:
             "ping": self.ping,
             "list_modules": self.list_modules,
             "list_streams": self.list_streams,
+            "module_keys": self.module_keys,
             "restart_module_by_name": self.restart_module_by_name,
             "restart_module_by_class_name": self.restart_module_by_class_name,
             "unload_module_by_name": self.unload_module_by_name,
@@ -80,6 +81,13 @@ class HostedRunCoordinator:
 
     def list_streams(self) -> list[StreamDescriptor]:
         return self._gather("list_streams")
+
+    def module_keys(self) -> dict[str, str]:
+        return {
+            key: address
+            for _, keys in self._ask_each("module_keys")
+            for key, address in (keys or {}).items()
+        }
 
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
@@ -108,17 +116,21 @@ class HostedRunCoordinator:
         if silent:
             # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-        holders = [
-            (fragment, key)
-            for fragment, keys in answers
-            for key, address in keys.items()
-            if name in (key, address)
-        ]
-        if len(holders) > 1:
-            raise ValueError(f"Multiple modules named {name!r} are deployed")
-        if not holders:
-            raise ValueError(f"{name!r} is not deployed")
-        return holders[0]
+        # A key, else an address, as on a local coordinator; each names one module in a run.
+        for holders in (
+            [(fragment, key) for fragment, keys in answers for key in keys if key == name],
+            [
+                (fragment, key)
+                for fragment, keys in answers
+                for key, address in keys.items()
+                if address == name
+            ],
+        ):
+            if len(holders) > 1:
+                raise ValueError(f"Multiple modules named {name!r} are deployed")
+            if holders:
+                return holders[0]
+        raise ValueError(f"{name!r} is not deployed")
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
         """The one fragment running ``class_name``; asked now, as a remembered map would go stale."""

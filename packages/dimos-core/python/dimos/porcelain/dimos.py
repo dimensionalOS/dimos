@@ -220,8 +220,12 @@ class Dimos:
         with self._lock:
             source = self._require_source()
             descriptors = source.list_module_descriptors()
+            keys = {address: key for key, address in source.module_keys().items()}
 
-        return [_describe_module(descriptor) for descriptor in descriptors]
+        return [
+            _describe_module(descriptor, keys.get(descriptor.rpc_name))
+            for descriptor in descriptors
+        ]
 
     def get_module(self, name: str) -> ModuleHandle:
         """Return a module proxy by exact instance name or unique class name."""
@@ -528,7 +532,7 @@ def _load_module_class(descriptor: ModuleDescriptor) -> type[ModuleBase] | None:
     return None
 
 
-def _describe_module(descriptor: ModuleDescriptor) -> ModuleInfo:
+def _describe_module(descriptor: ModuleDescriptor, key: str | None = None) -> ModuleInfo:
     instance_name = descriptor.display_name
     module_class = _load_module_class(descriptor)
 
@@ -546,6 +550,7 @@ def _describe_module(descriptor: ModuleDescriptor) -> ModuleInfo:
         name=instance_name,
         rpcs=rpc_infos,
         instance_name=instance_name,
+        key=key,
         class_name=descriptor.class_name,
         qualified_path=descriptor.qualified_path,
         documentation=inspect.getdoc(module_class) if module_class is not None else None,

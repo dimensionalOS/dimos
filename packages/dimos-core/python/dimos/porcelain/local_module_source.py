@@ -53,6 +53,9 @@ class LocalModuleSource(ModuleSource):
     def list_stream_descriptors(self) -> list[StreamDescriptor]:
         return self._coordinator.list_streams()
 
+    def module_keys(self) -> dict[str, str]:
+        return self._coordinator.module_keys()
+
     def get_module(self, name: str) -> ModuleHandle:
         if name in self._coordinator._deployed_modules:
             return self._coordinator._deployed_modules[name]

@@ -59,10 +59,16 @@ class NothingRunningError(ApiError):
 
 
 def instance_id(remote_name: str) -> str:
-    """The coordinator's key for an instance, `/` written as `:` so it is one path segment: `robot0:go2connection`."""
-    # a namespaced instance's RPC name is its key; an un-namespaced one's is its class name (key = lowercase class)
-    # TODO(core): list_modules could publish the coordinator's key itself, instead of the gateway rebuilding it
+    """The id rebuilt from an instance's name, for a coordinator too old to report its key: `robot0:go2connection`."""
+    # a namespaced instance's name is its key; an un-namespaced one's is its class name (key = lowercase class)
     return remote_name.replace("/", ":") if "/" in remote_name else remote_name.lower()
+
+
+def module_id_of(instance: Any) -> str:
+    """The coordinator's key for an instance, `/` written as `:` so it is one path segment: `robot0:go2connection`."""
+    if instance.key:
+        return str(instance.key).replace("/", ":")
+    return instance_id(instance.instance_name)
 
 
 def flag_value(argv: list[str], flag: str) -> str | None:
@@ -249,10 +255,11 @@ class Live:
         by_class = {
             module["class"]: module for module in (scanned or {}).get("modules", {}).values()
         }
-        streams = self.streams()
+        instances = app.list_modules()
+        streams = self.streams(instances)
         found = []
-        for instance in app.list_modules():
-            module_id = instance_id(instance.instance_name)
+        for instance in instances:
+            module_id = module_id_of(instance)
             known = {
                 rpc["name"]: rpc
                 for rpc in by_class.get(instance.qualified_path, {}).get("rpcs", [])
@@ -306,16 +313,22 @@ class Live:
             raise ApiError(404, f"no running module {module_id} (running: {running})")
         return found
 
-    def streams(self) -> list[dict[str, Any]]:
+    def streams(self, instances: list[Any] | None = None) -> list[dict[str, Any]]:
+        app = self.app()
+        # A stream names its module as listed; the listing gives that name's id.
+        ids = {
+            instance.instance_name: module_id_of(instance)
+            for instance in (app.list_modules() if instances is None else instances)
+        }
         return [
             {
                 "name": stream.name,
                 "type": stream.type_name,
                 "direction": stream.direction,
                 "channel": stream.channel,
-                "module": instance_id(str(stream.module_name or "")),
+                "module": ids.get(stream.module_name, instance_id(str(stream.module_name or ""))),
             }
-            for stream in self.app().list_streams()
+            for stream in app.list_streams()
         ]
 
     def call(
@@ -379,7 +392,7 @@ class Live:
         callable_rpcs = sorted(
             rpc.name
             for instance in self.app().list_modules()
-            if instance_id(instance.instance_name) == module_id
+            if module_id_of(instance) == module_id
             for rpc in instance.rpcs
         )
         if name not in callable_rpcs:
@@ -411,9 +424,7 @@ class Live:
 
         module = self.module(None, module_id)
         instance = next(
-            found
-            for found in self.app().list_modules()
-            if instance_id(found.instance_name) == module_id
+            found for found in self.app().list_modules() if module_id_of(found) == module_id
         )
         if "get_config" not in {rpc.name for rpc in instance.rpcs}:
             raise ApiError(
@@ -452,7 +463,7 @@ class Live:
             app = self.app()
         except NothingRunningError:
             return set()
-        return {instance_id(instance.instance_name) for instance in app.list_modules()}
+        return {module_id_of(instance) for instance in app.list_modules()}
 
     def restart(
         self, module_id: str, config: dict[str, Any] | None = None, reload_source: bool = True

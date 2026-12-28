@@ -920,10 +920,14 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
             provider.stop()
 
 
+class Lonely(Module):
+    """A module with no streams, so naming it like another module wires nothing to it."""
+
+
 def test_a_retried_unload_is_refused_instead_of_finding_another_module(dynamic_coordinator) -> None:
-    # A ModuleC named "ModuleA", and an unnamed ModuleA, listed as "ModuleA" too.
-    dynamic_coordinator.load_blueprint(ModuleC.blueprint(instance_name="ModuleA"))
+    # An unnamed ModuleA (key "modulea", listed as "ModuleA"), and a module whose key is "ModuleA".
     dynamic_coordinator.load_blueprint(ModuleA.blueprint())
+    dynamic_coordinator.load_blueprint(Lonely.blueprint(instance_name="ModuleA"))
 
     dynamic_coordinator.unload_module_by_name("ModuleA")
     with pytest.raises(ValueError, match="not deployed"):

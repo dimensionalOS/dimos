@@ -54,6 +54,8 @@ class RemoteModuleSource(ModuleSource):
         self._streams: dict[tuple[str, str], RemoteOut[Any]] = {}
         self._lock = threading.RLock()
         self._closed = False
+        # False once the coordinator didn't answer module_keys: it predates it, so it isn't asked again.
+        self._serves_module_keys = True
 
         adopt_workspace_pinned_domain(global_config)
         try:
@@ -106,6 +108,18 @@ class RemoteModuleSource(ModuleSource):
             if self._closed:
                 raise RuntimeError("This module source has been stopped")
             return list(self._coord.call("list_streams", rpc_timeout=self._timeout))
+
+    def module_keys(self) -> dict[str, str]:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("This module source has been stopped")
+            if not self._serves_module_keys:
+                return {}
+            try:
+                return dict(self._coord.call("module_keys", rpc_timeout=self._timeout))
+            except TimeoutError:
+                self._serves_module_keys = False
+                return {}
 
     def get_module(self, name: str) -> ModuleHandle:
         with self._lock:
