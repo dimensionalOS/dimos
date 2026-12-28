@@ -28,7 +28,7 @@ import struct
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, BinaryIO
 
 from scipy.spatial.transform import Rotation
 
@@ -98,6 +98,16 @@ def load_recording(out: Path) -> dict[str, Any]:
         "status": {},
         "hz": meta["hz"],
     }
+
+
+def write_cloud(file: BinaryIO, kind: str, cloud: PointCloud2, wall: float) -> None:
+    """One record of a ``--clouds`` file: a 4-byte length, its JSON fields, then its points as n x 3 float32."""
+    points = cloud.points_f32()
+    header = json.dumps(
+        {"wall": wall, "kind": kind, "ts": cloud.ts, "frame": cloud.frame_id, "n": len(points)}
+    ).encode()
+    file.write(struct.pack("<I", len(header)) + header + points.tobytes())
+    file.flush()
 
 
 def load_clouds(path: Path) -> list[dict[str, Any]]:
@@ -361,20 +371,9 @@ def main() -> None:
     clouds_lock = threading.Lock()
 
     def on_cloud(kind: str, cloud: PointCloud2) -> None:
-        points = cloud.points_f32()
-        header = json.dumps(
-            {
-                "wall": time.time(),
-                "kind": kind,
-                "ts": cloud.ts,
-                "frame": cloud.frame_id,
-                "n": len(points),
-            }
-        ).encode()
         with clouds_lock:
             if clouds is not None and not done.is_set():
-                clouds.write(struct.pack("<I", len(header)) + header + points.tobytes())
-                clouds.flush()
+                write_cloud(clouds, kind, cloud, time.time())
 
     if clouds is not None:
         for kind in ("local_map", "ground_support"):
