@@ -28,7 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
-from dimos.m20_sim2.constants import MESH_MIN_POINTS, SHADER_MAX_DEPTH
+from dimos.m20_sim2.constants import MESH_MIN_POINTS
 from dimos.m20_sim2.scenes.colliders import ColliderPolicy, simplify_colliders
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.logging_config import setup_logger
@@ -107,14 +107,18 @@ def _primvar_value(prim: Any, name: str, fallback: object) -> NDArray[np.float64
     return array.reshape(-1)
 
 
-def _input_value(shader_input: Any, prim: Any, depth: int = 0) -> NDArray[np.float64] | None:
-    """A shader input's value on ``prim``: a constant, a primvar reader's value there, or a texture's mean (scale and bias applied)."""
-    if depth > SHADER_MAX_DEPTH:
-        return None
+def _input_value(
+    shader_input: Any, prim: Any, seen: frozenset[str] = frozenset()
+) -> NDArray[np.float64] | None:
+    """A shader input's value on ``prim``: a constant, a primvar reader's value there, or a texture's mean (scale and bias applied); a shader met again (a looped graph) is unreadable."""
     if not shader_input.HasConnectedSource():
         value = shader_input.Get()
         return None if value is None else np.asarray(value, dtype=np.float64).reshape(-1)
     source, output_name, _ = shader_input.GetConnectedSource()
+    path = str(source.GetPrim().GetPath())
+    if path in seen:
+        return None
+    seen = seen | {path}
     shader = UsdShade.Shader(source.GetPrim())
     kind = str(shader.GetIdAttr().Get() or "")
     if kind.startswith("UsdPrimvarReader"):
@@ -143,8 +147,8 @@ def _input_value(shader_input: Any, prim: Any, depth: int = 0) -> NDArray[np.flo
         texel = np.r_[rgb, 1.0]
         scale = shader.GetInput("scale")
         bias = shader.GetInput("bias")
-        scaled = _input_value(scale, prim, depth + 1) if scale else None
-        biased = _input_value(bias, prim, depth + 1) if bias else None
+        scaled = _input_value(scale, prim, seen) if scale else None
+        biased = _input_value(bias, prim, seen) if bias else None
         if scaled is not None:
             texel = texel * np.resize(np.r_[scaled, np.ones(4)][:4], 4)
         if biased is not None:
