@@ -137,9 +137,9 @@ def path_event(which: str, path: NavPath) -> dict[str, Any]:
         "which": which,
         "ts": path.ts,
         "frame": path.frame_id,
-        "xyz": [[round(v, 3) for v in pose.position.to_tuple()] for pose in path.poses],
+        "xyz": [list(pose.position.to_tuple()) for pose in path.poses],
         "yaw": [
-            round(pose.orientation.euler.z, 4) if any(pose.orientation.to_tuple()) else None
+            pose.orientation.euler.z if any(pose.orientation.to_tuple()) else None
             for pose in path.poses
         ],
     }
