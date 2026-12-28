@@ -30,10 +30,10 @@ dependencies = [
     "dimos-robots==0.1.0",
     "dimos-simulation==0.1.0",
     "av", # the camera twins' H.264 and the video renderer's mp4 (m20_sim2/sensors/modules/cameras.py, m20_sim2/video/render.py)
+    "matplotlib", # its bundled DejaVu Sans, the video renderer's caption font (dimos-core already depends on it)
     "mujoco", # the Airys' ray scene and the video renderer
     "numpy",
-    "opencv-contrib-python", # the video renderer (m20_sim2/video/render.py)
-    "Pillow", # a texture's mean color when a scene is simplified (m20_sim2/scenes/simplify.py)
+    "Pillow", # a texture's mean color when a scene is simplified, and the video renderer's captions and stills
     "pydantic",
     "reactivex",
     "scipy",
@@ -87,5 +87,4 @@ DEP001 = ["pytest"]
 DEP003 = ["pytest"]
 
 [tool.deptry.package_module_name_map]
-opencv-contrib-python = "cv2"
 usd-core = "pxr"

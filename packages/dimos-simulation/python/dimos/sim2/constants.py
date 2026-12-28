@@ -14,7 +14,11 @@
 
 """Fixed values sim2 needs from outside it."""
 
+import numpy as np
+
 # macOS <sys/event.h> kqueue timer flags (Python's select module has neither): the timer's data is in nanoseconds.
 KQ_NOTE_NSECONDS = 0x4
 # macOS <sys/event.h>: the timer is never coalesced with others.
 KQ_NOTE_CRITICAL = 0x20
+# How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
+UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
