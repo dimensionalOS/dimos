@@ -40,7 +40,6 @@ from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
-from dimos.simulation.sensors.constants import MIN_COS_INCIDENCE
 from dimos.simulation.sensors.lidar import ReturnModel
 
 
@@ -111,7 +110,7 @@ class AiryReturns:
         )
         noise = (
             np.hypot(m.noise_floor_m, m.noise_per_m * ranges)
-            / np.maximum(cosine, MIN_COS_INCIDENCE) ** m.incidence_exponent
+            / np.maximum(cosine, m.min_cos_incidence) ** m.incidence_exponent
         )
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 

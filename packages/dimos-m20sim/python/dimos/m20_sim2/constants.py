@@ -20,5 +20,3 @@ AIRY_IMU_HZ = 200.0
 YESENSE_HZ = 200.0
 # MuJoCo refuses a mesh of fewer points.
 MESH_MIN_POINTS = 4
-# How deep a shader input's connections are followed before it counts as unreadable (a guard against cycles).
-SHADER_MAX_DEPTH = 8

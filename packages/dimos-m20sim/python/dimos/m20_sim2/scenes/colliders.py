@@ -45,6 +45,8 @@ class ColliderPolicy:
     tiny_m: float = 0.03
     # Two boxes closer than this (m, in center, size and turn) are one; boxes this close to touching merge.
     merge_tolerance_m: float = 0.01
+    # Two boxes turned within this (rad, per rotation-matrix entry) of each other count as one turn when merging.
+    merge_tolerance_rad: float = 0.001
     # The ground is sampled on a grid this fine (m).
     support_sample_m: float = 0.125
     # The largest and smallest ground box (m on a side).
@@ -132,7 +134,7 @@ def _hull(points: NDArray[np.float64]) -> ConvexHull | None:
         return None
 
 
-def _merge_boxes(boxes: list[_Box], tolerance: float) -> list[_Box]:
+def _merge_boxes(boxes: list[_Box], tolerance: float, turn_tolerance: float) -> list[_Box]:
     """Drop repeats and join boxes of one turn that line up along an axis and touch: a facade's stacked panels become one slab."""
     changed = True
     while changed:
@@ -143,8 +145,7 @@ def _merge_boxes(boxes: list[_Box], tolerance: float) -> list[_Box]:
             for box in boxes:
                 local = box.rotation.T @ box.center
                 key = (
-                    # rotations equal to about a milliradian
-                    tuple(np.round(box.rotation.reshape(-1) * 1000).astype(int)),
+                    tuple(np.round(box.rotation.reshape(-1) / turn_tolerance).astype(int)),
                     tuple(np.round(box.half[others] / tolerance).astype(int)),
                     tuple(np.round(local[others] / tolerance).astype(int)),
                 )
@@ -362,7 +363,7 @@ def simplify_colliders(
             stage.RemovePrim(path)
     if not stage.GetPrimAtPath(holder):
         UsdGeom.Scope.Define(stage, holder)
-    merged = _merge_boxes(boxes, policy.merge_tolerance_m)
+    merged = _merge_boxes(boxes, policy.merge_tolerance_m, policy.merge_tolerance_rad)
     for n, box in enumerate(merged):
         _author_box(stage, holder.AppendChild(f"box{n:05d}"), box)
     counts["boxes"] = len(merged)
