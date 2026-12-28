@@ -79,48 +79,57 @@ class HostedRunCoordinator:
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
     ) -> None:
-        self._fragment_running(name).call(
-            "restart_module_by_name", name, reload_source=reload_source, config=config
-        )
+        fragment, key = self._fragment_of_name(name)
+        fragment.call("restart_module_by_name", key, reload_source=reload_source, config=config)
 
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
-        self._fragment_running(class_name, by_class=True).call(
+        self._fragment_of_class(class_name).call(
             "restart_module_by_class_name", class_name, reload_source=reload_source
         )
 
     def unload_module_by_name(self, name: str) -> None:
-        self._fragment_running(name).call("unload_module_by_name", name)
+        fragment, key = self._fragment_of_name(name)
+        fragment.call("unload_module_by_name", key)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        self._fragment_running(class_name, by_class=True).call(
-            "unload_module_by_class_name", class_name
-        )
+        self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
-    def _fragment_running(self, wanted: str, *, by_class: bool = False) -> CoordinatorRPC:
-        """The one fragment running the module (or class) ``wanted``; asked now, as a remembered map would go stale."""
+    def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
+        """The fragment running ``name``, and its key there; its key, reported name or whole address all match."""
+        answers = self._ask_each("list_modules")
+        holders = []
+        for fragment, modules in answers:
+            prefix = fragment.name.removesuffix("/coordinator") + "/modules/"
+            for module in modules or []:
+                key = module.rpc_name.removeprefix(prefix)
+                if name in (key, module.instance_name, module.rpc_name):
+                    holders.append((fragment, key))
+        if len(holders) > 1:
+            raise ValueError(f"Multiple modules named {name!r} are deployed")
+        if holders:
+            # Names are unique in a run, so a match stands even while another board is silent.
+            return holders[0]
+        silent = [fragment.name for fragment, modules in answers if modules is None]
+        if silent:
+            raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
+        raise ValueError(f"{name!r} is not deployed")
+
+    def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
+        """The one fragment running ``class_name``; asked now, as a remembered map would go stale."""
         answers = self._ask_each("list_modules")
         silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
-            # A silent board may run it too, so "none" and "this one" can't be told apart.
-            raise TimeoutError(f"Can't find {wanted!r}: {', '.join(silent)} did not answer")
+            # A class can run on several boards, so a silent one may hold a second instance.
+            raise TimeoutError(f"Can't find {class_name!r}: {', '.join(silent)} did not answer")
         holders = [
             fragment
             for fragment, modules in answers
-            if any(
-                module.class_name == wanted
-                if by_class
-                else wanted in (module.instance_name, module.rpc_name)
-                for module in modules or []
-            )
+            if any(module.class_name == class_name for module in modules or [])
         ]
         if not holders:
-            raise ValueError(
-                f"No deployed module with class name {wanted!r}"
-                if by_class
-                else f"{wanted!r} is not deployed"
-            )
+            raise ValueError(f"No deployed module with class name {class_name!r}")
         if len(holders) > 1:
-            raise ValueError(f"Multiple instances of {wanted!r} are deployed")
+            raise ValueError(f"Multiple instances of {class_name!r} are deployed")
         return holders[0]
 
     def _gather(self, method: str) -> list[Any]:
