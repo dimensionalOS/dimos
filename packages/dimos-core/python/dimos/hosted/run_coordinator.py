@@ -123,16 +123,16 @@ class HostedRunCoordinator:
         if silent:
             # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-        # The one module whose key, address or listed name is ``name``, as on a local coordinator.
-        holders = [
-            (fragment, key)
-            for fragment, key, address, listed_name in modules
-            if name in (key, address, listed_name)
-        ]
-        if len(holders) > 1:
-            raise ValueError(f"Multiple modules named {name!r} are deployed")
-        if holders:
-            return holders[0]
+        # A key, else an address, else a listed name, as on a local coordinator.
+        for holders in (
+            [(fragment, key) for fragment, key, _, _ in modules if key == name],
+            [(fragment, key) for fragment, key, address, _ in modules if address == name],
+            [(fragment, key) for fragment, key, _, listed in modules if listed == name],
+        ):
+            if len(holders) > 1:
+                raise ValueError(f"Multiple modules named {name!r} are deployed")
+            if holders:
+                return holders[0]
         raise ValueError(f"{name!r} is not deployed")
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:

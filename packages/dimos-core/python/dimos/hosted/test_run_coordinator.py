@@ -180,25 +180,40 @@ def test_an_unnamed_module_is_found_by_its_key_address_or_reported_name() -> Non
         )
 
 
-def test_a_name_that_names_two_modules_in_different_ways_is_refused() -> None:
-    # A Lidar keyed "Camera" and an unnamed Camera listed as "Camera"; and a key that is another module's address.
-    camera_address = address("aos", "camera")
+def test_a_key_wins_over_another_modules_address_or_listed_name() -> None:
+    # A Lidar keyed "Camera" and an unnamed Camera listed as "Camera"; a key that is another module's address.
+    camera_address = address("gos", "camera")
     rpc = FakeRPC(
         {
-            f"{AOS}/list_modules": running("aos", Camera="Lidar"),
+            f"{AOS}/list_modules": running("aos", Camera="Lidar") + running("aos", camera="Camera"),
             f"{GOS}/module_keys": {
                 "camera": camera_address,
                 camera_address: address("gos", "other"),
             },
             f"{GOS}/list_modules": [],
+            f"{AOS}/unload_module_by_name": None,
+            f"{GOS}/unload_module_by_name": None,
         }
     )
-    rpc.answers[f"{AOS}/list_modules"] += running("aos", camera="Camera")
     coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
 
-    for name in ("Camera", camera_address):
-        with pytest.raises(ValueError, match="Multiple"):
-            coordinator.unload_module_by_name(name)
+    coordinator.unload_module_by_name("Camera")
+    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["Camera"], {"exact": True}))
+    coordinator.unload_module_by_name(camera_address)
+    assert rpc.calls[-1] == (f"{GOS}/unload_module_by_name", ([camera_address], {"exact": True}))
+
+
+def test_a_listed_name_two_modules_share_is_refused() -> None:
+    rpc = FakeRPC(
+        {
+            f"{AOS}/list_modules": running("aos", camera_a="Camera"),
+            f"{GOS}/list_modules": running("gos", camera_b="Camera"),
+        }
+    )
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="Multiple"):
+        coordinator.unload_module_by_name("Camera")
     assert not any(topic.endswith("/unload_module_by_name") for topic, _ in rpc.calls)
 
 
