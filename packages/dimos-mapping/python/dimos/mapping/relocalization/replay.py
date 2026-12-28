@@ -108,6 +108,7 @@ def replay(
     preset: str,
     world_frame: str,
     min_local_points: int,
+    global_search_duty_cycle: float,
     voxel_size: float,
     after_s: float,
     from_time: float | None,
@@ -115,8 +116,8 @@ def replay(
 ) -> Replay:
     """Drive the recording through the relocalizer and log the run to rerun.
 
-    As live, an attempt starts on the first local map once the previous one has finished: it is
-    busy for as many recorded seconds as the attempt took to run.
+    As live, an attempt that took t s holds the next until t / global_search_duty_cycle recorded seconds
+    after its start, then the next starts on the first local map.
     """
     import rerun as rr
 
@@ -151,7 +152,7 @@ def replay(
             continue
         started = time.monotonic()
         fix_attempt = relocalizer.attempt(obs.data.pointcloud, world_frame, MAP_FRAME)
-        busy_until = obs.ts + time.monotonic() - started
+        busy_until = obs.ts + (time.monotonic() - started) / global_search_duty_cycle
         attempts.append(ReplayAttempt(obs.ts - t0, fix_attempt.result.fitness, fix_attempt.fix))
         rr.log(FITNESS_SERIES, rr.Scalars(fix_attempt.result.fitness))
         _print_attempt(attempts[-1], recorded)
@@ -216,6 +217,11 @@ def main(
         "--min-local-points",
         help="Local map points below which an attempt is skipped",
     ),
+    global_search_duty_cycle: float = typer.Option(
+        _FIELDS["global_search_duty_cycle"].default,
+        "--global-search-duty-cycle",
+        help="Share of the time searches may take, as the module paces them",
+    ),
     voxel_size: float = typer.Option(_VOXEL_SIZE, "--voxel-size", help="Live map voxel size (m)"),
     after: float = typer.Option(
         10.0, "--after", help="Seconds of live map to keep logging after the fix, for the overlay"
@@ -243,6 +249,7 @@ def main(
             preset=preset,
             world_frame=world_frame,
             min_local_points=min_local_points,
+            global_search_duty_cycle=global_search_duty_cycle,
             voxel_size=voxel_size,
             after_s=after,
             from_time=from_time,

@@ -261,7 +261,11 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
 
     monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
     m = module(
-        live_cloud="local_map", relocalize_once=False, min_local_points=0, match_interval_s=0.0
+        live_cloud="local_map",
+        relocalize_once=False,
+        min_local_points=0,
+        min_attempt_interval_s=0.0,
+        global_search_duty_cycle=1.0,
     )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     local_maps = Subject()
@@ -311,7 +315,8 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
         map_frame="premap",
         relocalize_once=False,
         live_cloud="lidar",
-        match_interval_s=0.0,
+        min_attempt_interval_s=0.0,
+        global_search_duty_cycle=1.0,
         relocalize=MID360.model_copy(update={"min_frames": 2, "max_frames": 2}),
     )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
@@ -507,6 +512,42 @@ def test_a_near_fix_is_refined_by_icp_alone():
     assert (fix.translation - truth.translation).length() < 0.05
 
 
+def test_a_search_holds_the_next_by_its_duty_cycle_and_refinements_are_not_held(
+    module, monkeypatch
+):
+    clock = [0.0]
+    monkeypatch.setattr(
+        relocalization, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+    )
+    searches, refinements = [], []
+    found = iter([None, RuntimeError("degenerate cloud"), _fix(1.0, frame_id="map")])
+
+    class FakeRelocalizer:
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
+            if initial_fix is not None:
+                refinements.append(clock[0])
+                return SimpleNamespace(
+                    fix=_fix(1.0, frame_id="map"), result=SimpleNamespace(fitness=0.9)
+                )
+            searches.append(clock[0])
+            clock[0] += 3.0
+            fix = next(found)
+            if isinstance(fix, Exception):
+                raise fix
+            return SimpleNamespace(fix=fix, result=SimpleNamespace(fitness=0.5))
+
+    premap_module = module(map_frame="premap", relocalize_once=False, global_search_duty_cycle=0.25)
+    premap_module.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    premap_module.tf = SimpleNamespace(publish=lambda _: None)
+    premap_module._relocalizer = FakeRelocalizer()
+    cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
+    for now in (0.0, 5.0, 11.9, 12.0, 20.0, 24.0, 28.0, 29.0):
+        clock[0] = now
+        premap_module._relocalize(cloud)
+    assert searches == [0.0, 12.0, 24.0]
+    assert refinements == [28.0, 29.0]
+
+
 def test_world_to_map_waits_for_the_first_fix(module):
     m = module()
     sent = []
@@ -639,7 +680,9 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
 
 
 def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
-    m = module(map_frame="premap", relocalize_once=False, fix_smoothing_s=2.0)
+    m = module(
+        map_frame="premap", relocalize_once=False, fix_smoothing_s=2.0, global_search_duty_cycle=1.0
+    )
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m.tf = SimpleNamespace(publish=lambda _: None)
     searches = iter([2.0, 5.0])

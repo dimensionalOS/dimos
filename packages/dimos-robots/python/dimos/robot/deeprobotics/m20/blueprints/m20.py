@@ -191,7 +191,7 @@ def m20_relocalization(
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
-        match_interval_s=0.0,
+        min_attempt_interval_s=0.0,
         # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
         min_local_points=2_000,
         # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)

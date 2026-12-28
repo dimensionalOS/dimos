@@ -124,8 +124,10 @@ class Config(ModuleConfig):
     scan_tf_tolerance_s: float = 0.1
     # Refused ICP refinements in a row before searching the whole premap again; 0 never does
     global_after_refusals: int = 3
-    # Least time (s) from one match's start to the next, 0 matches back to back
-    match_interval_s: float = 1.0
+    # Least time (s) from one attempt's start to the next, 0 attempts back to back
+    min_attempt_interval_s: float = 1.0
+    # Share of the time whole-premap searches may take: one that took t s holds the next until t / global_search_duty_cycle after its start
+    global_search_duty_cycle: float = Field(default=0.5, gt=0, le=1)
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
     fix_smoothing_s: float = 2.0
 
@@ -171,6 +173,8 @@ class PremapModule(Module):
         self._map_frame: str | None = None
         self._locations_stream: str | None = None
         self._relocalizer: CloudRelocalizer | None = None
+        # Monotonic time before which no global search starts
+        self._next_global_search_s = 0.0
         # When live clouds went under min_local_points, None while they have enough
         self._sparse_since: float | None = None
         self._sparse_warned = False
@@ -214,7 +218,7 @@ class PremapModule(Module):
         assert self.premap is not None
         # Premap preprocessing is the dominant cost, paid once here.
         self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
-        interval = self.config.match_interval_s
+        interval = self.config.min_attempt_interval_s
         throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
             self._clouds()
@@ -377,21 +381,31 @@ class PremapModule(Module):
         initial_fix = None
         if not self.config.relocalize_once and self.fix is not None and not lost:
             initial_fix = world_to_cloud.inverse() + self.fix
+        if initial_fix is None and t0 < self._next_global_search_s:
+            return
         try:
             attempt = self._relocalizer.attempt(
                 msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
             )
         except Exception:
             logger.exception("relocalize() failed")
+            attempt = None
+        dt = time.monotonic() - t0
+        if initial_fix is None:
+            self._next_global_search_s = t0 + dt / self.config.global_search_duty_cycle
+        if attempt is None:
             return
         self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
         tf = None if attempt.fix is None else world_to_cloud + attempt.fix
-        dt = time.monotonic() - t0
         if tf is None:
             self._refusals += 1
+            fields = {}
+            if initial_fix is None:
+                fields["next_global_search_in_s"] = round(self._next_global_search_s - t0 - dt)
             logger.info(
                 f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
-                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
+                f"(below fitness_threshold={self.config.relocalize.fitness_threshold})",
+                **fields,
             )
             if n_global > 0 and self._refusals == n_global and self.fix is not None:
                 logger.warning(
