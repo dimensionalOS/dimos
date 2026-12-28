@@ -58,10 +58,15 @@ _CALL_COORDINATOR = """
 import json, sys
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 
-method, kwargs = sys.argv[1], json.loads(sys.argv[2])
+method, kwargs, rpc_timeout, error = sys.argv[1:]
 client = CoordinatorRPC.connect(timeout=30)
 try:
-    client.call(method, rpc_timeout=60, **kwargs)
+    client.call(method, rpc_timeout=float(rpc_timeout), **json.loads(kwargs))
+except Exception as raised:
+    if not error or error not in str(raised):
+        raise
+else:
+    assert not error, f"{method} did not fail"
 finally:
     client.stop()
 """
@@ -160,9 +165,14 @@ class Run:
             timeout=RUN_SHUTDOWN_TIMEOUT + HUNG_TEST_TIMEOUT,
         )
 
-    def call_coordinator(self, method: str, **kwargs: Any) -> None:
-        """Call `Coordinator/<method>` and wait until it returns."""
-        self.run_python(_CALL_COORDINATOR, method, json.dumps(kwargs))
+    def call_coordinator(
+        self, method: str, *, rpc_timeout: float = 60, error: str = "", **kwargs: Any
+    ) -> None:
+        """Call `Coordinator/<method>` and wait until it returns.
+
+        With `error`, the call has to fail with a message that contains it.
+        """
+        self.run_python(_CALL_COORDINATOR, method, json.dumps(kwargs), str(rpc_timeout), error)
 
     def run_python(self, code: str, *args: str) -> None:
         """Run a separate client on this daemon's transport bus."""

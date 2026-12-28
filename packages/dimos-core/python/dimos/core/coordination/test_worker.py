@@ -12,15 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, nullcontext
+import multiprocessing
+from multiprocessing.connection import Connection, wait
+import os
+from pathlib import Path
+import signal
+import struct
 import threading
 import time
 from typing import TYPE_CHECKING
 
+import psutil
 import pytest
 from pytest_mock import MockerFixture
 
 from dimos.agents.annotation import skill
+from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.coordination import python_worker
+from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.coordination.python_worker import (
     Actor,
     MethodCallProxy,
@@ -29,10 +40,18 @@ from dimos.core.coordination.python_worker import (
     _WorkerState,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_messages import UndeployModuleRequest, WorkerResponse
+from dimos.core.coordination.worker_messages import (
+    CallMethodRequest,
+    GetAttrRequest,
+    SuppressConsoleRequest,
+    UndeployModuleRequest,
+    WorkerResponse,
+)
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
+from dimos.core.modules.faults import SlowStart, SlowStop
+from dimos.core.run_state import UNKNOWN_EXIT_CODE
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
@@ -123,6 +142,50 @@ class AnotherHeavyModule(Module):
         pass
 
 
+class ExitsOnRead(Module):
+    @property
+    def exits(self) -> None:
+        os._exit(3)
+
+
+@pytest.fixture
+def start_worker() -> Iterator[Callable[[], PythonWorker]]:
+    """Start workers after the test has set their timeouts."""
+    workers = []
+
+    def start() -> PythonWorker:
+        worker = PythonWorker()
+        worker.start_process()
+        workers.append(worker)
+        return worker
+
+    yield start
+
+    for worker in workers:
+        worker.shutdown()
+
+
+@pytest.fixture
+def hold_pipe(
+    start_worker: Callable[[], PythonWorker],
+) -> Iterator[Callable[[PythonWorker], Connection]]:
+    """Give a worker a pipe whose far end the test holds, as a child of the worker can.
+
+    The worker has its own pipe again before it is shut down.
+    """
+    with pytest.MonkeyPatch.context() as patch, ExitStack() as pipes:
+
+        def hold(worker: PythonWorker) -> Connection:
+            near, far = multiprocessing.Pipe()
+            pipes.callback(near.close)
+            pipes.callback(far.close)
+            os.set_blocking(near.fileno(), False)
+            patch.setattr(worker, "_conn", near)
+            return far
+
+        yield hold
+
+
 @pytest.fixture
 def create_worker_manager():
     manager = None
@@ -209,17 +272,15 @@ def test_undeploy_after_pipe_failure_requires_confirmed_worker_exit(
 ):
     worker = PythonWorker()
     process = mocker.Mock(exitcode=None)
-    conn = mocker.Mock()
-    actor = Actor(conn, SimpleModule, worker.worker_id, 7, threading.Lock())
+    actor = Actor(worker, SimpleModule, worker.worker_id, 7)
     monkeypatch.setattr(worker, "_process", process)
-    monkeypatch.setattr(worker, "_conn", conn)
     monkeypatch.setattr(worker, "_modules", {7: actor})
 
-    def disconnect():
+    def disconnect(request, timeout):
         process.exitcode = exitcode
         raise EOFError("worker pipe closed")
 
-    conn.recv_bytes.side_effect = disconnect
+    mocker.patch.object(worker, "send_request", side_effect=disconnect)
 
     with expectation:
         worker.undeploy_module(7)
@@ -267,7 +328,7 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     assert worker.pid is None
 
 
-@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "busy"])
+@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "full", "busy"])
 def test_worker_shutdown_allows_slow_cleanup(
     mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, pipe: str
 ) -> None:
@@ -280,6 +341,8 @@ def test_worker_shutdown_allows_slow_cleanup(
         monkeypatch.setattr(worker, "_lock", lock)
     elif pipe == "closed":
         conn.recv_bytes.side_effect = EOFError
+    elif pipe == "full":
+        conn.send_bytes.side_effect = BlockingIOError
     else:
         conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
     monkeypatch.setattr(worker, "_conn", conn)
@@ -326,15 +389,141 @@ def test_console_detach_continues_after_worker_exit(
     manager = WorkerManagerPython(global_config)
     first, second = PythonWorker(), PythonWorker()
     manager._workers = [first, second]
-    conn = mocker.Mock()
-    first._conn = conn
-    conn.recv_bytes.side_effect = error
+    first._conn = mocker.Mock()
+    mocker.patch.object(first, "send_request", side_effect=error)
     redirect = mocker.patch.object(second, "suppress_console")
     try:
         manager.suppress_console()
         redirect.assert_called_once_with()
     finally:
         manager.stop()
+
+
+def test_an_unload_whose_stop_does_not_return_kills_the_worker(
+    start_worker: Callable[[], PythonWorker], mocker: MockerFixture
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_SHUTDOWN_TIMEOUT", 0.5)
+    worker = start_worker()
+    actor = worker.deploy_module(SlowStop, kwargs={"stop_seconds": 1e6})
+
+    with pytest.raises(
+        TimeoutError,
+        match="did not answer UndeployModuleRequest for SlowStop within 0.5 s and was killed",
+    ):
+        worker.undeploy_module(actor._module_id)
+
+    assert worker.exit_code == -signal.SIGKILL
+    assert worker.kill_reason == "no answer to UndeployModuleRequest for SlowStop within 0.5 s"
+    # The module stays until an unload finds the worker dead.
+    assert worker.module_count == 1
+    worker.undeploy_module(actor._module_id)
+    assert worker.module_count == 0
+
+
+def test_a_deploy_whose_constructor_does_not_return_kills_the_worker(
+    start_worker: Callable[[], PythonWorker], mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_DEPLOY_TIMEOUT", 0.5)
+    worker = start_worker()
+
+    with pytest.raises(TimeoutError, match="did not answer DeployModuleRequest for SlowStart"):
+        worker.deploy_module(
+            SlowStart, kwargs={"construct_when_file_exists": str(tmp_path / "never")}
+        )
+
+    assert worker.exit_code == -signal.SIGKILL
+    # The report of the death names the module that was being deployed.
+    assert worker.instance_names == ["SlowStart"]
+
+
+def test_a_request_fails_at_once_when_the_worker_exits(
+    start_worker: Callable[[], PythonWorker],
+) -> None:
+    worker = start_worker()
+    actor = worker.deploy_module(ExitsOnRead)
+
+    with pytest.raises(EOFError, match="stopped before it answered GetAttrRequest"):
+        actor.exits  # noqa: B018
+
+    assert worker.kill_reason is None
+
+
+def test_a_request_that_the_worker_does_not_take_kills_it(
+    start_worker: Callable[[], PythonWorker],
+) -> None:
+    worker = start_worker()
+    actor = worker.deploy_module(SimpleModule)
+    # More than the pipe holds, for a worker that does not read.
+    request = CallMethodRequest(actor._module_id, "increment", (b"x" * 5_000_000,), {})
+    os.kill(worker.started_pid, signal.SIGSTOP)
+
+    with pytest.raises(TimeoutError, match="did not answer CallMethodRequest for SimpleModule"):
+        worker.send_request(request, timeout=0.5)
+
+    assert worker.exit_code == -signal.SIGKILL
+
+
+def test_a_reply_that_stops_halfway_ends_at_the_deadline(
+    start_worker: Callable[[], PythonWorker], hold_pipe: Callable[[PythonWorker], Connection]
+) -> None:
+    worker = start_worker()
+    far = hold_pipe(worker)
+    # The first bytes of a reply of 100 bytes.
+    os.write(far.fileno(), struct.pack("!i", 100) + b"x" * 10)
+
+    with pytest.raises(TimeoutError, match="did not answer SuppressConsoleRequest within 0.5 s"):
+        worker.send_request(SuppressConsoleRequest(), timeout=0.5)
+
+    assert worker.exit_code == -signal.SIGKILL
+
+
+def test_a_worker_that_exits_halfway_through_its_reply_fails_the_request_at_once(
+    start_worker: Callable[[], PythonWorker], hold_pipe: Callable[[PythonWorker], Connection]
+) -> None:
+    worker = start_worker()
+    far = hold_pipe(worker)
+    os.write(far.fileno(), struct.pack("!i", 100) + b"x" * 10)
+    os.kill(worker.started_pid, signal.SIGKILL)
+    assert wait([worker.sentinel], timeout=5)
+
+    with pytest.raises(EOFError, match="stopped before it answered SuppressConsoleRequest"):
+        worker.send_request(SuppressConsoleRequest(), timeout=HUNG_TEST_TIMEOUT)
+
+    assert worker.kill_reason is None
+
+
+def test_a_pid_that_went_to_another_process_is_not_killed(
+    start_worker: Callable[[], PythonWorker],
+    hold_pipe: Callable[[PythonWorker], Connection],
+    mocker: MockerFixture,
+) -> None:
+    worker = start_worker()
+    hold_pipe(worker)
+    mocker.patch.object(python_worker, "process_identity", return_value="another process")
+
+    with pytest.raises(EOFError, match="stopped before it answered SuppressConsoleRequest"):
+        worker.send_request(SuppressConsoleRequest(), timeout=0.5)
+
+    assert is_pid_alive(worker.started_pid)
+    assert worker.kill_reason is None
+
+
+def test_a_worker_that_outlives_the_forkserver_still_unloads_its_module(
+    start_worker: Callable[[], PythonWorker],
+) -> None:
+    worker = start_worker()
+    actor = worker.deploy_module(SimpleModule)
+    psutil.Process(worker.started_pid).parent().kill()
+    # From then on the sentinel is ready and the exit code reads as 255.
+    assert wait([worker.sentinel], timeout=5)
+    assert worker.exit_code == UNKNOWN_EXIT_CODE
+
+    worker.undeploy_module(actor._module_id)
+
+    assert worker.module_count == 0
+    # The worker itself no longer has the instance.
+    gone = worker.send_request(GetAttrRequest(actor._module_id, "counter"), timeout=5)
+    assert "KeyError" in (gone.error or "")
 
 
 def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_manager):
@@ -562,6 +751,41 @@ def test_load_balancing_distributes_modules(manager_and_modules):
     assert counts == [2, 2]
 
 
+@pytest.mark.parametrize("module_class", [SimpleModule, HeavyModule], ids=["shared", "dedicated"])
+def test_a_module_is_not_placed_on_a_dead_worker(manager_and_modules, module_class) -> None:
+    manager, modules = manager_and_modules(n_workers=1)
+    [dead] = manager.workers
+    os.kill(dead.started_pid, signal.SIGKILL)
+    assert wait([dead.sentinel], timeout=5)
+
+    modules.append(manager.deploy(module_class, global_config, {}))
+
+    [_, added] = manager.workers
+    assert added.module_names == [module_class.__name__]
+
+
+def test_a_stop_during_an_unload_shuts_the_worker_down_once(
+    manager_and_modules, mocker: MockerFixture
+) -> None:
+    manager, modules = manager_and_modules(n_workers=0)
+    proxy = manager.deploy(SimpleModule, global_config, {})
+    modules.append(proxy)
+    [worker] = manager.workers
+    unload = worker.undeploy_module
+
+    def unload_then_stop(module_id: int) -> None:
+        unload(module_id)
+        manager.stop()
+
+    mocker.patch.object(worker, "undeploy_module", side_effect=unload_then_stop)
+    shutdown = mocker.spy(worker, "shutdown")
+
+    manager.undeploy(proxy)
+
+    shutdown.assert_called_once_with()
+    assert manager.workers == []
+
+
 def test_dedicated_worker_gets_own_process(manager_and_modules):
     manager, modules = manager_and_modules(n_workers=2)
 
@@ -660,9 +884,9 @@ def test_module_can_opt_out_of_input_warm_up(create_worker_manager):
 
 
 def test_actor_and_method_call_proxy_cross_processes_as_ids() -> None:
-    actor = Actor(None, SimpleModule, worker_id=3, module_id=7, lock=threading.Lock())
+    actor = Actor(PythonWorker(), SimpleModule, worker_id=3, module_id=7)
     restored = decode(encode(MethodCallProxy(actor)))
     assert type(restored) is MethodCallProxy
     inner = restored._actor
     assert (inner._worker_id, inner._module_id) == (3, 7)
-    assert inner._conn is None and inner._cls is None and inner._lock is None
+    assert inner._worker is None and inner._cls is None

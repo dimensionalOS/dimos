@@ -41,6 +41,7 @@ from dimos.core.coordination.worker_watcher import (
 )
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
+from dimos.core.modules.faults import SlowStop
 from dimos.core.run_state import RunState, WorkerState
 from dimos.utils.testing.waiting import wait_until
 
@@ -150,6 +151,32 @@ def test_a_killed_worker_is_logged_and_listed(
     assert listed.model_copy(update={"exit": None}) == running
 
 
+def test_a_worker_killed_for_a_missed_deadline_is_logged_with_the_reason(
+    manager: WorkerManagerPython,
+    state_dir: Path,
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    mocker.patch.object(python_worker, "WORKER_SHUTDOWN_TIMEOUT", 0.5)
+    proxy = manager.deploy(SlowStop, global_config, {"stop_seconds": 1e6})
+    request.addfinalizer(proxy.stop_rpc_client)
+
+    with capture_logs() as logs:
+        with pytest.raises(TimeoutError, match="was killed"):
+            manager.undeploy(proxy)
+        wait_until(lambda: bool(_deaths(logs)), timeout=5)
+
+    [death] = _deaths(logs)
+    assert (death["signal"], death["modules"]) == ("SIGKILL", ["SlowStop"])
+    assert death["hint"] == (
+        "The coordinator killed it: no answer to UndeployModuleRequest for SlowStop within 0.5 s"
+    )
+    # The worker stays, and is listed as dead, until its module is unloaded.
+    wait_until(lambda: any(worker.exit for worker in _listed(state_dir) or []), timeout=5)
+    [listed] = _listed(state_dir) or []
+    assert listed.modules == ["SlowStop"]
+
+
 def test_an_exit_that_was_asked_for_is_not_a_death(
     manager: WorkerManagerPython, state_dir: Path, request: pytest.FixtureRequest
 ) -> None:
@@ -220,22 +247,21 @@ def test_worker_death_during_a_deploy_only_names_a_sent_module(
     [worker] = manager.workers
     watcher = manager._watcher
     assert watcher is not None
-    assert worker._conn is not None
-    send = worker._conn.send_bytes
+    send = worker._write_frame
     reporting = mocker.spy(watcher, "_report")
 
-    def send_during_exit(payload: bytes) -> None:
+    def send_during_exit(*frame: Any) -> None:
         if sent:
-            send(payload)
+            send(*frame)
         else:
             _kill(worker)
         # Take the exit snapshot while the sender still holds the request.
         wait_until(lambda: reporting.called, timeout=5)
         if not sent:
-            send(payload)
+            send(*frame)
 
     with capture_logs() as logs, monkeypatch.context() as patch:
-        patch.setattr(worker._conn, "send_bytes", send_during_exit)
+        patch.setattr(worker, "_write_frame", send_during_exit)
         with pytest.raises(EOFError if sent else BrokenPipeError):
             manager.deploy(DiesInInit, global_config, {})
         wait_until(lambda: bool(_deaths(logs)), timeout=5)
@@ -334,6 +360,7 @@ class _Orphan:
     sentinel: int
     worker_id: int = 7
     exit_code: int = 255
+    kill_reason: str | None = None
     instance_names: list[str] = field(default_factory=lambda: ["orphan"])
 
     @property
@@ -470,15 +497,14 @@ def test_dead_workers_blocked_send_cannot_hold_up_healthy_worker_shutdown(
     manager.start()
     manager.add_workers(2)
     dead, healthy = manager.workers
-    assert dead._conn is not None
     blocked, resume = threading.Event(), threading.Event()
 
-    def stalled_send(payload: bytes) -> None:
+    def stalled_send(*frame: Any) -> None:
         blocked.set()
         assert resume.wait(10)
         raise BrokenPipeError
 
-    mocker.patch.object(dead._conn, "send_bytes", side_effect=stalled_send)
+    mocker.patch.object(dead, "_write_frame", side_effect=stalled_send)
     mocker.patch.object(python_worker, "DEFAULT_THREAD_JOIN_TIMEOUT", 0.1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         deployment = pool.submit(dead.deploy_module, SimpleModule)

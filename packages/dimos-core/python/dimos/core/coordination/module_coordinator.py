@@ -131,6 +131,12 @@ class ModuleCoordinator(Resource):
         self._remote_module_ref_clients: list[RPCClient] = []
         self._started = False
         self._stopped = False
+        # One change of the module set (deploy, load, unload, restart) at a time. A change
+        # waits on workers, so stop() and the listings never take this lock. A change takes
+        # it with `_change()`.
+        self._changes_lock = threading.RLock()
+        # Held to write the tables of the deployed modules, and to read them outside a
+        # change. Never held across a wait on a worker.
         self._modules_lock = threading.RLock()
         self._rpc_lock = threading.RLock()
         self._coordinator_rpc: CoordinatorRPC | None = None
@@ -152,10 +158,6 @@ class ModuleCoordinator(Resource):
             self._stopped = True
 
         begin_shutdown()
-        with self._rpc_lock:
-            if self._coordinator_rpc is not None:
-                self._coordinator_rpc.stop()
-                self._coordinator_rpc = None
 
         def _stop_manager(m: WorkerManager) -> None:
             try:
@@ -163,11 +165,21 @@ class ModuleCoordinator(Resource):
             except Exception:
                 logger.error("Error stopping manager", manager=type(m).__name__, exc_info=True)
 
+        # Before the RPC service, whose stop waits for the calls that are running. A load or
+        # a restart among them can wait on a module for a long time. A request to a worker
+        # ends with the worker, and a build() or a start() is given up on from now on.
         safe_thread_map(tuple(self._managers.values()), _stop_manager)
+
+        with self._rpc_lock:
+            if self._coordinator_rpc is not None:
+                self._coordinator_rpc.stop()
+                self._coordinator_rpc = None
 
         # Workers own module.stop(). Sending fire-and-forget stop RPCs here
         # races their cleanup and invokes module-specific teardown twice.
-        for name, module in self._deployed_modules.items():
+        with self._modules_lock:
+            modules = dict(self._deployed_modules)
+        for name, module in modules.items():
             try:
                 module.stop_rpc_client()
             except Exception:
@@ -176,6 +188,17 @@ class ModuleCoordinator(Resource):
         for client in self._remote_module_ref_clients:
             client.stop_rpc_client()
         self._remote_module_ref_clients.clear()
+
+    @contextmanager
+    def _change(self) -> Iterator[None]:
+        """Hold the lock of a change. None begins once stop() was called."""
+        with self._changes_lock:
+            self._raise_if_stopping()
+            yield
+
+    def _raise_if_stopping(self) -> None:
+        if self._stopped:
+            raise RuntimeError("The coordinator is stopping")
 
     def start_rpc_service(self, *, name: str | None = None) -> None:
         """Expose the coordinator's API as RPC methods under an optional name."""
@@ -294,7 +317,6 @@ class ModuleCoordinator(Resource):
             self._missed_queries &= set(asks)
         wait(waited, timeout=STREAM_QUERY_TIMEOUT_S)
         descriptors: list[StreamDescriptor] = []
-        # not _modules_lock, which a restart holds throughout, so answers already in still make the deadline
         with self._stream_queries_lock:
             for future, module in asks.items():
                 # done read once, so a retry finishing mid-check can't make result() raise
@@ -342,13 +364,14 @@ class ModuleCoordinator(Resource):
         if not self._managers:
             raise ValueError("Trying to dimos.deploy before the client has started")
 
-        deployed_module = self._managers[module_class.deployment].deploy(
-            module_class, global_config, kwargs
-        )
-        name = kwargs.get("instance_name") or module_class.name
-        with self._modules_lock:
-            self._deployed_modules[name] = deployed_module
-            self._instance_classes[name] = module_class
+        with self._change():
+            deployed_module = self._managers[module_class.deployment].deploy(
+                module_class, global_config, kwargs
+            )
+            name = kwargs.get("instance_name") or module_class.name
+            with self._modules_lock:
+                self._deployed_modules[name] = deployed_module
+                self._instance_classes[name] = module_class
         return deployed_module  # type: ignore[return-value]
 
     def deploy_parallel(self, module_specs: list[ModuleSpec]) -> list[ModuleProxy]:
@@ -371,19 +394,20 @@ class ModuleCoordinator(Resource):
             for index, module in zip(indices_by_deployment[dep], deployed, strict=True):
                 results[index] = module
 
-        try:
-            safe_thread_map(list(specs_by_deployment.keys()), _deploy_group)
-        except:
-            self.stop()
-            raise
+        with self._change():
+            try:
+                safe_thread_map(list(specs_by_deployment.keys()), _deploy_group)
+            except:
+                self.stop()
+                raise
 
-        with self._modules_lock:
-            for (cls, _, kwargs), mod in zip(module_specs, results, strict=True):
-                if mod is None:
-                    continue
-                name = kwargs.get("instance_name") or cls.name
-                self._deployed_modules[name] = mod
-                self._instance_classes[name] = cls
+            with self._modules_lock:
+                for (cls, _, kwargs), mod in zip(module_specs, results, strict=True):
+                    if mod is None:
+                        continue
+                    name = kwargs.get("instance_name") or cls.name
+                    self._deployed_modules[name] = mod
+                    self._instance_classes[name] = cls
         return results
 
     def build_all_modules(self, check_startup: Callable[[], None] | None = None) -> None:
@@ -478,15 +502,16 @@ class ModuleCoordinator(Resource):
         return names[0]
 
     def get_instance(self, module: type[ModuleBase] | str) -> ModuleProxy:
-        if isinstance(module, str):
-            return self._deployed_modules.get(module)  # type: ignore[return-value]
-        names = self._instance_keys_of(module)
-        if len(names) > 1:
-            raise ValueError(
-                f"Multiple instances of {module.__name__} are deployed "
-                f"({', '.join(sorted(names))}); pass the instance name."
-            )
-        return self._deployed_modules.get(names[0]) if names else None  # type: ignore[return-value]
+        with self._modules_lock:
+            if isinstance(module, str):
+                return self._deployed_modules.get(module)  # type: ignore[return-value]
+            names = self._instance_keys_of(module)
+            if len(names) > 1:
+                raise ValueError(
+                    f"Multiple instances of {module.__name__} are deployed "
+                    f"({', '.join(sorted(names))}); pass the instance name."
+                )
+            return self._deployed_modules.get(names[0]) if names else None  # type: ignore[return-value]
 
     @property
     def transports(self) -> Mapping[tuple[str, type], Transport[Any]]:
@@ -499,8 +524,8 @@ class ModuleCoordinator(Resource):
     ) -> Iterator[None]:
         """Visit existing transports and new ones before their modules build/start.
 
-        Registration and removal are serialized with runtime blueprint loads.
-        Reused transports are reported only once per observer.
+        A transport that a runtime blueprint load adds is reported exactly once per
+        observer, also when the load runs during the registration.
         """
         with self._modules_lock:
             for (name, stream_type), transport in self._transport_registry.items():
@@ -542,19 +567,21 @@ class ModuleCoordinator(Resource):
 
         for remapped_name, stream_type in streams.keys():
             key = (remapped_name, stream_type)
-            if key in self._transport_registry:
-                transport = self._transport_registry[key]
-            else:
-                transport = transports.get(key) or _get_transport_for(
-                    blueprint, remapped_name, stream_type
-                )
-                self._transport_registry[key] = transport
-                for callback in self._transport_observers:
-                    callback(remapped_name, stream_type, transport)
+            with self._modules_lock:
+                if key in self._transport_registry:
+                    transport = self._transport_registry[key]
+                else:
+                    transport = transports.get(key) or _get_transport_for(
+                        blueprint, remapped_name, stream_type
+                    )
+                    self._transport_registry[key] = transport
+                    for callback in self._transport_observers:
+                        callback(remapped_name, stream_type, transport)
             for instance_key, original_name in streams[key]:
                 instance = self.get_instance(instance_key)  # type: ignore[assignment]
                 instance.set_transport(original_name, transport)  # type: ignore[union-attr]
-                self._module_transports.setdefault(instance_key, {})[original_name] = transport
+                with self._modules_lock:
+                    self._module_transports.setdefault(instance_key, {})[original_name] = transport
                 logger.debug(
                     "Transport",
                     name=remapped_name,
@@ -690,7 +717,7 @@ class ModuleCoordinator(Resource):
 
         if isinstance(blueprint, MetaBlueprint):
             blueprint = blueprint.solidify()
-        with self._modules_lock:
+        with self._change():
             self._load_blueprint(blueprint, parsed_config)
 
     def _load_blueprint(
@@ -743,15 +770,14 @@ class ModuleCoordinator(Resource):
             existing_modules=existing_classes,
         )
 
-        new_modules = [
-            proxy for name, proxy in self._deployed_modules.items() if name not in before
-        ]
-
-        if new_modules:
-            safe_thread_map(new_modules, lambda m: m.build())
-            safe_thread_map(new_modules, lambda m: m.start())
-
-        self._send_on_system_modules()
+        new_modules = {
+            name: proxy for name, proxy in self._deployed_modules.items() if name not in before
+        }
+        # Not waited for once stop() begins. A module that was stopped never answers.
+        stopping = self._raise_if_stopping
+        self._startup_calls({name: proxy.build for name, proxy in new_modules.items()}, stopping)
+        self._startup_calls({name: proxy.start for name, proxy in new_modules.items()}, stopping)
+        self._send_on_system_modules(stopping)
 
     def load_module(self, module_class: type[ModuleBase]) -> None:
         self.load_blueprint(module_class.blueprint())
@@ -767,12 +793,12 @@ class ModuleCoordinator(Resource):
         ``restart_module``) are responsible for rewiring. Modules that track
         the system (e.g. ``McpServer``) receive the remaining module list.
         """
-        with self._modules_lock:
+        with self._change():
             self._unload_module(module)
-            self._send_on_system_modules()
+            self._send_on_system_modules(self._raise_if_stopping)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        with self._modules_lock:
+        with self._change():
             self.unload_module(self._instance_key_of_class_name(class_name))
 
     def unload_module_by_name(self, name: str) -> None:
@@ -811,19 +837,20 @@ class ModuleCoordinator(Resource):
         except Exception:
             logger.error("Error closing module RPC client", module=name, exc_info=True)
 
-        del self._deployed_modules[name]
-        del self._instance_classes[name]
-        self._deployed_atoms.pop(name, None)
-        self._module_transports.pop(name, None)
-        if not any(c is module_class for c in self._instance_classes.values()):
-            self._class_aliases = {
-                k: v for k, v in self._class_aliases.items() if v is not module_class
+        with self._modules_lock:
+            del self._deployed_modules[name]
+            del self._instance_classes[name]
+            self._deployed_atoms.pop(name, None)
+            self._module_transports.pop(name, None)
+            if not any(c is module_class for c in self._instance_classes.values()):
+                self._class_aliases = {
+                    k: v for k, v in self._class_aliases.items() if v is not module_class
+                }
+            self._resolved_module_refs = {
+                key: target
+                for key, target in self._resolved_module_refs.items()
+                if key[0] != name and target != name
             }
-        self._resolved_module_refs = {
-            key: target
-            for key, target in self._resolved_module_refs.items()
-            if key[0] != name and target != name
-        }
 
     def restart_module_by_class_name(
         self,
@@ -831,7 +858,7 @@ class ModuleCoordinator(Resource):
         *,
         reload_source: bool = True,
     ) -> None:
-        with self._modules_lock:
+        with self._change():
             self._restart_module(
                 self._instance_key_of_class_name(class_name), reload_source=reload_source
             )
@@ -843,7 +870,7 @@ class ModuleCoordinator(Resource):
         reload_source: bool = True,
         config: Mapping[str, Any] | None = None,
     ) -> None:
-        with self._modules_lock:
+        with self._change():
             self._restart_module(name, reload_source=reload_source, config=config)
 
     def restart_module(
@@ -864,7 +891,7 @@ class ModuleCoordinator(Resource):
         module's config first, so a changed setting takes effect, and is kept for
         later restarts.
         """
-        with self._modules_lock:
+        with self._change():
             return self._restart_module(module, reload_source=reload_source, config=config)
 
     def _restart_module(
@@ -907,29 +934,34 @@ class ModuleCoordinator(Resource):
             new_class = module_class
 
         if new_class is not module_class:
-            for old_cls in list(self._class_aliases):
-                if self._class_aliases[old_cls] is module_class:
-                    self._class_aliases[old_cls] = new_class
-            self._class_aliases[module_class] = new_class
-
-        python_wm = cast("WorkerManagerPython", self._managers["python"])
-        new_proxy = python_wm.deploy_fresh(new_class, self._global_config, kwargs)
-        self._deployed_modules[name] = new_proxy
-        self._instance_classes[name] = new_class
+            with self._modules_lock:
+                for old_cls in list(self._class_aliases):
+                    if self._class_aliases[old_cls] is module_class:
+                        self._class_aliases[old_cls] = new_class
+                self._class_aliases[module_class] = new_class
 
         new_bp = new_class.blueprint(**kwargs)
         new_atom = new_bp.active_blueprints[0]
         if old_atom.instance_name is not None:
             new_atom = dataclasses.replace(new_atom, instance_name=old_atom.instance_name)
-        self._deployed_atoms[name] = new_atom
+
+        python_wm = cast("WorkerManagerPython", self._managers["python"])
+        new_proxy = python_wm.deploy_fresh(new_class, self._global_config, kwargs)
+        with self._modules_lock:
+            self._deployed_modules[name] = new_proxy
+            self._instance_classes[name] = new_class
+            self._deployed_atoms[name] = new_atom
 
         for stream_ref in new_atom.streams:
             transport = saved_transports.get(stream_ref.name)
             if transport is not None:
                 new_proxy.set_transport(stream_ref.name, transport)
-        self._module_transports[name] = {
-            s.name: t for s in new_atom.streams if (t := saved_transports.get(s.name)) is not None
-        }
+        with self._modules_lock:
+            self._module_transports[name] = {
+                s.name: t
+                for s in new_atom.streams
+                if (t := saved_transports.get(s.name)) is not None
+            }
 
         for consumer_key, ref_name in inbound_refs:
             consumer_proxy = self._deployed_modules.get(consumer_key)
@@ -937,7 +969,8 @@ class ModuleCoordinator(Resource):
                 continue
             setattr(consumer_proxy, ref_name, new_proxy)
             consumer_proxy.set_module_ref(ref_name, new_proxy)  # type: ignore[attr-defined]
-            self._resolved_module_refs[consumer_key, ref_name] = name
+            with self._modules_lock:
+                self._resolved_module_refs[consumer_key, ref_name] = name
 
         for ref_name, target_key in outbound_refs:
             target_proxy = self._deployed_modules.get(target_key)
@@ -945,12 +978,13 @@ class ModuleCoordinator(Resource):
                 continue
             setattr(new_proxy, ref_name, target_proxy)
             new_proxy.set_module_ref(ref_name, target_proxy)  # type: ignore[attr-defined]
-            self._resolved_module_refs[name, ref_name] = target_key
+            with self._modules_lock:
+                self._resolved_module_refs[name, ref_name] = target_key
 
-        new_proxy.build()
-        new_proxy.start()
-
-        self._send_on_system_modules()
+        # Not waited for once stop() begins. A module that was stopped never answers.
+        self._startup_calls({name: new_proxy.build}, self._raise_if_stopping)
+        self._startup_calls({name: new_proxy.start}, self._raise_if_stopping)
+        self._send_on_system_modules(self._raise_if_stopping)
 
         return new_proxy
 
@@ -1276,8 +1310,8 @@ def _deploy_all_modules(
         raise ExceptionGroup("blueprint checks failed", errors)
     module_coordinator.deploy_parallel(module_specs)
 
-    for bp in blueprint.active_blueprints:
-        module_coordinator._deployed_atoms[bp.name] = deployed_atoms[bp.name]
+    with module_coordinator._modules_lock:
+        module_coordinator._deployed_atoms.update(deployed_atoms)
 
 
 def _ref_msg(module_name: str, ref: object, spec_name: str, detail: str) -> str:
@@ -1528,14 +1562,15 @@ def _connect_module_refs(
             target_instance = AsyncSpecProxy(target_instance, async_methods)
         setattr(base_instance, ref_name, target_instance)
         base_instance.set_module_ref(ref_name, target_instance)
-        if is_remote:
-            module_coordinator._resolved_module_refs[base_key, ref_name] = target.remote_name
-        elif isinstance(target, str):
-            module_coordinator._resolved_module_refs[base_key, ref_name] = target
-        else:
-            target_keys = module_coordinator._instance_keys_of(cast("type[ModuleBase]", target))
-            if target_keys:
-                module_coordinator._resolved_module_refs[base_key, ref_name] = target_keys[0]
+        with module_coordinator._modules_lock:
+            if is_remote:
+                module_coordinator._resolved_module_refs[base_key, ref_name] = target.remote_name
+            elif isinstance(target, str):
+                module_coordinator._resolved_module_refs[base_key, ref_name] = target
+            else:
+                target_keys = module_coordinator._instance_keys_of(cast("type[ModuleBase]", target))
+                if target_keys:
+                    module_coordinator._resolved_module_refs[base_key, ref_name] = target_keys[0]
 
     for (base_key, ref_name), proxy in disabled_ref_proxies.items():
         base_instance = module_coordinator.get_instance(base_key)

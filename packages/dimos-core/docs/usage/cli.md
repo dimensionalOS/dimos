@@ -266,6 +266,8 @@ A worker process that exited without being asked to is listed as `Dead:`, with i
 
 `main.jsonl` has the same exit as a `Worker died` record. A worker that was replaced, for example by a restart of its module, is no longer listed. The list comes from `state.json` in the log folder of the run, so it does not need a coordinator that answers.
 
+The coordinator kills a worker that does not answer one of its requests in time, for example when the `stop()` of a module does not return during a restart. Such a worker is listed with `SIGKILL`. Its `Worker died` record names the request and the time limit.
+
 The modules are listed by the name they were deployed under: the instance name, or the class name of a module without one.
 
 For a hosted run, each fragment writes `state-<host id>.json` to the log folder of its Host. `dimos status` reads the files in the log folder of the machine it runs on, and says so in a `Workers:` line. It does not see a worker that died on another machine.
