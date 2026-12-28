@@ -77,3 +77,17 @@ def test_only_its_collision_shapes_touch_the_world():
     }
     # its visual meshes' hulls once touched the ground beside the wheels' cylinders and turned it standing still
     assert "mjGEOM_MESH" not in touching
+
+
+def test_each_camera_looks_out_of_its_mount_along_its_optical_axis():
+    usd = m20_sim_usd()
+    for camera, optical in (
+        (M20_MOUNTS.front_camera, M20_MOUNTS.front_camera_optical),
+        (M20_MOUNTS.rear_camera, M20_MOUNTS.rear_camera_optical),
+    ):
+        mount = usd_frame_pose(usd.usd, camera.frame, usd.asset_root)
+        frame = usd_frame_pose(usd.usd, optical.frame, usd.asset_root)
+        # Optical z (forward) is the mount's x, optical y (down) its -z.
+        assert frame[:3, 2] == pytest.approx(mount[:3, 0], abs=1e-6)
+        assert frame[:3, 1] == pytest.approx(-mount[:3, 2], abs=1e-6)
+        assert frame[:3, 3] == pytest.approx(mount[:3, 3])
