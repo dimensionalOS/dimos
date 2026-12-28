@@ -120,13 +120,13 @@ class HostedRunCoordinator:
                 if answer is None
             }
         )
-        if len(exact) == 1 and not reported:
-            # Keys are unique in a run, so a key match stands while another board is silent.
-            return exact[0]
-        if len(exact) + len(reported) > 1:
+        # A key or address wins over a listed name, as on a local coordinator, so a silent board can't change it.
+        if len(exact) > 1 or (not exact and len(reported) > 1):
             raise ValueError(f"Multiple modules named {name!r} are deployed")
+        if exact:
+            return exact[0]
         if silent:
-            # A reported name (an unnamed module's is its class) may also belong to a silent board's module.
+            # A listed name (an unnamed module's is its class) may also belong to a silent board's module.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
         if reported:
             return reported[0]

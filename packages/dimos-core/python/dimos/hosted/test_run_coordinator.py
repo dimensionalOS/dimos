@@ -176,19 +176,19 @@ def test_an_unnamed_module_is_found_by_its_key_address_or_reported_name() -> Non
         )
 
 
-def test_a_name_that_is_one_modules_key_and_anothers_reported_name_is_refused() -> None:
-    # A Lidar named "Camera", and an unnamed Camera that reports "Camera".
-    rpc = FakeRPC(
-        {
-            f"{AOS}/list_modules": running("aos", Camera="Lidar"),
-            f"{GOS}/list_modules": running("gos", camera="Camera"),
-        }
-    )
-    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
+def test_a_key_wins_over_another_modules_listed_name_whether_or_not_its_board_answers() -> None:
+    # A Lidar keyed "Camera" on AOS, and an unnamed Camera on GOS, listed as "Camera".
+    answers = {
+        f"{AOS}/list_modules": running("aos", Camera="Lidar"),
+        f"{GOS}/list_modules": running("gos", camera="Camera"),
+        f"{AOS}/unload_module_by_name": None,
+    }
+    for silent_gos in (False, True):
+        rpc = FakeRPC({k: v for k, v in answers.items() if not (silent_gos and k.startswith(GOS))})
+        coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
 
-    with pytest.raises(ValueError, match="Multiple"):
         coordinator.unload_module_by_name("Camera")
-    assert not any(topic.endswith("/unload_module_by_name") for topic, _ in rpc.calls)
+        assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["Camera"], {}))
 
 
 def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
