@@ -51,7 +51,7 @@ def test_the_body_stands_with_a_mount_per_device():
 def test_its_physics_needs_no_textured_look():
     usd = M20BodyConfig().usd
     assert M20_LOOK not in usd.usd
-    assert usd == m20_sim_usd(False, SETTLE_M)
+    assert usd == m20_sim_usd(None, SETTLE_M)
 
 
 def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
@@ -62,7 +62,7 @@ def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
         assert "RobotCameras=off" in str(error)
         return
     assert M20_LOOK in usd.usd
-    assert usd == m20_sim_usd(True, SETTLE_M)
+    assert usd == m20_sim_usd(M20BodyConfig.model_fields["visuals"].default, SETTLE_M)
 
 
 def test_its_legs_start_in_the_standing_pose():
