@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import json
 import math
 from pathlib import Path
@@ -340,22 +341,22 @@ def main() -> None:
         goal.subscribe(
             lambda g: event("goal", {"frame": g.frame_id, "xyz": list(g.position.to_tuple())})
         )
+
         # the global plan (MLS's) and the local planner's, as the follower gets them
-        for topic, which in (("planner_path", "global"), ("path", "local")):
-            make_transport(topic, NavPath).subscribe(
-                lambda p, which=which: event(
-                    "path",
-                    {
-                        "which": which,
-                        "ts": p.ts,
-                        "frame": p.frame_id,
-                        "xyz": [
-                            [round(v, 3) for v in pose.position.to_tuple()] for pose in p.poses
-                        ],
-                        "yaw": [round(pose.orientation.euler.z, 4) for pose in p.poses],
-                    },
-                )
+        def on_path(which: str, p: NavPath) -> None:
+            event(
+                "path",
+                {
+                    "which": which,
+                    "ts": p.ts,
+                    "frame": p.frame_id,
+                    "xyz": [[round(v, 3) for v in pose.position.to_tuple()] for pose in p.poses],
+                    "yaw": [round(pose.orientation.euler.z, 4) for pose in p.poses],
+                },
             )
+
+        for topic, which in (("planner_path", "global"), ("path", "local")):
+            make_transport(topic, NavPath).subscribe(partial(on_path, which))
     clouds = open(f"{args.events}.clouds", "wb") if args.events and args.clouds else None
     clouds_lock = threading.Lock()
 
@@ -377,7 +378,7 @@ def main() -> None:
 
     if clouds is not None:
         for kind in ("local_map", "ground_support"):
-            make_transport(kind, PointCloud2).subscribe(lambda c, kind=kind: on_cloud(kind, c))
+            make_transport(kind, PointCloud2).subscribe(partial(on_cloud, kind))
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
