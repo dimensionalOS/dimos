@@ -280,10 +280,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
     photometric renderer. Light transforms remain attached to their rigid body.
     A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only).
     """
-    pxr = load_pxr()
     # USD is optional during blueprint discovery; load it only for a camera scene.
-    # load_pxr() must register MuJoCo's schemas before the first pxr import.
-    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
+    pxr = load_pxr()
+    Gf, UsdGeom, UsdLux, UsdPhysics = pxr.Gf, pxr.UsdGeom, pxr.UsdLux, pxr.UsdPhysics
 
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
