@@ -78,8 +78,9 @@ def test_camera_renders_recorded_body_poses_without_physics_state(
     replay, _ = renderer.render(
         sample, ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
     )["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"]
-    # Filament color grading dithers by a few 8-bit levels between captures.
-    np.testing.assert_allclose(replay.astype(float), rgb.astype(float), atol=5)
+    # Filament color grading dithers by a few 8-bit levels between captures, and a few silhouette pixels (2 of 230k on an RTX 5070) flip between surfaces.
+    differs = np.max(np.abs(replay.astype(float) - rgb.astype(float)), axis=-1) > 5
+    assert np.count_nonzero(differs) <= 1e-4 * differs.size
     replay_depth = renderer.render(
         sample, ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
     )["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"][1]
