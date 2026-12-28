@@ -19,13 +19,13 @@ import importlib
 import inspect
 import socket
 import threading
-from typing import Any, Protocol
+from typing import Protocol
 import uuid
 
 import pytest
 from reactivex.disposable import Disposable
 
-from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.global_config import GlobalConfig
@@ -497,52 +497,3 @@ def test_get_stream_subscribes_when_module_class_is_unavailable(
         module.messages  # noqa: B018
     with pytest.raises(AttributeError, match="missing"):
         module.get_stream("missing")
-
-
-class _Coordinator:
-    """A connected coordinator whose answers to list_modules the test picks, one per call."""
-
-    def __init__(self, *answers: Any) -> None:
-        self.answers = list(answers)
-        self.asked_with_keys: list[bool] = []
-
-    def call(self, method: str, *, rpc_timeout: float | None = None, **kwargs: Any) -> Any:
-        assert method == "list_modules"
-        self.asked_with_keys.append(kwargs.get("with_keys", False))
-        answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-
-def _source_over(coordinator: _Coordinator, mocker: Any) -> RemoteModuleSource:
-    # The real constructor, connected to the test's coordinator instead of one on the bus.
-    mocker.patch("dimos.porcelain.remote_module_source.adopt_workspace_pinned_domain")
-    mocker.patch(
-        "dimos.porcelain.remote_module_source.CoordinatorRPC.connect", return_value=coordinator
-    )
-    return RemoteModuleSource()
-
-
-ADDER = ModuleDescriptor("Adder", "m.Adder", [], "runs/x/modules/adder", "Adder")
-
-
-def test_an_older_coordinator_is_told_apart_by_its_reply_not_a_timeout(mocker) -> None:
-    # It refuses with_keys at once, so the plain listing is used from then on.
-    coordinator = _Coordinator(TypeError("unexpected keyword 'with_keys'"), [ADDER], [ADDER])
-    source = _source_over(coordinator, mocker)
-
-    assert source.list_keyed_module_descriptors() == [(ADDER, None)]
-    assert source.list_keyed_module_descriptors() == [(ADDER, None)]
-    assert coordinator.asked_with_keys == [True, False, False]
-
-
-def test_a_timeout_is_not_taken_for_an_older_coordinator(mocker) -> None:
-    # A slow board's timeout raises; the next listing asks for keys again.
-    coordinator = _Coordinator(TimeoutError("slow"), [(ADDER, "adder")])
-    source = _source_over(coordinator, mocker)
-
-    with pytest.raises(TimeoutError):
-        source.list_keyed_module_descriptors()
-    assert source.list_keyed_module_descriptors() == [(ADDER, "adder")]
-    assert coordinator.asked_with_keys == [True, True]

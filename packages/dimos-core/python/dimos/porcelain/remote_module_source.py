@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
-from dimos.core.coordination.module_names import ModuleNames, select, selecting_names
 from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import StreamDescriptor
 from dimos.core.rpc_client import RPCClient
@@ -55,8 +54,6 @@ class RemoteModuleSource(ModuleSource):
         self._streams: dict[tuple[str, str], RemoteOut[Any]] = {}
         self._lock = threading.RLock()
         self._closed = False
-        # False once the coordinator refused list_modules(with_keys=True): it predates keys in the listing.
-        self._lists_keys = True
 
         adopt_workspace_pinned_domain(global_config)
         try:
@@ -72,31 +69,33 @@ class RemoteModuleSource(ModuleSource):
         if self._closed:
             raise RuntimeError("This module source has been stopped")
         rpc_timeout = self._timeout if timeout is None else min(timeout, self._timeout)
-        self._index(self._coord.call("list_modules", rpc_timeout=rpc_timeout))
-        assert self._descriptors is not None
+        descriptors = self._coord.call("list_modules", rpc_timeout=rpc_timeout)
+        self._descriptors = {d.display_name: d for d in descriptors}
         return self._descriptors
 
-    def _index(self, descriptors: list[ModuleDescriptor]) -> None:
-        self._descriptors = {descriptor.display_name: descriptor for descriptor in descriptors}
+    def _get_descriptor(self, name: str) -> ModuleDescriptor:
+        with self._lock:
+            if self._descriptors is None or name not in self._descriptors:
+                self._refresh_descriptors()
+            assert self._descriptors is not None
+            if name in self._descriptors:
+                return self._descriptors[name]
 
-    def _running(self, timeout: float | None = None) -> list[tuple[ModuleDescriptor, ModuleNames]]:
-        """The modules running now, each with what it can be named by; asked live, so a lookup never goes stale."""
-        return [
-            (
-                descriptor,
-                ModuleNames(
-                    key,
-                    descriptor.rpc_name or descriptor.class_name,
-                    descriptor.display_name,
-                    descriptor.class_name,
-                ),
-            )
-            for descriptor, key in self.list_keyed_module_descriptors(timeout)
-        ]
+            matches = [d for d in self._descriptors.values() if d.class_name == name]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                instance_names = ", ".join(sorted(d.display_name for d in matches))
+                raise ValueError(
+                    f"Multiple instances of {name!r} are deployed "
+                    f"({instance_names}); use the instance name."
+                )
+            raise KeyError(name)
 
     def list_module_names(self, timeout: float | None = None) -> list[str]:
         with self._lock:
-            return selecting_names([names for _, names in self._running(timeout)])
+            descriptors = self._refresh_descriptors(timeout)
+            return list(descriptors.keys())
 
     def list_module_descriptors(self) -> list[ModuleDescriptor]:
         with self._lock:
@@ -108,36 +107,12 @@ class RemoteModuleSource(ModuleSource):
                 raise RuntimeError("This module source has been stopped")
             return list(self._coord.call("list_streams", rpc_timeout=self._timeout))
 
-    def list_keyed_module_descriptors(
-        self, timeout: float | None = None
-    ) -> list[tuple[ModuleDescriptor, str | None]]:
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("This module source has been stopped")
-            rpc_timeout = self._timeout if timeout is None else min(timeout, self._timeout)
-            if self._lists_keys:
-                try:
-                    keyed = self._coord.call(
-                        "list_modules", rpc_timeout=rpc_timeout, with_keys=True
-                    )
-                except TypeError:
-                    # Its reply says it takes no with_keys; a timeout is not that, and raises.
-                    self._lists_keys = False
-                else:
-                    self._index([descriptor for descriptor, _ in keyed])
-                    return [(descriptor, key) for descriptor, key in keyed]
-            return [
-                (descriptor, None) for descriptor in self._refresh_descriptors(timeout).values()
-            ]
-
     def get_module(self, name: str) -> ModuleHandle:
         with self._lock:
-            running = self._running()
-            descriptor, names = running[select(name, [names for _, names in running])]
-            remote_name = names.address
+            descriptor = self._get_descriptor(name)
+            remote_name = descriptor.rpc_name or descriptor.class_name
             instance_name = descriptor.display_name
-            # By address: two modules may share a listed name, never an address.
-            cached = self._cache.get(remote_name)
+            cached = self._cache.get(instance_name)
             if cached is not None:
                 return cached
 
@@ -161,7 +136,7 @@ class RemoteModuleSource(ModuleSource):
                     functools.partial(self._get_stream, instance_name),
                     instance_name=instance_name,
                 )
-            self._cache[remote_name] = proxy
+            self._cache[instance_name] = proxy
             return proxy
 
     def _get_stream(self, instance_name: str, name: str) -> RemoteOut[Any]:
@@ -189,23 +164,17 @@ class RemoteModuleSource(ModuleSource):
             return self._streams[key]
 
     def invalidate(self, name: str) -> None:
-        """Drop the proxies and streams of the module ``name`` was: its address, key or listed name."""
         with self._lock:
-            entries = [
-                self._cache.pop(address)
-                for address, proxy in list(self._cache.items())
-                if name in (address, proxy.instance_name) or address.endswith(f"/{name}")
-            ]
+            entry = self._cache.pop(name, None)
             self._descriptors = None
             streams = [self._streams.pop(key) for key in list(self._streams) if key[0] == name]
         for stream in streams:
             stream.stop()
-        for entry in entries:
-            if isinstance(entry, RPCClient):
-                try:
-                    entry.stop_rpc_client()
-                except Exception:
-                    logger.warning("Failed to release proxy for %s", name, exc_info=True)
+        if isinstance(entry, RPCClient):
+            try:
+                entry.stop_rpc_client()
+            except Exception:
+                logger.warning("Failed to release proxy for %s", name, exc_info=True)
 
     def load_blueprint_by_name(self, name: str) -> None:
         self._coord.call("load_blueprint_by_name", name)
@@ -222,30 +191,24 @@ class RemoteModuleSource(ModuleSource):
     ) -> None:
         self._coord.call("restart_module_by_name", name, reload_source=reload_source, config=config)
         with self._lock:
-            stale = self._gone()
+            deployed = set(self._refresh_descriptors())
+            stale = {*self._cache, *(module for module, _ in self._streams)} - deployed
         for remote_name in stale | {name}:
             self.invalidate(remote_name)
 
     def unload_module_by_name(self, name: str) -> None:
         self._coord.call("unload_module_by_name", name)
         with self._lock:
-            undeployed = self._gone()
+            deployed = set(self._refresh_descriptors())
+            undeployed = {*self._cache, *(module for module, _ in self._streams)} - deployed
         for remote_name in undeployed | {name}:
             self.invalidate(remote_name)
-
-    def _gone(self) -> set[str]:
-        """Proxies (by address) and streams (by module name) of modules no longer running."""
-        running = self._refresh_descriptors().values()
-        addresses = {descriptor.rpc_name or descriptor.class_name for descriptor in running}
-        listed = {descriptor.display_name for descriptor in running}
-        return {address for address in self._cache if address not in addresses} | {
-            module for module, _ in self._streams if module not in listed
-        }
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         self._coord.call("unload_module_by_class_name", class_name)
         with self._lock:
-            undeployed = self._gone()
+            deployed = set(self._refresh_descriptors())
+            undeployed = {*self._cache, *(module for module, _ in self._streams)} - deployed
         for instance_name in undeployed:
             self.invalidate(instance_name)
 

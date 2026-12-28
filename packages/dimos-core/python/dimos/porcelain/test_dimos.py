@@ -308,8 +308,6 @@ def test_list_modules_returns_structured_instance_information(running_app):
 
     assert len(modules) == 1
     assert modules[0].instance_name == "StressTestModule"
-    # Listed under its class, but its key is what restart and unload take.
-    assert modules[0].key == "stresstestmodule"
     assert modules[0].class_name == "StressTestModule"
     assert modules[0].qualified_path.endswith(".StressTestModule")
     assert repr(modules[0]).startswith("<Module StressTestModule")
@@ -404,10 +402,10 @@ def test_connected_run_by_name_adds_module(running_app, client):
     client.run("memory-module")
     assert "MemoryModule" in client._source.list_module_names()
     assert "MemoryModule" in running_app._source.list_module_names()
-    listed = client.list_modules()
-    assert {module.instance_name for module in listed} >= {"StressTestModule", "MemoryModule"}
-    # The same listing carries each module's key, so this asks for no reply the test didn't already need.
-    assert {module.key for module in listed} >= {"stresstestmodule", "memorymodule"}
+    assert {module.instance_name for module in client.list_modules()} >= {
+        "StressTestModule",
+        "MemoryModule",
+    }
 
 
 def test_connected_run_by_class_adds_module(client):

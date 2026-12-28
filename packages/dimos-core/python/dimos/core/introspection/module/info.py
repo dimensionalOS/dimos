@@ -130,10 +130,6 @@ class ModuleInfo:
     rpcs: list[RpcInfo] = field(default_factory=list)
     skills: list[SkillInfo] = field(default_factory=list)
     instance_name: str | None = None
-    # The coordinator's key for the instance, which restart and unload take; None from a coordinator too old to say.
-    key: str | None = None
-    # Its RPC address, unique among running modules even when two share a listed name.
-    address: str | None = None
     class_name: str | None = None
     qualified_path: str | None = None
     documentation: str | None = None

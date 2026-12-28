@@ -79,21 +79,6 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
     assert coordinator.list_streams() == ["odom"]
 
 
-def test_the_listing_with_keys_is_every_answering_boards() -> None:
-    rpc = FakeRPC(
-        {
-            f"{AOS}/list_modules": running("aos", FrontCam="Camera"),
-            f"{GOS}/list_modules": running("gos", planner="Planner"),
-        }
-    )
-    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos", "nos"])  # type: ignore[arg-type]
-
-    assert [(module.rpc_name, key) for module, key in coordinator.list_modules(with_keys=True)] == [
-        (address("aos", "FrontCam"), "FrontCam"),
-        (address("gos", "planner"), "planner"),
-    ]
-
-
 def test_a_plain_listing_asks_each_board_plainly() -> None:
     # A board that predates with_keys still answers, so an older client's listing still works.
     rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
