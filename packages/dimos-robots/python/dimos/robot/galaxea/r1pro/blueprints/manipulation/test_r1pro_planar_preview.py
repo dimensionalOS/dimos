@@ -105,6 +105,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     manager = PlanExecutionManager(
         joint_names=manipulation.model.joint_names,
         coordinator=coordinator,
+        # How long each wait() polls before handing back TIMED_OUT; the test then waits again.
         default_timeout=1.0,
         bindings=manipulation.trajectory_tasks,
     )
@@ -126,7 +127,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
             trajectory=_forward(0.2, duration=0.5),
             status=PlanningStatus.SUCCESS,
         )
-        # No wall-clock limit: the task itself ends the run (completed, or failed after its settle_timeout).
+        # The test sets no limit of its own: the task ends the run (completed, or failed after its settle_timeout).
         result = manager.execute(plan)
         while result.status is ExecutionStatus.TIMED_OUT:
             result = manager.wait()
