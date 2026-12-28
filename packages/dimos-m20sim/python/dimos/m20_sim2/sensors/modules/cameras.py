@@ -37,8 +37,8 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def m20_camera(width: int, height: int, hz: float, frame_id: str = "camera_link") -> CameraConfig:
-    """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``."""
+def m20_camera(width: int, height: int, hz: float, frame_id: str) -> CameraConfig:
+    """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
     focal = M20CameraRelayConfig.model_fields["focal_length_1280_px"].default * width / 1280
     return CameraConfig(
         frame_id,

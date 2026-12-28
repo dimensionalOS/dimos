@@ -20,13 +20,17 @@ pytest.importorskip("pxr")
 
 from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.m20_sim2.modules.robot import (
+    CAMERA_OPTICAL,
     M20_LOOK,
     M20_MOUNTS,
     M20Body,
     M20BodyConfig,
     m20_sim_usd,
 )
+from dimos.m20_sim2.sensors.modules.cameras import m20_camera
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.sensors.camera.config import USD_CAMERA
+from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
@@ -101,15 +105,18 @@ def test_only_its_collision_shapes_touch_the_world():
     assert "mjGEOM_MESH" not in touching
 
 
-def test_each_camera_looks_out_of_its_mount_along_its_optical_axis():
+def test_each_camera_twin_looks_out_of_its_mount_down_its_usd_cameras_minus_z():
     usd = M20BodyConfig().usd
-    for camera, optical in (
-        (M20_MOUNTS.front_camera, M20_MOUNTS.front_camera_optical),
-        (M20_MOUNTS.rear_camera, M20_MOUNTS.rear_camera_optical),
-    ):
+    for camera in (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera):
         mount = usd_frame_pose(usd.usd, camera.frame, usd.asset_root)
-        frame = usd_frame_pose(usd.usd, optical.frame, usd.asset_root)
-        # Optical z (forward) is the mount's x, optical y (down) its -z.
-        assert frame[:3, 2] == pytest.approx(mount[:3, 0], abs=1e-6)
-        assert frame[:3, 1] == pytest.approx(-mount[:3, 2], abs=1e-6)
-        assert frame[:3, 3] == pytest.approx(mount[:3, 3])
+        twin = CameraModuleConfig(sensor=m20_camera(64, 36, 10, CAMERA_OPTICAL[camera.name]))
+        lens, optical = (
+            mount @ usd_frame_pose(twin.usd.usd, twin.tf_frames_local[role], twin.usd.asset_root)
+            for role in (USD_CAMERA, CAMERA_OPTICAL[camera.name])
+        )
+        # The camera frame is x forward, z up: the USD Camera looks down its -z with +y up, the optical frame down its z with +y down.
+        assert -lens[:3, 2] == pytest.approx(mount[:3, 0], abs=1e-6)
+        assert lens[:3, 1] == pytest.approx(mount[:3, 2], abs=1e-6)
+        assert optical[:3, 2] == pytest.approx(mount[:3, 0], abs=1e-6)
+        assert optical[:3, 1] == pytest.approx(-mount[:3, 2], abs=1e-6)
+        assert optical[:3, 3] == pytest.approx(mount[:3, 3])

@@ -63,7 +63,7 @@ def device_name(name):
 
 
 def camera_frame(name):
-    return f"{name}/camera/view"
+    return f"{name}/view"
 
 
 def composed(deployment):
@@ -84,7 +84,8 @@ def camera_blueprint(world, request):
         return device.attach(
             getattr(CameraScene.mounts, name),
             instance_name=name,
-            sensor=CameraConfig("view", hz=hz, color=color, depth=depth),
+            # The pushers' camera bodies have optical axes.
+            sensor=CameraConfig("view", hz=hz, color=color, depth=depth, mount_axes="ros"),
         ).remappings([(device, port, f"{name}/{port}") for port in (*ports, "camera_info")])
 
     left = camera("left", 10)
@@ -278,7 +279,7 @@ def test_a_depth_device_cannot_have_a_color_only_sensor(world, tmp_path, monkeyp
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = autoconnect(
-        SimCameraModule.blueprint(sensor=CameraConfig("camera", depth=False)),
+        SimCameraModule.blueprint(sensor=CameraConfig("camera_optical", depth=False)),
         CameraRenderModule.blueprint(
             scene=world, renderer=MujocoRenderer, cameras=("SimCameraModule",)
         ),
@@ -293,7 +294,7 @@ def test_renderer_cannot_take_a_camera_assigned_to_another_owner(world, tmp_path
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = autoconnect(
-        SimCameraModule.blueprint(sensor=CameraConfig("camera"), renderer_name="other"),
+        SimCameraModule.blueprint(sensor=CameraConfig("camera_optical"), renderer_name="other"),
         CameraRenderModule.blueprint(
             scene=world, renderer=MujocoRenderer, cameras=("SimCameraModule",)
         ),
