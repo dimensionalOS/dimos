@@ -1,0 +1,66 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import numpy as np
+import pytest
+
+from dimos.hardware.hardware_module import hardware_frame_ids, hardware_usd
+from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig
+from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
+from dimos.utils.usd_utils.frames import usd_frame_pose
+from dimos.utils.usd_utils.pxr import load_pxr
+
+
+def _frames(mount_axes: str) -> tuple[CameraModuleConfig, dict[str, np.ndarray]]:
+    config = CameraModuleConfig(sensor=CameraConfig("front_optical", mount_axes=mount_axes))
+    usd = config.usd
+    poses = {
+        role: usd_frame_pose(usd.usd, path, usd.asset_root)
+        for role, path in {"link": "camera/camera_link", **config.tf_frames_local}.items()
+    }
+    return config, poses
+
+
+@pytest.mark.parametrize(
+    ("mount_axes", "forward", "up"),
+    [
+        ("world", [1, 0, 0], [0, 0, 1]),
+        ("ros", [0, 0, 1], [0, -1, 0]),
+        ("usd", [0, 0, -1], [0, 1, 0]),
+    ],
+)
+def test_the_usd_camera_prim_looks_out_along_the_mount_axes_forward(mount_axes, forward, up):
+    _, poses = _frames(mount_axes)
+    lens, optical = poses[USD_CAMERA][:3, :3], poses["front_optical"][:3, :3]
+    # A USD camera looks down its -Z with +Y up; the optical frame looks down +Z with +Y down.
+    np.testing.assert_allclose(-lens[:, 2], forward, atol=1e-9)
+    np.testing.assert_allclose(lens[:, 1], up, atol=1e-9)
+    np.testing.assert_allclose(optical[:, 2], forward, atol=1e-9)
+    np.testing.assert_allclose(-optical[:, 1], up, atol=1e-9)
+
+
+def test_the_camera_prim_is_a_usd_camera_and_its_frames_are_static_tf_edges():
+    config, _ = _frames("world")
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(pxr.Sdf.Layer.CreateAnonymous())
+    stage.GetRootLayer().ImportFromString(config.usd.usd)
+    assert stage.GetPrimAtPath("/" + config.tf_frames_local[USD_CAMERA]).IsA(pxr.UsdGeom.Camera)
+    usd = hardware_usd(config.usd, config.tf_frames_local)
+    lens, optical = config.tf_frames_local[USD_CAMERA], config.tf_frames_local["front_optical"]
+    static = {(edge.parent, edge.child) for edge in usd.static_transforms()}
+    assert {("camera/camera_link", lens), (lens, optical)} <= static
+    ids = hardware_frame_ids(config.usd, config.tf_frames_local, "robot/front_camera")
+    # Stamped as the real driver names the optical frame, under its mount's namespace.
+    assert ids["front_optical"] == "robot/front_camera/front_optical"
+    assert ids[USD_CAMERA] == "robot/front_camera/usd_camera"

@@ -34,7 +34,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
 from dimos.sim2.devices import meeting
-from dimos.sim2.pacing import WallClock
+from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
@@ -359,12 +359,13 @@ class SimModule(Module):
             self._next_warning = now + WARNING_INTERVAL_S
 
     def _run(self) -> None:
+        waker = Waker(self._done)
         try:
             self._load()
             if self.config.wall_time:
-                self._run_on_wall_time()
+                self._run_on_wall_time(waker)
             else:
-                self._run_on_own_clock()
+                self._run_on_own_clock(waker)
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
@@ -372,13 +373,14 @@ class SimModule(Module):
                 self._ready.set_exception(error)
         finally:
             self._done.set()
+            waker.close()
             self._backend.close()
 
     def _rebase(self) -> None:
         self._wall.rebase(self._sim_ns)
         self._time_ns = self._wall.start_ns + self._sim_ns
 
-    def _run_on_wall_time(self) -> None:
+    def _run_on_wall_time(self, waker: Waker) -> None:
         """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
         self._rebase()
         report_at, report_sim_ns = time.monotonic(), self._sim_ns
@@ -407,9 +409,9 @@ class SimModule(Module):
                     dropped_ns=self._wall.dropped_ns,
                 )
             report_at, report_sim_ns = self._report(report_at, report_sim_ns)
-            self._done.wait(self._wall.wait_s(self._sim_ns))
+            waker.wait(self._wall.wait_s(self._sim_ns))
 
-    def _run_on_own_clock(self) -> None:
+    def _run_on_own_clock(self, waker: Waker) -> None:
         """Fixed steps on a clock from 0, never dropping time; paced to wall time when pace_to_wall_time is set."""
         deadline = time.monotonic()
         report_at, report_sim_ns = deadline, self._sim_ns
@@ -430,7 +432,7 @@ class SimModule(Module):
                     with self._status_lock:
                         self._status["late_steps"] += 1
                     deadline = time.monotonic()
-                self._done.wait(max(0, delay))
+                waker.wait(delay)
 
     def _report(self, report_at: float, report_sim_ns: int) -> tuple[float, int]:
         now = time.monotonic()
