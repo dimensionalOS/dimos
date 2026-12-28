@@ -14,6 +14,9 @@
 
 from contextlib import ExitStack
 from functools import partial
+import json
+from pathlib import Path
+import sys
 
 import numpy as np
 import pytest
@@ -23,13 +26,54 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix, _pose
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix
 from dimos.sim2.state import BODY_WIDTH, body_rows
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 LEFT = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
 RIGHT = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
 COLOR = CameraConfig(LEFT, depth=False)
+
+
+# A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece.
+_STUB = """import json, sys
+with open(sys.argv[0] + ".log", "a") as log:
+    for line in sys.stdin:
+        log.write(line)
+        log.flush()
+        print(json.dumps({"ok": True, "loaded": {}}), flush=True)
+"""
+
+
+@pytest.fixture
+def stub_worker(tmp_path: Path):
+    """A renderer factory on the stub worker, and the requests it was sent."""
+    script = tmp_path / "stub_usdcam"
+    script.write_text(f"#!{sys.executable}\n{_STUB}")
+    script.chmod(0o755)
+    renderers = []
+
+    def make(**kwargs) -> UsdcamRenderer:
+        renderer = UsdcamRenderer(executable=str(script), **kwargs)
+        renderers.append(renderer)
+        return renderer
+
+    def requests() -> list[dict]:
+        log = Path(f"{script}.log")
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    yield make, requests
+    for renderer in renderers:
+        renderer.close()
+
+
+def _drawn_optical(request: dict) -> np.ndarray:
+    """The world-from-optical frame of a draw request's first view."""
+    view = request["views"][0]
+    optical = np.eye(4)
+    optical[:3, :3] = np.array(view["axes"]).T
+    optical[:3, 3] = view["eye"]
+    return optical
 
 
 def _usd_world(world: UsdModel, frame: str) -> np.ndarray:
@@ -41,17 +85,17 @@ def _usd_world(world: UsdModel, frame: str) -> np.ndarray:
 
 
 def test_a_camera_rides_its_body_from_where_the_usd_puts_it(
-    mujoco_usd, world, poses, backend, motor_commands
+    mujoco_usd, world, poses, backend, motor_commands, stub_worker
 ):
-    renderer = UsdcamRenderer()
-    _, bodies, mounts = renderer._stage(world, (COLOR,))
-    renderer._bodies, renderer._mounts, renderer._cameras = bodies, mounts, {LEFT: 0}
-    renderer._revision = poses().model_revision
-    # Its bodies are named as the world's samples name them.
-    assert set(bodies) == set(poses().body_ids)
+    make, requests = stub_worker
+    renderer = make()
+    renderer.load(world, (COLOR,))
+    # Its bodies are named as the world's samples name them: a sample of the world is drawn.
+    assert len(requests()[0]["bodies"]) == len(poses().body_ids)
 
     def optical(sample):
-        return renderer._optical(LEFT, [_pose(row) for row in renderer._rows(sample)])
+        renderer.render(sample, (LEFT,))
+        return _drawn_optical(requests()[-1])
 
     np.testing.assert_allclose(optical(poses()), _usd_world(world, LEFT), atol=1e-6)
     before = optical(poses())
@@ -64,12 +108,14 @@ def test_a_camera_rides_its_body_from_where_the_usd_puts_it(
     assert np.linalg.norm(after[:3, 3] - before[:3, 3]) > 0.05
 
 
-def test_a_sample_of_another_scene_is_refused(mujoco_usd, world, poses):
-    renderer = UsdcamRenderer()
-    _, renderer._bodies, renderer._mounts = renderer._stage(world, (COLOR,))
-    renderer._revision = "another scene"
+def test_a_sample_of_another_scene_is_refused(mujoco_usd, world, poses, stub_worker):
+    make, _ = stub_worker
+    renderer = make()
+    renderer.load(world, (COLOR,))
+    sample = poses()
+    sample.model_revision = "another scene"
     with pytest.raises(ValueError, match="does not match"):
-        renderer._rows(poses())
+        renderer.render(sample, (LEFT,))
 
 
 def test_depth_cameras_fail_at_load(world):
@@ -77,7 +123,7 @@ def test_depth_cameras_fail_at_load(world):
         UsdcamRenderer().load(world, (CameraConfig(LEFT),))
 
 
-def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path):
+def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path, stub_worker):
     pxr = load_pxr()
     original = tmp_path / "original.usda"
     original.write_text(world.usd)
@@ -87,8 +133,10 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
         '#usda 1.0\n(defaultPrim = "world")\n'
         f'def Xform "world" (prepend references = @{original}@</world>) {{}}\n'
     )
-    usd, _, _ = UsdcamRenderer(environment=str(textured))._stage(scene, (COLOR,))
-    stage = pxr.Usd.Stage.Open(str(usd))
+    make, requests = stub_worker
+    make(environment=str(textured)).load(scene, (COLOR,))
+    usd = requests()[-1]["usd"]
+    stage = pxr.Usd.Stage.Open(usd)
     references = stage.GetPrimAtPath("/world").GetPrimStack()
     assets = {
         str(reference.assetPath)
@@ -97,7 +145,8 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
     }
     assert assets == {str(textured)}
     # The same scene is the same file, so usdcam's cache of it stays valid.
-    assert UsdcamRenderer(environment=str(textured))._stage(scene, (COLOR,))[0] == usd
+    make(environment=str(textured)).load(scene, (COLOR,))
+    assert requests()[-1]["usd"] == usd
 
 
 # A lit floor, a red box on a moving body and a camera on a fixed post looking at it.
