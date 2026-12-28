@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import Callable
+import contextlib
 from pathlib import Path
 import time
 from typing import Any
@@ -222,13 +223,27 @@ def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
     from experimental.gateway import constants, launches, logs
 
     held = threading.Event()
-    monkeypatch.setattr(launches, "find_launch_run_id", held.wait)
+    lookups: list[None] = []
+
+    def lookup() -> None:
+        lookups.append(None)
+        if len(lookups) == 1:
+            held.wait()
+        else:
+            loop.call_soon_threadsafe(looked_again.set)
+
+    monkeypatch.setattr(launches, "find_launch_run_id", lookup)
     monkeypatch.setattr(events.Bus, "launch_wants_run_id", property(lambda _bus: True))
     run_log = logs.logs_dirs(state.dimos_dir)[0] / "run-1" / constants.RUN_LOG_FILE_NAME
     run_log.parent.mkdir(parents=True)
 
+    loop: asyncio.AbstractEventLoop
+    looked_again: asyncio.Event
+
     async def scenario() -> None:
+        nonlocal loop, looked_again
         loop = asyncio.get_running_loop()
+        looked_again = asyncio.Event()
         received: asyncio.Queue[Any] = asyncio.Queue()
         bus = events.Bus(
             "ns",
@@ -248,15 +263,22 @@ def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
         watcher = asyncio.create_task(
             events.watch_logs(bus, state.dimos_dir, debounce_ms=TEST_DEBOUNCE_MS)
         )
-        await opened.wait()
-        run_log.write_text('{"event": "hello"}\n')
-        assert await received.get() == {"type": "log", "run": "run-1"}
-        # the lookup is still blocked on the lock, and the next log write is still published
-        launches.launch_log().write_text("step 1\n")
-        # (the OS may report the first write twice)
-        while (event := await received.get()) != {"type": "log", "run": "launch"}:
-            assert event == {"type": "log", "run": "run-1"}
-        held.set()
-        watcher.cancel()
+        try:
+            await opened.wait()
+            run_log.write_text('{"event": "hello"}\n')
+            assert await received.get() == {"type": "log", "run": "run-1"}
+            # the lookup is still blocked on the lock, and the next log write is still published
+            launches.launch_log().write_text("step 1\n")
+            # (the OS may report the first write twice)
+            while (event := await received.get()) != {"type": "log", "run": "launch"}:
+                assert event == {"type": "log", "run": "run-1"}
+            # once the lock is free, a log written meanwhile gets its own lookup
+            held.set()
+            await looked_again.wait()
+        finally:
+            held.set()
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
 
     asyncio.run(scenario())

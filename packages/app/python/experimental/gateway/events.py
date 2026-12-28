@@ -205,14 +205,21 @@ async def watch_logs(
         return None
 
     looking: asyncio.Task[None] | None = None
+    # a log was written while a lookup ran: it may be the one that lookup was too early for
+    written_meanwhile = False
 
     async def learn_run_id() -> None:
-        try:
-            await asyncio.to_thread(launches.find_launch_run_id)
-            bus.active(await asyncio.to_thread(launches.active))
-        except Exception:
-            # the launch watcher retries on its own
-            logger.exception("reading the launch failed")
+        nonlocal written_meanwhile
+        while True:
+            written_meanwhile = False
+            try:
+                await asyncio.to_thread(launches.find_launch_run_id)
+                bus.active(await asyncio.to_thread(launches.active))
+            except Exception:
+                # the launch watcher retries on its own
+                logger.exception("reading the launch failed")
+            if not (written_meanwhile and bus.launch_wants_run_id):
+                return
 
     try:
         async for changes in watchfiles.awatch(
@@ -224,9 +231,12 @@ async def watch_logs(
             names = sorted({run for _, path in changes if (run := subject(path)) is not None})
             for name in names:
                 bus.send({"type": "log", "run": name})
-            if bus.launch_wants_run_id and names and (looking is None or looking.done()):
-                # beside the log events: a relaunch can hold the launch lock for minutes while it reads its checkout
-                looking = asyncio.create_task(learn_run_id())
+            if bus.launch_wants_run_id and names:
+                if looking is None or looking.done():
+                    # beside the log events: a relaunch can hold the launch lock for minutes while it reads its checkout
+                    looking = asyncio.create_task(learn_run_id())
+                else:
+                    written_meanwhile = True
     except Exception:
         logger.exception("watching the logs failed")
     finally:
