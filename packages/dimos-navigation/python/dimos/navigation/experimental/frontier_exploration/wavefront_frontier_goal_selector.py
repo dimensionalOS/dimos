@@ -508,9 +508,7 @@ class WavefrontFrontierExplorer(Module):
         if not frontiers:
             return None
         x, y = np.array([(f.x, f.y) for f in frontiers]).T
-        goal = frontiers[self._count_near(self.failed_goals, x, y).argmin()]
-        self._update_exploration_direction(robot_pose, goal)
-        return goal
+        return frontiers[self._count_near(self.failed_goals, x, y).argmin()]
 
     def _record_drive(self, goal: Vector3, arrived: bool, costmap: OccupancyGrid) -> None:
         if arrived:
@@ -674,6 +672,7 @@ class WavefrontFrontierExplorer(Module):
                     nearby = math.hypot(pose.x - goal.x, pose.y - goal.y) <= _SAME_PLACE
                     arrived = goal_reached and nearby
                     self._record_drive(goal, arrived, self.latest_costmap)
+                    self._update_exploration_direction(robot_pose, goal)
                 logger.info("Drive ended, finding next frontier", arrived=arrived)
             else:
                 if run.stopped.is_set():

@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import combinations, count, cycle
 import math
-from threading import Event
+from threading import Event, current_thread
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -225,7 +225,8 @@ def test_old_run_cannot_cancel_the_goal_of_a_restarted_run(rig: Rig, mocker: Moc
     explorer.goal_request.subscribe(lambda goal: replacement_sent.set() if goal.x == 2 else None)
 
     def restart_before_the_first_cancel(goal: PoseStamped, **kwargs: Any) -> None:
-        if is_cancel(goal) and not restarted.is_set():
+        from_the_run = current_thread() is rig.runs[0].thread
+        if from_the_run and is_cancel(goal) and not restarted.is_set():
             restarted.set()
             explorer.config.goal_timeout = TIMEOUT
             explorer.stop_exploration()
@@ -236,9 +237,9 @@ def test_old_run_cannot_cancel_the_goal_of_a_restarted_run(rig: Rig, mocker: Moc
     mocker.patch.object(
         explorer.goal_request, "publish", side_effect=restart_before_the_first_cancel
     )
-    found = iter([Vector3(1, 1, 0), None])
+    found = iter([Vector3(1, 1, 0), None, Vector3(2, 2, 0)])
     mocker.patch.object(
-        explorer, "get_exploration_goal", side_effect=lambda *args: next(found, Vector3(2, 2, 0))
+        explorer, "get_exploration_goal", side_effect=lambda *args: next(found, None)
     )
     mocker.patch.object(explorer.config, "goal_timeout", 0)
     explorer.begin_exploration()
@@ -248,6 +249,12 @@ def test_old_run_cannot_cancel_the_goal_of_a_restarted_run(rig: Rig, mocker: Moc
     assert not old.is_alive() and explorer.is_exploration_active()
     first, cancel, replacement = rig.goals
     assert first.x == 1 and is_cancel(cancel) and replacement.x == 2
+
+
+def test_a_search_changes_nothing(rig: Rig) -> None:
+    """It can outlive its run, and must not steer the next one."""
+    assert rig.explorer.get_exploration_goal(Vector3(0.5, 2.05, 0), seen(20))
+    assert rig.explorer.exploration_direction == Vector3(0, 0, 0)
 
 
 def test_a_stopped_drive_is_not_a_failed_one(rig: Rig, mocker: MockerFixture) -> None:
@@ -618,6 +625,15 @@ def test_ends_although_only_one_place_is_blocked(rig: Rig, mocker: MockerFixture
 
     _, report = explore_until_done(rig, mocker, drive)
     assert "more to see at: (" in report
+
+
+def test_remembers_the_direction_of_the_last_drive(rig: Rig, mocker: MockerFixture) -> None:
+    found = iter([Vector3(0.5, 5.05, 0), Vector3(3.5, 2.05, 0)])
+    mocker.patch.object(
+        rig.explorer, "get_exploration_goal", side_effect=lambda *args: next(found, None)
+    )
+    explore_until_done(rig, mocker, lambda goal: None)
+    assert rig.explorer.exploration_direction == Vector3(1, 0, 0)
 
 
 def test_long_drive_gets_more_time_while_the_robot_gets_somewhere(

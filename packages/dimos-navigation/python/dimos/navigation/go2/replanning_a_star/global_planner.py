@@ -46,7 +46,7 @@ logger = setup_logger()
 # Unseen floor can be a drop, and the robot takes a moment to stop.
 _UNSEEN_FLOOR_CLEARANCE = 0.4  # Meters.
 _NEARBY = 2.0  # Meters.
-_BLIND_SPOT = 0.6  # Meters around the robot.
+_BLIND_SPOTS = (0.6, 1.0, math.inf)  # Meters around the robot.
 
 
 class _GoalStatus(NamedTuple):
@@ -529,13 +529,12 @@ class GlobalPlanner(Resource):
 
         # First look near the usual way, or else it could be a detour through the whole
         # building. Then rather take that detour than go closer. The robot can start on unseen
-        # floor, in the lidar's blind spot. Only cross any other if there's no way around it.
+        # floor, in the lidar's blind spot. Only cross any farther away if there's no other way.
         for clearance, blocked in (
             (_UNSEEN_FLOOR_CLEARANCE, far),
             (_UNSEEN_FLOOR_CLEARANCE, False),
             (costmap.resolution, False),
-            (0.0, unseen & (from_robot > _BLIND_SPOT)),
-            (0.0, False),
+            *((0.0, unseen & (from_robot > radius)) for radius in _BLIND_SPOTS),
         ):
             grid = costmap.grid.copy()
             if clearance < _UNSEEN_FLOOR_CLEARANCE:

@@ -190,8 +190,8 @@ def test_takes_the_detour_around_unseen_floor(planner: GlobalPlanner, radius: in
 
 @pytest.mark.parametrize(
     ("width", "radius"),
-    [(10, 0), (10, 6), (12, 10)],
-    ids=["all-seen", "blind-spot", "large-blind-spot"],
+    [(10, 0), (10, 6), (10, 10), (12, 10)],
+    ids=["all-seen", "blind-spot", "narrow-large-blind-spot", "large-blind-spot"],
 )
 def test_only_crosses_unseen_floor_if_there_is_no_way_around(
     planner: GlobalPlanner, width: int, radius: int
@@ -311,7 +311,7 @@ def test_unseen_floor_farther_away_does_not_change_the_way(planner: GlobalPlanne
     assert ways[0] == ways[1]
 
 
-@pytest.mark.parametrize("radius", [0, 6, 8, 11])
+@pytest.mark.parametrize("radius", [0, 6, 8, 11, 14])
 def test_leaves_the_blind_spot_without_crossing_another_opening(
     planner: GlobalPlanner, radius: int
 ) -> None:
