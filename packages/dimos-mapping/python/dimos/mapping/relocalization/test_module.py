@@ -686,44 +686,60 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     assert placed.points_f32().tolist() == [[3, 0, 0]]
 
 
-def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
+def _waits_for_pose(module, scan_ts, poses, late_pose, **config):
+    """Place a scan at *scan_ts* with *poses* buffered; *late_pose* arrives the moment the lookup starts waiting. Returns (placed x, waited)."""
     import threading
 
     from dimos.protocol.tf.tf import MultiTBuffer
 
-    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar", **config)
     buffer = MultiTBuffer()
-    waiting = threading.Event()
+    waits = []
 
-    class WatchedBuffer:
-        def get(self, *args, **kwargs):
-            if kwargs.get("forward_tolerance"):
-                waiting.set()
-            return buffer.get(*args, **kwargs)
+    class DeliverOnWait(threading.Condition):
+        def wait(self, timeout=None):
+            # the scan's lookup is blocked: its pose lands now, and wakes it
+            waits.append(timeout)
+            buffer.receive_transform(late_pose)
+            return True
 
-        def dispose(self):
-            pass
-
-    m._tf = WatchedBuffer()
-
-    def pose(x, ts):
-        return Transform(
-            translation=Vector3(x, 0.0, 0.0), frame_id="map", child_frame_id="base_link", ts=ts
-        )
-
-    # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
-    buffer.receive_transform(pose(0.0, 99.95))
+    buffer._cv = DeliverOnWait()
+    buffer.dispose = lambda: None
+    m._tf = buffer
+    buffer.receive_transform(*poses)
     scan = PointCloud2.from_numpy(
-        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=100.0
+        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=scan_ts
     )
-    placed = []
-    placing = threading.Thread(target=lambda: placed.append(m._place_scan(scan)))
-    placing.start()
-    waiting.wait()
-    buffer.receive_transform(pose(1.0, 100.0))
-    placing.join()
+    placed = m._place_scan(scan)
+    return placed.points_f32().tolist()[0][0], len(waits) > 0
 
-    assert placed[0].points_f32().tolist() == [[1, 0, 0]]
+
+def _pose(offset_m, ts):
+    return Transform(
+        translation=Vector3(offset_m, 0.0, 0.0), frame_id="map", child_frame_id="base_link", ts=ts
+    )
+
+
+def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
+    # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
+    placed_x, waited = _waits_for_pose(
+        module, 100.0, [_pose(0.0, 99.95)], late_pose=_pose(1.0, 100.0)
+    )
+    assert waited
+    assert placed_x == 1.0
+
+
+def test_a_scan_whose_pose_is_already_there_does_not_wait(module):
+    # the M20's tolerance at a large stamp, where stamp + tolerance - stamp rounds above the tolerance
+    placed_x, waited = _waits_for_pose(
+        module,
+        1770000000.0,
+        [_pose(1.0, 1770000000.0)],
+        late_pose=_pose(2.0, 1770000000.0),
+        scan_tf_tolerance_s=0.2,
+    )
+    assert not waited
+    assert placed_x == 1.0
 
 
 def test_clouds_without_a_transform_are_skipped(module):

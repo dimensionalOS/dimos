@@ -262,12 +262,14 @@ class PremapModule(Module):
         """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
         tolerance = self.config.scan_tf_tolerance_s
         if scan.ts is not None:
-            # A scan can land before its pose: wait (woken by tf arrivals, up to the tolerance) for one at or after its stamp
+            # A scan can land before its pose: wait (woken by tf arrivals, up to the tolerance) for one in [stamp, stamp + tolerance]
+            middle = scan.ts + tolerance / 2
             self.tfbuffer.get(
                 self._live_frame,
                 scan.frame_id,
-                scan.ts + tolerance,
-                tolerance,
+                middle,
+                # two ulps of slack so float rounding never drops a pose exactly at the stamp
+                tolerance / 2 + 2 * math.ulp(middle),
                 forward_tolerance=tolerance,
                 warn=False,
             )
