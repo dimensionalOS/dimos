@@ -194,7 +194,11 @@ class ModuleEventWatcher:
     def __init__(self, callback: Callable[[ModuleEvent], None], namespace: str = "") -> None:
         self._callback = callback
         self._namespace = namespace
+        self._events_key = f"{zenoh_key_prefix()}{EVENTS_KEY}"
         self._service = ZenohService()
+        # Held while the subscribers are declared, so that a callback that stops the
+        # watcher at its first event finds them.
+        self._declaring = threading.Lock()
         self._samples: queue.Queue[zenoh.Sample | None] = queue.Queue()
         self._stopped = threading.Event()
         self._thread = threading.Thread(target=self._run, name="module-events", daemon=True)
@@ -205,27 +209,29 @@ class ModuleEventWatcher:
         self._service.start()
         scope = f"{self._namespace}/" if self._namespace else ""
         self._thread.start()
-        # The handlers run on Zenoh's own thread and only queue, which keeps the
-        # events and the tokens in the order they came.
-        self._subscriber = zenoh.ext.declare_advanced_subscriber(
-            self._service.session,
-            f"{zenoh_key_prefix()}{EVENTS_KEY}{scope}**",
-            Callback(self._samples.put, indirect=False),
-            history=zenoh.ext.HistoryConfig(detect_late_publishers=True, max_samples=1),
-        )
-        self._tokens = self._subscriber.detect_publishers(
-            Callback(self._samples.put, indirect=False), history=True
-        )
+        with self._declaring:
+            # The handlers run on Zenoh's own thread and only queue, which keeps the
+            # events and the tokens in the order they came.
+            self._subscriber = zenoh.ext.declare_advanced_subscriber(
+                self._service.session,
+                f"{self._events_key}{scope}**",
+                Callback(self._samples.put, indirect=False),
+                history=zenoh.ext.HistoryConfig(detect_late_publishers=True, max_samples=1),
+            )
+            self._tokens = self._subscriber.detect_publishers(
+                Callback(self._samples.put, indirect=False), history=True
+            )
 
     def stop(self) -> None:
         # First, so that an event still queued is not delivered after this returns.
         self._stopped.set()
-        if self._tokens is not None:
-            self._tokens.undeclare()
-            self._tokens = None
-        if self._subscriber is not None:
-            self._subscriber.undeclare()
-            self._subscriber = None
+        with self._declaring:
+            if self._tokens is not None:
+                self._tokens.undeclare()
+                self._tokens = None
+            if self._subscriber is not None:
+                self._subscriber.undeclare()
+                self._subscriber = None
         self._samples.put(None)
         # A callback may stop its own watcher, and one that is blocked must not hold the stop.
         if self._thread.is_alive() and self._thread is not threading.current_thread():
@@ -256,7 +262,8 @@ class ModuleEventWatcher:
                 return
             if sample is None:
                 now = time.monotonic()
-                for publisher in [p for p, deadline in deadlines.items() if deadline <= now]:
+                due = [publisher for publisher, deadline in deadlines.items() if deadline <= now]
+                for publisher in due:
                     del deadlines[publisher]
                     last = latest.pop(publisher, None)
                     if last is not None:
@@ -272,7 +279,7 @@ class ModuleEventWatcher:
                 else:
                     deadlines[publisher] = time.monotonic() + LAST_EVENT_GRACE_S
                 continue
-            event = _decode(key, sample)
+            event = _decode(key.removeprefix(self._events_key), sample)
             source = sample.source_info
             if event is None or source is None:
                 continue
@@ -304,13 +311,13 @@ class ModuleEventWatcher:
             )
 
 
-def _decode(key: str, sample: zenoh.Sample) -> ModuleEvent | None:
+def _decode(rpc_name: str, sample: zenoh.Sample) -> ModuleEvent | None:
     try:
         payload = cbor2.loads(sample.payload.to_bytes())
         return ModuleEvent(
             event=payload["event"],
             name=payload["name"],
-            rpc_name=key.partition(EVENTS_KEY)[2],
+            rpc_name=rpc_name,
             timestamp=payload["timestamp"],
             rpcs=tuple(payload.get("rpcs", ())),
             skills=tuple(
@@ -321,7 +328,9 @@ def _decode(key: str, sample: zenoh.Sample) -> ModuleEvent | None:
             traceback=payload.get("traceback", ""),
         )
     except (cbor2.CBORDecodeError, KeyError, TypeError):
-        logger.warning("Ignoring a module event that cannot be read", key=key, exc_info=True)
+        logger.warning(
+            "Ignoring a module event that cannot be read", module=rpc_name, exc_info=True
+        )
         return None
 
 

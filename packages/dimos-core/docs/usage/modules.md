@@ -313,7 +313,7 @@ class Player(Module):
         self.when_modules_started(self._play)
 ```
 
-The events travel on Zenoh under `<prefix>module_events/<rpc address>` as CBOR maps, whatever transport the streams use. Every event carries all of the module's metadata, and Zenoh keeps the last one while the module is up. A late watcher gets a `module_started` made from it, then a `module_ready` if the module is ready. A process outside the stack can follow the events with `ModuleEventWatcher` from `dimos.core.module_events`.
+The events travel on Zenoh under `<prefix>module_events/<rpc address>` as CBOR maps, whatever transport the streams use. Every event carries all of the module's metadata, and Zenoh keeps the last one while the module is up. A late watcher gets a `module_started` made from it, then a `module_ready` if the module is ready. A process outside the stack can follow the events with `ModuleEventWatcher` from `dimos.core.module_events`. The `start` RPC publishes them, which is how a coordinator starts a module. A module that a script starts with `module.start()` publishes none.
 
 ## Async modules (lock-free state)
 

@@ -57,6 +57,8 @@ logger = setup_logger()
 _RESPONSES_REASONING_MODEL_PREFIXES = ("gpt-5", "o1", "o3", "o4")
 # How much of a failed turn's error message goes into the agent's history.
 _FAILED_TURN_ERROR_CHARS = 300
+# How long a turn waits for the agent to have the tools of its MCP server.
+_TOOLS_TIMEOUT_S = 10.0
 
 
 def _preload_agent_deps() -> None:
@@ -137,6 +139,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             daemon=True,
         )
         self._stop_event = Event()
+        # Set once the agent has the tools of its MCP server. A turn waits for it.
+        self._tools_bound = Event()
         self._artifacts = []  # images the tools of the turn in progress returned
         self._http_client = requests.Session()
         # Reduce errors caused by POST requests failing as the server closes
@@ -336,6 +340,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         with self._lock:
             if not self._stop_event.is_set() and not self._thread.is_alive():
                 self._thread.start()
+        self._tools_bound.set()
         self.announce_ready()
 
     def _rebuild_agent(self) -> None:
@@ -370,6 +375,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             self._tool_stream_cleanup()
             self._tool_stream_cleanup = None
         self._stop_event.set()
+        # Wakes a turn that waits for the tools.
+        self._tools_bound.set()
         if self._thread.is_alive():
             self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         self._http_client.close()
@@ -396,8 +403,11 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     @rpc
     def infer(self, x: HumanMessage) -> AIMessage:
         """Run one turn on x, under the lock the message loop takes, and return its answer."""
+        # The tools come once the MCP server has listed the whole deployment, which
+        # can be a moment after the blueprint has started.
+        bound = self._state_graph is not None and self._tools_bound.wait(_TOOLS_TIMEOUT_S)
         with self._lock:
-            if self._state_graph is None or self._stop_event.is_set():
+            if self._state_graph is None or not bound or self._stop_event.is_set():
                 raise RuntimeError("Agent is not running; it starts with the blueprint")
             turn = self._process_message(self._state_graph, x)
             if self._stop_event.is_set():

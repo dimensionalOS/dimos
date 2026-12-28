@@ -69,7 +69,12 @@ _START_TIMEOUT_S = 365 * 24 * 3600.0
 
 def _named_modules(definition: OrchestratorDefinition) -> set[str]:
     """Every module a definition names in an RPC or a stream."""
-    targets = [t for a in definition.activities for t in (a.start, a.cancel) if t]
+    targets = [
+        target
+        for activity in definition.activities
+        for target in (activity.start, activity.cancel)
+        if target
+    ]
     return {target.partition(".")[0] for target in [*targets, *streams(definition)]}
 
 
@@ -209,7 +214,7 @@ class Orchestrator(Module):
             self._modules_changed.notify_all()
 
     def _bind(self, definition: OrchestratorDefinition, modules: list[RPCClient]) -> None:
-        """Check the file against the modules it names, then start the engine."""
+        """Check the file against the modules it names. The engine starts once every module has."""
         self._addresses = {module.instance_name: module.remote_name for module in modules}
         deployed, descriptors = self._describe(definition, modules)
         checked = bind(definition, deployed)
@@ -240,10 +245,18 @@ class Orchestrator(Module):
             self._transports.append(transport)
             received = partial(self._on_message, stream, values)
             self._unsubscribes.append(transport.subscribe(received))
-        self._thread = threading.Thread(
-            target=self._run, args=(checked,), name="orchestrator-engine", daemon=True
-        )
-        self._thread.start()
+        # A module the file does not name may listen to what the first activity sets
+        # off, so the engine waits for every module of the deployment.
+        self.when_modules_started(partial(self._launch, checked))
+
+    def _launch(self, checked: CheckedDefinition) -> None:
+        with self._modules_changed:
+            if self._stopping:
+                return
+            self._thread = threading.Thread(
+                target=self._run, args=(checked,), name="orchestrator-engine", daemon=True
+            )
+            self._thread.start()
 
     @rpc
     def stop(self) -> None:

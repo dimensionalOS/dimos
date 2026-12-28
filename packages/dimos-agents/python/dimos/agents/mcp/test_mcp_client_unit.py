@@ -33,7 +33,7 @@ import requests
 from dimos.agents.agent import Agent, _append_image_to_history
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.testing.mock_model import MockModel
-from dimos.core.module_events import ModuleEventPublisher
+from dimos.core.module_events import ModuleEvent, ModuleEventPublisher
 from dimos.core.rpc_client import RPCClient
 from dimos.utils.testing.waiting import wait_until
 
@@ -148,6 +148,8 @@ def mcp_client() -> Agent:
     """Build an Agent wired to a mock requests session."""
     client = Agent(mcp_server_url="http://localhost:9990/mcp")
     client._http_client = _mock_session(_mock_payload)
+    # As once it has its tools, so that a turn does not wait for them.
+    client._tools_bound.set()
     try:
         yield client
     finally:
@@ -694,6 +696,36 @@ def test_infer_raises_when_its_turn_fails(
 def test_infer_needs_the_model_to_be_built(mcp_client: Agent) -> None:
     with pytest.raises(RuntimeError, match="not running"):
         mcp_client.infer(HumanMessage("too early"))
+
+
+def test_infer_needs_the_tools_of_the_blueprints_server(
+    remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    client = Agent(rpc_name="runs/r/hosts/a/modules/agent")
+    client._mcp_server = remote_server
+    graph = _AnswersGraph()
+    mocker.patch.object(client.human_input, "subscribe")
+    mocker.patch.object(
+        client, "_rebuild_agent", side_effect=lambda: setattr(client, "_state_graph", graph)
+    )
+    mocker.patch.object(client, "_server_url", return_value="http://localhost:9990/mcp")
+    mocker.patch.object(client, "_fetch_tools", return_value=[])
+    mocker.patch("dimos.agents.agent._TOOLS_TIMEOUT_S", 0.0)
+    try:
+        client.start()
+        # The model is built, and the server has yet to say that it is ready.
+        with pytest.raises(RuntimeError, match="not running"):
+            client.infer(HumanMessage("too early"))
+        turns_before_the_tools = graph.turns
+
+        client._on_mcp_server_event(
+            ModuleEvent("module_ready", "McpServer", remote_server.remote_name, 0)
+        )
+
+        assert client.infer(HumanMessage("with the tools")).text == "turn 1"
+    finally:
+        client.stop()
+    assert turns_before_the_tools == 0
 
 
 class _EchoGraph:

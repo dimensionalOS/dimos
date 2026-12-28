@@ -475,12 +475,18 @@ class McpServer(Module):
             else:
                 del self._module_skills[event.rpc_name]
             # TODO: this is a bit hacky, also not thread-safe
-            app.state.skills = [s for skills in self._module_skills.values() for s in skills]
-            app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
+            app.state.skills = [
+                skill_info
+                for module_skills in self._module_skills.values()
+                for skill_info in module_skills
+            ]
+            app.state.skills_by_name = {
+                skill_info.func_name: skill_info for skill_info in app.state.skills
+            }
             app.state.rpc_calls = {
-                s.func_name: RpcCall(None, self.rpc, s.func_name, rpc_name, [])
-                for rpc_name, skills in self._module_skills.items()
-                for s in skills
+                skill_info.func_name: RpcCall(None, self.rpc, skill_info.func_name, rpc_name, [])
+                for rpc_name, module_skills in self._module_skills.items()
+                for skill_info in module_skills
             }
             self._ready_owed = True
         # This server has skills itself, so its own start makes the list change.

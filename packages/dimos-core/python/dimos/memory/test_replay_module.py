@@ -345,17 +345,19 @@ def test_replay_logs_source_and_finishes_after_all_timed_streams(recording, mock
     module.outputs["odom"].subscribe(lambda m: odom.append(m.ts))
     try:
         module.start()
-        log.info.assert_called_once_with(
-            "Replay started",
-            source=recording,
-            path=recording,
-            duration_s=pytest.approx(0.2),
-            speed=1.0,
-            loop=False,
-        )
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert len(odom) == 3  # goal ended first, with odom frames still to come
-        assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=recording)]
+        assert log.info.call_args_list == [
+            mocker.call(
+                "Replay started",
+                source=recording,
+                path=recording,
+                duration_s=pytest.approx(0.2),
+                speed=1.0,
+                loop=False,
+            ),
+            mocker.call("Replay finished", source=recording),
+        ]
     finally:
         module.stop()
 

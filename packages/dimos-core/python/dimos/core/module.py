@@ -316,7 +316,7 @@ class ModuleBase(Configurable, CompositeResource):
     def when_modules_started(self, callback: Callable[[], None]) -> None:
         """Call ``callback`` once every module of the deployment has started, this one included.
 
-        A module that was not deployed by a coordinator gets the call at once.
+        A module that was not deployed from a blueprint gets the call at once.
         """
         waiting = set(self.config.deployed_modules)
         if not waiting:

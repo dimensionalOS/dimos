@@ -28,7 +28,7 @@ from dimos.core.core import rpc
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.module_events import ModuleEvent
-from dimos.core.rpc_client import ModuleProxyProtocol
+from dimos.core.rpc_client import ModuleProxyProtocol, RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
@@ -232,6 +232,34 @@ class FakeBase(Module):
         return list(self._calls)
 
 
+class StartsLast(Module):
+    """Its start() returns once the Orchestrator has started, and keeps what the base was asked by then."""
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self._asked_before: list[str] = []
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        started: dict[str, RPCClient] = {}
+        both_started = threading.Event()
+
+        def on_event(event: ModuleEvent) -> None:
+            if event.event == "module_started":
+                started[event.name] = self.module_client(event)
+                if {"FakeBase", "Orchestrator"} <= started.keys():
+                    both_started.set()
+
+        self.watch_modules(on_event)
+        assert both_started.wait(30.0)
+        self._asked_before = started["FakeBase"].calls()
+
+    @rpc
+    def asked_before(self) -> list[str]:
+        return list(self._asked_before)
+
+
 class Listener(Module):
     """Keeps what the Orchestrator publishes, and asks it for its state."""
 
@@ -356,6 +384,15 @@ def test_the_nearest_module_is_driven_when_one_farther_out_starts_first(
     calls = _calls_with(coordinator, {"halt", "mark"}, coordinator.get_instance("robot1/fakebase"))
     assert calls[0] == "go_to lobby"
     assert coordinator.get_instance("fakebase").calls() == []
+
+
+def test_the_first_activity_waits_for_a_module_the_file_does_not_name(
+    tmp_path: Path, build: Build
+) -> None:
+    coordinator = build(autoconnect(_blueprint(_written(tmp_path, JOB)), StartsLast.blueprint()))
+
+    assert coordinator.get_instance(StartsLast).asked_before() == []
+    assert _calls_with(coordinator, {"halt", "mark"})[0] == "go_to lobby"
 
 
 def test_an_on_waits_for_a_message_on_its_stream(tmp_path: Path, build: Build) -> None:

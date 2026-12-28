@@ -137,12 +137,14 @@ def test_player_can_stop_from_replay_callback(
         player.stop()
         stopped.set()
 
+    # The playback starts in start(), so the callback may clear the store before it returns.
+    opened = mocker.spy(SqliteStore, "start")
     with Disposable(player.tf.subscribe(stop_on_frame)):
         player.start()
-        store = player._store
         assert stopped.wait(HUNG_TEST_TIMEOUT)
 
     assert len(received) == 1
+    (store,) = [call.args[0] for call in opened.call_args_list]
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         store.list_streams()
 
@@ -172,13 +174,15 @@ def test_player_logs_source_duration_and_completion(player, mocker):
     log = mocker.patch("dimos.memory.replay_module.logger")
     player.start()
     path = player.config.dataset
-    log.info.assert_called_once_with(
-        "Replay started",
-        source=path,
-        path=path,
-        duration_s=pytest.approx(0.2),
-        speed=1.0,
-        loop=False,
-    )
     assert player.replay_done.wait(HUNG_TEST_TIMEOUT)
-    assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=path)]
+    assert log.info.call_args_list == [
+        mocker.call(
+            "Replay started",
+            source=path,
+            path=path,
+            duration_s=pytest.approx(0.2),
+            speed=1.0,
+            loop=False,
+        ),
+        mocker.call("Replay finished", source=path),
+    ]

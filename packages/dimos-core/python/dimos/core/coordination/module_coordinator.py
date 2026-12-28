@@ -892,7 +892,10 @@ class ModuleCoordinator(Resource):
 
         python_wm = cast("WorkerManagerPython", self._managers["python"])
         deployed_modules = sorted(
-            {old_proxy.instance_name, *(m.instance_name for m in self._deployed_modules.values())}
+            {
+                old_proxy.instance_name,
+                *(module.instance_name for module in self._deployed_modules.values()),
+            }
         )
         new_proxy = python_wm.deploy_fresh(
             new_class, self._global_config, {**kwargs, "deployed_modules": deployed_modules}

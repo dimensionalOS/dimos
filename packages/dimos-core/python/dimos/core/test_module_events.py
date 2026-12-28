@@ -24,7 +24,7 @@ import pytest
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
-from dimos.core.global_config import GlobalConfig
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
 from dimos.core.module_events import (
     ModuleEvent,
@@ -277,6 +277,21 @@ def test_a_watcher_can_follow_one_module_by_its_rpc_address(watch: Watch) -> Non
         lidar.close()
         camera.close()
     assert got == [("module_started", "camera"), ("module_ready", "camera")]
+
+
+def test_an_event_has_the_rpc_address_when_the_domain_is_named_like_the_events_key(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(global_config, "domain_id", "my_module_events")
+    camera = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    events = watch("runs/mine/modules")
+    try:
+        camera.publish("module_started")
+
+        started = events.get(timeout=EVENT_TIMEOUT_S)
+    finally:
+        camera.close()
+    assert started.rpc_name == "runs/mine/modules/camera"
 
 
 def test_a_late_watcher_learns_of_a_module_however_often_it_said_ready(watch: Watch) -> None:
