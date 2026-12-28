@@ -85,6 +85,12 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
         # the facade is small: clip it anyway
         clip_min_points=1,
     )
+    merged = Simplification(**{**vars(how), "merge_cell_m": 100.0})
+    simplify_scene(_source(tmp_path), tmp_path / "merged", merged)
+    together = Usd.Stage.Open(str(tmp_path / "merged" / SCENE))
+    meshes = [p for p in together.Traverse() if p.IsA(UsdGeom.Mesh)]
+    # the facade, alone in its material and square, is one merged mesh
+    assert [str(p.GetParent().GetName()) for p in meshes] == ["SimMerged"]
     simplify_scene(_source(tmp_path), tmp_path / "out", how)
     stage = Usd.Stage.Open(str(tmp_path / "out" / SCENE))
     assert not stage.GetPrimAtPath("/town/far")

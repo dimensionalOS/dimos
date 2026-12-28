@@ -47,6 +47,8 @@ AIC_LOOP = Simplification(
     center=(51.4, -29.7),
     # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
     half_size_m=2 * AIRY_RETURNS.max_range,
+    # visual meshes merged per material in squares an Airy range across, so its rays and the renderer test few meshes
+    merge_cell_m=AIRY_RETURNS.max_range,
     spawns=(ROBOT_OPEN,),
     spawns_root="/dimpi5_loop/spawns",
     # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.

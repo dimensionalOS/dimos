@@ -61,6 +61,8 @@ class Simplification:
     # Meshes this big or bigger that cross the square's edge keep only their faces inside it.
     clip_min_points: int = 64
     keep_lights: bool = True
+    # Visual meshes are merged per material and per square of this size (m), as a ray or a draw costs per mesh; 0 keeps them.
+    merge_cell_m: float = 0.0
     notes: dict[str, str] = field(default_factory=dict)
 
 
@@ -207,6 +209,80 @@ def _drop_primvars(prim: object) -> None:
             api.RemovePrimvar(primvar.GetPrimvarName())
     if prim.IsA(UsdGeom.Mesh):
         prim.RemoveProperty("normals")
+
+
+def _is_visual_mesh(prim: Usd.Prim) -> bool:
+    """A mesh that only shows: a collider turned off (see _sort_geometry)."""
+    enabled = prim.GetAttribute("physics:collisionEnabled")
+    return prim.IsA(UsdGeom.Mesh) and bool(enabled) and enabled.Get() is False
+
+
+def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
+    """Replace the visual meshes with one per (material, square of ``cell_m``) under ``root``/SimMerged, their points baked into root's frame; returns how many."""
+    xforms = UsdGeom.XformCache()
+    root_from_world = np.linalg.inv(
+        np.asarray(xforms.GetLocalToWorldTransform(stage.GetPrimAtPath(root)))
+    )
+    groups: dict[
+        tuple[str, int, int], list[tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.int64]]]
+    ] = {}
+    merged: list[Sdf.Path] = []
+    for prim in stage.Traverse():
+        if (
+            not _is_visual_mesh(prim)
+            or not UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.inherited
+        ):
+            continue
+        mesh = UsdGeom.Mesh(prim)
+        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
+        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=np.int64)
+        indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int64)
+        if mesh.GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded:
+            starts = np.r_[0, np.cumsum(counts)[:-1]]
+            indices = np.concatenate(
+                [indices[a : a + n][::-1] for a, n in zip(starts, counts, strict=True)]
+            )
+        world = (
+            np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64) @ root_from_world
+        )
+        placed = points @ world[:3, :3] + world[3, :3]
+        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
+        middle = placed.mean(0)
+        key = (
+            str(material.GetPath()) if material else "",
+            int(middle[0] // cell_m),
+            int(middle[1] // cell_m),
+        )
+        groups.setdefault(key, []).append((placed, counts, indices))
+        merged.append(prim.GetPath())
+    with Sdf.ChangeBlock():
+        for path in merged:
+            stage.RemovePrim(path)
+    holder = root.AppendChild("SimMerged")
+    UsdGeom.Scope.Define(stage, holder)
+    for n, ((material_path, _, _), parts) in enumerate(sorted(groups.items())):
+        offsets = np.cumsum([0] + [len(p) for p, _, _ in parts[:-1]])
+        mesh = UsdGeom.Mesh.Define(stage, holder.AppendChild(f"m{n:05d}"))
+        mesh.CreatePointsAttr(
+            Vt.Vec3fArray.FromNumpy(np.concatenate([p for p, _, _ in parts]).astype(np.float32))
+        )
+        mesh.CreateFaceVertexCountsAttr(
+            np.concatenate([c for _, c, _ in parts]).astype(np.int32).tolist()
+        )
+        mesh.CreateFaceVertexIndicesAttr(
+            np.concatenate([i + o for (_, _, i), o in zip(parts, offsets, strict=True)])
+            .astype(np.int32)
+            .tolist()
+        )
+        mesh.CreateDoubleSidedAttr(True)
+        mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+        prim = mesh.GetPrim()
+        if material_path:
+            UsdShade.MaterialBindingAPI.Apply(prim).Bind(
+                UsdShade.Material(stage.GetPrimAtPath(material_path))
+            )
+        _sort_geometry(prim)
+    return len(groups)
 
 
 def _sort_geometry(prim: object) -> bool:
@@ -357,6 +433,8 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             counts["clipped"] += 1
         else:
             flat.RemovePrim(prim.GetPath())
+    if how.merge_cell_m > 0:
+        counts["merged_into"] = _merge_visuals(flat, root.GetPath(), how.merge_cell_m)
     # A file the flattened layer still names is a path into the source (the sky's texture): sim2 serves no such file. Every spec of the layer, the flattened instance prototypes (which a stage traversal skips) included.
     named_files: list[Sdf.Path] = []
 

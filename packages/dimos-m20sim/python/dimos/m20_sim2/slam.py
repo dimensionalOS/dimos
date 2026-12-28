@@ -98,7 +98,7 @@ class SimSlam(TfModule):
                 twist=Twist(linear=Vector3(*linear), angular=Vector3(*angular)),
             )
         )
-        self.publish_tf(
+        self.tfbuffer.publish(
             Transform(
                 translation=Vector3(*pose[:3, 3]),
                 rotation=Quaternion(*quat),
