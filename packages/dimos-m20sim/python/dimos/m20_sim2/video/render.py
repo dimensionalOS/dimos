@@ -92,6 +92,9 @@ def main() -> None:
     parser.add_argument("out")
     parser.add_argument("--body", default="robot_open/base_link", help="the body the camera chases")
     parser.add_argument("--caption", default="", help="default: names the physics and the renderer")
+    parser.add_argument(
+        "--plain", action="store_true", help="no text on the frames (label them afterwards)"
+    )
     parser.add_argument("--offset", nargs=3, type=float, default=[-3.2, -1.6, 1.6])
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
@@ -189,14 +192,12 @@ def main() -> None:
             smooth_yaw = heading
         smooth_yaw += 0.05 * np.angle(np.exp(1j * (heading - smooth_yaw)))
         views = []
-        for label, renderer in renderers.items():
+        for renderer in renderers.values():
             renderer.target = smooth_target + np.array([0, 0, 0.1])
             renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
             view_frame = np.ascontiguousarray(
                 renderer.render(state, (args.body,))[args.body][0]
             ).copy()
-            if len(renderers) > 1:
-                _caption(view_frame, ["", "", label])
             views.append(view_frame)
         frame = np.ascontiguousarray(np.hstack(views))
         now_ns = state.header.time_ns
@@ -206,7 +207,8 @@ def main() -> None:
             if command
             else "standing"
         )
-        _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"])
+        if not args.plain:
+            _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"])
         ffmpeg.stdin.write(frame.tobytes())
         if args.png and n % args.png_every == 0:
             cv2.imwrite(f"{args.png}{n:05d}.png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
