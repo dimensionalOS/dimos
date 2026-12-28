@@ -241,6 +241,12 @@ def main() -> None:
         "--subscriber", action="store_true", help="publish to a subscriber in another process"
     )
     parser.add_argument(
+        "--listener-timeout-s",
+        type=float,
+        default=60.0,
+        help="how long the subscriber may take to stop",
+    )
+    parser.add_argument(
         "recording", help="a pickle of the scene's USD layer ('usd') and LCM WorldStates ('states')"
     )
     parser.add_argument("--frame", default="robot_open/front_lidar/lidar/lidar_link")
