@@ -273,8 +273,8 @@ def test_other_pages_are_refused(server: RerunWebSocketServer, origin: str, host
 def test_allowed_pages_lets_the_listed_pages_in() -> None:
     allowed = GlobalConfig(allowed_pages="https://a.example, https://b.example,null")
     server = RerunWebSocketServer(port=0, g=allowed)
-    server.start()
     try:
+        server.start()
         assert _gets_in(server, "https://a.example")
         assert _gets_in(server, "https://b.example")
         assert not _gets_in(server, "https://b.example:8443")
