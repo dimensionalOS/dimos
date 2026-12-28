@@ -4,43 +4,43 @@
 [workspace]
 resolver = "2"
 members = [
-    "dimos/experimental/memory/rust",
-    "dimos/experimental/memory/transport_recorder",
-    "dimos/hardware/sensors/camera/realsense/rust",
-    "dimos/hardware/sensors/camera/rockchip_h264/rust",
-    "dimos/hardware/sensors/camera/v4l2/rust",
-    "dimos/hardware/sensors/imu/yesense/rust",
-    "dimos/hardware/sensors/lidar/livox/rust",
-    "dimos/hardware/sensors/lidar/pointlio/rust",
-    "dimos/hardware/sensors/lidar/robosense/rust",
-    "dimos/hardware/sensors/lidar/virtual_mid360",
-    "dimos/mapping/dim_slam/rust",
-    "dimos/mapping/ray_tracing/rust",
-    "dimos/mapping/ray_tracing/rust/py",
-    "dimos/navigation/global_planner/mls_planner/rust",
-    "dimos/navigation/global_planner/mls_planner/rust/py",
-    "dimos/navigation/local_planner/rust",
-    "dimos/navigation/trajectory_follower/rust",
-    "dimos/perception/depth2depth_cloud/rust",
-    "dimos/perception/fiducial/rust",
-    "dimos/robot/deeprobotics/m20/controller/rust",
-    "dimos/robot/deeprobotics/m20/ctrlmcu/rust",
-    "dimos/robot/galaxea/r1pro/floor_prior/rust",
-    "dimos/robot/unitree/go2/dds/rust",
-    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-rs",
-    "dimos/robot/unitree/go2/dds/rust/vendor/cyclonedds-sys",
     "examples/native-modules/rust",
-    "native/rust/dimos-hardware-loader",
-    "native/rust/dimos-module",
-    "native/rust/dimos-module-macros",
-    "native/rust/dimos-usd",
-    "native/rust/usd-body-mask",
+    "packages/dimos-core/crates/dimos-hardware-loader",
+    "packages/dimos-core/crates/dimos-memory-recorder",
+    "packages/dimos-core/crates/dimos-module",
+    "packages/dimos-core/crates/dimos-module-macros",
+    "packages/dimos-core/crates/dimos-transport-recorder",
+    "packages/dimos-core/crates/dimos-usd",
+    "packages/dimos-core/crates/usd-body-mask",
+    "packages/dimos-hardware/crates/dimos-livox",
+    "packages/dimos-hardware/crates/dimos-pointlio",
+    "packages/dimos-hardware/crates/dimos-realsense",
+    "packages/dimos-hardware/crates/dimos-robosense",
+    "packages/dimos-hardware/crates/dimos-rockchip-h264-cameras",
+    "packages/dimos-hardware/crates/dimos-v4l2-camera",
+    "packages/dimos-hardware/crates/dimos-virtual-mid360",
+    "packages/dimos-hardware/crates/dimos-yesense-imu",
+    "packages/dimos-mapping/crates/dim-slam-module",
+    "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
+    "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
+    "packages/dimos-navigation/crates/dimos-local-planner",
+    "packages/dimos-navigation/crates/dimos-mls-planner",
+    "packages/dimos-navigation/crates/dimos-mls-planner/py",
+    "packages/dimos-navigation/crates/dimos-trajectory-follower",
+    "packages/dimos-perception/crates/dimos-depth2depth-cloud",
+    "packages/dimos-perception/crates/dimos-fiducial-detector",
+    "packages/dimos-robots/crates/dimos-m20-controller",
+    "packages/dimos-robots/crates/dimos-m20-ctrlmcu",
+    "packages/dimos-robots/crates/dimos-r1pro-floor-prior",
+    "packages/dimos-unitree/crates/dimos-go2-dds",
+    "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
+    "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
 ]
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]
-dimos-module = { version = "=0.1.0", path = "native/rust/dimos-module" }
-dimos-module-macros = { version = "=0.1.0", path = "native/rust/dimos-module-macros" }
+dimos-module = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module" }
+dimos-module-macros = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module-macros" }
 ahash = "0.8"
 anyhow = "1"
 libc = "0.2"

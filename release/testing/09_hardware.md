@@ -1,6 +1,6 @@
 # 9. Hardware checks
 
-The Go2 checks require a connected robot and room to perform the described movements. Agentic checks need the configured credentials. Audio checks need a microphone and speakers. The camera checks need a webcam, a RealSense and a Luxonis OAK-D. Follow the [Go2 setup guide](../../docs/platforms/quadruped/go2/index.md) and the shared setup in the release testing plan.
+The Go2 checks require a connected robot and room to perform the described movements. Agentic checks need the configured credentials. Audio checks need a microphone and speakers. The camera checks need a webcam, a RealSense and a Luxonis OAK-D. Follow the [Go2 setup guide](../../packages/dimos-unitree/docs/platforms/quadruped/go2/index.md) and the shared setup in the release testing plan.
 
 Run each foreground blueprint separately. Use another terminal for commands that interact with it, and stop it before moving to the next check.
 
@@ -48,7 +48,7 @@ Expected result: the robot moves forward, both commands appear in `humancli` whe
 
 ## 9.5 Audio commands
 
-Needs the `web` extra and a microphone.
+Needs a microphone.
 
 ```bash
 uv run dimos run unitree-go2-agentic-cockpit
@@ -140,7 +140,7 @@ Expected result: Rerun shows live Color, Depth, ir_left and ir_right panes, and 
 
 ## 9.13 OAK camera
 
-Needs a Luxonis OAK-D (RVC2, for example an OAK-D S2) and the `oak` extra. On Linux the user needs the Luxonis udev rule (see `dimos/hardware/sensors/camera/oak/README.md`).
+Needs a Luxonis OAK-D (RVC2, for example an OAK-D S2) and its SDK, which a checkout has (`dimos-hardware[oak]` from PyPI). On Linux the user needs the Luxonis udev rule (see `packages/dimos-hardware/python/dimos/hardware/sensors/camera/oak/README.md`).
 
 ```bash
 uv run dimos run oak-camera-vis --enable-pointcloud true

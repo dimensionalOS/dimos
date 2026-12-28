@@ -1,9 +1,9 @@
-# Eval worker image for `dimos evals run --docker`; see docs/usage/evals-docker.md.
+# Eval worker image for `dimos evals run --docker`; see packages/app/docs/usage/evals-docker.md.
 # Build from the repo root after `git lfs pull --include="misc/DimSim/**"`.
 FROM ubuntu:26.04
 
-# Keep in sync with dimos/utils/deno.py (DENO_VERSION) and
-# dimos/simulation/dimsim/deno_utils.py (playwright version).
+# Keep in sync with packages/dimos-core/python/dimos/utils/deno.py (DENO_VERSION) and
+# packages/dimos-simulation/python/dimos/simulation/dimsim/deno_utils.py (playwright version).
 ARG DENO_VERSION=v2.9.8
 ARG PLAYWRIGHT_VERSION=1.61.0
 ARG PYTHON_VERSION=3.14
@@ -40,7 +40,7 @@ RUN deno run --allow-all "npm:playwright@${PLAYWRIGHT_VERSION}" install chromium
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
-# The Pi eval agent (dimos/evals/agents/pi.py) shells out to the `pi` coding-agent CLI.
+# The Pi eval agent (packages/app/python/dimos/evals/agents/pi.py) shells out to the `pi` coding-agent CLI.
 ARG NODE_MAJOR=22
 RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \
@@ -49,17 +49,20 @@ RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
 
 WORKDIR /app
 
-# Dependencies first so code edits don't invalidate the deps layer.
-COPY pyproject.toml uv.lock README.md setup.py ./
+# Dependencies first so code edits don't invalidate the deps layer. The workspace members
+# are installed with the code below.
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv python install "${PYTHON_VERSION}" \
-    && uv sync --frozen --no-install-project --python "${PYTHON_VERSION}" \
+    && uv sync --frozen --no-install-workspace --python "${PYTHON_VERSION}" \
         --group tests-self-hosted
 
+# The reinstall runs core's build hook, which writes dimos/msgs/raw. uv's cache alone
+# would install core without running it.
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --python "${PYTHON_VERSION}" --group tests-self-hosted \
-    && uv run python setup.py build_ext --inplace
+        --reinstall-package dimos-core
 
 # DimSim's frontend and bridge dependencies, so nothing downloads at run time.
 RUN cd misc/DimSim \
@@ -71,7 +74,7 @@ RUN cd misc/DimSim \
 # with micromamba in place of its nix shell.
 RUN curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
         | tar -xj -C /usr/local/bin --strip-components=1 bin/micromamba \
-    && bash dimos/simulation/habitat/nix/install.sh \
+    && bash packages/dimos-simulation/python/dimos/simulation/habitat/nix/install.sh \
     && MAMBA_ROOT_PREFIX=/app/target/habitat/mm micromamba clean -a -y
 
 ENV PATH="/app/.venv/bin:${PATH}" \
