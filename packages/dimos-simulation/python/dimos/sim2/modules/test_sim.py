@@ -160,7 +160,7 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
 class ExtendedMujocoBackend(MujocoBackend):
     """Optional truth disappears when the pusher leaves its starting position."""
 
-    def read_cbor_observations(self):
+    def read_cbor_observations(self, acquired_at_wall_ns: int):
         if (
             self.data.qpos[
                 self.model.joint("world/world/left_mount/cartesian_pusher/joints/slide_x").qposadr[
@@ -190,6 +190,7 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, 
     wait_until(lambda: sim.inspect().cbor_observations_length == 0, timeout=3)
     second = sim.inspect()
     assert second.cbor_observations == []
+    assert second.acquired_at_wall_ns > 0
     assert second.model_revision == first.model_revision
     stamp = second.joint_truth.header.stamp
     assert stamp.sec * 10**9 + stamp.nsec == second.header.time_ns
@@ -220,7 +221,7 @@ class CommandMujocoBackend(MujocoBackend):
         super().apply_action(joint_commands, [])
         self.count += sum(increments)
 
-    def read_cbor_observations(self):
+    def read_cbor_observations(self, acquired_at_wall_ns: int):
         value = cbor2.dumps(self.count)
         return [
             CborObservation(entity_id="world", key="count", value_length=len(value), value=value)

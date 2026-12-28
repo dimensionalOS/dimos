@@ -28,7 +28,6 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.projection import wall_stamp
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
@@ -119,10 +118,8 @@ class CameraRenderModule(_PoseSensorModule):
             self._stats["cameras"] = len(self._cameras)
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + 1
 
-    def _fresh(self, names: tuple[str, ...], acquired: float | None) -> tuple[str, ...]:
+    def _fresh(self, names: tuple[str, ...], acquired: float) -> tuple[str, ...]:
         """Check both sides of GPU work. Pipeline startup can consume a whole period."""
-        if acquired is None:
-            return names
         age = abs(time.time() - acquired)
         fresh: list[str] = []
         for name in names:
@@ -144,8 +141,8 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
-        acquired = wall_stamp(sample)
-        due = self._fresh(due, acquired)
+        stamp = sample.acquired_at_wall_ns / 1e9
+        due = self._fresh(due, stamp)
         if not due:
             return
         started = time.monotonic()
@@ -158,8 +155,7 @@ class CameraRenderModule(_PoseSensorModule):
             self.count("overruns")
         if set(images) != set(due):
             raise ValueError("renderer must return exactly the requested cameras")
-        stamp = sample.header.time_ns / 1e9 if acquired is None else acquired
-        for name in self._fresh(due, acquired):
+        for name in self._fresh(due, stamp):
             c = self._cameras[name]
             rgb, depth = images[name]
             color_image, depth_image, camera_info = self._outputs[name]

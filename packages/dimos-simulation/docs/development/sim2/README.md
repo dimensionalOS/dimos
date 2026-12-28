@@ -41,17 +41,43 @@ velocity and gravity-subtracted acceleration into its own axes.
 Mounted devices announce their robot and joint layout through the hardware
 composition. The physics owner resolves mounts once at startup. A device
 reads its rows from the same complete observation through `DeviceState`
-and submits named joint targets through `ActionCommand`. The acquisition
-wall timestamp travels with the sample for comparison with real sensors.
-Only simulation time advances sampling schedules, command deadlines and
-expiry. A camera checks image age before and after rendering, so a slow
-renderer cannot publish an old frame with a new timestamp.
+and submits named joint targets through `ActionCommand`.
+
+## Timing
+
+Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries
+two timestamps, even when a change packet has no rows.
+
+* `header.time_ns` advances by one fixed step per solve. It drives acquisition
+  rates, rolling scan geometry, policy ticks and `ActionCommand` deadlines.
+* `acquired_at_wall_ns` is the Unix time in nanoseconds when the physics owner
+  captured the state. Public IMU, encoder, camera and TF messages use that
+  stamp even if they leave different workers later. A camera checks image age
+  before and after rendering. Contacts measured on that step share the stamp.
+
+The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
+between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
+until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
+the measured joint position unless a new command has arrived. A slow policy
+can still miss its deadline while physics continues.
+
+For a controller that needs simulation time, set `publish_sim_time=True` on
+the IMU and encoder. The `sim_imu` and `sim_joint_state` streams carry the same
+readings as `imu` and `joint_state` with elapsed timestamps.
+
+A rolling scan uses the recorded wall time at its start. The public cloud's
+point offsets interpolate between acquisition stamps, so the scan and TF
+stay aligned when the simulator slows down. A backwards wall jump or an
+offset exceeding the uint32 limit drops that scan and increments `gaps`.
+The next complete window can publish normally.
 
 ## Observations
 
-The message definitions live in [packages/dimos-core/msgs](/packages/dimos-core/msgs).
-The normal build generates their Python bindings. Publisher and reader need
-the same schemas. The compact wire layout changes the old LCM fingerprint.
+Adding `acquired_at_wall_ns` changes the LCM fingerprint. Rebuild readers and
+writers together. In a checkout, add `--reinstall-package dimos-core` to the
+`uv sync` command above to regenerate the Python bindings. Convert older
+recordings with their original schema before reading them with this one.
+CBOR properties carry optional data such as hardware layouts and contacts.
 
 * `observations` carries a complete `world_msgs.WorldState`. Every packet includes
   its ordered names. `body_rows(sample)` views the flat double array as one
@@ -61,7 +87,7 @@ the same schemas. The compact wire layout changes the old LCM fingerprint.
   free fall. Joint truth is a standard named `sensor_msgs.JointState` with
   actuator effort. Each full packet replaces the entire set of CBOR properties.
 * `header` carries the simulation clock identity, epoch, source, sequence,
-  acquisition time in nanoseconds and frame. A sequence measures physics steps.
+  simulation time in nanoseconds and frame. A sequence measures physics steps.
   Sampling at a lower rate can skip steps. Host clock changes do not advance or
   rewind this clock.
 * `publish_changes=True` additionally enables `changes` for subscribers that
@@ -91,7 +117,7 @@ Without an RPC, the mirror waits for a complete keyframe. A receiver must
 process a subscription in order. Never feed an incremental packet directly to
 a sensor.
 
-The [integrated benchmark](https://github.com/dimensionalOS/dimos/tree/705799af8d312ab17c7d9cebe0046b428bd78d24/dimos/sim2/experiments/december)
+The [earlier benchmark](https://github.com/dimensionalOS/dimos/tree/705799af8d312ab17c7d9cebe0046b428bd78d24/dimos/sim2/experiments/december)
 replays 5,200 kitchen frames and checks the recovered state after dropped
 updates. Both streams sent a median 12,349 bytes per kitchen frame. With
 2,048 props and 1% moving, a subscriber to the changes stream received a
@@ -130,6 +156,17 @@ a new clock identity. Sensor `statistics()` distinguish input loss, acquisition
 gaps and processing overruns.
 
 ## Validation
+
+The [pause test](/packages/dimos-simulation/python/dimos/sim2/test_timing.py) uses a
+virtual host clock, real MuJoCo steps and a local scene. Run it from the checkout
+root after the simulation setup above. It needs no display or robot weights.
+
+```sh skip
+uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
+python -m pytest -q --no-cov --error-for-skips -m "" packages/dimos-simulation/python/dimos/sim2/test_timing.py
+```
+
+For the full Sim2 and hardware file suite in a development checkout, run
 
 ```sh skip
 pytest -m "" packages/dimos-simulation/python/dimos/sim2 packages/app/python/dimos/sim2 packages/dimos-hardware/python/dimos/hardware/test_hardware_file_client.py

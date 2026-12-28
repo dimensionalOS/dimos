@@ -89,6 +89,7 @@ def poses(backend, world):
         joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
         return WorldState(
             header=header,
+            acquired_at_wall_ns=time_ns,
             model_revision=scene_revision(world),
             body_ids_length=len(bodies),
             body_ids=list(backend.body_ids),
