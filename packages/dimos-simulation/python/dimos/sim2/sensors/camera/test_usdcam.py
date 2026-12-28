@@ -164,10 +164,14 @@ def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path, stub_work
         f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
         '    def RenderSettings "look" {\n        custom float dimos:look:ao = 0.5\n    }\n}\n'
     )
-    make(bake=True, cache_max_gb=16).load(looked, (COLOR,))
+    make(bake=True, cache_max_gb=16, bake_lamps_per_texel=2, bake_texels_per_meter=7).load(
+        looked, (COLOR,)
+    )
     stage = pxr.Usd.Stage.Open(requests()[-1]["usd"])
     look = stage.GetPrimAtPath("/world/look")
     assert look.GetAttribute("dimos:look:bake").Get() is True
+    assert look.GetAttribute("dimos:look:bakeLampsPerTexel").Get() == 2
+    assert look.GetAttribute("dimos:look:bakeTexelsPerMeter").Get() == pytest.approx(7)
     assert look.GetAttribute("dimos:look:ao").Get() == pytest.approx(0.5)
 
 

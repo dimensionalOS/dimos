@@ -133,6 +133,10 @@ class M20CamerasConfig(BaseModel):
     usdcam_bake: bool = True
     # usdcam's cache cap, GB (None: usdcam's); the AIC loop's bake is ~3.5 GB, and a cap under it bakes again on every start.
     usdcam_cache_max_gb: float | None = Field(default=None, gt=0)
+    # The bake's lamps a texel keeps (None: usdcam's 4); 2 saves about 1 GB of RAM and of GPU memory, for a machine short of either. Changing it bakes again once.
+    usdcam_bake_lamps_per_texel: int | None = Field(default=None, gt=0)
+    # The bake's light texels a metre (None: usdcam's 10); 7 about halves its light pages, lamp shadows a little softer. Changing it bakes again once.
+    usdcam_bake_texels_per_meter: float | None = Field(default=None, gt=0)
 
 
 def m20_cameras(
@@ -182,6 +186,8 @@ def m20_cameras(
                         environment=environment,
                         bake=config.usdcam_bake,
                         cache_max_gb=config.usdcam_cache_max_gb,
+                        bake_lamps_per_texel=config.usdcam_bake_lamps_per_texel,
+                        bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
                     ),
                     cameras=names,
                 ),
