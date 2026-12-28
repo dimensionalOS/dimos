@@ -34,7 +34,8 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 LEFT = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
 RIGHT = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
-COLOR = CameraConfig(LEFT, depth=False)
+# Stamped by the pusher's optical body, drawn from its USD Camera prim.
+COLOR = CameraConfig(LEFT, depth=False, usd_frame_id=f"{LEFT}/view")
 
 
 # A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece.
@@ -122,7 +123,7 @@ def test_a_sample_of_another_scene_is_refused(mujoco_usd, world, poses, stub_wor
 
 def test_depth_cameras_fail_at_load(world):
     with pytest.raises(ValueError, match="color cameras only"):
-        UsdcamRenderer().load(world, (CameraConfig(LEFT),))
+        UsdcamRenderer().load(world, (CameraConfig(LEFT, usd_frame_id=f"{LEFT}/view"),))
 
 
 def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path, stub_worker):
@@ -181,6 +182,10 @@ def Xform "world" {
         def Xform "camera" {
             matrix4d xformOp:transform = ((0, -1, 0, 0), (0, 0, -1, 0), (1, 0, 0, 0), (-3, 0, 0.25, 1))
             uniform token[] xformOpOrder = ["xformOp:transform"]
+            def Camera "view" {
+                float3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            }
         }
     }
 }
@@ -209,9 +214,11 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
     if prebuilt_native_dir() is None and shutil.which("cargo") is None:
         pytest.skip("the usdcam worker is neither prebuilt nor buildable here (no cargo)")
     scene = UsdModel.from_layer(_STAGE)
-    camera = CameraConfig("world/post/camera", depth=False)
+    camera = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
     small = CameraConfig(
-        "world/post/camera", depth=False, width=160, height=120, fx=94.18, fy=94.18, cx=80, cy=60
+        "world/post/camera",
+        usd_frame_id="world/post/camera/view",
+        depth=False, width=160, height=120, fx=94.18, fy=94.18, cx=80, cy=60
     )
     with ExitStack() as cleanup:
         renderer = UsdcamRenderer()
