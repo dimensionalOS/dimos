@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `Config`: every tunable of the pipeline with its defaults (module.py sends the same) and validation, plus the deterministic-mode job estimates.
+//! `Config`: every tunable of the pipeline with its defaults (gsc_pgo.py sends the same) and validation, plus the deterministic-mode job estimates.
 
 /// Everything robot- and sensor-specific (the stated odometry error estimate, the lidar range tables); the rest of `Config` is the method.
 #[derive(Debug, Clone, Default)]

@@ -44,7 +44,7 @@ pub struct Config {
     pub recent_keyframes_skipped: usize,
 }
 
-/// The module's defaults (`module.py`): Kim & Kim 2018's grid and threshold, the range set from the first cloud.
+/// The module's defaults (`scan_context.py`): Kim & Kim 2018's grid and threshold, the range set from the first cloud.
 impl Default for Config {
     fn default() -> Config {
         let published = descriptor::Config::default();

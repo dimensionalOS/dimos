@@ -34,7 +34,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
-from dimos.navigation.gsc_pgo.module import PGOConfig
+from dimos.navigation.gsc_pgo.modules.gsc_pgo import PGOConfig
 
 _GSC = PGOConfig.model_fields
 

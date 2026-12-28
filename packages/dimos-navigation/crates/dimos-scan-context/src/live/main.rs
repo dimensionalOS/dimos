@@ -26,7 +26,7 @@ use dimos_scan_context::closure_candidate::{
 use dimos_scan_context::index::{self, look_alike_cap, PremapIndex, ScanContextIndex};
 use tracing::{error, info};
 
-/// `index::Config`'s fields (see `module.py` for their meaning).
+/// `index::Config`'s fields (see `scan_context.py` for their meaning).
 #[native_config]
 #[derive(Clone)]
 pub struct Config {

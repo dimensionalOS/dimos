@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use dimos_gsc_pgo::gsc_pgo::Config as PgoConfig;
 use serde::{Deserialize, Serialize};
 
-/// `PgoConfig` (module.py defaults) plus scan arrival; `--config` JSON overlays any subset, unknown keys ignored.
+/// `PgoConfig` (gsc_pgo.py defaults) plus scan arrival; `--config` JSON overlays any subset, unknown keys ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct EvalConfig {

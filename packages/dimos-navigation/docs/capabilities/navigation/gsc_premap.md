@@ -1,7 +1,7 @@
 # Recording a premap for relocalization
 
 A premap is a map you make once, from a recording. Give it to the GSC loop closure module
-([`gsc-pgo`](/packages/dimos-navigation/python/dimos/navigation/gsc_pgo/module.py)) and the robot finds where it is on that map
+([`gsc-pgo`](/packages/dimos-navigation/python/dimos/navigation/gsc_pgo/modules/gsc_pgo.py)) and the robot finds where it is on that map
 when it starts somewhere it has been before.
 
 There are three parts: record the area, turn the recording into a premap, and point `gsc-pgo` at it.
@@ -114,14 +114,14 @@ dimos run <your-blueprint> \
 ### Add GSC to a blueprint
 
 `gsc-pgo` reads one lidar stream named `cloud` and the tf from `odom` to the robot's body frame. Its loop closure
-candidates come from the `scan-context` module ([`scan_context`](/packages/dimos-navigation/python/dimos/navigation/scan_context/module.py)), which
+candidates come from the `scan-context` module ([`scan_context`](/packages/dimos-navigation/python/dimos/navigation/scan_context/modules/scan_context.py)), which
 also searches the premap, so add both. For example, on a Mid-360 with Point-LIO:
 
 ```python
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_pointlio
-from dimos.navigation.gsc_pgo.module import GscPGO
-from dimos.navigation.scan_context.module import ScanContext
+from dimos.navigation.gsc_pgo.modules.gsc_pgo import GscPGO
+from dimos.navigation.scan_context.modules.scan_context import ScanContext
 
 mid360_pointlio_gsc = autoconnect(
     mid360_pointlio,
