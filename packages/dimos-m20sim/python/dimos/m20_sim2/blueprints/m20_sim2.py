@@ -392,7 +392,7 @@ m20_sim2 = autoconnect(
         AicLoop.mounts.robot_open,
         premap=str(get_generated_data_dir(AIC_PREMAP)),
         battery=AicBatteryConfig(),
-        camera_environment=str(AIC_LOOP_LOOKS),
+        camera_environment=AIC_LOOP_LOOKS,
     )
 )
 

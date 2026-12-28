@@ -128,7 +128,7 @@ class RenderConfig(BaseModel):
         description="what draws the frames: MuJoCo Filament, usdcam, or both side by side",
     )
     environment: str = Field(
-        default=str(AIC_LOOP_LOOKS.expanduser()),
+        default=AIC_LOOP_LOOKS,
         description="usdcam: the USD drawn in place of the scene's own (its textured original); '' keeps the scene's",
     )
     look: str = Field(default="{}", description="usdcam: Look fields as JSON")

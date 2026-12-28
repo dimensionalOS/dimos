@@ -42,8 +42,8 @@ logger = setup_logger()
 AIC_LOOP_DATASET = Path("~/datasets/lite_recorder/aic_loop1")
 # The recording's sim scene checkpoint (IcyGrouse, 2026-12-20): 65k prims, 5.5k materials, 300 textures.
 AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3189_2026-12-20.usdz"
-# The live scene the checkpoint was saved from: its looks layers (textures, the night's lamps, sky and RenderSettings) are what usdcam draws, where the checkpoint draws flat.
-AIC_LOOP_LOOKS = AIC_LOOP_DATASET / "sim_live" / "live" / "scene.usda"
+# The live scene the checkpoint was saved from (sim_live/live, the files its scene.usda reaches, published with bin/data-push): its looks layers (textures, the night's lamps, sky and RenderSettings) are what usdcam draws, where the checkpoint draws flat.
+AIC_LOOP_LOOKS = "cc1082669d564d431485c2b43eee4c0b/aic_loop1_looks/scene.usda"
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"

@@ -42,7 +42,7 @@ from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
 # A body's pose values (position, then orientation), the worker's POSE_WIDTH.
 POSE = slice(POSITION.start, ORIENTATION.stop)
-from dimos.utils.data import get_project_root, has_project_root
+from dimos.utils.data import get_project_root, has_project_root, resolve_named_path
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -273,7 +273,8 @@ class UsdcamRenderer:
             else:
                 mounts.append(_Mount(None, world))
         if self.environment is not None:
-            environment = Path(self.environment).expanduser().absolute()
+            # a path, or a dataset reference (<hash>/<path>) get_data downloads
+            environment = resolve_named_path(Path(self.environment).expanduser()).absolute()
             if not environment.is_file():
                 raise FileNotFoundError(f"usdcam environment {environment} does not exist")
             top = stage.GetDefaultPrim() or next(iter(stage.GetPseudoRoot().GetChildren()), None)
