@@ -85,15 +85,19 @@ class ChaseUsdcamRenderer(UsdcamRenderer):
         return optical
 
 
-def _caption(frame: NDArray[np.uint8], lines: list[str]) -> None:
+def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -> None:
+    """``lines`` at the frame's top left, white with a dark outline, each 1/caption_lines of its height."""
     import cv2
 
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    line = round(frame.shape[0] / config.caption_lines)
+    # the scale that makes a line of text (glyphs and descenders) fill its line less its spacing
+    (_, glyph), descent = cv2.getTextSize("Mg", font, 1.0, 1)
+    scale = line / ((glyph + descent) * config.caption_line_spacing)
     for k, text in enumerate(lines):
-        y = 26 + 26 * k
-        cv2.putText(frame, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(
-            frame, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1, cv2.LINE_AA
-        )
+        at = (line // 2, line * (k + 1))
+        cv2.putText(frame, text, at, font, scale, (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(frame, text, at, font, scale, (255, 255, 255), 1, cv2.LINE_AA)
 
 
 class RenderConfig(BaseModel):
@@ -143,6 +147,18 @@ class RenderConfig(BaseModel):
         default="", description="also save every Nth frame as <png><n>.png (N = --png-every)"
     )
     png_every: int = Field(default=90, description="frames between saved pngs")
+    # The frame's height in caption lines: 28 gives 26 px lines at 720 p.
+    caption_lines: int = Field(default=28, description="the frame's height in caption lines")
+    # A caption line's height over its text's, the rest a gap between lines.
+    caption_line_spacing: float = Field(
+        default=1.25, description="a caption line's height over its text's"
+    )
+    # ffmpeg's libx264 quality (constant rate factor; lower is better and bigger).
+    crf: int = Field(
+        default=20, description="libx264's constant rate factor (lower: better, bigger)"
+    )
+    # ffmpeg's libx264 preset (slower presets make smaller files).
+    preset: str = Field(default="medium", description="libx264's speed preset")
 
 
 def main() -> None:
@@ -166,6 +182,7 @@ def main() -> None:
                 flag, type=type(value), default=value, choices=choices, help=field.description
             )
     args = parser.parse_args()
+    config = RenderConfig(**{name: getattr(args, name) for name in RenderConfig.model_fields})
 
     recording: dict[str, Any] = pickle.load(open(args.recording, "rb"))
     width, height = args.width, args.height
@@ -224,9 +241,9 @@ def main() -> None:
             "-pix_fmt",
             "yuv420p",
             "-crf",
-            "20",
+            str(args.crf),
             "-preset",
-            "medium",
+            args.preset,
             args.out,
         ],
         stdin=subprocess.PIPE,
@@ -263,7 +280,7 @@ def main() -> None:
             else "standing"
         )
         if not args.plain:
-            _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"])
+            _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
         ffmpeg.stdin.write(frame.tobytes())
         if args.png and n % args.png_every == 0:
             cv2.imwrite(f"{args.png}{n:05d}.png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
