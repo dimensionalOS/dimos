@@ -77,10 +77,6 @@ def usd_without_static_looks(usd: str) -> str:
     return str(layer.ExportToString()) if looks else usd
 
 
-def usd_for_physics(usd: str) -> str:
-    return usd_without_static_looks(usd_with_mjc_servos(usd))
-
-
 class MujocoBackend:
     """One plant for SimModule and isolated, explicitly stepped evaluation.
 
@@ -126,7 +122,9 @@ class MujocoBackend:
         body_frames: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates or self._offline)
         if mounted:
-            layer = usd_layer(scene, transform=usd_for_physics)
+            layer = usd_layer(
+                scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
+            )
             self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
             if not self._offline:
                 self.model.opt.timestep = dt_ns / 1e9

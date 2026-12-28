@@ -46,8 +46,6 @@ logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
-# The height the recording aic_loop1's camera rode over the ground on its walk (m), measured on the recording.
-AIC_WALK_CAMERA_HEIGHT_M = 1.26
 
 
 @dataclass(frozen=True)
@@ -98,24 +96,31 @@ class MappingConfig:
     voxel_m: float = 0.1
 
 
-def walk_viewpoints(trajectory: Path, mapping: MappingConfig) -> NDArray[np.float64]:
-    """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the ground."""
-    poses = np.load(trajectory)["T_map_cam"][:, :3, 3].copy()
-    poses[:, 2] += mapping.height_m - AIC_WALK_CAMERA_HEIGHT_M
-    kept, last = [], None
+def walk_viewpoints(
+    trajectory: Path, mapping: MappingConfig, caster: RaySceneRaycaster
+) -> NDArray[np.float64]:
+    """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the floor under it in the scene."""
+    poses = np.load(trajectory)["T_map_cam"][:, :3, 3]
+    kept: list[NDArray[np.float64]] = []
     for point in poses:
-        if last is None or np.linalg.norm(point[:2] - last[:2]) >= mapping.spacing_m:
-            kept.append(point)
-            last = point
-    return np.asarray(kept)
+        if not kept or np.linalg.norm(point[:2] - kept[-1][:2]) >= mapping.spacing_m:
+            kept.append(point.copy())
+    viewpoints = np.asarray(kept)
+    # How far each pose is over the floor: a ray straight down (the scene casts from one origin at a time).
+    down = np.array([[0.0, 0.0, -1.0]])
+    drop = np.array([caster.cast(at[None], down)[0][0] for at in viewpoints])
+    if (drop < 0).any():
+        raise ValueError(
+            f"{int((drop < 0).sum())} walk poses have no floor under them in the scene"
+        )
+    viewpoints[:, 2] += mapping.height_m - drop
+    return viewpoints
 
 
 def map_scene(
-    scene: Path, viewpoints: NDArray[np.float64], mapping: MappingConfig
+    caster: RaySceneRaycaster, viewpoints: NDArray[np.float64], mapping: MappingConfig
 ) -> NDArray[np.float32]:
-    """The points rays from ``viewpoints`` hit in the scene, one per voxel."""
-    caster = RaySceneRaycaster()
-    caster.load(UsdModel.from_file(scene))
+    """The points rays from ``viewpoints`` hit in the scene ``caster`` holds, one per voxel."""
     azimuth = np.radians(np.arange(0.0, 360.0, mapping.step_deg))
     elevation = np.radians(np.arange(*mapping.elevation_deg, mapping.step_deg))
     az, el = (grid.ravel() for grid in np.meshgrid(azimuth, elevation))
@@ -134,8 +139,10 @@ def build_aic_premap(
 ) -> dict[str, int]:
     """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with AIC_LOCATIONS as its named locations."""
     mapping = mapping or MappingConfig()
-    viewpoints = walk_viewpoints(trajectory, mapping)
-    points = map_scene(scene, viewpoints, mapping)
+    caster = RaySceneRaycaster()
+    caster.load(UsdModel.from_file(scene))
+    viewpoints = walk_viewpoints(trajectory, mapping, caster)
+    points = map_scene(caster, viewpoints, mapping)
     frame = named_map_frame(AIC_MAP_NAME)
     out.parent.mkdir(parents=True, exist_ok=True)
     for stale in out.parent.glob(f"{out.name}*"):

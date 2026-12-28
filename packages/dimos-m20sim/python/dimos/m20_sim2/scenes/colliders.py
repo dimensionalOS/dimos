@@ -39,24 +39,27 @@ class ColliderPolicy:
 
     rules: tuple[tuple[str, ColliderKind], ...] = ()
     default: ColliderKind = "auto"
-    # A collider becomes a box when its convex hull fills at least this share of its best box.
+    # A collider becomes a box when its convex hull fills at least this share of its best box; lower it for fewer, cheaper colliders, raise it for truer shapes.
     box_fill: float = 0.85
-    # Colliders whose largest side is under this (m) are dropped, too small for a robot to meet.
+    # Colliders whose largest side is under this (m) are dropped, too small for a robot to meet; raise it for a bigger robot or a lighter scene.
     tiny_m: float = 0.03
-    # Two boxes closer than this (m, in center, size and turn) are one; boxes this close to touching merge.
+    # Two boxes closer than this (m, in center and size) are one, and boxes this close to touching merge; raise it to merge more of a scene's panels.
     merge_tolerance_m: float = 0.01
-    # The ground is sampled on a grid this fine (m).
+    # Two boxes turned within this (rad, per rotation-matrix entry) count as one turn when merging; raise it for a scene whose panels are placed less exactly.
+    merge_tolerance_rad: float = 0.001
+    # The ground is sampled on a grid this fine (m); finer follows small steps and curbs, coarser builds faster.
     support_sample_m: float = 0.125
-    # The largest and smallest ground box (m on a side).
+    # The largest ground box (m on a side); smaller splits flat ground into more boxes.
     support_cell_max_m: float = 16.0
+    # The smallest ground box (m on a side), the finest detail of the ground kept.
     support_cell_min_m: float = 0.25
-    # A ground box's top stays within this (m) of every sample of the surface under it.
+    # A ground box's top stays within this (m) of every sample of the surface under it; raise it for fewer boxes on a bumpy ground.
     support_tolerance_m: float = 0.01
-    # A smallest ground box is kept when the surface covers at least this share of it.
+    # A smallest ground box is kept when the surface covers at least this share of it; lower it to keep the ground's ragged edges.
     support_min_coverage: float = 0.5
-    # How deep ground boxes reach under their top (m).
+    # How deep ground boxes reach under their top (m); deeper keeps a fast robot from falling through.
     support_thickness_m: float = 0.3
-    # A hull whose smallest side is under this (m) is a box instead (MuJoCo rejects a flat hull).
+    # A hull whose smallest side is under this (m) is a box instead, as MuJoCo rejects a flat hull; raise it if MuJoCo still rejects one.
     hull_min_extent_m: float = 0.005
 
     def kind(self, path: str) -> ColliderKind:
@@ -111,10 +114,10 @@ def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None 
     centered = points - points.mean(0)
     if axes is None:
         _, axes = np.linalg.eigh(np.cov(centered.T) if len(points) > 3 else np.eye(3))
-    axes = axes / np.linalg.norm(axes, axis=0)
-    up = int(np.argmax(np.abs(axes[2])))
-    rest = sorted((i for i in range(3) if i != up), key=lambda i: -abs(axes[0, i]))
-    axes = axes[:, [*rest, up]]
+    unit: NDArray[np.float64] = axes / np.linalg.norm(axes, axis=0)
+    up = int(np.argmax(np.abs(unit[2])))
+    rest = sorted((i for i in range(3) if i != up), key=lambda i: -abs(unit[0, i]))
+    axes = unit[:, [*rest, up]]
     for k in (0, 2):
         if axes[k, k] < 0:
             axes[:, k] = -axes[:, k]
@@ -132,7 +135,7 @@ def _hull(points: NDArray[np.float64]) -> ConvexHull | None:
         return None
 
 
-def _merge_boxes(boxes: list[_Box], tolerance: float) -> list[_Box]:
+def _merge_boxes(boxes: list[_Box], tolerance: float, turn_tolerance: float) -> list[_Box]:
     """Drop repeats and join boxes of one turn that line up along an axis and touch: a facade's stacked panels become one slab."""
     changed = True
     while changed:
@@ -143,8 +146,7 @@ def _merge_boxes(boxes: list[_Box], tolerance: float) -> list[_Box]:
             for box in boxes:
                 local = box.rotation.T @ box.center
                 key = (
-                    # rotations equal to about a milliradian
-                    tuple(np.round(box.rotation.reshape(-1) * 1000).astype(int)),
+                    tuple(np.round(box.rotation.reshape(-1) / turn_tolerance).astype(int)),
                     tuple(np.round(box.half[others] / tolerance).astype(int)),
                     tuple(np.round(local[others] / tolerance).astype(int)),
                 )
@@ -362,7 +364,7 @@ def simplify_colliders(
             stage.RemovePrim(path)
     if not stage.GetPrimAtPath(holder):
         UsdGeom.Scope.Define(stage, holder)
-    merged = _merge_boxes(boxes, policy.merge_tolerance_m)
+    merged = _merge_boxes(boxes, policy.merge_tolerance_m, policy.merge_tolerance_rad)
     for n, box in enumerate(merged):
         _author_box(stage, holder.AppendChild(f"box{n:05d}"), box)
     counts["boxes"] = len(merged)

@@ -14,9 +14,6 @@
 
 """Facts of the simulated sensors: their datasheets, and the targets those are quoted on."""
 
-# The lidar noise model's floor on the cosine of incidence, so grazing returns stay finite.
-MIN_COS_INCIDENCE = 0.05
-
 # Lidar datasheets quote detection range on a target of this reflectivity (10%).
 DATASHEET_REFLECTIVITY = 0.1
 
