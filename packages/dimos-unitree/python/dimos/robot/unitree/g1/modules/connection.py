@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from enum import IntEnum
+from importlib.util import find_spec
 import json
 import math
 import threading
@@ -116,7 +117,8 @@ class G1Connection(ConnectionModule):
     Body speeds come in on ``velocity_command``: ``g1/base_forward`` and
     ``g1/base_lateral`` in m/s, ``g1/base_turn`` in rad/s. A Twist on ``cmd_vel``
     does the same, with the same limits. They reach the robot only while it is
-    walking, and each command expires on the robot after ``command_ttl_s``. A turn
+    walking, and never after ``damp()`` until ``walk()`` succeeds. Each command
+    expires on the robot after ``command_ttl_s``. A turn
     in place is sent at ``in_place_turn_floor`` or faster.
 
     The gantry start is three operator steps, each called once the robot is physically
@@ -136,15 +138,31 @@ class G1Connection(ConnectionModule):
         # Both set by connect().
         self._loco: LocoClient
         self._get_fsm_id_api: int
-        # Guards _state and _state_at, and keeps loco_state in their order.
+        # Guards _state, _state_at and _state_seq.
         self._state_lock = threading.Lock()
         self._state: int | None = None
         self._state_at = -float("inf")
-        # Guards _transition_id and every SetFsmId, so a superseded request is never sent.
+        self._state_seq = 0
+        # Keeps loco_state in the order the states were read. Reentrant, so a subscriber may read the state.
+        self._publish_lock = threading.RLock()
+        self._published_seq = 0
+        # Guards the tickets and every SetFsmId, so a superseded request is never sent.
         self._fsm_lock = threading.RLock()
-        self._transition_id = 0
+        self._last_ticket = 0
+        self._claimed_ticket = 0
+        # Closed by damp() until walk() succeeds.
+        self._velocity_open = True
         self._stop_event = threading.Event()
         self._threads: list[threading.Thread] = []
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        if find_spec("unitree_sdk2py") is None:
+            raise ImportError(
+                "G1Connection needs the Unitree SDK: "
+                "`uv sync --package dimos-unitree --extra dds --inexact`, "
+                "or `pip install 'dimos-unitree[dds]'`"
+            )
 
     @rpc
     def start(self) -> None:
@@ -193,22 +211,34 @@ class G1Connection(ConnectionModule):
     @rpc
     def damp(self) -> bool:
         """Go limp but resisting motion. The gantry must be holding the robot."""
-        try:
-            with self._hardware_lock:
+        ticket = self._take_ticket()
+        with self._hardware_lock:
+            # Closed with the halt, so no velocity lands after it.
+            self._velocity_open = False
+            try:
                 self.halt()
-        except Exception as error:
-            logger.warning("G1 did not take zero velocity before damp", error=str(error))
-        return self._transition(LocoState.DAMP, allowed_from=None)
+            except Exception as error:
+                logger.warning("G1 did not take zero velocity before damp", error=str(error))
+        return self._transition(ticket, LocoState.DAMP, allowed_from=None)
 
     @rpc
     def ready(self) -> bool:
         """From damp, lock the joints in a standing pose. The feet must be on the floor."""
-        return self._transition(LocoState.LOCKED_STAND, allowed_from={LocoState.DAMP})
+        return self._transition(
+            self._take_ticket(), LocoState.LOCKED_STAND, allowed_from={LocoState.DAMP}
+        )
 
     @rpc
     def walk(self) -> bool:
         """From the locked stand, hand over to the walking controller. The gantry must be slack."""
-        return self._transition(LocoState.WALKING, allowed_from={LocoState.LOCKED_STAND})
+        ticket = self._take_ticket()
+        if not self._transition(ticket, LocoState.WALKING, allowed_from={LocoState.LOCKED_STAND}):
+            return False
+        with self._fsm_lock:
+            # A request made since, such as damp(), keeps velocity closed.
+            if ticket == self._last_ticket:
+                self._velocity_open = True
+        return True
 
     @rpc
     def stop_movement(self) -> None:
@@ -235,12 +265,18 @@ class G1Connection(ConnectionModule):
         if self._stop_event.is_set():
             self._report("velocity dropped: the connection is stopping", rejection=True)
             return
+        if not self._velocity_open:
+            self._report("velocity dropped: damp() holds the G1 until walk()", rejection=True)
+            return
         with self._state_lock:
             state = self._state
             if time.monotonic() - self._state_at > self.config.state_max_age_s:
                 state = None
         if state != LocoState.WALKING:
             self._report(f"velocity dropped: the G1 is in {_state_name(state)}", rejection=True)
+            if state is None:
+                # Without a fresh state, the last command may still be moving the robot.
+                self.halt()
             return
         self._set_velocity(vx, vy, self._turn_rate(vx, vy, wz))
 
@@ -259,7 +295,15 @@ class G1Connection(ConnectionModule):
             return wz
         return math.copysign(self.config.in_place_turn_floor, wz)
 
-    def _transition(self, target: LocoState, allowed_from: set[LocoState] | None) -> bool:
+    def _take_ticket(self) -> int:
+        """Number a mode request in call order, before its first state query."""
+        with self._fsm_lock:
+            self._last_ticket += 1
+            return self._last_ticket
+
+    def _transition(
+        self, ticket: int, target: LocoState, allowed_from: set[LocoState] | None
+    ) -> bool:
         state = self._read_state()
         if state != target and allowed_from is not None and state not in allowed_from:
             allowed = ", ".join(allowed_state.name for allowed_state in allowed_from)
@@ -272,11 +316,13 @@ class G1Connection(ConnectionModule):
             return False
         # An accepted request supersedes any older one, so the older one can never undo it.
         with self._fsm_lock:
-            self._transition_id += 1
-            transition_id = self._transition_id
+            if ticket < self._claimed_ticket:
+                logger.info("G1 transition superseded by a newer request", target=target.name)
+                return False
+            self._claimed_ticket = ticket
         if state == target:
             return True
-        code = self._send_fsm_id(target, transition_id)
+        code = self._send_fsm_id(target, ticket)
         if code is None:
             return False
         if code != 0:
@@ -284,33 +330,39 @@ class G1Connection(ConnectionModule):
             return False
         period = 1.0 / self.config.state_poll_hz
         sent_at = time.monotonic()
-        for _ in range(round(self.config.transition_timeout_s / period)):
-            if self._stop_event.wait(period) or self._superseded(target, transition_id):
+        deadline = sent_at + self.config.transition_timeout_s
+        while True:
+            if self._stop_event.wait(period) or self._superseded(target, ticket):
                 return False
             state = self._read_state()
             if state == target:
                 logger.info("G1 transition done", state=target.name)
                 return True
+            now = time.monotonic()
+            if now >= deadline:
+                break
             # Never against a mode change made elsewhere, such as damp on the remote.
             still_allowed = allowed_from is None or state in allowed_from
-            if still_allowed and time.monotonic() - sent_at >= _FSM_RESEND_S:
-                if self._send_fsm_id(target, transition_id) is None:
+            # Only with time left to see it land, so a timed-out step sends nothing at the end.
+            room = deadline - now >= _FSM_RESEND_S
+            if still_allowed and room and now - sent_at >= _FSM_RESEND_S:
+                if self._send_fsm_id(target, ticket) is None:
                     return False
                 sent_at = time.monotonic()
         logger.error("G1 transition timed out", target=target.name, state=_state_name(state))
         return False
 
-    def _superseded(self, target: LocoState, transition_id: int) -> bool:
+    def _superseded(self, target: LocoState, ticket: int) -> bool:
         with self._fsm_lock:
-            superseded = transition_id != self._transition_id
+            superseded = ticket != self._claimed_ticket
         if superseded:
             logger.info("G1 transition superseded by a newer request", target=target.name)
         return superseded
 
-    def _send_fsm_id(self, target: LocoState, transition_id: int) -> int | None:
+    def _send_fsm_id(self, target: LocoState, ticket: int) -> int | None:
         """Request ``target``, or return None without sending if a newer request superseded it."""
         with self._fsm_lock:
-            if self._stop_event.is_set() or self._superseded(target, transition_id):
+            if self._stop_event.is_set() or self._superseded(target, ticket):
                 return None
             return int(self._loco.SetFsmId(int(target)))
 
@@ -327,12 +379,26 @@ class G1Connection(ConnectionModule):
             logger.warning("G1 state query failed", error=str(error))
         with self._state_lock:
             # An answer to an older question than the stored one says nothing new.
-            if asked_at > self._state_at:
-                changed = state != self._state
-                self._state, self._state_at = state, asked_at
-                if changed and state is not None:
-                    self.loco_state.publish(Int32(state))
+            if asked_at <= self._state_at:
+                return state
+            changed = state != self._state
+            self._state, self._state_at = state, asked_at
+            self._state_seq += 1
+            seq = self._state_seq
+        if changed and state is not None:
+            self._publish_state(seq, state)
         return state
+
+    def _publish_state(self, seq: int, state: int) -> None:
+        with self._publish_lock:
+            # Another thread already published a newer state.
+            if seq < self._published_seq:
+                return
+            self._published_seq = seq
+            try:
+                self.loco_state.publish(Int32(state))
+            except Exception as error:
+                logger.warning("G1 state publish failed", error=str(error))
 
     def _state_loop(self) -> None:
         period = 1.0 / self.config.state_poll_hz
@@ -358,8 +424,7 @@ class G1Connection(ConnectionModule):
     def _ensure_motion_mode(self, switcher: MotionSwitcherClient) -> None:
         code, result = switcher.CheckMode()
         if code != 0:
-            logger.error("G1 CheckMode failed. Leaving the motion mode as it is", code=code)
-            return
+            raise RuntimeError(f"G1 CheckMode failed with {code}")
         active = result.get("name", "") if result else ""
         if active == self.config.motion_mode:
             return
@@ -372,7 +437,7 @@ class G1Connection(ConnectionModule):
             return
         code, _ = switcher.SelectMode(self.config.motion_mode)
         if code != 0:
-            logger.error("G1 SelectMode failed", mode=self.config.motion_mode, code=code)
+            raise RuntimeError(f"G1 SelectMode {self.config.motion_mode!r} failed with {code}")
 
 
 def _state_name(state: int | None) -> str:
