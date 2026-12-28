@@ -1,0 +1,115 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import numpy as np
+import pytest
+
+from dimos.m20_sim2.sensors.airy import AiryScan
+from dimos.m20_sim2.sensors.gpu_lidar import GpuRaySceneRaycaster, PackedPointCloud2
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
+from dimos.m20_sim2.sensors.test_ray_scene import pushers  # noqa: F401
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.simulation.sensors.airy import pattern as airy
+
+
+def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
+    rng = np.random.default_rng(0)
+    points = rng.normal(size=(100, 3)).astype(np.float32)
+    packed = np.zeros(
+        100,
+        dtype=[
+            ("xyz", "<f4", 3),
+            ("i", "<f4"),
+            ("t", "<u4"),
+            ("tag", "u1"),
+            ("line", "u1"),
+            ("_", "V2"),
+        ],
+    )
+    packed["xyz"], packed["t"], packed["line"] = points, np.arange(100) * 1000, np.arange(100) % 96
+    cloud = PackedPointCloud2(packed.tobytes(), 24, "lidar_link", 12.5)
+    decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
+    assert decoded.frame_id == "lidar_link" and decoded.ts == pytest.approx(12.5)
+    np.testing.assert_array_equal(decoded.points_f32().reshape(-1, 3), points)
+    np.testing.assert_array_equal(decoded.offset_times_u32(), packed["t"])
+    np.testing.assert_array_equal(decoded.lines_u8(), packed["line"])
+    # Read in this process, its points decode from its own bytes.
+    np.testing.assert_array_equal(cloud.points_f32().reshape(-1, 3), points)
+
+
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_gpu_rays_hit_what_embree_rays_hit(pushers):
+    world, sample = pushers
+    rng = np.random.default_rng(0)
+    directions = rng.normal(size=(5000, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origins = np.broadcast_to([0.0, 0.0, 0.5], directions.shape).copy()
+    casts = []
+    for caster in (GpuRaySceneRaycaster(), RaySceneRaycaster()):
+        caster.load(world)
+        caster.set_poses(sample)
+        casts.append(caster.cast(origins, directions))
+    (gpu, gpu_normals), (embree, embree_normals) = casts
+    assert (embree >= 0).sum() > 1000
+    assert ((gpu >= 0) == (embree >= 0)).mean() > 0.999
+    both = (gpu >= 0) & (embree >= 0)
+    # Both take the triangles as float32; the GPU tests the analytic geoms in float32 too.
+    assert np.abs(gpu[both] - embree[both]).max() < 1e-3
+    assert np.abs(gpu_normals[both] - embree_normals[both]).max() < 1e-3
+
+
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
+    world, sample = pushers
+    gpu, embree = GpuRaySceneRaycaster(), RaySceneRaycaster()
+    for caster in (gpu, embree):
+        caster.load(world)
+        caster.set_poses(sample)
+    scan = AiryScan(3)
+    lidar = gpu.lidar(scan.turn(), scan.beams, None)
+    steps, offsets = scan.steps(0, 100_000_000)
+    # Two pose buckets, the Airy's dome facing down (it looks up and out): the second 0.2 m higher and turned about z.
+    buckets = (offsets >= 50_000_000).astype(np.uint32)
+    positions = np.array([[0.0, 0.0, 0.5], [0.0, 0.0, 0.7]])
+    down = np.diag([1.0, -1.0, -1.0])
+    turned = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    rotations = np.stack([down, turned @ down])
+    poses = gpu.scene_poses(sample)
+    data = lidar.sweep(
+        steps.astype(np.uint64), offsets.astype(np.uint32), buckets, positions,
+        rotations.reshape(2, 9), [poses, poses], (0, 0, 0), 0.0, 0.0, 1e6,
+    )  # fmt: skip
+    cloud = PointCloud2.lcm_decode(PackedPointCloud2(data, 24, "lidar_link", 0.0).lcm_encode())
+    directions, ray_offsets, lines = scan.rays(0, 100_000_000)
+    ray_buckets = np.repeat(buckets, airy.BEAMS)
+    expected = []
+    for bucket in (0, 1):
+        rays = ray_buckets == bucket
+        world_rays = directions[rays] @ rotations[bucket].T
+        origins = np.broadcast_to(positions[bucket], world_rays.shape).copy()
+        distance, _ = embree.cast(origins, world_rays)
+        hit = distance >= 0
+        expected.append(
+            (directions[rays][hit] * distance[hit, None], ray_offsets[rays][hit], lines[rays][hit])
+        )
+    points = np.concatenate([e[0] for e in expected])
+    assert len(points) > 5000
+    keys = np.concatenate([e[1] for e in expected]) * 256 + np.concatenate([e[2] for e in expected])
+    got_keys = cloud.offset_times_u32().astype(np.int64) * 256 + cloud.lines_u8()
+    # In ray order, as the sweep fires them.
+    assert np.all(np.diff(got_keys) > 0)
+    # Rays grazing an edge may hit on one and miss on the other.
+    common, mine, theirs = np.intersect1d(got_keys, keys, return_indices=True)
+    assert len(common) >= 0.999 * max(len(keys), len(got_keys))
+    np.testing.assert_allclose(cloud.points_f32().reshape(-1, 3)[mine], points[theirs], atol=1e-3)
