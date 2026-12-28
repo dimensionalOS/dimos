@@ -235,19 +235,22 @@ def test_step_ends_by_its_deadline_without_a_late_resend(
 ) -> None:
     monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.05)
     conn, loco = connect(LocoState.DAMP, transition_timeout_s=0.3)
+    # A fake clock that only the step's own state queries move, 50 ms each.
+    clock = [0.0]
+    monkeypatch.setattr(connection, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     sent_at: list[float] = []
-    mocker.patch.object(
-        loco, "SetFsmId", side_effect=lambda fsm_id: sent_at.append(time.monotonic()) or 0
-    )
+    mocker.patch.object(loco, "SetFsmId", side_effect=lambda fsm_id: sent_at.append(clock[0]) or 0)
+    step_thread = threading.current_thread()
 
     def slow_reply() -> tuple[int, str]:
-        time.sleep(0.05)
+        if threading.current_thread() is step_thread:
+            clock[0] += 0.05
         return 0, json.dumps({"data": loco.state})
 
     loco.reply = slow_reply
-    started = time.monotonic()
+    started = clock[0]
     assert not conn.ready()
-    returned = time.monotonic()
+    returned = clock[0]
     assert returned - started < 0.6
     assert len(sent_at) > 1
     assert returned - sent_at[-1] >= 0.05
