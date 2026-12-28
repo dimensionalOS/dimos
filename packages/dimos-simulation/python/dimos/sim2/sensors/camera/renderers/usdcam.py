@@ -39,6 +39,9 @@ from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+
+# A body's pose values (position, then orientation), the worker's POSE_WIDTH.
+POSE = slice(POSITION.start, ORIENTATION.stop)
 from dimos.utils.data import get_project_root, has_project_root
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
@@ -198,7 +201,7 @@ class UsdcamRenderer:
         request = {
             "cameras": [self._cameras[name] for name in camera_ids],
             "views": views,
-            "bodies": rows[:, :7].tolist(),
+            "bodies": rows[:, POSE].tolist(),
         }
         self._ask(request)
         return {name: (self._images[name].copy(), _NO_DEPTH) for name in camera_ids}
@@ -220,7 +223,7 @@ class UsdcamRenderer:
             self._order = np.array([index[name] for name in self._bodies], dtype=np.intp)
             self._layout = layout
         rows = body_rows(sample)[self._order]
-        if not np.isfinite(rows[:, :7]).all():
+        if not np.isfinite(rows[:, POSE]).all():
             raise ValueError("invalid body pose")
         return rows
 
@@ -283,7 +286,7 @@ class UsdcamRenderer:
             spec.referenceList.explicitItems = [pxr.Sdf.Reference(str(environment))]
         text = str(layer.ExportToString())
         # Named by content and written once, so usdcam's cache (keyed by each layer's size and time) stays valid.
-        digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+        digest = hashlib.sha256(text.encode()).hexdigest()
         directory = Path(tempfile.gettempdir()) / "dimos_sim2_usdcam"
         directory.mkdir(exist_ok=True)
         usd = directory / f"scene_{digest}.usda"
