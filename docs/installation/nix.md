@@ -8,13 +8,13 @@ cd dimos
 nix develop
 ```
 
-The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install the published package instead; the installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
+The installer offers to install Nix if needed and enables flakes for a new installation. It also works with an existing Nix installation that has flakes disabled, but running `nix develop` yourself afterwards needs `nix-command` and `flakes` enabled. Choose library mode to install dimOS 0.0.16.post1 from PyPI instead. The installer downloads the flake files into that project and writes a `.python-version` file that selects the shell's Python.
 
 Nix is an option for Arch Linux and other distributions whose package managers the installer does not handle. The Nix CI workflow runs this installer on Linux x86_64, Linux arm64 and macOS. Native Arch dependency installation through pacman is not implemented.
 
 On Ubuntu, prefer the [system-package path](/docs/installation/ubuntu.md), which is tested in CI. Nix libraries can conflict with PyPI wheels on Ubuntu 22.04.
 
-See [installer options](/docs/installation/index.md) and the [DDS guide](/docs/usage/transports/dds.md) for specialized setup.
+See [installer options](/docs/installation/index.md) and the [DDS guide](/packages/dimos-core/docs/usage/transports/dds.md) for specialized setup.
 
 ## Manual installation
 
@@ -27,7 +27,7 @@ nix develop
 dimos --help
 ```
 
-The shell has every extra on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (dimos with no extras) and `nix develop .#sim` (MuJoCo simulation).
+The shell has the application on CPU, plus the `tests` and `lint` groups. Other Nix shells: `nix develop .#core` (`dimos-core` alone) and `nix develop .#sim` (the Go2 with its MuJoCo simulation).
 
 For a library environment, download the shell definition instead of cloning. The shell provides the Python version named in `.python-version`.
 
@@ -44,6 +44,7 @@ nix develop
 export UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 uv venv --python "$(command -v python3)"
 source .venv/bin/activate
+# dimOS 0.0.16.post1, the last release that was one package
 uv pip install --torch-backend cpu 'dimos[base,unitree,sim,drone]'
 uv run dimos --help
 ```

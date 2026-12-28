@@ -45,9 +45,7 @@
 
           # the lock doesn't record sdists' build systems: setuptools for any built from an sdist
           withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
-          buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
-            dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
-          };
+          buildSystems = lib.genAttrs withSdist (_: { setuptools = [ ]; wheel = [ ]; });
           # every python dependency of a package, transitively, with those of the extras it asks for (torch -> cuda-toolkit[cudart] -> nvidia-cuda-runtime-cu12)
           pythonDepsOf = final: name:
             let
@@ -60,23 +58,27 @@
             in
             depsOf name [ ];
 
-          dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
-          lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
+          lock = builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"));
+          lockPackages = lock.package;
           lockNames = map (p: p.name) lockPackages;
           lockPackage = name: lib.findFirst (p: p.name == name) { } lockPackages;
 
           # wheels link libraries their python deps ship (e.g. torchvision -> torch/lib), outside nix's lib/
           depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             # only packages with native code get autoPatchelfHook, so only they have the function
-            preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
-              for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
-                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
-              done
-            '') (pythonDepsOf final name) + ''
-              for dir in $out/${python.sitePackages}/*/lib; do
-                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
-              done
-            fi
+            preFixup = (old.preFixup or "") + ''
+              if declare -F addAutoPatchelfSearchPath >/dev/null; then
+                # Keep the dependency paths in a file: large packages exceed Linux's
+                # per-environment-variable limit if the whole list is in preFixup.
+                while IFS= read -r site; do
+                  for dir in "$site"/*/lib "$site"/*/*/lib "$site"/*.libs; do
+                    if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+                  done
+                done < ${pkgs.writeText "${name}-python-sites" (lib.concatMapStrings (dep: "${final.${dep}}/${python.sitePackages}\n") (pythonDepsOf final name))}
+                for dir in $out/${python.sitePackages}/*/lib; do
+                  if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+                done
+              fi
             '';
           } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
             postFixup = (old.postFixup or "")
@@ -147,6 +149,20 @@
                 }
                 // pythonFixes name old));
 
+          # core is built from its own folder, and its build hook reads the message definitions next to it: put them where an sdist has them
+          coreMessages = final: prev: {
+            dimos-core = prev.dimos-core.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp -r ${workspaceRoot + "/packages/dimos-core/msgs"} msgs\n";
+            });
+          };
+
+          # robots is built from its own folder too, and its build hook copies the M20 controller's configuration out of the crate: put it where an sdist has it
+          robotsControllerConfig = final: prev: {
+            dimos-robots = prev.dimos-robots.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp ${workspaceRoot + "/packages/dimos-robots/crates/dimos-m20-controller/m20_controller.toml"} dimos/simulation/m20_policy_sim/m20_controller.toml\n";
+            });
+          };
+
           # the newest macOS a locked arm64 wheel targets (drake's is macosx_15_0): pyproject-nix skips wheels newer than the SDK
           # so the shell's minimum macOS rises with uv.lock: a locked macosx_26_0 wheel would make it need macOS 26
           newestMacos = lib.foldl' (latest: version: if lib.versionOlder latest version then version else latest) "11.0" (lib.concatMap (package:
@@ -155,38 +171,63 @@
           stdenv = if pkgs.stdenv.hostPlatform.isDarwin
             then pkgs.stdenv.override { targetPlatform = pkgs.stdenv.targetPlatform // { darwinSdkVersion = newestMacos; }; }
             else pkgs.stdenv;
+          # web is built from its own folder too, and its build hook puts the relay of the repository root into the wheel
+          webRelay = final: prev: {
+            dimos-web = prev.dimos-web.overrideAttrs (old: {
+              postPatch = (old.postPatch or "") + "cp -r ${workspaceRoot + "/web"} web\n";
+            });
+          };
+
           pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python stdenv; }).overrideScope (
             lib.composeManyExtensions [
               pyproject-build-systems.overlays.wheel
               lockOverlay
               fixups
+              coreMessages
+              webRelay
+              robotsControllerConfig
             ]
           );
 
+          # dimos-astar is compiled: an editable install would look for the extension in the checkout, where nothing builds it
+          # the root, `workspace`, is no package: it only names what the environment holds
+          editableMembers = lib.subtractLists [ "dimos-astar" "workspace" ] lock.manifest.members;
           # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
-          editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
-          editableSet = pythonSet.overrideScope editableOverlay;
+          editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; members = editableMembers; };
+          # these members build with hatchling, whose editable build imports editables
+          editablesOverlay = final: prev: lib.genAttrs editableMembers (name:
+            prev.${name}.overrideAttrs (old: {
+              nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { editables = [ ]; };
+            }));
+          # an editable member takes its requirements from its pyproject.toml, not from the lock. dimos-unitree caps
+          # opencv-python there, which the workspace overrides away: contrib holds the same cv2
+          opencvAlias = final: prev: { opencv-python = final.opencv-contrib-python; };
+          editableSet = pythonSet.overrideScope (lib.composeManyExtensions [ editableOverlay editablesOverlay opencvAlias ]);
         in
         {
-          inherit python pythonSet workspace;
+          inherit python pythonSet workspace lock;
 
-          # dimos installed into a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
-          env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = [ "sim" "cpu" ]; }).overrideAttrs (old: {
+          # every package but the models (PyTorch) and the viewer in a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
+          env = (pythonSet.mkVirtualEnv "dimos-env" cliSpec).overrideAttrs (old: {
             meta = (old.meta or { }) // { mainProgram = "dimos"; };
           });
+          go2Env = pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
 
-          # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
+          # a `nix develop` env from a spec ({ package = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
           devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
         };
-        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests + lint
+        # python envs for the dev shells: `nix develop` gets the application (on CPU) + tests + lint
         devEnvs = {
-          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" "lint" ]; };
-          core = py.devEnv "core" { dimos = [ ]; };
-          sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
+          default = py.devEnv "dev" { workspace = [ "tests" "lint" ]; app = [ "cpu" "scene" ]; };
+          core = py.devEnv "core" { dimos-core = [ ]; };
+          sim = py.devEnv "sim" go2Spec;
           go2 = py.devEnv "go2" go2Spec;
         };
-        # the `unitree` extra minus its `base` (agents, perception, rerun), small enough for the browser
-        go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
+        # the Go2 and the packages it requires, with ONNX Runtime for its simulated policy: no models, no rerun
+        # and no speech to text, small enough for the browser. The application would bring PyTorch
+        go2Spec = { dimos-unitree = [ "onnx" ]; };
+        # what `nix run .#dimos` lists and runs. The application is not in it: it requires the models
+        cliSpec = lib.genAttrs (lib.subtractLists [ "app" "workspace" "dimos-models" "dimos-visualization" ] py.lock.manifest.members) (_: [ ]) // go2Spec;
 
         # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each data archive is its own store path
         # archives: the sha256 of each archive's .tar.gz by its name; the first 32 digits are the hash in the code's get_data("<hash>/<name>")
@@ -349,8 +390,8 @@
           { vals.forPython=[ "open3d" ]; vals.ignoreMissingLibs=[ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ]; }
           # its py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
           { vals.forPython=[ "wasmtime" ]; vals.platformWheel=true; }
-          # setup.py otherwise expects web assets that a deno build makes outside nix
-          { vals.forPython=[ "dimos" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
+          # its build hook otherwise expects web assets that a deno build makes outside nix
+          { vals.forPython=[ "dimos-web" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
           # libraries loaded by name (ctypes), which nix can't see
           {
             vals.forPython=[ "soundfile" ];
@@ -436,8 +477,8 @@
           export UV_NO_SYNC=1
           # `uv run` uses the nix env instead of making an empty .venv
           export UV_PROJECT_ENVIRONMENT="${env}"
-          # dimos.msgs.raw is generated from dimos/messages, which setup.py does only when uv builds dimos
-          ${py.python}/bin/python "$PROJECT_ROOT/dimos/messages/generate_python.py" "$PROJECT_ROOT/dimos/msgs/raw" || echo "warning: could not generate dimos/msgs/raw" >&2
+          # dimos.msgs.raw is generated from packages/dimos-core/msgs, which the build hook does only when uv builds dimos-core
+          ${py.python}/bin/python "$PROJECT_ROOT/packages/dimos-core/python/dimos/messages/generate_python.py" "$PROJECT_ROOT/packages/dimos-core/python/dimos/msgs/raw" "$PROJECT_ROOT/packages/dimos-core/msgs" || echo "warning: could not generate dimos/msgs/raw" >&2
         '';
         shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
@@ -463,9 +504,8 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
-        # a dimos source checkout, not a library project that only downloaded this flake
-        isCheckout = builtins.pathExists ./pyproject.toml
-          && ((builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.name or null) == "dimos";
+        # a dimos source checkout, which has the packages, not a library project that only downloaded this flake
+        isCheckout = builtins.pathExists ./packages/dimos-core/python/pyproject.toml;
         devShell = env: pkgs.mkShell {
           # first, so its python wins over any a tool brings along
           buildInputs = [ env ] ++ devPackages;
@@ -473,9 +513,9 @@
         };
         devShells = {
           # basic shell (blends with your current environment)
-          # a library project (no dimos pyproject next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
+          # a library project (no dimos packages next to this flake, even with a uv.lock of its own) gets plain python, and uv makes its .venv
           default = devShell (if isCheckout then devEnvs.default else py.python);
-          # dimos with no extras, and nothing else but uv and git
+          # dimos-core alone, and nothing else but uv and git
           core = pkgs.mkShell {
             buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
             shellHook = pythonHook devEnvs.core;
@@ -546,7 +586,7 @@
         ## Local dev shell
         devShells = devShells;
 
-        ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
+        ## the packages without the models and the viewer, and their python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
@@ -570,10 +610,10 @@
           }}/bin/dimos-tests";
         };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
-        packages.sim = simApp { env = py.env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
+        packages.sim = simApp { env = py.go2Env; archives = { go2_sim = "f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c"; }; };
         ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
         packages.go2 = simApp {
-          env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec;
+          env = py.go2Env;
           archives = {
             mujoco_sim = "4232d61e4af19dee0c0e3a8f55f2c1b48b28a70f810ff17039876a48b999d6d2";
             mujoco_menagerie = "5d19265c8aefb6e80b92b803ae164f18d214b827f9f090436eccdf831c5db236";
