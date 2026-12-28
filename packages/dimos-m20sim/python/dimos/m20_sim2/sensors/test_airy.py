@@ -15,13 +15,16 @@
 """The Airy twin's scan pattern and returns."""
 
 import numpy as np
+import pytest
 
 from dimos.m20_sim2.sensors.airy import AiryReturns, AiryScan
 from dimos.simulation.sensors.airy import pattern as airy
 
+SWEEP_NS = 100_000_000
+
 
 def test_a_whole_sweep_is_every_beam_at_every_kept_step():
-    directions, offsets, channels = AiryScan(keep_every=5).rays(0, 100_000_000)
+    directions, offsets, channels = AiryScan(keep_every=5).rays(0, SWEEP_NS)
     assert len(directions) == airy.AZIMUTH_STEPS // 5 * airy.BEAMS
     assert np.allclose(np.linalg.norm(directions, axis=1), 1.0)
     assert offsets.min() >= 0 and offsets.max() < 100_000_000
@@ -43,3 +46,19 @@ def test_returns_drop_blind_far_and_grazing_hits():
     measured = returns.measure(ranges, cosine, rng)
     assert measured[0] < 0 and measured[2] < 0 and measured[3] < 0
     assert abs(measured[1] - 5.0) < 0.1
+
+
+def _azimuth_steps(scan: AiryScan, sweep: int) -> set[int]:
+    _, offsets, _ = scan.rays(sweep * SWEEP_NS, SWEEP_NS)
+    step_ns = SWEEP_NS / airy.AZIMUTH_STEPS
+    return {round(offset / step_ns) for offset in offsets}
+
+
+@pytest.mark.parametrize("keep_every", [2, 4, 5, 19, 20, 30])
+def test_decimated_sweeps_rotate_until_every_azimuth_is_cast(keep_every):
+    """Every 20th of 900 steps once cast the same rays each sweep; the kept steps now move each sweep, whatever divides 900."""
+    scan = AiryScan(keep_every=keep_every)
+    sweeps = [_azimuth_steps(scan, k) for k in range(keep_every)]
+    assert sweeps[0] != sweeps[1]
+    assert set().union(*sweeps) == set(range(airy.AZIMUTH_STEPS))
+    assert all(len(s) <= -(-airy.AZIMUTH_STEPS // keep_every) for s in sweeps)

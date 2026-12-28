@@ -58,7 +58,6 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.visualization.vis_module import vis_module
 
 # What the M20's twins take and publish under the names the real M20's modules use, outside its spawn point's namespace.
@@ -102,7 +101,6 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
             excluded_links=_m20_links(spawn),
             # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
             motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
-            raycaster=MujocoRaycaster,
         ).remappings(
             [
                 (M20AirySim, "imu", "lidar_imu"),
@@ -201,10 +199,10 @@ def m20_sim_dim_slam(
 def _slam(spawn: Mount) -> ChoiceAtom:
     """What estimates map -> base_link: the body's true pose (SimSlam) or dimSLAM on the Airy twins."""
     lidar_frames = tuple(f"{spawn.name}/{m.name}/lidar/lidar_link" for m in LIDAR_MOUNTS)
-    # simslam (default): DimSlam's outputs from the body's true pose; dimslam: dimSLAM on the Airy twins
+    # dimslam (default): dimSLAM on the Airy twins; simslam: DimSlam's outputs from the body's true pose
     return ChoiceAtom(
         name="M20Slam",
-        default="simslam",
+        default="dimslam",
         choices={
             "simslam": SimSlam.blueprint(map_prim=f"{spawn.frame}/{M20_TOP}").remappings(
                 [(SimSlam, "odometry", "slam_odom"), (SimSlam, "lidar", "lidar")]

@@ -27,6 +27,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -46,9 +47,9 @@ AIRY_IMU_HZ = 200.0
 
 @dataclass(frozen=True)
 class AiryScan:
-    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step."""
+    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step, the kept steps shifted by one each sweep, so any keep_every covers every azimuth within keep_every sweeps."""
 
-    keep_every: int = 5
+    keep_every: int
 
     def rays(
         self, start_ns: int, duration_ns: int
@@ -58,7 +59,8 @@ class AiryScan:
         step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
         first = int(np.ceil(start_ns / step_ns))
         steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
-        steps = steps[steps % self.keep_every == 0]
+        sweep, step = np.divmod(steps, airy.AZIMUTH_STEPS)
+        steps = steps[(step + sweep) % self.keep_every == 0]
         k = (steps[:, None] * airy.BEAMS + np.arange(airy.BEAMS)).ravel()
         directions = _directions(k)
         offsets = (np.repeat(steps, airy.BEAMS) * step_ns - start_ns).astype(np.int64)
@@ -130,8 +132,8 @@ def airy_lidar(
 class M20AirySimConfig(LidarModuleConfig):
     """Its sensor is the Airy (airy_lidar), from these fields when none is given."""
 
-    # Every keep_every-th azimuth step is cast (19 of 900: 4.5k rays a sweep, which MuJoCo casts within the Airy's 10 Hz; 19 does not divide 900, so the sweeps walk round the azimuths and the map fills in).
-    keep_every: int = Field(default=19, ge=1)
+    # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
+    keep_every: int = Field(default=2, ge=1)
     # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
     excluded_links: tuple[str, ...] = ()
     # The rate the body's pose is taken at within a sweep (s^-1).
@@ -140,6 +142,8 @@ class M20AirySimConfig(LidarModuleConfig):
     @model_validator(mode="before")
     @classmethod
     def describe_airy(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "raycaster" not in data:
+            data = {**data, "raycaster": RaySceneRaycaster}
         if isinstance(data, dict) and "sensor" not in data:
             fields = cls.model_fields
             sensor = airy_lidar(
