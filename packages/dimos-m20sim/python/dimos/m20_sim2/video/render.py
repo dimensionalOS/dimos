@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 import av
-import matplotlib
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -99,16 +98,24 @@ def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -
     """``lines`` at the frame's top left, white with a dark outline, each 1/caption_lines of its height."""
     from PIL import Image, ImageDraw, ImageFont
 
-    if not Path(config.caption_font).is_file():
+    if config.caption_font and not Path(config.caption_font).is_file():
         raise FileNotFoundError(
-            f"caption font {config.caption_font} not found: give --caption-font a TrueType font"
+            f"caption font {config.caption_font} not found: give --caption-font a TrueType font, or none for Pillow's own"
         )
+
+    def load(size: int) -> ImageFont.FreeTypeFont:
+        if config.caption_font:
+            return ImageFont.truetype(config.caption_font, size=size)
+        font = ImageFont.load_default(size=size)
+        assert isinstance(font, ImageFont.FreeTypeFont)
+        return font
+
     line = round(frame.shape[0] / config.caption_lines)
     # The font size whose text (capitals and descenders, "Mg") fills a line less its spacing.
-    probe = ImageFont.truetype(config.caption_font, size=line)
+    probe = load(line)
     _, top, _, bottom = probe.getbbox("Mg")
     size = max(1, round(line * line / ((bottom - top) * config.caption_line_spacing)))
-    font = ImageFont.truetype(config.caption_font, size=size)
+    font = load(size)
     image = Image.fromarray(frame)
     draw = ImageDraw.Draw(image)
     for k, text in enumerate(lines):
@@ -181,12 +188,9 @@ class RenderConfig(BaseModel):
     caption_outline: float = Field(
         default=0.08, description="the caption's dark outline width, as a share of its font size"
     )
-    # A clean sans: matplotlib's bundled DejaVu Sans, as dimos-core already depends on matplotlib.
+    # A TrueType file for a different look; empty is Pillow's built-in scalable sans (Aileron).
     caption_font: str = Field(
-        default_factory=lambda: str(
-            Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
-        ),
-        description="the caption's TrueType font file",
+        default="", description="the caption's TrueType font file (empty: Pillow's built-in sans)"
     )
     # libx264's quality (constant rate factor; lower is better and bigger).
     crf: int = Field(
