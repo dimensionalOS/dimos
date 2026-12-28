@@ -28,7 +28,7 @@ from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 
 logger = setup_logger()
 
@@ -44,7 +44,10 @@ def hardware_file_topics(namespace: str) -> tuple[str, str]:
 def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
     """Each file a layer names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
     pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a provided layer", None)
+    return _declared_in(pxr, layer_from(pxr, usd, "a provided layer", None), resolve)
+
+
+def _declared_in(pxr: Pxr, layer: Layer, resolve: Callable[[str], str]) -> dict[str, str | None]:
     by_prim: dict[str, set[str]] = {}
 
     def record(asset: str, where: str, required: bool) -> None:
@@ -254,13 +257,13 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
         return {}
     directory = posixpath.dirname(uri)
     named: dict[str, str | None] = {}
-    # Through pxr, since a layer may be a binary crate (.usd, .usdc) rather than text.
-    layer = str(pxr.Sdf.Layer.OpenAsAnonymous(str(stored)).ExportToString())
+    # Read as it is stored (a binary crate stays one): as text, a scene's 188 MB crate takes minutes to export and parse again.
+    layer = pxr.Sdf.Layer.OpenAsAnonymous(str(stored))
 
     def reached_by(name: str) -> str:
         return posixpath.normpath(posixpath.join(directory, name))
 
-    for name, sha256 in declared_hashes(layer, reached_by).items():
+    for name, sha256 in _declared_in(pxr, layer, reached_by).items():
         reached = reached_by(name)
         # Only a uri inside the module: not absolute, and never stepping up with ``..``.
         if not reached or reached.startswith("/") or ".." in reached.split("/"):
