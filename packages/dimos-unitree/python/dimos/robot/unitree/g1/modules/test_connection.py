@@ -294,16 +294,39 @@ def test_refused_step_leaves_a_pending_damp_running(
 ) -> None:
     monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.02)
     conn, loco = connect(LocoState.WALKING, transition_timeout_s=5.0)
-    loco.busy = 1
+    # Drops every request until ready() is refused, so no damp retry can land before it.
+    loco.busy = 10_000
     set_fsm_id = mocker.spy(loco, "SetFsmId")
     results: list[bool] = []
     step = threading.Thread(target=lambda: results.append(conn.damp()))
     step.start()
     wait_until(lambda: set_fsm_id.call_count > 0, timeout=2.0, interval=0.01)
     assert not conn.ready()
+    loco.busy = 0
     step.join(timeout=2.0)
     assert results == [True]
     assert conn.get_state() == "DAMP"
+
+
+def test_velocity_is_dropped_as_soon_as_stop_starts(connect: Connect) -> None:
+    conn, loco = connect(LocoState.WALKING)
+    query_held = threading.Event()
+    release = threading.Event()
+
+    def held_query() -> tuple[int, str]:
+        query_held.set()
+        release.wait(timeout=5.0)
+        return 0, json.dumps({"data": int(LocoState.WALKING)})
+
+    loco.reply = held_query
+    wait_until(query_held.is_set, timeout=2.0, interval=0.01)
+    stopping = threading.Thread(target=conn.stop)
+    stopping.start()
+    wait_until(conn._stop_event.is_set, timeout=2.0, interval=0.01)
+    _drive(conn, FORWARD)
+    release.set()
+    stopping.join(timeout=5.0)
+    assert loco.moving_calls() == []
 
 
 def test_no_step_is_sent_after_stop(connect: Connect, mocker: MockerFixture) -> None:

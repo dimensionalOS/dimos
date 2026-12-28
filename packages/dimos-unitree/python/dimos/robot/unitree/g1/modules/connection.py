@@ -160,11 +160,14 @@ class G1Connection(ConnectionModule):
 
     @rpc
     def stop(self) -> None:
-        with self._fsm_lock:
-            self._stop_event.set()
+        # Velocity is dropped from here on, so nothing below can keep the robot moving.
+        self._stop_event.set()
         for thread in self._threads:
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         self._threads = []
+        # Waits out a mode request already being sent. Later ones see the stop event.
+        with self._fsm_lock:
+            pass
         super().stop()
 
     def connect(self) -> None:
@@ -229,6 +232,9 @@ class G1Connection(ConnectionModule):
 
     def write(self, values: Values) -> None:
         vx, vy, wz = (values.get(f"{joint}/{Interface.VELOCITY}", 0.0) for joint in G1_BASE_JOINTS)
+        if self._stop_event.is_set():
+            self._report("velocity dropped: the connection is stopping", rejection=True)
+            return
         with self._state_lock:
             state = self._state
             if time.monotonic() - self._state_at > self.config.state_max_age_s:
