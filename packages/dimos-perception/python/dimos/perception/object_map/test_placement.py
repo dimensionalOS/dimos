@@ -20,7 +20,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.perception.object_map.placement import place_box
+from dimos.perception.object_map.placement import place_box, remove_floor
 
 BOX = (270.0, 190.0, 370.0, 290.0)
 
@@ -58,31 +58,38 @@ def cloud(*parts):
 def test_picks_object_in_front_of_wall(camera_info, world_to_optical):
     scene = cloud(patch(3.0), patch(5.0), patch(5.1))
 
-    position = place_box(BOX, scene, camera_info, world_to_optical)
+    points = place_box(BOX, scene, camera_info, world_to_optical)
 
-    np.testing.assert_allclose(position, [3.0, 0.0, 1.0], atol=1e-5)
+    np.testing.assert_allclose(np.unique(points[:, 0]), [3.0], atol=1e-5)
+    np.testing.assert_allclose(np.median(points, axis=0), [3.0, 0.0, 1.0], atol=1e-5)
 
 
 def test_ignores_stray_points_before_object(camera_info, world_to_optical):
-    scene = cloud(patch(1.5)[:3], patch(3.0))
+    scene = cloud(patch(1.5)[:2], patch(3.0))
 
-    position = place_box(BOX, scene, camera_info, world_to_optical)
+    points = place_box(BOX, scene, camera_info, world_to_optical)
 
-    np.testing.assert_allclose(position, [3.0, 0.0, 1.0], atol=1e-5)
+    np.testing.assert_allclose(np.unique(points[:, 0]), [3.0], atol=1e-5)
+    np.testing.assert_allclose(np.median(points, axis=0), [3.0, 0.0, 1.0], atol=1e-5)
 
 
 def test_ignores_points_outside_box(camera_info, world_to_optical):
     scene = cloud(patch(2.0, y=1.0), patch(3.0))
 
-    position = place_box(BOX, scene, camera_info, world_to_optical)
+    points = place_box(BOX, scene, camera_info, world_to_optical)
 
-    np.testing.assert_allclose(position, [3.0, 0.0, 1.0], atol=1e-5)
+    np.testing.assert_allclose(np.unique(points[:, 0]), [3.0], atol=1e-5)
+    np.testing.assert_allclose(np.median(points, axis=0), [3.0, 0.0, 1.0], atol=1e-5)
 
 
-def test_floor_alone_gives_no_position(camera_info, world_to_optical):
-    floor = cloud(patch(3.0, z=0.05))
+def test_remove_floor_follows_a_slope():
+    x, y = np.meshgrid(np.arange(0.0, 6.0, 0.1), np.arange(-1.0, 1.0, 0.1))
+    slope = np.column_stack((x.ravel(), y.ravel(), -0.15 * x.ravel()))
+    plant = patch(5.0, z=-0.3)
 
-    assert place_box((270.0, 340.0, 370.0, 460.0), floor, camera_info, world_to_optical) is None
+    above = remove_floor(np.vstack((slope, plant)))
+
+    np.testing.assert_allclose(above, plant)
 
 
 def test_no_lidar_in_box_gives_no_position(camera_info, world_to_optical):

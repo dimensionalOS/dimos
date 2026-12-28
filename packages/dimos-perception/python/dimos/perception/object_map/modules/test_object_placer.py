@@ -1,0 +1,146 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import numpy as np
+import pytest
+
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseArray import PoseArray
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Header import Header
+from dimos.perception.detection.detectors.base import Detector
+from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
+from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
+from dimos.perception.object_map.modules.object_placer import ObjectPlacer
+from dimos.protocol.tf.tf import MultiTBuffer
+
+
+class FakeDetector(Detector):
+    """Always sees a chair and a person."""
+
+    def process_image(self, image):
+        detections = [
+            Detection2DBBox(
+                bbox=(270.0, 190.0, 370.0, 290.0),
+                track_id=-1,
+                class_id=0,
+                confidence=0.9,
+                name=name,
+                ts=image.ts,
+                image=image,
+            )
+            for name in ("chair", "person")
+        ]
+        return ImageDetections2D(image=image, detections=detections)
+
+
+@pytest.fixture
+def placer():
+    module = ObjectPlacer(
+        camera_info=CameraInfo(
+            width=640, height=480, K=[500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0]
+        ),
+        detector=FakeDetector,
+    )
+    yield module
+    module.stop()
+
+
+@pytest.fixture
+def publish(placer, mocker):
+    """Starts the placer with the camera 1 m up, facing x."""
+    for stream in (placer.lidar, placer.color_image, placer.pgo_keyframes):
+        mocker.patch.object(stream, "subscribe", return_value=lambda: None)
+    poses = MultiTBuffer()
+    mocker.patch.object(ObjectPlacer, "tfbuffer", poses)
+    placer.start()
+    for ts in (9.9, 10.0, 10.1):
+        poses.receive_transform(
+            Transform(
+                translation=Vector3(0.0, 0.0, 1.0),
+                rotation=Quaternion(-0.5, 0.5, -0.5, 0.5),
+                frame_id="world",
+                child_frame_id="camera_optical",
+                ts=ts,
+            )
+        )
+    return mocker.patch.object(placer.placed_objects, "publish")
+
+
+def photo(ts):
+    return Image(np.zeros((480, 640, 3), dtype=np.uint8), ts=ts)
+
+
+def chair_scan(ts, x=3.0):
+    """A chair standing on a floor."""
+    offsets = np.linspace(-0.1, 0.1, 5)
+    chair = [(x, y, 1.0 + z) for y in offsets for z in offsets]
+    return PointCloud2.from_numpy(np.array([*chair, (x, 0.0, 0.0)]), frame_id="world", timestamp=ts)
+
+
+def published(publish):
+    return publish.call_args.args[0].to_json()
+
+
+async def test_chair_is_placed_right_away(placer, publish):
+    placer._on_lidar(chair_scan(10.0))
+
+    await placer.handle_color_image(photo(10.0))
+    assert published(publish) == []
+    await placer.handle_color_image(photo(10.1))
+
+    [placed] = published(publish)
+    assert placed["label"] == "chair id=0"
+    assert placed["position"] == pytest.approx({"x": 3.0, "y": 0.0, "z": 1.0}, abs=0.05)
+
+
+async def test_chair_is_placed_once_lidar_reaches_it(placer, publish):
+    placer._on_lidar(chair_scan(10.0, x=-5.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+    assert published(publish) == []
+
+    placer._on_lidar(chair_scan(12.0))
+
+    assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
+
+
+async def test_stops_retrying_after_four_seconds(placer, publish):
+    placer._on_lidar(chair_scan(10.0, x=-5.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+    placer._on_lidar(chair_scan(14.5, x=-5.0))
+
+    placer._on_lidar(chair_scan(15.0))
+
+    assert published(publish) == []
+
+
+async def test_chair_follows_loop_closure(placer, publish):
+    placer._on_keyframes(PoseArray(Header(9.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_lidar(chair_scan(10.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    placer._on_keyframes(
+        PoseArray(Header(11.0, "world"), [Pose(0.0, 0.5, 0.0), Pose(4.0, 0.0, 0.0)])
+    )
+
+    [placed] = published(publish)
+    assert placed["position"] == pytest.approx({"x": 3.0, "y": 0.5, "z": 1.0}, abs=0.05)

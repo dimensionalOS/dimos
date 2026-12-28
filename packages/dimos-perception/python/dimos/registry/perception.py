@@ -26,6 +26,7 @@ all_modules: dict[str, str] = {
     "marker-detection-stream-module": "dimos.perception.fiducial.marker_detection_stream_module.MarkerDetectionStreamModule",
     "marker-tf-module": "dimos.perception.fiducial.marker_tf_module.MarkerTfModule",
     "object-db-module": "dimos.perception.experimental.moduleDB.ObjectDBModule",
+    "object-placer": "dimos.perception.object_map.modules.object_placer.ObjectPlacer",
     "object-tracker2-d": "dimos.perception.experimental.object_tracker_2d.ObjectTracker2D",
     "object-tracking": "dimos.perception.experimental.object_tracker.ObjectTracking",
     "perceive-loop-skill": "dimos.perception.experimental.perceive_loop_skill.PerceiveLoopSkill",

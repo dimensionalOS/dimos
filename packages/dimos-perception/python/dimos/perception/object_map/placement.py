@@ -14,6 +14,7 @@
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.ndimage import minimum_filter
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -22,11 +23,24 @@ from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
 
 BoundingBox = tuple[float, float, float, float]
 
+FLOOR_CELL = 0.5  # meters
 FLOOR_HEIGHT = 0.2  # meters
-BOX_FRACTION = 0.8
+BOX_FRACTION = 0.9
 MIN_POINTS = 8
-SURFACE_DEPTH = 0.3  # meters
+MIN_SHARE = 0.1
 OBJECT_DEPTH = 0.5  # meters
+
+
+def remove_floor(points: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Keep points well above the floor near them."""
+    cells = np.floor(points[:, :2] / FLOOR_CELL).astype(int)
+    cells -= cells.min(axis=0)
+    column, row = cells.T
+    lowest = np.full(cells.max(axis=0) + 1, np.inf)
+    np.minimum.at(lowest, (column, row), points[:, 2])
+    floor = minimum_filter(lowest, size=3, mode="nearest")
+    above: NDArray[np.float64] = points[points[:, 2] > floor[column, row] + FLOOR_HEIGHT]
+    return above
 
 
 def place_box(
@@ -35,22 +49,18 @@ def place_box(
     camera_info: CameraInfo,
     world_to_optical: Transform,
 ) -> NDArray[np.float64] | None:
-    """World position of the boxed object."""
+    """Lidar points on the boxed object. The cloud has no floor."""
     points, pixels = Detection3DPC.project_cloud(cloud, camera_info, world_to_optical)
-    keep = _inside_box(pixels, box) & (points[:, 2] > FLOOR_HEIGHT)
-    points = points[keep]
+    points = points[_inside_box(pixels, box)]
     if len(points) < MIN_POINTS:
         return None
 
     camera = world_to_optical.inverse().translation.to_numpy()
     distances = np.linalg.norm(points - camera, axis=1)
     front = _nearest_surface(distances)
-    if front is None:
-        return None
-
     on_object = (distances >= front) & (distances < front + OBJECT_DEPTH)
-    position: NDArray[np.float64] = np.median(points[on_object], axis=0)
-    return position
+    object_points: NDArray[np.float64] = points[on_object]
+    return object_points
 
 
 def _inside_box(pixels: NDArray[np.float64], box: BoundingBox) -> NDArray[np.bool_]:
@@ -62,9 +72,9 @@ def _inside_box(pixels: NDArray[np.float64], box: BoundingBox) -> NDArray[np.boo
     return inside
 
 
-def _nearest_surface(distances: NDArray[np.float64]) -> float | None:
-    """Closest distance where enough points sit together."""
+def _nearest_surface(distances: NDArray[np.float64]) -> float:
+    """Closest distance with enough points behind it."""
     ordered = np.sort(distances)
-    spread = ordered[MIN_POINTS - 1 :] - ordered[: len(ordered) - MIN_POINTS + 1]
-    solid = np.flatnonzero(spread < SURFACE_DEPTH)
-    return float(ordered[solid[0]]) if len(solid) else None
+    ends = np.searchsorted(ordered, ordered + OBJECT_DEPTH)
+    counts = ends - np.arange(len(ordered))
+    return float(ordered[np.argmax(counts >= MIN_SHARE * len(ordered))])
