@@ -55,7 +55,9 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
     imu = SimImuModule.attach(SensorScene.mounts.imu, sensor=ImuConfig("imu")).remappings(
         [(SimImuModule, "imu", "imu")]
     )
-    camera = SimCameraModule.attach(SensorScene.mounts.camera, sensor=CameraConfig("camera"))
+    camera = SimCameraModule.attach(
+        SensorScene.mounts.camera, sensor=CameraConfig("camera_optical", mount_axes="ros")
+    )
     lidar = SimLidarModule.attach(
         SensorScene.mounts.lidar, sensor=LidarConfig("lidar"), raycaster=MujocoRaycaster
     )

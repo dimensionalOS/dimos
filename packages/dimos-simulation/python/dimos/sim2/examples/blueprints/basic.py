@@ -29,7 +29,9 @@ from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 
 _camera = SimCameraModule.attach(
-    BasicScene.mounts.camera_mount, instance_name="camera", sensor=CameraConfig("camera")
+    BasicScene.mounts.camera_mount,
+    instance_name="camera",
+    sensor=CameraConfig("camera_optical", mount_axes="ros"),
 )
 _lidar = SimLidarModule.attach(
     BasicScene.mounts.lidar_mount,

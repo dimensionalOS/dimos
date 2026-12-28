@@ -77,7 +77,7 @@ class _NativeMujocoRenderer:
     def __init__(self) -> None:
         self._cameras: dict[str, CameraConfig] = {}
         self._camera_ids: dict[str, int] = {}
-        self._sites: dict[str, int] = {}
+        self._views: dict[str, tuple[str | None, NDArray[np.float64]]] = {}
         self._context: Any = None
         self._scene: Any = None
         self._targets: dict[str, Any] = {}
@@ -118,15 +118,7 @@ class _NativeMujocoRenderer:
         self.geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         self.geometry.select_surfaces()
         normalize_legacy_lights(self.geometry.model)
-        # A mounted camera can expose its optical frame below its rigid housing.
-        # The authored offset is a site, never another dynamics coordinate.
-        self._sites = {}
-        for camera in cameras:
-            if camera.frame_id not in self.geometry.body_ids:
-                try:
-                    self._sites[camera.frame_id] = self.geometry.model.site(camera.frame_id).id
-                except KeyError as exc:
-                    raise ValueError("camera frames must exist in the composed USD scene") from exc
+        self._views = {c.frame_id: self._camera_view(scene, c) for c in cameras}
         # MuJoCo scales clipping by the scene extent; keep a 1 cm near plane.
         self.geometry.model.vis.map.znear = 0.01 / self.geometry.model.stat.extent
         self._cameras = {c.frame_id: c for c in cameras}
@@ -135,21 +127,27 @@ class _NativeMujocoRenderer:
             for i, c in enumerate(cameras)
         }
 
+    def _camera_view(
+        self, scene: UsdModel, camera: CameraConfig
+    ) -> tuple[str | None, NDArray[np.float64]]:
+        """The body ``camera`` rides (None: the world) and its USD Camera prim's pose in it; a renderer that places its views by hand overrides this."""
+        return _camera_prim_mount(scene, camera, self.geometry.body_ids)
+
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
+        model, data = self.geometry.model, self.geometry.data
         for name in camera_ids:
-            model, data = self.geometry.model, self.geometry.data
+            body, offset = self._views[name]
+            world = np.eye(4)
+            if body is not None:
+                index = model.body(body).id
+                world[:3, :3] = data.xmat[index].reshape(3, 3)
+                world[:3, 3] = data.xpos[index]
+            view = world @ offset
+            # A MuJoCo camera looks down -Z with +Y up, as a USD Camera prim does.
             camera = self._camera_ids[name]
-            if name in self._sites:
-                site = self._sites[name]
-                position, axes = data.site_xpos[site], data.site_xmat[site]
-            else:
-                body = model.body(name).id
-                position, axes = data.xpos[body], data.xmat[body]
-            model.cam_pos[camera] = position
-            model.cam_quat[camera] = Rotation.from_matrix(
-                axes.reshape(3, 3) @ np.diag([1, -1, -1])
-            ).as_quat(scalar_first=True)
+            model.cam_pos[camera] = view[:3, 3]
+            model.cam_quat[camera] = Rotation.from_matrix(view[:3, :3]).as_quat(scalar_first=True)
         mujoco.mj_camlight(self.geometry.model, self.geometry.data)
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
@@ -270,6 +268,40 @@ class _NativeMujocoRenderer:
         self._rects.clear()
         self._atlases.clear()
         self._cameras.clear()
+
+
+def _camera_prim_mount(
+    scene: UsdModel, camera: CameraConfig, bodies: tuple[str, ...]
+) -> tuple[str | None, NDArray[np.float64]]:
+    """The body ``camera``'s USD Camera prim rides (None: the world) and the prim's fixed pose in it."""
+    pxr = load_pxr()
+    root = scene.source_path.parent if scene.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera prims", root))
+    frames = world_frame_prims(stage)
+    names = {path: frame for frame, path in frames.items()}
+    path = frames.get(camera.usd_frame_id)
+    prim = stage.GetPrimAtPath("/" + path) if path else None
+    if not prim or not prim.IsA(pxr.UsdGeom.Camera):
+        raise ValueError(
+            f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not a "
+            f"USD Camera prim of the composed scene"
+        )
+    transforms = pxr.UsdGeom.XformCache()
+
+    def world(p: Any) -> NDArray[np.float64]:
+        # Gf is row-vector; a scaled ancestor leaves only its rotation.
+        matrix = np.array(transforms.GetLocalToWorldTransform(p), dtype=float).T
+        u, _, vt = np.linalg.svd(matrix[:3, :3])
+        matrix[:3, :3] = u @ vt
+        return matrix
+
+    carrier = prim
+    while carrier and not carrier.IsPseudoRoot():
+        body = names.get(str(carrier.GetPath())[1:])
+        if body in bodies:
+            return body, np.linalg.inv(world(carrier)) @ world(prim)
+        carrier = carrier.GetParent()
+    return None, world(prim)
 
 
 def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
