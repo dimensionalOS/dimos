@@ -3472,7 +3472,6 @@ name = "dimos-sim2-usdcam"
 version = "0.1.0"
 dependencies = [
  "libc",
- "memmap2",
  "serde",
  "serde_json",
  "usdcam",

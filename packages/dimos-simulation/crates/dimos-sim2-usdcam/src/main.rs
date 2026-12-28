@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -81,7 +82,7 @@ struct Worker {
     renderers: Vec<Renderer>,
     cameras: Vec<Camera>,
     bodies: usize,
-    pixels: memmap2::MmapMut,
+    pixels: File,
 }
 
 fn open(load: Load, pixels: File) -> Result<Worker, String> {
@@ -128,15 +129,15 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         };
         renderers.push(renderer);
     }
-    // SAFETY: the pixel file is the parent's, which neither truncates it nor reads a camera's pixels until this process answers.
-    let pixels =
-        unsafe { memmap2::MmapMut::map_mut(&pixels) }.map_err(|e| format!("pixel file: {e}"))?;
+    let length = pixels
+        .metadata()
+        .map_err(|e| format!("pixel file: {e}"))?
+        .len();
     for camera in &load.cameras {
-        let end = camera.offset + (camera.width * camera.height * 3) as usize;
-        if end > pixels.len() {
+        let end = camera.offset as u64 + u64::from(camera.width * camera.height * 3);
+        if end > length {
             return Err(format!(
-                "a camera's pixels end at {end}, past the pixel file's {} bytes",
-                pixels.len()
+                "a camera's pixels end at {end}, past the pixel file's {length} bytes"
             ));
         }
     }
@@ -196,7 +197,10 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
                 rgb.len()
             ));
         }
-        worker.pixels[c.offset..c.offset + size].copy_from_slice(&rgb);
+        worker
+            .pixels
+            .write_all_at(&rgb, c.offset as u64)
+            .map_err(|e| format!("camera {camera}'s pixels: {e}"))?;
     }
     Ok(())
 }
