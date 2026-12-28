@@ -23,7 +23,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY
+from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY, MIN_COS_INCIDENCE
 
 
 class Raycaster(Protocol):
@@ -56,7 +56,7 @@ class ReturnModel:
     incidence_deg: tuple[float, ...]
     incidence_p_return: tuple[float, ...]
     # The grazing incidence cosine below which the range noise stops growing (it would grow without bound at 90 degrees).
-    min_cos_incidence: float = 0.05
+    min_cos_incidence: float = MIN_COS_INCIDENCE
     # The detection range (m) on a target of reference_reflectivity; None: every target is seen out to max_range.
     reference_range_m: float | None = None
     reference_reflectivity: float = DATASHEET_REFLECTIVITY

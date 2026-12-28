@@ -152,6 +152,25 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
     assert requests()[-1]["usd"] == usd
 
 
+def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path, stub_worker):
+    pxr = load_pxr()
+    make, requests = stub_worker
+    with pytest.raises(ValueError, match="RenderSettings"):
+        make(bake=True).load(world, (COLOR,))
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    looked = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
+        '    def RenderSettings "look" {\n        custom float dimos:look:ao = 0.5\n    }\n}\n'
+    )
+    make(bake=True, cache_max_gb=16).load(looked, (COLOR,))
+    stage = pxr.Usd.Stage.Open(requests()[-1]["usd"])
+    look = stage.GetPrimAtPath("/world/look")
+    assert look.GetAttribute("dimos:look:bake").Get() is True
+    assert look.GetAttribute("dimos:look:ao").Get() == pytest.approx(0.5)
+
+
 # A lit floor, a red box on a moving body and a camera on a fixed post looking at it.
 _STAGE = """#usda 1.0
 (
