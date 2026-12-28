@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 import math
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
 from dimos.m20_sim2.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
-from dimos.m20_sim2.scenes.aic_loop import AicLoop
+from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.sensors.airy import M20AirySim, airy_lidar
 from dimos.m20_sim2.sensors.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
 from dimos.m20_sim2.sensors.yesense import M20YesenseImuSim, yesense_imu
@@ -56,6 +57,7 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.visualization.vis_module import vis_module
 
@@ -74,7 +76,11 @@ ROBOT_STREAMS = frozenset(
     }
 )
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
-CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
+# Each camera's topic (the real one's) and the optical frame it is mounted on.
+CAMERA_MOUNTS = {
+    "front_camera": M20_MOUNTS.front_camera_optical,
+    "rear_camera": M20_MOUNTS.rear_camera_optical,
+}
 # Every 19th azimuth step (4.5k rays a sweep; MuJoCo cast every 5th, 17k, in 0.18 s, under the Airy's 10 Hz): 19 does not divide the sweep's 900 steps, so each sweep keeps other azimuths and the map fills in within 19 sweeps.
 AIRY_KEEP_EVERY = 19
 # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
@@ -115,9 +121,12 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     )
 
 
-def m20_cameras(spawn: Mount) -> Blueprint:
-    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
-    raws = {mount.name: f"_{mount.name}_raw" for mount in CAMERA_MOUNTS}
+def m20_cameras(spawn: Mount, environment: str | None = None) -> MetaBlueprint:
+    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
+    raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
+    names = tuple(
+        f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
+    )
     cameras = autoconnect(
         *(
             on_mount(
@@ -125,14 +134,14 @@ def m20_cameras(spawn: Mount) -> Blueprint:
                     attached_to=mount.name, sensor=m20_camera(*CAMERA_SIZE, CAMERA_HZ)
                 ).remappings(
                     [
-                        (M20CameraSim, "color_image", raws[mount.name]),
-                        (M20CameraSim, "camera_info", f"{mount.name}_info"),
+                        (M20CameraSim, "color_image", raws[topic]),
+                        (M20CameraSim, "camera_info", f"{topic}_info"),
                     ]
                 ),
                 mount,
-                shared={raws[mount.name], f"{mount.name}_info"},
+                shared={raws[topic], f"{topic}_info"},
             )
-            for mount in CAMERA_MOUNTS
+            for topic, mount in CAMERA_MOUNTS.items()
         )
     )
     return autoconnect(
@@ -141,11 +150,15 @@ def m20_cameras(spawn: Mount) -> Blueprint:
             spawn,
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
-        CameraRenderModule.blueprint(
-            renderer=MujocoRenderer,
-            cameras=tuple(
-                f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS
-            ),
+        ChoiceAtom(
+            name="CameraRenderer",
+            default="usdcam",
+            choices={
+                "usdcam": CameraRenderModule.blueprint(
+                    renderer=partial(UsdcamRenderer, environment=environment), cameras=names
+                ),
+                "mujoco": CameraRenderModule.blueprint(renderer=MujocoRenderer, cameras=names),
+            },
         ),
         *(
             M20H264EncoderSim.blueprint(instance_name=f"{name}_encoder").remappings(
@@ -339,8 +352,9 @@ def m20_sim2_in(
     premap: str | None = None,
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
+    camera_environment: str | None = None,
 ) -> Blueprint:
-    """The M20's twins on ``spawn`` in ``scene`` (whose root frame is ``world_frame``) with the robot's navigation stack, its patrol choice and, with ``premap``, relocalization."""
+    """The M20's twins on ``spawn`` in ``scene`` (whose root frame is ``world_frame``) with the robot's navigation stack, its patrol choice and, with ``premap``, relocalization. The usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
     return autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         scene,
@@ -349,7 +363,7 @@ def m20_sim2_in(
         ChoiceAtom(
             name="RobotCameras",
             default="on" if cameras else "off",
-            choices={"on": m20_cameras(spawn), "off": autoconnect()},
+            choices={"on": m20_cameras(spawn, camera_environment), "off": autoconnect()},
         ),
         m20_sim_nav_stack(
             world_frame=world_frame,
@@ -381,6 +395,7 @@ m20_sim2 = autoconnect(
         AicLoop.blueprint(instance_name="scene"),
         AicLoop.mounts.robot_open,
         world_frame="dimpi5_loop",
+        camera_environment=str(AIC_LOOP_LOOKS),
     )
 )
 
@@ -391,6 +406,7 @@ m20_sim2_premap = autoconnect(
         AicLoop.mounts.robot_open,
         world_frame="dimpi5_loop",
         premap=AIC_PREMAP,
+        camera_environment=str(AIC_LOOP_LOOKS),
     )
 )
 

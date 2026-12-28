@@ -33,6 +33,8 @@ from dimos.utils.data import get_generated_data_dir
 AIC_LOOP_SOURCE = Path(
     "~/datasets/lite_recorder/aic_loop1/checkpoints/aic_loop1_v3189_2026-12-20.usdz"
 )
+# The live scene the checkpoint was saved from: its looks layers (textures, the night's lamps, sky and RenderSettings) are what usdcam draws, where the checkpoint draws flat.
+AIC_LOOP_LOOKS = Path("~/datasets/lite_recorder/aic_loop1/sim_live/live/scene.usda")
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
 
 # Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg. A robot's USD stands on its own origin (the M20's body link is authored at its standing height), so the spawn point is on the floor, its volume the space above it the M20 takes; the M20's USD as authored has its legs straight, its wheels 4 cm under its origin, so the volume reaches 0.1 m under the floor.
