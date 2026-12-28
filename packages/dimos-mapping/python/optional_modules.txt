@@ -1,0 +1,8 @@
+# The modules of dimos-mapping that do not import with only what dimos-mapping declares, each
+# with the module it misses. Every other module of the wheel has to import. torch is in the
+# extra `mesh`. dimos_voxel_ray_tracing is built from crates/ and is not on PyPI.
+dimos.mapping.experimental.mesh_rrd torch
+dimos.mapping.experimental.simplify torch
+dimos.mapping.ray_tracing.transformer dimos_voxel_ray_tracing
+dimos.mapping.ray_tracing.utils.raytrace_rrd dimos_voxel_ray_tracing
+dimos.mapping.ray_tracing.voxel_map dimos_voxel_ray_tracing
