@@ -14,7 +14,7 @@
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from itertools import combinations
+from itertools import combinations, count, cycle
 import math
 from threading import Event, current_thread
 from unittest.mock import MagicMock, patch
@@ -32,6 +32,7 @@ from dimos.navigation.experimental.frontier_exploration import (
     wavefront_frontier_goal_selector as wf,
 )
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
+from dimos.navigation.spec import cancel_goal
 from dimos.protocol.rpc.spec import RPCSpec
 
 
@@ -207,19 +208,6 @@ def seen(columns: int) -> OccupancyGrid:
     return costmap
 
 
-def test_goal_on_a_ring_is_a_place_the_robot_can_see_from(rig: Rig) -> None:
-    explorer, _, _ = rig
-    costmap = OccupancyGrid(width=61, height=41, resolution=0.1)
-    costmap.grid[12:29, 12:29] = 0
-    costmap.grid[5:36, 36:56] = 0  # A larger patch beyond unknown space.
-    robot = Vector3(2.05, 2.05, 0)
-
-    (goal,) = explorer.detect_frontiers(robot, costmap)
-
-    assert costmap.cell_value(goal) == 0
-    assert robot.distance(goal) == pytest.approx(0.5)
-
-
 def two_rooms(doorway: int, floor: int = 0) -> OccupancyGrid:
     """The robot stands in the left room, and the right one is half seen. 5 cm per cell."""
     costmap = OccupancyGrid(width=61, height=41, resolution=0.05)
@@ -231,23 +219,48 @@ def two_rooms(doorway: int, floor: int = 0) -> OccupancyGrid:
 
 @pytest.mark.parametrize(
     ("doorway", "floor", "passable"),
-    [(7, 0, False), (9, 0, True), (13, 40, True), (13, 100, False)],
-    ids=["35 cm", "45 cm", "door sill", "closed"],
+    [(7, 0, False), (9, 0, True), (13, 40, True), (13, 50, False)],
+    ids=["35 cm", "45 cm", "low sill", "high sill"],
 )
 def test_goal_is_behind_a_door_only_if_the_robot_gets_through(
     rig: Rig, doorway: int, floor: int, passable: bool
 ) -> None:
     explorer, _, _ = rig
     goals = explorer.detect_frontiers(Vector3(0.5, 1.0, 0), two_rooms(doorway, floor))
-    assert [goal.x for goal in goals] == ([pytest.approx(1.725)] if passable else [])
+    assert any(goal.x > 1 for goal in goals) == passable
 
 
-@pytest.mark.parametrize("cell", [-1, 100], ids=["blind-spot", "blocked"])
-def test_robot_finds_its_way_out_of_the_cells_under_it(rig: Rig, cell: int) -> None:
+def test_crosses_floor_the_lidar_missed_once_nothing_else_is_left(rig: Rig) -> None:
+    explorer, _, _ = rig
+    costmap = two_rooms(doorway=13, floor=-1)
+    robot = Vector3(0.5, 1.0, 0)
+    goals = []
+    while (goal := explorer.get_exploration_goal(robot, costmap)) is not None:
+        goals.append(goal.x)
+        explorer._record_drive(goal, True, costmap)
+    assert goals[0] < 1 < goals[-1]
+
+
+@pytest.mark.parametrize(
+    ("x", "cell"), [(0.5, -1), (0.5, 100), (-3, 0)], ids=["blind-spot", "blocked", "off-the-map"]
+)
+def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> None:
     explorer, _, _ = rig
     costmap = two_rooms(doorway=13)
     costmap.grid[13:28, 3:16] = cell
-    assert explorer.detect_frontiers(Vector3(0.5, 1.0, 0), costmap)
+    assert explorer.detect_frontiers(Vector3(x, 1.0, 0), costmap)
+
+
+def test_goes_to_the_frontier_itself_where_it_cannot_turn_on_the_way(rig: Rig) -> None:
+    explorer, _, _ = rig
+    costmap = OccupancyGrid(width=80, height=60, resolution=0.05)
+    costmap.grid[:, :30] = 0
+    costmap.grid[:, 30:60] = 100
+    costmap.grid[25:36, 30:60] = 0  # A long passage, 55 cm wide.
+    robot = Vector3(1.2, 1.5, 0)
+    explorer._record_drive(robot, True, costmap)
+    goal = explorer.get_exploration_goal(robot, costmap)
+    assert goal is not None and goal.x > 2.5
 
 
 def test_small_blind_spot_is_not_worth_a_trip(rig: Rig) -> None:
@@ -271,33 +284,28 @@ def test_other_places_come_before_a_second_try(rig: Rig) -> None:
         goal = explorer.get_exploration_goal(robot, costmap)
         assert goal is not None
         doors.append(goal.y > 2)
-        explorer._record_drive(goal, arrived=False)
-        explorer._record_drive(Vector3(0.3, 2, 0), arrived=True)  # Doesn't change the order.
+        explorer._record_drive(goal, False, costmap)
+        explorer._record_drive(Vector3(0.3, 2, 0), True, costmap)  # Doesn't change the order.
     assert doors[0] != doors[1] and doors[2] != doors[3]
 
 
 def test_long_frontier_is_seen_from_several_places(rig: Rig) -> None:
     explorer, _, _ = rig
     robot = Vector3(0.5, 2.05, 0)
-    first = explorer.get_exploration_goal(robot, seen(20))
-    assert first is not None
-
-    explorer._record_drive(first, arrived=False)
-    second = explorer.get_exploration_goal(robot, seen(20))
-    assert second is not None and second.distance(first) > 0.5
-
-    explorer._record_drive(second, arrived=True)
-    third = explorer.get_exploration_goal(robot, seen(20))
-    assert third is not None and third.distance(second) > 1
+    goals: list[Vector3] = []
+    for arrived in (False, True, True):
+        goal = explorer.get_exploration_goal(robot, seen(20))
+        assert goal is not None and all(goal.distance(other) > 0.5 for other in goals)
+        goals.append(goal)
+        explorer._record_drive(goal, arrived, seen(20))
 
 
-@pytest.mark.parametrize("width", [10, 12])
-def test_planner_accepts_a_goal_in_a_narrow_passage(rig: Rig, width: int) -> None:
+def test_planner_accepts_a_goal_in_a_narrow_passage(rig: Rig) -> None:
     explorer, _, _ = rig
     costmap = OccupancyGrid(width=110, height=80, resolution=0.05)
     costmap.grid[:, :40] = 0
     costmap.grid[:, 40:56] = 100
-    costmap.grid[30 : 30 + width, 40:56] = 0
+    costmap.grid[30:40, 40:56] = 0
     goal = explorer.get_exploration_goal(Vector3(0.55, 1.8, 0), costmap)
     assert goal is not None
     module = ReplanningAStarPlanner(rpc_transport=MockRPC)
@@ -312,14 +320,15 @@ def test_planner_accepts_a_goal_in_a_narrow_passage(rig: Rig, width: int) -> Non
 def explore_until_done(
     rig: Rig, mocker: MockerFixture, drive: Callable[[PoseStamped], bool | None]
 ) -> tuple[list[PoseStamped], str]:
-    """Return what was sent to the planner, and the report. `drive` returns the planner's answer."""
+    """Return the goals of a run, and its report. `drive` returns the planner's answer."""
     explorer, goals, frames = rig
     goals.clear()
     explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
     received = explorer.goal_reached_event.is_set
+    waits = count()
 
     def wait(timeout: float) -> bool:
-        assert len(goals) < 50, "exploration never ends"
+        assert next(waits) < 200, "exploration never ends"
         answer = drive(goals[-1])
         if answer is not None:
             explorer._on_goal_reached(Bool(answer))
@@ -334,23 +343,24 @@ def explore_until_done(
     assert not worker.is_alive() and not explorer.is_exploration_active()
     report, stopped = (call.args[0] for call in frames.call_args_list[-2:])
     assert stopped["method"] == TOOL_STREAM_STOPPED_METHOD
-    return list(goals), str(report)
+    *sent, last = goals or [cancel_goal("world")]
+    assert is_cancel(last) and not any(map(is_cancel, sent))  # Even if it says it arrived.
+    return sent, str(report)
 
 
 @pytest.mark.parametrize("answer", [None, False, True], ids=["silence", "failure", "late-arrival"])
-def test_unreached_places_are_retried_then_reported_and_the_drive_ends(
+def test_unreached_places_are_retried_then_reported(
     rig: Rig, mocker: MockerFixture, answer: bool | None
 ) -> None:
     explorer, _, _ = rig
     explorer.latest_costmap = seen(20)
     for _ in range(2):  # A new start has its own tries.
         # The robot never gets there, whatever the planner says.
-        (*sent, last), report = explore_until_done(rig, mocker, lambda goal: answer)
-        assert len(sent) == 10 and not any(map(is_cancel, sent))
+        sent, report = explore_until_done(rig, mocker, lambda goal: answer)
         places = {goal.y for goal in sent}
-        assert len({goal.y for goal in sent[: len(places)]}) == len(places) < 10
-        assert is_cancel(last)
-        assert "couldn't get to these places: (" in report
+        assert len(sent) == 16  # The first map is new floor.
+        assert len({goal.y for goal in sent[: len(places)]}) == len(places) < 16
+        assert "more to see at: (" in report
 
     explorer.latest_costmap = seen(41)
     sent, report = explore_until_done(rig, mocker, lambda goal: answer)
@@ -358,30 +368,15 @@ def test_unreached_places_are_retried_then_reported_and_the_drive_ends(
     assert "complete" in report
 
 
-def test_only_failures_in_a_row_end_exploration(rig: Rig, mocker: MockerFixture) -> None:
+def test_new_floor_keeps_exploration_going(rig: Rig, mocker: MockerFixture) -> None:
     explorer, _, _ = rig
     mocker.patch.object(explorer.config, "num_no_gain_attempts", 2)
-    costmap = seen(19)
-    costmap.grid[:, 19] = 100
-    costmap.grid[5:12, 19] = 0  # The only way out.
-    robot = Vector3(1, 2, 0)
-    door = explorer.get_exploration_goal(robot, costmap)
-    assert door is not None
-
-    explorer._record_drive(door, arrived=False)
-    explorer._record_drive(Vector3(1, 3.5, 0), arrived=True)
-    explorer._record_drive(door, arrived=False)
-    assert explorer.get_exploration_goal(robot, costmap) is not None
-    explorer._record_drive(door, arrived=False)
-    assert explorer.get_exploration_goal(robot, costmap) is None
-
-
-def test_every_place_gets_a_try_even_after_many_failures(rig: Rig, mocker: MockerFixture) -> None:
-    explorer, _, _ = rig
-    mocker.patch.object(explorer.config, "num_no_gain_attempts", 1)
-    explorer.latest_costmap = seen(20)
-    (*sent, _), _ = explore_until_done(rig, mocker, lambda goal: False)
-    assert len({goal.y for goal in sent}) == len(sent) > 3
+    robot = Vector3(0.5, 2.05, 0)
+    for columns in (16, 16, 20, 20):
+        explorer._record_drive(Vector3(1, 1, 0), False, seen(columns))
+    assert explorer.get_exploration_goal(robot, seen(20)) is not None
+    explorer._record_drive(Vector3(1, 1, 0), True, seen(20))
+    assert explorer.get_exploration_goal(robot, seen(20)) is None
 
 
 @pytest.mark.parametrize("arrived", [True, False], ids=["arrived", "stuck-right-before-it"])
@@ -395,24 +390,52 @@ def test_only_a_reached_place_is_done(rig: Rig, mocker: MockerFixture, arrived: 
 
     sent, report = explore_until_done(rig, mocker, drive)
     if arrived:
-        assert all(abs(a.y - b.y) > 1 for a, b in combinations(sent, 2))
+        assert all(abs(a.y - b.y) > 0.5 for a, b in combinations(sent, 2))
         assert "complete" in report
     else:
-        assert len(sent) == 11 and is_cancel(sent[-1])
-        assert "couldn't get to these places: (" in report
+        assert len(sent) == 16
+        assert "more to see at: (" in report
 
 
 def test_ends_although_only_one_place_is_blocked(rig: Rig, mocker: MockerFixture) -> None:
     explorer, _, _ = rig
     explorer.latest_costmap = seen(20)
-    blocked: list[float] = []
+    blocked: list[PoseStamped] = []
 
     def drive(goal: PoseStamped) -> bool:
-        blocked[:] = blocked or [goal.y]
-        if abs(goal.y - blocked[0]) <= 0.5:
+        blocked[:] = blocked or [goal]
+        if abs(goal.y - blocked[0].y) <= 0.5:
             return False
         explorer.latest_odometry = goal  # But nothing new is seen from there.
         return True
 
+    _, report = explore_until_done(rig, mocker, drive)
+    assert "more to see at: (" in report
+
+
+def test_long_drive_gets_more_time_while_the_robot_gets_somewhere(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    explorer, _, _ = rig
+    explorer.latest_costmap = seen(20)
+    waits: list[PoseStamped] = []
+
+    def drive(goal: PoseStamped) -> None:
+        waits.append(goal)
+        if len(waits) <= 3:
+            explorer.latest_odometry = PoseStamped(position=[-2 * len(waits), 2.05, 0.3])
+
+    explore_until_done(rig, mocker, drive)
+    assert waits[0] is waits[3] and waits[3] is not waits[4]
+
+
+def test_ends_although_the_robot_drives_in_circles(rig: Rig, mocker: MockerFixture) -> None:
+    explorer, _, _ = rig
+    explorer.latest_costmap = seen(20)
+    turns = cycle([0.5, 3.5])
+
+    def drive(goal: PoseStamped) -> None:
+        explorer.latest_odometry = PoseStamped(position=[-3, next(turns), 0.3])
+
     sent, _ = explore_until_done(rig, mocker, drive)
-    assert len(sent) < 10
+    assert len(sent) == 16

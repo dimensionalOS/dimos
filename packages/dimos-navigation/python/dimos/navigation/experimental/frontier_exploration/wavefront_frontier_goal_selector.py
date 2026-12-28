@@ -47,20 +47,21 @@ logger = setup_logger()
 
 
 _FRONTIER_CLEARANCE = 0.25
-_MIN_PASSAGE_WIDTH = 0.36
-_SAME_PLACE = 0.5  # Goals this close together are tries of the same place.
-_SEEN_AROUND = 1.0  # Once the robot was there, it has seen what can be seen from nearby.
+_SAME_PLACE = 0.5  # Goals this close together count as the same place.
 _WORTH_A_DRIVE = 2.0  # Square meters of unseen floor.
+_NEW_FLOOR = 1.0  # Square meters.
+_GETS_SOMEWHERE = 1.0  # Meters per `goal_timeout`.
+_MAX_WAITS = 8
 
 
 class WavefrontConfig(ModuleConfig):
     min_frontier_perimeter: float = 0.5
-    occupancy_threshold: int = 99
+    occupancy_threshold: int = 50
     safe_distance: float = 3.0
     lookahead_distance: float = 5.0
     max_explored_distance: float = 10.0
     info_gain_threshold: float = 0.03
-    num_no_gain_attempts: int = 10
+    num_no_gain_attempts: int = 15
     goal_timeout: float = 15.0
 
 
@@ -98,15 +99,17 @@ class WavefrontFrontierExplorer(Module):
 
         Args:
             min_frontier_perimeter: Minimum perimeter in meters to consider a valid frontier
-            occupancy_threshold: Cost threshold above which a cell is considered occupied (0-255)
+            occupancy_threshold: Cells from this cost on are obstacles, as for the planner
             safe_distance: Safe distance from obstacles for scoring (meters)
             info_gain_threshold: Unseen floor that makes a place worth a drive, as a share of the known floor, at most 2 m2
-            num_no_gain_attempts: Failed drives in a row before exploration ends. Each place still gets a try
+            num_no_gain_attempts: Drives in a row without new floor before exploration ends
+            goal_timeout: Seconds without getting anywhere before a drive has failed
         """
         super().__init__(**kwargs)
         self.explored_goals: list[Vector3] = []  # goals the robot has reached
-        self._failures: dict[tuple[float, float], int] = {}  # per place, for the whole run
-        self._failed_in_a_row = 0
+        self.failed_goals: list[Vector3] = []  # goals it hasn't, once per failed drive
+        self._most_known = 0.0  # square meters
+        self._no_gain_in_a_row = 0
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # current exploration direction
 
         # Latest data
@@ -198,18 +201,18 @@ class WavefrontFrontierExplorer(Module):
         obstacle_count = np.sum(costmap.grid >= self.config.occupancy_threshold)
         return int(free_count + obstacle_count)
 
-    @staticmethod
-    def _distances(
-        cells: NDArray[np.float64], place: Vector3, resolution: float
-    ) -> NDArray[np.float64]:
-        return np.hypot(cells[:, 0] - place.x, cells[:, 1] - place.y) * resolution
-
     def detect_frontiers(self, robot_pose: Vector3, costmap: OccupancyGrid) -> list[Vector3]:
         """Rank the best place to look from at each frontier, among those the robot can reach."""
-        robot = costmap.world_to_grid(robot_pose)
-        if not (0 <= robot.x < costmap.width and 0 <= robot.y < costmap.height):
-            return []
+        # Like the planner, go across floor that the lidar missed, for example in a doorway.
+        # But only once nothing else is left, because it can also be a wall.
+        return self._detect_frontiers(robot_pose, costmap) or self._detect_frontiers(
+            robot_pose, costmap, across_unknown=True
+        )
 
+    def _detect_frontiers(
+        self, robot_pose: Vector3, costmap: OccupancyGrid, across_unknown: bool = False
+    ) -> list[Vector3]:
+        robot = costmap.world_to_grid(robot_pose)
         resolution = costmap.resolution
         free = costmap.grid == CostValues.FREE
         unknown = costmap.grid == CostValues.UNKNOWN
@@ -221,13 +224,13 @@ class WavefrontFrontierExplorer(Module):
 
         # Match the planner's 10% travel margin. A stop needs more room
         # than passing through a doorway.
-        travel_width = max(self.config.g.robot_width * 1.1, _MIN_PASSAGE_WIDTH)
-        inflated = simple_inflate(costmap, travel_width / 2)
+        half_width = self.config.g.robot_width * 1.1 / 2
+        inflated = simple_inflate(costmap, half_width)
         # Like the planner, step over raised floor. A door sill can be all there is
         # between the robot and the rest of the flat.
-        safe = (inflated.grid >= CostValues.FREE) & (
-            inflated.grid < self.config.occupancy_threshold
-        )
+        safe = inflated.grid < self.config.occupancy_threshold
+        if not across_unknown:
+            safe &= inflated.grid >= CostValues.FREE
         if not count or not safe.any():
             return []
 
@@ -240,7 +243,7 @@ class WavefrontFrontierExplorer(Module):
 
         # Match the planner's turning clearance at stops, not in transit.
         turning = simple_inflate(costmap, self.config.g.robot_rotation_diameter / 2)
-        clearance = math.ceil(max(_FRONTIER_CLEARANCE, travel_width / 2) / resolution)
+        clearance = math.ceil(max(_FRONTIER_CLEARANCE, half_width) / resolution)
         interior = reachable & (turning.grid == CostValues.FREE)
         interior &= ndimage.distance_transform_edt(free) > clearance
         if not interior.any():
@@ -264,29 +267,28 @@ class WavefrontFrontierExplorer(Module):
             size = int(edge.sum())
             if size * resolution < self.config.min_frontier_perimeter:
                 continue
-            y, x = np.nonzero(edge & reachable[region])
-            if not len(y):
+            cells = np.argwhere(edge & reachable[region]).T
+            if not cells.size:
                 continue
+            cells += [[region[0].start], [region[1].start]]
 
             # A frontier can be as long as the building. Look from where the most is
             # unseen, preferably nearby, and not from where the last drives failed.
-            rows, cols = np.unique(closest[:, y + region[0].start, x + region[1].start], axis=1)
-            cells = np.column_stack((cols, rows)) + 0.5
+            # Places where the robot can turn come before the frontier itself.
+            views = np.hstack((closest[:, cells[0], cells[1]], cells))
+            rows, cols = np.unique(views, axis=1)
+            cramped = ~interior[rows, cols]
+            x = costmap.origin.position.x + (cols + 0.5) * resolution
+            y = costmap.origin.position.y + (rows + 0.5) * resolution
             gain = unseen[rows, cols]
-            distance = self._distances(cells, robot, resolution)
+            distance = np.hypot(x - robot_pose.x, y - robot_pose.y)
             useful = (gain >= needed) & (distance > _FRONTIER_CLEARANCE)
-            for goal in self.explored_goals:
-                near = self._distances(cells, costmap.world_to_grid(goal), resolution)
-                useful &= near > _SEEN_AROUND
+            useful &= self._count_near(self.explored_goals, x, y) == 0
             if not useful.any():
                 continue
-            failures = np.zeros(len(cells), dtype=int)
-            for place, tries in self._failures.items():
-                near = self._distances(cells, costmap.world_to_grid(Vector3(*place, 0)), resolution)
-                same = near <= _SAME_PLACE + resolution
-                failures[same] = np.maximum(failures[same], tries)
-            best = np.lexsort((-gain / (1 + distance / lookahead), failures, ~useful))[0]
-            frontiers.append(costmap.grid_to_world(tuple(cells[best])))
+            failures = self._count_near(self.failed_goals, x, y)
+            best = np.lexsort((-gain / (1 + distance / lookahead), cramped, failures, ~useful))[0]
+            frontiers.append(Vector3(x[best], y[best], 0))
             sizes.append(size)
 
         return self._rank_frontiers(frontiers, sizes, robot_pose, inflated)
@@ -483,40 +485,41 @@ class WavefrontFrontierExplorer(Module):
         # Extract just the frontiers (remove scores) and return as list
         return [frontier for frontier, _ in valid_frontiers]
 
-    def _place(self, goal: Vector3) -> tuple[float, float]:
-        # A boundary can shift by several cells while the robot approaches.
-        xy = (goal.x, goal.y)
-        for place in self._failures:
-            if math.dist(xy, place) <= _SAME_PLACE:
-                return place
-        return xy
+    @staticmethod
+    def _count_near(
+        goals: list[Vector3], x: NDArray[np.float64], y: NDArray[np.float64]
+    ) -> NDArray[np.int64]:
+        """Count the goals that are at the same place as each point."""
+        count = np.zeros(len(x), dtype=np.int64)
+        for goal in goals:
+            count += np.hypot(x - goal.x, y - goal.y) <= _SAME_PLACE
+        return count
 
     def get_exploration_goal(self, robot_pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
-        """Pick the best place among those with the fewest failed drives, or None if it's over.
-
-        It's over once nothing is left to see, or once every place has had a try and
-        too many drives in a row have failed. Both happen on any map that stops growing.
-        """
-
-        def failures(goal: Vector3) -> int:
-            return self._failures.get(self._place(goal), 0)
-
-        goal = min(self.detect_frontiers(robot_pose, costmap), key=failures, default=None)
-        if goal is None:
+        """Pick the best place among those with the fewest failed drives, or None if it's over."""
+        if self._no_gain_in_a_row >= self.config.num_no_gain_attempts:
             return None
-        if failures(goal) and self._failed_in_a_row >= self.config.num_no_gain_attempts:
+        frontiers = self.detect_frontiers(robot_pose, costmap)
+        if not frontiers:
             return None
+        x, y = np.array([(f.x, f.y) for f in frontiers]).T
+        goal = frontiers[self._count_near(self.failed_goals, x, y).argmin()]
         self._update_exploration_direction(robot_pose, goal)
         return goal
 
-    def _record_drive(self, goal: Vector3, arrived: bool) -> None:
+    def _record_drive(self, goal: Vector3, arrived: bool, costmap: OccupancyGrid) -> None:
         if arrived:
-            self._failed_in_a_row = 0
             self.mark_explored_goal(goal)
         else:
-            self._failed_in_a_row += 1
-            place = self._place(goal)
-            self._failures[place] = self._failures.get(place, 0) + 1
+            self.failed_goals.append(goal)
+
+        # Only new floor keeps a run going. So it ends in any finite building.
+        known = self._count_costmap_information(costmap) * costmap.resolution**2
+        if known >= self._most_known + _NEW_FLOOR:
+            self._most_known = known
+            self._no_gain_in_a_row = 0
+        else:
+            self._no_gain_in_a_row += 1
 
     def mark_explored_goal(self, goal: Vector3) -> None:
         """Mark a goal as explored."""
@@ -530,8 +533,9 @@ class WavefrontFrontierExplorer(Module):
         needs to forget its previous exploration history.
         """
         self.explored_goals = []
-        self._failures = {}
-        self._failed_in_a_row = 0
+        self.failed_goals = []
+        self._most_known = 0.0
+        self._no_gain_in_a_row = 0
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # Reset exploration direction
 
         logger.info("Exploration session reset - all state variables cleared")
@@ -609,7 +613,7 @@ class WavefrontFrontierExplorer(Module):
         goals_published = 0
         consecutive_failures = 0
         max_consecutive_failures = 10  # Allow more attempts before giving up
-        unfinished = False  # A drive that ran out of time is still going.
+        driving = False  # There's a goal that hasn't been cancelled.
 
         def cancelled() -> bool:
             # Publishing can call this under the send lock, so never take _goal_lock here.
@@ -630,7 +634,7 @@ class WavefrontFrontierExplorer(Module):
             costmap = self.latest_costmap
             goal = self.get_exploration_goal(robot_pose, costmap)
 
-            if goal:
+            if goal is not None:
                 # Publish goal to navigator
                 goal_msg = PoseStamped()
                 goal_msg.position.x = goal.x
@@ -654,29 +658,36 @@ class WavefrontFrontierExplorer(Module):
                 logger.info(f"Published frontier goal: ({goal.x:.2f}, {goal.y:.2f})")
 
                 goals_published += 1
+                driving = True
                 consecutive_failures = 0  # Reset failure counter on success
 
-                # Wait for goal to be reached or timeout
+                # Wait for goal to be reached or timeout. A long drive gets more time
+                # for as long as the robot gets somewhere.
                 logger.info("Waiting for goal to be reached...")
-                goal_reached = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
+                for _ in range(_MAX_WAITS):
+                    before = self.latest_odometry
+                    goal_reached = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
+                    moved = get_distance(before, self.latest_odometry)
+                    if goal_reached or moved < _GETS_SOMEWHERE:
+                        break
 
                 with self._goal_lock:
                     if cancelled():
                         return
-                    # The arrival can be a late one, for the previous goal.
+                    # An arrival can be a late one, for the goal before.
                     pose = self.latest_odometry
                     nearby = math.hypot(pose.x - goal.x, pose.y - goal.y) <= _SAME_PLACE
                     arrived = goal_reached and nearby
-                    self._record_drive(goal, arrived)
-                unfinished = not arrived
+                    self._record_drive(goal, arrived, self.latest_costmap)
                 logger.info("Drive ended, finding next frontier", arrived=arrived)
             else:
                 if cancelled():
                     return
-                if unfinished:
-                    # There's nowhere else to go, so no new goal would end that drive.
+                if driving:
+                    # End the last drive. It can still be going even after an arrival,
+                    # because that can be a late one, for the goal before.
                     self.goal_request.publish(cancel_goal("world"), cancelled=cancelled)
-                    unfinished = False
+                    driving = False
                 consecutive_failures += 1
 
                 if consecutive_failures >= max_consecutive_failures:
@@ -689,11 +700,11 @@ class WavefrontFrontierExplorer(Module):
                     break
                 self.stop_event.wait(2.0)
 
-    def _summarize(self, unreached: list[Vector3]) -> str:
-        if not unreached:
+    def _summarize(self, left: list[Vector3]) -> str:
+        if not left:
             return "Exploration complete. The robot has seen everything it can get to."
-        places = ", ".join(f"({place.x:.1f}, {place.y:.1f})" for place in unreached)
-        return f"Exploration ended. The robot couldn't get to these places: {places}."
+        places = ", ".join(f"({place.x:.1f}, {place.y:.1f})" for place in left)
+        return f"Exploration ended. There's more to see at: {places}."
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def begin_exploration(self) -> str:
