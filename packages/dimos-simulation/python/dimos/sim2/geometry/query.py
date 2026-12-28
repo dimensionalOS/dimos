@@ -18,7 +18,8 @@ import mujoco
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, UNIT_QUATERNION_TOLERANCE, body_rows
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
+from dimos.sim2.state import ORIENTATION, body_rows
 
 
 class MujocoGeometry:

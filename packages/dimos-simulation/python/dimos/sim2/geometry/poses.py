@@ -21,7 +21,8 @@ from dimos.msgs.raw.geometry_msgs.Point import Point
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, POSITION, UNIT_QUATERNION_TOLERANCE, body_rows
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
+from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
