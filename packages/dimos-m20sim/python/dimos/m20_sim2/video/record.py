@@ -37,9 +37,11 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.embodiment.m20 import M20
@@ -95,6 +97,27 @@ def load_recording(out: Path) -> dict[str, Any]:
         "status": {},
         "hz": meta["hz"],
     }
+
+
+def load_clouds(path: Path) -> list[dict[str, Any]]:
+    """The clouds a ``--clouds`` recording wrote beside its events: each a dict of its event fields and ``points`` (n x 3 float32), a torn last record dropped."""
+    import numpy as np
+
+    data = path.read_bytes()
+    out, at = [], 0
+    while at + 4 <= len(data):
+        (size,) = struct.unpack_from("<I", data, at)
+        if at + 4 + size > len(data):
+            break
+        record = json.loads(data[at + 4 : at + 4 + size])
+        start = at + 4 + size
+        end = start + 12 * record["n"]
+        if end > len(data):
+            break
+        record["points"] = np.frombuffer(data[start:end], dtype=np.float32).reshape(-1, 3)
+        out.append(record)
+        at = end
+    return out
 
 
 def main() -> None:
@@ -168,7 +191,12 @@ def main() -> None:
     parser.add_argument(
         "--events",
         default="",
-        help="also write the battery, nav status and orchestrator states seen here (json lines)",
+        help="also write the battery, nav status and orchestrator states, odometry, tf, goals and the global and local plans seen here (json lines)",
+    )
+    parser.add_argument(
+        "--clouds",
+        action="store_true",
+        help="with --events, also write each local_map and ground_support cloud to <events>.clouds (load_clouds reads them; a few MB a second)",
     )
     args = parser.parse_args()
     plan = [tuple(step) for step in json.loads(args.plan.read_text())] if args.plan else PLAN
@@ -312,6 +340,44 @@ def main() -> None:
         goal.subscribe(
             lambda g: event("goal", {"frame": g.frame_id, "xyz": list(g.position.to_tuple())})
         )
+        # the global plan (MLS's) and the local planner's, as the follower gets them
+        for topic, which in (("planner_path", "global"), ("path", "local")):
+            make_transport(topic, NavPath).subscribe(
+                lambda p, which=which: event(
+                    "path",
+                    {
+                        "which": which,
+                        "ts": p.ts,
+                        "frame": p.frame_id,
+                        "xyz": [
+                            [round(v, 3) for v in pose.position.to_tuple()] for pose in p.poses
+                        ],
+                        "yaw": [round(pose.orientation.euler.z, 4) for pose in p.poses],
+                    },
+                )
+            )
+    clouds = open(f"{args.events}.clouds", "wb") if args.events and args.clouds else None
+    clouds_lock = threading.Lock()
+
+    def on_cloud(kind: str, cloud: PointCloud2) -> None:
+        points = cloud.points_f32()
+        header = json.dumps(
+            {
+                "wall": time.time(),
+                "kind": kind,
+                "ts": cloud.ts,
+                "frame": cloud.frame_id,
+                "n": len(points),
+            }
+        ).encode()
+        with clouds_lock:
+            if clouds is not None and not done.is_set():
+                clouds.write(struct.pack("<I", len(header)) + header + points.tobytes())
+                clouds.flush()
+
+    if clouds is not None:
+        for kind in ("local_map", "ground_support"):
+            make_transport(kind, PointCloud2).subscribe(lambda c, kind=kind: on_cloud(kind, c))
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
@@ -370,6 +436,9 @@ def main() -> None:
     over.put(None)
     if events is not None:
         events.close()
+    if clouds is not None:
+        with clouds_lock:
+            clouds.close()
     unsubscribe()
     observations.stop()
     status = sim.status()
