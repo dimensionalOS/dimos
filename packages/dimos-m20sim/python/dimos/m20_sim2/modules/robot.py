@@ -41,8 +41,6 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The real M20's USD, which its controller serves.
 M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
-# Its textured look (meshes with UVs, the material and its textures), in the data bucket; only a camera renderer needs it.
-M20_VISUALS = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
 # The material its textured look adds (visuals.usda in the archive).
 M20_LOOK = "M20Look"
 # Its top prim and body link (the controller's base_link).
@@ -67,29 +65,29 @@ M20_MOUNTS = Mounts(
 _BUILDING = threading.Lock()
 
 
-def m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
-    """m20.usda with the IMU's mount added on its body link, the body ``settle_m`` above its standing height and its leg drives aimed at the standing pose; ``textured`` adds its textured look from the data bucket."""
+def m20_sim_usd(visuals: str | None, settle_m: float) -> UsdModel:
+    """m20.usda with the IMU's mount added on its body link, the body ``settle_m`` above its standing height and its leg drives aimed at the standing pose; ``visuals`` (a dataset reference) adds its textured look."""
     with _BUILDING:
-        return _m20_sim_usd(textured, settle_m)
+        return _m20_sim_usd(visuals, settle_m)
 
 
-def _textured_look() -> Path:
+def _textured_look(visuals: str) -> Path:
     try:
-        return get_data(M20_VISUALS)
+        return get_data(visuals)
     except FileNotFoundError as error:
         raise FileNotFoundError(
-            f"The M20's textured look ({M20_VISUALS}), which its camera renderer draws, is not available: {error}"
+            f"The M20's textured look ({visuals}), which its camera renderer draws, is not available: {error}"
             " Turn the cameras off (RobotCameras=off) to run without it."
         ) from error
 
 
 @cache
-def _m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
+def _m20_sim_usd(visuals: str | None, settle_m: float) -> UsdModel:
     pxr = load_pxr()
     text = M20_USD.read_text()
-    if textured:
+    if visuals is not None:
         # The M20 of the AIC loop scene (UV'd meshes and one Plastic017B material): its opinions win over m20.usda's untextured meshes, and its relative files resolve from the archive.
-        root = _textured_look()
+        root = _textured_look(visuals)
         layer = layer_from(pxr, (root / "visuals.usda").read_text(), "the M20's look", root)
         pxr.UsdUtils.StitchLayers(layer, layer_from(pxr, text, "the M20", root))
     else:
@@ -122,27 +120,30 @@ def _m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
 
 
 class M20BodyConfig(SimHardwareConfig):
-    # Its textured look from the data bucket, for a camera renderer to draw; off, physics needs no download.
+    # Its textured look, for a camera renderer to draw; off, physics needs no download.
     textured: bool = False
+    # The look's dataset (meshes with UVs, the material and its textures); not published to the data bucket yet, so point it at a new reference or a local copy (a path under data/) to draw it.
+    visuals: str = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
     # How far above its standing height the body starts, so it settles onto the floor instead of starting inside it.
     settle_m: float = Field(default=0.02, ge=0.0)
     usd: UsdModel = Field(
-        default_factory=lambda: m20_sim_usd(False, M20BodyConfig.model_fields["settle_m"].default)
+        default_factory=lambda: m20_sim_usd(None, M20BodyConfig.model_fields["settle_m"].default)
     )
 
     @model_validator(mode="before")
     @classmethod
     def _usd_from_settings(cls, data: Any) -> Any:
-        # usd is a field of the base config, filled before textured and settle_m, so a usd built from them is set here.
+        # usd is a field of the base config, filled before the fields below it, so a usd built from them is set here.
         if (
             isinstance(data, dict)
             and "usd" not in data
-            and ({"textured", "settle_m"} & data.keys())
+            and ({"textured", "visuals", "settle_m"} & data.keys())
         ):
             defaults = cls.model_fields
             textured = data.get("textured", defaults["textured"].default)
+            visuals = data.get("visuals", defaults["visuals"].default)
             settle_m = data.get("settle_m", defaults["settle_m"].default)
-            return {**data, "usd": m20_sim_usd(textured, settle_m)}
+            return {**data, "usd": m20_sim_usd(visuals if textured else None, settle_m)}
         return data
 
     # On tf (under the robot's namespace) the body link is base_link, as the controller calls it on the robot.
