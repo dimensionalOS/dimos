@@ -12,15 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Render a ``record.py`` recording to an mp4 with sim2's camera renderer (MuJoCo Filament), a camera chasing the M20. The camera trails the robot's body at ``--offset`` (in the body's heading frame), looking at it; frames are the recording's world states, one per video frame. Needs ffmpeg and a GPU context (EGL on Linux)."""
+"""Render a ``record.py`` recording to an mp4 with sim2's camera renderer (MuJoCo Filament), a camera chasing the M20. The camera trails the robot's body at ``--offset`` (in the body's heading frame), looking at it; frames are the recording's world states, one per video frame. Needs a GPU context (EGL on Linux)."""
 
 from __future__ import annotations
 
 import argparse
+from fractions import Fraction
 import pickle
-import subprocess
 from typing import Any
 
+import av
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -84,11 +85,12 @@ def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -
     # the scale that makes a line of text (glyphs and descenders) fill its line less its spacing
     (_, glyph), descent = cv2.getTextSize("Mg", font, 1.0, 1)
     scale = line / ((glyph + descent) * config.caption_line_spacing)
-    # Strokes grow with the text; the outline is four strokes wide, as it was at 720 p.
+    # Strokes grow with the text.
     stroke = max(1, round(scale))
     for k, text in enumerate(lines):
         at = (line // 2, line * (k + 1))
-        cv2.putText(frame, text, at, font, scale, (0, 0, 0), 4 * stroke, cv2.LINE_AA)
+        outline = round(config.caption_outline * stroke)
+        cv2.putText(frame, text, at, font, scale, (0, 0, 0), outline, cv2.LINE_AA)
         cv2.putText(frame, text, at, font, scale, (255, 255, 255), stroke, cv2.LINE_AA)
 
 
@@ -135,11 +137,15 @@ class RenderConfig(BaseModel):
     caption_line_spacing: float = Field(
         default=1.25, description="a caption line's height over its text's"
     )
-    # ffmpeg's libx264 quality (constant rate factor; lower is better and bigger).
+    # Wider reads better on a busy scene, narrower crowds the letters.
+    caption_outline: float = Field(
+        default=4.0, description="the caption's dark outline width, in text strokes"
+    )
+    # libx264's quality (constant rate factor; lower is better and bigger).
     crf: int = Field(
         default=20, description="libx264's constant rate factor (lower: better, bigger)"
     )
-    # ffmpeg's libx264 preset (slower presets make smaller files).
+    # libx264's preset (slower presets make smaller files).
     preset: str = Field(default="medium", description="libx264's speed preset")
 
 
@@ -183,35 +189,10 @@ def main() -> None:
     if args.frames:
         states = states[: args.frames]
     commands = recording.get("commands", [])
-    ffmpeg = subprocess.Popen(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-s",
-            f"{width}x{height}",
-            "-r",
-            str(fps),
-            "-i",
-            "-",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            str(args.crf),
-            "-preset",
-            args.preset,
-            args.out,
-        ],
-        stdin=subprocess.PIPE,
-    )
-    assert ffmpeg.stdin is not None
+    video = av.open(args.out, "w")
+    stream = video.add_stream("libx264", rate=Fraction(fps).limit_denominator())
+    stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+    stream.options = {"crf": str(args.crf), "preset": args.preset}
     smooth_target = smooth_yaw = None
     start = states[0].header.time_ns
     for n, state in enumerate(states):
@@ -237,11 +218,11 @@ def main() -> None:
             else "standing"
         )
         _caption(frame, [args.caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
-        ffmpeg.stdin.write(frame.tobytes())
+        video.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
         if args.png and n % args.png_every == 0:
             cv2.imwrite(f"{args.png}{n:05d}.png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-    ffmpeg.stdin.close()
-    ffmpeg.wait()
+    video.mux(stream.encode())
+    video.close()
     renderer.close()
     logger.info("rendered", frames=len(states), out=args.out)
 

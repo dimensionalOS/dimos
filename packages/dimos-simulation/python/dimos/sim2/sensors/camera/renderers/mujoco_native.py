@@ -366,8 +366,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 name=f"{prim.GetPath()}/environment",
                 type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,  # type: ignore[attr-defined]  # MuJoCo 4.0
                 builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,  # type: ignore[attr-defined]  # MuJoCo 4.0
-                width=16,
-                height=16,
+                # One texel: the texture is a single flat color.
+                width=1,
+                height=1,
                 rgb1=np.clip(color, 0.0, 1.0),
                 rgb2=np.clip(color, 0.0, 1.0),
             )

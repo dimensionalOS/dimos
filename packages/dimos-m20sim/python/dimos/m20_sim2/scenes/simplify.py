@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cache
 import io
 from pathlib import Path
@@ -72,7 +72,6 @@ class Simplification:
     merge_cell_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
-    notes: dict[str, str] = field(default_factory=dict)
 
 
 def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -82,7 +81,7 @@ def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
 @cache
 def _texture_mean(resolved: str, linear: bool) -> tuple[float, float, float]:
     """A texture's mean color (linear), read from a file or from inside a .usdz (``archive.usdz[inner/path.png]``)."""
-    from PIL import Image
+    from PIL import Image, ImageStat
 
     match = re.fullmatch(r"(.*\.usdz)\[(.*)\]", resolved)
     if match:
@@ -91,8 +90,8 @@ def _texture_mean(resolved: str, linear: bool) -> tuple[float, float, float]:
     else:
         data = Path(resolved).read_bytes()
     image = Image.open(io.BytesIO(data)).convert("RGB")
-    image.thumbnail((64, 64))
-    mean = np.asarray(image, dtype=np.float64).reshape(-1, 3).mean(0) / 255.0
+    # Every pixel's mean, from the image's histogram, so a large texture needs no copy.
+    mean = np.asarray(ImageStat.Stat(image).mean, dtype=np.float64) / 255.0
     rgb = mean if linear else _srgb_to_linear(mean)
     return float(rgb[0]), float(rgb[1]), float(rgb[2])
 

@@ -18,12 +18,6 @@
 AIRY_IMU_HZ = 200.0
 # The Yesense's output rate on the M20 (yesense_node, 200 Hz frames).
 YESENSE_HZ = 200.0
-# The lidar noise model's floor on the cosine of incidence, as dimos.simulation's SimLidar caps it: grazing returns stay finite.
-MIN_COS_INCIDENCE = 0.05
-
-# The height the recording aic_loop1's camera rode over the ground on its walk (m).
-AIC_WALK_CAMERA_HEIGHT_M = 1.26
-
 # MuJoCo refuses a mesh of fewer points.
 MESH_MIN_POINTS = 4
 # How deep a shader input's connections are followed before it counts as unreadable (a guard against cycles).
