@@ -65,7 +65,7 @@ def test_resume_after_partial_embedding(tmp_path):
         index.append("a", 2, batch, True)
         assert index.progress("a") == (4, True)
         assert index.plan(["a"])["progress"][0][1] is True
-        assert [h["ts"] for h in index.ask(["a"], "Where's the chair?", 0)["hits"]] == [120]
+        assert [hit["ts"] for hit in index.ask(["a"], "Where's the chair?", 0)["hits"]] == [120]
         model.embed_text.assert_called_once_with("Where's the chair?")
         with pytest.raises(ValueError, match="changed"):
             index.append("a", 2, batch, True)
@@ -242,7 +242,7 @@ def test_latest_view_pagination_and_removal(tmp_path):
         pages = [index.ask(keys, "desk", offset) for offset in (0, 24, 48)]
         assert [len(page["hits"]) for page in pages] == [24, 24, 2]
         assert [page["more"] for page in pages] == [True, True, False]
-        assert len({h["ts"] for page in pages for h in page["hits"]}) == 50
+        assert len({hit["ts"] for page in pages for hit in page["hits"]}) == 50
         assert pages[0]["hits"][0] == dict(key="c", ts=153, others=2)
         assert index.ask(["a", "b"], "desk", 0)["hits"][0] == dict(key="b", ts=150, others=1)
         with pytest.raises(ValueError, match="No readable"):

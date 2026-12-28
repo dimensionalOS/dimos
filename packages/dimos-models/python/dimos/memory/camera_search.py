@@ -51,7 +51,7 @@ class Search:
         self.paths = [row[0] for row in rows]
         self.times = np.array([row[1] for row in rows])
         # Cameras in the same recording count once when grouping near duplicates.
-        files = [recordings[k] for k in self.paths] if recordings else self.paths
+        files = [recordings[key] for key in self.paths] if recordings else self.paths
         self.files = np.unique(files, return_inverse=True)[1]
 
         def features(stream: str) -> np.ndarray:
