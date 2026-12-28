@@ -22,6 +22,8 @@ import math
 from pathlib import Path
 import pickle
 from queue import Queue
+import signal
+import struct
 import sys
 import threading
 import time
@@ -69,6 +71,30 @@ PLAN: list[tuple[float, float | None, float | None]] = [
     (36, 0.0, 0.0),
     (39, None, None),
 ]
+
+
+def load_recording(out: Path) -> dict[str, Any]:
+    """A recording: its pickle, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
+    if out.exists():
+        with open(out, "rb") as f:
+            recording: dict[str, Any] = pickle.load(f)
+        return recording
+    data = Path(f"{out}.states").read_bytes()
+    states, at = [], 0
+    while at + 4 <= len(data):
+        (size,) = struct.unpack_from("<I", data, at)
+        if at + 4 + size > len(data):
+            break
+        states.append(data[at + 4 : at + 4 + size])
+        at += 4 + size
+    meta = json.loads(Path(f"{out}.meta.json").read_text())
+    return {
+        "usd": Path(f"{out}.usd").read_text(),
+        "states": states,
+        "commands": [],
+        "status": {},
+        "hz": meta["hz"],
+    }
 
 
 def main() -> None:
@@ -150,6 +176,10 @@ def main() -> None:
     app = Dimos.connect(timeout=args.connect_timeout)
     sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
+    # streamed as they come, so a run stopped hard keeps what it recorded (load_recording reads them back)
+    Path(f"{args.out}.usd").write_text(world_usd)
+    Path(f"{args.out}.meta.json").write_text(json.dumps({"hz": args.hz}))
+    streamed = open(f"{args.out}.states", "wb")
     lock = threading.Lock()
     states: list[bytes] = []
     commands: list[tuple[int, float, float]] = []
@@ -192,7 +222,10 @@ def main() -> None:
             if done.is_set() or t < next_ns[0]:
                 return
             next_ns[0] = t + step_ns
-            states.append(msg.lcm_encode())
+            encoded = msg.lcm_encode()
+            states.append(encoded)
+            streamed.write(struct.pack("<I", len(encoded)) + encoded)
+            streamed.flush()
         if waypoints and settled.is_set() and args.body in msg.body_ids:
             row = body_rows(msg)[list(msg.body_ids).index(args.body)]
             yaw = Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
@@ -328,6 +361,9 @@ def main() -> None:
     goal_runner = threading.Thread(target=run_goals, daemon=True) if goals else None
     if goal_runner is not None:
         goal_runner.start()
+    # a clean stop (Ctrl-C, SIGTERM) ends the recording early and still writes it
+    for stop in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(stop, lambda *_: done.set())
     done.wait(seconds)
     done.set()
     settling.cancel()
@@ -337,6 +373,8 @@ def main() -> None:
     unsubscribe()
     observations.stop()
     status = sim.status()
+    with lock:
+        streamed.close()
     with open(args.out, "wb") as f:
         pickle.dump(
             {
