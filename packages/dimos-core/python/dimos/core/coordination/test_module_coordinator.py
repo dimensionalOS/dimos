@@ -932,7 +932,6 @@ def test_an_unnamed_module_is_found_by_the_name_list_modules_reports(dynamic_coo
 
 
 def test_a_module_is_found_by_its_address_but_not_once_it_is_gone(dynamic_coordinator) -> None:
-    # Another module listed under the gone one's address must not be picked in its place.
     dynamic_coordinator.load_blueprint(ModuleA.blueprint())
     (module,) = dynamic_coordinator.list_modules()
 
@@ -940,6 +939,16 @@ def test_a_module_is_found_by_its_address_but_not_once_it_is_gone(dynamic_coordi
     assert dynamic_coordinator.list_modules() == []
     with pytest.raises(ValueError, match="not deployed"):
         dynamic_coordinator.unload_module_by_name(module.rpc_name)
+
+
+def test_an_exact_name_is_only_a_key(dynamic_coordinator) -> None:
+    # With exact, an unnamed module's listed name ("ModuleA") is not taken for its key ("modulea").
+    dynamic_coordinator.load_blueprint(ModuleA.blueprint())
+
+    with pytest.raises(ValueError, match="not deployed"):
+        dynamic_coordinator.unload_module_by_name("ModuleA", exact=True)
+    dynamic_coordinator.unload_module_by_name(ModuleA.name, exact=True)
+    assert dynamic_coordinator.list_modules() == []
 
 
 def test_load_blueprint_auto_scales_empty_pool(dynamic_coordinator) -> None:

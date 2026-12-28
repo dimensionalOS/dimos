@@ -84,8 +84,10 @@ class HostedRunCoordinator:
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
     ) -> None:
-        fragment, address = self._fragment_of_name(name)
-        fragment.call("restart_module_by_name", address, reload_source=reload_source, config=config)
+        fragment, key = self._fragment_of_name(name)
+        fragment.call(
+            "restart_module_by_name", key, reload_source=reload_source, config=config, exact=True
+        )
 
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
         self._fragment_of_class(class_name).call(
@@ -93,26 +95,22 @@ class HostedRunCoordinator:
         )
 
     def unload_module_by_name(self, name: str) -> None:
-        fragment, address = self._fragment_of_name(name)
-        fragment.call("unload_module_by_name", address)
+        fragment, key = self._fragment_of_name(name)
+        fragment.call("unload_module_by_name", key, exact=True)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment running the module named ``name`` (its key, address or reported name), and its address."""
+        """The fragment and key of the module ``name`` names, by the same rule as a local coordinator's lookup."""
         # Both at once, so a silent board costs one wait, not two.
         with ThreadPoolExecutor(max_workers=2) as pool:
             keys, listings = pool.map(self._ask_each, ("module_keys", "list_modules"))
-        exact, reported = [], []
-        for (fragment, keys_to_addresses), (_, modules) in zip(keys, listings, strict=True):
-            reported_names = {module.rpc_name: module.instance_name for module in modules or []}
+        modules = []
+        for (fragment, keys_to_addresses), (_, listed) in zip(keys, listings, strict=True):
+            listed_names = {module.rpc_name: module.instance_name for module in listed or []}
             for key, address in (keys_to_addresses or {}).items():
-                # The address, not the key: if the module is gone by then, it can't fall to a listed name.
-                if name in (key, address):
-                    exact.append((fragment, address))
-                elif reported_names.get(address) == name:
-                    reported.append((fragment, address))
+                modules.append((fragment, key, address, listed_names.get(address)))
         silent = sorted(
             {
                 fragment.name
@@ -121,16 +119,20 @@ class HostedRunCoordinator:
                 if answer is None
             }
         )
-        # A key or address wins over a listed name, as on a local coordinator, so a silent board can't change it.
-        if len(exact) > 1 or (not exact and len(reported) > 1):
-            raise ValueError(f"Multiple modules named {name!r} are deployed")
-        if exact:
-            return exact[0]
-        if silent:
-            # A listed name (an unnamed module's is its class) may also belong to a silent board's module.
-            raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-        if reported:
-            return reported[0]
+        # Its key, else its address, else its listed name; the first that matches decides, and must name one module.
+        for tier in range(3):
+            if tier == 2 and silent:
+                # A listed name (an unnamed module's is its class) may also belong to a silent board's module.
+                raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
+            holders = [
+                (fragment, key)
+                for fragment, key, address, listed_name in modules
+                if (key, address, listed_name)[tier] == name
+            ]
+            if len(holders) > 1:
+                raise ValueError(f"Multiple modules named {name!r} are deployed")
+            if holders:
+                return holders[0]
         raise ValueError(f"{name!r} is not deployed")
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:

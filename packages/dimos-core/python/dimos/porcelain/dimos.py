@@ -155,7 +155,10 @@ class Dimos:
                 return
             assert isinstance(self._source, LocalModuleSource)
             assert self._coordinator is not None
-            self._coordinator.restart_module(name, reload_source=reload_source, config=config)
+            # By name, as the remote path does, so both take the same names.
+            self._coordinator.restart_module_by_name(
+                name, reload_source=reload_source, config=config
+            )
             self._source.invalidate(name)
 
     def unload_instance(self, name: str) -> None:
@@ -174,7 +177,7 @@ class Dimos:
                 return
             assert isinstance(self._source, LocalModuleSource)
             assert self._coordinator is not None
-            self._coordinator.unload_module(name)
+            self._coordinator.unload_module_by_name(name)
             self._source.invalidate(name)
 
     def unload(self, module_class: type[ModuleBase]) -> None:

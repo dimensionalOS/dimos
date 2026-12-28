@@ -470,25 +470,9 @@ class ModuleCoordinator(Resource):
     def _resolve_instance_key(self, module: type[ModuleBase] | str) -> str:
         """Resolve a module class or instance name to the deployed instance name."""
         if isinstance(module, str):
-            if module in self._deployed_modules:
-                return module
-            # Its RPC address names exactly one module; a hosted run's coordinator forwards that.
-            for key, proxy in self._deployed_modules.items():
-                if proxy.remote_name == module:
-                    return key
-            # Else what list_modules reports for it (an unnamed module's class name), as Desktop sends.
-            names = [
-                key
-                for key, proxy in self._deployed_modules.items()
-                if proxy.instance_name == module
-            ]
-            if len(names) > 1:
-                raise ValueError(
-                    f"Multiple modules named {module!r} are deployed ({', '.join(sorted(names))})"
-                )
-            if not names:
+            if module not in self._deployed_modules:
                 raise ValueError(f"{module!r} is not deployed")
-            return names[0]
+            return module
         names = self._instance_keys_of(module)
         if not names:
             raise ValueError(f"{module.__name__} is not deployed")
@@ -498,6 +482,25 @@ class ModuleCoordinator(Resource):
                 f"({', '.join(sorted(names))}); pass the instance name."
             )
         return names[0]
+
+    def _key_of_name(self, name: str) -> str:
+        """The key ``name`` names: its key, else its RPC address, else its listed name (an unnamed module's class)."""
+        tiers = (
+            lambda key, proxy: key == name,
+            lambda key, proxy: proxy.remote_name == name,
+            lambda key, proxy: proxy.instance_name == name,
+        )
+        for matches in tiers:
+            keys = sorted(
+                key for key, proxy in self._deployed_modules.items() if matches(key, proxy)
+            )
+            if len(keys) > 1:
+                raise ValueError(
+                    f"Multiple modules named {name!r} are deployed ({', '.join(keys)})"
+                )
+            if keys:
+                return keys[0]
+        raise ValueError(f"{name!r} is not deployed")
 
     def get_instance(self, module: type[ModuleBase] | str) -> ModuleProxy:
         if isinstance(module, str):
@@ -797,9 +800,10 @@ class ModuleCoordinator(Resource):
         with self._modules_lock:
             self.unload_module(self._instance_key_of_class_name(class_name))
 
-    def unload_module_by_name(self, name: str) -> None:
-        """Unload one instance by its name (``robot0/go2connection``), not every copy of its class."""
-        self.unload_module(name)
+    def unload_module_by_name(self, name: str, *, exact: bool = False) -> None:
+        """Unload one instance by its name (see ``_key_of_name``), or only by its key when ``exact``."""
+        with self._modules_lock:
+            self.unload_module(name if exact else self._key_of_name(name))
 
     def _instance_key_of_class_name(self, class_name: str) -> str:
         names = [n for n, c in self._instance_classes.items() if c.__name__ == class_name]
@@ -864,9 +868,12 @@ class ModuleCoordinator(Resource):
         *,
         reload_source: bool = True,
         config: Mapping[str, Any] | None = None,
+        exact: bool = False,
     ) -> None:
+        """Restart one instance by its name (see ``_key_of_name``), or only by its key when ``exact``."""
         with self._modules_lock:
-            self._restart_module(name, reload_source=reload_source, config=config)
+            key = name if exact else self._key_of_name(name)
+            self._restart_module(key, reload_source=reload_source, config=config)
 
     def restart_module(
         self,
