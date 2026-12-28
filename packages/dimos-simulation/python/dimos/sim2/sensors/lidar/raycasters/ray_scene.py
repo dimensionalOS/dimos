@@ -194,6 +194,9 @@ class RaySceneRaycaster:
         self._scene = RayScene(
             model, self.geometry.data, groups=(0,), blind_to=blind, native_scene=self.native_scene()
         )
+        self._seen_bodies = {
+            int(model.geom_bodyid[g]) for g in range(model.ngeom) if _seen(model, g, (0,), blind)
+        }
 
     def native_scene(self) -> Callable[..., Any] | None:
         """The native scene's constructor: Embree's."""
@@ -210,10 +213,12 @@ class RaySceneRaycaster:
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
-        if exclude_body is not None:
-            raise ValueError(
-                "a ray scene leaves bodies out when it loads (excluded_bodies), not per cast"
-            )
+        # a lidar casts from its own body; the scene leaves bodies out when it loads, so it takes only one it does not see
+        if (
+            exclude_body is not None
+            and self.geometry.model.body(exclude_body).id in self._seen_bodies
+        ):
+            raise ValueError(f"a ray scene sees {exclude_body!r}: leave it out when it loads")
         if len(origins) and not np.all(origins == origins[0]):
             raise ValueError("a ray scene casts from one origin at a time")
         if not len(origins):
