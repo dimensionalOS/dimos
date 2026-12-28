@@ -15,9 +15,9 @@
 """The events each module publishes about itself, and a way to follow them.
 
 A module publishes on ``<zenoh prefix>module_events/<its RPC address>`` with a Zenoh
-advanced publisher. Zenoh keeps the events of a module while its publisher is up, so a
-watcher that joins late still gets them. The events always travel on Zenoh, whatever
-transport the streams use.
+advanced publisher. Zenoh keeps the last event of a module while its publisher is up, and
+each event says all there is to know about the module, so a watcher that joins late still
+learns of it. The events always travel on Zenoh, whatever transport the streams use.
 """
 
 from __future__ import annotations
@@ -46,8 +46,6 @@ ModuleEventName = Literal["module_started", "module_ready", "module_stopped", "m
 EVENTS_KEY = "module_events/"
 # What Zenoh puts between a publisher's key and its id in the key of its liveliness token.
 _PUBLISHER_TOKEN = "/@adv/pub/"
-# A module publishes a handful of events in its life, so this is never reached.
-MAX_CACHED_EVENTS = 1000
 # A module's last event and the end of its publisher arrive in no fixed order.
 LAST_EVENT_GRACE_S = 2.0
 
@@ -71,7 +69,6 @@ class ModuleEvent:
     # Nanoseconds since the epoch, by the clock of the module's host.
     timestamp: int
     rpcs: tuple[str, ...] = ()
-    # The module's skills, on its ``module_started``.
     skills: tuple[SkillInfo, ...] = ()
     error: str = ""
     traceback: str = ""
@@ -105,6 +102,8 @@ class ModuleEventPublisher:
         self._closed = False
         self._started = False
         self._ready_waits = False
+        self._crashed = False
+        self._skills: list[dict[str, Any]] = []
 
     def publish(
         self,
@@ -120,26 +119,24 @@ class ModuleEventPublisher:
                 # A module that is ready while it starts says so once it has started.
                 self._ready_waits = True
                 return
+            if event == "module_started":
+                self._skills = [asdict(skill) for skill in skills]
             if self._publisher is None:
                 self._publisher = self._declare()
-            self._publisher.put(self._encode(event, error, skills))
+            self._publisher.put(self._encode(event, error))
+            self._crashed = event == "module_crashed"
             if event == "module_started":
                 self._started = True
                 if self._ready_waits:
                     self._publisher.put(self._encode("module_ready"))
 
-    def _encode(
-        self,
-        event: ModuleEventName,
-        error: BaseException | None = None,
-        skills: Iterable[SkillInfo] = (),
-    ) -> bytes:
+    def _encode(self, event: ModuleEventName, error: BaseException | None = None) -> bytes:
         payload: dict[str, Any] = {
             "event": event,
             "name": self._name,
             "timestamp": time.time_ns(),
             "rpcs": self._rpcs,
-            "skills": [asdict(skill) for skill in skills],
+            "skills": self._skills,
         }
         if error is not None:
             payload["error"] = f"{type(error).__name__}: {error}"
@@ -153,7 +150,8 @@ class ModuleEventPublisher:
             f"{zenoh_key_prefix()}{EVENTS_KEY}{self._rpc_name}",
             encoding=zenoh.Encoding.APPLICATION_CBOR,
             congestion_control=zenoh.CongestionControl.BLOCK,
-            cache=zenoh.ext.CacheConfig(max_samples=MAX_CACHED_EVENTS),
+            # A module may say it is ready any number of times, and the last event is enough.
+            cache=zenoh.ext.CacheConfig(max_samples=1),
             # Watchers see the publisher go, which is how they notice a dead process.
             publisher_detection=True,
             # Stamps each event with this publisher's id, which watchers match to its token.
@@ -163,7 +161,7 @@ class ModuleEventPublisher:
         )
 
     def close(self) -> None:
-        """Publish ``module_stopped`` if the module published anything, then stop publishing."""
+        """Publish ``module_stopped`` if the module started and did not crash, then stop publishing."""
         with self._lock:
             if self._closed:
                 return
@@ -172,7 +170,8 @@ class ModuleEventPublisher:
         if publisher is None:
             return
         try:
-            publisher.put(self._encode("module_stopped"))
+            if not self._crashed:
+                publisher.put(self._encode("module_stopped"))
             publisher.undeclare()
         except zenoh.ZError:
             # The session can be closed already when a process exits. Watchers then
@@ -189,6 +188,7 @@ class ModuleEventWatcher:
     ``module_stopped`` or ``module_crashed``, because its process died or cannot be
     reached, is reported with a ``module_crashed`` made here. The end of a module is
     left out once another one has started at its RPC address, as after a restart.
+    Nothing is delivered once ``stop`` has been called.
     """
 
     def __init__(self, callback: Callable[[ModuleEvent], None], namespace: str = "") -> None:
@@ -196,6 +196,7 @@ class ModuleEventWatcher:
         self._namespace = namespace
         self._service = ZenohService()
         self._samples: queue.Queue[zenoh.Sample | None] = queue.Queue()
+        self._stopped = threading.Event()
         self._thread = threading.Thread(target=self._run, name="module-events", daemon=True)
         self._subscriber: zenoh.ext.AdvancedSubscriber[Any] | None = None
         self._tokens: zenoh.Subscriber[Any] | None = None
@@ -210,15 +211,15 @@ class ModuleEventWatcher:
             self._service.session,
             f"{zenoh_key_prefix()}{EVENTS_KEY}{scope}**",
             Callback(self._samples.put, indirect=False),
-            history=zenoh.ext.HistoryConfig(
-                detect_late_publishers=True, max_samples=MAX_CACHED_EVENTS
-            ),
+            history=zenoh.ext.HistoryConfig(detect_late_publishers=True, max_samples=1),
         )
         self._tokens = self._subscriber.detect_publishers(
             Callback(self._samples.put, indirect=False), history=True
         )
 
     def stop(self) -> None:
+        # First, so that an event still queued is not delivered after this returns.
+        self._stopped.set()
         if self._tokens is not None:
             self._tokens.undeclare()
             self._tokens = None
@@ -236,22 +237,31 @@ class ModuleEventWatcher:
         latest: dict[str, ModuleEvent] = {}
         # Publishers that went without a last word, and until when one may still come.
         deadlines: dict[str, float] = {}
-        # The publisher of the module that last started at each RPC address.
+        # The publisher of the module that runs at each RPC address.
         current: dict[str, str] = {}
+
+        def end(publisher: str, event: ModuleEvent) -> None:
+            # Left out when another module has started at the address since.
+            if current.get(event.rpc_name, publisher) == publisher:
+                current.pop(event.rpc_name, None)
+                self._deliver(event)
+
         while True:
             wait_s = max(0.0, min(deadlines.values()) - time.monotonic()) if deadlines else None
             try:
                 sample = self._samples.get(timeout=wait_s)
             except queue.Empty:
+                sample = None
+            if self._stopped.is_set():
+                return
+            if sample is None:
                 now = time.monotonic()
                 for publisher in [p for p, deadline in deadlines.items() if deadline <= now]:
                     del deadlines[publisher]
                     last = latest.pop(publisher, None)
-                    if last is not None and current.get(last.rpc_name, publisher) == publisher:
-                        self._deliver(_crashed(last))
+                    if last is not None:
+                        end(publisher, _crashed(last))
                 continue
-            if sample is None:
-                return
             key, is_token, publisher = str(sample.key_expr).partition(_PUBLISHER_TOKEN)
             if is_token:
                 publisher = "/".join(publisher.split("/")[:2])
@@ -267,17 +277,25 @@ class ModuleEventWatcher:
             if event is None or source is None:
                 continue
             publisher = f"{source.source_id.zid}/{source.source_id.eid}"
+            if event.event == "module_ready" and publisher not in latest:
+                # A watcher that joins late gets the last event only, which says the same.
+                current[event.rpc_name] = publisher
+                self._deliver(replace(event, event="module_started"))
             if event.gone and publisher in deadlines:
                 del deadlines[publisher]
                 latest.pop(publisher, None)
             else:
                 latest[publisher] = event
-            if event.event == "module_started":
-                current[event.rpc_name] = publisher
-            if not event.gone or current.get(event.rpc_name, publisher) == publisher:
+            if event.gone:
+                end(publisher, event)
+            else:
+                if event.event == "module_started":
+                    current[event.rpc_name] = publisher
                 self._deliver(event)
 
     def _deliver(self, event: ModuleEvent) -> None:
+        if self._stopped.is_set():
+            return
         try:
             self._callback(event)
         except Exception:

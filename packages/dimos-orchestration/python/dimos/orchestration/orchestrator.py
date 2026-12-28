@@ -65,9 +65,6 @@ logger = setup_logger()
 
 # A start may run for as long as its node is active, so its RPC gets no practical deadline.
 _START_TIMEOUT_S = 365 * 24 * 3600.0
-# How long start() waits for the modules the file names. After it, a module that has not
-# started is reported as not deployed.
-_MODULES_WAIT_S = 60.0
 
 
 def _named_modules(definition: OrchestratorDefinition) -> set[str]:
@@ -145,8 +142,11 @@ class Orchestrator(Module):
         self._interface: dict[str, Plain] = {"rpcs": {}, "streams": {}}
         # Each deployed module's RPC address, by the name the file uses for it.
         self._addresses: dict[str, str] = {}
-        # The modules that have started, by the name they were deployed under.
+        # The modules that have started, by the name they were deployed under, and
+        # the names of those that went away. start() waits on them.
         self._modules: dict[str, RPCClient] = {}
+        self._gone: set[str] = set()
+        self._stopping = False
         self._modules_changed = threading.Condition()
         self._queue: deque[QueueItem] = deque()
         self._wake = threading.Condition()
@@ -170,6 +170,12 @@ class Orchestrator(Module):
             self.register_disposable(
                 Disposable(self.orchestrator_state_request.subscribe(self._on_state_request))
             )
+        # Against every module of the deployment, started or not, so that a name means
+        # the same module whichever of them starts first.
+        deployed_modules = set(self.config.deployed_modules)
+        definition = resolve(definition, self.namespace, deployed_modules, self.config.aliases)
+        # The check of the file reports a name that is not deployed.
+        named = _named_modules(definition) & deployed_modules
         # A file may name this module, which says it has started only when start() returns.
         name = self.config.instance_name or type(self).__name__
         self._modules[name] = RPCClient(
@@ -177,26 +183,34 @@ class Orchestrator(Module):
         )
         self.watch_modules(self._on_module_event)
 
-        def named_modules_started() -> bool:
-            resolved = resolve(definition, self.namespace, set(self._modules), self.config.aliases)
-            return _named_modules(resolved) <= self._modules.keys()
+        def settled() -> bool:
+            return self._stopping or bool(named & self._gone) or named <= self._modules.keys()
 
+        # The modules the file names get as long to start as any module does.
+        timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
         with self._modules_changed:
-            if not self._modules_changed.wait_for(named_modules_started, _MODULES_WAIT_S):
-                logger.warning("Modules the file names have not started", waited_s=_MODULES_WAIT_S)
-            modules = list(self._modules.values())
-        self._bind(definition, modules)
+            self._modules_changed.wait_for(settled, timeout)
+            if self._stopping:
+                return
+            started = dict(self._modules)
+        not_started = sorted(named - started.keys())
+        if not_started:
+            raise RuntimeError(
+                f"{self.config.file} names {', '.join(not_started)}, which did not start"
+            )
+        self._bind(definition, [started[module] for module in named])
 
     def _on_module_event(self, event: ModuleEvent) -> None:
-        if event.event == "module_started":
-            with self._modules_changed:
+        with self._modules_changed:
+            if event.event == "module_started":
                 self._modules[event.name] = self.module_client(event)
-                self._modules_changed.notify_all()
+            elif event.gone:
+                self._gone.add(event.name)
+            self._modules_changed.notify_all()
 
     def _bind(self, definition: OrchestratorDefinition, modules: list[RPCClient]) -> None:
-        """Check the file against the modules that run, then start the engine."""
+        """Check the file against the modules it names, then start the engine."""
         self._addresses = {module.instance_name: module.remote_name for module in modules}
-        definition = resolve(definition, self.namespace, set(self._addresses), self.config.aliases)
         deployed, descriptors = self._describe(definition, modules)
         checked = bind(definition, deployed)
         if checked.problems:
@@ -233,6 +247,9 @@ class Orchestrator(Module):
 
     @rpc
     def stop(self) -> None:
+        with self._modules_changed:
+            self._stopping = True
+            self._modules_changed.notify_all()
         self._halt()
         # The engine thread ends first, so no start it is sending follows the cancels.
         if self._thread is not None:

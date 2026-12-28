@@ -22,6 +22,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.module_events import ModuleEventPublisher
 from dimos.memory.replay_module import ReplayModule, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 
@@ -75,6 +76,22 @@ def test_streams_publish_in_recorded_order(play: Any) -> None:
 
     expected = sorted((ts, name) for name, stamps in _RECORDING.items() for ts in stamps)
     assert published == [(name, ts) for ts, name in expected]
+
+
+def test_the_clock_starts_once_every_module_of_the_deployment_has_started(play: Any) -> None:
+    module, published = play(deployed_modules=["camera_viewer"])
+    viewer = ModuleEventPublisher("camera_viewer", "camera_viewer", ["start"])
+    try:
+        module.start()
+        before_the_viewer_started = list(published)
+
+        viewer.publish("module_started")
+
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    finally:
+        viewer.close()
+    assert before_the_viewer_started == []
+    assert len(published) == sum(map(len, _RECORDING.values()))
 
 
 def test_no_frame_publishes_before_its_recorded_offset(play: Any) -> None:

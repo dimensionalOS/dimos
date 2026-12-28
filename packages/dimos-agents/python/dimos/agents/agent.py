@@ -48,6 +48,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
 from dimos.core.module_events import ModuleEvent
+from dimos.core.rpc_client import RPCClient
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
@@ -301,17 +302,21 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         # /mcp, which the server fans out to from the same LCM topic.
         self._tool_stream_cleanup = tool_stream.subscribe(self._on_tool_stream_message)
 
-        if self._mcp_server is None:
-            # No module says when a server outside the blueprint, or none, has its tools.
+        server = self._mcp_server
+        address = server.remote_name if isinstance(server, RPCClient) else None
+        if address is None or self.config.mcp_server_url is not None:
+            # Nothing says when a configured server, or none, has its tools.
             self._refresh_tools()
         else:
             # A model that cannot be built fails the start here. The tools follow.
             self._rebuild_agent()
-            self.watch_modules(self._on_module_event)
+        if address is not None:
+            # By its address, as the server may run under another coordinator.
+            self.watch_modules(self._on_mcp_server_event, address)
 
-    def _on_module_event(self, event: ModuleEvent) -> None:
+    def _on_mcp_server_event(self, event: ModuleEvent) -> None:
         # McpServer says module_ready each time its tool list changed.
-        if event.event == "module_ready" and "mcp_url" in event.rpcs:
+        if event.event == "module_ready":
             self._refresh_tools()
 
     def _refresh_tools(self) -> None:

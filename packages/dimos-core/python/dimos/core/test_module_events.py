@@ -13,12 +13,15 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 import os
 import queue
 import signal
+import threading
 
 import pytest
 
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
@@ -27,6 +30,7 @@ from dimos.core.module_events import (
     ModuleEvent,
     ModuleEventPublisher,
     ModuleEventWatcher,
+    SkillInfo,
     run_namespace,
 )
 from dimos.utils.safe_thread_map import ExceptionGroup
@@ -55,6 +59,38 @@ class ReadyLater(Module):
     @rpc
     def warm_up(self) -> None:
         self.announce_ready()
+
+
+class Gated(Module):
+    """Its start() returns only once the gate is open."""
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self._gate = threading.Event()
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self._gate.wait(EVENT_TIMEOUT_S)
+
+    @rpc
+    def open_gate(self) -> None:
+        self._gate.set()
+
+
+class WaitsForAll(Module):
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self._all_started = threading.Event()
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self.when_modules_started(self._all_started.set)
+
+    @rpc
+    def all_started(self) -> bool:
+        return self._all_started.is_set()
 
 
 @pytest.fixture
@@ -225,3 +261,110 @@ def test_a_watcher_gets_only_the_modules_under_its_namespace(watch: Watch) -> No
         ("module_started", "runs/mine/modules/camera"),
         ("module_ready", "runs/mine/modules/camera"),
     ]
+
+
+def test_a_watcher_can_follow_one_module_by_its_rpc_address(watch: Watch) -> None:
+    lidar = ModuleEventPublisher("lidar", "runs/mine/modules/lidar", ["start"])
+    camera = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    events = watch("runs/mine/modules/camera")
+    try:
+        lidar.publish("module_started")
+        camera.publish("module_started")
+        camera.publish("module_ready")
+
+        got = _next(events, 2)
+    finally:
+        lidar.close()
+        camera.close()
+    assert got == [("module_started", "camera"), ("module_ready", "camera")]
+
+
+def test_a_late_watcher_learns_of_a_module_however_often_it_said_ready(watch: Watch) -> None:
+    camera = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    try:
+        camera.publish("module_started", skills=[SkillInfo("Camera", "snap", "{}")])
+        for _ in range(3):
+            camera.publish("module_ready")
+
+        events = watch("runs/mine/modules")
+        started = events.get(timeout=EVENT_TIMEOUT_S)
+        ready = events.get(timeout=EVENT_TIMEOUT_S)
+    finally:
+        camera.close()
+    assert (started.event, [skill.func_name for skill in started.skills]) == (
+        "module_started",
+        ["snap"],
+    )
+    # Only the last ready came, so the stop is next.
+    assert [ready.event, *_next(events, 1)] == ["module_ready", ("module_stopped", "camera")]
+
+
+def test_a_start_that_fails_where_another_module_stopped_is_reported(watch: Watch) -> None:
+    first = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    second = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    events = watch("runs/mine/modules")
+    try:
+        first.publish("module_started")
+        first.close()
+        before = _next(events, 2)
+
+        second.publish("module_crashed", error=RuntimeError("no camera"))
+
+        crashed = events.get(timeout=EVENT_TIMEOUT_S)
+    finally:
+        first.close()
+        second.close()
+    assert before == [("module_started", "camera"), ("module_stopped", "camera")]
+    assert (crashed.event, crashed.error) == ("module_crashed", "RuntimeError: no camera")
+
+
+def test_nothing_is_delivered_once_a_watcher_is_stopped() -> None:
+    camera = ModuleEventPublisher("camera", "runs/mine/modules/camera", ["start"])
+    delivered: list[str] = []
+    stopped = threading.Event()
+
+    def stop_at_the_first(event: ModuleEvent) -> None:
+        delivered.append(event.event)
+        watcher.stop()
+        stopped.set()
+
+    watcher = ModuleEventWatcher(stop_at_the_first, "runs/mine/modules")
+    try:
+        # A watcher that joins late has the start and the ready of the module to deliver.
+        camera.publish("module_started")
+        camera.publish("module_ready")
+        watcher.start()
+
+        assert stopped.wait(EVENT_TIMEOUT_S)
+    finally:
+        camera.close()
+        # From this thread the stop waits for the watcher's thread, so nothing can follow.
+        watcher.stop()
+    assert delivered == ["module_started"]
+
+
+def test_a_module_is_told_once_every_module_deployed_with_it_has_started(watch: Watch) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(n_workers=0, viewer="none"), module_rpc_namespace="runs/gated/modules"
+    )
+    coordinator.start()
+    events = watch("runs/gated/modules")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            loading = pool.submit(
+                coordinator.load_blueprint, autoconnect(Gated.blueprint(), WaitsForAll.blueprint())
+            )
+            assert _next(events, 2) == [
+                ("module_started", "WaitsForAll"),
+                ("module_ready", "WaitsForAll"),
+            ]
+            waiting = coordinator.get_instance(WaitsForAll)
+            told_early = waiting.all_started()
+
+            coordinator.get_instance(Gated).open_gate()
+            loading.result(timeout=EVENT_TIMEOUT_S)
+
+            wait_until(waiting.all_started, timeout=EVENT_TIMEOUT_S, interval=0.01)
+        finally:
+            coordinator.stop()
+    assert told_early is False

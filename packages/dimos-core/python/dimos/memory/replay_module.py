@@ -112,9 +112,9 @@ class ReplayModule(Module):
     """Publishes each ``Out`` port from the recorded stream of the same name, in recorded order.
 
     Subclass it and declare the ports to replay; a class that declares none gets one
-    per stream in its ``dataset``. ``start()`` fills the playback buffer and then starts
-    the clock, and ``stop()`` stops reading before the recording closes. A module whose
-    own ``start()`` is still running then misses the first frames.
+    per stream in its ``dataset``. ``start()`` fills the playback buffer, the clock
+    starts once every module of the deployment has started and so listens, and
+    ``stop()`` stops reading before the recording closes.
     """
 
     config: ReplayModuleConfig
@@ -158,9 +158,7 @@ class ReplayModule(Module):
         with self._start_lock:
             if self._store is None:  # a second start() does nothing
                 self._start()
-                # After a subclass's own _start, which may subscribe to these ports.
-                if not self._stopped.is_set():
-                    self._play()
+                self.when_modules_started(self._play)
 
     def _start(self) -> None:
         """Open the recording and fill the playback buffer; runs once, under the start lock."""
@@ -215,6 +213,8 @@ class ReplayModule(Module):
         return port
 
     def _play(self) -> None:
+        if self._stopped.is_set():
+            return
         for port, msg in self._static:
             self.register_disposable(interval(1.0).subscribe(partial(_republish, port, msg)))
         self._static = []

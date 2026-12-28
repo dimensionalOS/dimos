@@ -300,6 +300,9 @@ _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=Nativ
 
 # The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
 _native_rpc_stubs: set[Callable[..., Any]] = set()
+# Where a process that serves rpcs serves its start. Python serves the module's own start
+# rpc and calls this one from it, so that the module's events say how its start went.
+_PROCESS_START = "start_process"
 
 
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
@@ -333,9 +336,9 @@ class NativeModule(Module):
     topics directly. On ``stop()``, the process receives SIGTERM.
 
     With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
-    serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
-    stop hooks. ``build()`` launches it and waits until it registers on
-    ``REGISTER_CHANNEL``, saying which rpcs it serves.
+    serves a start rpc, which ``start()`` calls, and this module's ``stop`` rpc. They
+    run its start and stop hooks. ``build()`` launches it and waits until it registers
+    on ``REGISTER_CHANNEL``, saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
@@ -376,13 +379,13 @@ class NativeModule(Module):
 
     @property
     def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, its start and stop among them."""
+        """Whether the process serves rpcs, one for its start and this module's stop among them."""
         return self.native_lifecycle or bool(self.native_rpc_names())
 
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
         """The rpcs the process serves at this module's address, so Python must not."""
-        lifecycle = ["start", "stop"] if self._serves_rpcs else []
+        lifecycle = ["stop"] if self._serves_rpcs else []
         return frozenset([*self.native_rpc_names(), *lifecycle])
 
     @rpc
@@ -498,7 +501,7 @@ class NativeModule(Module):
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
         if self._serves_rpcs:
-            section["start"] = address("start")
+            section["start"] = address(_PROCESS_START)
             section["stop"] = address("stop")
             section["register"] = {
                 "channel": self._register_channel,
@@ -509,11 +512,12 @@ class NativeModule(Module):
 
     @rpc
     def start(self) -> None:
-        # Served only when the process serves no rpcs; otherwise the process answers start.
         if self._serves_rpcs:
             self._launch_serving_process()
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-            self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
+            self.rpc.call_sync(
+                f"{self._rpc_address}/{_PROCESS_START}", ((), {}), rpc_timeout=timeout
+            )
             return
         self._prepare_native()
         super().start()
@@ -741,6 +745,9 @@ class NativeModule(Module):
             module=self._module_label,
             pid=pid,
             returncode=rc,
+        )
+        self._events.publish(
+            "module_crashed", error=RuntimeError(f"The native process exited with code {rc}")
         )
         self.stop()
 

@@ -33,6 +33,8 @@ import requests
 from dimos.agents.agent import Agent, _append_image_to_history
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.testing.mock_model import MockModel
+from dimos.core.module_events import ModuleEventPublisher
+from dimos.core.rpc_client import RPCClient
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -150,6 +152,50 @@ def mcp_client() -> Agent:
         yield client
     finally:
         client.stop()
+
+
+@pytest.fixture
+def remote_server() -> Iterator[RPCClient]:
+    """A reference to an McpServer that runs under another coordinator."""
+    server = RPCClient(None, None, "runs/r/hosts/b/modules/mcpserver", ["mcp_url"])
+    yield server
+    server.stop_rpc_client()
+
+
+def test_the_agent_gets_its_tools_when_a_server_under_another_coordinator_is_ready(
+    remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    client = Agent(rpc_name="runs/r/hosts/a/modules/agent")
+    client._mcp_server = remote_server
+    refreshed = Event()
+    mocker.patch.object(client.human_input, "subscribe")
+    mocker.patch.object(client, "_rebuild_agent")
+    mocker.patch.object(client, "_refresh_tools", side_effect=refreshed.set)
+    server = ModuleEventPublisher("McpServer", remote_server.remote_name, ["mcp_url"])
+    try:
+        client.start()
+        asked_before_the_server_was_ready = refreshed.is_set()
+
+        server.publish("module_started")
+        server.publish("module_ready")
+
+        assert refreshed.wait(10)
+    finally:
+        server.close()
+        client.stop()
+    assert asked_before_the_server_was_ready is False
+
+
+def test_a_configured_server_is_asked_for_its_tools_at_start(
+    mcp_client: Agent, remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    mcp_client._mcp_server = remote_server
+    mocker.patch.object(mcp_client.human_input, "subscribe")
+    refresh = mocker.patch.object(mcp_client, "_refresh_tools")
+
+    mcp_client.start()
+
+    refresh.assert_called_once_with()
 
 
 def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture) -> None:

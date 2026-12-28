@@ -134,6 +134,9 @@ class ModuleConfig(BaseConfig):
     # Optional RPC alias in a blueprint. The coordinator passes the resolved
     # wire address to the module, independently of its instance and stream names.
     rpc_name: str | None = None
+    # The names of the modules of the deployment, this one included. The coordinator
+    # passes them, so that a module can tell when all of them have started.
+    deployed_modules: tuple[str, ...] = ()
     g: GlobalConfig = global_config
 
 
@@ -293,17 +296,40 @@ class ModuleBase(Configurable, CompositeResource):
         """
         self._events.publish("module_ready")
 
-    def watch_modules(self, callback: Callable[[ModuleEvent], None]) -> None:
+    def watch_modules(
+        self, callback: Callable[[ModuleEvent], None], rpc_name: str | None = None
+    ) -> None:
         """Call ``callback`` with each event of this coordinator's modules until this module stops.
 
         A module publishes ``module_started``, with its skills, and ``module_ready`` when
         it starts, and ``module_stopped`` when it stops. ``module_crashed`` says its
         ``start()`` raised or its process died. The events of the modules that already
         run come first, and all calls are made on one thread.
+
+        With ``rpc_name``, the RPC address of a module, only its events come. That
+        module may run under another coordinator.
         """
-        watcher = ModuleEventWatcher(callback, run_namespace(self._rpc_address))
+        watcher = ModuleEventWatcher(callback, rpc_name or run_namespace(self._rpc_address))
         watcher.start()
         self.register_disposable(Disposable(watcher.stop))
+
+    def when_modules_started(self, callback: Callable[[], None]) -> None:
+        """Call ``callback`` once every module of the deployment has started, this one included.
+
+        A module that was not deployed by a coordinator gets the call at once.
+        """
+        waiting = set(self.config.deployed_modules)
+        if not waiting:
+            callback()
+            return
+
+        def on_event(event: ModuleEvent) -> None:
+            if event.event == "module_started" and event.name in waiting:
+                waiting.remove(event.name)
+                if not waiting:
+                    callback()
+
+        self.watch_modules(on_event)
 
     def module_client(self, event: ModuleEvent) -> RPCClient:
         """A client for the RPCs of the module that ``event`` is about."""

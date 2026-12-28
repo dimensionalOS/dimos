@@ -859,6 +859,7 @@ class ModuleCoordinator(Resource):
             )
 
         old_atom = self._deployed_atoms[name]
+        old_proxy = self._deployed_modules[name]
         kwargs = {**old_atom.kwargs, **(config or {})}
         saved_transports = dict(self._module_transports.get(name, {}))
         inbound_refs = [
@@ -890,7 +891,12 @@ class ModuleCoordinator(Resource):
             self._class_aliases[module_class] = new_class
 
         python_wm = cast("WorkerManagerPython", self._managers["python"])
-        new_proxy = python_wm.deploy_fresh(new_class, self._global_config, kwargs)
+        deployed_modules = sorted(
+            {old_proxy.instance_name, *(m.instance_name for m in self._deployed_modules.values())}
+        )
+        new_proxy = python_wm.deploy_fresh(
+            new_class, self._global_config, {**kwargs, "deployed_modules": deployed_modules}
+        )
         self._deployed_modules[name] = new_proxy
         self._instance_classes[name] = new_class
 
@@ -1212,6 +1218,13 @@ def _deploy_all_modules(
 ) -> None:
     module_specs: list[ModuleSpec] = []
     deployed_atoms: dict[str, BlueprintAtom] = {}
+    # As module events name them. Each module is told, so it can wait for the others.
+    deployed_modules = sorted(
+        {
+            *(module.instance_name for module in module_coordinator._deployed_modules.values()),
+            *(bp.instance_name or bp.module.__name__ for bp in blueprint.active_blueprints),
+        }
+    )
     for bp in blueprint.active_blueprints:
         # Shallow copies: pinned kwargs may hold objects that cannot be
         # deep-copied, and parsed values are already independent snapshots.
@@ -1221,7 +1234,7 @@ def _deploy_all_modules(
         kwargs.pop("instance_name", None)
         if bp.instance_name is not None:
             kwargs["instance_name"] = bp.instance_name
-        module_specs.append((bp.module, gc, kwargs))
+        module_specs.append((bp.module, gc, {**kwargs, "deployed_modules": deployed_modules}))
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 
     # Checks see every config field, defaults included, not just the ones someone set.

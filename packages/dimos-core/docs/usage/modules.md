@@ -270,13 +270,13 @@ coordinator.restart_module(WebcamModule)
 
 ## Following other modules
 
-Every module publishes events about itself, and any module can follow them with `watch_modules`. Nothing waits for the whole blueprint. A module reacts to each module as it comes and goes, also to those loaded later.
+Every module publishes events about itself, and any module can follow them with `watch_modules`. A module reacts to each module as it comes and goes, also to those loaded later.
 
 | Event | Published when |
 | --- | --- |
-| `module_started` | `start()` returned. Carries the module's skills. |
-| `module_ready` | Other modules can use it. This follows `module_started` at once unless the class sets `ready_when_started = False` and calls `announce_ready()` itself. |
-| `module_stopped` | The module stopped. |
+| `module_started` | `start()` returned. |
+| `module_ready` | Other modules can use it. This follows `module_started` at once unless the class sets `ready_when_started = False` and calls `announce_ready()` itself. A module may say it again when what it offers has changed. |
+| `module_stopped` | The module stopped. A module that crashed does not say it. |
 | `module_crashed` | `start()` raised (with the error and traceback), or the module's process died. |
 
 ```python skip
@@ -299,9 +299,21 @@ class Fleet(Module):
             self._planners.pop(event.name, None)
 ```
 
-The callback first gets the events of the modules that already run. All calls come on one thread, so it may block. `event.name` is the module's deployed name, `event.rpc_name` its RPC address and `event.rpcs` its RPC names. `module_client(event)` gives a client for those RPCs.
+The callback first gets the events of the modules that already run. All calls come on one thread, so it may block. `event.name` is the module's deployed name, `event.rpc_name` its RPC address, `event.rpcs` its RPC names and `event.skills` its skills. `module_client(event)` gives a client for those RPCs.
 
-The events travel on Zenoh under `<prefix>module_events/<rpc address>` as CBOR maps, whatever transport the streams use. Zenoh keeps a module's events while the module is up, so a late watcher misses nothing. A process outside the stack can follow them with `ModuleEventWatcher` from `dimos.core.module_events`.
+`watch_modules(callback, rpc_name)` follows one module by its RPC address, for example a module reference's `remote_name`. That module may run under another coordinator.
+
+To wait for the whole deployment, use `when_modules_started`. The coordinator tells each module the names it is deployed with in `config.deployed_modules`, and the callback comes once every one of them has published `module_started`. `ReplayModule` starts its clock this way, so every subscriber is listening for the first frame.
+
+```python skip
+class Player(Module):
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self.when_modules_started(self._play)
+```
+
+The events travel on Zenoh under `<prefix>module_events/<rpc address>` as CBOR maps, whatever transport the streams use. Every event carries all of the module's metadata, and Zenoh keeps the last one while the module is up. A late watcher gets a `module_started` made from it, then a `module_ready` if the module is ready. A process outside the stack can follow the events with `ModuleEventWatcher` from `dimos.core.module_events`.
 
 ## Async modules (lock-free state)
 

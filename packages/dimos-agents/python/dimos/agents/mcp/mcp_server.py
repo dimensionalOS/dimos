@@ -398,7 +398,8 @@ class McpServerConfig(ModuleConfig):
 
 class McpServer(Module):
     config: McpServerConfig
-    # Ready each time the tool list follows a module that started or went.
+    # Ready once the tools of the whole deployment are listed, and again each time the
+    # list follows a module that started or went.
     ready_when_started = False
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
@@ -410,6 +411,10 @@ class McpServer(Module):
         super().__init__(**kwargs)
         # The skills of each running module that has any, by its RPC address.
         self._module_skills: dict[str, list[SkillInfo]] = {}
+        # The modules of the deployment that have yet to start. Until they have, the
+        # agent would get only some of the tools.
+        self._unstarted = set(self.config.deployed_modules)
+        self._ready_owed = False
 
     @rpc
     def build(self) -> None:
@@ -462,22 +467,26 @@ class McpServer(Module):
             skills = []
         else:
             return
-        if skills == self._module_skills.get(event.rpc_name, []):
-            return
-        if skills:
-            self._module_skills[event.rpc_name] = skills
-        else:
-            del self._module_skills[event.rpc_name]
-        # TODO: this is a bit hacky, also not thread-safe
-        app.state.skills = [s for skills in self._module_skills.values() for s in skills]
-        app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
-        app.state.rpc_calls = {
-            s.func_name: RpcCall(None, self.rpc, s.func_name, rpc_name, [])
-            for rpc_name, skills in self._module_skills.items()
-            for s in skills
-        }
-        # This server has skills itself, so its own start gives the first module_ready.
-        self.announce_ready()
+        # A module whose start failed is not waited for either.
+        self._unstarted.discard(event.name)
+        if skills != self._module_skills.get(event.rpc_name, []):
+            if skills:
+                self._module_skills[event.rpc_name] = skills
+            else:
+                del self._module_skills[event.rpc_name]
+            # TODO: this is a bit hacky, also not thread-safe
+            app.state.skills = [s for skills in self._module_skills.values() for s in skills]
+            app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
+            app.state.rpc_calls = {
+                s.func_name: RpcCall(None, self.rpc, s.func_name, rpc_name, [])
+                for rpc_name, skills in self._module_skills.items()
+                for s in skills
+            }
+            self._ready_owed = True
+        # This server has skills itself, so its own start makes the list change.
+        if self._ready_owed and not self._unstarted:
+            self._ready_owed = False
+            self.announce_ready()
 
     @skill
     def server_status(self) -> str:
