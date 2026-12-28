@@ -218,7 +218,13 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
     small = CameraConfig(
         "world/post/camera",
         usd_frame_id="world/post/camera/view",
-        depth=False, width=160, height=120, fx=94.18, fy=94.18, cx=80, cy=60
+        depth=False,
+        width=160,
+        height=120,
+        fx=94.18,
+        fy=94.18,
+        cx=80,
+        cy=60,
     )
     with ExitStack() as cleanup:
         renderer = UsdcamRenderer()
