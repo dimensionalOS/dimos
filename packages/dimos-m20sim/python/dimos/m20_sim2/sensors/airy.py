@@ -120,7 +120,7 @@ class AiryReturns:
         )
         noise = (
             np.hypot(m.noise_floor_m, m.noise_per_m * ranges)
-            / np.maximum(cosine, 0.05) ** m.incidence_exponent
+            / np.maximum(cosine, m.min_cos_incidence) ** m.incidence_exponent
         )
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 

@@ -181,6 +181,10 @@ def _triangles(
 class RaySceneRaycaster:
     """sim2's lidar raycaster (its Raycaster protocol) on the Rust ray scene: the composed world compiled for queries (as MujocoRaycaster compiles it), posed from each WorldState, its rays cast by Embree."""
 
+    def __init__(self, native_scene: Callable[..., Any] | None = None) -> None:
+        # The native scene's constructor (sim2_ray_scene.Scene's signature); None: Embree's.
+        self.native_scene = native_scene
+
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
         self.geometry = MujocoGeometry(
             build_scene(scene, kinematic=True).compile(), scene_revision(scene)
@@ -192,15 +196,11 @@ class RaySceneRaycaster:
         blind = {model.body(name).id for name in excluded_bodies}
         # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
         self._scene = RayScene(
-            model, self.geometry.data, groups=(0,), blind_to=blind, native_scene=self.native_scene()
+            model, self.geometry.data, groups=(0,), blind_to=blind, native_scene=self.native_scene
         )
         self._seen_bodies = {
             int(model.geom_bodyid[g]) for g in range(model.ngeom) if _seen(model, g, (0,), blind)
         }
-
-    def native_scene(self) -> Callable[..., Any] | None:
-        """The native scene's constructor: Embree's."""
-        return None
 
     def set_poses(self, sample: WorldState) -> None:
         self.geometry.set_poses(sample)

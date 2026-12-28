@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 import numpy as np
+from pydantic import BaseModel
 from scipy.spatial.transform import Rotation
 
 from dimos.core.global_config import global_config
@@ -43,8 +44,32 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.simulation.sensors.airy import pattern as airy
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 SWEEP_NS = round(1e9 / airy.FRAME_RATE)
+
+
+class GpuLidarBenchConfig(BaseModel):
+    """The bench's defaults, each a command-line option."""
+
+    # The lidar the sweeps are cast from (its tf frame in the recording).
+    frame: str = "robot_open/front_lidar/lidar/lidar_link"
+    # The robot's bodies (this tf prefix) cast no return, as the module leaves its own body out.
+    robot: str = "robot_open/"
+    # The AiryScan thinnings timed: every step, then every other.
+    keep_every: list[int] = [1, 2]
+    # Pose batches a sweep: the motion rate (50 Hz) over the sweep rate (10 Hz).
+    batches: int = 5
+    # Sweeps timed per case: enough that one slow sweep moves the mean little.
+    sweeps: int = 20
+    # Recording states the parity casts from, spread over the recording.
+    parity_states: int = 5
+    # How far apart Embree's and the GPU's distances may be and still agree (float32 triangles on both).
+    tolerance_m: float = 1e-3
+    # How far apart a normal's components may be and still agree.
+    normal_tolerance: float = 1e-3
 
 
 def sensor_pose(state: WorldState, frame: str) -> tuple[np.ndarray, np.ndarray]:
@@ -58,6 +83,7 @@ def parity(
     states: list[WorldState],
     frame: str,
     tolerance_m: float,
+    normal_tolerance: float,
 ) -> dict[str, Any]:
     """Every ray of a whole Airy turn cast by both from each state's sensor pose."""
     turn = AiryScan(1).turn()
@@ -81,7 +107,7 @@ def parity(
         worst = max(worst, float(np.abs(e_dist[close] - g_dist[close]).max(initial=0)))
         normal_error = np.abs(e_normal[close] - g_normal[close]).max(axis=1, initial=0)
         normal_worst = max(normal_worst, float(normal_error.max(initial=0)))
-        normals_off += int(np.sum(normal_error > 1e-3))
+        normals_off += int(np.sum(normal_error > normal_tolerance))
     return {
         "rays": rays,
         "agree_fraction": agree / rays,
@@ -129,6 +155,7 @@ def embree_stage(
     scan: AiryScan,
     origin: np.ndarray,
     rotation: np.ndarray,
+    frame: str,
     sweep: int,
     batches: int,
     publisher: Any,
@@ -150,7 +177,7 @@ def embree_stage(
     with stages("pack"):
         cloud = PointCloud2.from_numpy(
             (directions[keep] * measured[keep, None]).astype(np.float32),
-            frame_id="lidar_link",
+            frame_id=frame,
             timestamp=0.0,
             offset_times=offsets[keep].astype(np.uint32),
             lines=lines[keep],
@@ -168,6 +195,7 @@ def gpu_stage(
     poses: Any,
     origin: np.ndarray,
     rotation: np.ndarray,
+    frame: str,
     sweep: int,
     batches: int,
     publisher: Any,
@@ -179,19 +207,21 @@ def gpu_stage(
         steps, offsets = scan.steps(sweep * SWEEP_NS, SWEEP_NS)
         buckets = np.minimum(offsets * batches // SWEEP_NS, batches - 1).astype(np.uint32)
         packed = lidar.sweep(
-            steps.astype(np.uint64),
-            offsets.astype(np.uint32),
-            buckets,
-            np.tile(origin, (batches, 1)),
-            np.tile(rotation.ravel(), (batches, 1)),
-            [poses] * batches,
-            (0, 0, sweep),
-            0.0,
-            0.0,
-            1e6,
+            {
+                "steps": steps.astype(np.uint64),
+                "offsets_ns": offsets.astype(np.uint32),
+                "buckets": buckets,
+                "sensor_pos": np.tile(origin, (batches, 1)),
+                "sensor_mat": np.tile(rotation.ravel(), (batches, 1)),
+                "poses": [poses] * batches,
+                "seed": (0, 0, sweep),
+                "range_std": 0.0,
+                "min_range": 0.0,
+                "max_range": 1e6,
+            }
         )
     with stages("pack"):
-        data = PackedPointCloud2(packed, step, "lidar_link", 0.0).lcm_encode()
+        data = PackedPointCloud2(packed, step, frame, 0.0).lcm_encode()
     with stages("publish"):
         publisher.publish(Encoded(data))
     return len(steps) * scan.beams, len(packed) // step, len(data)
@@ -236,34 +266,19 @@ def main() -> None:
     if sys.argv[1:] == ["--listen"]:
         listen()
         return
+    defaults = GpuLidarBenchConfig()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--subscriber", action="store_true", help="publish to a subscriber in another process"
     )
     parser.add_argument(
-        "--listener-timeout-s",
-        type=float,
-        default=60.0,
-        help="how long the subscriber may take to stop",
-    )
-    parser.add_argument(
         "recording", help="a pickle of the scene's USD layer ('usd') and LCM WorldStates ('states')"
     )
-    parser.add_argument("--frame", default="robot_open/front_lidar/lidar/lidar_link")
-    parser.add_argument(
-        "--robot",
-        default="robot_open/",
-        help="the robot's bodies (this tf prefix) cast no return, as the module leaves its own body out",
-    )
-    parser.add_argument("--keep-every", type=int, nargs="+", default=[1, 2])
-    parser.add_argument(
-        "--batches", type=int, default=5, help="pose batches a sweep (the motion rate / 10 Hz)"
-    )
-    parser.add_argument("--sweeps", type=int, default=20)
-    parser.add_argument(
-        "--parity-states", type=int, default=5, help="recording states the parity casts from"
-    )
-    parser.add_argument("--tolerance-m", type=float, default=1e-3)
+    for name, value in defaults:
+        if isinstance(value, list):
+            parser.add_argument(f"--{name.replace('_', '-')}", type=int, nargs="+", default=value)
+        else:
+            parser.add_argument(f"--{name.replace('_', '-')}", type=type(value), default=value)
     parser.add_argument("--json", help="write the results here too")
     args = parser.parse_args()
     recording = pickle.load(open(args.recording, "rb"))
@@ -277,15 +292,17 @@ def main() -> None:
         )
     }
     results["transport"] = global_config.transport
-    print("gpu", results["adapter"], "transport", results["transport"])
+    logger.info("bench", gpu=results["adapter"], transport=results["transport"])
     embree, gpu = RaySceneRaycaster(), GpuRaySceneRaycaster(config)
     robot = tuple(body for body in states[0].body_ids if body.startswith(args.robot))
     for name, caster in (("embree", embree), ("gpu", gpu)):
         started = time.perf_counter()
         caster.load(scene, robot)
         results[f"{name}_load_s"] = round(time.perf_counter() - started, 2)
-    results["parity"] = parity(embree, gpu, picks, args.frame, args.tolerance_m)
-    print("parity", results["parity"])
+    results["parity"] = parity(
+        embree, gpu, picks, args.frame, args.tolerance_m, args.normal_tolerance
+    )
+    logger.info("parity", **results["parity"])
     state = states[len(states) // 2]
     origin, rotation = sensor_pose(state, args.frame)
     embree.set_poses(state)
@@ -314,6 +331,7 @@ def main() -> None:
                     scan,
                     origin,
                     rotation,
+                    args.frame,
                     batches=args.batches,
                     publisher=publisher,
                     rng=rng,
@@ -328,6 +346,7 @@ def main() -> None:
                     poses,
                     origin,
                     rotation,
+                    args.frame,
                     batches=args.batches,
                     publisher=publisher,
                     step=step,
@@ -336,15 +355,16 @@ def main() -> None:
         ):
             run(sweep=0, stages=Stages())
             results[f"{name}_keep{keep}"] = timed(run, args.sweeps)
-            print(f"{name} keep_every={keep}", results[f"{name}_keep{keep}"])
+            logger.info(f"{name} keep_every={keep}", **results[f"{name}_keep{keep}"])
     publisher.stop()
     if listener is not None:
-        out, _ = listener.communicate(timeout=args.listener_timeout_s)
+        # Closing its stdin stops it; it answers once its transport has stopped.
+        out, _ = listener.communicate()
         results["subscriber"] = out.strip()
-        print("subscriber", results["subscriber"])
+        logger.info("subscriber", received=results["subscriber"])
     if args.json:
-        with open(args.json, "w") as out:
-            json.dump(results, out, indent=1)
+        with open(args.json, "w") as results_file:
+            json.dump(results, results_file, indent=1)
 
 
 if __name__ == "__main__":

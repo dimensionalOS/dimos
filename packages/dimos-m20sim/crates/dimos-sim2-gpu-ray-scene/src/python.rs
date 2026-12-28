@@ -187,6 +187,7 @@ impl PyScene {
                     noise_floor_m: get("noise_floor_m")?.extract()?,
                     noise_per_m: get("noise_per_m")?.extract()?,
                     incidence_exponent: get("incidence_exponent")?.extract()?,
+                    min_cos_incidence: get("min_cos_incidence")?.extract()?,
                     incidence_deg: get("incidence_deg")?.extract()?,
                     incidence_p_return: get("incidence_p_return")?.extract()?,
                 })
@@ -213,30 +214,40 @@ struct PyLidar {
     scene: Arc<Mutex<Scene>>,
 }
 
+/// One sweep, a dict with these keys: its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation (b, 9) and scene poses, the random stream (seed, epoch, stamp), and sim2's extra range noise and range limits.
+#[derive(FromPyObject)]
+#[pyo3(from_item_all)]
+struct SweepRequest<'py> {
+    steps: PyReadonlyArray1<'py, u64>,
+    offsets_ns: PyReadonlyArray1<'py, u32>,
+    buckets: PyReadonlyArray1<'py, u32>,
+    sensor_pos: PyReadonlyArray2<'py, f64>,
+    sensor_mat: PyReadonlyArray2<'py, f64>,
+    poses: Vec<PoseArrays<'py>>,
+    seed: [u64; 3],
+    range_std: f64,
+    min_range: f64,
+    max_range: f64,
+}
+
 #[pymethods]
 impl PyLidar {
-    /// One sweep's kept points as PointCloud2 data (POINT_STEP bytes each: x, y, z, intensity, offset_time, tag, line): its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation (b, 9) and scene poses, the random stream (seed, epoch, stamp), and sim2's extra range noise and range limits.
-    #[allow(clippy::too_many_arguments)]
+    /// One sweep's kept points as PointCloud2 data (POINT_FIELDS, POINT_STEP bytes each), from a SweepRequest dict.
     fn sweep<'py>(
         &self,
         py: Python<'py>,
-        steps: PyReadonlyArray1<'py, u64>,
-        offsets_ns: PyReadonlyArray1<'py, u32>,
-        buckets: PyReadonlyArray1<'py, u32>,
-        sensor_pos: PyReadonlyArray2<'py, f64>,
-        sensor_mat: PyReadonlyArray2<'py, f64>,
-        poses: Vec<PoseArrays<'py>>,
-        seed: [u64; 3],
-        range_std: f64,
-        min_range: f64,
-        max_range: f64,
+        request: SweepRequest<'py>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let steps = steps.as_slice()?.to_vec();
-        let offsets_ns = offsets_ns.as_slice()?.to_vec();
-        let buckets = buckets.as_slice()?.to_vec();
-        let sensor_pos = rows::<3, f64>(&sensor_pos, "sensor positions")?;
-        let sensor_mat = rows::<9, f64>(&sensor_mat, "sensor rotations")?;
-        let poses: Vec<Poses> = poses.iter().map(self::poses).collect::<PyResult<_>>()?;
+        let steps = request.steps.as_slice()?.to_vec();
+        let offsets_ns = request.offsets_ns.as_slice()?.to_vec();
+        let buckets = request.buckets.as_slice()?.to_vec();
+        let sensor_pos = rows::<3, f64>(&request.sensor_pos, "sensor positions")?;
+        let sensor_mat = rows::<9, f64>(&request.sensor_mat, "sensor rotations")?;
+        let poses: Vec<Poses> = request
+            .poses
+            .iter()
+            .map(self::poses)
+            .collect::<PyResult<_>>()?;
         let request = Sweep {
             steps: &steps,
             offsets_ns: &offsets_ns,
@@ -244,10 +255,10 @@ impl PyLidar {
             sensor_pos: &sensor_pos,
             sensor_mat: &sensor_mat,
             poses: &poses,
-            seed,
-            range_std,
-            min_range,
-            max_range,
+            seed: request.seed,
+            range_std: request.range_std,
+            min_range: request.min_range,
+            max_range: request.max_range,
         };
         let lidar = &self.lidar;
         let scene = &self.scene;
@@ -275,5 +286,6 @@ fn sim2_gpu_ray_scene(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyLidar>()?;
     module.add_function(wrap_pyfunction!(adapter, module)?)?;
     module.add("POINT_STEP", scene::POINT_STEP)?;
+    module.add("POINT_FIELDS", scene::POINT_FIELDS.to_vec())?;
     Ok(())
 }

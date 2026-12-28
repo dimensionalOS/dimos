@@ -83,8 +83,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         self.raycaster = self.config.raycaster()
         self.raycaster.load(scene, self.config.sensor.excluded_bodies)
 
-    def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2] | None:
-        c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
+    def due_sweep(self, sample: WorldState) -> int | None:
+        """Keeps ``sample`` in the pose history; the start (ns) of the sweep it makes due, None when none is due or the history does not reach back to its start."""
+        scan_hz = self.config.sensor.scan_hz
         # Check the clock even when a scan is not due.
         due = self._sampling.due(sample.header)
         if sample.header.epoch < self._epoch:
@@ -95,18 +96,25 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
             return None
         self._history.append(sample)
-        cutoff = sample.header.time_ns - round(2e9 / c.scan_hz)
+        cutoff = sample.header.time_ns - round(2e9 / scan_hz)
         while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
             self._history.popleft()
         if len(self._history) > 4096:
             raise ValueError("lidar history exceeds the bounded input budget")
         if not due:
             return None
-        duration = round(1e9 / c.scan_hz)
-        start = sample.header.time_ns - duration
+        start: int = sample.header.time_ns - round(1e9 / scan_hz)
         if start < self._history[0].header.time_ns:
             self.count("gaps")
             return None
+        return start
+
+    def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
+        c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
+        start = self.due_sweep(sample)
+        if start is None:
+            return None
+        duration = round(1e9 / c.scan_hz)
         directions, offsets, lines = self._pattern.rays(start, duration)
         # Piecewise-held geometry at a bounded physical sample interval.
         # Keep each point's actual acquisition time, never scan-publication time.
@@ -165,7 +173,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             raw, world = clouds
             self.lidar.publish(raw)
             self._publication_rate.published()
-            if self.config.sensor.publish_truth:
+            if self.config.sensor.publish_truth and world is not None:
                 self.pointcloud.publish(world)
             self.count("acquisitions")
 

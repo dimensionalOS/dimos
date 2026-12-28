@@ -208,6 +208,7 @@ fn casts_noise_and_dropout_from_the_return_model() {
         noise_floor_m: 0.01,
         noise_per_m: 0.0,
         incidence_exponent: 1.0,
+        min_cos_incidence: 0.05,
         incidence_deg: vec![0.0, 90.0],
         incidence_p_return: vec![0.5, 0.5],
     };
@@ -278,10 +279,6 @@ fn casts_only_once_every_mesh_is_built() {
             rounded: vec![],
         };
         let mut scene = Scene::new(&description, &options()).expect("a GPU with ray queries");
-        assert!(
-            scene.meshes_built(),
-            "Scene::new returned before the GPU built its meshes"
-        );
         let hits = scene
             .cast(&poses(&placed, &[], &[]), [0.0; 3], &directions, 100.0)
             .unwrap();

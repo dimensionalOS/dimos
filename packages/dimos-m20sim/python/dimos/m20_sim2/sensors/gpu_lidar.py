@@ -20,7 +20,6 @@ from functools import partial
 import importlib
 import importlib.machinery
 import importlib.util
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -91,8 +90,7 @@ def _cargo_build(rebuild: bool) -> Path:
     library = target / "release" / f"lib{NAME}.so"
     if rebuild or not library.exists():
         build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
-        env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
-        subprocess.run(build, check=True, cwd=get_project_root(), env=env)
+        subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
     return library
 
 
@@ -117,12 +115,12 @@ class GpuRaySceneRaycaster(RaySceneRaycaster):
 
     def __init__(self, config: GpuLidarConfig | None = None) -> None:
         self.config = config or GpuLidarConfig()
-
-    def native_scene(self) -> Any:
-        return partial(
-            gpu_ray_scene_native().Scene,
-            workgroup_size=self.config.workgroup_size,
-            high_performance=self.config.high_performance,
+        super().__init__(
+            partial(
+                gpu_ray_scene_native().Scene,
+                workgroup_size=self.config.workgroup_size,
+                high_performance=self.config.high_performance,
+            )
         )
 
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
@@ -149,23 +147,13 @@ class GpuRaySceneRaycaster(RaySceneRaycaster):
         )
 
 
-# The GPU's points, as PointCloud2 fields: name, byte offset, datatype.
-_FIELDS = (
-    ("x", 0, PointField.FLOAT32),
-    ("y", 4, PointField.FLOAT32),
-    ("z", 8, PointField.FLOAT32),
-    ("intensity", 12, PointField.FLOAT32),
-    ("offset_time", 16, PointField.UINT32),
-    ("tag", 20, PointField.UINT8),
-    ("line", 21, PointField.UINT8),
-)
-
-
 def _point_fields() -> list[PointField]:
+    """The GPU's points as PointCloud2 fields, as the extension lays them out."""
     fields = []
-    for name, offset, datatype in _FIELDS:
+    for name, offset, datatype in gpu_ray_scene_native().POINT_FIELDS:
         field = PointField()
-        field.name, field.offset, field.datatype, field.count = name, offset, datatype, 1
+        field.name, field.offset, field.count = name, offset, 1
+        field.datatype = getattr(PointField, datatype)
         fields.append(field)
     return fields
 
@@ -177,7 +165,7 @@ class PackedPointCloud2(PointCloud2):
         self._packed, self._point_step, self._decoded = data, point_step, False
         super().__init__(frame_id=frame_id, ts=ts)
 
-    @property  # type: ignore[override]
+    @property
     def _pcd_tensor(self) -> Any:
         if not self.__dict__.get("_decoded", True):
             self._decoded = True
@@ -207,7 +195,8 @@ class PackedPointCloud2(PointCloud2):
         msg.data_length = len(self._packed)
         msg.data = self._packed
         msg.is_dense, msg.is_bigendian = True, False
-        return msg.lcm_encode()  # type: ignore[no-any-return]
+        encoded: bytes = msg.lcm_encode()
+        return encoded
 
 
 class GpuSweepLidarModule(SimLidarModule):
@@ -216,45 +205,30 @@ class GpuSweepLidarModule(SimLidarModule):
     def open_sensor(self, scene: UsdModel) -> None:
         super().open_sensor(scene)
         self._gpu: Any = None
-        pattern, response, sensor = self._pattern, self._response, self.config.sensor
-        on_gpu = (
-            isinstance(self.raycaster, GpuRaySceneRaycaster)
+        # Duck-typed: the GPU form is checked for below.
+        pattern: Any = self._pattern
+        response: Any = self._response
+        raycaster = self.raycaster
+        if (
+            isinstance(raycaster, GpuRaySceneRaycaster)
             and all(hasattr(pattern, name) for name in ("turn", "steps", "beams"))
             and (response is None or hasattr(response, "model"))
             # The world-frame truth cloud is sim2's sweep's.
-            and not sensor.publish_truth
-        )
-        if on_gpu:
+            and not self.config.sensor.publish_truth
+        ):
             returns = None if response is None else _returns(response.model)
-            self._gpu = self.raycaster.lidar(pattern.turn(), pattern.beams, returns)
+            self._gpu = raycaster.lidar(pattern.turn(), pattern.beams, returns)
+            self._gpu_pattern, self._gpu_raycaster = pattern, raycaster
 
-    def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:  # type: ignore[override]
+    def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
         if getattr(self, "_gpu", None) is None:
             return super().measure(sample)
         c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
-        # The history and timing as SimLidarModule.measure keeps them.
-        due = self._sampling.due(sample.header)
-        if sample.header.epoch < self._epoch:
-            return None
-        if sample.header.epoch != self._epoch:
-            self._history.clear()
-            self._epoch = sample.header.epoch
-        if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
-            return None
-        self._history.append(sample)
-        cutoff = sample.header.time_ns - round(2e9 / c.scan_hz)
-        while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
-            self._history.popleft()
-        if len(self._history) > 4096:
-            raise ValueError("lidar history exceeds the bounded input budget")
-        if not due:
+        start = self.due_sweep(sample)
+        if start is None:
             return None
         duration = round(1e9 / c.scan_hz)
-        start = sample.header.time_ns - duration
-        if start < self._history[0].header.time_ns:
-            self.count("gaps")
-            return None
-        steps, offsets = self._pattern.steps(start, duration)
+        steps, offsets = self._gpu_pattern.steps(start, duration)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
         held = offsets // round(1e9 / c.motion_hz)
         intervals, buckets = np.unique(held, return_inverse=True)
@@ -268,18 +242,20 @@ class GpuSweepLidarModule(SimLidarModule):
             pose = pose_array(poses_by_id(state)[c.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
-            poses.append(self.raycaster.scene_poses(state))
+            poses.append(self._gpu_raycaster.scene_poses(state))
         data = self._gpu.sweep(
-            np.ascontiguousarray(steps, dtype=np.uint64),
-            np.ascontiguousarray(offsets, dtype=np.uint32),
-            np.ascontiguousarray(buckets, dtype=np.uint32),
-            np.array(positions, dtype=np.float64).reshape(-1, 3),
-            np.array(rotations, dtype=np.float64).reshape(-1, 9),
-            poses,
-            (int(c.seed), int(sample.header.epoch), int(start)),
-            float(c.range_std),
-            float(c.min_range),
-            float(c.max_range),
+            {
+                "steps": np.ascontiguousarray(steps, dtype=np.uint64),
+                "offsets_ns": np.ascontiguousarray(offsets, dtype=np.uint32),
+                "buckets": np.ascontiguousarray(buckets, dtype=np.uint32),
+                "sensor_pos": np.array(positions, dtype=np.float64),
+                "sensor_mat": np.array(rotations, dtype=np.float64),
+                "poses": poses,
+                "seed": (int(c.seed), int(sample.header.epoch), int(start)),
+                "range_std": float(c.range_std),
+                "min_range": float(c.min_range),
+                "max_range": float(c.max_range),
+            }
         )
         step = gpu_ray_scene_native().POINT_STEP
         return PackedPointCloud2(data, step, c.frame_id, start / 1e9), None
@@ -293,6 +269,7 @@ def _returns(model: Any) -> dict[str, Any]:
         "noise_floor_m",
         "noise_per_m",
         "incidence_exponent",
+        "min_cos_incidence",
     )
     out: dict[str, Any] = {name: float(getattr(model, name)) for name in names}
     out["incidence_deg"] = [float(x) for x in model.incidence_deg]

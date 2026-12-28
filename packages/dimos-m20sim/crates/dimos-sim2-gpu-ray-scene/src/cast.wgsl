@@ -4,8 +4,6 @@ enable wgpu_ray_query;
 const INFINITY: f32 = 3.0e38;
 // mjMINVAL: below it a quantity counts as zero.
 const MIN_VALUE: f32 = 1e-15;
-// The grazing incidence below which the range noise stops growing, as SimLidar floors the cosine.
-const MIN_COS_INCIDENCE: f32 = 0.05;
 const PLANE: u32 = 0u;
 const SPHERE: u32 = 2u;
 const CAPSULE: u32 = 3u;
@@ -39,7 +37,8 @@ struct Params {
     range_std: f32,
     min_range: f32,
     max_range: f32,
-    _pad2: f32,
+    // The grazing incidence cosine below which the range noise stops growing (the ReturnModel's).
+    min_cos_incidence: f32,
     _pad3: f32,
     _pad4: f32,
 }
@@ -395,7 +394,7 @@ fn sweep(@builtin(global_invocation_id) id: vec3<u32>) {
         keep = dist > params.blind_range && dist <= params.model_max_range;
         keep = keep && uniform01(ray, 0u) < p_return(degrees(acos(cosine)));
         let sigma = sqrt(params.noise_floor_m * params.noise_floor_m + params.noise_per_m * params.noise_per_m * dist * dist)
-            / pow(max(cosine, MIN_COS_INCIDENCE), params.incidence_exponent);
+            / pow(max(cosine, params.min_cos_incidence), params.incidence_exponent);
         dist += normal01(ray, 1u) * sigma;
     }
     if keep {

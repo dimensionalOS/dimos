@@ -15,8 +15,8 @@
 //! A ray scene on the GPU: the static triangles and each moving body's in acceleration structures built once, planes and rounded geoms tested analytically, and a lidar's whole sweep cast, noised and packed in one submission.
 
 use std::iter;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::mem::{offset_of, size_of};
+use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
 
@@ -33,12 +33,15 @@ pub struct Options {
     pub high_performance: bool,
 }
 
+/// A mesh: its vertices and its triangles' vertex indices.
+pub type Triangles = (Vec<[f32; 3]>, Vec<[u32; 3]>);
+
 /// The triangles, planes and rounded geoms a scene holds, as the Embree scene (sim2_ray_scene.Scene) takes them.
 pub struct SceneDescription {
     /// Static triangles in the world frame.
-    pub fixed: Option<(Vec<[f32; 3]>, Vec<[u32; 3]>)>,
+    pub fixed: Option<Triangles>,
     /// Each moving body's triangles in its own frame.
-    pub bodies: Vec<(Vec<[f32; 3]>, Vec<[u32; 3]>)>,
+    pub bodies: Vec<Triangles>,
     /// Each plane's half sizes (0 is unbounded).
     pub planes: Vec<Vec3>,
     /// Each rounded geom's mjtGeom type, MuJoCo size and bounding radius.
@@ -64,6 +67,8 @@ pub struct Returns {
     pub noise_floor_m: f64,
     pub noise_per_m: f64,
     pub incidence_exponent: f64,
+    /// The grazing incidence cosine below which the range noise stops growing.
+    pub min_cos_incidence: f64,
     /// The chance of a return at each incidence (degrees), linear between them.
     pub incidence_deg: Vec<f64>,
     pub incidence_p_return: Vec<f64>,
@@ -87,28 +92,64 @@ pub struct Sweep<'a> {
     pub max_range: f64,
 }
 
-/// A sweep's points, packed as PointCloud2's data: x, y, z, intensity (f32), offset_time (u32), tag, line (u8), 2 bytes pad.
-pub const POINT_STEP: usize = 24;
+/// One point as the shader writes it (cast.wgsl's Point) and PointCloud2 carries it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub intensity: f32,
+    /// Nanoseconds from the sweep's start.
+    pub offset_time: u32,
+    /// The tag (low byte), then the line (next byte), then 2 bytes pad.
+    pub tag_line: u32,
+}
+
+/// A sweep's points, packed as PointCloud2's data: a Point each.
+pub const POINT_STEP: usize = size_of::<Point>();
+
+/// PointCloud2's fields of a packed Point: name, byte offset and PointField datatype.
+pub const POINT_FIELDS: [(&str, usize, &str); 7] = [
+    ("x", offset_of!(Point, x), "FLOAT32"),
+    ("y", offset_of!(Point, y), "FLOAT32"),
+    ("z", offset_of!(Point, z), "FLOAT32"),
+    ("intensity", offset_of!(Point, intensity), "FLOAT32"),
+    ("offset_time", offset_of!(Point, offset_time), "UINT32"),
+    ("tag", offset_of!(Point, tag_line), "UINT8"),
+    ("line", offset_of!(Point, tag_line) + 1, "UINT8"),
+];
+
+/// A u32 buffer slot's bytes (kept flags, block sums, the point count).
+const U32_BYTES: u64 = size_of::<u32>() as u64;
+/// An instance's visibility mask: every ray's cull mask hits it.
+const ALL_RAYS_MASK: u8 = u8::MAX;
+/// Where the points start in a sweep's readback: after the count, at the next offset a copy may start at.
+const POINTS_AT: u64 = U32_BYTES.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
 
 const SHADER: &str = include_str!("cast.wgsl");
-// The shader's bindings, in its order.
-const PARAMS: u32 = 0;
-const TLAS: u32 = 1;
-const VERTICES: u32 = 2;
-const INDICES: u32 = 3;
-const MESHES: u32 = 4;
-const SHAPES: u32 = 5;
-const POSES: u32 = 6;
-const DIRECTIONS: u32 = 7;
-const HITS: u32 = 8;
-const PATTERN: u32 = 9;
-const STEPS: u32 = 10;
-const KNOTS: u32 = 11;
-const SCRATCH: u32 = 12;
-const KEPT: u32 = 13;
-const BLOCK_SUMS: u32 = 14;
-const POINTS: u32 = 15;
-const POINT_COUNT: u32 = 16;
+/// The shader's bindings, in its order (cast.wgsl's `@binding` numbers).
+#[derive(Clone, Copy)]
+#[repr(u32)]
+enum Binding {
+    Params,
+    Tlas,
+    Vertices,
+    Indices,
+    Meshes,
+    Shapes,
+    Poses,
+    Directions,
+    Hits,
+    Pattern,
+    Steps,
+    Knots,
+    Scratch,
+    Kept,
+    BlockSums,
+    Points,
+    PointCount,
+}
 
 /// The shader's Params, field for field.
 #[repr(C)]
@@ -135,7 +176,8 @@ struct Params {
     range_std: f32,
     min_range: f32,
     max_range: f32,
-    _pad2: [f32; 3],
+    min_cos_incidence: f32,
+    _pad2: [f32; 2],
 }
 
 /// The shader's Shape.
@@ -146,6 +188,9 @@ struct Shape {
     _pad: [u32; 3],
     size_radius: [f32; 4],
 }
+
+/// The smallest buffer made: a binding needs a nonzero size holding one of its array's elements, the largest a Shape.
+const MIN_BUFFER_BYTES: u64 = size_of::<Shape>() as u64;
 
 /// The shader's Step.
 #[repr(C)]
@@ -176,6 +221,22 @@ fn error(message: impl Into<String>) -> Error {
     Error(message.into())
 }
 
+/// Maps `slice` for reading once the GPU has finished with it.
+fn map_for_read(device: &wgpu::Device, slice: wgpu::BufferSlice<'_>) -> Result<(), Error> {
+    let mapped = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&mapped);
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        *slot.lock().expect("readback slot") = Some(result);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| error(format!("the GPU did not finish: {e}")))?;
+    let result = mapped.lock().expect("readback slot").take();
+    result
+        .ok_or_else(|| error("the readback was not mapped"))?
+        .map_err(|e| error(format!("the readback failed: {e}")))
+}
+
 /// A buffer the shader reads, never empty (a binding needs a nonzero size).
 fn storage(
     device: &wgpu::Device,
@@ -185,7 +246,7 @@ fn storage(
 ) -> wgpu::Buffer {
     let padded;
     let contents = if bytes.is_empty() {
-        padded = [0u8; 64];
+        padded = [0u8; MIN_BUFFER_BYTES as usize];
         &padded[..]
     } else {
         bytes
@@ -200,7 +261,7 @@ fn storage(
 fn empty(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        size: size.max(64),
+        size: size.max(MIN_BUFFER_BYTES),
         usage,
         mapped_at_creation: false,
     })
@@ -233,7 +294,7 @@ struct Growing {
 impl Growing {
     fn new(device: &wgpu::Device, label: &'static str, usage: wgpu::BufferUsages) -> Growing {
         Growing {
-            buffer: empty(device, label, 16, usage),
+            buffer: empty(device, label, 0, usage),
             label,
             usage,
         }
@@ -272,8 +333,6 @@ pub struct Scene {
     tlases: Vec<wgpu::Tlas>,
     /// The body poses each TLAS was last built with.
     tlas_poses: Vec<Option<Vec<[f32; 12]>>>,
-    /// Set once the GPU has finished building every mesh's BLAS.
-    built: Arc<AtomicBool>,
     cast_pipeline: wgpu::ComputePipeline,
     sweep_pipeline: wgpu::ComputePipeline,
     count_pipeline: wgpu::ComputePipeline,
@@ -343,13 +402,11 @@ impl Scene {
         let (device, queue) = open(options)?;
         let limits = device.limits();
         // Every mesh's vertices and indices in one buffer each, the static mesh first.
-        let mut all: Vec<(&[[f32; 3]], &[[u32; 3]])> = Vec::new();
-        if let Some((vertices, faces)) = &description.fixed {
-            all.push((vertices, faces));
-        }
-        for (vertices, faces) in &description.bodies {
-            all.push((vertices, faces));
-        }
+        let all: Vec<&Triangles> = description
+            .fixed
+            .iter()
+            .chain(&description.bodies)
+            .collect();
         let mut vertex_floats: Vec<f32> = Vec::new();
         let mut index_words: Vec<u32> = Vec::new();
         let mut offsets: Vec<[u32; 2]> = Vec::new();
@@ -398,7 +455,7 @@ impl Scene {
                 vertex_format: wgpu::VertexFormat::Float32x3,
                 vertex_count: vertices.len() as u32,
                 index_format: Some(wgpu::IndexFormat::Uint32),
-                index_count: Some(faces.len() as u32 * 3),
+                index_count: Some(faces.as_flattened().len() as u32),
                 flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
             };
             let blas = device.create_blas(
@@ -425,7 +482,7 @@ impl Scene {
                         size,
                         vertex_buffer: &vertices,
                         first_vertex: offset[0],
-                        vertex_stride: 12,
+                        vertex_stride: size_of::<[f32; 3]>() as u64,
                         index_buffer: Some(&indices),
                         first_index: Some(offset[1]),
                         transform_buffer: None,
@@ -439,10 +496,7 @@ impl Scene {
         });
         encoder.build_acceleration_structures(geometries.iter(), iter::empty());
         // A TLAS names its BLASes only through its instances, which no backend orders a later submission after (wgpu's Metal acceleration-structure barrier is a no-op), so the BLASes are finished before any TLAS is built on them.
-        let built = Arc::new(AtomicBool::new(false));
-        let done = built.clone();
         let submission = queue.submit(Some(encoder.finish()));
-        queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: submission,
@@ -539,7 +593,6 @@ impl Scene {
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             ),
             workgroup: options.workgroup_size,
-            built,
             has_fixed: description.fixed.is_some(),
             meshes,
             vertices,
@@ -554,11 +607,6 @@ impl Scene {
             queue,
         };
         Ok(scene)
-    }
-
-    /// Whether the GPU has finished building the meshes' BLASes (always, once `new` returns).
-    pub fn meshes_built(&self) -> bool {
-        self.built.load(Ordering::Acquire)
     }
 
     pub fn body_count(&self) -> usize {
@@ -632,7 +680,7 @@ impl Scene {
                     &mesh.blas,
                     placed,
                     index as u32,
-                    0xFF,
+                    ALL_RAYS_MASK,
                     0,
                     wgpu::AccelerationStructureInstanceFlags::empty(),
                 ));
@@ -661,16 +709,17 @@ impl Scene {
         (buffer, stride)
     }
 
-    fn entry<'a>(binding: u32, buffer: &'a wgpu::Buffer) -> wgpu::BindGroupEntry<'a> {
+    fn entry<'a>(binding: Binding, buffer: &'a wgpu::Buffer) -> wgpu::BindGroupEntry<'a> {
         wgpu::BindGroupEntry {
-            binding,
+            binding: binding as u32,
             resource: buffer.as_entire_binding(),
         }
     }
 
-    fn params_entry(binding: u32, buffer: &wgpu::Buffer, offset: u64) -> wgpu::BindGroupEntry<'_> {
+    /// The Params binding: one Params at `offset` of `buffer`.
+    fn params_entry(buffer: &wgpu::Buffer, offset: u64) -> wgpu::BindGroupEntry<'_> {
         wgpu::BindGroupEntry {
-            binding,
+            binding: Binding::Params as u32,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                 buffer,
                 offset,
@@ -699,14 +748,14 @@ impl Scene {
     ) -> Vec<wgpu::BindGroupEntry<'a>> {
         vec![
             wgpu::BindGroupEntry {
-                binding: TLAS,
+                binding: Binding::Tlas as u32,
                 resource: wgpu::BindingResource::AccelerationStructure(tlas),
             },
-            Self::entry(VERTICES, &self.vertices),
-            Self::entry(INDICES, &self.indices),
-            Self::entry(MESHES, &self.mesh_offsets),
-            Self::entry(SHAPES, &self.shapes),
-            Self::entry(POSES, poses),
+            Self::entry(Binding::Vertices, &self.vertices),
+            Self::entry(Binding::Indices, &self.indices),
+            Self::entry(Binding::Meshes, &self.mesh_offsets),
+            Self::entry(Binding::Shapes, &self.shapes),
+            Self::entry(Binding::Poses, poses),
         ]
     }
 
@@ -727,20 +776,12 @@ impl Scene {
 
     /// Wait for the GPU, then the readback's first `bytes`.
     fn read(&mut self, bytes: u64) -> Result<Vec<u8>, Error> {
-        let (sender, receiver) = mpsc::channel();
         let readback = &self.readback.buffer;
-        readback
-            .slice(..bytes.max(4))
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| error(format!("the GPU did not finish: {e}")))?;
-        receiver
-            .recv()
-            .map_err(|_| error("the readback was dropped"))?
-            .map_err(|e| error(format!("the readback failed: {e}")))?;
+        // A mapping is never empty.
+        map_for_read(
+            &self.device,
+            readback.slice(..bytes.max(wgpu::COPY_BUFFER_ALIGNMENT)),
+        )?;
         let out = readback
             .slice(..bytes)
             .get_mapped_range()
@@ -790,7 +831,8 @@ impl Scene {
             .directions
             .write(&self.device, &self.queue, bytemuck::cast_slice(&floats))
             .clone();
-        let hit_bytes = rays as u64 * 16;
+        // A hit is a vec4<f32>: distance and normal.
+        let hit_bytes = rays as u64 * size_of::<[f32; 4]>() as u64;
         let hits = self.hits.fit(&self.device, hit_bytes).clone();
         let params = Params {
             first_ray: 0,
@@ -803,9 +845,9 @@ impl Scene {
         };
         let (params_buffer, _) = self.params_buffer(&[params]);
         let mut entries = self.scene_entries(&self.tlases[0], &poses_buffer);
-        entries.push(Self::params_entry(PARAMS, &params_buffer, 0));
-        entries.push(Self::entry(DIRECTIONS, &directions_buffer));
-        entries.push(Self::entry(HITS, &hits));
+        entries.push(Scene::params_entry(&params_buffer, 0));
+        entries.push(Self::entry(Binding::Directions, &directions_buffer));
+        entries.push(Self::entry(Binding::Hits, &hits));
         let group = self.bind_group(&self.cast_pipeline, entries);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -851,7 +893,7 @@ impl Lidar {
         beams: u32,
         returns: Option<Returns>,
     ) -> Result<Lidar, Error> {
-        if beams == 0 || pattern.is_empty() || pattern.len() % beams as usize != 0 {
+        if beams == 0 || pattern.is_empty() || !pattern.len().is_multiple_of(beams as usize) {
             return Err(error("a pattern is whole steps of `beams` rows"));
         }
         let mut knots: Vec<[f32; 2]> = Vec::new();
@@ -963,13 +1005,16 @@ impl Lidar {
             .scratch
             .fit(&device, rays as u64 * POINT_STEP as u64)
             .clone();
-        let kept = scene.kept.fit(&device, rays as u64 * 4).clone();
-        let block_sums = scene.block_sums.fit(&device, blocks as u64 * 4).clone();
+        let kept = scene.kept.fit(&device, rays as u64 * U32_BYTES).clone();
+        let block_sums = scene
+            .block_sums
+            .fit(&device, blocks as u64 * U32_BYTES)
+            .clone();
         let points = scene
             .points
             .fit(&device, rays as u64 * POINT_STEP as u64)
             .clone();
-        let point_count = scene.point_count.fit(&device, 4).clone();
+        let point_count = scene.point_count.fit(&device, U32_BYTES).clone();
 
         let seed = |x: u64| (x ^ (x >> 32)) as u32;
         let returns = self.returns.as_ref();
@@ -989,6 +1034,7 @@ impl Lidar {
             noise_floor_m: returns.map_or(0.0, |r| r.noise_floor_m) as f32,
             noise_per_m: returns.map_or(0.0, |r| r.noise_per_m) as f32,
             incidence_exponent: returns.map_or(0.0, |r| r.incidence_exponent) as f32,
+            min_cos_incidence: returns.map_or(0.0, |r| r.min_cos_incidence) as f32,
             range_std: sweep.range_std as f32,
             min_range: sweep.min_range as f32,
             max_range: sweep.max_range as f32,
@@ -1030,42 +1076,38 @@ impl Lidar {
         for (i, &(_, _, bucket)) in ranges.iter().enumerate() {
             let tlas = &scene.tlases[if per_bucket { bucket } else { 0 }];
             let mut entries = scene.scene_entries(tlas, &poses_buffer);
-            entries.push(Self::params_entry(
-                PARAMS,
-                &params_buffer,
-                stride * i as u64,
-            ));
-            entries.push(Scene::entry(PATTERN, &self.pattern));
-            entries.push(Scene::entry(STEPS, &steps_buffer));
-            entries.push(Scene::entry(KNOTS, &self.knots));
-            entries.push(Scene::entry(SCRATCH, &scratch));
-            entries.push(Scene::entry(KEPT, &kept));
+            entries.push(Scene::params_entry(&params_buffer, stride * i as u64));
+            entries.push(Scene::entry(Binding::Pattern, &self.pattern));
+            entries.push(Scene::entry(Binding::Steps, &steps_buffer));
+            entries.push(Scene::entry(Binding::Knots, &self.knots));
+            entries.push(Scene::entry(Binding::Scratch, &scratch));
+            entries.push(Scene::entry(Binding::Kept, &kept));
             sweep_groups.push(scene.bind_group(&scene.sweep_pipeline, entries));
         }
         let count_group = scene.bind_group(
             &scene.count_pipeline,
             vec![
-                Self::params_entry(PARAMS, &params_buffer, whole),
-                Scene::entry(KEPT, &kept),
-                Scene::entry(BLOCK_SUMS, &block_sums),
+                Scene::params_entry(&params_buffer, whole),
+                Scene::entry(Binding::Kept, &kept),
+                Scene::entry(Binding::BlockSums, &block_sums),
             ],
         );
         let scan_group = scene.bind_group(
             &scene.scan_pipeline,
             vec![
-                Self::params_entry(PARAMS, &params_buffer, whole),
-                Scene::entry(BLOCK_SUMS, &block_sums),
-                Scene::entry(POINT_COUNT, &point_count),
+                Scene::params_entry(&params_buffer, whole),
+                Scene::entry(Binding::BlockSums, &block_sums),
+                Scene::entry(Binding::PointCount, &point_count),
             ],
         );
         let scatter_group = scene.bind_group(
             &scene.scatter_pipeline,
             vec![
-                Self::params_entry(PARAMS, &params_buffer, whole),
-                Scene::entry(KEPT, &kept),
-                Scene::entry(BLOCK_SUMS, &block_sums),
-                Scene::entry(SCRATCH, &scratch),
-                Scene::entry(POINTS, &points),
+                Scene::params_entry(&params_buffer, whole),
+                Scene::entry(Binding::Kept, &kept),
+                Scene::entry(Binding::BlockSums, &block_sums),
+                Scene::entry(Binding::Scratch, &scratch),
+                Scene::entry(Binding::Points, &points),
             ],
         );
         {
@@ -1087,36 +1129,21 @@ impl Lidar {
         }
         // The count, then every point slot: one copy, and only the kept points are read back to the CPU.
         let point_bytes = rays as u64 * POINT_STEP as u64;
-        let readback = scene.readback.fit(&device, 256 + point_bytes).clone();
-        encoder.copy_buffer_to_buffer(&point_count, 0, &readback, 0, 4);
-        encoder.copy_buffer_to_buffer(&points, 0, &readback, 256, point_bytes);
+        let readback = scene.readback.fit(&device, POINTS_AT + point_bytes).clone();
+        encoder.copy_buffer_to_buffer(&point_count, 0, &readback, 0, U32_BYTES);
+        encoder.copy_buffer_to_buffer(&points, 0, &readback, POINTS_AT, point_bytes);
         queue.submit(Some(encoder.finish()));
-        let (sender, receiver) = mpsc::channel();
-        readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| error(format!("the GPU did not finish: {e}")))?;
-        receiver
-            .recv()
-            .map_err(|_| error("the readback was dropped"))?
-            .map_err(|e| error(format!("the readback failed: {e}")))?;
+        map_for_read(&device, readback.slice(..))?;
         let out = {
             let view = readback
                 .slice(..)
                 .get_mapped_range()
                 .map_err(|e| error(format!("the readback did not map: {e}")))?;
-            let count = u32::from_le_bytes(view[0..4].try_into().expect("4 bytes")) as usize;
-            view[256..256 + count * POINT_STEP].to_vec()
+            let count = *bytemuck::from_bytes::<u32>(&view[..U32_BYTES as usize]) as usize;
+            let start = POINTS_AT as usize;
+            view[start..start + count * POINT_STEP].to_vec()
         };
         readback.unmap();
         Ok(out)
-    }
-
-    fn params_entry(binding: u32, buffer: &wgpu::Buffer, offset: u64) -> wgpu::BindGroupEntry<'_> {
-        Scene::params_entry(binding, buffer, offset)
     }
 }
