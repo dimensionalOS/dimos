@@ -311,7 +311,8 @@ fn trace(origin: vec3<f32>, direction: vec3<f32>, bucket: u32) -> vec4<f32> {
             best = hit;
         }
     }
-    if best.x > params.reach {
+    // A miss keeps the INFINITY it started at, which an unlimited (infinite) reach would otherwise let through.
+    if best.x >= INFINITY || best.x > params.reach {
         return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
     }
     // The normal faces the ray, as Open3D's RaycastingScene's did.

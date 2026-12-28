@@ -14,6 +14,7 @@
 
 from dataclasses import dataclass
 from functools import partial
+import math
 
 import numpy as np
 import pytest
@@ -111,7 +112,7 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
             "seed": (0, 0, 0),
             "range_std": 0.0,
             "min_range": 0.0,
-            "max_range": 1e6,
+            "max_range": math.inf,
         }
     )
     step = gpu_ray_scene_native().POINT_STEP
