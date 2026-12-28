@@ -13,4 +13,4 @@ path = "src/main.rs"
 libc = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-usdcam = { version = "0.2.4", default-features = false }
+usdcam = { version = "0.2.5", default-features = false }
