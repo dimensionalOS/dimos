@@ -25,6 +25,8 @@ from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 
+MAX_LISTED = 5
+
 
 class ObjectFinder(Module):
     """Finds objects on the map and walks to them."""
@@ -48,26 +50,26 @@ class ObjectFinder(Module):
         if self._going_to is None:
             return
         outcome = "Arrived at" if reached.data else "Could not reach"
-        self.tool_update("go_to_object", f"{outcome} the {self._going_to}.")
+        self.tool_update("go_to_object", f"{outcome} {self._going_to}.")
         self._going_to = None
         self.stop_tool("go_to_object")
 
     @skill
     async def find_object(self, name: str) -> str:
-        """Say where the closest object with this name is.
+        """List the closest objects with this name.
 
         Args:
-            name: one kind of object, such as chair or potted plant
+            name: a kind of object, such as chair, or one object, such as chair 12
         """
         matches = self._closest_first(name)
         if not matches or self._robot is None:
             return self._not_found(name)
-        place = matches[0].bbox.center.position
-        distance = _distance(matches[0], self._robot)
-        return (
-            f"The closest {_label(matches[0])} is {distance:.1f} m away, "
-            f"at x={place.x:.1f}, y={place.y:.1f}. Known in total: {len(matches)}."
-        )
+        lines = [f"Found {len(matches)}, closest first:"]
+        for found in matches[:MAX_LISTED]:
+            place = found.bbox.center.position
+            distance = _distance(found, self._robot)
+            lines.append(f"{_name(found)}: {distance:.1f} m away, x={place.x:.1f}, y={place.y:.1f}")
+        return "\n".join(lines)
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     async def go_to_object(self, name: str) -> str:
@@ -76,7 +78,7 @@ class ObjectFinder(Module):
         Returns right away. An update follows when the robot stops.
 
         Args:
-            name: one kind of object, such as chair or potted plant
+            name: a kind of object, such as chair, or one object, such as chair 12
         """
         self.start_tool("go_to_object")
         matches = self._closest_first(name)
@@ -84,10 +86,10 @@ class ObjectFinder(Module):
             self._going_to = None
             self.stop_tool("go_to_object")
             return self._not_found(name)
-        self._going_to = _label(matches[0])
+        self._going_to = _name(matches[0])
         # The planner stops at the nearest free spot.
         self._navigation.set_goal(_facing(matches[0], self._robot))
-        return f"Walking to the {_label(matches[0])}. Call stop_going to cancel."
+        return f"Walking to {_name(matches[0])}. Call stop_going to cancel."
 
     @skill
     async def stop_going(self) -> str:
@@ -98,7 +100,13 @@ class ObjectFinder(Module):
         return "Stopped."
 
     def _closest_first(self, name: str) -> list[Detection3D]:
-        matches = [found for found in self._objects if _label(found) == name.strip().lower()]
+        words = name.lower().split()
+        matches = [
+            found
+            for found in self._objects
+            # An id still works after a label change.
+            if _label(found) == " ".join(words) or words[-1:] == [found.id]
+        ]
         robot = self._robot
         if robot is None:
             return matches
@@ -113,6 +121,11 @@ class ObjectFinder(Module):
 
 def _label(found: Detection3D) -> str:
     return str(found.results[0].hypothesis.class_id)
+
+
+def _name(found: Detection3D) -> str:
+    """The label and id, such as chair 12."""
+    return f"{_label(found)} {found.id}"
 
 
 def _distance(found: Detection3D, robot: PoseStamped) -> float:

@@ -28,8 +28,9 @@ from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.perception.object_map.modules.object_finder import ObjectFinder
 
 
-def placed(label, x, y):
+def placed(object_id, label, x, y):
     return Detection3D(
+        id=str(object_id),
         results_length=1,
         results=[ObjectHypothesisWithPose(hypothesis=ObjectHypothesis(class_id=label, score=0.9))],
         bbox=BoundingBox3D(center=Pose(x, y, 0.5)),
@@ -54,7 +55,11 @@ def finder(mocker, navigation):
 @pytest.fixture
 def ready(finder):
     """Two chairs and a plant, with the robot at x = 1."""
-    objects = [placed("chair", 9.0, 0.0), placed("chair", 1.0, 2.0), placed("potted plant", 0, 0)]
+    objects = [
+        placed(3, "chair", 9.0, 0.0),
+        placed(12, "chair", 1.0, 2.0),
+        placed(7, "potted plant", 0, 0),
+    ]
     seen = Detection3DArray(detections_length=len(objects), detections=objects)
     robot = PoseStamped(position=Vector3(1.0, 0.0, 0.3), frame_id="world")
     asyncio.run(finder.handle_placed_objects(seen))
@@ -62,10 +67,14 @@ def ready(finder):
     return finder
 
 
-def test_finds_the_closest_match(ready):
+def test_lists_matches_closest_first(ready):
     answer = ready.find_object("Chair")
 
-    assert answer == ("The closest chair is 2.0 m away, at x=1.0, y=2.0. Known in total: 2.")
+    assert answer.splitlines() == [
+        "Found 2, closest first:",
+        "chair 12: 2.0 m away, x=1.0, y=2.0",
+        "chair 3: 8.0 m away, x=9.0, y=0.0",
+    ]
 
 
 def test_lists_known_objects_when_there_is_no_match(ready):
@@ -83,6 +92,15 @@ def test_walks_to_the_closest_match_and_faces_it(ready, navigation):
     ready.stop_tool.assert_not_called()
 
 
+# The label can change after the id was given.
+@pytest.mark.parametrize("name", ["chair 3", "3", "couch 3"])
+def test_walks_to_the_chosen_object(ready, navigation, name):
+    ready.go_to_object(name)
+
+    goal = navigation.set_goal.call_args.args[0]
+    assert (goal.x, goal.y) == (9.0, 0.0)
+
+
 def test_unknown_object_moves_nothing(ready, navigation):
     ready.go_to_object("sofa")
 
@@ -92,7 +110,7 @@ def test_unknown_object_moves_nothing(ready, navigation):
 
 @pytest.mark.parametrize(
     ("reached", "update"),
-    [(True, "Arrived at the chair."), (False, "Could not reach the chair.")],
+    [(True, "Arrived at chair 12."), (False, "Could not reach chair 12.")],
 )
 def test_reports_when_the_robot_stops(ready, reached, update):
     ready.go_to_object("chair")
