@@ -45,10 +45,15 @@ M20_BODY = f"{M20_TOP}/base_link"
 
 # The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
 MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")
+# Each camera's optical frame (z forward, x right, y down) on its camera frame (x forward, z up), added below, named as the real camera driver names it.
+CAMERA_OPTICAL = {"front_camera": "front_camera_optical", "rear_camera": "rear_camera_optical"}
 # The body link's height standing in the policy's default pose (the vendor MJCF's home keyframe), and a little to settle.
 STAND_HEIGHT_M = M20_STAND_HEIGHT + 0.02
 
-M20_MOUNTS = Mounts(**{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES})
+M20_MOUNTS = Mounts(
+    **{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES},
+    **{optical: f"{M20_BODY}/{camera}/{optical}" for camera, optical in CAMERA_OPTICAL.items()},
+)
 
 
 # pxr crashed (a NULL layer) when two of a worker's threads built the USD at once: built once, under a lock.
@@ -71,6 +76,10 @@ def _m20_sim_usd() -> UsdModel:
     stage = pxr.Usd.Stage.Open(layer)
     imu = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/imu")
     imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
+    for camera, optical in CAMERA_OPTICAL.items():
+        frame = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/{camera}/{optical}")
+        # Columns x right = -y, y down = -z, z forward = +x of the camera frame.
+        frame.AddOrientOp().Set(pxr.Gf.Quatf(0.5, -0.5, 0.5, -0.5))
     # The body link starts at its standing height over the robot's origin (m20.usda authors it 1 m up, from the vendor MJCF's free body), so a robot set on a floor stands on it rather than dropping 0.4 m.
     body = stage.GetPrimAtPath(f"/{M20_BODY}")
     body.GetAttribute("xformOp:transform").Set(

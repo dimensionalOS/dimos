@@ -30,10 +30,12 @@ from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.String import String
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.porcelain.dimos import Dimos
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
@@ -164,6 +166,40 @@ def main() -> None:
         )
         orchestrator = make_transport("orchestrator_state", String)
         orchestrator.subscribe(on_orchestrator)
+        odometry = make_transport("slam_odom", Odometry)
+        odometry.subscribe(
+            lambda o: event(
+                "odom",
+                {
+                    "ts": o.ts,
+                    "frame": o.frame_id,
+                    "child": o.child_frame_id,
+                    "xyz": list(o.pose.position.to_tuple()),
+                    "quat": list(o.pose.orientation.to_tuple()),
+                },
+            )
+        )
+        tf = make_transport("tf", TFMessage)
+
+        def on_tf(message: TFMessage) -> None:
+            for t in message.transforms:
+                if t.frame_id == "world" and t.child_frame_id in ("premap", "map"):
+                    event(
+                        "tf",
+                        {
+                            "ts": t.ts,
+                            "parent": t.frame_id,
+                            "child": t.child_frame_id,
+                            "xyz": list(t.translation.to_tuple()),
+                            "quat": list(t.rotation.to_tuple()),
+                        },
+                    )
+
+        tf.subscribe(on_tf)
+        goal = make_transport("goal", PoseStamped)
+        goal.subscribe(
+            lambda g: event("goal", {"frame": g.frame_id, "xyz": list(g.position.to_tuple())})
+        )
     requests = make_transport("orchestrator_request", String) if args.request else None
     requested = False
     observations = make_transport("observations", WorldState)

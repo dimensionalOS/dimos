@@ -1,0 +1,24 @@
+[package]
+name = "dimos-sim2-usdcam"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's usdcam camera renderer worker: a scene's USD drawn by usdcam (Bevy: textures, lamps, shadows, tone mapping) from each camera's pose, its moving bodies where the world's state puts them, into a pixel buffer shared with Python"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sim2_usdcam"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+memmap2 = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+usdcam = { version = "0.2.3", default-features = false }
+
+# Not a member of the repository's workspace (see its Cargo.toml).
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

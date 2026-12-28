@@ -29,7 +29,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
+from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -51,8 +51,10 @@ def m20_camera(width: int = 640, height: int = 360, hz: float = 10.0) -> CameraC
     )
 
 
-class M20CameraSim(SimCameraModule):
-    """A color camera on an M20 camera mount; give it ``sensor=m20_camera()``. Its frames leave raw, for the encoder."""
+class M20CameraSim(_SimCameraDevice):
+    """A color camera on an M20 camera mount; give it ``sensor=m20_camera()``. Its frames leave raw, for the encoder (sim2 has raw RGB-D and JPEG color devices, not raw color alone)."""
+
+    color_image: Out[Image]
 
 
 class M20H264EncoderSimConfig(ModuleConfig):
