@@ -330,8 +330,8 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
             texture = spec.add_texture(
                 name=f"{prim.GetPath()}/environment",
-                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,  # type: ignore[attr-defined]  # MuJoCo 4.0
+                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,  # type: ignore[attr-defined]  # MuJoCo 4.0
                 width=16,
                 height=16,
                 rgb1=np.clip(color, 0.0, 1.0),
@@ -339,7 +339,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             )
             spec.worldbody.add_light(
                 name=f"{prim.GetPath()}/image",
-                type=mujoco.mjtLightType.mjLIGHT_IMAGE,
+                type=mujoco.mjtLightType.mjLIGHT_IMAGE,  # type: ignore[attr-defined]  # MuJoCo 4.0
                 texture=texture.name,
                 intensity=dome_lux * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,

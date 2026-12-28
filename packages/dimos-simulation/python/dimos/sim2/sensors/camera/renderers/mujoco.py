@@ -46,7 +46,7 @@ def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
     import mujoco
 
     # An image-based light (a dome's) is photometric by nature; the other lights decide.
-    legacy = model.light_type != mujoco.mjtLightType.mjLIGHT_IMAGE
+    legacy = model.light_type != mujoco.mjtLightType.mjLIGHT_IMAGE  # type: ignore[attr-defined]  # MuJoCo 4.0
     if not legacy.any() or np.any(model.light_intensity[legacy] > 0):
         return 1.0
     scale = 1.0 / max(1.0, float(np.max(model.light_diffuse)))

@@ -122,7 +122,7 @@ class M20CamerasConfig(BaseModel):
     dome_lux: float = Field(default=30_000.0, ge=0)
 
 
-def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> Blueprint:
+def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
     config = config or M20CamerasConfig()
     raws = {mount.name: f"_{mount.name}_raw" for mount in CAMERA_MOUNTS}
@@ -231,7 +231,7 @@ def _slam(spawn: Mount) -> ChoiceAtom:
     )
 
 
-def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> Blueprint:
+def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> MetaBlueprint:
     """The M20's twins on ``spawn``: controller (with ``battery``), Yesense, both Airys and SLAM (the cameras are m20_cameras)."""
     return on_mount(
         autoconnect(
@@ -251,7 +251,7 @@ def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> Blueprin
     )
 
 
-def m20_walk_twins(spawn: Mount) -> Blueprint:
+def m20_walk_twins(spawn: Mount) -> MetaBlueprint:
     """The controller and Yesense twins alone on ``spawn``: enough to walk the M20 on cmd_vel."""
     return on_mount(
         autoconnect(
@@ -353,7 +353,7 @@ def m20_sim2_in(
     battery: SimBatteryConfig | None = None,
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
-) -> Blueprint:
+) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
     lidar_frames = [f"{spawn.name}/{mount.name}/lidar/lidar_link" for mount in LIDAR_MOUNTS]
     return autoconnect(
