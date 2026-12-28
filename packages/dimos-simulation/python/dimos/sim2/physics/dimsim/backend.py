@@ -25,7 +25,6 @@ import json
 import math
 from pathlib import Path
 import subprocess
-import time
 from typing import Any
 
 import numpy as np
@@ -38,7 +37,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
-from dimos.sim2.projection import ACQUIRED, LAYOUT, property_row
+from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import BODY_WIDTH, Rows
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -243,10 +242,10 @@ class DimSimBackend:
             effort=[0.0] * count,
         )
 
-    def read_cbor_observations(self) -> list[CborObservation]:
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
         if self._layout is None:
             return []
-        return [self._layout, property_row("world", ACQUIRED, time.time_ns())]
+        return [self._layout]
 
     def hold(self, joint_ids: tuple[str, ...]) -> None:
         self._drive(dict.fromkeys(joint_ids, 0.0))

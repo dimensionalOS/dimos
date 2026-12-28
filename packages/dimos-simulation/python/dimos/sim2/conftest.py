@@ -37,7 +37,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.module import SimModule
+from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 
@@ -89,6 +89,7 @@ def poses(backend, world):
         joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
         return WorldState(
             header=header,
+            acquired_at_wall_ns=time_ns,
             model_revision=scene_revision(world),
             body_ids_length=len(bodies),
             body_ids=list(backend.body_ids),
