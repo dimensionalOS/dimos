@@ -14,12 +14,14 @@
 
 import asyncio
 from collections.abc import Iterator
+import math
 from threading import Event
 from unittest.mock import MagicMock, call
 
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
@@ -348,3 +350,21 @@ def test_explorer_reports_an_ambiguous_stop_without_resuming(
     assert drives.call_count == 1
     stream.return_value.send.assert_called_once()
     assert "failure or cancellation" in stream.return_value.send.call_args.args[0]
+
+
+def test_explorer_stop_does_not_wait_for_a_dead_planner(
+    explorer: WavefrontFrontierExplorer, mocker: MockerFixture
+) -> None:
+    # A plain call would wait for the RPC's own timeout, two minutes.
+    cancel = mocker.Mock(side_effect=AssertionError)
+    cancel.call_with_timeout.side_effect = TimeoutError
+    explorer._planner = mocker.Mock(cancel_goal=cancel)
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    explorer.exploration_active = True
+    sent: list[PoseStamped] = []
+    explorer.goal_request.subscribe(sent.append)
+
+    assert explorer.stop_exploration()
+
+    cancel.call_with_timeout.assert_called_once_with(DEFAULT_THREAD_JOIN_TIMEOUT)
+    assert [math.isnan(goal.x) for goal in sent] == [True]

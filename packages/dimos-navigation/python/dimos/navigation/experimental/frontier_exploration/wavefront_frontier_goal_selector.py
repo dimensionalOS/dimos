@@ -63,6 +63,12 @@ class WavefrontConfig(ModuleConfig):
     goal_timeout: float = 15.0
 
 
+def _cancel(planner: ExplorationPlannerSpec) -> bool:
+    # A planner whose process is gone never answers, and a stop can't wait for that.
+    bounded = getattr(planner.cancel_goal, "call_with_timeout", None)
+    return bool(bounded(DEFAULT_THREAD_JOIN_TIMEOUT) if bounded else planner.cancel_goal())
+
+
 class WavefrontFrontierExplorer(Module):
     """
     Wavefront frontier exploration algorithm implementation.
@@ -628,7 +634,7 @@ class WavefrontFrontierExplorer(Module):
             if self.latest_odometry is not None:
                 # Finish the cancellation before a restart reads the generation.
                 try:
-                    stopped = self._planner is not None and self._planner.cancel_goal()
+                    stopped = self._planner is not None and _cancel(self._planner)
                 except Exception:
                     logger.exception(
                         "Planner cancellation failed, sending a stop on the goal topic"
