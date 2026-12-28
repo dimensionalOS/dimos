@@ -53,8 +53,8 @@ class ColliderPolicy:
     support_cell_max_m: float = 16.0
     # The smallest ground box (m on a side), the finest detail of the ground kept.
     support_cell_min_m: float = 0.25
-    # A ground box's top stays within this (m) of every sample of the surface under it; raise it for fewer boxes on a bumpy ground.
-    support_tolerance_m: float = 0.01
+    # A ground box's top stays within this (m) of every sample of the surface under it; raise it for fewer boxes on a bumpy ground (the AIC loop: 1.5 cm keeps its ground boxes under its source's collider count, 1 cm doubles them).
+    support_tolerance_m: float = 0.015
     # A smallest ground box is kept when the surface covers at least this share of it; lower it to keep the ground's ragged edges.
     support_min_coverage: float = 0.5
     # How deep ground boxes reach under their top (m); deeper keeps a fast robot from falling through.
@@ -211,57 +211,130 @@ def _rasterize(
     return heights
 
 
+def _tilted_box(
+    a: float,
+    b: float,
+    c: float,
+    center: tuple[float, float],
+    size: tuple[float, float],
+    thickness: float,
+) -> _Box:
+    """The box under the plane z = a x + b y + c whose top covers the rectangle ``size`` (x, y, m) at ``center``."""
+    cx, cy = center
+    normal = np.array([-a, -b, 1.0]) / np.linalg.norm([-a, -b, 1.0])
+    ex = np.array([1.0, 0.0, a]) / np.linalg.norm([1.0, 0.0, a])
+    ey = np.cross(normal, ex)
+    half = np.array(
+        [size[0] / 2 * np.hypot(1, a), size[1] / 2 / max(abs(ey[1]), 1e-6), thickness / 2]
+    )
+    top = np.array([cx, cy, a * cx + b * cy + c])
+    return _Box(top - normal * half[2], np.c_[ex, ey, normal], half)
+
+
 def _support_boxes(
     heights: NDArray[np.float32], low: NDArray[np.float64], policy: ColliderPolicy
 ) -> list[_Box]:
-    """Tilted boxes whose tops follow the sampled surface: each square of the grid is split in four until a plane fits it within the tolerance."""
+    """Tilted boxes whose tops follow the sampled surface, as few as fit: the grid is cut into cells of the smallest box, and each box is the largest rectangle of cells, grown from a corner along x then y, whose samples one plane fits within the tolerance."""
     step = policy.support_sample_m
-    boxes: list[_Box] = []
-    per_max = max(1, round(policy.support_cell_max_m / step))
-    per_min = max(1, round(policy.support_cell_min_m / step))
+    per = max(1, round(policy.support_cell_min_m / step))
+    most = max(1, round(policy.support_cell_max_m / policy.support_cell_min_m))
+    nx, ny = heights.shape[0] // per, heights.shape[1] // per
+    grid = heights[: nx * per, : ny * per].astype(np.float64)
+    known = np.isfinite(grid)
+    # sample coordinates in sample units from the grid's corner, so the sums stay exact
+    gx, gy = np.meshgrid(np.arange(nx * per) + 0.5, np.arange(ny * per) + 0.5, indexing="ij")
+    z = np.where(known, grid, 0.0)
+    k = known.astype(np.float64)
+    terms = [k, gx * k, gy * k, z, gx * gx * k, gy * gy * k, gx * gy * k, gx * z, gy * z, z * z]
+    # per-cell sums, then their 2D prefix sums: any rectangle of cells sums in O(1)
+    cells = np.stack([t.reshape(nx, per, ny, per).sum((1, 3)) for t in terms])
+    prefix = np.zeros((len(terms), nx + 1, ny + 1))
+    prefix[:, 1:, 1:] = cells.cumsum(1).cumsum(2)
+    coverage = cells[0] / (per * per)
+    usable = coverage >= policy.support_min_coverage
+    taken = np.zeros((nx, ny), dtype=bool)
 
-    def visit(i: int, j: int, n: int) -> None:
-        window = heights[i : i + n, j : j + n]
-        if window.size == 0:
-            return
-        known = np.isfinite(window)
-        coverage = known.sum() / (n * n)
-        if coverage == 0:
-            return
-        gi, gj = np.nonzero(known)
-        x = low[0] + (i + gi + 0.5) * step
-        y = low[1] + (j + gj + 0.5) * step
-        z = window[known].astype(np.float64)
-        design = np.c_[x, y, np.ones_like(x)]
-        (a, b, c), *_ = np.linalg.lstsq(design, z, rcond=None)
-        error = np.abs(design @ (a, b, c) - z).max()
-        smallest = n <= per_min
-        if not smallest and (error > policy.support_tolerance_m or coverage < 1):
-            half = n // 2
-            for di in (0, half):
-                for dj in (0, half):
-                    visit(i + di, j + dj, half)
-            return
-        if smallest and coverage < policy.support_min_coverage:
-            return
-        size = n * step
-        cx, cy = low[0] + (i + n / 2) * step, low[1] + (j + n / 2) * step
-        normal = np.array([-a, -b, 1.0]) / np.linalg.norm([-a, -b, 1.0])
-        ex = np.array([1.0, 0.0, a]) / np.linalg.norm([1.0, 0.0, a])
-        ey = np.cross(normal, ex)
-        top = np.array([cx, cy, a * cx + b * cy + c])
-        half_sides = np.array(
-            [
-                size / 2 * np.hypot(1, a),
-                size / 2 / max(abs(ey[1]), 1e-6),
-                policy.support_thickness_m / 2,
-            ]
+    def sums(i: int, j: int, h: int, w: int) -> NDArray[np.float64]:
+        return prefix[:, i + h, j + w] - prefix[:, i, j + w] - prefix[:, i + h, j] + prefix[:, i, j]
+
+    def plane(i: int, j: int, h: int, w: int) -> tuple[NDArray[np.float64], float] | None:
+        n, sx, sy, sz, sxx, syy, sxy, sxz, syz, szz = sums(i, j, h, w)
+        if n < 3:
+            return None
+        normal = np.array([[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]])
+        try:
+            abc = np.linalg.solve(normal, [sxz, syz, sz])
+        except np.linalg.LinAlgError:
+            return None
+        a, b, c = abc
+        residual = (
+            szz
+            - 2 * (a * sxz + b * syz + c * sz)
+            + a * a * sxx
+            + 2 * a * b * sxy
+            + b * b * syy
+            + 2 * a * c * sx
+            + 2 * b * c * sy
+            + c * c * n
         )
-        boxes.append(_Box(top - normal * half_sides[2], np.c_[ex, ey, normal], half_sides))
+        return abc, float(np.sqrt(max(residual, 0.0) / n))
 
-    for i in range(0, heights.shape[0], per_max):
-        for j in range(0, heights.shape[1], per_max):
-            visit(i, j, per_max)
+    def fits(i: int, j: int, h: int, w: int) -> NDArray[np.float64] | None:
+        """The plane (z = a x + b y + c, sample units for x, y) fitting the rectangle's samples within the tolerance, None if none does."""
+        fitted = plane(i, j, h, w)
+        # the root-mean-square residual is the quick test; the largest one decides
+        if fitted is None or fitted[1] > policy.support_tolerance_m:
+            return None
+        abc = fitted[0]
+        window = np.s_[i * per : (i + h) * per, j * per : (j + w) * per]
+        seen = known[window]
+        error = np.abs(
+            abc[0] * gx[window][seen] + abc[1] * gy[window][seen] + abc[2] - grid[window][seen]
+        )
+        return abc if error.max() <= policy.support_tolerance_m else None
+
+    def free(i: int, j: int, h: int, w: int) -> bool:
+        return bool(usable[i : i + h, j : j + w].all() and not taken[i : i + h, j : j + w].any())
+
+    def grow(i: int, j: int, abc: NDArray[np.float64]) -> tuple[int, int, NDArray[np.float64]]:
+        """The rectangle from cell (i, j) one plane fits, grown along y as far as it fits, then along x."""
+        h = w = 1
+        for along_y in (True, False):
+            while True:
+                hh, ww = (h, w + 1) if along_y else (h + 1, w)
+                if hh > most or ww > most or i + hh > nx or j + ww > ny:
+                    break
+                edge = (i, j + w, h, 1) if along_y else (i + h, j, 1, w)
+                if not free(*edge) or (grown := fits(i, j, hh, ww)) is None:
+                    break
+                h, w, abc = hh, ww, grown
+        return h, w, abc
+
+    boxes: list[_Box] = []
+    for i in range(nx):
+        for j in range(ny):
+            if not usable[i, j] or taken[i, j]:
+                continue
+            abc = fits(i, j, 1, 1)
+            h = w = 1
+            if abc is None:
+                # a smallest cell no plane fits (a curb's face): its best plane across it, a ramp
+                fitted = plane(i, j, 1, 1)
+                abc = fitted[0] if fitted is not None else None
+            else:
+                h, w, abc = grow(i, j, abc)
+            taken[i : i + h, j : j + w] = True
+            if abc is None:
+                continue
+            # from sample units (u = (x - low) / step) to world
+            a, b = abc[0] / step, abc[1] / step
+            c = abc[2] - a * low[0] - b * low[1]
+            center = (low[0] + (i + h / 2) * per * step, low[1] + (j + w / 2) * per * step)
+            boxes.append(
+                _tilted_box(
+                    a, b, c, center, (h * per * step, w * per * step), policy.support_thickness_m
+                )
+            )
     return boxes
 
 
