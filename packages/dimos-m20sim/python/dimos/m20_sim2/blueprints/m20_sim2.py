@@ -189,11 +189,16 @@ def _slam(spawn: Mount) -> ChoiceAtom:
 
 
 def m20_twins(
-    spawn: Mount, battery: SimBatteryConfig | None = None, walk_only: bool = False
+    spawn: Mount,
+    battery: SimBatteryConfig | None = None,
+    walk_only: bool = False,
+    textured: bool = False,
 ) -> MetaBlueprint:
-    """The M20's twins on ``spawn``: the controller (with ``battery``) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys and SLAM (the cameras are m20_cameras)."""
+    """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys and SLAM (the cameras are m20_cameras)."""
     controller = M20ControllerSim.blueprint(
-        attached_to=spawn.name, **({"battery": battery} if battery is not None else {})
+        attached_to=spawn.name,
+        textured=textured,
+        **({"battery": battery} if battery is not None else {}),
     ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")])
     yesense = on_mount(
         M20YesenseImuSim.blueprint(
@@ -244,11 +249,14 @@ def m20_sim2_in(
         vis_module(viewer_backend=global_config.viewer),
         scene,
         SIM_WORLD,
-        m20_twins(spawn, battery),
+        # The cameras draw the M20's textured look; without them its body needs none.
         ChoiceAtom(
             name="RobotCameras",
             default="on" if cameras else "off",
-            choices={"on": m20_cameras(spawn), "off": autoconnect()},
+            choices={
+                "on": autoconnect(m20_twins(spawn, battery, textured=True), m20_cameras(spawn)),
+                "off": m20_twins(spawn, battery),
+            },
         ),
         # the real blueprint's voxel map, planners and follower and their values, on the sim's body frame; the Airy twins cast only what the ray tracer keeps, so it thins no further
         _configured(

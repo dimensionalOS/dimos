@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
+from dimos.m20_sim2.robot import M20_LOOK
 from dimos.m20_sim2.scenes.aic_loop import AicLoop
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -36,6 +37,7 @@ from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.pxr import open_stage
 
 logger = setup_logger()
 
@@ -127,6 +129,8 @@ def main() -> None:
         cy=height / 2,
         depth=False,
     )
+    if not any(prim.GetName() == M20_LOOK for prim in open_stage(recording["usd"]).Traverse()):
+        parser.error("the recording's M20 has no textured look: record it with RobotCameras=on")
     renderer = ChaseRenderer(dome_lux=args.dome_lux)
     renderer.load(UsdModel.from_layer(recording["usd"]), (view,))
     states = [WorldState.lcm_decode(b) for b in recording["states"]]
