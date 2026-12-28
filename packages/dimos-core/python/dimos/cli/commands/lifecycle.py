@@ -221,8 +221,8 @@ def _run_hosted(
                     served = serve_hosted_run_coordinator(
                         run_rpc,
                         {
-                            module: run_coordinator_rpc_name(entry.run_id, host_id)
-                            for module, host_id in placement.items()
+                            run_coordinator_rpc_name(entry.run_id, host_id)
+                            for host_id in placement.values()
                         },
                     )
                 try:

@@ -23,7 +23,7 @@ need nothing more, their names are global.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
@@ -43,16 +43,16 @@ FRAGMENT_TIMEOUT_S = STREAM_QUERY_TIMEOUT_S + 0.5
 
 
 class HostedRunCoordinator:
-    """``Coordinator`` for a hosted run over the fragments ``owners`` names; ``fragment_timeout`` bounds each one's answer."""
+    """``Coordinator`` for a hosted run over the named fragments; ``fragment_timeout`` bounds each one's answer."""
 
     def __init__(
         self,
         rpc: RPCSpec,
-        owners: Mapping[str, str],
+        fragment_names: Iterable[str],
         fragment_timeout: float = FRAGMENT_TIMEOUT_S,
     ) -> None:
         # Only the fragments are kept: what each runs is asked when needed, since loads and unloads change it.
-        self._fragments = [CoordinatorRPC(rpc, name) for name in sorted(set(owners.values()))]
+        self._fragments = [CoordinatorRPC(rpc, name) for name in sorted(set(fragment_names))]
         self._fragment_timeout = fragment_timeout
 
     @property
@@ -142,14 +142,16 @@ class HostedRunCoordinator:
             return list(pool.map(ask, self._fragments))
 
 
-def serve_hosted_run_coordinator(rpc: RPCSpec, owners: Mapping[str, str]) -> CoordinatorRPC | None:
+def serve_hosted_run_coordinator(
+    rpc: RPCSpec, fragment_names: Iterable[str]
+) -> CoordinatorRPC | None:
     """Publish a ``Coordinator`` over the given fragment coordinators; None (with a warning) if one already answers.
 
     ``rpc`` reaches the fragments: the client of the Host router that deployed them (``root_rpc``). A default peer
     session would not link to that router, which has multicast off, and every fragment would time out.
     """
     try:
-        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, owners))
+        served = CoordinatorRPC.serve(HostedRunCoordinator(rpc, fragment_names))
     except RuntimeError as error:
         logger.warning(f"hosted run: not serving Coordinator: {error}")
         return None

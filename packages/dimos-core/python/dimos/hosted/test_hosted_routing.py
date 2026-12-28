@@ -436,12 +436,11 @@ def test_hosted_run_scopes_both_streams_and_rpcs_under_its_run_domain(
         assert result.read_text() == "42"
 
         with root.in_domain("scoped-run-1") as run_rpc:
-            owners = {
-                module: run_coordinator_rpc_name(run_rpc.domain, host_id)
-                for module, host_id in placement.items()
+            fragment_names = {
+                run_coordinator_rpc_name(run_rpc.domain, host_id) for host_id in placement.values()
             }
             modules = HostedRunCoordinator(
-                run_rpc, owners, fragment_timeout=threading.TIMEOUT_MAX
+                run_rpc, fragment_names, fragment_timeout=threading.TIMEOUT_MAX
             ).list_modules()
             assert {module.instance_name for module in modules} >= {"Adder", "Consumer"}
 

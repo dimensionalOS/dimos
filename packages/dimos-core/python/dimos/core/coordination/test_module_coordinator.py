@@ -893,26 +893,25 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
         remote_module_refs={("moduleb", "module_a"): (ModuleA, rpc_name)},
     )
 
+    # Calls wait for the reply with no limit, so a query is retried until ModuleB answers.
+    unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
+    unlimited.start()
     try:
-        module_b = consumer.get_instance(ModuleB)
-        assert module_b is not None
+        module_b = RPCClient.remote(
+            ModuleB, consumer.get_instance(ModuleB).remote_name, rpc=unlimited
+        )
         assert module_b.module_a_rpc_name() == rpc_name
         assert module_b.what_is_as_name() == "A, Module A"
 
         consumer.restart_module("moduleb", reload_source=False)
 
-        # Its own RPC waits for the reply with no limit, so the query is retried until ModuleB answers.
-        unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
-        unlimited.start()
         restarted = RPCClient.remote(
             ModuleB, consumer.get_instance(ModuleB).remote_name, rpc=unlimited
         )
-        try:
-            # The restarted ModuleB still reaches ModuleA on the other coordinator.
-            assert restarted.what_is_as_name() == "A, Module A"
-        finally:
-            unlimited.stop()
+        # The restarted ModuleB still reaches ModuleA on the other coordinator.
+        assert restarted.what_is_as_name() == "A, Module A"
     finally:
+        unlimited.stop()
         consumer.stop()
         provider.stop()
 
