@@ -134,15 +134,19 @@ class M20ControllerClient(M20ControllerApi, Module):
         # the controller's inputs the client lacks (imu, imu_rpy) come from the m20-imu service, never a run
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
+
+        def request_state() -> None:
+            self._send("state_request", String(""))
+
         # the service's on-change outputs again whenever a reader in the run (the dock detector) starts listening
         for name in outputs:
             self._bridge(
                 self._service[name],
                 self._run_transport(name),
-                on_first_reader=self._request_state if name in ON_CHANGE_OUTPUTS else None,
+                on_first_reader=request_state if name in ON_CHANGE_OUTPUTS else None,
             )
         # and now, for the client's own reading of them and any reader already listening
-        self._request_state()
+        request_state()
 
     @rpc
     def stop(self) -> None:
@@ -157,9 +161,6 @@ class M20ControllerClient(M20ControllerApi, Module):
         if not isinstance(transport, ZenohTransport):
             raise TypeError(f"M20ControllerClient: {port} needs a zenoh transport (the service's)")
         return transport
-
-    def _request_state(self) -> None:
-        self._send("state_request", String(""))
 
     def _bridge(
         self,
