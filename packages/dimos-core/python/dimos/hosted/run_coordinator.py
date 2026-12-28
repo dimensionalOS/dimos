@@ -66,7 +66,6 @@ class HostedRunCoordinator:
             "ping": self.ping,
             "list_modules": self.list_modules,
             "list_streams": self.list_streams,
-            "module_keys": self.module_keys,
             "restart_module_by_name": self.restart_module_by_name,
             "restart_module_by_class_name": self.restart_module_by_class_name,
             "unload_module_by_name": self.unload_module_by_name,
@@ -76,18 +75,13 @@ class HostedRunCoordinator:
     def ping(self) -> str:
         return "pong"
 
-    def list_modules(self) -> list[ModuleDescriptor]:
-        return self._gather("list_modules")
+    def list_modules(
+        self, *, with_keys: bool = False
+    ) -> list[ModuleDescriptor] | list[tuple[ModuleDescriptor, str]]:
+        return self._gather("list_modules", with_keys=with_keys)
 
     def list_streams(self) -> list[StreamDescriptor]:
         return self._gather("list_streams")
-
-    def module_keys(self) -> dict[str, str]:
-        return {
-            key: address
-            for _, keys in self._ask_each("module_keys")
-            for key, address in (keys or {}).items()
-        }
 
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
@@ -111,18 +105,23 @@ class HostedRunCoordinator:
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
         """The fragment and key of the one module whose key or address is ``name``, as on a local coordinator."""
-        answers = self._ask_each("module_keys")
+        answers = [
+            (fragment, {key: descriptor.rpc_name for descriptor, key in keyed or []})
+            if keyed is not None
+            else (fragment, None)
+            for fragment, keyed in self._ask_each("list_modules", with_keys=True)
+        ]
         silent = [fragment.name for fragment, keys in answers if keys is None]
         if silent:
             # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
         # A key, else an address, as on a local coordinator; each names one module in a run.
         for holders in (
-            [(fragment, key) for fragment, keys in answers for key in keys if key == name],
+            [(fragment, key) for fragment, keys in answers for key in keys or {} if key == name],
             [
                 (fragment, key)
                 for fragment, keys in answers
-                for key, address in keys.items()
+                for key, address in (keys or {}).items()
                 if address == name
             ],
         ):
@@ -150,17 +149,17 @@ class HostedRunCoordinator:
             raise ValueError(f"Multiple instances of {class_name!r} are deployed")
         return holders[0]
 
-    def _gather(self, method: str) -> list[Any]:
-        return [item for _, answer in self._ask_each(method) for item in answer or []]
+    def _gather(self, method: str, **kwargs: Any) -> list[Any]:
+        return [item for _, answer in self._ask_each(method, **kwargs) for item in answer or []]
 
-    def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, Any]]:
+    def _ask_each(self, method: str, **kwargs: Any) -> list[tuple[CoordinatorRPC, Any]]:
         """Each fragment with its answer; None for one that did not answer."""
         if not self._fragments:
             return []
 
         def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, Any]:
             try:
-                return fragment, fragment.call(method, rpc_timeout=self._fragment_timeout)
+                return fragment, fragment.call(method, rpc_timeout=self._fragment_timeout, **kwargs)
             except TimeoutError:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
                 return fragment, None

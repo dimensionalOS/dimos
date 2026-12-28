@@ -219,13 +219,9 @@ class Dimos:
         """
         with self._lock:
             source = self._require_source()
-            descriptors = source.list_module_descriptors()
-            keys = {address: key for key, address in source.module_keys().items()}
+            keyed = source.list_keyed_module_descriptors()
 
-        return [
-            _describe_module(descriptor, keys.get(descriptor.rpc_name))
-            for descriptor in descriptors
-        ]
+        return [_describe_module(descriptor, key) for descriptor, key in keyed]
 
     def get_module(self, name: str) -> ModuleHandle:
         """Return a module proxy by exact instance name or unique class name."""

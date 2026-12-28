@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
 
 from dimos.constants import RUNTIME_MODULES_DIR
 from dimos.core.coordination.blueprint_config.fields import (
@@ -201,7 +201,6 @@ class ModuleCoordinator(Resource):
             "ping": self.ping,
             "list_modules": self.list_modules,
             "list_streams": self.list_streams,
-            "module_keys": self.module_keys,
             "load_blueprint_by_name": self.load_blueprint_by_name,
             "load_blueprint": self.load_blueprint,
             "restart_module_by_class_name": self.restart_module_by_class_name,
@@ -227,7 +226,16 @@ class ModuleCoordinator(Resource):
                     )
         self._shutdown_event.set()
 
-    def list_modules(self) -> list[ModuleDescriptor]:
+    @overload
+    def list_modules(self, *, with_keys: Literal[False] = False) -> list[ModuleDescriptor]: ...
+
+    @overload
+    def list_modules(self, *, with_keys: Literal[True]) -> list[tuple[ModuleDescriptor, str]]: ...
+
+    def list_modules(
+        self, *, with_keys: bool = False
+    ) -> list[ModuleDescriptor] | list[tuple[ModuleDescriptor, str]]:
+        """Each deployed module; ``with_keys`` pairs each with its key, which an older coordinator refuses."""
         with self._modules_lock:
             descriptors: list[ModuleDescriptor] = []
             for name, cls in self._instance_classes.items():
@@ -241,12 +249,9 @@ class ModuleCoordinator(Resource):
                         instance_name=self._deployed_modules[name].instance_name,
                     )
                 )
+            if with_keys:
+                return list(zip(descriptors, self._instance_classes, strict=True))
             return descriptors
-
-    def module_keys(self) -> dict[str, str]:
-        """Each module's key, as restart_module_by_name and unload_module_by_name take it, to its RPC address."""
-        with self._modules_lock:
-            return {name: proxy.remote_name for name, proxy in self._deployed_modules.items()}
 
     def list_streams(self) -> list[StreamDescriptor]:
         """Describe the wired streams of deployed modules using their existing RPCs."""

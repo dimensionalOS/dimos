@@ -46,14 +46,19 @@ class FakeRPC:
 
     def call_sync(self, topic: str, args: Any, rpc_timeout: float | None = None) -> tuple[Any, Any]:
         self.calls.append((topic, args))
-        listing = topic.removesuffix("/module_keys") + "/list_modules"
-        if topic.endswith("/module_keys") and topic not in self.answers and listing in self.answers:
-            # A launched module's key is the last part of its address.
-            keys = {
-                module.rpc_name.rsplit("/", 1)[-1]: module.rpc_name
-                for module in self.answers[listing]
-            }
-            return keys, None
+        if topic.endswith("/list_modules") and args[1].get("with_keys"):
+            keys = topic.removesuffix("/list_modules") + "/keys"
+            if keys in self.answers:
+                # Keys set by the test, for modules whose key isn't the end of their address.
+                return [
+                    (ModuleDescriptor("M", "m.M", [], address), key)
+                    for key, address in self.answers[keys].items()
+                ], None
+            if topic in self.answers:
+                # A launched module's key is the last part of its address.
+                return [
+                    (module, module.rpc_name.rsplit("/", 1)[-1]) for module in self.answers[topic]
+                ], None
         if topic not in self.answers:
             raise TimeoutError(topic)
         return self.answers[topic], None
@@ -74,7 +79,7 @@ def test_lists_every_fragments_modules_and_streams_and_skips_a_silent_one() -> N
     assert coordinator.list_streams() == ["odom"]
 
 
-def test_module_keys_are_every_answering_boards_keys() -> None:
+def test_the_listing_with_keys_is_every_answering_boards() -> None:
     rpc = FakeRPC(
         {
             f"{AOS}/list_modules": running("aos", FrontCam="Camera"),
@@ -83,10 +88,10 @@ def test_module_keys_are_every_answering_boards_keys() -> None:
     )
     coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos", "nos"])  # type: ignore[arg-type]
 
-    assert coordinator.module_keys() == {
-        "FrontCam": address("aos", "FrontCam"),
-        "planner": address("gos", "planner"),
-    }
+    assert [(module.rpc_name, key) for module, key in coordinator.list_modules(with_keys=True)] == [
+        (address("aos", "FrontCam"), "FrontCam"),
+        (address("gos", "planner"), "planner"),
+    ]
 
 
 def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
@@ -106,9 +111,7 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     coordinator.restart_module_by_class_name("Controller", reload_source=False)
     coordinator.unload_module_by_name("controller")
 
-    assert [
-        call for call in rpc.calls if not call[0].endswith(("/list_modules", "/module_keys"))
-    ] == [
+    assert [call for call in rpc.calls if not call[0].endswith("/list_modules")] == [
         (
             f"{AOS}/restart_module_by_name",
             (["controller"], {"reload_source": True, "config": new_config, "exact": True}),
@@ -201,7 +204,7 @@ def test_a_key_wins_over_another_modules_address() -> None:
     camera_address = address("gos", "camera")
     rpc = FakeRPC(
         {
-            f"{GOS}/module_keys": {
+            f"{GOS}/keys": {
                 "camera": camera_address,
                 camera_address: address("gos", "other"),
             },
@@ -217,7 +220,7 @@ def test_a_key_wins_over_another_modules_address() -> None:
 def test_a_retried_unload_of_a_gone_module_is_refused_and_touches_nothing() -> None:
     # A Lidar keyed "Camera" and an unnamed Camera (key "camera", listed as "Camera") on one board.
     keys = {"Camera": address("aos", "Camera"), "camera": address("aos", "camera")}
-    rpc = FakeRPC({f"{AOS}/module_keys": keys, f"{AOS}/unload_module_by_name": None})
+    rpc = FakeRPC({f"{AOS}/keys": keys, f"{AOS}/unload_module_by_name": None})
     coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
 
     coordinator.unload_module_by_name("Camera")
@@ -225,7 +228,7 @@ def test_a_retried_unload_of_a_gone_module_is_refused_and_touches_nothing() -> N
     del keys["Camera"]  # the unload took it; its reply was lost, so the client retries
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.unload_module_by_name("Camera")
-    assert rpc.calls[-1][0].endswith("/module_keys")
+    assert rpc.calls[-1][0].endswith("/list_modules")
 
 
 def test_any_name_is_refused_while_a_board_is_silent() -> None:

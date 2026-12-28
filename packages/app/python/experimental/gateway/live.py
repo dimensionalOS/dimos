@@ -516,13 +516,25 @@ class Live:
 
         if timeout is None:
             timeout = inspect.signature(Dimos.peek_stream).parameters["timeout"].default
-        stream = next(
-            (
-                listed
-                for listed in self.streams()
-                if listed["name"] == name and module_id in (None, listed["module"])
-            ),
-            None,
+        # Without a module, only the stream's name matters, so the module listing isn't asked for.
+        stream = (
+            next(
+                (
+                    {"type": listed.type_name}
+                    for listed in self.app().list_streams()
+                    if listed.name == name
+                ),
+                None,
+            )
+            if module_id is None
+            else next(
+                (
+                    listed
+                    for listed in self.streams()
+                    if listed["name"] == name and listed["module"] == module_id
+                ),
+                None,
+            )
         )
         if stream is None:
             raise ApiError(

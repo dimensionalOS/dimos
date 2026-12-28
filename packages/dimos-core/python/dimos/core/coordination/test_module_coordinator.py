@@ -1429,10 +1429,10 @@ def test_deploy_two_instances_of_same_class(dynamic_coordinator) -> None:
     descriptors = {d.display_name: d for d in dynamic_coordinator.list_modules()}
     assert descriptors["robot0/namedmodule"].rpc_name == p0.remote_name
     assert descriptors["robot0/namedmodule"].class_name == "NamedModule"
-    assert dynamic_coordinator.module_keys() == {
-        "robot0/namedmodule": p0.remote_name,
-        "robot1/namedmodule": p1.remote_name,
-    }
+    assert sorted(
+        (descriptor.rpc_name, key)
+        for descriptor, key in dynamic_coordinator.list_modules(with_keys=True)
+    ) == sorted([(p0.remote_name, "robot0/namedmodule"), (p1.remote_name, "robot1/namedmodule")])
 
 
 def test_rpc_client_roundtrip_preserves_remote_name(dynamic_coordinator) -> None:

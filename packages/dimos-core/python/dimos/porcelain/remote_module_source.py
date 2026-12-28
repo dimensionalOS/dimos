@@ -54,8 +54,8 @@ class RemoteModuleSource(ModuleSource):
         self._streams: dict[tuple[str, str], RemoteOut[Any]] = {}
         self._lock = threading.RLock()
         self._closed = False
-        # False once the coordinator didn't answer module_keys: it predates it, so it isn't asked again.
-        self._serves_module_keys = True
+        # False once the coordinator refused list_modules(with_keys=True): it predates keys in the listing.
+        self._lists_keys = True
 
         adopt_workspace_pinned_domain(global_config)
         try:
@@ -109,17 +109,24 @@ class RemoteModuleSource(ModuleSource):
                 raise RuntimeError("This module source has been stopped")
             return list(self._coord.call("list_streams", rpc_timeout=self._timeout))
 
-    def module_keys(self) -> dict[str, str]:
+    def list_keyed_module_descriptors(self) -> list[tuple[ModuleDescriptor, str | None]]:
         with self._lock:
             if self._closed:
                 raise RuntimeError("This module source has been stopped")
-            if not self._serves_module_keys:
-                return {}
-            try:
-                return dict(self._coord.call("module_keys", rpc_timeout=self._timeout))
-            except TimeoutError:
-                self._serves_module_keys = False
-                return {}
+            if self._lists_keys:
+                try:
+                    keyed = self._coord.call(
+                        "list_modules", rpc_timeout=self._timeout, with_keys=True
+                    )
+                except TypeError:
+                    # Its reply says it takes no with_keys; a timeout is not that, and raises.
+                    self._lists_keys = False
+                else:
+                    self._descriptors = {
+                        descriptor.display_name: descriptor for descriptor, _ in keyed
+                    }
+                    return [(descriptor, key) for descriptor, key in keyed]
+            return [(descriptor, None) for descriptor in self._refresh_descriptors().values()]
 
     def get_module(self, name: str) -> ModuleHandle:
         with self._lock:
