@@ -32,7 +32,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.state import ORIENTATION, UNIT_QUATERNION_TOLERANCE, body_rows
-from dimos.simulation.sim_world.body import COLLISION_GROUP
+from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
@@ -318,11 +318,11 @@ class RaySceneRaycaster:
         # The static triangles are taken where the data puts them: the scene's bodies at their authored poses.
         mujoco.mj_kinematics(model, geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
         blind = {model.body(name).id for name in excluded_bodies}
-        # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
+        # The scene's visible group only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
         self._scene = RayScene(
             model,
             geometry.data,
-            groups=(0,),
+            groups=(SCENE_VISUAL_GROUP,),
             blind_to=blind,
             native_scene=self.native_scene,
             world_triangles=world_triangles,
@@ -331,7 +331,7 @@ class RaySceneRaycaster:
         self._seen_bodies = {
             model.body(int(model.geom_bodyid[g])).name
             for g in range(model.ngeom)
-            if _seen(model, g, (0,), blind)
+            if _seen(model, g, (SCENE_VISUAL_GROUP,), blind)
         }
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
         self._layout: tuple[str, ...] | None = None
