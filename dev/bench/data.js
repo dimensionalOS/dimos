@@ -1,62 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798482609394,
+  "lastUpdate": 1798495560064,
   "repoUrl": "https://github.com/dimensionalOS/dimos",
   "entries": {
     "go2 replay realtime (arm64)": [
-      {
-        "commit": {
-          "author": {
-            "email": "302640929+aa-MONTS@users.noreply.github.com",
-            "name": "aa-MONTS",
-            "username": "aa-MONTS"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "27fef1a81c2873c0ef9bcd54ac7e584fc5cc7782",
-          "message": "fix(mapping): print an inspection command for the pose-filled recording (#5468)\n\nCo-authored-by: aa-monts <aa-monts@users.noreply.github.com>",
-          "timestamp": "2026-11-21T23:14:27Z",
-          "tree_id": "e59ece0c0cddc1d6173cbe7fd6dab369ad6fc75f",
-          "url": "https://github.com/dimensionalOS/dimos/commit/27fef1a81c2873c0ef9bcd54ac7e584fc5cc7782"
-        },
-        "date": 1795303038873,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "peak memory",
-            "value": 1806.402,
-            "unit": "MB",
-            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 851/855; perf counted 100.0%"
-          },
-          {
-            "name": "peak threads",
-            "value": 373,
-            "unit": "threads",
-            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 851/855; perf counted 100.0%"
-          },
-          {
-            "name": "network (transport)",
-            "value": 2722.287,
-            "unit": "MB",
-            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 851/855; perf counted 100.0%"
-          },
-          {
-            "name": "disk write",
-            "value": 1.637,
-            "unit": "MB",
-            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 851/855; perf counted 100.0%"
-          },
-          {
-            "name": "instructions",
-            "value": 141.652,
-            "unit": "G",
-            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 851/855; perf counted 100.0%"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -10794,6 +10740,60 @@ window.BENCHMARK_DATA = {
           {
             "name": "instructions",
             "value": 144.521,
+            "unit": "G",
+            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "devHaroldLee@gmail.com",
+            "name": "Harold",
+            "username": "HaroldGin931"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9b33d970d9bde7992bfabc51af02fdc6ce036041",
+          "message": "chore(assets): remove unused demo media and logo variants (#6131)",
+          "timestamp": "2026-12-28T22:02:47Z",
+          "tree_id": "b836f268cff3e909eb6dae1defe78251cfc4524d",
+          "url": "https://github.com/dimensionalOS/dimos/commit/9b33d970d9bde7992bfabc51af02fdc6ce036041"
+        },
+        "date": 1798495558590,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "peak memory",
+            "value": 1905.215,
+            "unit": "MB",
+            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
+          },
+          {
+            "name": "peak threads",
+            "value": 364,
+            "unit": "threads",
+            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
+          },
+          {
+            "name": "network (transport)",
+            "value": 2732.874,
+            "unit": "MB",
+            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
+          },
+          {
+            "name": "disk write",
+            "value": 2,
+            "unit": "MB",
+            "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
+          },
+          {
+            "name": "instructions",
+            "value": 144.615,
             "unit": "G",
             "extra": "cpu: Neoverse-N2; delivered: odom 1122/1122, lidar 461/461, color_image 855/855; perf counted 100.0%"
           }
