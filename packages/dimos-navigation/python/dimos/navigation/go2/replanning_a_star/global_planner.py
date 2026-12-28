@@ -523,6 +523,10 @@ class GlobalPlanner(Resource):
         if to_unseen[on_it].min() >= _UNSEEN_FLOOR_CLEARANCE:
             return usual
         far = ndimage.distance_transform_edt(~on_it) * costmap.resolution > _NEARBY
+        # Smoothing cuts corners, so first look for a way with one more cell to every obstacle.
+        tight = ndimage.binary_dilation(
+            costmap.grid >= CostValues.OCCUPIED, structure=np.ones((3, 3))
+        )
         robot = costmap.world_to_grid(robot_pos)
         rows, columns = np.ogrid[: costmap.height, : costmap.width]
         from_robot = np.hypot(rows - robot.y, columns - robot.x) * costmap.resolution
@@ -531,6 +535,7 @@ class GlobalPlanner(Resource):
         # building. Then rather take that detour than go closer. The robot can start on unseen
         # floor, in the lidar's blind spot. Only cross any farther away if there's no other way.
         for clearance, blocked in (
+            (_UNSEEN_FLOOR_CLEARANCE, far | tight),
             (_UNSEEN_FLOOR_CLEARANCE, far),
             (_UNSEEN_FLOOR_CLEARANCE, False),
             (costmap.resolution, False),

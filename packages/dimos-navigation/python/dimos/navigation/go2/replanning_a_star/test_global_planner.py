@@ -250,20 +250,27 @@ def test_does_not_follow_a_thin_strip_of_unseen_floor(
     assert not any(grid[cell] == CostValues.UNKNOWN for cell in cells)
 
 
-def _hallways_in_a_ring() -> NDArray[np.int8]:
+def _hallways_in_a_ring(width: int = 40) -> NDArray[np.int8]:
     grid = np.zeros((160, 160), dtype=np.int8)
     grid[[0, -1]] = grid[:, [0, -1]] = CostValues.OCCUPIED
-    grid[41:119, 41:119] = CostValues.OCCUPIED  # The hallways are 2 m wide.
+    grid[width + 1 : 159 - width, width + 1 : 159 - width] = CostValues.OCCUPIED
     return grid
 
 
-@pytest.mark.parametrize("row", [13, 17])
-def test_goes_past_a_gap_instead_of_all_the_way_around(planner: GlobalPlanner, row: int) -> None:
-    grid = _hallways_in_a_ring()
-    grid[row : row + 3, 79:82] = CostValues.UNKNOWN  # Near the middle of a hallway.
+@pytest.mark.parametrize(
+    ("width", "row"),
+    [(40, 13), (40, 17), (20, 6)],
+    ids=["by-the-wall", "near-the-middle", "narrow-hallway"],
+)
+def test_goes_past_a_gap_instead_of_all_the_way_around(
+    planner: GlobalPlanner, width: int, row: int
+) -> None:
+    grid = _hallways_in_a_ring(width)
+    grid[row : row + 3, 79:82] = CostValues.UNKNOWN
     planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    y = 0.025 * (width + 1)
 
-    path = planner._find_wide_path(Vector3(5.525, 1.025, 0), Vector3(2.525, 1.025, 0))
+    path = planner._find_wide_path(Vector3(5.525, y, 0), Vector3(2.525, y, 0))
 
     assert path is not None
     assert max(pose.y for pose in path.poses) < 2
@@ -330,6 +337,33 @@ def test_leaves_the_blind_spot_without_crossing_another_opening(
 
     assert path is not None
     assert not any(opening[round(pose.y / 0.05), round(pose.x / 0.05)] for pose in path.poses)
+
+
+@pytest.mark.parametrize(
+    ("thickness", "gap", "column", "start", "goal"),
+    [(2, 24, 34, 32, 67), (6, 13, 42, 40, 59)],
+    ids=["a-lot-of-room", "one-cell-of-room"],
+)
+def test_another_way_keeps_some_room_to_the_wall(
+    planner: GlobalPlanner, thickness: int, gap: int, column: int, start: int, goal: int
+) -> None:
+    """Smoothing cuts corners, so a route that hugs one gets too close."""
+    top, bottom = 50 - thickness // 2, 49 + thickness // 2
+    grid = np.zeros((100, 80 + gap), dtype=np.int8)
+    grid[[0, -1]] = grid[:, 0] = CostValues.OCCUPIED
+    grid[top : bottom + 1, :50] = CostValues.OCCUPIED
+    grid[:, 50 + gap :] = CostValues.UNKNOWN
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    x = 0.05 * (column + 0.5)
+
+    path = planner._find_wide_path(
+        Vector3(x, 0.05 * (goal + 0.5), 0), Vector3(x, 0.05 * (start + 0.5), 0)
+    )
+
+    assert path is not None
+    cells = [(round(pose.y / 0.05), round(pose.x / 0.05)) for pose in path.poses]
+    to_the_wall = [np.hypot(max(top - r, r - bottom, 0), max(c - 49, 0)) for r, c in cells]
+    assert min(to_the_wall) > 5
 
 
 def test_crosses_unseen_floor_where_it_is_narrowest(planner: GlobalPlanner) -> None:
