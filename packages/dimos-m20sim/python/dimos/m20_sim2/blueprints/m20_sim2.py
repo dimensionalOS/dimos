@@ -169,7 +169,7 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
             ),
         ),
         *(
-            M20H264EncoderSim.blueprint(instance_name=f"{name}_encoder").remappings(
+            M20H264EncoderSim.blueprint(instance_name=f"{name}_encoder", fps=config.hz).remappings(
                 [(M20H264EncoderSim, "image", raw), (M20H264EncoderSim, "video", name)]
             )
             for name, raw in raws.items()

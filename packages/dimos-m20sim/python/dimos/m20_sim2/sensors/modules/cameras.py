@@ -62,9 +62,14 @@ class M20CameraSim(_SimCameraDevice):
 
 
 class M20H264EncoderSimConfig(ModuleConfig):
-    # The real encoder's bitrate for its stream size (4 Mb/s at 720p, scaled by pixels) and keyframe interval.
+    # The real encoder's bitrate for its stream size (4 Mb/s at 720p, scaled by pixels).
     bitrate_bps: int = Field(default=1_000_000, gt=0)
-    gop: int = Field(default=30, ge=1)
+    # The real encoder's bps-max: its rate may peak at this share of bitrate_bps.
+    peak_bitrate_ratio: float = Field(default=1.25, ge=1.0)
+    # The frames' rate (the camera's hz): rate control gives each frame bitrate_bps / fps.
+    fps: float = Field(default=10.0, gt=0)
+    # Frames per keyframe; None: one keyframe a second, as the real one's gop 30 at 30 fps.
+    gop: int | None = Field(default=None, ge=1)
     # Encoder threads (0: the codec's own choice; libx264 starts 1.5 per core, mostly idle at this size and rate).
     threads: int = Field(default=1, ge=0)
     # libx264's speed preset: a slower one makes smaller packets for the same quality, at more CPU per frame.
@@ -93,12 +98,21 @@ class M20H264EncoderSim(Module):
         codec.width, codec.height = image.width, image.height
         codec.pix_fmt = "yuv420p"
         codec.bit_rate = self.config.bitrate_bps
-        codec.gop_size = self.config.gop
+        codec.gop_size = self.config.gop or max(1, round(self.config.fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
         codec.time_base = Fraction(1, 1_000_000_000)
+        # Without it libx264 takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
+        codec.framerate = Fraction(self.config.fps).limit_denominator(1001)
         codec.thread_count = self.config.threads
         # repeat-headers: every keyframe carries the stream's headers, so a viewer that joins late can decode it.
-        options = {"preset": self.config.preset, "repeat-headers": "1"}
+        # maxrate/bufsize: the real encoder's near-constant rate, peaking at bps-max over a second.
+        peak = str(round(self.config.bitrate_bps * self.config.peak_bitrate_ratio))
+        options = {
+            "preset": self.config.preset,
+            "repeat-headers": "1",
+            "maxrate": peak,
+            "bufsize": peak,
+        }
         codec.options = {**options, "tune": self.config.tune} if self.config.tune else options
         self._start_ts, self._last_pts = image.ts, -1
         return codec
