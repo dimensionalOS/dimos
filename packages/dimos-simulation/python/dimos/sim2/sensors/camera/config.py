@@ -38,7 +38,8 @@ class CameraConfig:
     cx: float = 160
     cy: float = 120
     min_depth_m: float = 0.0
-    max_depth_m: float = math.inf
+    # Accept every finite float32 depth while keeping the blueprint JSON-serializable.
+    max_depth_m: float = float(np.finfo(np.float32).max)
     # What the camera has. A missing image is neither rendered nor published.
     color: bool = True
     depth: bool = True
