@@ -200,7 +200,9 @@ def main() -> None:
         cy=height / 2,
         depth=False,
     )
-    if not any(prim.GetName() == M20_LOOK for prim in open_stage(recording["usd"]).Traverse()):
+    # held while traversed: a stage dropped mid-traverse expires its prims
+    recorded = open_stage(recording["usd"])
+    if not any(prim.GetName() == M20_LOOK for prim in recorded.Traverse()):
         parser.error("the recording's M20 has no textured look: record it with RobotCameras=on")
     scene = UsdModel.from_layer(recording["usd"])
     renderers: dict[str, Any] = {}
