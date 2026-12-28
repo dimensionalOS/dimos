@@ -1,0 +1,45 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The Airy twin's scan pattern and returns."""
+
+import numpy as np
+
+from dimos.m20_sim2.sensors.airy import AiryReturns, AiryScan
+from dimos.simulation.sensors.airy import pattern as airy
+
+
+def test_a_whole_sweep_is_every_beam_at_every_kept_step():
+    directions, offsets, channels = AiryScan(keep_every=5).rays(0, 100_000_000)
+    assert len(directions) == airy.AZIMUTH_STEPS // 5 * airy.BEAMS
+    assert np.allclose(np.linalg.norm(directions, axis=1), 1.0)
+    assert offsets.min() >= 0 and offsets.max() < 100_000_000
+    assert set(np.unique(channels)) == set(range(airy.BEAMS))
+
+
+def test_consecutive_spans_continue_the_sweep():
+    first, _, _ = AiryScan(keep_every=1).rays(0, 50_000_000)
+    second, _, _ = AiryScan(keep_every=1).rays(50_000_000, 50_000_000)
+    whole, _, _ = AiryScan(keep_every=1).rays(0, 100_000_000)
+    assert np.allclose(np.r_[first, second], whole)
+
+
+def test_returns_drop_blind_far_and_grazing_hits():
+    returns = AiryReturns()
+    rng = np.random.default_rng(0)
+    ranges = np.array([0.05, 5.0, 50.0, 5.0])
+    cosine = np.array([1.0, 1.0, 1.0, 0.0])
+    measured = returns.measure(ranges, cosine, rng)
+    assert measured[0] < 0 and measured[2] < 0 and measured[3] < 0
+    assert abs(measured[1] - 5.0) < 0.1

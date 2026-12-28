@@ -1,0 +1,108 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The M20 cameras' sim twin: each camera rendered by sim2's camera renderer and sent as H.264, as the real ones are. The real ``RockchipH264Cameras`` publishes ``front_camera`` / ``rear_camera`` (H.264 ``CompressedVideo``) and their ``*_camera_info``. Here each camera is sim2's color camera on its M20 mount (``camera_info`` straight onto ``<mount>_info``), its frames encoded by an ``M20H264EncoderSim`` onto ``<mount>``."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import threading
+from typing import Any
+
+import av
+from pydantic import Field
+
+from dimos.core.core import rpc
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.stream import In, Out
+from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+
+def m20_camera(width: int = 640, height: int = 360, hz: float = 10.0) -> CameraConfig:
+    """A color camera with the M20 lenses' focal length (607 px at 1280 wide, RockchipH264Cameras' default) at ``width``."""
+    focal = 607.0 * width / 1280
+    return CameraConfig(
+        "camera_link",
+        hz=hz,
+        width=width,
+        height=height,
+        fx=focal,
+        fy=focal,
+        cx=width / 2,
+        cy=height / 2,
+        depth=False,
+    )
+
+
+class M20CameraSim(SimCameraModule):
+    """A color camera on an M20 camera mount; give it ``sensor=m20_camera()``. Its frames leave raw, for the encoder."""
+
+
+class M20H264EncoderSimConfig(ModuleConfig):
+    # The real encoder's bitrate for its stream size (4 Mb/s at 720p, scaled by pixels) and keyframe interval.
+    bitrate_bps: int = Field(default=1_000_000, gt=0)
+    gop: int = Field(default=30, ge=1)
+
+
+class M20H264EncoderSim(Module):
+    """Raw frames in (``image``), H.264 packets out (``video``), as the Rockchip encoder sends them."""
+
+    config: M20H264EncoderSimConfig
+    image: In[Image]
+    video: Out[CompressedVideo]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._lock = threading.Lock()
+        self._codec: Any = None
+        self._frames = 0
+
+    def _open(self, image: Image) -> Any:
+        codec = av.CodecContext.create("libx264", "w")
+        codec.width, codec.height = image.width, image.height
+        codec.pix_fmt = "yuv420p"
+        codec.bit_rate = self.config.bitrate_bps
+        codec.gop_size = self.config.gop
+        codec.time_base = Fraction(1, 1000)
+        codec.options = {"tune": "zerolatency", "preset": "veryfast", "repeat-headers": "1"}
+        return codec
+
+    async def handle_image(self, image: Image) -> None:
+        with self._lock:
+            if self._codec is None or (self._codec.width, self._codec.height) != (
+                image.width,
+                image.height,
+            ):
+                self._codec = self._open(image)
+            frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
+            frame.pts = self._frames
+            self._frames += 1
+            for packet in self._codec.encode(frame):
+                self.video.publish(
+                    CompressedVideo(
+                        bytes(packet), format="h264", frame_id=image.frame_id, ts=image.ts
+                    )
+                )
+
+    @rpc
+    def stop(self) -> None:
+        with self._lock:
+            self._codec = None
+        super().stop()

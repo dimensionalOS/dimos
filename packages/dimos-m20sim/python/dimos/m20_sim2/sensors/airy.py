@@ -1,0 +1,163 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The RoboSense Airy's sim twin: sim2's lidar on an M20 lidar mount, with the Airy's beam table and returns. The real ``Airy`` publishes each sweep on ``lidar`` (points in the lidar's frame, each with its offset time and ring) and its built-in IMU on ``imu`` in the same frame (``imu_in_lidar_frame``); the twin does both, its IMU at the Airy's 200 Hz. The pattern is ``dimos.simulation.sensors.airy``'s (96 beams, 900 azimuth steps a 10 Hz sweep, two M20 units' fitted beam table), keeping every ``keep_every``-th azimuth step: the navigation stack thins the real sweeps by about as much before it traces them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
+
+from dimos.core.core import rpc
+from dimos.core.stream import Out
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
+from dimos.simulation.sensors.airy import pattern as airy
+from dimos.simulation.sensors.airy.lidar import RETURNS
+from dimos.simulation.sensors.lidar import ReturnModel
+
+# The Airy's IMU rate.
+AIRY_IMU_HZ = 200.0
+
+
+@dataclass(frozen=True)
+class AiryScan:
+    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step."""
+
+    keep_every: int = 5
+
+    def rays(
+        self, start_ns: int, duration_ns: int
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.uint8]]:
+        if self.keep_every < 1 or start_ns < 0 or duration_ns <= 0:
+            raise ValueError("positive keep_every and duration and a nonnegative start required")
+        step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
+        first = int(np.ceil(start_ns / step_ns))
+        steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
+        steps = steps[steps % self.keep_every == 0]
+        k = (steps[:, None] * airy.BEAMS + np.arange(airy.BEAMS)).ravel()
+        directions = _directions(k)
+        offsets = (np.repeat(steps, airy.BEAMS) * step_ns - start_ns).astype(np.int64)
+        return directions, offsets, (k % airy.BEAMS).astype(np.uint8)
+
+
+def _directions(k: NDArray[np.int64]) -> NDArray[np.float64]:
+    """The unit directions of global point indices ``k`` (AiryPattern.directions, for any indices)."""
+    azimuth = (
+        2.0 * np.pi * (k // airy.BEAMS) / airy.AZIMUTH_STEPS + airy._AZIMUTH_OFFSET[k % airy.BEAMS]
+    )
+    elevation = airy._ELEVATION[k % airy.BEAMS]
+    return np.column_stack(
+        [
+            np.cos(elevation) * np.cos(azimuth),
+            -np.cos(elevation) * np.sin(azimuth),
+            np.sin(elevation),
+        ]
+    )
+
+
+@dataclass(frozen=True)
+class AiryReturns:
+    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, grazing dropout, range noise."""
+
+    model: ReturnModel = RETURNS
+
+    def measure(
+        self,
+        ranges: NDArray[np.float64],
+        cos_incidence: NDArray[np.float64],
+        rng: np.random.Generator,
+    ) -> NDArray[np.float64]:
+        m = self.model
+        cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
+        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= m.max_range)
+        incidence = np.degrees(np.arccos(cosine))
+        keep &= rng.random(len(ranges)) < np.interp(
+            incidence, m.incidence_deg, m.incidence_p_return
+        )
+        noise = (
+            np.hypot(m.noise_floor_m, m.noise_per_m * ranges)
+            / np.maximum(cosine, 0.05) ** m.incidence_exponent
+        )
+        return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
+
+
+def airy_lidar(
+    keep_every: int = 5, frame_id: str = "lidar_link", excluded_bodies: tuple[str, ...] = ()
+) -> LidarConfig:
+    """The Airy on sim2's lidar; ``excluded_bodies`` (links) cast no return, as the robot's own body is cut out of a real sweep."""
+    return LidarConfig(
+        frame_id,
+        pattern=partial(AiryScan, keep_every),
+        scan_hz=airy.FRAME_RATE,
+        min_range=RETURNS.blind_range,
+        max_range=RETURNS.max_range,
+        response=AiryReturns,
+        # Its points only: a truth cloud is no stream the real Airy has.
+        publish_truth=False,
+        excluded_bodies=excluded_bodies,
+    )
+
+
+class M20AirySim(SimLidarModule):
+    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them; give it ``sensor=airy_lidar()``."""
+
+    _simulation: SimModule
+    imu: Out[Imu]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._imu_sampling = Acquisition(AIRY_IMU_HZ)
+        self._gravity_world = np.zeros(3)
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        self._gravity_world = np.asarray(
+            self._simulation.simulation_config()["sim_gravity_world"], dtype=float
+        )
+
+    async def handle_observations(self, sample: WorldState) -> None:
+        await super().handle_observations(sample)
+        if self._imu_sampling.due(sample.header):
+            self.imu.publish(self._imu_sample(sample))
+
+    def _imu_sample(self, truth: WorldState) -> Imu:
+        frame = self.tf_frames[self.config.sensor.frame_id]
+        start = truth.body_ids.index(frame) * BODY_WIDTH
+        row = np.asarray(truth.body_values[start : start + BODY_WIDTH])
+        rotation = Rotation.from_quat(row[ORIENTATION]).as_matrix()
+        gyro = rotation.T @ row[ANGULAR_VELOCITY]
+        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self._gravity_world)
+        return Imu(
+            angular_velocity=Vector3(*gyro),
+            linear_acceleration=Vector3(*accel),
+            orientation=Quaternion(0.0, 0.0, 0.0, 1.0),
+            frame_id=frame,
+            # The Airy's IMU has no attitude estimate.
+            orientation_covariance=[-1.0] + [0.0] * 8,
+            ts=truth.header.time_ns / 1e9,
+        )
