@@ -14,11 +14,12 @@
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from itertools import combinations, count, cycle
 import math
-from threading import Event, current_thread
+from threading import Event
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -36,16 +37,33 @@ from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.spec import cancel_goal
 from dimos.protocol.rpc.spec import RPCSpec
 
+TIMEOUT = 5.0
+STOP_DEADLINE = 1.0
+
 
 class MockRPC(MagicMock, RPCSpec):
     """Keep RPC local to the test."""
 
 
-Rig = tuple[wf.WavefrontFrontierExplorer, list[PoseStamped], MagicMock]
+@dataclass
+class Rig:
+    explorer: wf.WavefrontFrontierExplorer
+    goals: list[PoseStamped]
+    frames: MagicMock
+    runs: list[wf._ExplorationRun]
 
 
 def is_cancel(goal: PoseStamped) -> bool:
     return all(math.isnan(v) for v in (goal.x, goal.y, goal.z))
+
+
+def released_movement(frames: MagicMock) -> bool:
+    return bool(frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD)
+
+
+def stop_promptly(explorer: wf.WavefrontFrontierExplorer) -> None:
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(explorer.stop_exploration).result(timeout=STOP_DEADLINE)
 
 
 @pytest.fixture
@@ -54,152 +72,231 @@ def rig(mocker: MockerFixture) -> Iterator[Rig]:
     goals: list[PoseStamped] = []
     explorer.goal_request.subscribe(goals.append)
     frames = mocker.patch("dimos.agents.mcp.tool_stream.make_transport").return_value.publish
+    runs = mocker.spy(wf, "_ExplorationRun").spy_return_list
     explorer.latest_costmap = OccupancyGrid(grid=np.zeros((20, 20), dtype=np.int8), resolution=0.1)
     explorer.latest_odometry = PoseStamped()
     try:
-        yield explorer, goals, frames
+        yield Rig(explorer, goals, frames, runs)
     finally:
         explorer.stop()
-        explorer.goal_reached_event.set()
-        if worker := explorer.exploration_thread:
-            worker.join(timeout=5)
-            assert not worker.is_alive()
+        for run in runs:
+            run.thread.join(timeout=TIMEOUT)
+            assert not run.thread.is_alive()
 
 
-@pytest.mark.parametrize("phase", ["goal-wait", "search", "subscriber"])
-def test_direct_stop_cancels_at_once_and_releases_movement(
-    rig: Rig, mocker: MockerFixture, phase: str
-) -> None:
-    explorer, goals, frames = rig
-    busy, cancelled = Event(), Event()
-    publish = mocker.spy(explorer.goal_request, "publish")
-    states: list[bool] = []
+def test_stop_during_goal_wait_cancels_at_once(rig: Rig, mocker: MockerFixture) -> None:
+    sent = Event()
+    rig.explorer.goal_request.subscribe(lambda goal: sent.set())
+    mocker.patch.object(rig.explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    rig.explorer.begin_exploration()
+    assert sent.wait(TIMEOUT)
 
-    def select(*args: object) -> Vector3:
-        if phase == "search":
-            busy.set()
-            cancelled.wait(5)
+    stop_promptly(rig.explorer)
+
+    *before, cancel = rig.goals
+    assert [goal.x for goal in before] == [1] and is_cancel(cancel)
+    assert released_movement(rig.frames)
+
+
+def test_stop_during_search_sends_only_the_cancel(rig: Rig, mocker: MockerFixture) -> None:
+    searching, cancelled = Event(), Event()
+    rig.explorer.goal_request.subscribe(lambda goal: cancelled.set() if is_cancel(goal) else None)
+
+    def search(*args: object) -> Vector3:
+        searching.set()
+        cancelled.wait(TIMEOUT)
         return Vector3(1, 1, 0)
 
-    def receive(goal: PoseStamped) -> None:
+    mocker.patch.object(rig.explorer, "get_exploration_goal", side_effect=search)
+    rig.explorer.begin_exploration()
+    try:
+        assert searching.wait(TIMEOUT)
+        stop_promptly(rig.explorer)
+    finally:
+        cancelled.set()
+
+    assert len(rig.goals) == 1 and is_cancel(rig.goals[0])
+    assert released_movement(rig.frames)
+
+
+def test_stop_skips_the_goal_for_subscribers_after_a_blocked_one(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    holding, cancelled = Event(), Event()
+    later: list[PoseStamped] = []
+
+    def hold_goal(goal: PoseStamped) -> None:
         if is_cancel(goal):
             cancelled.set()
-        elif phase == "subscriber":
-            check = publish.call_args.kwargs.get("cancelled", lambda: False)
-            states.append(check())
-            busy.set()
-            cancelled.wait(5)
-            states.append(check())
         else:
-            busy.set()
+            holding.set()
+            cancelled.wait(TIMEOUT)
 
-    explorer.goal_request.subscribe(receive)
-    mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
-    explorer.begin_exploration()
-    with ThreadPoolExecutor(1) as pool:
-        try:
-            assert busy.wait(2)
-            assert pool.submit(explorer.stop_exploration).result(timeout=1)
-        finally:
-            cancelled.set()
-    if phase == "subscriber":
-        assert states == [False, True]
-    *before, cancel = goals
-    assert is_cancel(cancel) and [goal.x for goal in before] == ([] if phase == "search" else [1])
-    cancel_guard = publish.call_args.kwargs.get("cancelled")
-    assert callable(cancel_guard) and cancel_guard() is False
-    assert frames.call_args.args[0]["method"] == TOOL_STREAM_STOPPED_METHOD
-
-
-@pytest.mark.parametrize("phase", ["after-restart", "during-restart"])
-def test_old_search_cannot_end_restarted_exploration(
-    rig: Rig, mocker: MockerFixture, phase: str
-) -> None:
-    explorer, goals, frames = rig
-    searching, resume, waiting = Event(), Event(), Event()
-    replacement_sent = Event()
-
-    def receive(goal: PoseStamped) -> None:
-        if goal.x == 2:
-            replacement_sent.set()
-
-    def select(*args: object) -> Vector3:
-        if searching.is_set():
-            return Vector3(2, 2, 0)
-        searching.set()
-        resume.wait(5)
-        return Vector3(1, 1, 0)
-
-    explorer.goal_request.subscribe(receive)
-    mocker.patch.object(explorer, "get_exploration_goal", side_effect=select)
-    mocker.patch.object(wf, "DEFAULT_THREAD_JOIN_TIMEOUT", 0)
-    explorer.begin_exploration()
-    old = explorer.exploration_thread
-    assert old is not None
+    rig.explorer.goal_request.subscribe(hold_goal)
+    rig.explorer.goal_request.subscribe(later.append)
+    mocker.patch.object(rig.explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    rig.explorer.begin_exploration()
     try:
-        assert searching.wait(2)
-        assert "cancelled" in explorer.end_exploration()
-        assert old.is_alive() and is_cancel(goals[-1])
-        frames.assert_called_once()
-        frames.reset_mock()
-        if phase != "after-restart":
-            lock, explore = explorer._goal_lock, explorer.explore
+        assert holding.wait(TIMEOUT)
+        stop_promptly(rig.explorer)
+    finally:
+        cancelled.set()
 
-            def acquire() -> None:
-                if not lock.acquire(blocking=False):
-                    if current_thread() is old:
-                        waiting.set()
-                    assert lock.acquire(timeout=5)
+    assert len(later) == 1 and is_cancel(later[0])
+    assert released_movement(rig.frames)
 
-            def restart() -> bool:
-                # The old loop must contend with the restart before its replacement starts.
-                resume.set()
-                assert waiting.wait(2)
-                return explore()
 
-            observed = mocker.patch.object(explorer, "_goal_lock")
-            observed.__enter__.side_effect = acquire
-            observed.__exit__.side_effect = lock.__exit__
-            mocker.patch.object(explorer, "explore", side_effect=restart)
-        explorer.begin_exploration()
+def test_subscriber_holding_the_cancel_does_not_block_restart(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    holding, release = Event(), Event()
+
+    def hold_cancel(goal: PoseStamped) -> None:
+        if is_cancel(goal):
+            holding.set()
+            release.wait(TIMEOUT)
+
+    rig.explorer.goal_request.subscribe(hold_cancel)
+    mocker.patch.object(rig.explorer, "get_exploration_goal", return_value=None)
+    rig.explorer.begin_exploration()
+    with ThreadPoolExecutor(2) as pool:
+        stopping = pool.submit(rig.explorer.stop_exploration)
+        try:
+            assert holding.wait(TIMEOUT)
+            restart = pool.submit(rig.explorer.begin_exploration)
+            assert "Started" in restart.result(timeout=STOP_DEADLINE)
+        finally:
+            release.set()
+        assert stopping.result(timeout=TIMEOUT)
+    assert rig.explorer.is_exploration_active()
+
+
+@pytest.mark.parametrize(
+    ("method", "old_result"),
+    [("get_exploration_goal", Vector3(1, 1, 0)), ("_summarize", "Exploration complete.")],
+)
+def test_old_run_cannot_affect_restarted_run(
+    rig: Rig, mocker: MockerFixture, method: str, old_result: object
+) -> None:
+    blocked, resume, replacement_sent = Event(), Event(), Event()
+    rig.explorer.goal_request.subscribe(
+        lambda goal: replacement_sent.set() if goal.x == 2 else None
+    )
+    mocker.patch.object(wf, "_RETRY_DELAY", 0)
+    mocker.patch.object(
+        rig.explorer,
+        "get_exploration_goal",
+        side_effect=lambda *args: Vector3(2, 2, 0) if blocked.is_set() else None,
+    )
+    after_first_call = getattr(rig.explorer, method)
+
+    def block_first_call(*args: object) -> object:
+        if blocked.is_set():
+            return after_first_call(*args)
+        blocked.set()
+        resume.wait(TIMEOUT)
+        return old_result
+
+    mocker.patch.object(rig.explorer, method, side_effect=block_first_call)
+    mocker.patch.object(wf, "DEFAULT_THREAD_JOIN_TIMEOUT", 0)
+    rig.explorer.begin_exploration()
+    try:
+        assert blocked.wait(TIMEOUT)
+        assert "cancelled" in rig.explorer.end_exploration()
+        assert released_movement(rig.frames)
+        rig.frames.reset_mock()
+        rig.explorer.begin_exploration()
+        assert replacement_sent.wait(TIMEOUT)
     finally:
         resume.set()
-        old.join(timeout=5)
+    old = rig.runs[0].thread
+    old.join(timeout=TIMEOUT)
+
+    assert not old.is_alive() and rig.explorer.is_exploration_active()
+    assert is_cancel(rig.goals[0]) and [goal.x for goal in rig.goals[1:]] == [2]
+    rig.frames.assert_not_called()
+    rig.explorer.end_exploration()
+    assert released_movement(rig.frames)
+
+
+def test_old_run_cannot_cancel_the_goal_of_a_restarted_run(rig: Rig, mocker: MockerFixture) -> None:
+    explorer, publish = rig.explorer, rig.explorer.goal_request.publish
+    restarted, replacement_sent = Event(), Event()
+    explorer.goal_request.subscribe(lambda goal: replacement_sent.set() if goal.x == 2 else None)
+
+    def restart_before_the_first_cancel(goal: PoseStamped, **kwargs: Any) -> None:
+        if is_cancel(goal) and not restarted.is_set():
+            restarted.set()
+            explorer.config.goal_timeout = TIMEOUT
+            explorer.stop_exploration()
+            explorer.begin_exploration()
+            assert replacement_sent.wait(TIMEOUT)
+        publish(goal, **kwargs)
+
+    mocker.patch.object(
+        explorer.goal_request, "publish", side_effect=restart_before_the_first_cancel
+    )
+    found = iter([Vector3(1, 1, 0), None])
+    mocker.patch.object(
+        explorer, "get_exploration_goal", side_effect=lambda *args: next(found, Vector3(2, 2, 0))
+    )
+    mocker.patch.object(explorer.config, "goal_timeout", 0)
+    explorer.begin_exploration()
+    old = rig.runs[0].thread
+    old.join(timeout=TIMEOUT)
+
     assert not old.is_alive() and explorer.is_exploration_active()
-    assert replacement_sent.wait(2)
-    assert [goal.x for goal in goals[1:]] == [2]
-    frames.assert_not_called()
-    explorer.end_exploration()
-    frames.assert_called_once()
+    first, cancel, replacement = rig.goals
+    assert first.x == 1 and is_cancel(cancel) and replacement.x == 2
+
+
+def test_a_stopped_drive_is_not_a_failed_one(rig: Rig, mocker: MockerFixture) -> None:
+    driving = Event()
+    wait = rig.explorer.goal_reached_event.wait
+
+    def wait_for_the_goal(timeout: float) -> bool:
+        driving.set()
+        return wait(timeout)
+
+    mocker.patch.object(rig.explorer.goal_reached_event, "wait", side_effect=wait_for_the_goal)
+    mocker.patch.object(rig.explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    rig.explorer.begin_exploration()
+    assert driving.wait(TIMEOUT)
+
+    stop_promptly(rig.explorer)
+
+    assert not rig.explorer.failed_goals and not rig.explorer.explored_goals
 
 
 def test_restart_before_end_returns_keeps_movement_hold(rig: Rig, mocker: MockerFixture) -> None:
-    explorer, _, frames = rig
-    mocker.patch.object(explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
-    explorer.begin_exploration()
-    stop = explorer.stop_exploration
+    mocker.patch.object(rig.explorer, "get_exploration_goal", return_value=Vector3(1, 1, 0))
+    rig.explorer.begin_exploration()
+    stop = rig.explorer.stop_exploration
 
     def stop_and_restart() -> bool:
         stopped = stop()
-        frames.assert_called_once()
-        frames.reset_mock()
-        explorer.begin_exploration()
+        assert released_movement(rig.frames)
+        rig.frames.reset_mock()
+        rig.explorer.begin_exploration()
         return stopped
 
-    with patch.object(explorer, "stop_exploration", stop_and_restart):
-        explorer.end_exploration()
-    assert explorer.is_exploration_active()
-    frames.assert_not_called()
-    explorer.end_exploration()
-    frames.assert_called_once()
+    restarting_stop = mocker.patch.object(
+        rig.explorer, "stop_exploration", side_effect=stop_and_restart
+    )
+    rig.explorer.end_exploration()
+
+    assert rig.explorer.is_exploration_active()
+    rig.frames.assert_not_called()
+    mocker.stop(restarting_stop)
+    rig.explorer.end_exploration()
+    assert released_movement(rig.frames)
 
 
 def test_stop_before_first_position_sends_nothing(rig: Rig) -> None:
-    explorer, goals, _ = rig
-    explorer.latest_odometry = None
-    assert explorer.explore()
-    assert explorer.stop_exploration()
-    assert not goals
+    rig.explorer.latest_odometry = None
+    assert rig.explorer.explore()
+    assert rig.explorer.stop_exploration()
+    assert not rig.goals
 
 
 def seen(columns: int) -> OccupancyGrid:
@@ -226,13 +323,13 @@ def two_rooms(doorway: int, floor: int = 0) -> OccupancyGrid:
 def test_goal_is_behind_a_door_only_if_the_robot_gets_through(
     rig: Rig, doorway: int, floor: int, passable: bool
 ) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     goals = explorer.detect_frontiers(Vector3(0.5, 1.0, 0), two_rooms(doorway, floor))
     assert any(goal.x > 1 for goal in goals) == passable
 
 
 def test_search_takes_diagonal_steps_like_the_planner(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = OccupancyGrid(width=61, height=41, resolution=0.05)
     costmap.grid[:, :45] = 0
     costmap.grid[:15, 20] = 100
@@ -244,7 +341,7 @@ def test_search_takes_diagonal_steps_like_the_planner(rig: Rig) -> None:
     ("x", "cell"), [(0.5, -1), (0.5, 100), (-3, 0)], ids=["blind-spot", "blocked", "off-the-map"]
 )
 def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = two_rooms(doorway=13)
     costmap.grid[13:28, 3:16] = cell
     assert explorer.detect_frontiers(Vector3(x, 1.0, 0), costmap)
@@ -256,7 +353,7 @@ def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> 
     ids=["from-a-room", "from-inside", "chamber-at-the-end"],
 )
 def test_gets_to_the_end_of_a_narrow_passage(rig: Rig, room: int, x: float, chamber: int) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = OccupancyGrid(width=80, height=60, resolution=0.05)
     costmap.grid[:, :30] = room
     costmap.grid[:, 30:60] = 100
@@ -302,7 +399,7 @@ def test_distance_from_an_open_edge(
     rig: Rig, patches: list[tuple[Any, int]], distance: float, flipped: bool
 ) -> None:
     """Unseen floor can be a drop."""
-    explorer, _, _ = rig
+    explorer = rig.explorer
     grid = np.full((80, 100), -1, dtype=np.int8)
     grid[:, :60] = 0  # The edge is at 3 m.
     for cells, cost in patches:
@@ -319,7 +416,7 @@ def test_distance_from_an_open_edge(
 
 def test_starts_from_all_the_floor_around_a_blind_spot(rig: Rig) -> None:
     """The nearest floor can be a tiny pocket."""
-    explorer, _, _ = rig
+    explorer = rig.explorer
     grid = np.full((100, 100), -1, dtype=np.int8)
     grid[10:90, 10:90] = 0
     rows, columns = np.indices(grid.shape)
@@ -331,7 +428,7 @@ def test_starts_from_all_the_floor_around_a_blind_spot(rig: Rig) -> None:
 
 
 def test_does_not_start_from_the_floor_across_a_drop(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     grid = np.zeros((100, 100), dtype=np.int8)
     grid[[0, -1]] = grid[:, [0, -1]] = 100
     grid[:, 50:56] = -1
@@ -342,7 +439,7 @@ def test_does_not_start_from_the_floor_across_a_drop(rig: Rig) -> None:
 
 
 def test_no_goal_when_unseen_floor_is_close_everywhere(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = OccupancyGrid(width=100, height=100, resolution=0.05)
     costmap.grid[10:90, 10:90] = 0
     costmap.grid[15:90:10, 15:90:10] = -1
@@ -362,7 +459,7 @@ def test_a_passage_is_between_two_obstacles(flipped: bool) -> None:
 
 
 def test_small_blind_spot_is_not_worth_a_trip(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = OccupancyGrid(grid=np.zeros((160, 160), dtype=np.int8), resolution=0.05)
     costmap.grid[140:150, 140:150] = -1
     assert explorer.get_exploration_goal(Vector3(1, 1, 0), costmap) is None
@@ -371,7 +468,7 @@ def test_small_blind_spot_is_not_worth_a_trip(rig: Rig) -> None:
 
 
 def test_other_places_come_before_a_second_try(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = seen(19)
     costmap.grid[:, 19] = 100
     costmap.grid[5:12, 19] = 0
@@ -388,7 +485,7 @@ def test_other_places_come_before_a_second_try(rig: Rig) -> None:
 
 
 def test_long_frontier_is_seen_from_several_places(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     robot = Vector3(0.5, 2.05, 0)
     goals: list[Vector3] = []
     for arrived in (False, True, True):
@@ -399,7 +496,7 @@ def test_long_frontier_is_seen_from_several_places(rig: Rig) -> None:
 
 
 def test_planner_accepts_a_goal_in_a_narrow_passage(rig: Rig) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     costmap = OccupancyGrid(width=110, height=80, resolution=0.05)
     costmap.grid[:, :40] = 0
     costmap.grid[:, 40:56] = 100
@@ -419,7 +516,7 @@ def explore_until_done(
     rig: Rig, mocker: MockerFixture, drive: Callable[[PoseStamped], bool | None]
 ) -> tuple[list[PoseStamped], str]:
     """Return the goals of a run, and its report. `drive` returns the planner's answer."""
-    explorer, goals, frames = rig
+    explorer, goals = rig.explorer, rig.goals
     goals.clear()
     explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
     received = explorer.goal_reached_event.is_set
@@ -433,14 +530,13 @@ def explore_until_done(
         return received()
 
     mocker.patch.object(explorer.goal_reached_event, "wait", side_effect=wait)
-    mocker.patch.object(explorer.stop_event, "wait", return_value=False)
+    mocker.patch.object(wf, "_RETRY_DELAY", 0)
     explorer.begin_exploration()
-    worker = explorer.exploration_thread
-    assert worker is not None
-    worker.join(timeout=5)
+    worker = rig.runs[-1].thread
+    worker.join(timeout=TIMEOUT)
     assert not worker.is_alive() and not explorer.is_exploration_active()
-    report, stopped = (call.args[0] for call in frames.call_args_list[-2:])
-    assert stopped["method"] == TOOL_STREAM_STOPPED_METHOD
+    assert released_movement(rig.frames)
+    report = rig.frames.call_args_list[-2].args[0]
     *sent, last = goals or [cancel_goal("world")]
     assert is_cancel(last) and not any(map(is_cancel, sent))  # Even if it says it arrived.
     return sent, str(report)
@@ -450,7 +546,7 @@ def explore_until_done(
 def test_unreached_places_are_retried_then_reported(
     rig: Rig, mocker: MockerFixture, answer: bool | None
 ) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     explorer.latest_costmap = seen(20)
     for _ in range(2):  # A new start has its own tries.
         # The robot never gets there, whatever the planner says.
@@ -480,7 +576,7 @@ def test_unreached_places_are_retried_then_reported(
 def test_only_new_floor_keeps_exploration_going(
     rig: Rig, mocker: MockerFixture, columns: tuple[int, ...], goes_on: bool
 ) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     mocker.patch.object(explorer.config, "num_no_gain_attempts", 2)
     for drive, seen_columns in enumerate(columns):
         costmap = seen(seen_columns)
@@ -492,7 +588,7 @@ def test_only_new_floor_keeps_exploration_going(
 
 @pytest.mark.parametrize("arrived", [True, False], ids=["arrived", "stuck-right-before-it"])
 def test_only_a_reached_place_is_done(rig: Rig, mocker: MockerFixture, arrived: bool) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     explorer.latest_costmap = seen(20)
 
     def drive(goal: PoseStamped) -> bool:
@@ -509,7 +605,7 @@ def test_only_a_reached_place_is_done(rig: Rig, mocker: MockerFixture, arrived: 
 
 
 def test_ends_although_only_one_place_is_blocked(rig: Rig, mocker: MockerFixture) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     explorer.latest_costmap = seen(20)
     blocked: list[PoseStamped] = []
 
@@ -527,7 +623,7 @@ def test_ends_although_only_one_place_is_blocked(rig: Rig, mocker: MockerFixture
 def test_long_drive_gets_more_time_while_the_robot_gets_somewhere(
     rig: Rig, mocker: MockerFixture
 ) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     explorer.latest_costmap = seen(20)
     waits: list[PoseStamped] = []
 
@@ -541,7 +637,7 @@ def test_long_drive_gets_more_time_while_the_robot_gets_somewhere(
 
 
 def test_ends_although_the_robot_drives_in_circles(rig: Rig, mocker: MockerFixture) -> None:
-    explorer, _, _ = rig
+    explorer = rig.explorer
     explorer.latest_costmap = seen(20)
     turns = cycle([0.5, 3.5])
 
