@@ -268,8 +268,8 @@ class PremapModule(Module):
                 self._live_frame,
                 scan.frame_id,
                 middle,
-                # two ulps of slack so float rounding never drops a pose exactly at the stamp
-                tolerance / 2 + 2 * math.ulp(middle),
+                # the rounded distance back to the stamp, so a pose exactly at the stamp is always inside
+                middle - scan.ts,
                 forward_tolerance=tolerance,
                 warn=False,
             )

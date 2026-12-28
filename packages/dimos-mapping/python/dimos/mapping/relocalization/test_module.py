@@ -722,8 +722,13 @@ def _pose(offset_m, ts):
 
 def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
     # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
+    # an hour's tolerance: the wait's deadline never passes before the pose is delivered, however slow the machine
     placed_x, waited = _waits_for_pose(
-        module, 100.0, [_pose(0.0, 99.95)], late_pose=_pose(1.0, 100.0)
+        module,
+        100.0,
+        [_pose(0.0, 99.95)],
+        late_pose=_pose(1.0, 100.0),
+        scan_tf_tolerance_s=3600.0,
     )
     assert waited
     assert placed_x == 1.0
