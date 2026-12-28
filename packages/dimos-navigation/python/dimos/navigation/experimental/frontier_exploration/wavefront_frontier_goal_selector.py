@@ -177,7 +177,7 @@ class WavefrontFrontierExplorer(Module):
 
     def _on_goal_reached(self, msg: Bool) -> None:
         """Handle goal reached messages."""
-        # Without the planner's cancellation guard a negative reply is ambiguous.
+        # Without a planner to ask, a cancel looks like a failed drive. So both end the run.
         if not msg.data and self._planner is None:
             self.stop_event.set()
         self._arrived = bool(msg.data)
