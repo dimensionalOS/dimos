@@ -29,7 +29,7 @@ from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplif
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
 from dimos.utils.data import get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
@@ -54,9 +54,9 @@ ROBOT_OPEN = Spawn(
 AIC_LOOP = Simplification(
     center=(51.4, -29.7),
     # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
-    half_size_m=2 * AIRY_RETURNS.max_range,
+    half_size_m=2 * AIRY_DIM_RANGE_M,
     # visual meshes merged per material in squares an Airy range across, so its rays and the renderer test few meshes
-    merge_cell_m=AIRY_RETURNS.max_range,
+    merge_cell_m=AIRY_DIM_RANGE_M,
     spawns=(ROBOT_OPEN,),
     spawns_root="/dimpi5_loop/spawns",
     # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.

@@ -17,7 +17,7 @@
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan
+from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan, M20AirySimConfig
 from dimos.simulation.sensors.airy import pattern as airy
 
 SWEEP_NS = 100_000_000
@@ -62,3 +62,31 @@ def test_decimated_sweeps_rotate_until_every_azimuth_is_cast(keep_every):
     assert sweeps[0] != sweeps[1]
     assert set().union(*sweeps) == set(range(airy.AZIMUTH_STEPS))
     assert all(len(s) <= -(-airy.AZIMUTH_STEPS // keep_every) for s in sweeps)
+
+
+def test_detection_range_grows_as_the_root_of_reflectivity_up_to_the_spec():
+    model = AiryReturns().model
+    np.testing.assert_allclose(
+        model.detection_range([0.1, 0.2, 0.4, 0.9]), [30, 30 * 2**0.5, 60, 60]
+    )
+
+
+@pytest.mark.parametrize(
+    ("reflectivity", "farthest"), [(0.1, 30.0), (0.2, 30 * 2**0.5), (0.9, 60.0)]
+)
+def test_a_target_returns_out_to_its_reflectivitys_range(reflectivity, farthest):
+    returns = AiryReturns()
+    ranges = np.array([farthest - 0.5, farthest + 0.5])
+    measured = returns.measure(ranges, np.ones(2), np.random.default_rng(0), reflectivity)
+    assert measured[0] > 0 and measured[1] < 0
+
+
+def test_the_twins_surface_reflectivity_sets_its_returns_range():
+    for reflectivity, reach in ((0.1, 30.0), (0.4, 60.0)):
+        sensor = M20AirySimConfig.model_validate({"surface_reflectivity": reflectivity}).sensor
+        returns = sensor.response()
+        assert returns.model.default_reflectivity == reflectivity
+        measured = returns.measure(
+            np.array([reach - 0.5, reach + 0.5]), np.ones(2), np.random.default_rng(0)
+        )
+        assert measured[0] > 0 and measured[1] < 0

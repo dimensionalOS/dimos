@@ -45,6 +45,7 @@ from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
+from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.m20_sim2.sensors.modules.yesense import M20YesenseImuSim
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
 from dimos.mapping.relocalization.module import PremapModule
@@ -201,7 +202,7 @@ def m20_twins(
     walk_only: bool = False,
     textured: bool = False,
 ) -> MetaBlueprint:
-    """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys and SLAM (the cameras are m20_cameras)."""
+    """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys (with the one renderer that casts their sweeps) and SLAM (the cameras are m20_cameras)."""
     controller = M20ControllerSim.blueprint(
         attached_to=spawn.name,
         textured=textured,
@@ -237,8 +238,14 @@ def m20_twins(
         )
         for mount in LIDAR_MOUNTS
     )
-    return on_mount(
-        autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+    return autoconnect(
+        on_mount(
+            autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+        ),
+        # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
+        M20LidarRenderModule.blueprint(
+            lidars=tuple(f"{spawn.name}/{mount.name}/{M20AirySim.name}" for mount in LIDAR_MOUNTS)
+        ),
     )
 
 

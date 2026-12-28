@@ -17,8 +17,9 @@ policy on `cmd_vel`), the two Airy lidars, the Yesense body IMU and the two came
   `m20-sim2-walk` is the M20 alone, walked on `cmd_vel`.
 - The Airys cast their rays with Embree (the `dimos-sim2-ray-scene` crate, built on first use:
   with nix on macOS, with cargo and Intel's Embree release on Linux), every `keep_every`-th
-  azimuth step of the real pattern, the kept steps shifting each sweep. Any sim2 `Raycaster` can
-  take its place through the lidar's `raycaster` setting.
+  azimuth step of the real pattern, the kept steps shifting each sweep. One `M20LidarRenderModule`
+  casts both Airys' sweeps on one copy of the scene and publishes each on its own twin's `lidar`;
+  any sim2 `Raycaster` can take Embree's place through its `raycaster` setting.
 - `python -m dimos.m20_sim2.video.record out.pkl --waypoints x,y ...` records a running sim
   (and walks the M20, sends `--goals` to the planner, or `--request patrol` to the orchestrator);
   `python -m dimos.m20_sim2.video.render out.pkl out.mp4` renders it with sim2's camera renderer;
