@@ -146,9 +146,13 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         return self._planner.cancel_generation
 
     @rpc
-    def set_exploration_goal(self, goal: PoseStamped, generation: int) -> bool:
-        self._planner.handle_goal_request(goal, generation=generation)
-        return generation == self._planner.cancel_generation
+    def set_exploration_goal(self, goal: PoseStamped, generation: int) -> int | None:
+        goal_id = self._planner.handle_goal_request(goal, generation=generation)
+        return goal_id if generation == self._planner.cancel_generation else None
+
+    @rpc
+    def get_exploration_status(self, goal_id: int, generation: int) -> str:
+        return self._planner.get_exploration_status(goal_id, generation)
 
     @rpc
     def get_state(self) -> NavigationState:

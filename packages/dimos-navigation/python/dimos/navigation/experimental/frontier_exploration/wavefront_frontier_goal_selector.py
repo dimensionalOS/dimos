@@ -21,6 +21,7 @@ for autonomous navigation using the dimos Costmap and Vector types.
 
 import math
 import threading
+import time
 from typing import Any
 
 import numpy as np
@@ -625,7 +626,16 @@ class WavefrontFrontierExplorer(Module):
             self.no_gain_counter = 0
             self.goal_reached_event.set()
             if self.latest_odometry is not None:
-                self.goal_request.publish(cancel_goal("world"), cancelled=lambda: False)
+                # Finish the cancellation before a restart reads the generation.
+                try:
+                    stopped = self._planner is not None and self._planner.cancel_goal()
+                except Exception:
+                    logger.exception(
+                        "Planner cancellation failed, sending a stop on the goal topic"
+                    )
+                    stopped = False
+                if not stopped:
+                    self.goal_request.publish(cancel_goal("world"), cancelled=lambda: False)
 
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
@@ -648,11 +658,37 @@ class WavefrontFrontierExplorer(Module):
         """
         try:
             self._run_exploration_loop()
+            if self._planner is None and self.stop_event.is_set():
+                with self._goal_lock:
+                    if self._is_current_run() and self.exploration_active:
+                        summary = (
+                            "Exploration stopped. The navigator reported a failure or cancellation. "
+                            "Restart exploration to retry."
+                        )
+                        logger.warning(summary)
+                        self.tool_update("begin_exploration", summary)
         finally:
             with self._goal_lock:
                 if self._is_current_run():
                     self.exploration_active = False
                     self.stop_tool("begin_exploration")
+
+    def _wait_for_drive(self, goal_id: int | None, generation: int) -> str:
+        deadline = time.monotonic() + self.config.goal_timeout
+        while True:
+            answered = self.goal_reached_event.wait(timeout=max(0.0, deadline - time.monotonic()))
+            with self._goal_lock:
+                if self.stop_event.is_set() or not self._is_current_run():
+                    return "cancelled"
+                if self._planner is None or goal_id is None:
+                    return "arrived" if answered and self._arrived else "timeout"
+                # Clear before querying so a concurrent completion stays visible.
+                self.goal_reached_event.clear()
+            result = self._planner.get_exploration_status(goal_id, generation)
+            if result != "active":
+                return result
+            if not answered or time.monotonic() >= deadline:
+                return "timeout"
 
     def _run_exploration_loop(self) -> None:
         """Main exploration loop running in separate thread."""
@@ -700,8 +736,11 @@ class WavefrontFrontierExplorer(Module):
                 # A local subscriber may block. Let stop send the cancel in the meantime.
                 if self._planner is None:
                     self.goal_request.publish(goal_msg, cancelled=cancelled)
-                elif not self._planner.set_exploration_goal(goal_msg, generation):
-                    return
+                    goal_id = None
+                else:
+                    goal_id = self._planner.set_exploration_goal(goal_msg, generation)
+                    if goal_id is None:
+                        return
                 with self._goal_lock:
                     if cancelled():
                         return
@@ -710,15 +749,15 @@ class WavefrontFrontierExplorer(Module):
                 goals_published += 1
                 consecutive_failures = 0  # Reset failure counter on success
 
-                answered = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
+                result = self._wait_for_drive(goal_id, generation)
                 with self._goal_lock:
-                    if cancelled():
+                    if cancelled() or result == "cancelled":
                         return
                     # Reject a late arrival for another room.
                     pose = self.latest_odometry
                     nearby = math.hypot(pose.x - goal.x, pose.y - goal.y) <= _RETRY_RADIUS
-                    self._blocked = answered and not self._arrived
-                    self._record_drive(goal, answered and self._arrived and nearby)
+                    self._blocked = result == "failed"
+                    self._record_drive(goal, result == "arrived" and nearby)
             else:
                 if cancelled():
                     return

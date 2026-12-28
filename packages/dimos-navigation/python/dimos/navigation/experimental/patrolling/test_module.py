@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import Iterator
+from threading import Event
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -267,3 +268,83 @@ def test_explorer_in_a_narrow_passage(
         assert safe is not None and safe.distance(goal) <= 0.5
         explorer._record_drive(goal, arrived=False)
     assert explorer.get_exploration_goal(robot, cm) is None
+
+
+@pytest.mark.parametrize("late", ["cancel", "reply"])
+def test_explorer_restart_ignores_old_messages(
+    explorer: WavefrontFrontierExplorer,
+    service: ReplanningAStarPlanner,
+    mocker: MockerFixture,
+    late: str,
+) -> None:
+    explorer._planner = service
+    explorer.config.goal_timeout = 5
+    explorer.latest_costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    explorer.latest_costmap.grid[:, :20] = 0
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    planner = service._planner
+    drives = mocker.patch.object(planner, "_plan_path")
+    bus: list[PoseStamped] = []
+    replies: list[Bool] = []
+    explorer.goal_request.subscribe(bus.append)
+    planner.goal_reached.subscribe(replies.append)
+    waiting = Event()
+    original = explorer.goal_reached_event.wait
+
+    def wait(timeout: float) -> bool:
+        if not waiting.is_set():
+            waiting.set()
+        elif replies:
+            explorer._on_goal_reached(replies.pop())
+        else:
+            explorer.latest_odometry = drives.call_args.args[1]
+            explorer.latest_costmap.grid[:] = 0
+            planner.cancel_goal(arrived=True)
+            explorer._on_goal_reached(replies.pop())
+        return original(timeout)
+
+    mocker.patch.object(explorer.goal_reached_event, "wait", side_effect=wait)
+    explorer.begin_exploration()
+    assert waiting.wait(2)
+    explorer.end_exploration()
+    if late == "reply" and bus:
+        planner.handle_goal_request(bus.pop())
+
+    select = explorer.get_exploration_goal
+
+    def choose(pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
+        # Deliver an outstanding bus cancellation after the restart read its generation.
+        if bus:
+            planner.handle_goal_request(bus.pop())
+        return select(pose, costmap)
+
+    mocker.patch.object(explorer, "get_exploration_goal", side_effect=choose)
+    _finish_run(explorer)
+    assert drives.call_count == 2
+    assert len(explorer.explored_goals) == 1
+    assert not explorer._failures
+
+
+@pytest.mark.parametrize("failed", [True, False], ids=["failure", "operator-cancel"])
+def test_explorer_reports_an_ambiguous_stop_without_resuming(
+    explorer: WavefrontFrontierExplorer,
+    service: ReplanningAStarPlanner,
+    mocker: MockerFixture,
+    failed: bool,
+) -> None:
+    explorer.latest_costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    explorer.latest_costmap.grid[:, :20] = 0
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    stream = mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    planner = service._planner
+    # Topic only. Both terminal outcomes send exactly the same Bool(False).
+    planner.goal_reached.subscribe(explorer._on_goal_reached)
+    explorer.goal_request.subscribe(planner.handle_goal_request)
+    drives = mocker.patch.object(
+        planner, "_plan_path", side_effect=lambda *_: planner.cancel_goal(failed=failed)
+    )
+    _finish_run(explorer)
+    assert drives.call_count == 1
+    stream.return_value.send.assert_called_once()
+    assert "failure or cancellation" in stream.return_value.send.call_args.args[0]
