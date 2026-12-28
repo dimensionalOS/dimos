@@ -920,6 +920,17 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
             provider.stop()
 
 
+def test_an_unnamed_module_is_found_by_the_name_list_modules_reports(dynamic_coordinator) -> None:
+    dynamic_coordinator.load_blueprint(ModuleA.blueprint())
+    (reported,) = [module.instance_name for module in dynamic_coordinator.list_modules()]
+    assert reported == "ModuleA" != ModuleA.name
+
+    dynamic_coordinator.unload_module_by_name(reported)
+    assert dynamic_coordinator.list_modules() == []
+    with pytest.raises(ValueError, match="not deployed"):
+        dynamic_coordinator.unload_module_by_name(reported)
+
+
 def test_load_blueprint_auto_scales_empty_pool(dynamic_coordinator) -> None:
     """A coordinator with 0 initial workers auto-adds workers on load_blueprint."""
     dynamic_coordinator.load_blueprint(ModuleA.blueprint())

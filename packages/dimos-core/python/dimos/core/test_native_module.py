@@ -934,7 +934,10 @@ def test_only_a_missing_binary_needs_nix(tmp_path, mocker):
     mocker.patch("dimos.core.native_module.shutil.which", return_value=None)
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     module = StubBuildModule(
-        source_dir="rust", executable="native", build_command="nix build .#native"
+        source_dir="rust",
+        executable="native",
+        build_command="nix build .#native",
+        g=GlobalConfig(build_native=False),
     )
     try:
         with pytest.raises(FileNotFoundError, match="'native' has no binary here"):
