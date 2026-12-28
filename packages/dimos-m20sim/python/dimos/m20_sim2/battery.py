@@ -83,10 +83,10 @@ class SimBattery:
     def power_supply_status(self) -> int:
         """ROS BatteryState's: CHARGING while docked and not full, FULL docked and full, else DISCHARGING."""
         if not self.docked:
-            return RawBatteryState.POWER_SUPPLY_STATUS_DISCHARGING
+            return int(RawBatteryState.POWER_SUPPLY_STATUS_DISCHARGING)
         if self.percentage >= 1.0:
-            return RawBatteryState.POWER_SUPPLY_STATUS_FULL
-        return RawBatteryState.POWER_SUPPLY_STATUS_CHARGING
+            return int(RawBatteryState.POWER_SUPPLY_STATUS_FULL)
+        return int(RawBatteryState.POWER_SUPPLY_STATUS_CHARGING)
 
     def state(self, ts: float, frame_id: str = "") -> BatteryState:
         return BatteryState(

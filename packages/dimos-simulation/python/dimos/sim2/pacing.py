@@ -25,8 +25,8 @@ class WallClock:
     def __init__(
         self,
         dt_ns: int,
+        max_burst_ns: int,
         speed: float = 1.0,
-        max_burst_ns: int = 100_000_000,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
         time_ns: Callable[[], int] = time.time_ns,
     ) -> None:
@@ -54,7 +54,8 @@ class WallClock:
 
     def steps_due(self, sim_ns: int) -> int:
         """The steps that catch ``sim_ns`` up to the schedule; past the max burst, the rest is dropped."""
-        due = int((self._schedule_ns() - sim_ns) // self.dt_ns)
+        schedule_ns = (self._monotonic_ns() - self._started_ns) * self.speed
+        due = int((schedule_ns - sim_ns) // self.dt_ns)
         if due > self.max_steps:
             excess = due - self.max_steps
             self._started_ns += excess * self.dt_ns / self.speed
@@ -69,16 +70,13 @@ class WallClock:
             return False
         self._rebase_pending = False
         # The schedule's time, not the world's: stepping took time, which the next steps catch up.
-        self._stamp(round(self._schedule_ns()))
+        self._stamp(round((self._monotonic_ns() - self._started_ns) * self.speed))
         return True
 
     def wait_s(self, sim_ns: int) -> float:
         """Seconds until the step after ``sim_ns`` is due."""
         due = self._started_ns + (sim_ns + self.dt_ns) / self.speed
         return max(0.0, (due - self._monotonic_ns()) / 1e9)
-
-    def _schedule_ns(self) -> float:
-        return (self._monotonic_ns() - self._started_ns) * self.speed
 
     def _stamp(self, sim_ns: int) -> None:
         # Down to the step grid, so stamps are whole steps and never ahead of wall time; never backwards either.

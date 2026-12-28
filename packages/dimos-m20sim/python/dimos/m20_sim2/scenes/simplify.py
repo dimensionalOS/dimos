@@ -21,6 +21,7 @@ from functools import cache
 import io
 from pathlib import Path
 import re
+from typing import Any
 import zipfile
 
 import numpy as np
@@ -88,7 +89,7 @@ def _texture_mean(resolved: str, linear: bool) -> tuple[float, float, float]:
     return float(rgb[0]), float(rgb[1]), float(rgb[2])
 
 
-def _primvar_value(prim: object, name: str, fallback: object) -> NDArray[np.float64] | None:
+def _primvar_value(prim: Any, name: str, fallback: object) -> NDArray[np.float64] | None:
     primvar = UsdGeom.PrimvarsAPI(prim).FindPrimvarWithInheritance(name)
     value = primvar.Get() if primvar and primvar.HasValue() else fallback
     if value is None:
@@ -99,7 +100,7 @@ def _primvar_value(prim: object, name: str, fallback: object) -> NDArray[np.floa
     return array.reshape(-1)
 
 
-def _input_value(shader_input: object, prim: object, depth: int = 0) -> NDArray[np.float64] | None:
+def _input_value(shader_input: Any, prim: Any, depth: int = 0) -> NDArray[np.float64] | None:
     """A shader input's value on ``prim``: a constant, a primvar reader's value there, or a texture's mean (scale and bias applied)."""
     if depth > 8:
         return None
@@ -144,11 +145,12 @@ def _input_value(shader_input: object, prim: object, depth: int = 0) -> NDArray[
         channels = {"r": [0], "g": [1], "b": [2], "a": [3], "rgb": [0, 1, 2]}.get(
             output_name, [0, 1, 2]
         )
-        return texel[channels]
+        picked: NDArray[np.float64] = texel[channels]
+        return picked
     return None
 
 
-def surface_color(prim: object) -> tuple[float, float, float] | None:
+def surface_color(prim: Any) -> tuple[float, float, float] | None:
     """The mean diffuse color ``prim`` shows through its bound material, None without one."""
     material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
     if not material:
@@ -165,14 +167,14 @@ def surface_color(prim: object) -> tuple[float, float, float] | None:
 
 
 def _clip_mesh(
-    mesh: object, world: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64]
+    mesh: Any, world: NDArray[np.float64], low: NDArray[np.float64], high: NDArray[np.float64]
 ) -> bool:
     """Keep only the faces of ``mesh`` with every vertex in the square (x, y within low..high), its points reindexed; False when none is left."""
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get(), dtype=np.int64)
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int64)
     placed = points @ world[:3, :3] + world[3, :3]
-    inside = ((placed[:, :2] >= low) & (placed[:, :2] <= high)).all(1)
+    inside = np.asarray(((placed[:, :2] >= low) & (placed[:, :2] <= high)).all(1), dtype=bool)
     face_of = np.repeat(np.arange(len(counts)), counts)
     keep_face = np.ones(len(counts), dtype=bool)
     np.logical_and.at(keep_face, face_of, inside[indices])
@@ -193,14 +195,14 @@ def _clip_mesh(
 _MIN_POINTS = 4
 
 
-def _too_few_points(prim: object) -> bool:
+def _too_few_points(prim: Any) -> bool:
     if not prim.IsA(UsdGeom.Mesh):
         return False
     points = UsdGeom.Mesh(prim).GetPointsAttr().Get()
     return points is None or len(points) < _MIN_POINTS
 
 
-def _drop_primvars(prim: object) -> None:
+def _drop_primvars(prim: Any) -> None:
     """Remove every texture coordinate, non-constant primvar and normal (their sizes follow the faces clipping changed)."""
     api = UsdGeom.PrimvarsAPI(prim)
     for primvar in api.GetPrimvars():
@@ -285,7 +287,7 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
     return len(groups)
 
 
-def _sort_geometry(prim: object) -> bool:
+def _sort_geometry(prim: Any) -> bool:
     """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
     purpose = UsdGeom.Imageable(prim).ComputePurpose()
     if purpose == UsdGeom.Tokens.guide:
@@ -385,7 +387,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
     with Sdf.ChangeBlock():
         for path in old_looks:
             flat.GetRootLayer().GetPrimAtPath(path) and flat.RemovePrim(path)
-    materials: dict[tuple[int, int, int], object] = {}
+    materials: dict[tuple[int, ...], Any] = {}
     step = how.color_step
     for path, color in colors.items():
         prim = flat.GetPrimAtPath(path)
@@ -463,7 +465,7 @@ GEOMETRY = "geometry.usdc"
 SCENE = "scene.usda"
 
 
-def _write_skeleton(out: Path, root: object, how: Simplification) -> None:
+def _write_skeleton(out: Path, root: Any, how: Simplification) -> None:
     """``out/scene.usda``: the geometry layer referenced under its root prim, the physics scene and the spawn points."""
     stage = Usd.Stage.CreateNew(str(out / SCENE))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -476,7 +478,7 @@ def _write_skeleton(out: Path, root: object, how: Simplification) -> None:
     stage.GetRootLayer().Save()
 
 
-def _add_spawns(stage: object, how: Simplification) -> None:
+def _add_spawns(stage: Any, how: Simplification) -> None:
     UsdGeom.Xform.Define(stage, how.spawns_root)
     for spawn in how.spawns:
         xform = UsdGeom.Xform.Define(stage, spawn.path)

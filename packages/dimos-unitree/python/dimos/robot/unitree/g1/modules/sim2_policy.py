@@ -268,13 +268,33 @@ class G1PolicyModule(Module):
         if result is None or result.positions is None:
             return None
         self.inferences += 1
-        return np.clip(np.r_[result.positions, self._arm_targets], self._lower, self._upper)
+        targets: np.ndarray = np.clip(
+            np.r_[result.positions, self._arm_targets], self._lower, self._upper
+        )
+        return targets
 
     def _command(self, positions: np.ndarray, based_on_ns: int, now_ns: int) -> ActionCommand:
         """Targets that apply now (their readings' stamp has passed in the world) and hold for the command TTL."""
         assert self._clock_id is not None
         tick = now_ns // self.config.period_ns
         self._sequence = tick if self._sequence is None else max(self._sequence + 1, tick)
+        joint_commands = [
+            JointCommand(
+                header=Header(stamp=Time(sec=now_ns // 10**9, nsec=now_ns % 10**9)),
+                joint_names_length=len(JOINTS),
+                joint_names=list(self._joint_ids),
+                interface_name=interface,
+                values_length=len(JOINTS),
+                values=list(values),
+            )
+            for interface, values in (
+                ("position", positions),
+                ("velocity", [0.0] * len(JOINTS)),
+                ("kp", G1_GROOT_KP),
+                ("kd", G1_GROOT_KD),
+                ("effort", [0.0] * len(JOINTS)),
+            )
+        ]
         return ActionCommand(
             header=SampleHeader(
                 clock_id=self._clock_id,
@@ -286,24 +306,8 @@ class G1PolicyModule(Module):
             based_on_time_ns=based_on_ns,
             apply_at_ns=based_on_ns,
             valid_until_ns=max(now_ns, based_on_ns) + self.config.command_ttl_ns,
-            joint_commands_length=5,
-            joint_commands=[
-                JointCommand(
-                    header=Header(stamp=Time(sec=now_ns // 10**9, nsec=now_ns % 10**9)),
-                    joint_names_length=len(JOINTS),
-                    joint_names=list(self._joint_ids),
-                    interface_name=interface,
-                    values_length=len(JOINTS),
-                    values=list(values),
-                )
-                for interface, values in (
-                    ("position", positions),
-                    ("velocity", [0.0] * len(JOINTS)),
-                    ("kp", G1_GROOT_KP),
-                    ("kd", G1_GROOT_KD),
-                    ("effort", [0.0] * len(JOINTS)),
-                )
-            ],
+            joint_commands_length=len(joint_commands),
+            joint_commands=joint_commands,
         )
 
     @rpc

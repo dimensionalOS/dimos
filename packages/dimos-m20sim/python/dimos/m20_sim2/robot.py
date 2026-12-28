@@ -29,6 +29,7 @@ from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
@@ -45,8 +46,11 @@ M20_BODY = f"{M20_TOP}/base_link"
 
 # The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
 MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")
-# Each camera's optical frame (z forward, x right, y down) on its camera frame (x forward, z up), added below, named as the real camera driver names it.
-CAMERA_OPTICAL = {"front_camera": "front_camera_optical", "rear_camera": "rear_camera_optical"}
+# Each camera's optical frame (z forward, x right, y down) on its camera frame (x forward, z up), added below, named as the real camera driver's config names it.
+CAMERA_OPTICAL = {
+    camera: M20CameraRelayConfig.model_fields[f"{camera}_optical_frame_id"].default
+    for camera in ("front_camera", "rear_camera")
+}
 # The body link's height standing in the policy's default pose (the vendor MJCF's home keyframe), and a little to settle.
 STAND_HEIGHT_M = M20_STAND_HEIGHT + 0.02
 

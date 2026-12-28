@@ -247,7 +247,7 @@ def _slam(spawn: Mount) -> ChoiceAtom:
     )
 
 
-def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> Blueprint:
+def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> MetaBlueprint:
     """The M20's twins on ``spawn``: controller (with ``battery``), Yesense, both Airys and SLAM (the cameras are m20_cameras)."""
     return on_mount(
         autoconnect(
@@ -267,7 +267,7 @@ def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> Blueprin
     )
 
 
-def m20_walk_twins(spawn: Mount) -> Blueprint:
+def m20_walk_twins(spawn: Mount) -> MetaBlueprint:
     """The controller and Yesense twins alone on ``spawn``: enough to walk the M20 on cmd_vel."""
     return on_mount(
         autoconnect(
@@ -370,7 +370,7 @@ def m20_sim2_in(
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
     camera_environment: str | None = None,
-) -> Blueprint:
+) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. The usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
     lidar_frames = [f"{spawn.name}/{mount.name}/lidar/lidar_link" for mount in LIDAR_MOUNTS]
     return autoconnect(
