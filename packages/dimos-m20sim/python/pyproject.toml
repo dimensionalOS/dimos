@@ -30,10 +30,15 @@ dependencies = [
     "dimos-robots==0.1.0",
     "dimos-simulation==0.1.0",
     "av", # the camera twins' H.264 (m20_sim2/sensors/cameras.py)
+    "mujoco", # the Airys' ray scene and the video renderer
     "numpy",
+    "opencv-contrib-python", # the video renderer (m20_sim2/video/render.py)
     "Pillow", # a texture's mean color when a scene is simplified (m20_sim2/scenes/simplify.py)
     "pydantic",
+    "reactivex",
     "scipy",
+    # A scene is simplified with pxr (m20_sim2/scenes/simplify.py); dimos-core[usd] sets the range.
+    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -75,3 +80,11 @@ DEP002 = [
     "dimos-robots",
     "dimos-simulation",
 ]
+# The test tools of the root project, which the tests run with. Both codes, so that what is
+# installed cannot change the result.
+DEP001 = ["pytest"]
+DEP003 = ["pytest"]
+
+[tool.deptry.package_module_name_map]
+opencv-contrib-python = "cv2"
+usd-core = "pxr"

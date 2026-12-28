@@ -100,7 +100,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     app = Dimos.connect(timeout=30)
-    sim = app.SimModule
+    sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
     lock = threading.Lock()
     states: list[bytes] = []
@@ -212,7 +212,7 @@ def main() -> None:
         status = make_transport("nav_status", GoalStatus)
         status.subscribe(lambda message: statuses.append(message.status))
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
-    planner = app.get_module("MLSPlannerNative") if goals else None
+    planner: Any = app.get_module("MLSPlannerNative") if goals else None
     waypoints = [tuple(float(v) for v in point.split(",")) for point in args.waypoints]
     sent, tries = 0, 0
     start = time.time()

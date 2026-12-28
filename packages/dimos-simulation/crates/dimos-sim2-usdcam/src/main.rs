@@ -55,13 +55,22 @@ struct Load {
     agx_lut: Option<String>,
 }
 
+/// Where a camera looks from, in the world.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct View {
+    eye: [f64; 3],
+    /// Its optical axes (x right, y down, z forward), each a column of its rotation.
+    axes: [[f64; 3]; 3],
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draw {
     /// Cameras (indices into `Load.cameras`) to draw.
     cameras: Vec<usize>,
-    /// Per drawn camera: its eye, then its optical axes as columns (x right, y down, z forward), in the world.
-    views: Vec<[f64; 12]>,
+    /// Per drawn camera, its view.
+    views: Vec<View>,
     /// Per body of `Load.bodies`: its world position and orientation (x, y, z, qx, qy, qz, qw).
     bodies: Vec<[f64; 7]>,
 }
@@ -165,12 +174,20 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
         })
         .collect();
     for (&camera, view) in draw.cameras.iter().zip(&draw.views) {
-        let at = |i: usize| Vec3::new(view[i] as f32, view[i + 1] as f32, view[i + 2] as f32);
+        let vector = |v: &[f64; 3]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
         let renderer = worker
             .renderers
             .get_mut(camera)
             .ok_or_else(|| format!("no camera {camera}"))?;
-        let rgb = renderer.render(at(0), Mat3::from_cols(at(3), at(6), at(9)), &poses)?;
+        let rgb = renderer.render(
+            vector(&view.eye),
+            Mat3::from_cols(
+                vector(&view.axes[0]),
+                vector(&view.axes[1]),
+                vector(&view.axes[2]),
+            ),
+            &poses,
+        )?;
         let c = &worker.cameras[camera];
         let size = (c.width * c.height * 3) as usize;
         if rgb.len() != size {

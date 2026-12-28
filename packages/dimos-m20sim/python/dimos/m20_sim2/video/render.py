@@ -61,14 +61,15 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
         self.geometry.model.cam_quat[camera] = Rotation.from_matrix(
             look_at(self.eye, self.target) @ np.diag([1, -1, -1])
         ).as_quat(scalar_first=True)
-        mujoco.mj_camlight(self.geometry.model, self.geometry.data)
+        mujoco.mj_camlight(self.geometry.model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
 
 
 class ChaseUsdcamRenderer(UsdcamRenderer):
     """The usdcam renderer with its one camera placed by hand each frame, the chased robot drawn."""
 
-    eye: NDArray[np.float64] = np.zeros(3)
-    target: NDArray[np.float64] = np.ones(3)
+    # Set before every draw.
+    eye: NDArray[np.float64]
+    target: NDArray[np.float64]
 
     def _optical(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         optical = np.eye(4)

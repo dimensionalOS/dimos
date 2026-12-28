@@ -42,7 +42,7 @@ _CASTABLE = frozenset(
         int(mujoco.mjtGeom.mjGEOM_PLANE),
         int(mujoco.mjtGeom.mjGEOM_SPHERE),
         int(mujoco.mjtGeom.mjGEOM_CAPSULE),
-        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),
+        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),  # type: ignore[attr-defined]  # MuJoCo 4.0
         int(mujoco.mjtGeom.mjGEOM_CYLINDER),
         *_TRIANGULATED,
     }
@@ -65,7 +65,7 @@ class RayScene:
         seen = [g for g in range(model.ngeom) if _seen(model, g, groups, blind_to)]
         unsupported = {int(model.geom_type[g]) for g in seen} - _CASTABLE
         if unsupported:
-            names = sorted(mujoco.mjtGeom(t).name for t in unsupported)
+            names = sorted(mujoco.mjtGeom(t).name for t in unsupported)  # type: ignore[call-arg, attr-defined]  # MuJoCo 4.0
             raise ValueError(f"a ray scene cannot cast against {names} geoms")
         moves = {g: bool(model.body_weldid[model.geom_bodyid[g]] != 0) for g in seen}
         kind = {g: int(model.geom_type[g]) for g in seen}
@@ -188,7 +188,7 @@ class RaySceneRaycaster:
         self.geometry.select_surfaces(excluded_bodies)
         model = self.geometry.model
         # The static triangles are taken where the data puts them: the scene's bodies at their authored poses.
-        mujoco.mj_kinematics(model, self.geometry.data)
+        mujoco.mj_kinematics(model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
         blind = {model.body(name).id for name in excluded_bodies}
         # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
         self._scene = RayScene(
