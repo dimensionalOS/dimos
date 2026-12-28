@@ -22,8 +22,9 @@ from importlib.resources import files
 import math
 from pathlib import Path
 import threading
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
@@ -34,12 +35,15 @@ from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.data import get_data
+from dimos.utils.usd_utils.lfs import pull_usd_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The real M20's USD, which its controller serves.
 M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
-# Its textured look (meshes with UVs, the material and its textures), in the data bucket.
+# Its textured look (meshes with UVs, the material and its textures), in the data bucket; only a camera renderer needs it.
 M20_VISUALS = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
+# The material its textured look adds (visuals.usda in the archive).
+M20_LOOK = "M20Look"
 # Its top prim and body link (the controller's base_link).
 M20_TOP = "M20"
 M20_BODY = f"{M20_TOP}/{constants.BASE_FRAME}"
@@ -64,19 +68,36 @@ M20_MOUNTS = Mounts(
 _BUILDING = threading.Lock()
 
 
-def m20_sim_usd() -> UsdModel:
-    """m20.usda with the IMU's mount added on its body link and its leg drives aimed at the standing pose."""
+def m20_sim_usd(textured: bool = False) -> UsdModel:
+    """m20.usda with the IMU's mount added on its body link and its leg drives aimed at the standing pose; ``textured`` adds its textured look from the data bucket."""
     with _BUILDING:
-        return _m20_sim_usd()
+        return _m20_sim_usd(textured)
+
+
+def _textured_look() -> Path:
+    try:
+        return get_data(M20_VISUALS)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            f"The M20's textured look ({M20_VISUALS}), which its camera renderer draws, is not available: {error}"
+            " Turn the cameras off (RobotCameras=off) to run without it."
+        ) from error
 
 
 @cache
-def _m20_sim_usd() -> UsdModel:
+def _m20_sim_usd(textured: bool) -> UsdModel:
     pxr = load_pxr()
-    # The textured look (the M20 of the AIC loop scene: UV'd meshes and one Plastic017B material), visual only, from the data bucket; its opinions win over m20.usda's untextured meshes, and its relative files resolve from the archive.
-    visuals = get_data(M20_VISUALS)
-    layer = layer_from(pxr, (visuals / "visuals.usda").read_text(), "the M20's look", visuals)
-    pxr.UsdUtils.StitchLayers(layer, layer_from(pxr, M20_USD.read_text(), "the M20", visuals))
+    text = M20_USD.read_text()
+    if textured:
+        # The M20 of the AIC loop scene (UV'd meshes and one Plastic017B material): its opinions win over m20.usda's untextured meshes, and its relative files resolve from the archive.
+        root = _textured_look()
+        layer = layer_from(pxr, (root / "visuals.usda").read_text(), "the M20's look", root)
+        pxr.UsdUtils.StitchLayers(layer, layer_from(pxr, text, "the M20", root))
+    else:
+        # Its meshes are Git LFS files: fetched before a stage opens them.
+        root = M20_USD.parent
+        pull_usd_assets([text], root=root)
+        layer = layer_from(pxr, text, "the M20", root)
     stage = pxr.Usd.Stage.Open(layer)
     imu = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/imu")
     imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
@@ -97,11 +118,22 @@ def _m20_sim_usd() -> UsdModel:
     for joint, radians in constants.STAND_JOINT_POSITIONS.items():
         drive = pxr.UsdPhysics.DriveAPI(joints[joint], "angular")
         drive.GetTargetPositionAttr().Set(math.degrees(radians))
-    return UsdModel.from_layer(str(layer.ExportToString()), visuals / M20_USD.name).with_hashes()
+    return UsdModel.from_layer(str(layer.ExportToString()), root / M20_USD.name).with_hashes()
 
 
 class M20BodyConfig(SimHardwareConfig):
+    # Its textured look from the data bucket, for a camera renderer to draw; off, physics needs no download.
+    textured: bool = False
     usd: UsdModel = Field(default_factory=m20_sim_usd)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _textured_usd(cls, data: Any) -> Any:
+        # usd is a field of the base config, so it is filled before textured: built here from textured instead.
+        if isinstance(data, dict) and "usd" not in data and data.get("textured"):
+            return {**data, "usd": m20_sim_usd(textured=True)}
+        return data
+
     # On tf (under the robot's namespace) the body link is base_link, as the controller calls it on the robot.
     tf_frames_local: dict[str, str] = {constants.BASE_FRAME: M20_BODY}
 
