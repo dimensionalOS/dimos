@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::mapper::{register, Mapper, Pose};
-use crate::region_viz::{pack_cell, RegionSweep};
+use crate::region_viz::{nearest_first, pack_cell, RegionSweep};
 use crate::voxel_ray_tracer::{
     chunks_cylinder, non_premap_voxels, partition_seed, region_at, region_of, Cell, ChunkKey,
     Config, Cylinder, SeedPartition, SeedRegion, VoxelFlags, VoxelKey,
@@ -117,8 +117,11 @@ fn stamped_parent(config: &Config) -> &str {
     }
 }
 
-fn isometry(t: &Transform) -> Isometry3<f64> {
-    Isometry3::from_parts(Translation3::from(t.translation()), t.rotation())
+fn isometry(transform: &Transform) -> Isometry3<f64> {
+    Isometry3::from_parts(
+        Translation3::from(transform.translation()),
+        transform.rotation(),
+    )
 }
 
 /// Whether a cloud is more than `max_age_s` older than the newest transform for its frame (0 keeps all).
@@ -351,11 +354,8 @@ impl Republish {
         voxel_size: f32,
         region_m: f32,
     ) -> Option<Cylinder> {
-        let (nx, ny) = region_at(origin, voxel_size, region_m);
-        let cell = *self.pending.keys().min_by_key(|(x, y)| {
-            let (dx, dy) = (i64::from(*x - nx), i64::from(*y - ny));
-            dx * dx + dy * dy
-        })?;
+        let near = region_at(origin, voxel_size, region_m);
+        let cell = *nearest_first(self.pending.keys().copied(), near).first()?;
         let chunks = self.pending.remove(&cell)?;
         chunks_cylinder(chunks, voxel_size)
     }
@@ -494,7 +494,7 @@ impl Worker {
         let (moved, region, global_points, local_points, fine_points) =
             tokio::task::block_in_place(|| {
                 let moved = correction
-                    .map(|c| mapper.set_correction(c))
+                    .map(|correction| mapper.set_correction(correction))
                     .unwrap_or_default();
                 mapper.add_frame(points, tf_to_pose(&stamped));
                 let region = mapper.local_due().then(|| mapper.take_local_bounds());
@@ -636,7 +636,7 @@ impl Worker {
         );
         if let Some(cylinder) = completed {
             state.region_seq += 1;
-            self.publish_seed_region(
+            self.publish_region(
                 &state.mapper,
                 &cylinder,
                 state.region_seq,
@@ -671,7 +671,7 @@ impl Worker {
             return;
         };
         state.region_seq += 1;
-        self.publish_seed_region(
+        self.publish_region(
             &state.mapper,
             &cylinder,
             state.region_seq,
@@ -681,25 +681,19 @@ impl Worker {
     }
 
     /// Publish one region as the map now holds it. Cloud and bounds carry the
-    /// region number in their header seq, which consumers pair on.
-    async fn publish_seed_region(
-        &self,
-        mapper: &Mapper,
-        cylinder: &Cylinder,
-        seq: i32,
-        stamp: &Time,
-    ) {
+    /// same `seq` in their header, which consumers pair on.
+    async fn publish_region(&self, mapper: &Mapper, cylinder: &Cylinder, seq: i32, stamp: &Time) {
         let points = tokio::task::block_in_place(|| mapper.local_points(&cylinder.bounds()));
         let (bounds_msg, cloud) =
-            seed_region_messages(cylinder, &points, seq, &self.config.world_frame, stamp);
+            region_messages(cylinder, &points, seq, &self.config.world_frame, stamp);
         publish_bounds(&self.seed_bounds, &bounds_msg).await;
         publish_cloud(&self.seed_map, &cloud).await;
     }
 }
 
-/// One seeded region as its bounds and cloud messages, both stamped alike
-/// with the region number in their header seq.
-fn seed_region_messages(
+/// One region as its bounds and cloud messages, both stamped alike with
+/// `seq` in their header.
+fn region_messages(
     cylinder: &Cylinder,
     points: &[f32],
     seq: i32,
@@ -1313,13 +1307,13 @@ mod tests {
     }
 
     #[test]
-    fn seed_region_messages_pair_on_seq_and_stamp() {
+    fn region_messages_pair_on_seq_and_stamp() {
         let part = two_region_seed();
         let stamp = Time { sec: 7, nsec: 9 };
         for (index, region) in part.regions.iter().enumerate() {
             let seq = index as i32 + 1;
             let (bounds, cloud) =
-                seed_region_messages(&region.cylinder, &[1.5, 1.5, 0.5], seq, "odom", &stamp);
+                region_messages(&region.cylinder, &[1.5, 1.5, 0.5], seq, "odom", &stamp);
             assert_eq!((bounds.header.seq, cloud.header.seq), (seq, seq));
             assert_eq!(bounds.header.stamp, stamp);
             assert_eq!(cloud.header.stamp, stamp);
@@ -1372,8 +1366,8 @@ mod tests {
     #[test]
     fn regions_a_correction_moved_go_out_nearest_first_with_their_chunks() {
         let mut republish = Republish::default();
-        // voxel 1 m, chunks of 8: chunk (5, 0, 0) is in region (10, 0), chunks (0, 0, 0) and
-        // (0, 0, 1) share region (0, 0)
+        // voxel 1 m, chunks of 8 m, so regions are a chunk wide: chunk (5, 0, 0) is region (5, 0),
+        // chunks (0, 0, 0) and (0, 0, 1) share region (0, 0)
         republish.add([(5, 0, 0), (0, 0, 0), (0, 0, 1)], 1.0, 4.0);
         let near = republish.next((1.0, 1.0, 0.0), 1.0, 4.0).unwrap();
         assert_eq!(

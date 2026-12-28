@@ -27,7 +27,7 @@ use crate::voxel_ray_tracer::{
 
 pub type Point = (f32, f32, f32);
 
-/// Sensor pose in the world frame: position plus (x, y, z, w) orientation.
+/// Sensor pose in the world frame, or in odometry under a correction: position plus (x, y, z, w) orientation.
 #[derive(Clone, Copy)]
 pub struct Pose {
     pub position: Point,
@@ -571,9 +571,12 @@ mod tests {
 
     fn assert_near(got: &[[f32; 3]], want: &[[f32; 3]]) {
         assert_eq!(got.len(), want.len(), "{got:?}");
-        for (g, w) in got.iter().zip(want) {
+        for (got_point, want_point) in got.iter().zip(want) {
             assert!(
-                g.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-5),
+                got_point
+                    .iter()
+                    .zip(want_point)
+                    .all(|(a, b)| (a - b).abs() < 1e-5),
                 "{got:?}"
             );
         }

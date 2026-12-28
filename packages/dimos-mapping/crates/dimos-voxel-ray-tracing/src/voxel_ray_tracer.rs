@@ -1636,9 +1636,9 @@ fn carry_fine(
         let index = bits.trailing_zeros() as usize;
         bits &= bits - 1;
         let (x, y, z) = voxel_center(join_fine_key(from, index, divisor), cell);
-        let p = delta.transform_point(&Point3::new(x, y, z));
-        if world_to_voxel(p.x, p.y, p.z, inv) == to {
-            out |= 1 << fine_index((p.x, p.y, p.z), to, divisor, voxel_size);
+        let carried = delta.transform_point(&Point3::new(x, y, z));
+        if world_to_voxel(carried.x, carried.y, carried.z, inv) == to {
+            out |= 1 << fine_index((carried.x, carried.y, carried.z), to, divisor, voxel_size);
         }
     }
     out

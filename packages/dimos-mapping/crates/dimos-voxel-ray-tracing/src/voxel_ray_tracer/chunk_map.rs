@@ -132,25 +132,25 @@ impl Mask {
         const Z_LOW: u64 = 0x0101_0101_0101_0101;
         const Z_HIGH: u64 = Z_LOW << 7;
         let (mut inside, mut up, mut down) = (*self, Mask::default(), Mask::default());
-        for (x, &w) in self.0.iter().enumerate() {
+        for (x, &word) in self.0.iter().enumerate() {
             match axis {
                 0 => {
                     if x > 0 {
-                        inside.0[x - 1] |= w;
+                        inside.0[x - 1] |= word;
                     }
                     if x + 1 < WORDS {
-                        inside.0[x + 1] |= w;
+                        inside.0[x + 1] |= word;
                     }
                 }
                 1 => {
-                    inside.0[x] |= (w << 8) | (w >> 8);
-                    up.0[x] = w >> 56;
-                    down.0[x] = w << 56;
+                    inside.0[x] |= (word << 8) | (word >> 8);
+                    up.0[x] = word >> 56;
+                    down.0[x] = word << 56;
                 }
                 _ => {
-                    inside.0[x] |= ((w << 1) & !Z_LOW) | ((w >> 1) & !Z_HIGH);
-                    up.0[x] = (w & Z_HIGH) >> 7;
-                    down.0[x] = (w & Z_LOW) << 7;
+                    inside.0[x] |= ((word << 1) & !Z_LOW) | ((word >> 1) & !Z_HIGH);
+                    up.0[x] = (word & Z_HIGH) >> 7;
+                    down.0[x] = (word & Z_LOW) << 7;
                 }
             }
         }
@@ -453,8 +453,8 @@ impl ChunkMap {
                 continue;
             };
             let near = mask.and(&chunk.occupied);
-            for (slot, i) in near.ones_ranked_in(&chunk.occupied) {
-                f(key_of(ck, slot), &mut chunk.voxels[i]);
+            for (slot, index) in near.ones_ranked_in(&chunk.occupied) {
+                f(key_of(ck, slot), &mut chunk.voxels[index]);
             }
         }
     }
