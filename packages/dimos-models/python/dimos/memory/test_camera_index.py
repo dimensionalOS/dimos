@@ -18,6 +18,7 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sqlite3
+import sys
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -324,6 +325,7 @@ def test_a_match_near_the_edge_of_a_picture_counts(tmp_path):
 def test_command_answers_one_request_per_line(tmp_path, monkeypatch, capsys):
     command = ["ask", "--index", str(tmp_path / "index.sqlite")]
     monkeypatch.delenv("DIMOS_CLIP_DIR", raising=False)
+    monkeypatch.setattr("sys.excepthook", sys.excepthook)  # Typer replaces it, so put it back.
     monkeypatch.setattr("sys.stdin", StringIO('{"plan": ["a"]}\n{}\n'))
     with (
         patch("dimos.memory.camera_index.cached_clip", return_value=None),

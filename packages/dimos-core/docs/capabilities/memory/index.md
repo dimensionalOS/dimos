@@ -225,7 +225,7 @@ request per line. Each gets one line back:
 |---|---|
 | `{"plan": [KEY]}` | How many pictures of each recording are indexed, and whether it's complete |
 | `{"key": KEY, "offset": 0, "frames": [[TIME, PICTURE]], "complete": true}` | `{}` once they are indexed. `PICTURE` is a base64-encoded image file |
-| `{"keys": [KEY], "question": "a guitar", "offset": 0}` | Up to 24 moments as `key` and `ts`, closest first |
+| `{"keys": [KEY], "question": "a guitar", "offset": 0}` | `hits`: up to 24 moments with `key` and `ts`, closest first, and in `others` how many more recordings have nearly the same view. `more`: whether there are any after these 24 |
 
 `KEY` is any name for one camera of one recording. You get the closest pictures even if the robot
 never saw a guitar. A request that fails gets an `error`, and the worker goes on.
