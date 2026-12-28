@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 
 import av
+import matplotlib
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -96,20 +97,31 @@ class ChaseUsdcamRenderer(UsdcamRenderer):
 
 def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -> None:
     """``lines`` at the frame's top left, white with a dark outline, each 1/caption_lines of its height."""
-    import cv2
+    from PIL import Image, ImageDraw, ImageFont
 
-    font = cv2.FONT_HERSHEY_SIMPLEX
+    if not Path(config.caption_font).is_file():
+        raise FileNotFoundError(
+            f"caption font {config.caption_font} not found: give --caption-font a TrueType font"
+        )
     line = round(frame.shape[0] / config.caption_lines)
-    # the scale that makes a line of text (glyphs and descenders) fill its line less its spacing
-    (_, glyph), descent = cv2.getTextSize("Mg", font, 1.0, 1)
-    scale = line / ((glyph + descent) * config.caption_line_spacing)
-    # Strokes grow with the text.
-    stroke = max(1, round(scale))
+    # The font size whose text (capitals and descenders, "Mg") fills a line less its spacing.
+    probe = ImageFont.truetype(config.caption_font, size=line)
+    _, top, _, bottom = probe.getbbox("Mg")
+    size = max(1, round(line * line / ((bottom - top) * config.caption_line_spacing)))
+    font = ImageFont.truetype(config.caption_font, size=size)
+    image = Image.fromarray(frame)
+    draw = ImageDraw.Draw(image)
     for k, text in enumerate(lines):
-        at = (line // 2, line * (k + 1))
-        outline = round(config.caption_outline * stroke)
-        cv2.putText(frame, text, at, font, scale, (0, 0, 0), outline, cv2.LINE_AA)
-        cv2.putText(frame, text, at, font, scale, (255, 255, 255), stroke, cv2.LINE_AA)
+        draw.text(
+            (line // 2, line * (k + 1)),
+            text,
+            font=font,
+            fill=(255, 255, 255),
+            anchor="ls",
+            stroke_width=max(1, round(config.caption_outline * size)),
+            stroke_fill=(0, 0, 0),
+        )
+    frame[...] = np.asarray(image)
 
 
 class RenderConfig(BaseModel):
@@ -167,7 +179,14 @@ class RenderConfig(BaseModel):
     )
     # Wider reads better on a busy scene, narrower crowds the letters.
     caption_outline: float = Field(
-        default=4.0, description="the caption's dark outline width, in text strokes"
+        default=0.08, description="the caption's dark outline width, as a share of its font size"
+    )
+    # A clean sans: matplotlib's bundled DejaVu Sans, as dimos-core already depends on matplotlib.
+    caption_font: str = Field(
+        default_factory=lambda: str(
+            Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+        ),
+        description="the caption's TrueType font file",
     )
     # libx264's quality (constant rate factor; lower is better and bigger).
     crf: int = Field(
@@ -178,7 +197,7 @@ class RenderConfig(BaseModel):
 
 
 def main() -> None:
-    import cv2
+    from PIL import Image
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording")
@@ -276,7 +295,7 @@ def main() -> None:
             _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
         video.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
         if args.png and n % args.png_every == 0:
-            cv2.imwrite(f"{args.png}{n:05d}.png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+            Image.fromarray(frame).save(f"{args.png}{n:05d}.png")
     video.mux(stream.encode())
     video.close()
     for renderer in renderers.values():
