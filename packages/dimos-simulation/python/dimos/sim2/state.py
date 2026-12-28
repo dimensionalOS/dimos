@@ -34,6 +34,8 @@ Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
+# How far an orientation quaternion's length may be from 1, as float32 round trips leave it.
+UNIT_QUATERNION_TOLERANCE = 1e-6
 LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
@@ -110,7 +112,9 @@ def validate_state(state: WorldState) -> None:
     bodies = body_rows(state)
     if not np.isfinite(bodies).all() or not np.isfinite(_joint_rows(j)).all():
         raise ValueError("nonfinite world state")
-    if not np.allclose(np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=1e-6, rtol=0):
+    if not np.allclose(
+        np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE, rtol=0
+    ):
         raise ValueError("invalid body quaternion")
 
 
