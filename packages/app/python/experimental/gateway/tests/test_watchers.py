@@ -253,7 +253,9 @@ def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
         assert await received.get() == {"type": "log", "run": "run-1"}
         # the lookup is still blocked on the lock, and the next log write is still published
         launches.launch_log().write_text("step 1\n")
-        assert await received.get() == {"type": "log", "run": "launch"}
+        # (the OS may report the first write twice)
+        while (event := await received.get()) != {"type": "log", "run": "launch"}:
+            assert event == {"type": "log", "run": "run-1"}
         held.set()
         watcher.cancel()
 
