@@ -883,6 +883,7 @@ class ModuleCoordinator(Resource):
 
         old_atom = self._deployed_atoms[name]
         kwargs = {**old_atom.kwargs, **(config or {})}
+        _keep_instance_name(kwargs, old_atom)
         saved_transports = dict(self._module_transports.get(name, {}))
         inbound_refs = [
             (consumer, ref_name)
@@ -1229,6 +1230,17 @@ def _validate_module_configs(
         validate_module_config(atom, {**pinned, **module_kwargs.get(atom.name, {})}, g)
 
 
+def _keep_instance_name(kwargs: dict[str, Any], atom: BlueprintAtom) -> None:
+    """Instance identity belongs to blueprint composition, not user config.
+
+    That holds for a restart too. A module that came back under another name would not find
+    what it kept under its own, such as a latched emergency stop.
+    """
+    kwargs.pop("instance_name", None)
+    if atom.instance_name is not None:
+        kwargs["instance_name"] = atom.instance_name
+
+
 def _deploy_all_modules(
     blueprint: Blueprint,
     module_coordinator: ModuleCoordinator,
@@ -1242,10 +1254,7 @@ def _deploy_all_modules(
         # deep-copied, and parsed values are already independent snapshots.
         kwargs = dict(bp.kwargs)
         kwargs.update(module_kwargs.get(bp.name, {}))
-        # Instance identity belongs to blueprint composition, not user config.
-        kwargs.pop("instance_name", None)
-        if bp.instance_name is not None:
-            kwargs["instance_name"] = bp.instance_name
+        _keep_instance_name(kwargs, bp)
         module_specs.append((bp.module, gc, kwargs))
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 

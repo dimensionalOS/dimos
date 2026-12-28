@@ -292,6 +292,14 @@ def _restore_global_config_module():
     yield from _global_config_guard()
 
 
+# A test is not part of the run of an earlier test. `set_run_log_dir` leaves the folder of
+# its run in the environment, and a ControlCoordinator started in a later test would find
+# there the emergency stop of a coordinator with the same name.
+@pytest.fixture(autouse=True)
+def _no_run_log_dir_from_an_earlier_test(monkeypatch):
+    monkeypatch.delenv("DIMOS_RUN_LOG_DIR", raising=False)
+
+
 @pytest.fixture(scope="session")
 def mcp_port() -> int:
     """The MCP server port pinned for this xdist worker (or the default)."""

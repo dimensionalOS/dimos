@@ -103,10 +103,15 @@ class FR5TwistCoordinator(ArmTwistCoordinator):
 
     @rpc
     def set_estop(self, estopped: bool) -> bool:
-        stopped = super().set_estop(estopped)
-        if self._gripper is not None:
-            self._gripper.set_gripper_estop(estopped)
-        return stopped
+        try:
+            return super().set_estop(estopped)
+        finally:
+            # The gripper follows the coordinator, which is also stopped after a stop
+            # that raised, and still stopped after a clear that raised.
+            if self._gripper is not None:
+                with self._hardware_lock:
+                    stopped = self._estopped
+                self._gripper.set_gripper_estop(stopped)
 
     def _forward_gripper(self, opening: Float32) -> None:
         with self._hardware_lock:

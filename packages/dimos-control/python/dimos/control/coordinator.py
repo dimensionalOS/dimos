@@ -29,9 +29,12 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import functools
 import inspect
+import os
+from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from reactivex.disposable import Disposable
 
@@ -64,6 +67,12 @@ if TYPE_CHECKING:
     from dimos.core.stream import Stream
 
 logger = setup_logger()
+
+# A coordinator's emergency stop is latched while the run's log folder has the file with
+# this prefix and the coordinator's name.
+ESTOP_FILE_PREFIX = "estop-"
+# A test looks for this in the log of a run.
+ESTOP_KEPT = "E-STOP was latched before this coordinator started, and still is"
 
 
 @dataclass
@@ -191,8 +200,8 @@ class ControlCoordinator(Module):
         # command ports by kind. Filled on start; guarded by _hardware_lock.
         self._connections: dict[str, ConnectionSource] = {}
         self._command_ports: dict[str, dict[str, Out[Any]]] = {}
-        # While set, robots behind connection modules are sent nothing.
-        # Guarded by _hardware_lock.
+        # While set, robots behind connection modules are sent nothing. Guarded by
+        # _hardware_lock, and written only with _estop_lock held as well.
         self._estopped = False
         # While set, a task added is emergency-stopped too. Guarded by _task_lock.
         self._tasks_estopped = False
@@ -556,27 +565,51 @@ class ControlCoordinator(Module):
 
     @rpc
     def set_estop(self, estopped: bool) -> bool:
-        """Emergency-stop every task and robot this coordinator drives, or clear the stop.
+        """Emergency-stop every robot this coordinator drives, or clear the stop.
 
-        Stopping makes tasks inert and sends nothing more to any robot; each
-        robot is halted by its connection module's deadman within its timeout
-        once commands stop. Clearing makes tasks live and commands each robot
-        once it reports again, held where that reading has it. Calls run one at
-        a time.
+        Stopping sends nothing more to any robot; each robot is halted by its
+        connection module's deadman within its timeout once commands stop.
+        The tasks are told and are still computed: each decides what it drops
+        and what it resumes on a clear (``ControlTask.set_estop``). Clearing
+        tells the tasks and commands each robot once it reports again, held
+        where that reading has it. Clearing when no stop is in force does
+        nothing. Calls run one at a time.
+
+        In a run the stop outlives a restart of this module, also one after
+        its worker died: the coordinator that starts in its place is stopped
+        until it is cleared. A new run starts clear.
 
         Args:
             estopped: True to stop, False to clear.
+
+        Raises:
+            OSError: If the file that keeps the stop for a restart cannot be
+                written, looked for or removed. A stop is in force all the
+                same, but a restart would clear it. A clear did not happen.
+            Exception: What a task raised in its ``set_estop``. A stop is in
+                force all the same, also after a restart. A clear did not
+                happen, and the tasks are stopped again.
         """
+        file = self._estop_file()
         with self._estop_lock:
             if estopped:
                 logger.warning("E-STOP latched at coordinator")
-                # The tick loop sends while holding this lock, so a tick
-                # already sending finishes first, and none sends after.
-                with self._hardware_lock:
-                    self._estopped = True
-                self._set_tasks_estop(True)
-            else:
-                self._set_tasks_estop(False)
+                self._latch_estop(file)
+            elif self._estopped or self._estop_is_kept():
+                # Also a stop that is only in the file: a coordinator serves calls before
+                # it is started, and latches the stop of the one before it in its start.
+                try:
+                    self._set_tasks_estop(False)
+                    # Only once every task is cleared: a stop that stays in force here
+                    # must stay in force for a restart.
+                    if file is not None:
+                        file.unlink(missing_ok=True)
+                except Exception:
+                    # Not cleared: the robots are still sent nothing. Their tasks are
+                    # stopped again, and what fails in that is in the log.
+                    with suppress(Exception):
+                        self._set_tasks_estop(True)
+                    raise
                 with self._hardware_lock:
                     for connection in self._connections.values():
                         connection.drop_holds()
@@ -584,12 +617,86 @@ class ControlCoordinator(Module):
                 logger.warning("E-STOP cleared at coordinator")
         return True
 
+    def _latch_estop(self, file: Path | None) -> None:
+        """Send the robots nothing more, keep that in ``file`` for a restart, then stop the tasks.
+
+        Raises:
+            OSError: If ``file`` cannot be written. The robots are sent nothing
+                and the tasks are told all the same.
+            Exception: What a task raised. The robots are sent nothing all the
+                same, also after a restart.
+        """
+        # The tick loop sends while holding this lock, so a tick already
+        # sending finishes first, and none sends after.
+        with self._hardware_lock:
+            self._estopped = True
+        try:
+            # Before the tasks are told: a worker that hangs or dies in the code of a
+            # task is restarted, and the coordinator in its place must be stopped too.
+            if file is not None:
+                file.touch()
+        except OSError as error:
+            # What a task raises here is in the log. The caller has to learn of the
+            # file: an operator would rely on the stop.
+            with suppress(Exception):
+                self._set_tasks_estop(True)
+            raise OSError(
+                "E-STOP is latched, but a restart of this coordinator would "
+                f"clear it: {file} cannot be written"
+            ) from error
+        self._set_tasks_estop(True)
+
+    def _estop_file(self) -> Path | None:
+        """The file that is there while the stop is latched, or None outside a run.
+
+        A restarted coordinator is a new object in a new process, so only
+        something outside the process can tell it of the stop. A new run has
+        a new log folder, so it starts clear.
+        """
+        # Set by `dimos run`. A worker has it from the process that started it.
+        folder = os.environ.get("DIMOS_RUN_LOG_DIR")
+        if not folder:
+            return None
+        name = self.config.instance_name or type(self).__name__
+        # An instance in a namespace has a "/" in its name.
+        return Path(folder) / f"{ESTOP_FILE_PREFIX}{quote(name, safe='')}"
+
+    def _estop_is_kept(self) -> bool:
+        """Whether a coordinator of this name was stopped in this run, and not cleared.
+
+        Raises:
+            OSError: If that cannot be told. A coordinator that cannot rule
+                out a stop must not start.
+        """
+        file = self._estop_file()
+        if file is None:
+            return False
+        try:
+            # Not exists(), which is False for a file it is not allowed to look for.
+            file.stat()
+        except FileNotFoundError:
+            return False
+        return True
+
     def _set_tasks_estop(self, estopped: bool) -> None:
-        """Call ``set_estop(estopped)`` on every task, and on tasks added later."""
+        """Call ``set_estop(estopped)`` on every task, and on tasks added later.
+
+        Raises:
+            Exception: What the first task that failed raised, once every task
+                was called. A task that fails keeps the stop from no other.
+        """
+        failure: Exception | None = None
         with self._task_lock:
             self._tasks_estopped = estopped
-            for task in self._tasks.values():
-                task.set_estop(estopped)
+            for name, task in self._tasks.items():
+                try:
+                    task.set_estop(estopped)
+                except Exception as error:
+                    logger.exception("Task raised in set_estop", task_name=name, estopped=estopped)
+                    if failure is None:
+                        failure = error
+        if failure is not None:
+            raise failure
 
     @rpc
     def set_activated(self, engaged: bool) -> None:
@@ -754,6 +861,14 @@ class ControlCoordinator(Module):
                 f"serves RPCs under '{type(self).__name__}' — the shipped clients look for "
                 "'ControlCoordinator'. Pass instance_name='ControlCoordinator' in the blueprint."
             )
+
+        # First, so that a coordinator that cannot tell has started nothing. Under the
+        # lock, so a clear that arrives now is not undone.
+        with self._estop_lock:
+            if self._estop_is_kept():
+                logger.warning(ESTOP_KEPT)
+                # The file is there.
+                self._latch_estop(None)
 
         super().start()
 

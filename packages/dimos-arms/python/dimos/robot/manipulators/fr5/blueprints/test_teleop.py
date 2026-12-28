@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
 import importlib
 import math
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Any
 from unittest.mock import Mock, call
 
 import pytest
+from pytest_mock import MockerFixture
 
 pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not installed")
 
@@ -283,6 +285,34 @@ def test_keyboard_gripper_commands_are_forwarded_unless_estopped() -> None:
         call.set_gripper_estop(True),
         call.set_gripper_estop(False),
     ]
+
+
+@pytest.fixture
+def stopped_coordinator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[FR5TwistCoordinator]:
+    """An emergency-stopped coordinator in a run, which keeps the stop in the run's folder."""
+    monkeypatch.setenv("DIMOS_RUN_LOG_DIR", str(tmp_path))
+    coordinator = FR5TwistCoordinator(
+        connections=[fr5_coordinator_connection()], rpc_transport=_LocalRPC
+    )
+    coordinator.set_estop(True)
+    yield coordinator
+    coordinator.stop()
+
+
+@pytest.mark.parametrize("estopped", [True, False], ids=["stop", "clear"])
+def test_the_gripper_stays_stopped_when_the_coordinators_estop_file_fails(
+    estopped: bool, stopped_coordinator: FR5TwistCoordinator, mocker: MockerFixture
+) -> None:
+    stopped_coordinator._gripper = Mock()
+    for change in ("touch", "unlink"):
+        mocker.patch.object(Path, change, side_effect=PermissionError)
+
+    with pytest.raises(OSError):
+        stopped_coordinator.set_estop(estopped)
+
+    assert stopped_coordinator._gripper.mock_calls == [call.set_gripper_estop(True)]
 
 
 def test_without_a_gripper_the_arm_alone_is_driven_and_planned() -> None:
