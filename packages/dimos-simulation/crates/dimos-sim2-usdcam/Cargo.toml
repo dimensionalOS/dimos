@@ -11,7 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 libc = { workspace = true }
-memmap2 = "0.9"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 usdcam = { version = "0.2.3", default-features = false }
