@@ -378,14 +378,12 @@ class GlobalPlanner(Resource):
                     # A new path would start from the same old pose.
                     self.cancel_goal(reason="GlobalPlanner: odometry stopped arriving", failed=True)
 
-    def _replan_path(
-        self, reason: str = "Replanning requested", *, expected_plan: int | None = None
-    ) -> None:
+    def _replan_path(self, reason: str = "Replanning requested", *, expected_plan: int) -> None:
         with self._lock:
             # A monitor tick can overlap the controller's stop and its notification.
             if self._local_planner.get_unique_state()[0] == "odometry_lost":
                 return
-            if expected_plan is not None and expected_plan != self._plan_id:
+            if expected_plan != self._plan_id:
                 return
             current_odom = self._current_odom
             current_goal = self._current_goal

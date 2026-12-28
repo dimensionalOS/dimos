@@ -97,7 +97,7 @@ def test_replan_near_the_goal_ignores_the_height_of_the_robot() -> None:
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.52]))
     planner._current_goal = PoseStamped(position=[1.3, 1.0, 0.0])
 
-    planner._replan_path()
+    planner._replan_path(expected_plan=planner._plan_id)
 
     assert planner.is_goal_reached()
 
@@ -157,7 +157,7 @@ def test_replan_near_goal_checks_heading(
     outcomes: list[bool] = []
 
     with planner.goal_reached.subscribe(lambda msg: outcomes.append(msg.data)):
-        planner._replan_path()
+        planner._replan_path(expected_plan=planner._plan_id)
 
     assert planner.is_goal_reached() == arrived
     assert outcomes == [True] * int(arrived)
@@ -563,7 +563,7 @@ def test_goal_remains_active_while_replanning(planner_with_map: GlobalPlanner) -
         planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
         wait_until(lambda: bool(commands) and commands[-1].linear.x > 0.0, timeout=5)
         with planner.cmd_vel.subscribe(hold_stop):
-            retry = pool.submit(planner._replan_path)
+            retry = pool.submit(planner._replan_path, expected_plan=planner._plan_id)
             try:
                 assert stopping.wait(5)
                 assert planner.get_state() == NavigationState.FOLLOWING_PATH
@@ -778,7 +778,7 @@ def test_a_delayed_odometry_stop_does_not_cancel_a_replacement_goal(
         wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0)
 
 
-def _three_ticks(planner: GlobalPlanner) -> Callable[..., bool]:
+def _three_ticks(planner: GlobalPlanner) -> Callable[[float], bool]:
     """A wait for the monitor that ends it, should the check under test never run."""
     ticks = count()
 
@@ -790,36 +790,39 @@ def _three_ticks(planner: GlobalPlanner) -> Callable[..., bool]:
     return wait
 
 
+@pytest.mark.parametrize("new_goal", [False, True], ids=["same goal", "new goal"])
 @pytest.mark.usefixtures("odometry_clock")
-def test_deviation_from_old_path_cannot_complete_new_goal(
-    planner_with_map: GlobalPlanner, mocker: MockerFixture
+def test_deviation_from_old_path_replans_only_its_own_goal(
+    planner_with_map: GlobalPlanner, mocker: MockerFixture, new_goal: bool
 ) -> None:
     planner = planner_with_map
     planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
     planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
     planner.handle_odom(PoseStamped(position=[1.0, 3.0, 0.3]))
-    distance = planner._local_planner.get_distance_to_path
+    measure_distance = planner._local_planner.get_distance_to_path
     deviations: list[float | None] = []
 
-    def replace_after_measurement() -> float | None:
-        deviations.append(distance())
-        # Inside the replan tolerance, but still outside the arrival tolerance.
-        planner.handle_goal_request(PoseStamped(position=[1.4, 3.0, 0.3]))
+    def measure_then_maybe_replace() -> float | None:
+        deviations.append(measure_distance())
+        if new_goal:
+            # Inside the replan tolerance, but still outside the arrival tolerance.
+            planner.handle_goal_request(PoseStamped(position=[1.4, 3.0, 0.3]))
         planner._stop_planner.set()  # Run just this monitor tick.
         return deviations[-1]
 
     mocker.patch.object(
-        planner._local_planner, "get_distance_to_path", side_effect=replace_after_measurement
+        planner._local_planner, "get_distance_to_path", side_effect=measure_then_maybe_replace
     )
     mocker.patch.object(planner._replan_event, "wait", side_effect=_three_ticks(planner))
     paths: list[Path] = []
     with planner.path.subscribe(paths.append):
         planner._thread_entrypoint()
 
-    # The robot was far enough off its old path for a replan.
     assert deviations[0] is not None and deviations[0] > planner._max_path_deviation
     assert not planner.is_goal_reached()
-    assert paths[-1].poses[-1].y == pytest.approx(3.0)
+    assert planner._replan_limiter.get_attempt() == int(not new_goal)
+    end = paths[-1].poses[-1]
+    assert (end.x, end.y) == pytest.approx((1.4, 3.0) if new_goal else (3.0, 1.0), abs=0.1)
     assert planner.get_state() == NavigationState.FOLLOWING_PATH
 
 
@@ -843,10 +846,13 @@ def test_stuck_on_old_path_cannot_complete_new_goal(
         planner._position_tracker, "is_stuck", side_effect=replace_during_check
     )
     mocker.patch.object(planner._replan_event, "wait", side_effect=_three_ticks(planner))
-    planner._thread_entrypoint()
+    paths: list[Path] = []
+    with planner.path.subscribe(paths.append):
+        planner._thread_entrypoint()
 
     check.assert_called_once_with()
     assert not planner.is_goal_reached()
+    assert paths[-1].poses[-1].x == pytest.approx(1.4, abs=0.1)
     assert planner.get_state() == NavigationState.FOLLOWING_PATH
 
 
