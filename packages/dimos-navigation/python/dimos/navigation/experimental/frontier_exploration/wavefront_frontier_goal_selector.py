@@ -19,14 +19,13 @@ This module provides frontier detection and exploration goal selection
 for autonomous navigation using the dimos Costmap and Vector types.
 """
 
-from collections import deque
-from dataclasses import dataclass
-from enum import IntFlag
+import math
 import threading
 from typing import Any
 
 import numpy as np
 from reactivex.disposable import Disposable
+from scipy import ndimage
 
 from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CAP_MOVEMENT
@@ -39,48 +38,17 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.navigation.go2.replanning_a_star.module_spec import ExplorationPlannerSpec
 from dimos.navigation.spec import cancel_goal
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.transform_utils import get_distance
 
 logger = setup_logger()
 
-
-class PointClassification(IntFlag):
-    """Point classification flags for frontier detection algorithm."""
-
-    NoInformation = 0
-    MapOpen = 1
-    MapClosed = 2
-    FrontierOpen = 4
-    FrontierClosed = 8
-
-
-@dataclass
-class GridPoint:
-    """Represents a point in the grid map with classification."""
-
-    x: int
-    y: int
-    classification: int = PointClassification.NoInformation
-
-
-class FrontierCache:
-    """Cache for grid points to avoid duplicate point creation."""
-
-    def __init__(self) -> None:
-        self.points = {}  # type: ignore[var-annotated]
-
-    def get_point(self, x: int, y: int) -> GridPoint:
-        """Get or create a grid point at the given coordinates."""
-        key = (x, y)
-        if key not in self.points:
-            self.points[key] = GridPoint(x, y)
-        return self.points[key]  # type: ignore[no-any-return]
-
-    def clear(self) -> None:
-        """Clear the point cache."""
-        self.points.clear()
+_FRONTIER_CLEARANCE = 0.25
+_MIN_PASSAGE_WIDTH = 0.36
+_RETRY_RADIUS = 0.5
+_MAX_RETRIES = 3
 
 
 class WavefrontConfig(ModuleConfig):
@@ -99,7 +67,7 @@ class WavefrontFrontierExplorer(Module):
     Wavefront frontier exploration algorithm implementation.
 
     This class encapsulates the frontier detection and exploration goal selection
-    functionality using the wavefront algorithm with BFS exploration.
+    functionality using a wavefront over traversable cells.
 
     Inputs:
         - costmap: Current costmap for frontier detection
@@ -110,6 +78,7 @@ class WavefrontFrontierExplorer(Module):
     """
 
     config: WavefrontConfig
+    _planner: ExplorationPlannerSpec | None = None
 
     # LCM inputs
     global_costmap: In[OccupancyGrid]
@@ -134,10 +103,12 @@ class WavefrontFrontierExplorer(Module):
             num_no_gain_attempts: Maximum number of consecutive attempts with no information gain
         """
         super().__init__(**kwargs)
-        self._cache = FrontierCache()
-        self.explored_goals = []  # type: ignore[var-annotated]  # list of explored goals
+        self.explored_goals: list[Vector3] = []
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # current exploration direction
-        self.last_costmap = None  # store last costmap for information comparison
+        self.last_costmap: OccupancyGrid | None = None
+        self._failures: dict[tuple[float, float], int] = {}
+        self._arrived = False
+        self._blocked = False
         self.no_gain_counter = 0  # track consecutive no-gain attempts
 
         # Latest data
@@ -194,8 +165,11 @@ class WavefrontFrontierExplorer(Module):
 
     def _on_goal_reached(self, msg: Bool) -> None:
         """Handle goal reached messages."""
-        if msg.data:
-            self.goal_reached_event.set()
+        # Without the planner's cancellation guard a negative reply is ambiguous.
+        if not msg.data and self._planner is None:
+            self.stop_event.set()
+        self._arrived = bool(msg.data)
+        self.goal_reached_event.set()
 
     def _on_explore_cmd(self, msg: Bool) -> None:
         """Handle exploration command messages."""
@@ -229,205 +203,115 @@ class WavefrontFrontierExplorer(Module):
         obstacle_count = np.sum(costmap.grid >= self.config.occupancy_threshold)
         return int(free_count + obstacle_count)
 
-    def _get_neighbors(self, point: GridPoint, costmap: OccupancyGrid) -> list[GridPoint]:
-        """Get valid neighboring points for a given grid point."""
-        neighbors = []
-
-        # 8-connected neighbors
-        for dx in [-1, 0, 1]:
-            for dy in [-1, 0, 1]:
-                if dx == 0 and dy == 0:
-                    continue
-
-                nx, ny = point.x + dx, point.y + dy
-
-                # Check bounds
-                if 0 <= nx < costmap.width and 0 <= ny < costmap.height:
-                    neighbors.append(self._cache.get_point(nx, ny))
-
-        return neighbors
-
-    def _is_frontier_point(self, point: GridPoint, costmap: OccupancyGrid) -> bool:
-        """
-        Check if a point is a frontier point.
-        A frontier point is an unknown cell adjacent to at least one free cell
-        and not adjacent to any occupied cells.
-        """
-        # Point must be unknown
-        cost = costmap.grid[point.y, point.x]
-        if cost != CostValues.UNKNOWN:
-            return False
-
-        has_free = False
-
-        for neighbor in self._get_neighbors(point, costmap):
-            neighbor_cost = costmap.grid[neighbor.y, neighbor.x]
-
-            # If adjacent to occupied space, not a frontier
-            if neighbor_cost > self.config.occupancy_threshold:
-                return False
-
-            # Check if adjacent to free space
-            if neighbor_cost == CostValues.FREE:
-                has_free = True
-
-        return has_free
-
-    def _find_free_space(
-        self, start_x: int, start_y: int, costmap: OccupancyGrid
-    ) -> tuple[int, int]:
-        """
-        Find the nearest free space point using BFS from the starting position.
-        """
-        queue = deque([self._cache.get_point(start_x, start_y)])
-        visited = set()
-
-        while queue:
-            point = queue.popleft()
-
-            if (point.x, point.y) in visited:
-                continue
-            visited.add((point.x, point.y))
-
-            # Check if this point is free space
-            if costmap.grid[point.y, point.x] == CostValues.FREE:
-                return (point.x, point.y)
-
-            # Add neighbors to search
-            for neighbor in self._get_neighbors(point, costmap):
-                if (neighbor.x, neighbor.y) not in visited:
-                    queue.append(neighbor)
-
-        # If no free space found, return original position
-        return (start_x, start_y)
-
-    def _compute_centroid(self, frontier_points: list[Vector3]) -> Vector3:
-        """Compute the centroid of a list of frontier points."""
-        if not frontier_points:
-            return Vector3(0.0, 0.0, 0.0)
-
-        # Vectorized approach using numpy
-        points_array = np.array([[point.x, point.y] for point in frontier_points])
-        centroid = np.mean(points_array, axis=0)
-
-        return Vector3(centroid[0], centroid[1], 0.0)
+    @staticmethod
+    def _unknown_cells(costmap: OccupancyGrid, x: int, y: int, radius: int) -> int:
+        window = costmap.grid[
+            max(0, y - radius) : y + radius + 1, max(0, x - radius) : x + radius + 1
+        ]
+        return int(np.count_nonzero(window == CostValues.UNKNOWN))
 
     def detect_frontiers(self, robot_pose: Vector3, costmap: OccupancyGrid) -> list[Vector3]:
-        """
-        Main frontier detection algorithm using wavefront exploration.
-
-        Args:
-            robot_pose: Current robot position in world coordinates
-            costmap: Costmap for frontier detection
-
-        Returns:
-            List of frontier centroids in world coordinates
-        """
-        self._cache.clear()
-
-        # Convert robot pose to grid coordinates
-        grid_pos = costmap.world_to_grid(robot_pose)
-        grid_x, grid_y = int(grid_pos.x), int(grid_pos.y)
-
-        # Find nearest free space to start exploration
-        free_x, free_y = self._find_free_space(grid_x, grid_y, costmap)
-        start_point = self._cache.get_point(free_x, free_y)
-        start_point.classification = PointClassification.MapOpen
-
-        # Main exploration queue - explore ALL reachable free space
-        map_queue = deque([start_point])
-        frontiers = []
-        frontier_sizes = []
-
-        points_checked = 0
-        frontier_candidates = 0
-
-        while map_queue:
-            current_point = map_queue.popleft()
-            points_checked += 1
-
-            # Skip if already processed
-            if current_point.classification & PointClassification.MapClosed:
-                continue
-
-            # Mark as processed
-            current_point.classification |= PointClassification.MapClosed
-
-            # Check if this point starts a new frontier
-            if self._is_frontier_point(current_point, costmap):
-                frontier_candidates += 1
-                current_point.classification |= PointClassification.FrontierOpen
-                frontier_queue = deque([current_point])
-                new_frontier = []
-
-                # Explore this frontier region using BFS
-                while frontier_queue:
-                    frontier_point = frontier_queue.popleft()
-
-                    # Skip if already processed
-                    if frontier_point.classification & PointClassification.FrontierClosed:
-                        continue
-
-                    # If this is still a frontier point, add to current frontier
-                    if self._is_frontier_point(frontier_point, costmap):
-                        new_frontier.append(frontier_point)
-
-                        # Add neighbors to frontier queue
-                        for neighbor in self._get_neighbors(frontier_point, costmap):
-                            if not (
-                                neighbor.classification
-                                & (
-                                    PointClassification.FrontierOpen
-                                    | PointClassification.FrontierClosed
-                                )
-                            ):
-                                neighbor.classification |= PointClassification.FrontierOpen
-                                frontier_queue.append(neighbor)
-
-                    frontier_point.classification |= PointClassification.FrontierClosed
-
-                # Check if we found a large enough frontier
-                # Convert minimum perimeter to minimum number of cells based on resolution
-                min_cells = int(self.config.min_frontier_perimeter / costmap.resolution)
-                if len(new_frontier) >= min_cells:
-                    world_points = []
-                    for point in new_frontier:
-                        world_pos = costmap.grid_to_world(
-                            Vector3(float(point.x), float(point.y), 0.0)
-                        )
-                        world_points.append(world_pos)
-
-                    # Compute centroid in world coordinates (already correctly scaled)
-                    centroid = self._compute_centroid(world_points)
-                    frontiers.append(centroid)  # Store centroid
-                    frontier_sizes.append(len(new_frontier))  # Store frontier size
-
-            # Add ALL neighbors to main exploration queue to explore entire free space
-            for neighbor in self._get_neighbors(current_point, costmap):
-                if not (
-                    neighbor.classification
-                    & (PointClassification.MapOpen | PointClassification.MapClosed)
-                ):
-                    # Check if neighbor is free space or unknown (explorable)
-                    neighbor_cost = costmap.grid[neighbor.y, neighbor.x]
-
-                    # Add free space and unknown space to exploration queue
-                    if neighbor_cost == CostValues.FREE or neighbor_cost == CostValues.UNKNOWN:
-                        neighbor.classification |= PointClassification.MapOpen
-                        map_queue.append(neighbor)
-
-        # Extract just the centroids for ranking
-        frontier_centroids = frontiers
-
-        if not frontier_centroids:
+        """Rank reachable observation points on the known side of each frontier."""
+        robot = costmap.world_to_grid(robot_pose)
+        if not (0 <= robot.x < costmap.width and 0 <= robot.y < costmap.height):
             return []
 
-        # Rank frontiers using original costmap for proper filtering
-        ranked_frontiers = self._rank_frontiers(
-            frontier_centroids, frontier_sizes, robot_pose, costmap
+        start = int(robot.y), int(robot.x)
+        free = costmap.grid == CostValues.FREE
+        if costmap.grid[start] >= self.config.occupancy_threshold:
+            return []
+
+        # Measure the boundary before inflation. A doorway can have a long
+        # enough frontier but just a single safe cell left down the middle.
+        boundary = free & ndimage.binary_dilation(costmap.grid == CostValues.UNKNOWN)
+        labels, count = ndimage.label(boundary, structure=np.ones((3, 3), dtype=bool))
+        if not count:
+            return []
+
+        # Match the planner's 10% travel margin. A stop needs more room
+        # than passing through a doorway.
+        travel_width = max(self.config.g.robot_width * 1.1, _MIN_PASSAGE_WIDTH)
+        inflated = simple_inflate(costmap, travel_width / 2)
+        seed = np.zeros_like(free)
+        seed[start] = True
+        safe = inflated.grid == CostValues.FREE
+        cells = int(np.ceil(max(_FRONTIER_CLEARANCE, travel_width / 2) / costmap.resolution))
+        if not safe[start]:
+            # A newly observed wall can inflate over the robot. Allow it to
+            # step out of that margin, but never flood through an observed wall.
+            mask = free if free[start] else costmap.grid < self.config.occupancy_threshold
+            seed = ndimage.binary_dilation(seed, mask=mask, iterations=cells) & safe
+        reachable = ndimage.binary_propagation(seed, mask=safe)
+
+        # Match the planner's turning clearance at stops, not in transit.
+        turning = simple_inflate(costmap, self.config.g.robot_rotation_diameter / 2)
+        interior = reachable & (turning.grid == CostValues.FREE)
+        interior &= ndimage.distance_transform_edt(free) > cells
+        if not interior.any():
+            return []
+        closest = ndimage.distance_transform_edt(
+            ~interior, return_distances=False, return_indices=True
         )
 
-        return ranked_frontiers
+        # Avoid crossing the flat for a small blind spot. Estimate how much
+        # could be revealed in a lookahead-sized window. Always allow
+        # retries, and keep small alternatives after a blocked drive.
+        lookahead = max(self.config.lookahead_distance, costmap.resolution)
+        extent = math.ceil(lookahead / (2 * costmap.resolution))
+        # Cap the required gain at a quarter of the local window on large maps.
+        needed = min(
+            self.config.info_gain_threshold * self._count_costmap_information(costmap),
+            extent**2,
+        )
+        frontiers = []
+        sizes = []
+        for label, region in enumerate(ndimage.find_objects(labels), start=1):
+            edge = labels[region] == label
+            size = int(edge.sum())
+            if size * costmap.resolution < self.config.min_frontier_perimeter:
+                continue
+
+            # The centroid of a ring can be the robot itself. Choose an actual
+            # reachable edge cell nearest the centroid, never the mean position.
+            candidates = np.argwhere(edge & reachable[region])
+            if not len(candidates):
+                continue
+            center = np.argwhere(edge).mean(axis=0)
+            nearest = np.square(candidates - center).sum(axis=1).argmin()
+            y, x = candidates[nearest]
+            row, col = closest[:, y + region[0].start, x + region[1].start]
+            goal = costmap.grid_to_world((col + 0.5, row + 0.5))
+            # Prefer different reachable viewpoints along the same edge on retries.
+            site = self._site(goal)
+            failures = self._failures.get(site, 0)
+            if failures in (1, 2):
+                rows, cols = closest[
+                    :, candidates[:, 0] + region[0].start, candidates[:, 1] + region[1].start
+                ]
+                anchor = costmap.world_to_grid(Vector3(*site, 0))
+                nearby = np.flatnonzero(
+                    np.hypot(rows + 0.5 - anchor.y, cols + 0.5 - anchor.x) * costmap.resolution
+                    <= _RETRY_RADIUS
+                )
+                if nearby.size:
+                    index = nearby[0 if failures == 1 else -1]
+                    alternate = costmap.grid_to_world((cols[index] + 0.5, rows[index] + 0.5))
+                    if (
+                        self._site(alternate) == site
+                        and get_distance(alternate, robot_pose) >= _FRONTIER_CLEARANCE
+                    ):
+                        goal = alternate
+            distance = get_distance(goal, robot_pose)
+            if distance < _FRONTIER_CLEARANCE:
+                continue
+            if not failures and not self._blocked:
+                unknown = self._unknown_cells(costmap, int(col), int(row), extent)
+                if unknown < needed * min(1.0, distance / lookahead):
+                    continue
+            frontiers.append(goal)
+            sizes.append(size)
+
+        return self._rank_frontiers(frontiers, sizes, robot_pose, inflated)
 
     def _update_exploration_direction(
         self, robot_pose: Vector3, goal_pose: Vector3 | None = None
@@ -575,7 +459,10 @@ class WavefrontFrontierExplorer(Module):
             + 0.05 * momentum_score  # 5% direction momentum
         )
 
-        return total_score
+        # A long trip through several rooms is more likely to time out.
+        return total_score / (
+            1 + robot_distance / max(self.config.lookahead_distance, costmap.resolution)
+        )
 
     def _rank_frontiers(
         self,
@@ -621,71 +508,62 @@ class WavefrontFrontierExplorer(Module):
         # Extract just the frontiers (remove scores) and return as list
         return [frontier for frontier, _ in valid_frontiers]
 
+    def _site(self, goal: Vector3) -> tuple[float, float]:
+        # A boundary can shift by several cells while the robot approaches.
+        xy = (goal.x, goal.y)
+        for site in self._failures:
+            if math.dist(xy, site) <= _RETRY_RADIUS + 1e-9:
+                return site
+        return xy
+
     def get_exploration_goal(self, robot_pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
-        """
-        Get the single best exploration goal using comprehensive frontier scoring.
-
-        Args:
-            robot_pose: Current robot position in world coordinates
-            costmap: Costmap for additional analysis
-
-        Returns:
-            Single best frontier goal in world coordinates, or None if no suitable frontiers found
-        """
-        # Check if we should compare costmaps for information gain
-        if len(self.explored_goals) > 5 and self.last_costmap is not None:
-            current_info = self._count_costmap_information(costmap)
-            last_info = self._count_costmap_information(self.last_costmap)
-
-            # Check if information increase meets minimum percentage threshold
-            if last_info > 0:  # Avoid division by zero
-                info_increase_percent = (current_info - last_info) / last_info
-                if info_increase_percent < self.config.info_gain_threshold:
-                    logger.info(
-                        f"Information increase ({info_increase_percent:.2f}) below threshold ({self.config.info_gain_threshold:.2f})"
-                    )
-                    logger.info(
-                        f"Current information: {current_info}, Last information: {last_info}"
-                    )
-                    self.no_gain_counter += 1
-                    if self.no_gain_counter >= self.config.num_no_gain_attempts:
-                        logger.info(
-                            f"No information gain for {self.no_gain_counter} consecutive attempts"
-                        )
-                        self.no_gain_counter = 0  # Reset counter when stopping due to no gain
-                        with self._goal_lock:
-                            if not self.stop_event.is_set() and self._is_current_run():
-                                self.stop_exploration()
-                        return None
-                else:
-                    self.no_gain_counter = 0
-
-        # Always detect new frontiers to get most up-to-date information
-        # The new algorithm filters out explored areas and returns only the best frontier
+        """Try other places first, then retry failed drives in order of attempt count."""
         frontiers = self.detect_frontiers(robot_pose, costmap)
+        # The same narrow passage can put a goal far behind its frontier.
+        active = {self._site(goal) for goal in frontiers}
+        radius = math.ceil(_RETRY_RADIUS / costmap.resolution)
+        for site in list(self._failures):
+            goal = Vector3(*site, 0)
+            cell = costmap.world_to_grid(goal)
+            x, y = int(cell.x), int(cell.y)
+            if not (0 <= cell.x < costmap.width and 0 <= cell.y < costmap.height):
+                continue
+            if site not in active and not self._unknown_cells(costmap, x, y, radius):
+                self.mark_explored_goal(goal)
+                del self._failures[site]
 
-        if not frontiers:
-            # Store current costmap before returning
-            self.last_costmap = costmap  # type: ignore[assignment]
-            self.reset_exploration_session()
-            return None
+        def attempts(goal: Vector3) -> int:
+            return self._failures.get(self._site(goal), 0)
 
-        # Update exploration direction based on best goal selection
-        if frontiers:
-            self._update_exploration_direction(robot_pose, frontiers[0])
-
-            # Store the selected goal as explored
-            selected_goal = frontiers[0]
-            self.mark_explored_goal(selected_goal)
-
-            # Store current costmap for next comparison
-            self.last_costmap = costmap  # type: ignore[assignment]
-
-            return selected_goal
-
-        # Store current costmap before returning
-        self.last_costmap = costmap  # type: ignore[assignment]
+        for goal in sorted(frontiers, key=attempts):
+            failures = attempts(goal)
+            if failures > _MAX_RETRIES:
+                continue
+            if (
+                not failures
+                and self.no_gain_counter >= self.config.num_no_gain_attempts
+                and self._compute_distance_to_explored_goals(goal) <= _FRONTIER_CLEARANCE
+            ):
+                continue
+            self._update_exploration_direction(robot_pose, goal)
+            return goal
         return None
+
+    def _record_drive(self, goal: Vector3, arrived: bool) -> None:
+        site = self._site(goal)
+        if not arrived:
+            self._failures[site] = self._failures.get(site, 0) + 1
+            return
+        self._failures.pop(site, None)
+        self.mark_explored_goal(goal)
+        if self.latest_costmap is None or self.last_costmap is None:
+            return
+        previous = self._count_costmap_information(self.last_costmap)
+        current = self._count_costmap_information(self.latest_costmap)
+        if current <= previous or current < previous * (1 + self.config.info_gain_threshold):
+            self.no_gain_counter += 1
+        else:
+            self.no_gain_counter = 0
 
     def mark_explored_goal(self, goal: Vector3) -> None:
         """Mark a goal as explored."""
@@ -700,9 +578,10 @@ class WavefrontFrontierExplorer(Module):
         """
         self.explored_goals.clear()  # Clear all previously explored goals
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # Reset exploration direction
-        self.last_costmap = None  # Clear last costmap comparison
+        self.last_costmap = None
+        self._failures.clear()
+        self._blocked = False
         self.no_gain_counter = 0  # Reset no-gain attempt counter
-        self._cache.clear()  # Clear frontier point cache
 
         logger.info("Exploration session reset - all state variables cleared")
 
@@ -714,16 +593,17 @@ class WavefrontFrontierExplorer(Module):
         Returns:
             bool: True if exploration started, False if already exploring
         """
-        if self.exploration_active:
-            logger.warning("Exploration already active")
-            return False
-
-        self.exploration_active = True
-
-        # Start exploration thread
-        self.exploration_thread = threading.Thread(target=self._exploration_loop, daemon=True)
-        self.stop_event.clear()
-        self.exploration_thread.start()
+        with self._goal_lock:
+            if self.exploration_active:
+                return False
+            self._generation = (
+                self._planner.exploration_generation() if self._planner is not None else 0
+            )
+            self.reset_exploration_session()
+            self.exploration_active = True
+            self.exploration_thread = threading.Thread(target=self._exploration_loop, daemon=True)
+            self.stop_event.clear()
+            self.exploration_thread.start()
 
         logger.info("Started autonomous frontier exploration")
         return True
@@ -771,6 +651,7 @@ class WavefrontFrontierExplorer(Module):
         finally:
             with self._goal_lock:
                 if self._is_current_run():
+                    self.exploration_active = False
                     self.stop_tool("begin_exploration")
 
     def _run_exploration_loop(self) -> None:
@@ -796,7 +677,7 @@ class WavefrontFrontierExplorer(Module):
             )
 
             # Get exploration goal
-            costmap = simple_inflate(self.latest_costmap, 0.25)
+            costmap = self.latest_costmap
             goal = self.get_exploration_goal(robot_pose, costmap)
 
             if goal:
@@ -807,58 +688,59 @@ class WavefrontFrontierExplorer(Module):
                 goal_msg.position.z = 0.0
                 goal_msg.orientation.w = 1.0  # No rotation
                 goal_msg.frame_id = "world"
-                goal_msg.ts = self.latest_costmap.ts
+                goal_msg.ts = costmap.ts
 
                 with self._goal_lock:
                     # A search can outlive both stop and a subsequent restart.
                     if cancelled():
                         return
+                    generation = self._generation
+                    self.last_costmap = costmap
+                    self.goal_reached_event.clear()
                 # A local subscriber may block. Let stop send the cancel in the meantime.
-                self.goal_request.publish(goal_msg, cancelled=cancelled)
+                if self._planner is None:
+                    self.goal_request.publish(goal_msg, cancelled=cancelled)
+                elif not self._planner.set_exploration_goal(goal_msg, generation):
+                    return
                 with self._goal_lock:
                     if cancelled():
                         return
-                    # An arrival during the send may still be for the previous goal.
-                    self.goal_reached_event.clear()
                 logger.info(f"Published frontier goal: ({goal.x:.2f}, {goal.y:.2f})")
 
                 goals_published += 1
                 consecutive_failures = 0  # Reset failure counter on success
 
-                # Wait for goal to be reached or timeout
-                logger.info("Waiting for goal to be reached...")
-                goal_reached = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
-
-                if cancelled():
-                    return
-                if goal_reached:
-                    logger.info("Goal reached, finding next frontier")
-                else:
-                    logger.warning("Goal timeout after 30 seconds, finding next frontier anyway")
+                answered = self.goal_reached_event.wait(timeout=self.config.goal_timeout)
+                with self._goal_lock:
+                    if cancelled():
+                        return
+                    # Reject a late arrival for another room.
+                    pose = self.latest_odometry
+                    nearby = math.hypot(pose.x - goal.x, pose.y - goal.y) <= _RETRY_RADIUS
+                    self._blocked = answered and not self._arrived
+                    self._record_drive(goal, answered and self._arrived and nearby)
             else:
                 if cancelled():
                     return
                 consecutive_failures += 1
 
-                # Only give up if we've published at least 2 goals AND had many consecutive failures
-                if goals_published >= 2 and consecutive_failures >= max_consecutive_failures:
-                    logger.info(
-                        f"Exploration complete after {goals_published} goals and {consecutive_failures} consecutive failures finding new frontiers"
-                    )
+                # A restart can already have a complete map, even before its first goal.
+                if consecutive_failures >= max_consecutive_failures:
                     with self._goal_lock:
-                        if not cancelled():
-                            self.exploration_active = False
+                        if cancelled():
+                            return
+                        if self._failures:
+                            locations = ", ".join(f"({x:.1f}, {y:.1f})" for x, y in self._failures)
+                            summary = f"Exploration ended. Unreached places: {len(self._failures)} at {locations}."
+                        elif np.any(costmap.grid == CostValues.UNKNOWN):
+                            summary = "Unreached places: 0. Unknown cells remain but no suitable frontier was found."
+                        else:
+                            summary = "Exploration complete. Everything in the map has been seen."
+                        logger.info(summary, goals=goals_published)
+                        self.tool_update("begin_exploration", summary)
+                        self.exploration_active = False
                     break
-                elif goals_published < 2:
-                    logger.info(
-                        f"No frontier found, but only {goals_published} goals published so far. Retrying in 2 seconds..."
-                    )
-                    threading.Event().wait(2.0)
-                else:
-                    logger.info(
-                        f"No frontier found (attempt {consecutive_failures}/{max_consecutive_failures}). Retrying in 2 seconds..."
-                    )
-                    threading.Event().wait(2.0)
+                self.stop_event.wait(2.0)
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def begin_exploration(self) -> str:
@@ -874,7 +756,9 @@ class WavefrontFrontierExplorer(Module):
             started = self.explore()
         if not started:
             return "Exploration skill is already active. Use end_exploration to stop before starting again."
-        return "Started exploration skill. The robot is now moving. Use end_exploration to stop."
+        return (
+            "Exploration started. I will report coverage when it ends. Use end_exploration to stop."
+        )
 
     @skill
     def end_exploration(self) -> str:

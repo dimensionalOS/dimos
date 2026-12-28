@@ -13,13 +13,23 @@
 # limitations under the License.
 
 import asyncio
-from unittest.mock import call
+from collections.abc import Iterator
+from unittest.mock import MagicMock, call
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.navigation.experimental.frontier_exploration.wavefront_frontier_goal_selector import (
+    WavefrontFrontierExplorer,
+)
 from dimos.navigation.experimental.patrolling.module import PatrollingModule
+from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
+from dimos.protocol.rpc.spec import RPCSpec
 
 
 @pytest.fixture
@@ -76,3 +86,184 @@ async def test_stopping_after_failed_start_restores_the_planner(patrol) -> None:
     assert not patrol.is_patrolling()
     assert patrol._planner_spec.set_replanning_enabled.call_args_list == [call(False), call(True)]
     patrol._planner_spec.reset_safe_goal_clearance.assert_called_once_with()
+
+
+class _LocalRPC(MagicMock, RPCSpec):
+    """Keep the explorer's RPC calls in process."""
+
+
+@pytest.fixture
+def explorer(mocker: MockerFixture) -> Iterator[WavefrontFrontierExplorer]:
+    module = WavefrontFrontierExplorer(
+        rpc_transport=_LocalRPC, goal_timeout=0, num_no_gain_attempts=1
+    )
+    mocker.patch.object(module.stop_event, "wait", return_value=False)
+    try:
+        yield module
+    finally:
+        module.stop()
+
+
+def test_explorer_picks_a_reachable_viewpoint_on_a_ring(
+    explorer: WavefrontFrontierExplorer,
+) -> None:
+    costmap = OccupancyGrid(width=61, height=41, resolution=0.1)
+    costmap.grid[12:29, 12:29] = 0
+    costmap.grid[5:36, 36:56] = 0  # A larger patch beyond unknown space.
+    robot = Vector3(2.05, 2.05, 0)
+
+    (goal,) = explorer.detect_frontiers(robot, costmap)
+
+    assert costmap.cell_value(goal) == 0
+    assert robot.distance(goal) == pytest.approx(0.5)
+
+
+def test_explorer_requires_a_passable_door_to_the_frontier(
+    explorer: WavefrontFrontierExplorer,
+) -> None:
+    costmap = OccupancyGrid(width=61, height=41, resolution=0.05)
+    costmap.grid[:, :40] = 0
+    costmap.grid[:, 20] = 100
+    costmap.grid[17:24, 20] = 0
+    robot = Vector3(0.5, 1.0, 0)
+
+    assert not explorer.detect_frontiers(robot, costmap)  # 35 cm
+    costmap.grid[16:25, 20] = 0  # 45 cm
+    (goal,) = explorer.detect_frontiers(robot, costmap)
+    assert goal.x == pytest.approx(1.725)
+
+    costmap.grid[18:23, 8:13] = -1  # Lidar blind spot around the robot.
+    assert explorer.detect_frontiers(robot, costmap)
+
+
+def test_explorer_tries_another_door_before_giving_up(explorer: WavefrontFrontierExplorer) -> None:
+    costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    costmap.grid[:, :19] = 0
+    costmap.grid[:, 19] = 100
+    costmap.grid[5:12, 19] = 0
+    costmap.grid[29:36, 19] = 0
+    robot = Vector3(1, 2, 0)
+
+    first = explorer.get_exploration_goal(robot, costmap)
+    assert first is not None
+    assert not explorer.explored_goals
+    explorer._record_drive(first, arrived=False)
+    second = explorer.get_exploration_goal(robot, costmap)
+
+    assert second is not None
+    assert sorted([first.y, second.y]) == pytest.approx([0.85, 3.25])
+    explorer._record_drive(second, arrived=False)
+    assert not explorer.explored_goals
+    assert explorer.no_gain_counter == 0
+    assert explorer.get_exploration_goal(robot, costmap) is not None
+
+    costmap.grid[:, 20:] = 0  # Both places have since been seen from elsewhere.
+    assert explorer.get_exploration_goal(robot, costmap) is None
+    assert len(explorer.explored_goals) == 2
+
+
+def _finish_run(explorer: WavefrontFrontierExplorer) -> None:
+    assert "report" in explorer.begin_exploration()
+    worker = explorer.exploration_thread
+    assert worker is not None
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert not explorer.is_exploration_active()
+
+
+@pytest.fixture
+def service() -> Iterator[ReplanningAStarPlanner]:
+    module = ReplanningAStarPlanner(rpc_transport=_LocalRPC)
+    yield module
+    module.stop()
+
+
+@pytest.mark.parametrize("reply", ["timeout", "failure", "late-arrival", "cancel"])
+def test_explorer_retries_a_place_from_other_sides_then_reports_it(
+    explorer: WavefrontFrontierExplorer,
+    mocker: MockerFixture,
+    reply: str,
+    service: ReplanningAStarPlanner,
+) -> None:
+    costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    costmap.grid[:, :20] = 0
+    explorer.latest_costmap = costmap
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    goals: list[PoseStamped] = []
+    stream = mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+
+    explorer._planner = service
+    planner = service._planner
+    planner.goal_reached.subscribe(explorer._on_goal_reached)
+
+    def drive(_plan: int, goal: PoseStamped, _odom: PoseStamped | None) -> None:
+        goals.append(goal)
+        if reply != "timeout":
+            planner.cancel_goal(arrived=reply == "late-arrival", failed=reply == "failure")
+
+    mocker.patch.object(planner, "_plan_path", side_effect=drive)
+    for _ in range(2):
+        goals.clear()
+        _finish_run(explorer)
+        if reply == "cancel":
+            assert len(goals) == 1  # Only the next explicit start can issue another goal.
+            continue
+        assert len(goals) == 4
+        assert min(goals[1].y, goals[2].y) < goals[0].y < max(goals[1].y, goals[2].y)
+        assert not explorer.explored_goals
+        assert explorer.no_gain_counter == 0
+        stream.assert_called_with("begin_exploration")
+        summary = stream.return_value.send.call_args.args[0]
+        assert "Unreached places: 1 at (" in summary
+        assert stream.return_value.method_calls[-2:] == [call.send(summary), call.stop()]
+
+    generation = service.exploration_generation()
+    service.cancel_goal()  # Stop between drives, while an old request is in flight.
+    stale = goals[0]
+    goals.clear()
+    assert not service.set_exploration_goal(stale, generation)
+    assert not goals
+    costmap.grid[:] = 0
+    _finish_run(explorer)
+    assert not goals
+    assert "Everything" in stream.return_value.send.call_args.args[0]
+
+
+def test_explorer_accepts_arrival_during_publish(
+    explorer: WavefrontFrontierExplorer, mocker: MockerFixture
+) -> None:
+    costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    costmap.grid[:, :20] = 0
+    explorer.latest_costmap = costmap
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    stream = mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+
+    def drive(goal: PoseStamped) -> None:
+        explorer.latest_odometry = goal
+        explorer._on_goal_reached(Bool(True))
+
+    explorer.goal_request.subscribe(drive)
+    _finish_run(explorer)
+    assert len(explorer.explored_goals) == 1
+    assert explorer.no_gain_counter == 1
+    assert "Unknown cells remain" in stream.return_value.send.call_args.args[0]
+
+
+@pytest.mark.parametrize("width", [10, 12], ids=["bounded_retries", "safe_turn"])
+def test_explorer_in_a_narrow_passage(
+    explorer: WavefrontFrontierExplorer, service: ReplanningAStarPlanner, width: int
+) -> None:
+    cm = OccupancyGrid(width=110, height=80, resolution=0.05)
+    cm.grid[:, :40] = 0
+    cm.grid[:, 40:56] = 100
+    cm.grid[30 : 30 + width, 40:56] = 0
+    robot = Vector3(0.55, 1.8, 0)
+    planner = service._planner
+    planner.handle_global_costmap(cm)
+    for _ in range(4):
+        goal = explorer.get_exploration_goal(robot, cm)
+        assert goal is not None
+        safe = planner._find_safe_goal(goal)
+        assert safe is not None and safe.distance(goal) <= 0.5
+        explorer._record_drive(goal, arrived=False)
+    assert explorer.get_exploration_goal(robot, cm) is None

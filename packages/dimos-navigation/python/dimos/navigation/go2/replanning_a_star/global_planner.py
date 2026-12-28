@@ -93,6 +93,7 @@ class GlobalPlanner(Resource):
         nerf_speed: float = 1.0,
         simulation: bool = False,
     ) -> None:
+        self.cancel_generation = time.monotonic_ns()
         self.path = Subject()
         self.goal_reached = Subject()
 
@@ -156,13 +157,17 @@ class GlobalPlanner(Resource):
         self._navigation_map.update(msg)
         self._navigation_map_near.update(msg)
 
-    def handle_goal_request(self, goal: PoseStamped) -> None:
+    def handle_goal_request(self, goal: PoseStamped, *, generation: int | None = None) -> None:
         # dimos.navigation.spec.cancel_goal encodes cancellation as a NaN position.
         if all(math.isnan(value) for value in (goal.x, goal.y, goal.z)):
             self.cancel_goal()
             return
-        logger.info("Got new goal", goal=str(goal))
         with self._lock:
+            # Check under the same lock that accepts the goal, even if a
+            # cancellation arrived while the explorer was choosing or sending it.
+            if generation is not None and generation != self.cancel_generation:
+                return
+            logger.info("Got new goal", goal=str(goal))
             self._current_goal = goal
             self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
@@ -187,6 +192,8 @@ class GlobalPlanner(Resource):
     ) -> None:
         """Stop motion, retaining whether the goal failed or was externally cancelled."""
         with self._lock:
+            if not (arrived or failed or but_will_try_again):
+                self.cancel_generation += 1  # Invalidate exploration even between drives.
             # Claim the terminal outcome once, even while the local controller
             # is still stopping. Later stop requests must preserve its reason.
             if self._current_goal is None:
