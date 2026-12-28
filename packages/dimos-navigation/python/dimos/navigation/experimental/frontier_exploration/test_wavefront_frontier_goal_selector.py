@@ -384,8 +384,14 @@ def test_unreached_places_are_retried_then_reported(
 
 @pytest.mark.parametrize(
     ("columns", "goes_on"),
-    [((16, 16, 20), True), ((16, 18, 20), True), ((16, 16, 16), False), ((20, 16, 20), False)],
-    ids=["new-floor", "small-steps-add-up", "only-new-walls", "the-same-floor-again"],
+    [
+        ((16, 16, 20), True),
+        ((16, 18, 20), True),
+        ((16, 18, 19, 19), False),
+        ((16, 16, 16), False),
+        ((20, 16, 16, 20), False),
+    ],
+    ids=["new-floor", "small-steps", "too-little-lately", "only-new-walls", "the-same-floor-again"],
 )
 def test_only_new_floor_keeps_exploration_going(
     rig: Rig, mocker: MockerFixture, columns: tuple[int, ...], goes_on: bool
@@ -394,7 +400,7 @@ def test_only_new_floor_keeps_exploration_going(
     mocker.patch.object(explorer.config, "num_no_gain_attempts", 2)
     for drive, seen_columns in enumerate(columns):
         costmap = seen(seen_columns)
-        costmap.grid[:, 41 - 10 * drive :] = 100
+        costmap.grid[:, 41 - 5 * drive :] = 100
         explorer._record_drive(Vector3(1, 1, 0), True, costmap)
     goal = explorer.get_exploration_goal(Vector3(0.5, 2.05, 0), seen(20))
     assert (goal is not None) == goes_on

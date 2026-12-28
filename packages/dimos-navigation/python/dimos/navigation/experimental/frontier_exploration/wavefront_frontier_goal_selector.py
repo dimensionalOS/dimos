@@ -108,8 +108,7 @@ class WavefrontFrontierExplorer(Module):
         super().__init__(**kwargs)
         self.explored_goals: list[Vector3] = []  # goals the robot has reached
         self.failed_goals: list[Vector3] = []  # goals it hasn't, once per failed drive
-        self._most_floor = 0.0  # square meters
-        self._no_gain_in_a_row = 0
+        self._most_floor = [0.0]  # so far, after each drive, in square meters
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # current exploration direction
 
         # Latest data
@@ -458,7 +457,9 @@ class WavefrontFrontierExplorer(Module):
 
     def get_exploration_goal(self, robot_pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
         """Pick the best place among those with the fewest failed drives, or None if it's over."""
-        if self._no_gain_in_a_row >= self.config.num_no_gain_attempts:
+        # Only new floor keeps a run going. So it ends in any finite building.
+        before = self._most_floor[: -self.config.num_no_gain_attempts]
+        if before and self._most_floor[-1] < before[-1] + _NEW_FLOOR:
             return None
         frontiers = self.detect_frontiers(robot_pose, costmap)
         if not frontiers:
@@ -474,12 +475,8 @@ class WavefrontFrontierExplorer(Module):
         else:
             self.failed_goals.append(goal)
 
-        # Only new floor keeps a run going. So it ends in any finite building.
         floor = np.count_nonzero(costmap.grid == CostValues.FREE) * costmap.resolution**2
-        self._no_gain_in_a_row += 1
-        if floor >= self._most_floor + _NEW_FLOOR:
-            self._no_gain_in_a_row = 0
-            self._most_floor = floor
+        self._most_floor.append(max(self._most_floor[-1], floor))
 
     def mark_explored_goal(self, goal: Vector3) -> None:
         """Mark a goal as explored."""
@@ -494,8 +491,7 @@ class WavefrontFrontierExplorer(Module):
         """
         self.explored_goals = []
         self.failed_goals = []
-        self._most_floor = 0.0
-        self._no_gain_in_a_row = 0
+        self._most_floor = [0.0]
         self.exploration_direction = Vector3(0.0, 0.0, 0.0)  # Reset exploration direction
 
         logger.info("Exploration session reset - all state variables cleared")
