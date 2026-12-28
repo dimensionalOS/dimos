@@ -93,8 +93,8 @@ class MappingConfig:
     step_deg: float = 1.0
     elevation_deg: tuple[float, float] = (-60.0, 60.0)
     range_m: float = AIRY_DIM_RANGE_M
-    # One point kept per voxel of this size (m), finer than relocalization's 0.2 m live map.
-    voxel_m: float = 0.1
+    # One point kept per voxel of the nav stack's map, on its grid: 0.1 m points binned into its 0.08 m cells left empty columns and doubled cells on slopes, which the MLS planner read as edges.
+    voxel_m: float = constants.VOXEL_SIZE_M
 
 
 def walk_viewpoints(
