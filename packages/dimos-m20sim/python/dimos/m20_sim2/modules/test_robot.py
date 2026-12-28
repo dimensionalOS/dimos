@@ -30,7 +30,9 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
-STAND_HEIGHT = M20_STAND_HEIGHT + M20BodyConfig().settle_m
+# Read off the field, not a built config: building one makes its USD, at collection.
+SETTLE_M = M20BodyConfig.model_fields["settle_m"].default
+STAND_HEIGHT = M20_STAND_HEIGHT + SETTLE_M
 
 
 def test_the_body_stands_with_a_mount_per_device():
@@ -49,7 +51,7 @@ def test_the_body_stands_with_a_mount_per_device():
 def test_its_physics_needs_no_textured_look():
     usd = M20BodyConfig().usd
     assert M20_LOOK not in usd.usd
-    assert usd == m20_sim_usd(False, M20BodyConfig().settle_m)
+    assert usd == m20_sim_usd(False, SETTLE_M)
 
 
 def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
@@ -60,7 +62,7 @@ def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
         assert "RobotCameras=off" in str(error)
         return
     assert M20_LOOK in usd.usd
-    assert usd == m20_sim_usd(True, M20BodyConfig().settle_m)
+    assert usd == m20_sim_usd(True, SETTLE_M)
 
 
 def test_its_legs_start_in_the_standing_pose():
