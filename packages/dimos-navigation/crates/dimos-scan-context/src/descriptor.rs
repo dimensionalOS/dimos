@@ -104,11 +104,11 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
     let height_offset = config.lidar_height_m as f32;
 
     for point in points {
-        let x = point[0] as f64;
-        let y = point[1] as f64;
-        let z = point[2];
+        let point_x = point[0] as f64;
+        let point_y = point[1] as f64;
+        let point_z = point[2];
 
-        let range = (x * x + y * y).sqrt();
+        let range = (point_x * point_x + point_y * point_y).sqrt();
         // a point at the sensor has no azimuth (a no-return)
         if range >= config.max_range_m || range <= 0.0 {
             continue;
@@ -119,7 +119,7 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
             continue;
         }
 
-        let mut azimuth = y.atan2(x);
+        let mut azimuth = point_y.atan2(point_x);
         if azimuth < 0.0 {
             azimuth += 2.0 * PI;
         }
@@ -131,7 +131,7 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
             sector = config.n_sectors as i64 - 1;
         }
 
-        let shifted_z = z + height_offset;
+        let shifted_z = point_z + height_offset;
         // clipped to >= 0 so 0 stays "no point"
         let cell_value = if shifted_z > 0.0 { shifted_z } else { 0.0 };
         let cell = descriptor.at_mut(ring as usize, sector as usize);
@@ -162,10 +162,10 @@ pub fn make_ring_key(descriptor: &Descriptor) -> RingKey {
     if descriptor.n_sectors == 0 {
         return key;
     }
-    for (i, slot) in key.iter_mut().enumerate() {
+    for (ring, slot) in key.iter_mut().enumerate() {
         let mut sum = 0.0f32;
-        for j in 0..descriptor.n_sectors {
-            sum += descriptor.at(i, j);
+        for sector in 0..descriptor.n_sectors {
+            sum += descriptor.at(ring, sector);
         }
         *slot = sum / descriptor.n_sectors as f32;
     }
@@ -184,15 +184,15 @@ pub fn column_cosine_distance(query: &Descriptor, candidate: &Descriptor, shift:
 
     let mut total = 0.0f32;
     let mut valid_cols = 0usize;
-    for j in 0..cols {
-        let shifted_j = (((j + shift) % cols + cols) % cols) as usize;
-        let column = j as usize;
+    for sector in 0..cols {
+        let shifted_sector = (((sector + shift) % cols + cols) % cols) as usize;
+        let column = sector as usize;
         let mut dot = 0.0f32;
         let mut query_sq = 0.0f32;
         let mut candidate_sq = 0.0f32;
-        for i in 0..query.n_rings {
-            let query_bin = query.at(i, column);
-            let candidate_bin = candidate.at(i, shifted_j);
+        for row in 0..query.n_rings {
+            let query_bin = query.at(row, column);
+            let candidate_bin = candidate.at(row, shifted_sector);
             dot += query_bin * candidate_bin;
             query_sq += query_bin * query_bin;
             candidate_sq += candidate_bin * candidate_bin;
@@ -251,10 +251,10 @@ impl PreparedDescriptor {
         let (rings, sectors) = (descriptor.n_rings, descriptor.n_sectors);
         // each column's norm, summed over rings in order (as `column_cosine_distance` sums it)
         let column_norms: Vec<f32> = (0..sectors)
-            .map(|j| {
+            .map(|sector| {
                 let mut sq = 0.0f32;
-                for i in 0..rings {
-                    let value = descriptor.at(i, j);
+                for row in 0..rings {
+                    let value = descriptor.at(row, sector);
                     sq += value * value;
                 }
                 sq.sqrt()
@@ -264,10 +264,10 @@ impl PreparedDescriptor {
         let doubled_stride = sectors + stride;
         let mut padded_rows = vec![0.0f32; rings * stride];
         let mut doubled_rows = vec![0.0f32; rings * doubled_stride];
-        for i in 0..rings {
-            let row = &descriptor.data[i * sectors..(i + 1) * sectors];
-            padded_rows[i * stride..i * stride + sectors].copy_from_slice(row);
-            let doubled = &mut doubled_rows[i * doubled_stride..];
+        for row_index in 0..rings {
+            let row = &descriptor.data[row_index * sectors..(row_index + 1) * sectors];
+            padded_rows[row_index * stride..row_index * stride + sectors].copy_from_slice(row);
+            let doubled = &mut doubled_rows[row_index * doubled_stride..];
             doubled[..sectors].copy_from_slice(row);
             doubled[sectors..2 * sectors].copy_from_slice(row);
         }
@@ -302,12 +302,13 @@ impl PreparedDescriptor {
             for (chunk, chunk_dots) in dots.as_chunks_mut::<LANES>().0.iter_mut().enumerate() {
                 let mut sums = [0.0f32; LANES];
                 let j0 = chunk * LANES;
-                for i in 0..rings {
-                    let row: &[f32; LANES] = self.padded_rows[i * self.stride + j0..][..LANES]
+                for row_index in 0..rings {
+                    let row: &[f32; LANES] = self.padded_rows[row_index * self.stride + j0..]
+                        [..LANES]
                         .try_into()
                         .expect("a chunk");
                     let shifted: &[f32; LANES] = candidate.doubled_rows
-                        [i * candidate.doubled_stride + shift + j0..][..LANES]
+                        [row_index * candidate.doubled_stride + shift + j0..][..LANES]
                         .try_into()
                         .expect("a chunk");
                     for lane in 0..LANES {
@@ -368,8 +369,8 @@ pub fn ring_key_distances(query_key: &RingKey, candidates: &[RingKey]) -> Vec<(f
             continue;
         }
         let mut sq = 0.0f32;
-        for (a, b) in key.iter().zip(query_key.iter()) {
-            let difference = a - b;
+        for (candidate_value, query_value) in key.iter().zip(query_key.iter()) {
+            let difference = candidate_value - query_value;
             sq += difference * difference;
         }
         distances.push((sq.sqrt(), idx));
@@ -385,7 +386,7 @@ pub fn order_closest(ranking: &mut [(f32, usize)], from: usize, count: usize) {
     if count == 0 {
         return;
     }
-    let by_distance = |a: &(f32, usize), b: &(f32, usize)| a.0.total_cmp(&b.0);
+    let by_distance = |left: &(f32, usize), right: &(f32, usize)| left.0.total_cmp(&right.0);
     if count < rest.len() {
         rest.select_nth_unstable_by(count - 1, by_distance);
     }

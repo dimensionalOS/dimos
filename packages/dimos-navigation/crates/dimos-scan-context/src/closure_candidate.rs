@@ -55,14 +55,14 @@ pub struct ClosureCandidate {
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
-    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
-        if self.0.len() < n {
+    fn take(&mut self, byte_count: usize) -> io::Result<&[u8]> {
+        if self.0.len() < byte_count {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "ClosureCandidate too short",
             ));
         }
-        let (head, rest) = self.0.split_at(n);
+        let (head, rest) = self.0.split_at(byte_count);
         self.0 = rest;
         Ok(head)
     }
@@ -80,7 +80,7 @@ impl Reader<'_> {
         let length =
             u32::from_be_bytes(self.take(size_of::<u32>())?.try_into().expect("4 bytes")) as usize;
         String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 }
 
@@ -215,16 +215,21 @@ fn candidates_at(
     ts: f64,
 ) -> Vec<ClosureCandidate> {
     let proposal = answer.proposal;
-    let walked_proposal = proposal.and_then(|p| matches.iter().find(|m| m.keyframe == p.keyframe));
+    let walked_proposal = proposal.and_then(|proposed_match| {
+        matches
+            .iter()
+            .find(|candidate_match| candidate_match.keyframe == proposed_match.keyframe)
+    });
     // a proposal the walk didn't reach as a match is sent unwalked, ahead of the matches
     let unwalked = proposal.filter(|_| walked_proposal.is_none());
     let sent: Vec<(Match, bool)> = unwalked
         .iter()
-        .map(|p| (*p, true))
-        .chain(matches.iter().map(|m| {
+        .map(|proposed_match| (*proposed_match, true))
+        .chain(matches.iter().map(|candidate_match| {
             (
-                *m,
-                walked_proposal.is_some_and(|p| p.keyframe == m.keyframe),
+                *candidate_match,
+                walked_proposal
+                    .is_some_and(|walked_match| walked_match.keyframe == candidate_match.keyframe),
             )
         }))
         .collect();
@@ -346,7 +351,7 @@ mod tests {
             match_time: 50.125,
             guess_position: [0.0, 1.0, 2.0],
             guess_orientation_xyzw: [0.0, 0.0, 0.5, 0.75],
-            guess_covariance: std::array::from_fn(|i| i as f64),
+            guess_covariance: std::array::from_fn(|index| index as f64),
             score: 0.9,
             look_alikes: 3,
             distinctiveness: 0.25,
@@ -409,7 +414,7 @@ mod tests {
         let mut bytes = 12.5f64.to_be_bytes().to_vec();
         bytes.extend(2u32.to_be_bytes());
         bytes.extend(b"sc");
-        for value in (0..45).map(|i| i as f64) {
+        for value in (0..45).map(|index| index as f64) {
             bytes.extend(value.to_be_bytes());
         }
         bytes.extend(0.5f64.to_be_bytes());
@@ -446,13 +451,13 @@ mod tests {
             recent_keyframes_skipped: 0,
         };
         let room: Vec<[f32; 3]> = (0..400)
-            .map(|i| {
-                let angle = i as f32 * 0.05;
-                let range = 3.0 + (i % 7) as f32;
+            .map(|point_index| {
+                let angle = point_index as f32 * 0.05;
+                let range = 3.0 + (point_index % 7) as f32;
                 [
                     range * angle.cos(),
                     range * angle.sin(),
-                    (i % 5) as f32 * 0.3,
+                    (point_index % 5) as f32 * 0.3,
                 ]
             })
             .collect();
@@ -469,16 +474,16 @@ mod tests {
             &matches,
             1,
             42.0,
-            |k| premap.time(k),
+            |keyframe| premap.time(keyframe),
             premap.name(),
             config.n_sectors,
             "scan_context",
             0.0,
         );
         assert!(!sent.is_empty());
-        assert!(sent
-            .iter()
-            .all(|c| c.query_time == 42.0 && c.match_time == 7.0 && c.match_map == "v1"));
+        assert!(sent.iter().all(|candidate| candidate.query_time == 42.0
+            && candidate.match_time == 7.0
+            && candidate.match_map == "v1"));
     }
 
     /// Every cosine distance a descriptor gives (multiples of 2^-24 over a column count) comes back from its score.

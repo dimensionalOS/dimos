@@ -37,14 +37,14 @@ fn between(poses: &[(Mat3, Vec3)], from: usize, to: usize, variances: [f64; 6]) 
 /// Max distance (m) of the solve from the odometry chain, and its final cost, once GNC rejected every closure.
 fn rejected_closures(handling: GncBentState) -> (f64, f64) {
     let poses: Vec<(Mat3, Vec3)> = (0..KEYFRAMES)
-        .map(|k| (mat3::identity(), [k as f64, 0.0, 0.0]))
+        .map(|keyframe_index| (mat3::identity(), [keyframe_index as f64, 0.0, 0.0]))
         .collect();
     let odometry: Vec<Edge> = (1..KEYFRAMES)
-        .map(|k| {
+        .map(|keyframe_index| {
             between(
                 &poses,
-                k - 1,
-                k,
+                keyframe_index - 1,
+                keyframe_index,
                 [
                     1e-8,
                     1e-8,
@@ -58,16 +58,23 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
         .collect();
     // three closures far off the odometry: each puts a far end of the walk back at an early keyframe, turned a little
     let closures: Vec<Edge> = (0..3)
-        .map(|i| Edge {
+        .map(|closure_index| Edge {
             translation: [0.0; 3],
-            rotation: mat3::rot_z(0.3 * i as f64),
-            ..between(&poses, i * KEYFRAMES / 6, KEYFRAMES - 1 - 7 * i, [1e-3; 6])
+            rotation: mat3::rot_z(0.3 * closure_index as f64),
+            ..between(
+                &poses,
+                closure_index * KEYFRAMES / 6,
+                KEYFRAMES - 1 - 7 * closure_index,
+                [1e-3; 6],
+            )
         })
         .collect();
     let solution = solve(
-        &poses.iter().map(|p| p.0).collect::<Vec<_>>(),
-        &poses.iter().map(|p| p.1).collect::<Vec<_>>(),
-        &(0..KEYFRAMES).map(|k| k > 0).collect::<Vec<_>>(),
+        &poses.iter().map(|pose| pose.0).collect::<Vec<_>>(),
+        &poses.iter().map(|pose| pose.1).collect::<Vec<_>>(),
+        &(0..KEYFRAMES)
+            .map(|keyframe_index| keyframe_index > 0)
+            .collect::<Vec<_>>(),
         &odometry,
         &closures,
         &SolveConfig {
@@ -96,7 +103,12 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
     );
     assert!(solution.converged);
     let from_odometry = (0..KEYFRAMES)
-        .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &poses[k].1)))
+        .map(|keyframe_index| {
+            mat3::norm(&mat3::sub(
+                &solution.positions[keyframe_index],
+                &poses[keyframe_index].1,
+            ))
+        })
         .fold(0.0, f64::max);
     eprintln!(
         "{handling:?}: {from_odometry} m from the odometry chain, final cost {:e}",

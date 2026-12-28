@@ -111,19 +111,19 @@ def legacy_records(run_output: dict[str, Any], run_dir: Path) -> list[dict[str, 
     rate = run_output["scans_processed"] / run_output["data_duration_s"]
     has_solves = (run_dir / "solve.jsonl").is_file()
     out = [
-        record(kind, r, 1.0)
-        for kind, r in run_output["job_ratios"]
-        if math.isfinite(r) and kind != COUNT and not (kind == "solve" and has_solves)
+        record(kind, ratio, 1.0)
+        for kind, ratio in run_output["job_ratios"]
+        if math.isfinite(ratio) and kind != COUNT and not (kind == "solve" and has_solves)
     ]
     out += [
         record(
             COUNT,
-            d["look_alike_count_s"] * rate,
+            diagnostic["look_alike_count_s"] * rate,
             math.nan,
-            {"place_checks": d["look_alike_place_checks"]},
+            {"place_checks": diagnostic["look_alike_place_checks"]},
         )
-        for d in run_output["closure_diagnostics"]
-        if d.get("look_alike_count_s", 0.0) > 0.0
+        for diagnostic in run_output["closure_diagnostics"]
+        if diagnostic.get("look_alike_count_s", 0.0) > 0.0
     ]
     if has_solves:
         rejected = rounds = 0.0
@@ -156,11 +156,15 @@ def debug_log_records(lines: Iterable[str]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for text in lines:
         try:
-            m = json.loads(text)
+            data = json.loads(text)
         except (json.JSONDecodeError, TypeError):
             continue
-        if m.get("kind") == "timing":
-            out.append(record(m["job"], m["measured_scans"], m["estimate_scans"], m.get("inputs")))
+        if data.get("kind") == "timing":
+            out.append(
+                record(
+                    data["job"], data["measured_scans"], data["estimate_scans"], data.get("inputs")
+                )
+            )
     return out
 
 
@@ -176,8 +180,13 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
                 run_output = json.loads(a_path.read_text())
                 runs[a_path.parent.name] = (
                     [
-                        record(r["job"], r["measured_scans"], r["estimate_scans"], r.get("inputs"))
-                        for r in run_output["timing_records"]
+                        record(
+                            row["job"],
+                            row["measured_scans"],
+                            row["estimate_scans"],
+                            row.get("inputs"),
+                        )
+                        for row in run_output["timing_records"]
                     ]
                     if "timing_records" in run_output
                     else legacy_records(run_output, a_path.parent)
@@ -188,7 +197,9 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
 
             with SqliteStore(path=str(src)) as store:
                 debug_log: Stream[Any] = store.stream("debug_log")
-                runs[src.stem] = debug_log_records(o.data.data for o in debug_log.order_by("ts"))
+                runs[src.stem] = debug_log_records(
+                    message.data.data for message in debug_log.order_by("ts")
+                )
         else:
             runs[src.stem] = debug_log_records(src.read_text().splitlines())
     return {name: recs for name, recs in runs.items() if recs}
@@ -208,36 +219,41 @@ def main() -> None:
     *sources, used, new = [Path(argument) for argument in sys.argv[1:]]
     old = dict(json.loads(used.read_text())["deterministic_config"])
     runs = load_runs(sources)
-    every = [r for recs in runs.values() for r in recs]
+    every = [entry for recs in runs.values() for entry in recs]
 
     # the count's shape: scans per same-place check, non-negative least squares over every count measured
-    counts = [r for r in every if r["job"] == COUNT]
+    counts = [entry for entry in every if entry["job"] == COUNT]
     per_check = old["look_alike_count_scans_per_place_check"]
     # a shape is refit only where the records determine it (more of them than its parameters, full rank); else the file's
-    count_rows = np.array([[r["inputs"]["place_checks"]] for r in counts], float).reshape(-1, 1)
+    count_rows = np.array([[entry["inputs"]["place_checks"]] for entry in counts], float).reshape(
+        -1, 1
+    )
     if len(counts) > 1 and np.linalg.matrix_rank(count_rows) == 1:
-        (per_check,), _ = nnls(count_rows, np.array([r["measured_scans"] for r in counts]))
+        (per_check,), _ = nnls(count_rows, np.array([entry["measured_scans"] for entry in counts]))
         old["look_alike_count_scans_per_place_check"] = per_check
     # the solve's shape: log of each measured solve with closures on log keyframes, closures, rejected, GNC rounds
     solves = [
-        r
-        for r in every
-        if r["job"] == "solve" and r["inputs"].get("closures") and r["measured_scans"] > 0
+        entry
+        for entry in every
+        if entry["job"] == "solve"
+        and entry["inputs"].get("closures")
+        and entry["measured_scans"] > 0
     ]
-    X = np.array(
+    design_matrix = np.array(
         [
             [
                 1.0,
-                math.log(r["inputs"]["keyframes"]),
-                math.log1p(r["inputs"]["closures"]),
-                math.log1p(r["inputs"]["rejected"]),
-                math.log1p(r["inputs"]["rounds"]),
+                math.log(entry["inputs"]["keyframes"]),
+                math.log1p(entry["inputs"]["closures"]),
+                math.log1p(entry["inputs"]["rejected"]),
+                math.log1p(entry["inputs"]["rounds"]),
             ]
-            for r in solves
+            for entry in solves
         ]
     ).reshape(-1, SOLVE_SHAPE_PARAMETERS)
     shape_fit = (
-        len(solves) > SOLVE_SHAPE_PARAMETERS and np.linalg.matrix_rank(X) == SOLVE_SHAPE_PARAMETERS
+        len(solves) > SOLVE_SHAPE_PARAMETERS
+        and np.linalg.matrix_rank(design_matrix) == SOLVE_SHAPE_PARAMETERS
     )
     if shape_fit:
         (
@@ -249,66 +265,75 @@ def main() -> None:
                 old["solve_rounds_power"],
             ),
             *_,
-        ) = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
+        ) = np.linalg.lstsq(
+            design_matrix, np.log([entry["measured_scans"] for entry in solves]), rcond=None
+        )
         old["solve_scans_scale"] = math.exp(ln_scale)
     # the closure-free solve's shape the same way: log measured scans on log keyframes
     closure_free = [
-        r
-        for r in every
-        if r["job"] == "solve"
-        and not r["inputs"].get("closures")
-        and "keyframes" in r["inputs"]
-        and r["measured_scans"] > 0
+        entry
+        for entry in every
+        if entry["job"] == "solve"
+        and not entry["inputs"].get("closures")
+        and "keyframes" in entry["inputs"]
+        and entry["measured_scans"] > 0
     ]
-    X_free = np.array([[1.0, math.log(r["inputs"]["keyframes"])] for r in closure_free]).reshape(
-        -1, CLOSURE_FREE_SHAPE_PARAMETERS
-    )
+    closure_free_design_matrix = np.array(
+        [[1.0, math.log(entry["inputs"]["keyframes"])] for entry in closure_free]
+    ).reshape(-1, CLOSURE_FREE_SHAPE_PARAMETERS)
     free_shape_fit = (
         len(closure_free) > CLOSURE_FREE_SHAPE_PARAMETERS
-        and np.linalg.matrix_rank(X_free) == CLOSURE_FREE_SHAPE_PARAMETERS
+        and np.linalg.matrix_rank(closure_free_design_matrix) == CLOSURE_FREE_SHAPE_PARAMETERS
     )
     if free_shape_fit:
         (ln_free_scale, old["solve_closure_free_keyframe_power"]), *_ = np.linalg.lstsq(
-            X_free, np.log([r["measured_scans"] for r in closure_free]), rcond=None
+            closure_free_design_matrix,
+            np.log([entry["measured_scans"] for entry in closure_free]),
+            rcond=None,
         )
         old["solve_closure_free_scans_scale"] = math.exp(ln_free_scale)
 
-    def ratio(r: dict[str, Any]) -> float:
-        i = r["inputs"]
-        if r["job"] == COUNT:
-            charge = per_check * i["place_checks"]
-        elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
-            charge = solve_estimate(old, i)
-        elif r["job"] == "solve" and "keyframes" in i:
+    def ratio(entry: dict[str, Any]) -> float:
+        job_inputs = entry["inputs"]
+        if entry["job"] == COUNT:
+            charge = per_check * job_inputs["place_checks"]
+        elif entry["job"] == "solve" and job_inputs.get("closures") and "keyframes" in job_inputs:
+            charge = solve_estimate(old, job_inputs)
+        elif entry["job"] == "solve" and "keyframes" in job_inputs:
             charge = float(
                 old["solve_closure_free_scans_scale"]
-                * i["keyframes"] ** old["solve_closure_free_keyframe_power"]
+                * job_inputs["keyframes"] ** old["solve_closure_free_keyframe_power"]
             )
         else:
-            charge = r["estimate_scans"]
-        return r["measured_scans"] / charge if charge > 0 else math.nan
+            charge = entry["estimate_scans"]
+        return entry["measured_scans"] / charge if charge > 0 else math.nan
 
-    ratios: dict[str, dict[str, list[float]]] = {m: {g: [] for g in GROUPS} for m in runs}
-    for m, recs in runs.items():
-        for r in recs:
-            x = ratio(r)
-            if r["job"] in GROUPS and math.isfinite(x):
-                ratios[m][r["job"]].append(x)
+    ratios: dict[str, dict[str, list[float]]] = {
+        map_name: {group: [] for group in GROUPS} for map_name in runs
+    }
+    for map_name, recs in runs.items():
+        for entry in recs:
+            ratio_value = ratio(entry)
+            if entry["job"] in GROUPS and math.isfinite(ratio_value):
+                ratios[map_name][entry["job"]].append(ratio_value)
 
-    def fit(maps: list[str], g: str) -> float:
-        with_jobs = [m for m in maps if ratios[m][g]]
+    def fit(maps: list[str], group: str) -> float:
+        with_jobs = [map_name for map_name in maps if ratios[map_name][group]]
         # a LET without measured jobs (none ran, or an older rev logs none) keeps its coefficients
         if not with_jobs:
             return 1.0
-        return scale_for([r for m in with_jobs for r in ratios[m][g]], len(with_jobs))
+        return scale_for(
+            [ratio_value for map_name in with_jobs for ratio_value in ratios[map_name][group]],
+            len(with_jobs),
+        )
 
     maps = list(ratios)
-    scales = {g: fit(maps, g) for g in GROUPS}
+    scales = {group: fit(maps, group) for group in GROUPS}
     fitted = dict(old)
-    for g, fields in GROUPS.items():
-        for f in fields:
-            if f in old:
-                fitted[f] = old[f] * scales[g]
+    for group, fields in GROUPS.items():
+        for field in fields:
+            if field in old:
+                fitted[field] = old[field] * scales[group]
     new.write_text(json.dumps({"deterministic_config": fitted}, indent=2) + "\n")
 
     print(f"{len(runs)} runs, {len(every)} timing records")
@@ -331,35 +356,39 @@ def main() -> None:
     print()
     print("| LET | runs | jobs | median ratio | largest | scale (fit-run overshoots) |")
     print("|---|---|---|---|---|---|")
-    for g in GROUPS:
-        allr = sorted(r for m in maps for r in ratios[m][g])
-        if not allr:
+    for group in GROUPS:
+        all_ratios = sorted(
+            ratio_value for map_name in maps for ratio_value in ratios[map_name][group]
+        )
+        if not all_ratios:
             continue
-        over = sum(1 for r in allr if r > scales[g])
-        runs_with = sum(1 for m in maps if ratios[m][g])
+        over = sum(1 for ratio_value in all_ratios if ratio_value > scales[group])
+        runs_with = sum(1 for map_name in maps if ratios[map_name][group])
         print(
-            f"| {g} | {runs_with} | {len(allr)} | {allr[len(allr) // 2]:.3f} | {allr[-1]:.3f} | x{scales[g]:.3f} ({over}) |"
+            f"| {group} | {runs_with} | {len(all_ratios)} | {all_ratios[len(all_ratios) // 2]:.3f} | {all_ratios[-1]:.3f} | x{scales[group]:.3f} ({over}) |"
         )
     print()
     print("Leave-one-recording-out: each run's overshoots / jobs under the fit from the other runs")
     print("| map | " + " | ".join(GROUPS) + " | total |")
     print("|---|" + "---|" * (len(GROUPS) + 1))
-    totals = {g: [0, 0] for g in GROUPS}
-    for m in maps:
-        others = [o for o in maps if o != m]
+    totals = {group: [0, 0] for group in GROUPS}
+    for map_name in maps:
+        others = [other_map_name for other_map_name in maps if other_map_name != map_name]
         cells, total = [], 0
-        for g in GROUPS:
-            sc = fit(others, g)
-            over = sum(1 for r in ratios[m][g] if r > sc)
-            totals[g][0] += over
-            totals[g][1] += len(ratios[m][g])
+        for group in GROUPS:
+            scale = fit(others, group)
+            over = sum(1 for ratio_value in ratios[map_name][group] if ratio_value > scale)
+            totals[group][0] += over
+            totals[group][1] += len(ratios[map_name][group])
             total += over
-            cells.append(f"{over} / {len(ratios[m][g])}")
-        print(f"| {m} | " + " | ".join(cells) + f" | {total} |")
+            cells.append(f"{over} / {len(ratios[map_name][group])}")
+        print(f"| {map_name} | " + " | ".join(cells) + f" | {total} |")
     print(
         "| all | "
-        + " | ".join(f"{o} / {n}" for o, n in totals.values())
-        + f" | {sum(o for o, _ in totals.values())} |"
+        + " | ".join(
+            f"{overshoot_count} / {job_count}" for overshoot_count, job_count in totals.values()
+        )
+        + f" | {sum(overshoot_count for overshoot_count, _ in totals.values())} |"
     )
 
 

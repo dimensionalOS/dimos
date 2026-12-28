@@ -74,9 +74,9 @@ MIN_VARIANCE = 1e-12
 
 def to_gtsam_frame(cov: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     """GSC's residual has translation in the from-frame; GTSAM's between-factor has it in the measurement's frame."""
-    j = np.eye(POSE_DOF)
-    j[3:, 3:] = rotation.T
-    framed: np.ndarray = j @ cov @ j.T
+    jacobian = np.eye(POSE_DOF)
+    jacobian[3:, 3:] = rotation.T
+    framed: np.ndarray = jacobian @ cov @ jacobian.T
     return framed
 
 
@@ -139,8 +139,8 @@ def main() -> None:
         "odometry_error_estimate"
     ]
     odometry = [
-        gtsam.Pose3(gtsam.Rot3(np.reshape(r[:9], (3, 3))), np.array(r[9:]))
-        for r in run_output["keyframe_odometry"]
+        gtsam.Pose3(gtsam.Rot3(np.reshape(row[:9], (3, 3))), np.array(row[9:]))
+        for row in run_output["keyframe_odometry"]
     ]
     closures = run_output["committed_closure_edges"]
     commit_ts = [lat["commit"][1] for lat in run_output["closure_latency"]]
@@ -160,8 +160,8 @@ def main() -> None:
     min_shift, min_turn = config["event_min_shift_m"], config["event_min_turn_rad"]
 
     events = sorted(
-        [(float(t), 0, k) for k, t in enumerate(kf["ts"])]
-        + [(t, 1, i) for i, t in enumerate(commit_ts)]
+        [(float(timestamp), 0, keyframe_index) for keyframe_index, timestamp in enumerate(kf["ts"])]
+        + [(timestamp, 1, closure_index) for closure_index, timestamp in enumerate(commit_ts)]
     )
     isam = gtsam.ISAM2(gtsam.ISAM2Params())
     estimate: Any = None
@@ -177,22 +177,25 @@ def main() -> None:
     weights = [float("nan")] * len(closures)
     shown: list[int | None] = [None] * len(closures)
 
-    def closure_factor(i: int, scale: float) -> Any:
-        c = closures[i]
-        rotation = np.array(c["rotation"])
+    def closure_factor(closure_index: int, scale: float) -> Any:
+        closure = closures[closure_index]
+        rotation = np.array(closure["rotation"])
         noise = gtsam.noiseModel.Gaussian.Covariance(
-            to_gtsam_frame(np.array(c["covariance"]) * scale, rotation)
+            to_gtsam_frame(np.array(closure["covariance"]) * scale, rotation)
         )
-        measured = gtsam.Pose3(gtsam.Rot3(rotation), np.array(c["translation"]))
-        gaussian[i] = noise
+        measured = gtsam.Pose3(gtsam.Rot3(rotation), np.array(closure["translation"]))
+        gaussian[closure_index] = noise
         return gtsam.BetweenFactorPose3(
-            c["target_id"], c["source_id"], measured, gtsam.noiseModel.Robust.Create(kernel, noise)
+            closure["target_id"],
+            closure["source_id"],
+            measured,
+            gtsam.noiseModel.Robust.Create(kernel, noise),
         )
 
-    def weight(i: int) -> float:
+    def weight(closure_index: int) -> float:
         """The kernel's weight at the closure's whitened residual norm (its Mahalanobis distance) now."""
-        f = isam.getFactorsUnsafe().at(factor_index[i])
-        whitened = gaussian[i].whiten(f.unwhitenedError(estimate))
+        factor = isam.getFactorsUnsafe().at(factor_index[closure_index])
+        whitened = gaussian[closure_index].whiten(factor.unwhitenedError(estimate))
         return float(kernel.weight(np.linalg.norm(whitened)))
 
     def update(graph: Any, values: Any, remove: list[int]) -> Any:
@@ -212,20 +215,20 @@ def main() -> None:
         if last or (len(poses) and (shift.max() > min_shift or turn.max() > min_turn)):
             states.append((ts, poses.copy()))
             heard = poses.copy()
-        for i in factor_index:
-            w = weight(i)
-            weights[i] = w
-            state = APPLIED if w >= 0.5 else REJECTED
-            if shown[i] != state:
-                shown[i] = state
-                edge_records.append((ts, i, state, w))
+        for closure_index in factor_index:
+            weight_value = weight(closure_index)
+            weights[closure_index] = weight_value
+            state = APPLIED if weight_value >= 0.5 else REJECTED
+            if shown[closure_index] != state:
+                shown[closure_index] = state
+                edge_records.append((ts, closure_index, state, weight_value))
 
     for ts, kind, idx in events:
         graph, values = gtsam.NonlinearFactorGraph(), gtsam.Values()
         remove: list[int] = []
         if kind == 0:
-            k = idx
-            if k == 0:
+            keyframe_index = idx
+            if keyframe_index == 0:
                 graph.add(
                     gtsam.PriorFactorPose3(
                         0, odometry[0], gtsam.noiseModel.Isotropic.Sigma(POSE_DOF, ANCHOR_SIGMA)
@@ -233,53 +236,63 @@ def main() -> None:
                 )
                 values.insert(0, odometry[0])
             else:
-                step = odometry[k - 1].between(odometry[k])
+                step = odometry[keyframe_index - 1].between(odometry[keyframe_index])
                 distance = float(np.linalg.norm(step.translation()))
                 turn = float(np.linalg.norm(gtsam.Rot3.Logmap(step.rotation())))
                 # solve::motion_variances: (xy, z, yaw, tilt) of one keyframe step
-                xy, z, yaw, tilt = (
+                xy, z_variance, yaw, tilt = (
                     per_m * per_m * distance + per_rad * per_rad * turn for per_m, per_rad in stated
                 )
                 cov = to_gtsam_frame(
-                    np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z], MIN_VARIANCE)),
+                    np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z_variance], MIN_VARIANCE)),
                     step.rotation().matrix(),
                 )
                 graph.add(
                     gtsam.BetweenFactorPose3(
-                        k - 1, k, step, gtsam.noiseModel.Gaussian.Covariance(cov)
+                        keyframe_index - 1,
+                        keyframe_index,
+                        step,
+                        gtsam.noiseModel.Gaussian.Covariance(cov),
                     )
                 )
-                values.insert(k, estimate.atPose3(k - 1).compose(step))
+                values.insert(keyframe_index, estimate.atPose3(keyframe_index - 1).compose(step))
             heard = np.vstack([heard, gtsam.utilities.extractPose3(values)])
             added += 1
         else:
-            c = closures[idx]
-            assert max(c["source_id"], c["target_id"]) < added, (
+            closure = closures[idx]
+            assert max(closure["source_id"], closure["target_id"]) < added, (
                 "closure committed before its keyframes"
             )
-            ends.append((idx, (c["target_id"], c["source_id"])))
+            ends.append((idx, (closure["target_id"], closure["source_id"])))
             edge_records.append((ts, idx, COMMITTED, float("nan")))
             # pass groups: every committed closure's covariance times 1 + its shared-scan correlations with the others
             readded = []
-            for i, e in ends:
-                scale = 1.0 + sum(shared_scans(e, other, half) for j, other in ends if j != i)
-                if scales.get(i) != scale:
-                    if i in factor_index:
-                        remove.append(factor_index[i])
-                    scales[i] = scale
-                    readded.append(i)
-                    graph.add(closure_factor(i, scale))
+            for closure_index, scan_ends in ends:
+                scale = 1.0 + sum(
+                    shared_scans(scan_ends, other_scan_ends, half)
+                    for other_closure_index, other_scan_ends in ends
+                    if other_closure_index != closure_index
+                )
+                if scales.get(closure_index) != scale:
+                    if closure_index in factor_index:
+                        remove.append(factor_index[closure_index])
+                    scales[closure_index] = scale
+                    readded.append(closure_index)
+                    graph.add(closure_factor(closure_index, scale))
         result = update(graph, values, remove)
         new_indices = list(result.getNewFactorsIndices())
         if kind == 1:
-            for i, fi in zip(readded, new_indices, strict=False):
-                factor_index[i] = fi
+            for closure_index, new_factor_index in zip(readded, new_indices, strict=False):
+                factor_index[closure_index] = new_factor_index
         publish(ts)
 
     # the robot stands still after the data (pgo-eval's stationary tail): iSAM2 keeps relinearizing
-    for n in range(args.tail_updates):
+    for tail_update_index in range(args.tail_updates):
         update(gtsam.NonlinearFactorGraph(), gtsam.Values(), [])
-        publish(kf["ts"][-1] + n + 1, last=n == args.tail_updates - 1)
+        publish(
+            kf["ts"][-1] + tail_update_index + 1,
+            last=tail_update_index == args.tail_updates - 1,
+        )
     write_run(run, out, run_output, kf, states, edge_records, weights, args, width, update_s)
 
 
@@ -305,7 +318,7 @@ def write_run(
     corrected = kf.copy()
     corrected["corrected"] = np.hstack([final[:, 9:], quaternions(final)])
     corrected.tofile(out / "a.kf")
-    with open(out / "a.kf.closures", "wb") as f:
+    with open(out / "a.kf.closures", "wb") as closures_file:
         for ts, poses in states:
             rec = np.zeros(len(poses), CLOSURE_RECORD)
             rec["xyz"], rec["id"], rec["ts"] = (
@@ -314,21 +327,25 @@ def write_run(
                 kf["ts"][: len(poses)],
             )
             rec["q"], rec["dq"] = quaternions(poses), [0, 0, 0, 1]
-            f.write(struct.pack("<dI", ts, len(rec)) + rec.tobytes())
+            closures_file.write(struct.pack("<dI", ts, len(rec)) + rec.tobytes())
     closures = run_output["committed_closure_edges"]
-    times = np.array([s[0] for s in states])
+    times = np.array([published_state[0] for published_state in states])
     edges = np.zeros(len(edge_records), EDGE)
-    for e, (ts, i, state, w) in zip(edges, edge_records, strict=True):
+    for edge_row, (ts, closure_index, state, weight_value) in zip(edges, edge_records, strict=True):
         poses = states[max(0, int(np.searchsorted(times, ts, "right")) - 1)][1]
-        source, target = closures[i]["source_id"], closures[i]["target_id"]
-        e["xyz"] = poses[source, 9:] if source < len(poses) else np.nan
-        e["target_xyz"] = poses[target, 9:] if target < len(poses) else np.nan
-        e["source_id"], e["target_id"], e["state"] = (
-            closures[i]["source_id"],
-            closures[i]["target_id"],
+        source, target = closures[closure_index]["source_id"], closures[closure_index]["target_id"]
+        edge_row["xyz"] = poses[source, 9:] if source < len(poses) else np.nan
+        edge_row["target_xyz"] = poses[target, 9:] if target < len(poses) else np.nan
+        edge_row["source_id"], edge_row["target_id"], edge_row["state"] = (
+            closures[closure_index]["source_id"],
+            closures[closure_index]["target_id"],
             state,
         )
-        e["confidence"], e["yank_z"], e["ts"] = 1.0 if np.isnan(w) else w, np.nan, ts
+        edge_row["confidence"], edge_row["yank_z"], edge_row["ts"] = (
+            1.0 if np.isnan(weight_value) else weight_value,
+            np.nan,
+            ts,
+        )
     edges.tofile(out / "a.kf.edges")
     head = {
         key: run_output[key]
@@ -346,7 +363,8 @@ def write_run(
         update_total_s=float(np.sum(update_s)),
     )
     edges_out = [
-        dict(c, gnc_weight=w, robust_weight=w) for c, w in zip(closures, weights, strict=True)
+        dict(closure, gnc_weight=weight_value, robust_weight=weight_value)
+        for closure, weight_value in zip(closures, weights, strict=True)
     ]
     (out / "a.json").write_text(
         json.dumps(
@@ -372,7 +390,7 @@ def write_run(
         f"(iSAM2 updates only; median {np.median(update_s) * 1e3:.1f} ms, max {np.max(update_s) * 1e3:.0f} ms)"
     )
     log.append(
-        f"isam2: {args.kernel} k={width:.3f}, {sum(w >= 0.5 for w in weights)} of {len(weights)} closures at weight >= 0.5, "
+        f"isam2: {args.kernel} k={width:.3f}, {sum(weight_value >= 0.5 for weight_value in weights)} of {len(weights)} closures at weight >= 0.5, "
         f"{len(states)} published states"
     )
     (out / "run.log").write_text("\n".join(log) + "\n")

@@ -50,28 +50,30 @@ def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
     def finite(value: object) -> bool:
         return isinstance(value, (int, float)) and math.isfinite(value)
 
-    for d in run_output.get("closure_diagnostics", []):
-        search, extension = d.get("cost_search_s"), d.get("cost_extension_s")
-        if finite(search) and d.get("dispatch_source_points"):
+    for diagnostic in run_output.get("closure_diagnostics", []):
+        search, extension = diagnostic.get("cost_search_s"), diagnostic.get("cost_extension_s")
+        if finite(search) and diagnostic.get("dispatch_source_points"):
             fast = search - (extension if finite(extension) else 0.0)
             out["fast_match"].append(
                 (
                     fast,
                     {
-                        "source_points": d["dispatch_source_points"],
-                        "target_points": d.get("dispatch_target_points") or 0,
-                        "map_keyframes": d.get("map_keyframes") or 0,
+                        "source_points": diagnostic["dispatch_source_points"],
+                        "target_points": diagnostic.get("dispatch_target_points") or 0,
+                        "map_keyframes": diagnostic.get("map_keyframes") or 0,
                     },
                 )
             )
-        rounds = d.get("cost_extension_rounds_s") or []
+        rounds = diagnostic.get("cost_extension_rounds_s") or []
         if finite(extension) and rounds:
-            points = sum(d.get("extension_rounds_source_points") or []) + sum(
-                d.get("extension_rounds_target_points") or []
+            points = sum(diagnostic.get("extension_rounds_source_points") or []) + sum(
+                diagnostic.get("extension_rounds_target_points") or []
             )
             # places each round fits: the target and every look-alike still extended (0.0.6 fits only the target)
             places = 1 + max(
-                (d.get("look_alike_fits") or 0) - (d.get("look_alike_skipped") or 0), 0
+                (diagnostic.get("look_alike_fits") or 0)
+                - (diagnostic.get("look_alike_skipped") or 0),
+                0,
             )
             out["verification"].append(
                 (extension, {"rounds": len(rounds), "round_points": points, "places": places})
@@ -79,12 +81,15 @@ def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
     solve_log = run_dir / "solve.jsonl"
     if solve_log.is_file():
         for line in solve_log.read_text().splitlines():
-            s = json.loads(line) if line.strip() else {}
-            if finite(s.get("solve_s")):
+            solve_row = json.loads(line) if line.strip() else {}
+            if finite(solve_row.get("solve_s")):
                 out["solve"].append(
                     (
-                        s["solve_s"],
-                        {"keyframes": s["dispatch_keyframes"], "closures": s.get("closures", 0)},
+                        solve_row["solve_s"],
+                        {
+                            "keyframes": solve_row["dispatch_keyframes"],
+                            "closures": solve_row.get("closures", 0),
+                        },
                     )
                 )
     for keyframes, closures, seconds in run_output.get("pressure_calls", []):
@@ -98,38 +103,46 @@ def scaling(
     """Per input, (exponent, standard error) from the log-log fit with an intercept per map (`maps`, one per row; None =
     one map); inputs that are 0 for some job or constant are left out."""
     maps = maps or ["-"] * len(rows)
-    keep = [(r, m) for r, m in zip(rows, maps, strict=False) if r[0] > 0]
+    keep = [(row, map_name) for row, map_name in zip(rows, maps, strict=False) if row[0] > 0]
     if len(keep) < 3:
         return {}
     names = [
-        k
-        for k in keep[0][0][1]
-        if all(r[1][k] > 0 for r, _ in keep) and len({r[1][k] for r, _ in keep}) > 1
+        input_name
+        for input_name in keep[0][0][1]
+        if all(row[1][input_name] > 0 for row, _ in keep)
+        and len({row[1][input_name] for row, _ in keep}) > 1
     ]
-    groups = sorted({m for _, m in keep})
+    groups = sorted({map_name for _, map_name in keep})
     if not names or len(keep) <= len(names) + len(groups):
         return {}
-    y = np.log([r[0] for r, _ in keep])
-    intercepts = [np.array([m == g for _, m in keep], float) for g in groups]
-    x = np.column_stack(intercepts + [np.log([r[1][k] for r, _ in keep]) for k in names])
-    coef, *_ = np.linalg.lstsq(x, y, rcond=None)
-    residual = y - x @ coef
-    dof = len(keep) - x.shape[1]
-    covariance = (residual @ residual / dof) * np.linalg.pinv(x.T @ x)
+    log_seconds = np.log([row[0] for row, _ in keep])
+    intercepts = [
+        np.array([map_name == group_name for _, map_name in keep], float) for group_name in groups
+    ]
+    design_matrix = np.column_stack(
+        intercepts + [np.log([row[1][input_name] for row, _ in keep]) for input_name in names]
+    )
+    coef, *_ = np.linalg.lstsq(design_matrix, log_seconds, rcond=None)
+    residual = log_seconds - design_matrix @ coef
+    dof = len(keep) - design_matrix.shape[1]
+    covariance = (residual @ residual / dof) * np.linalg.pinv(design_matrix.T @ design_matrix)
     first = len(groups)
     return {
-        k: (float(coef[first + i]), float(math.sqrt(covariance[first + i, first + i])))
-        for i, k in enumerate(names)
+        input_name: (
+            float(coef[first + position]),
+            float(math.sqrt(covariance[first + position, first + position])),
+        )
+        for position, input_name in enumerate(names)
     }
 
 
 def distribution(seconds: list[float]) -> dict[str, float]:
-    s = np.array(seconds)
+    seconds_array = np.array(seconds)
     return {
-        "jobs": len(s),
-        "median_s": float(np.median(s)),
-        "p95_s": float(np.percentile(s, 95)),
-        "max_s": float(s.max()),
+        "jobs": len(seconds_array),
+        "median_s": float(np.median(seconds_array)),
+        "p95_s": float(np.percentile(seconds_array, 95)),
+        "max_s": float(seconds_array.max()),
     }
 
 
@@ -137,41 +150,45 @@ def compare(battery: Path, false_flag_rate: float) -> dict[str, Any]:
     """Per stage over the maps both sides ran: each side's distribution and exponents, and the flags (each test's
     significance level `false_flag_rate`)."""
     maps = sorted(
-        p.name
-        for p in (battery / "cand").iterdir()
-        if (p / "a.json").is_file() and (battery / "base" / p.name / "a.json").is_file()
+        path.name
+        for path in (battery / "cand").iterdir()
+        if (path / "a.json").is_file() and (battery / "base" / path.name / "a.json").is_file()
     )
     pooled: dict[str, dict[str, list[tuple[float, dict[str, float]]]]] = {
         side: {} for side in ("cand", "base")
     }
     map_of: dict[str, dict[str, list[str]]] = {side: {} for side in ("cand", "base")}
     for side in pooled:
-        for m in maps:
-            for stage, rows in jobs(battery / side / m).items():
+        for map_name in maps:
+            for stage, rows in jobs(battery / side / map_name).items():
                 pooled[side].setdefault(stage, []).extend(rows)
-                map_of[side].setdefault(stage, []).extend([m] * len(rows))
+                map_of[side].setdefault(stage, []).extend([map_name] * len(rows))
     out: dict[str, Any] = {"maps": maps, "stages": {}}
     bound = norm.ppf(1 - false_flag_rate)
     for stage in pooled["cand"]:
-        cand, base = pooled["cand"].get(stage, []), pooled["base"].get(stage, [])
-        if not cand or not base:
+        candidate_rows, base_rows = pooled["cand"].get(stage, []), pooled["base"].get(stage, [])
+        if not candidate_rows or not base_rows:
             continue
         entry: dict[str, Any] = {
-            "cand": distribution([r[0] for r in cand]),
-            "base": distribution([r[0] for r in base]),
-            "cand_scaling": scaling(cand, map_of["cand"][stage]),
-            "base_scaling": scaling(base, map_of["base"][stage]),
+            "cand": distribution([row[0] for row in candidate_rows]),
+            "base": distribution([row[0] for row in base_rows]),
+            "cand_scaling": scaling(candidate_rows, map_of["cand"][stage]),
+            "base_scaling": scaling(base_rows, map_of["base"][stage]),
         }
         entry["slower_p"] = float(
-            mannwhitneyu([r[0] for r in cand], [r[0] for r in base], alternative="greater").pvalue
+            mannwhitneyu(
+                [row[0] for row in candidate_rows],
+                [row[0] for row in base_rows],
+                alternative="greater",
+            ).pvalue
         )
         entry["slower"] = entry["slower_p"] < false_flag_rate
         entry["scales_worse"] = [
-            k
-            for k, (b, se) in entry["cand_scaling"].items()
-            if k in entry["base_scaling"]
-            and b - entry["base_scaling"][k][0]
-            > bound * math.hypot(se, entry["base_scaling"][k][1])
+            input_name
+            for input_name, (exponent, standard_error) in entry["cand_scaling"].items()
+            if input_name in entry["base_scaling"]
+            and exponent - entry["base_scaling"][input_name][0]
+            > bound * math.hypot(standard_error, entry["base_scaling"][input_name][1])
         ]
         out["stages"][stage] = entry
     return out
@@ -180,16 +197,17 @@ def compare(battery: Path, false_flag_rate: float) -> dict[str, Any]:
 def implied_by(timing_files: dict[str, Path]) -> dict[str, dict[str, float]]:
     """What each timing file assumes, per field, relative to the first (e.g. jetson.json / mac.json)."""
     configs = {
-        name: json.loads(p.read_text())["deterministic_config"] for name, p in timing_files.items()
+        name: json.loads(path.read_text())["deterministic_config"]
+        for name, path in timing_files.items()
     }
     reference = next(iter(configs.values()))
     return {
         name: {
-            k: v / reference[k]
-            for k, v in c.items()
-            if k in reference and reference[k] and "power" not in k
+            field: value / reference[field]
+            for field, value in config.items()
+            if field in reference and reference[field] and "power" not in field
         }
-        for name, c in configs.items()
+        for name, config in configs.items()
     }
 
 
@@ -197,21 +215,25 @@ def print_report(report: dict[str, Any], implied: dict[str, dict[str, float]]) -
     print(
         f"timing, cand vs base, measured on this battery's machine over {len(report['maps'])} maps both ran"
     )
-    for stage, e in report["stages"].items():
-        c, b = e["cand"], e["base"]
-        flags = (["SLOWER"] if e["slower"] else []) + [
-            f"SCALES WORSE in {k}" for k in e["scales_worse"]
+    for stage, entry in report["stages"].items():
+        candidate_stats, base_stats = entry["cand"], entry["base"]
+        flags = (["SLOWER"] if entry["slower"] else []) + [
+            f"SCALES WORSE in {input_name}" for input_name in entry["scales_worse"]
         ]
         print(
-            f"  {stage:12} cand median {c['median_s'] * 1e3:8.2f} ms p95 {c['p95_s'] * 1e3:8.2f} max {c['max_s'] * 1e3:9.1f} ({c['jobs']} jobs)"
-            f" | base median {b['median_s'] * 1e3:8.2f} ms p95 {b['p95_s'] * 1e3:8.2f} max {b['max_s'] * 1e3:9.1f} ({b['jobs']} jobs)"
+            f"  {stage:12} cand median {candidate_stats['median_s'] * 1e3:8.2f} ms p95 {candidate_stats['p95_s'] * 1e3:8.2f} max {candidate_stats['max_s'] * 1e3:9.1f} ({candidate_stats['jobs']} jobs)"
+            f" | base median {base_stats['median_s'] * 1e3:8.2f} ms p95 {base_stats['p95_s'] * 1e3:8.2f} max {base_stats['max_s'] * 1e3:9.1f} ({base_stats['jobs']} jobs)"
             f"  {' '.join(flags) or 'ok'}"
         )
-        for k, (bc, sc) in e["cand_scaling"].items():
-            bb = e["base_scaling"].get(k)
-            base_text = f"{bb[0]:.2f} +- {bb[1]:.2f}" if bb else "-"
-            print(f"      exponent on {k:16} cand {bc:.2f} +- {sc:.2f}  base {base_text}")
+        for input_name, (candidate_exponent, candidate_standard_error) in entry[
+            "cand_scaling"
+        ].items():
+            base_scaling = entry["base_scaling"].get(input_name)
+            base_text = f"{base_scaling[0]:.2f} +- {base_scaling[1]:.2f}" if base_scaling else "-"
+            print(
+                f"      exponent on {input_name:16} cand {candidate_exponent:.2f} +- {candidate_standard_error:.2f}  base {base_text}"
+            )
     for name, ratios in implied.items():
-        if ratios and any(abs(v - 1) > 0 for v in ratios.values()):
-            shown = ", ".join(f"{k} x{v:.2f}" for k, v in ratios.items() if v)
+        if ratios and any(abs(value - 1) > 0 for value in ratios.values()):
+            shown = ", ".join(f"{field} x{value:.2f}" for field, value in ratios.items() if value)
             print(f"  {name} assumes (not measured on that machine): {shown}")

@@ -79,23 +79,40 @@ def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
 
 
 def _unique(rows: Sequence[tuple[float, ...]]) -> np.ndarray:
-    a = np.array(rows, dtype=float)
-    return a[np.unique(a[:, 0], return_index=True)[1]]
+    rows_array = np.array(rows, dtype=float)
+    return rows_array[np.unique(rows_array[:, 0], return_index=True)[1]]
 
 
-def _interp(a: np.ndarray, ts: np.ndarray) -> tuple[R, np.ndarray]:
-    ts = np.clip(ts, a[0, 0], a[-1, 0])
-    rotation = Slerp(a[:, 0], R.from_quat(a[:, 4:]))(ts)
-    return rotation, np.stack([np.interp(ts, a[:, 0], a[:, k]) for k in (1, 2, 3)], 1)
+def _interp(table: np.ndarray, ts: np.ndarray) -> tuple[R, np.ndarray]:
+    ts = np.clip(ts, table[0, 0], table[-1, 0])
+    rotation = Slerp(table[:, 0], R.from_quat(table[:, 4:]))(ts)
+    return rotation, np.stack(
+        [np.interp(ts, table[:, 0], table[:, column]) for column in (1, 2, 3)], 1
+    )
 
 
 def _poses(store: SqliteStore, stream: str) -> np.ndarray:
     rows = []
     poses: Stream[Any] = store.stream(stream)
-    for o in poses.order_by("ts"):
-        p = o.data.pose if hasattr(o.data, "pose") and hasattr(o.data.pose, "position") else o.data
-        q = p.orientation
-        rows.append((o.ts, p.position.x, p.position.y, p.position.z, q.x, q.y, q.z, q.w))
+    for message in poses.order_by("ts"):
+        pose = (
+            message.data.pose
+            if hasattr(message.data, "pose") and hasattr(message.data.pose, "position")
+            else message.data
+        )
+        orientation = pose.orientation
+        rows.append(
+            (
+                message.ts,
+                pose.position.x,
+                pose.position.y,
+                pose.position.z,
+                orientation.x,
+                orientation.y,
+                orientation.z,
+                orientation.w,
+            )
+        )
     return _unique(rows)
 
 
@@ -113,12 +130,17 @@ def _static_tf(db: str) -> dict[tuple[str, str], tuple[R, np.ndarray]]:
             for tr in message.data.transforms:
                 parent, child = tr.frame_id.lstrip("/"), tr.child_frame_id.lstrip("/")
                 if (parent, child) not in edges:
-                    t, q = tr.translation, tr.rotation
-                    rotation = R.from_quat([q.x, q.y, q.z, q.w])
-                    edges[(parent, child)] = (rotation, np.array([t.x, t.y, t.z]))
+                    translation, orientation = tr.translation, tr.rotation
+                    rotation = R.from_quat(
+                        [orientation.x, orientation.y, orientation.z, orientation.w]
+                    )
+                    edges[(parent, child)] = (
+                        rotation,
+                        np.array([translation.x, translation.y, translation.z]),
+                    )
                     edges[(child, parent)] = (
                         rotation.inv(),
-                        -rotation.inv().apply([t.x, t.y, t.z]),
+                        -rotation.inv().apply([translation.x, translation.y, translation.z]),
                     )
     return edges
 
@@ -153,15 +175,16 @@ def _correction(
             tf: Stream[Any] = store.stream("tf")
             rows = [
                 (
-                    m.ts,
-                    t.translation.x,
-                    t.translation.y,
-                    t.translation.z,
-                    *(getattr(t.rotation, k) for k in "xyzw"),
+                    message.ts,
+                    transform.translation.x,
+                    transform.translation.y,
+                    transform.translation.z,
+                    *(getattr(transform.rotation, axis) for axis in "xyzw"),
                 )
-                for m in tf.tags(child_frame=child).order_by("ts")
-                for t in m.data.transforms
-                if t.frame_id.lstrip("/") == parent and t.child_frame_id.lstrip("/") == child
+                for message in tf.tags(child_frame=child).order_by("ts")
+                for transform in message.data.transforms
+                if transform.frame_id.lstrip("/") == parent
+                and transform.child_frame_id.lstrip("/") == child
             ]
             return (
                 (_unique(rows), f"tf {parent}->{child} ({len(rows)} samples)")
@@ -194,7 +217,14 @@ def gt_positions(
     specs: list[dict[str, Any]], db: Path, ts: np.ndarray, raw: np.ndarray, gt_span_slack_s: float
 ) -> tuple[np.ndarray, str] | None:
     """(N, 3) GT xyz per keyframe (NaN outside GT's span) and where it came from, or None without GT."""
-    found = next((f for f in (_correction(s, db) for s in specs) if f is not None), None)
+    found = next(
+        (
+            correction
+            for correction in (_correction(spec, db) for spec in specs)
+            if correction is not None
+        ),
+        None,
+    )
     if found is None:
         return None
     table, description = found
@@ -226,28 +256,34 @@ def fit(
 ) -> tuple[Callable[[np.ndarray], np.ndarray], float]:
     """Rigid (with_scale: similarity) least-squares fit of estimate onto target: (map, scale)."""
     a_mean, b_mean = estimate.mean(0), target.mean(0)
-    u, s, vt = np.linalg.svd((estimate - a_mean).T @ (target - b_mean))
-    sign = np.diag([1, 1, np.sign(np.linalg.det(u @ vt))])
-    rotation = (u @ sign @ vt).T
-    scale = (s * np.diag(sign)).sum() / ((estimate - a_mean) ** 2).sum() if with_scale else 1.0
-    return (lambda x: scale * (rotation @ (x - a_mean).T).T + b_mean), scale
+    left_singular_vectors, singular_values, vt = np.linalg.svd(
+        (estimate - a_mean).T @ (target - b_mean)
+    )
+    sign = np.diag([1, 1, np.sign(np.linalg.det(left_singular_vectors @ vt))])
+    rotation = (left_singular_vectors @ sign @ vt).T
+    scale = (
+        (singular_values * np.diag(sign)).sum() / ((estimate - a_mean) ** 2).sum()
+        if with_scale
+        else 1.0
+    )
+    return (lambda points: scale * (rotation @ (points - a_mean).T).T + b_mean), scale
 
 
 def fit_yaw(
     estimate: np.ndarray, target: np.ndarray, with_scale: bool
 ) -> Callable[[np.ndarray], np.ndarray]:
     """Gravity-aligned fit (yaw + shift, with_scale: + scale) of estimate onto target."""
-    a, b = estimate.mean(0), target.mean(0)
-    pa, pb = estimate[:, :2] - a[:2], target[:, :2] - b[:2]
+    estimate_mean, target_mean = estimate.mean(0), target.mean(0)
+    pa, pb = estimate[:, :2] - estimate_mean[:2], target[:, :2] - target_mean[:2]
     yaw = np.arctan2((pa[:, 0] * pb[:, 1] - pa[:, 1] * pb[:, 0]).sum(), (pa * pb).sum())
-    c, s = np.cos(yaw), np.sin(yaw)
-    rotation = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
+    rotation = np.array([[cos_yaw, -sin_yaw, 0], [sin_yaw, cos_yaw, 0], [0, 0, 1]])
     scale = (
-        float(((rotation @ (estimate - a).T).T[:, :2] * pb).sum() / (pa**2).sum())
+        float(((rotation @ (estimate - estimate_mean).T).T[:, :2] * pb).sum() / (pa**2).sum())
         if with_scale
         else 1.0
     )
-    return lambda x: scale * (rotation @ (x - a).T).T + b
+    return lambda points: scale * (rotation @ (points - estimate_mean).T).T + target_mean
 
 
 def _published(
@@ -285,25 +321,27 @@ def live_error(
     ok = np.isfinite(gt[:, 0])
     raw = kf["raw"][:, :3]
     published = list(_published(states, kf))
-    published_ts = np.array([p[0] for p in published])
+    published_ts = np.array([event[0] for event in published])
     robot, whole_map, minute = [], [], []
-    for k in np.flatnonzero(ok):
-        i = int(np.searchsorted(published_ts, kf["ts"][k], "right")) - 1
+    for keyframe_index in np.flatnonzero(ok):
+        published_index = int(np.searchsorted(published_ts, kf["ts"][keyframe_index], "right")) - 1
         _, newest, rotation, shift, pos = (
-            published[i] if i >= 0 else (None, -1, R.identity(), np.zeros(3), raw)
+            published[published_index]
+            if published_index >= 0
+            else (None, -1, R.identity(), np.zeros(3), raw)
         )
-        current = pos[: k + 1].copy()
-        if newest < k:
+        current = pos[: keyframe_index + 1].copy()
+        if newest < keyframe_index:
             # keyframes newer than the published state ride its newest correction
-            current[newest + 1 :] = rotation.apply(raw[newest + 1 : k + 1]) + shift
-        sel = ok[: k + 1]
+            current[newest + 1 :] = rotation.apply(raw[newest + 1 : keyframe_index + 1]) + shift
+        sel = ok[: keyframe_index + 1]
         if sel.sum() < min_live_keyframes:
             continue
-        align = fit_yaw(current[sel], gt[: k + 1][sel], with_scale)
-        errors = np.linalg.norm(align(current[sel]) - gt[: k + 1][sel], axis=1)
+        align = fit_yaw(current[sel], gt[: keyframe_index + 1][sel], with_scale)
+        errors = np.linalg.norm(align(current[sel]) - gt[: keyframe_index + 1][sel], axis=1)
         robot.append(errors[-1])
         whole_map.append(np.median(errors))
-        minute.append(int((kf["ts"][k] - kf["ts"][0]) // 60))
+        minute.append(int((kf["ts"][keyframe_index] - kf["ts"][0]) // 60))
     robot_m, minutes = np.array(robot), np.array(minute)
     return {
         "robot_median_m": round(float(np.median(robot_m)), 3),
@@ -311,7 +349,8 @@ def live_error(
         "map_median_m": round(float(np.median(whole_map)), 3),
         "fit": "yaw+shift+scale" if with_scale else "yaw+shift",
         "per_minute": [
-            [int(m), round(float(np.median(robot_m[minutes == m])), 2)] for m in np.unique(minutes)
+            [int(minute_value), round(float(np.median(robot_m[minutes == minute_value])), 2)]
+            for minute_value in np.unique(minutes)
         ],
     }
 
@@ -339,7 +378,8 @@ def tag_spread(
         )
         april_tags: Stream[Any] = store.stream("raw_april_tags")
         sightings = [
-            (o.ts, int(o.tags["marker_id"]), o.data.position) for o in april_tags.order_by("ts")
+            (message.ts, int(message.tags["marker_id"]), message.data.position)
+            for message in april_tags.order_by("ts")
         ]
     raw_rotation = R.from_quat(kf["raw"][:, 3:])
     final_rotation = R.from_quat(kf["corrected"][:, 3:]) * raw_rotation.inv()
@@ -355,17 +395,17 @@ def tag_spread(
         )
         order = np.argsort(kf["ts"][ids])
         graphs.append((kf["ts"][ids][order], rotation[order], translation[order]))
-    graph_ts = np.array([s[0] for s in states])
+    graph_ts = np.array([entry[0] for entry in states])
 
     def through(state: int, ts: float, xyz: np.ndarray) -> np.ndarray:
         """xyz (raw world) at ts through published state `state`'s nearest keyframe (state < 0: none yet)."""
         if state < 0:
             return xyz
         times, rotation, translation = graphs[state]
-        i = min(int(np.searchsorted(times, ts)), len(times) - 1)
-        if i > 0 and ts - times[i - 1] < times[i] - ts:
-            i -= 1
-        moved: np.ndarray = rotation[i].apply(xyz) + translation[i]
+        nearest_index = min(int(np.searchsorted(times, ts)), len(times) - 1)
+        if nearest_index > 0 and ts - times[nearest_index - 1] < times[nearest_index] - ts:
+            nearest_index -= 1
+        moved: np.ndarray = rotation[nearest_index].apply(xyz) + translation[nearest_index]
         return moved
 
     def visits(rows: list[tuple[float, np.ndarray]]) -> list[list[tuple[float, np.ndarray]]]:
@@ -382,30 +422,46 @@ def tag_spread(
         points = np.array(centers)
         return float(np.sqrt(np.mean(np.sum((points - points.mean(0)) ** 2, axis=1))))
 
-    ts = np.array([t for t, _, _ in sightings])
-    keep = np.array([m not in moving for _, m, _ in sightings], bool)
+    ts = np.array([sighting_ts for sighting_ts, _, _ in sightings])
+    keep = np.array([marker_id not in moving for _, marker_id, _ in sightings], bool)
     keep &= (ts >= max(odom[0, 0], kf["ts"][0])) & (ts <= min(odom[-1, 0], kf["ts"][-1]))
     if not keep.any():
         return {
             name: {"mean_spread_m": None, "tags": {}} for name in ("raw", "final", "live", "belief")
         }
-    ts, marker_ids = ts[keep], [m for (_, m, _), k in zip(sightings, keep, strict=True) if k]
-    camera = np.array([[p.x, p.y, p.z] for (_, _, p), k in zip(sightings, keep, strict=True) if k])
+    ts, marker_ids = (
+        ts[keep],
+        [
+            marker_id
+            for (_, marker_id, _), keep_flag in zip(sightings, keep, strict=True)
+            if keep_flag
+        ],
+    )
+    camera = np.array(
+        [
+            [position.x, position.y, position.z]
+            for (_, _, position), keep_flag in zip(sightings, keep, strict=True)
+            if keep_flag
+        ]
+    )
     body_rotation, body_translation = _interp(odom, ts)
     raw = (body_rotation * mount_rotation).apply(camera) + body_rotation.apply(mount_translation)
     raw += body_translation
     final = Slerp(kf["ts"], final_rotation)(ts).apply(raw)
-    final += np.stack([np.interp(ts, kf["ts"], final_translation[:, k]) for k in range(3)], 1)
+    final += np.stack([np.interp(ts, kf["ts"], final_translation[:, axis]) for axis in range(3)], 1)
     newest = np.searchsorted(graph_ts, ts) - 1
-    belief = [through(n, t, xyz) for n, t, xyz in zip(newest, ts, raw, strict=True)]
+    belief = [
+        through(state_index, sighting_ts, xyz)
+        for state_index, sighting_ts, xyz in zip(newest, ts, raw, strict=True)
+    ]
     positions: dict[str, dict[int, list[tuple[float, np.ndarray]]]] = {
         "raw": {},
         "final": {},
         "belief": {},
     }
     for name, xyzs in (("raw", raw), ("final", final), ("belief", belief)):
-        for t, marker_id, xyz in zip(ts, marker_ids, xyzs, strict=True):
-            positions[name].setdefault(marker_id, []).append((t, xyz))
+        for sighting_ts, marker_id, xyz in zip(ts, marker_ids, xyzs, strict=True):
+            positions[name].setdefault(marker_id, []).append((sighting_ts, xyz))
 
     def spread(
         by_tag: dict[int, list[tuple[float, np.ndarray]]], live: bool = False
@@ -415,13 +471,13 @@ def tag_spread(
             vs = visits(rows)
             if live:
                 spreads = []
-                for k in range(1, len(vs)):
-                    newest = int(np.searchsorted(graph_ts, vs[k][-1][0])) - 1
+                for visit_index in range(1, len(vs)):
+                    newest = int(np.searchsorted(graph_ts, vs[visit_index][-1][0])) - 1
                     spreads.append(
                         rms(
                             [
-                                np.median([through(newest, ts, xyz) for ts, xyz in v], axis=0)
-                                for v in vs[: k + 1]
+                                np.median([through(newest, ts, xyz) for ts, xyz in visit], axis=0)
+                                for visit in vs[: visit_index + 1]
                             ]
                         )
                     )
@@ -430,10 +486,12 @@ def tag_spread(
             elif len(vs) >= 2:
                 per_tag[marker_id] = (
                     len(vs),
-                    rms([np.median([xyz for _, xyz in v], axis=0) for v in vs]),
+                    rms([np.median([xyz for _, xyz in visit], axis=0) for visit in vs]),
                 )
         return {
-            "mean_spread_m": round(float(np.mean([s for _, s in per_tag.values()])), 3)
+            "mean_spread_m": round(
+                float(np.mean([spread_m for _, spread_m in per_tag.values()])), 3
+            )
             if per_tag
             else None,
             "tags": {
@@ -453,19 +511,22 @@ def tag_spread(
 def summarize(log: str) -> dict[str, Any]:
     """The run's size, speed and per-job overshoots from pgo-eval's stderr."""
     summary: dict[str, Any] = {}
-    if m := re.search(
+    if match := re.search(
         r"(\d+) scans, (\d+) keyframes, (\d+) closures, ([\d.]+)s data in ([\d.]+)s", log
     ):
-        scans, keyframes, closures, data_s, wall_s = m.groups()
+        scans, keyframes, closures, data_s, wall_s = match.groups()
         summary = {"scans": int(scans), "keyframes": int(keyframes), "closures": int(closures)}
         summary |= {
             "data_s": float(data_s),
             "wall_s": float(wall_s),
             "x_real": round(float(data_s) / float(wall_s), 2),
         }
-    if m := re.search(r"overshoots per LET \(jobs\): (.*)", log):
+    if match := re.search(r"overshoots per LET \(jobs\): (.*)", log):
         summary["overshoots"] = {
-            job: [int(o), int(n)] for job, o, n in re.findall(r"(\w+) (\d+) / (\d+)", m.group(1))
+            job: [int(overshoot_count), int(job_count)]
+            for job, overshoot_count, job_count in re.findall(
+                r"(\w+) (\d+) / (\d+)", match.group(1)
+            )
         }
     return summary
 
@@ -486,7 +547,7 @@ def score_run(
         if (run / "solve.jsonl").is_file()
         else []
     )
-    adopted = [s for s in solves if s.get("converged")]
+    adopted = [solve for solve in solves if solve.get("converged")]
     out: dict[str, Any] = {
         "summary": (
             json.loads((run / "summary.json").read_text())
@@ -495,10 +556,10 @@ def score_run(
         )
         | summarize((run / "run.log").read_text() if (run / "run.log").is_file() else ""),
         "committed": len(edges),
-        "kept": sum(1 for c in edges if (c.get("gnc_weight") or 0) > 0.5),
+        "kept": sum(1 for edge in edges if (edge.get("gnc_weight") or 0) > 0.5),
         "solves": {
             "total": len(solves),
-            "overshoots": sum(1 for s in solves if s.get("overshoot")),
+            "overshoots": sum(1 for solve in solves if solve.get("overshoot")),
             "kept_last": adopted[-1].get("kept") if adopted else None,
         },
     }
@@ -529,18 +590,20 @@ def score_run(
         off = [
             (
                 abs(
-                    np.linalg.norm(gt[c["source_id"]] - gt[c["target_id"]])
-                    - scale * np.linalg.norm(c["translation"])
+                    np.linalg.norm(gt[edge["source_id"]] - gt[edge["target_id"]])
+                    - scale * np.linalg.norm(edge["translation"])
                 )
                 > limits.closure_off_m,
-                (c.get("gnc_weight") or 0) > 0.5,
+                (edge.get("gnc_weight") or 0) > 0.5,
             )
-            for c in edges
-            if ok[c["source_id"]] and ok[c["target_id"]]
+            for edge in edges
+            if ok[edge["source_id"]] and ok[edge["target_id"]]
         ]
         out["closure_gt"] = {
-            "off_pct": round(100 * sum(o for o, _ in off) / len(off), 1) if off else None,
-            "kept_off": sum(1 for o, k in off if o and k),
+            "off_pct": round(100 * sum(off_flag for off_flag, _ in off) / len(off), 1)
+            if off
+            else None,
+            "kept_off": sum(1 for off_flag, kept_flag in off if off_flag and kept_flag),
             "checked": len(off),
             "off_m": limits.closure_off_m,
         }

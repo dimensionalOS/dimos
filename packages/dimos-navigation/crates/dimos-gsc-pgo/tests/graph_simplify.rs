@@ -41,7 +41,7 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
     pgo.set_wait_for_due_jobs(true);
     // truth: 0.3 m steps around the square; odometry: the same turning 0.3% too far with a small heading bias
     let mut truth: Vec<[f64; 3]> = Vec::new();
-    let (mut x, mut y, mut yaw) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut truth_x, mut truth_y, mut yaw) = (0.0f64, 0.0f64, 0.0f64);
     let (mut ox, mut oy, mut oyaw) = (0.0f64, 0.0f64, 0.0f64);
     for step in 0..6 * 160 {
         let turn = if step % 40 == 39 {
@@ -49,8 +49,8 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         } else {
             0.0
         };
-        x += 0.3 * yaw.cos();
-        y += 0.3 * yaw.sin();
+        truth_x += 0.3 * yaw.cos();
+        truth_y += 0.3 * yaw.sin();
         yaw += turn;
         ox += 0.3 * oyaw.cos();
         oy += 0.3 * oyaw.sin();
@@ -61,27 +61,30 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
             pgo.wait_for_due_solve();
             continue;
         }
-        truth.push([x, y, yaw]);
-        let n = truth.len();
+        truth.push([truth_x, truth_y, yaw]);
+        let truth_count = truth.len();
         // every 5th keyframe past the first lap: a closure onto the same corner of the square from truth
-        if n > 80 && n.is_multiple_of(5) {
-            let here = truth[n - 1];
-            let target = (0..n - 60)
-                .filter(|&k| !pgo.key_poses().is_removed(k))
-                .min_by(|&a, &b| {
-                    let d = |k: usize| (truth[k][0] - here[0]).hypot(truth[k][1] - here[1]);
-                    d(a).total_cmp(&d(b))
+        if truth_count > 80 && truth_count.is_multiple_of(5) {
+            let here = truth[truth_count - 1];
+            let target = (0..truth_count - 60)
+                .filter(|&candidate_index| !pgo.key_poses().is_removed(candidate_index))
+                .min_by(|&index_a, &index_b| {
+                    let distance = |keyframe_index: usize| {
+                        (truth[keyframe_index][0] - here[0])
+                            .hypot(truth[keyframe_index][1] - here[1])
+                    };
+                    distance(index_a).total_cmp(&distance(index_b))
                 })
                 .unwrap();
-            let t = truth[target];
-            let (c, s) = (t[2].cos(), t[2].sin());
-            let (dx, dy) = (here[0] - t[0], here[1] - t[1]);
+            let target_truth = truth[target];
+            let (cos_yaw, sin_yaw) = (target_truth[2].cos(), target_truth[2].sin());
+            let (dx, dy) = (here[0] - target_truth[0], here[1] - target_truth[1]);
             // heading known to 1 mrad, position to 3 cm (a scalar variance would make the heading loose through each lever)
-            let covariance = std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    if i != j {
+            let covariance = std::array::from_fn(|row| {
+                std::array::from_fn(|col| {
+                    if row != col {
                         0.0
-                    } else if i < 3 {
+                    } else if row < 3 {
                         1e-6
                     } else {
                         1e-3
@@ -89,10 +92,14 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
                 })
             });
             pgo.commit_closure_with_noise(
-                n - 1,
+                truth_count - 1,
                 target,
-                mat3::rot_z(here[2] - t[2]),
-                [c * dx + s * dy, -s * dx + c * dy, 0.0],
+                mat3::rot_z(here[2] - target_truth[2]),
+                [
+                    cos_yaw * dx + sin_yaw * dy,
+                    -sin_yaw * dx + cos_yaw * dy,
+                    0.0,
+                ],
                 0.001,
                 Noise::from_covariance(&covariance).unwrap(),
             );
@@ -103,7 +110,7 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
     let kept = pgo
         .committed_closures()
         .iter()
-        .filter(|c| c.gnc_weight > 0.5)
+        .filter(|closure| closure.gnc_weight > 0.5)
         .count();
     // GNC gives up a 1 - closure_gnc_inlier_probability share of closures that match their covariance, and no more
     let committed = pgo.committed_closures().len();
@@ -114,7 +121,7 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         committed - kept
     );
     let poses = (0..pgo.key_poses().len())
-        .map(|k| pgo.key_poses().position(k))
+        .map(|keyframe_index| pgo.key_poses().position(keyframe_index))
         .collect();
     (
         poses,
@@ -132,18 +139,18 @@ fn a_simplified_graph_solves_close_to_the_full_one() {
         poses
             .iter()
             .zip(&truth)
-            .map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1]))
+            .map(|(pose, truth_pose)| (pose[0] - truth_pose[0]).hypot(pose[1] - truth_pose[1]))
             .fold(0.0, f64::max)
     };
     let (worst_full, worst_simplified) = (worst(&full), worst(&simplified));
     let median = |poses: &[[f64; 3]]| {
-        let mut e: Vec<f64> = poses
+        let mut errors: Vec<f64> = poses
             .iter()
             .zip(&truth)
-            .map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1]))
+            .map(|(pose, truth_pose)| (pose[0] - truth_pose[0]).hypot(pose[1] - truth_pose[1]))
             .collect();
-        e.sort_by(f64::total_cmp);
-        e[e.len() / 2]
+        errors.sort_by(f64::total_cmp);
+        errors[errors.len() / 2]
     };
     let (median_full, median_simplified) = (median(&full), median(&simplified));
     assert_eq!(keyframes, simplified_keyframes);
@@ -154,7 +161,7 @@ fn a_simplified_graph_solves_close_to_the_full_one() {
     let largest = full
         .iter()
         .zip(&simplified)
-        .map(|(a, b)| mat3::norm(&mat3::sub(a, b)))
+        .map(|(full_pose, simplified_pose)| mat3::norm(&mat3::sub(full_pose, simplified_pose)))
         .fold(0.0, f64::max);
     eprintln!(
         "{nodes} nodes for {keyframes} keyframes; vs truth median {median_full:.3} / {median_simplified:.3} m, worst \

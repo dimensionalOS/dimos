@@ -276,9 +276,9 @@ impl ScanContextIndex {
     /// Keyframe `query`'s occupied cells over all cells (NaN without a descriptor), as `query_at` reports it.
     pub fn distinctiveness(&self, query: usize) -> f64 {
         match self.descriptors.get(query) {
-            Some(d) if !d.is_empty() => {
-                descriptor::descriptor_occupancy(&d.descriptor) as f64
-                    / d.descriptor.data.len() as f64
+            Some(descriptor) if !descriptor.is_empty() => {
+                descriptor::descriptor_occupancy(&descriptor.descriptor) as f64
+                    / descriptor.descriptor.data.len() as f64
             }
             _ => f64::NAN,
         }
@@ -301,7 +301,9 @@ impl ScanContextIndex {
             query,
             distinctiveness: Some(self.distinctiveness(query)),
             proposal,
-            best_distance: proposal.map_or(MAX_COSINE_DISTANCE, |p| p.distance),
+            best_distance: proposal.map_or(MAX_COSINE_DISTANCE, |proposed_match| {
+                proposed_match.distance
+            }),
             second_distance: MAX_COSINE_DISTANCE,
             ranked: ranked.len(),
             walk: Arc::new(LookAlikeWalk {
@@ -373,9 +375,9 @@ impl PremapIndex {
     pub fn is_empty(&self) -> bool {
         self.descriptors.is_empty()
     }
-    /// The premap keyframe `k`'s data time (in the premap's recording).
-    pub fn time(&self, k: usize) -> f64 {
-        self.times[k]
+    /// The premap keyframe `keyframe`'s data time (in the premap's recording).
+    pub fn time(&self, keyframe: usize) -> f64 {
+        self.times[keyframe]
     }
     /// Add the premap's next keyframe: its data time and body-frame cloud, described at the config's ring range (none set: no descriptor).
     pub fn add_keyframe(&mut self, time: f64, cloud: Option<&[[f32; 3]]>) {
@@ -433,10 +435,10 @@ mod tests {
     /// A box room scan seen from `offset` metres along x.
     fn room(offset: f32) -> Vec<[f32; 3]> {
         (0..400)
-            .map(|i| {
-                let t = i as f32 / 400.0 * std::f32::consts::TAU;
-                let (x, y) = (6.0 * t.cos() - offset, 4.0 * t.sin());
-                [x, y, 0.3 + (i % 7) as f32 * 0.2]
+            .map(|point_index| {
+                let angle = point_index as f32 / 400.0 * std::f32::consts::TAU;
+                let (point_x, point_y) = (6.0 * angle.cos() - offset, 4.0 * angle.sin());
+                [point_x, point_y, 0.3 + (point_index % 7) as f32 * 0.2]
             })
             .collect()
     }
@@ -458,7 +460,9 @@ mod tests {
         assert_eq!((matches[0].keyframe, matches[0].rank), (0, Some(0)));
         // a shallower walk reads the same first ranks
         assert_eq!(answer.walk.matches(1), matches[..1].to_vec());
-        assert!(answer.distinctiveness.is_some_and(|d| d > 0.0 && d <= 1.0));
+        assert!(answer
+            .distinctiveness
+            .is_some_and(|distinctiveness| distinctiveness > 0.0 && distinctiveness <= 1.0));
         // a keyframe without a cloud is answered with nothing to match
         index.add_keyframe(None);
         let empty = index.query_newest().expect("old enough");

@@ -23,19 +23,19 @@ use dimos_gsc_pgo::publish::{GraphOutputs, CLOSED_WITH_NONE};
 use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 
 /// A scan at (x, 0, 0) facing +x whose body-frame points span x in [1, 3], y in [-1, 1], z in [0, 0.5].
-fn scan_at(x: f64, time: f64) -> CloudWithPose {
-    moved_scan_at(x, time, 0.0, 0.0)
+fn scan_at(scan_x: f64, time: f64) -> CloudWithPose {
+    moved_scan_at(scan_x, time, 0.0, 0.0)
 }
 
 /// `scan_at`, with its odometry pose shifted `dx` along x and then turned `yaw` about the origin.
-fn moved_scan_at(x: f64, time: f64, dx: f64, yaw: f64) -> CloudWithPose {
+fn moved_scan_at(scan_x: f64, time: f64, dx: f64, yaw: f64) -> CloudWithPose {
     let cloud = vec![[1.0, -1.0, 0.0], [3.0, 1.0, 0.5], [2.0, 0.0, 0.25]];
     let turn: Mat3 = [
         [yaw.cos(), -yaw.sin(), 0.0],
         [yaw.sin(), yaw.cos(), 0.0],
         [0.0, 0.0, 1.0],
     ];
-    let mut pose = PoseWithTime::new(turn, mat3::mat_vec(&turn, &[x + dx, 0.0, 0.0]));
+    let mut pose = PoseWithTime::new(turn, mat3::mat_vec(&turn, &[scan_x + dx, 0.0, 0.0]));
     pose.set_time(time as i32, ((time - time.floor()) * 1e9) as u32);
     CloudWithPose {
         cloud: Some(Arc::new(cloud)),
@@ -59,20 +59,25 @@ fn graph(scans: usize) -> GscPgo {
 /// `graph` with every keyframe shifted `dx` along x then turned `yaw` (the same keyframes, moved).
 fn moved_graph(scans: usize, dx: f64, yaw: f64) -> GscPgo {
     let mut pgo = GscPgo::new(graph_config());
-    for i in 0..scans {
-        pgo.add_key_pose(&moved_scan_at(0.4 * i as f64, i as f64, dx, yaw));
+    for scan_index in 0..scans {
+        pgo.add_key_pose(&moved_scan_at(
+            0.4 * scan_index as f64,
+            scan_index as f64,
+            dx,
+            yaw,
+        ));
     }
     pgo
 }
 
 /// Field `name` of record `index` as little-endian bytes.
 fn field<'a>(msg: &'a PointCloud2, index: usize, name: &str) -> &'a [u8] {
-    let f = msg
+    let matching_field = msg
         .fields
         .iter()
-        .find(|f| f.name == name)
+        .find(|candidate_field| candidate_field.name == name)
         .unwrap_or_else(|| panic!("no field {name}"));
-    let start = index * msg.point_step as usize + f.offset as usize;
+    let start = index * msg.point_step as usize + matching_field.offset as usize;
     &msg.data[start..start + 4]
 }
 fn f32_at(msg: &PointCloud2, index: usize, name: &str) -> f32 {
@@ -90,12 +95,15 @@ fn a_keyframe_box_covers_every_scan_since_the_previous_keyframe() {
     // the first keyframe has only its own scan
     assert_eq!(keys.scan_box(0), [1.0, -1.0, 0.0, 3.0, 1.0, 0.5]);
     // keyframe 1 at x 1.2 covers the scans at 0.4 and 0.8 (reaching back to 1.4 - 1.2) and its own (to 4.2 - 1.2)
-    let b = keys.scan_box(1);
+    let box_bounds = keys.scan_box(1);
     assert!(
-        (b[0] - 0.2).abs() < 1e-5 && (b[3] - 3.0).abs() < 1e-5,
-        "{b:?}"
+        (box_bounds[0] - 0.2).abs() < 1e-5 && (box_bounds[3] - 3.0).abs() < 1e-5,
+        "{box_bounds:?}"
     );
-    assert_eq!([b[1], b[2], b[4], b[5]], [-1.0, 0.0, 1.0, 0.5]);
+    assert_eq!(
+        [box_bounds[1], box_bounds[2], box_bounds[4], box_bounds[5]],
+        [-1.0, 0.0, 1.0, 0.5]
+    );
 }
 
 #[test]
@@ -126,8 +134,8 @@ fn new_keyframe_goes_out_once_per_keyframe_with_its_raw_pose_and_box() {
         )
         .new_keyframe
         .is_none());
-    for i in 4..7 {
-        pgo.add_key_pose(&scan_at(0.4 * i as f64, i as f64));
+    for scan_index in 4..7 {
+        pgo.add_key_pose(&scan_at(0.4 * scan_index as f64, scan_index as f64));
     }
     let msg = outputs
         .step(
@@ -229,11 +237,14 @@ fn a_move_under_the_threshold_sends_nothing_and_adds_up_until_it_crosses() {
         event(&mut outputs, &moved_graph(7, 0.06, 0.0), 3.0).expect("6 cm since last heard");
     assert_eq!(crossed.width, 3);
     assert!(
-        (0..3).all(|k| (f32_at(&crossed, k, "dx") - 0.06).abs() < 1e-5),
+        (0..3).all(|record_index| (f32_at(&crossed, record_index, "dx") - 0.06).abs() < 1e-5),
         "the whole move since last heard"
     );
     assert!(
-        (0..3).all(|k| (f32_at(&crossed, k, "x") - (1.2 * k as f32)).abs() < 1e-5),
+        (0..3).all(|record_index| (f32_at(&crossed, record_index, "x")
+            - (1.2 * record_index as f32))
+            .abs()
+            < 1e-5),
         "from the pose last heard"
     );
     // heard at 6 cm now: 2 cm further is under again
@@ -257,13 +268,13 @@ fn a_closure_that_moves_nothing_sends_nothing_and_its_pair_rides_the_next_event(
     assert_eq!(first.width, 3);
     assert_eq!(
         (0..3)
-            .map(|k| u32_at(&first, k, "version"))
+            .map(|record_index| u32_at(&first, record_index, "version"))
             .collect::<Vec<_>>(),
         [1, 1, 1]
     );
     assert_eq!(
         (0..3)
-            .map(|k| u32_at(&first, k, "closed_with"))
+            .map(|record_index| u32_at(&first, record_index, "closed_with"))
             .collect::<Vec<_>>(),
         [2, CLOSED_WITH_NONE, 0]
     );
@@ -272,5 +283,7 @@ fn a_closure_that_moves_nothing_sends_nothing_and_its_pair_rides_the_next_event(
     further.commit_closure(2, 0, mat3::identity(), [-2.4, 0.0, 0.0], 0.1);
     let second = event(&mut outputs, &further, 4.0).expect("moved 5 cm more");
     assert_eq!(u32_at(&second, 0, "version"), 2);
-    assert!((0..3).all(|k| u32_at(&second, k, "closed_with") == CLOSED_WITH_NONE));
+    assert!(
+        (0..3).all(|record_index| u32_at(&second, record_index, "closed_with") == CLOSED_WITH_NONE)
+    );
 }

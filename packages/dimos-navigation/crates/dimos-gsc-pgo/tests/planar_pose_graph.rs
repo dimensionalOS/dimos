@@ -26,18 +26,23 @@ const TAG: Vec3 = [-3.0, -4.5, 0.5];
 fn room() -> Vec<Vec3> {
     let mut points = Vec::new();
     let steps = |from: f64, to: f64| {
-        let n = ((to - from) / 0.1).round() as usize;
-        (0..=n).map(move |i| from + i as f64 * 0.1)
+        let step_count = ((to - from) / 0.1).round() as usize;
+        (0..=step_count).map(move |step_index| from + step_index as f64 * 0.1)
     };
     // the floor and ceiling pin height and tilt, which walls alone leave free
-    for x in steps(-6.0, 6.0) {
-        for y in steps(-6.0, 6.0) {
-            points.extend([[x, y, 0.0], [x, y, 2.0]]);
+    for floor_x in steps(-6.0, 6.0) {
+        for floor_y in steps(-6.0, 6.0) {
+            points.extend([[floor_x, floor_y, 0.0], [floor_x, floor_y, 2.0]]);
         }
     }
-    for z in steps(0.0, 2.0) {
-        for s in steps(-6.0, 6.0) {
-            points.extend([[s, -6.0, z], [s, 6.0, z], [-6.0, s, z], [6.0, s, z]]);
+    for height in steps(0.0, 2.0) {
+        for wall_offset in steps(-6.0, 6.0) {
+            points.extend([
+                [wall_offset, -6.0, height],
+                [wall_offset, 6.0, height],
+                [-6.0, wall_offset, height],
+                [6.0, wall_offset, height],
+            ]);
         }
         for (cx, cy, half) in [
             (0.0, 0.0, 0.8),
@@ -45,12 +50,12 @@ fn room() -> Vec<Vec3> {
             (4.0, -1.0, 0.5),
             (1.5, 4.5, 0.3),
         ] {
-            for s in steps(-half, half) {
+            for edge_offset in steps(-half, half) {
                 points.extend([
-                    [cx + s, cy - half, z],
-                    [cx + s, cy + half, z],
-                    [cx - half, cy + s, z],
-                    [cx + half, cy + s, z],
+                    [cx + edge_offset, cy - half, height],
+                    [cx + edge_offset, cy + half, height],
+                    [cx - half, cy + edge_offset, height],
+                    [cx + half, cy + edge_offset, height],
                 ]);
             }
         }
@@ -69,13 +74,17 @@ fn square() -> Vec<(f64, Vec3)> {
     ];
     let mut path = Vec::new();
     for leg in corners.windows(2) {
-        let (a, b) = (leg[0], leg[1]);
-        let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
-        for i in 0..60 {
-            let f = i as f64 / 60.0;
+        let (start_corner, end_corner) = (leg[0], leg[1]);
+        let yaw = (end_corner[1] - start_corner[1]).atan2(end_corner[0] - start_corner[0]);
+        for step_index in 0..60 {
+            let fraction = step_index as f64 / 60.0;
             path.push((
                 yaw,
-                [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 0.5],
+                [
+                    start_corner[0] + fraction * (end_corner[0] - start_corner[0]),
+                    start_corner[1] + fraction * (end_corner[1] - start_corner[1]),
+                    0.5,
+                ],
             ));
         }
     }
@@ -119,11 +128,11 @@ fn replay(config: Config, fixes: bool) -> (GscPgo, Vec<Vec3>) {
         );
         // the true body (rocking) sees the room; the odometry reports the same rocking on its drifted pose
         let to_body = mat3::transpose(&mat3::mat_mul(&mat3::rot_z(yaw), &rocking));
-        let body = |p: &Vec3| mat3::mat_vec(&to_body, &mat3::sub(p, &at));
+        let body = |point: &Vec3| mat3::mat_vec(&to_body, &mat3::sub(point, &at));
         let cloud: Vec<[f32; 3]> = world
             .iter()
-            .filter(|p| mat3::norm(&mat3::sub(p, &at)) < 8.0)
-            .map(|p| body(p).map(|v| v as f32))
+            .filter(|point| mat3::norm(&mat3::sub(point, &at)) < 8.0)
+            .map(|point| body(point).map(|component| component as f32))
             .collect();
         let time = scan as f64 * 0.1;
         if mat3::norm(&mat3::sub(&TAG, &at)) < 2.0 {
@@ -194,18 +203,18 @@ fn is_level(rotation: &Mat3, translation: &Vec3) -> bool {
 /// Every keyframe's raw (odometry) and corrected (solved) pose is level; returns how many were solved.
 fn assert_level(pgo: &GscPgo) -> usize {
     let keyframes = pgo.key_poses();
-    for k in 0..keyframes.len() {
-        let fixed = keyframes.fixed(k);
+    for keyframe_index in 0..keyframes.len() {
+        let fixed = keyframes.fixed(keyframe_index);
         assert!(
             is_level(&fixed.rotation_local, &fixed.translation_local),
-            "keyframe {k} raw: {:?} {:?}",
+            "keyframe {keyframe_index} raw: {:?} {:?}",
             fixed.rotation_local,
             fixed.translation_local
         );
-        let (rotation, translation) = keyframes.global(k);
+        let (rotation, translation) = keyframes.global(keyframe_index);
         assert!(
             is_level(&rotation, &translation),
-            "keyframe {k} corrected: {rotation:?} {translation:?}"
+            "keyframe {keyframe_index} corrected: {rotation:?} {translation:?}"
         );
     }
     keyframes.solved_len()
@@ -220,14 +229,14 @@ fn a_rocking_climbing_odometry_closes_a_level_loop() {
         "outcomes: {:?}",
         pgo.closure_diagnostics()
             .iter()
-            .map(|d| d.outcome)
+            .map(|diagnostic| diagnostic.outcome)
             .collect::<Vec<_>>()
     );
-    for i in 0..closures.len() {
-        let closure = closures.fixed(i);
+    for closure_index in 0..closures.len() {
+        let closure = closures.fixed(closure_index);
         assert!(
             is_level(&closure.rotation_offset, &closure.translation_offset),
-            "closure {i}: {:?} {:?}",
+            "closure {closure_index}: {:?} {:?}",
             closure.rotation_offset,
             closure.translation_offset
         );

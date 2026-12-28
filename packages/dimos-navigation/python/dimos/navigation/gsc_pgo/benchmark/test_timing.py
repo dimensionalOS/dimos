@@ -37,4 +37,4 @@ def test_overshoot_summary_counts_stages_and_ranks_by_wait() -> None:
         [record("solve", 0.1), record("fast_match", 2.0), record("solve", 0.5)], worst=2
     )
     assert report["per_stage"] == {"solve": 2, "fast_match": 1}
-    assert [r["wait_s"] for r in report["worst"]] == [2.0, 0.5]
+    assert [entry["wait_s"] for entry in report["worst"]] == [2.0, 0.5]

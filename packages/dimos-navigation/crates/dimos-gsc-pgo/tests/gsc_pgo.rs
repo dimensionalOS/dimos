@@ -33,9 +33,9 @@ fn voxel_downsample_emits_per_voxel_centroids() {
     ];
     let out = voxel_downsample(&cloud, 1.0);
     assert_eq!(out.len(), 3);
-    let find = |x: f32| {
+    let find = |target_x: f32| {
         out.iter()
-            .find(|p| (p[0] - x).abs() < 1e-6)
+            .find(|point| (point[0] - target_x).abs() < 1e-6)
             .copied()
             .unwrap()
     };
@@ -66,14 +66,14 @@ fn scattered_corner_cloud() -> Vec<[f32; 3]> {
     };
     let mut cloud = Vec::new();
     for _ in 0..1200 {
-        let (u, _) = next();
-        let (v, _) = next();
-        let (w, s) = next();
-        let (u, v) = (u * 5.0, v * 5.0);
-        match (s >> 7) % 3 {
-            0 => cloud.push([u, v, 0.05 * w]), // floor
-            1 => cloud.push([u, 0.05 * w, v]), // wall y=0
-            _ => cloud.push([0.05 * w, u, v]), // wall x=0
+        let (axis_a, _) = next();
+        let (axis_b, _) = next();
+        let (wall_offset, wall_selector) = next();
+        let (axis_a, axis_b) = (axis_a * 5.0, axis_b * 5.0);
+        match (wall_selector >> 7) % 3 {
+            0 => cloud.push([axis_a, axis_b, 0.05 * wall_offset]), // floor
+            1 => cloud.push([axis_a, 0.05 * wall_offset, axis_b]), // wall y=0
+            _ => cloud.push([0.05 * wall_offset, axis_a, axis_b]), // wall x=0
         }
     }
     cloud

@@ -31,11 +31,11 @@ fn synthetic_cloud(config: &Config) -> Vec<[f32; 3]> {
         for sector in (0..config.n_sectors).step_by(3) {
             let range = (ring as f64 + 0.5) * ring_step;
             let azimuth = (sector as f64 + 0.5) * sector_step;
-            let z = 0.5 + 0.13 * ring as f64 + 0.07 * sector as f64;
+            let height = 0.5 + 0.13 * ring as f64 + 0.07 * sector as f64;
             points.push([
                 (range * azimuth.cos()) as f32,
                 (range * azimuth.sin()) as f32,
-                z as f32,
+                height as f32,
             ]);
         }
     }
@@ -46,7 +46,13 @@ fn rotate_cloud(points: &[[f32; 3]], yaw: f32) -> Vec<[f32; 3]> {
     let (sin, cos) = yaw.sin_cos();
     points
         .iter()
-        .map(|p| [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos, p[2]])
+        .map(|point| {
+            [
+                point[0] * cos - point[1] * sin,
+                point[0] * sin + point[1] * cos,
+                point[2],
+            ]
+        })
         .collect()
 }
 
@@ -56,18 +62,21 @@ fn rotation_by_k_sectors_shifts_the_descriptor_columns() {
     let cloud = synthetic_cloud(&config);
     let descriptor = make_descriptor(&cloud, &config);
 
-    let k = 7usize;
+    let rotation_sectors = 7usize;
     let sector_step = 2.0 * PI32 / config.n_sectors as f32;
-    let rotated = make_descriptor(&rotate_cloud(&cloud, k as f32 * sector_step), &config);
+    let rotated = make_descriptor(
+        &rotate_cloud(&cloud, rotation_sectors as f32 * sector_step),
+        &config,
+    );
 
-    // cell [i, j] lands at [i, (j + k) % n_sectors]; bin-centered points keep it exact
+    // cell [ring, sector] lands at [ring, (sector + rotation_sectors) % n_sectors]; bin-centered points keep it exact
     for ring in 0..config.n_rings {
         for sector in 0..config.n_sectors {
             let expected = descriptor.at(ring, sector);
-            let got = rotated.at(ring, (sector + k) % config.n_sectors);
+            let got = rotated.at(ring, (sector + rotation_sectors) % config.n_sectors);
             assert!(
                 (expected - got).abs() < 1e-5,
-                "cell ({ring}, {sector}) should shift by {k} columns: {expected} vs {got}"
+                "cell ({ring}, {sector}) should shift by {rotation_sectors} columns: {expected} vs {got}"
             );
         }
     }
@@ -86,14 +95,14 @@ fn ring_key_is_invariant_under_rotation() {
     ));
 
     assert_eq!(key.len(), config.n_rings);
-    for (ring, (a, b)) in key.iter().zip(rotated_key.iter()).enumerate() {
+    for (ring, (original_mean, rotated_mean)) in key.iter().zip(rotated_key.iter()).enumerate() {
         assert!(
-            (a - b).abs() < 1e-5,
-            "ring {ring} mean changed under rotation: {a} vs {b}"
+            (original_mean - rotated_mean).abs() < 1e-5,
+            "ring {ring} mean changed under rotation: {original_mean} vs {rotated_mean}"
         );
     }
     // the key is not all zeros
-    assert!(key.iter().any(|&v| v > 0.0));
+    assert!(key.iter().any(|&mean| mean > 0.0));
 }
 
 #[test]
@@ -106,21 +115,24 @@ fn self_match_distance_is_zero_at_the_right_shift() {
     assert!(distance < 1e-6, "self distance: {distance}");
     assert_eq!(shift, 0);
 
-    // rotated by k sectors: best shift is k, distance ~0, and yaw_from_shift gives the negated rotation
-    let k = 11i32;
+    // rotated by rotation_sectors: best shift is rotation_sectors, distance ~0, and yaw_from_shift gives the negated rotation
+    let rotation_sectors = 11i32;
     let sector_step = 2.0 * PI32 / config.n_sectors as f32;
-    let rotated = make_descriptor(&rotate_cloud(&cloud, k as f32 * sector_step), &config);
+    let rotated = make_descriptor(
+        &rotate_cloud(&cloud, rotation_sectors as f32 * sector_step),
+        &config,
+    );
     let (distance, shift) = best_distance(&descriptor, &rotated);
     assert!(distance < 1e-4, "rotated self-match distance: {distance}");
-    assert_eq!(shift, k);
+    assert_eq!(shift, rotation_sectors);
     let yaw = yaw_from_shift(shift, config.n_sectors);
-    let expected_yaw = -(k as f64) * 2.0 * PI / config.n_sectors as f64;
+    let expected_yaw = -(rotation_sectors as f64) * 2.0 * PI / config.n_sectors as f64;
     assert!(
         (yaw - expected_yaw).abs() < 1e-9,
         "yaw {yaw} vs {expected_yaw}"
     );
 
-    let wrong = column_cosine_distance(&descriptor, &rotated, k + 17);
+    let wrong = column_cosine_distance(&descriptor, &rotated, rotation_sectors + 17);
     assert!(
         wrong > distance + 0.05,
         "wrong shift should score worse: {wrong} vs {distance}"
@@ -163,8 +175,8 @@ fn structure_occupancy_and_edge_cases() {
 fn auto_max_range_tracks_the_cloud_extent_and_ignores_outliers() {
     // a ~1-2 m cloud plus one 500 m outlier: the 95th-percentile range follows the bulk
     let mut cloud: Vec<[f32; 3]> = (0..100)
-        .map(|i| {
-            let range = 1.0 + 0.01 * i as f32; // 1.0 .. ~2.0 m
+        .map(|point_index| {
+            let range = 1.0 + 0.01 * point_index as f32; // 1.0 .. ~2.0 m
             [range, 0.0, 0.2]
         })
         .collect();
@@ -187,10 +199,10 @@ fn the_look_alike_walk_orders_every_candidate() {
     let mut ranking: Vec<(f32, usize)> = [0.7, 0.1, 0.5, 0.3, 0.9, 0.2]
         .iter()
         .enumerate()
-        .map(|(k, &d)| (d, k))
+        .map(|(index, &distance)| (distance, index))
         .collect();
     descriptor::order_as_walked(&mut ranking);
-    let order: Vec<usize> = ranking.iter().map(|&(_, k)| k).collect();
+    let order: Vec<usize> = ranking.iter().map(|&(_, index)| index).collect();
     assert_eq!(order, vec![1, 5, 3, 2, 0, 4]);
 }
 
@@ -216,7 +228,7 @@ fn the_prepared_matcher_is_best_distance_bit_for_bit() {
         descriptor
     };
     let descriptors: Vec<descriptor::Descriptor> = (0..12)
-        .map(|k| random_descriptor(0.05 + 0.08 * k as f32))
+        .map(|descriptor_index| random_descriptor(0.05 + 0.08 * descriptor_index as f32))
         .chain([descriptor::Descriptor::zeros(
             config.n_rings,
             config.n_sectors,
@@ -224,11 +236,11 @@ fn the_prepared_matcher_is_best_distance_bit_for_bit() {
         .collect();
     let prepared: Vec<descriptor::PreparedDescriptor> = descriptors
         .iter()
-        .map(|d| descriptor::PreparedDescriptor::new(d.clone()))
+        .map(|descriptor| descriptor::PreparedDescriptor::new(descriptor.clone()))
         .collect();
-    for (a, prepared_a) in descriptors.iter().zip(&prepared) {
-        for (b, prepared_b) in descriptors.iter().zip(&prepared) {
-            let (expected, shift) = best_distance(a, b);
+    for (descriptor_a, prepared_a) in descriptors.iter().zip(&prepared) {
+        for (descriptor_b, prepared_b) in descriptors.iter().zip(&prepared) {
+            let (expected, shift) = best_distance(descriptor_a, descriptor_b);
             let (fast, fast_shift) = prepared_a.best_distance(prepared_b);
             assert_eq!((fast.to_bits(), fast_shift), (expected.to_bits(), shift));
         }

@@ -61,9 +61,9 @@ fn stamped_cloud(msg: &PointCloud2) -> TimedCloud {
     let time = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
     match extract_xyz(msg) {
         Ok(cloud) => (time, (!cloud.is_empty()).then_some(cloud)),
-        Err(e) => {
+        Err(error) => {
             // still a keyframe: without a cloud it only keeps the numbering
-            error!(error = %e, "keyframe cloud parse failed; indexed without a cloud");
+            error!(error = %error, "keyframe cloud parse failed; indexed without a cloud");
             (time, None)
         }
     }
@@ -137,8 +137,8 @@ impl ScanContextModule {
     /// Ask GSC for its premap (again), from scratch: its resend repeats the count and every cloud.
     async fn request_premap(&mut self) {
         self.premap_arrival = PremapArrival::default();
-        if let Err(e) = self.premap_request.publish(&Bool { data: true }).await {
-            error!(error = %e, "premap_request failed to publish");
+        if let Err(error) = self.premap_request.publish(&Bool { data: true }).await {
+            error!(error = %error, "premap_request failed to publish");
         }
     }
 
@@ -177,10 +177,9 @@ impl ScanContextModule {
     /// Once every premap cloud is in: index them, and the live keyframes again at the premap's ring range if theirs differs.
     fn index_premap_when_complete(&mut self) {
         let arrival = &self.premap_arrival;
-        if arrival
-            .expected
-            .is_none_or(|n| n == 0 || arrival.clouds.len() < n)
-        {
+        if arrival.expected.is_none_or(|expected_count| {
+            expected_count == 0 || arrival.clouds.len() < expected_count
+        }) {
             return;
         }
         let keyframes: Vec<(f64, Option<&[[f32; 3]]>)> = arrival
@@ -226,7 +225,7 @@ impl ScanContextModule {
         self.keyframe_times.push(time);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
+            .map_or(0.0, |duration| duration.as_secs_f64());
         // the prior map's answer goes out as its own query (match_map = its name): proposal and look-alike walk
         let query = index.len() - 1;
         // as deep as GSC's look-alike count asks at the latest pressure; GSC flags a search whose cap went deeper
@@ -241,7 +240,7 @@ impl ScanContextModule {
                     &answer.walk.matches(depth),
                     depth,
                     time,
-                    |p| premap.time(p),
+                    |keyframe| premap.time(keyframe),
                     premap.name(),
                     self.config.num_sectors,
                     "scan_context",
@@ -250,8 +249,8 @@ impl ScanContextModule {
             })
             .unwrap_or_default();
         for candidate in cross_map {
-            if let Err(e) = self.closure_candidate.publish(&candidate).await {
-                error!(error = %e, "closure_candidate failed to publish");
+            if let Err(error) = self.closure_candidate.publish(&candidate).await {
+                error!(error = %error, "closure_candidate failed to publish");
             }
         }
         let Some(answer) = index.query_newest() else {
@@ -263,13 +262,13 @@ impl ScanContextModule {
             &answer,
             &matches,
             depth,
-            |k| times[k],
+            |keyframe| times[keyframe],
             self.config.num_sectors,
             "scan_context",
             now,
         ) {
-            if let Err(e) = self.closure_candidate.publish(&candidate).await {
-                error!(error = %e, "closure_candidate failed to publish");
+            if let Err(error) = self.closure_candidate.publish(&candidate).await {
+                error!(error = %error, "closure_candidate failed to publish");
             }
         }
     }

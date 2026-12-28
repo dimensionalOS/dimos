@@ -65,7 +65,7 @@ pub fn read_keyframe(input: &mut impl Read) -> io::Result<Option<KeyframeCloud>>
         match input.read(&mut header[filled..])? {
             0 if filled == 0 => return Ok(None),
             0 => return Err(short()),
-            n => filled += n,
+            bytes_read => filled += bytes_read,
         }
     }
     let time = f64::from_le_bytes(header[..8].try_into().expect("8 bytes"));

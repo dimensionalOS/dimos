@@ -130,8 +130,8 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
-        // the newest scan's stamp, which shutdown sends with
-        let mut newest_scan_time = 0.0f64;
+        // the two newest scans' stamps: shutdown sends one scan period after the newest
+        let (mut previous_scan_time, mut newest_scan_time) = (0.0f64, 0.0f64);
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -230,7 +230,9 @@ impl Worker {
             };
 
             let cur_time = cloud_with_pose.pose.second;
-            newest_scan_time = newest_scan_time.max(cur_time);
+            if cur_time > newest_scan_time {
+                (previous_scan_time, newest_scan_time) = (newest_scan_time, cur_time);
+            }
 
             let keyframe = pgo.add_key_pose(&cloud_with_pose);
             if let Some((scan, overlap)) = pgo.pressure() {
@@ -304,14 +306,27 @@ impl Worker {
         }
         let finish_moved = pgo.finish();
         pgo.overshoot_report();
-        // everything sent at shutdown shares the newest scan's stamp: tf takes a much older stamp as a clock reset, and a graph looks its frames up at its own stamp
-        let shutdown_time = newest_scan_time.max(pgo.key_poses().last().map_or(0.0, |kp| kp.time));
+        // everything sent at shutdown shares one stamp, one scan period after the newest scan: tf keeps the first sample of a stamp (so a tie with the last scan's would hide a placement shutdown moved) and takes a much older stamp as a clock reset
+        let scan_period = if previous_scan_time > 0.0 {
+            newest_scan_time - previous_scan_time
+        } else {
+            0.0
+        };
+        let shutdown_time =
+            (newest_scan_time + scan_period).max(pgo.key_poses().last().map_or(0.0, |kp| kp.time));
         // shutdown can still move the graph (a landing solve or closure), so it goes out before the publisher stops
         if finish_moved {
             publisher.send(&pgo, true, shutdown_time);
             self.log_solve(&pgo, shutdown_time);
         }
-        // a premap placed during shutdown gets its frame
+        // the final graph's frames at its stamp: the map -> odometry correction and each premap edge
+        self.publish_tf(
+            &pgo.rotation_offset(),
+            &pgo.translation_offset(),
+            shutdown_time,
+            &frame_id,
+            &odom_frame,
+        );
         for (parent, child, rotation, translation) in
             pgo.premap_transforms(&frame_id, &self.config.premap_world_frame)
         {
