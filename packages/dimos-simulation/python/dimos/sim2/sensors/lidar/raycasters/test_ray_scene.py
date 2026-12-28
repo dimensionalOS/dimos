@@ -31,6 +31,7 @@ pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 @pytest.fixture
 def pushers() -> tuple[UsdModel, WorldState]:
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     world = UsdModel.from_file(
         Path(dimos.sim2.description.__file__).parent / "fixtures" / "pushers.usda"
     )
