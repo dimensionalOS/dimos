@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from functools import partial
 import json
 import os
 import subprocess
@@ -135,9 +136,7 @@ class M20ControllerClient(M20ControllerApi, Module):
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
 
-        def request_state() -> None:
-            self._send("state_request", String(""))
-
+        request_state = partial(self._send, "state_request", String(""))
         # the service's on-change outputs again whenever a reader in the run (the dock detector) starts listening
         for name in outputs:
             self._bridge(
