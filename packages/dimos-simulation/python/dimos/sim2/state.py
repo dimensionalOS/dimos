@@ -79,7 +79,7 @@ def validate_state(state: WorldState) -> None:
         not h.clock_id
         or not h.source_id
         or not state.model_revision
-        or min(h.epoch, h.sequence, h.time_ns) < 0
+        or min(h.epoch, h.sequence, h.time_ns, state.acquired_at_wall_ns) < 0
     ):
         raise ValueError("invalid acquisition identity")
     if state.incremental and not 0 <= state.base_sequence < h.sequence:
@@ -125,6 +125,7 @@ def _packet(
 ) -> WorldState:
     return WorldState(
         header=latest.header,
+        acquired_at_wall_ns=latest.acquired_at_wall_ns,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,

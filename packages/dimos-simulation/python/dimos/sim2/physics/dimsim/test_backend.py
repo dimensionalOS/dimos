@@ -31,7 +31,7 @@ from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import DeviceState, JointTargets
+from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -140,6 +140,8 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
             )
             packet = capture(engine, header, "fixture")
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
+            assert reader.ts == packet.acquired_at_wall_ns > 0
+            assert [row.key for row in packet.cbor_observations] == [LAYOUT]
             return reader.joints(BOT)
 
         names, before = sample(0)

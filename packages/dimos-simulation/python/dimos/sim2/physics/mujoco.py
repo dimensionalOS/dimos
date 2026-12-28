@@ -20,7 +20,6 @@ massless sensor frames.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-import time
 import uuid
 
 import mujoco
@@ -329,17 +328,10 @@ class MujocoBackend:
             effort=self.data.qfrc_actuator[v].tolist(),
         )
 
-    def read_cbor_observations(self) -> list[CborObservation]:
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
         if self._mounted is None:
             return []
-        # Wall stamps label sensor acquisition. Scheduling and expiry always use
-        # the simulation clock, which cannot jump after OS clock corrections.
-        stamp = (
-            time.time_ns()
-            if self.wall_origin_ns is None
-            else self.wall_origin_ns + round(self.data.time * 1e9)
-        )
-        return self._mounted.observations(self.data, stamp)
+        return self._mounted.observations(self.data, acquired_at_wall_ns)
 
     def frame(self) -> WorldState:
         """Capture a complete acquisition for a stepped evaluation."""
@@ -353,7 +345,9 @@ class MujocoBackend:
             sequence=self._sequence,
             frame_id="world",
         )
-        self._last_frame = capture(self, header, self._revision)
+        # A stepped evaluation may supply a deterministic wall clock.
+        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
+        self._last_frame = capture(self, header, self._revision, acquired_at_wall_ns=stamp)
         return self._last_frame
 
     def snapshot(self) -> WorldState:
