@@ -23,8 +23,11 @@ from dimos.hosted.run_coordinator import HostedRunCoordinator
 AOS, GOS, NOS = (f"runs/r/hosts/{host}/coordinator" for host in ("aos", "gos", "nos"))
 
 
-def running(*class_names: str) -> list[ModuleDescriptor]:
-    return [ModuleDescriptor(name, f"m.{name}", []) for name in class_names]
+def running(**classes_by_name: str) -> list[ModuleDescriptor]:
+    return [
+        ModuleDescriptor(class_name, f"m.{class_name}", [], instance_name=name)
+        for name, class_name in classes_by_name.items()
+    ]
 
 
 class FakeRPC:
@@ -62,8 +65,8 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
             f"{AOS}/restart_module_by_name": None,
             f"{AOS}/unload_module_by_name": None,
             f"{AOS}/restart_module_by_class_name": None,
-            f"{AOS}/list_modules": running("Controller"),
-            f"{GOS}/list_modules": running("Planner"),
+            f"{AOS}/list_modules": running(controller="Controller"),
+            f"{GOS}/list_modules": running(planner="Planner"),
         }
     )
     coordinator = HostedRunCoordinator(rpc, {"controller": AOS, "planner": GOS})  # type: ignore[arg-type]
@@ -87,7 +90,10 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
 
 def test_a_class_command_is_refused_when_the_class_runs_twice_or_not_at_all() -> None:
     rpc = FakeRPC(
-        {f"{AOS}/list_modules": running("Camera"), f"{GOS}/list_modules": running("Camera")}
+        {
+            f"{AOS}/list_modules": running(camera_a="Camera"),
+            f"{GOS}/list_modules": running(camera_b="Camera"),
+        }
     )
     coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
 
@@ -117,49 +123,35 @@ def test_fragments_are_asked_together_not_one_after_another() -> None:
     assert coordinator.list_modules() == ["planner"]
 
 
-def test_a_class_command_finds_the_one_still_running_when_its_twin_is_gone() -> None:
-    # camera_a's board no longer runs it (a failed restart, or an unload whose reply was lost).
+def test_commands_follow_what_each_board_runs_now_not_the_launch_placement() -> None:
+    # AOS no longer runs camera_a (unloaded, a failed restart or a lost reply) but loaded a lidar after launch.
     rpc = FakeRPC(
         {
-            f"{AOS}/unload_module_by_name": None,
-            f"{AOS}/list_modules": running(),
-            f"{GOS}/list_modules": running("Camera"),
+            f"{AOS}/list_modules": running(lidar="Lidar"),
+            f"{AOS}/restart_module_by_name": None,
+            f"{GOS}/list_modules": running(camera_b="Camera"),
             f"{GOS}/restart_module_by_class_name": None,
         }
     )
     coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
 
+    assert [module.instance_name for module in coordinator.list_modules()] == ["lidar", "camera_b"]
     coordinator.restart_module_by_class_name("Camera")
     assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
-
-    coordinator.unload_module_by_name("camera_a")
+    coordinator.restart_module_by_name("lidar")
+    assert rpc.calls[-1][0] == f"{AOS}/restart_module_by_name"
     with pytest.raises(ValueError, match="not deployed"):
-        coordinator.restart_module_by_name("camera_a")
+        coordinator.unload_module_by_name("camera_a")
+    assert rpc.calls[-1][0].endswith("/list_modules")
 
 
-def test_a_board_whose_modules_were_all_unloaded_is_not_asked_for_a_class() -> None:
-    # AOS no longer answers, but it runs nothing, so the Camera on GOS is the only one.
-    rpc = FakeRPC(
-        {
-            f"{AOS}/unload_module_by_name": None,
-            f"{GOS}/list_modules": running("Camera"),
-            f"{GOS}/restart_module_by_class_name": None,
-        }
-    )
-    coordinator = HostedRunCoordinator(rpc, {"lidar": AOS, "camera": GOS})  # type: ignore[arg-type]
-
-    coordinator.unload_module_by_name("lidar")
-    coordinator.restart_module_by_class_name("Camera")
-
-    assert rpc.calls[-1][0] == f"{GOS}/restart_module_by_class_name"
-    assert f"{AOS}/list_modules" not in [topic for topic, _ in rpc.calls]
-
-
-def test_a_class_command_is_refused_while_a_board_is_silent() -> None:
+def test_a_command_is_refused_while_a_board_is_silent() -> None:
     # GOS never answers: it may run a Camera too, so AOS's is not taken as the only one.
-    rpc = FakeRPC({f"{AOS}/list_modules": running("Camera")})
+    rpc = FakeRPC({f"{AOS}/list_modules": running(camera_a="Camera")})
     coordinator = HostedRunCoordinator(rpc, {"camera_a": AOS, "camera_b": GOS})  # type: ignore[arg-type]
 
     with pytest.raises(TimeoutError, match="gos"):
         coordinator.restart_module_by_class_name("Camera")
-    assert not any(topic.endswith("/restart_module_by_class_name") for topic, _ in rpc.calls)
+    with pytest.raises(TimeoutError, match="gos"):
+        coordinator.unload_module_by_name("camera_b")
+    assert all(topic.endswith("/list_modules") for topic, _ in rpc.calls)

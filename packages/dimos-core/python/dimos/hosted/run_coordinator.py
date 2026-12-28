@@ -43,7 +43,7 @@ FRAGMENT_TIMEOUT_S = STREAM_QUERY_TIMEOUT_S + 0.5
 
 
 class HostedRunCoordinator:
-    """``Coordinator`` for a hosted run; ``owners`` maps each module to its fragment, ``fragment_timeout`` bounds each one's answer."""
+    """``Coordinator`` for a hosted run over the fragments ``owners`` names; ``fragment_timeout`` bounds each one's answer."""
 
     def __init__(
         self,
@@ -51,8 +51,8 @@ class HostedRunCoordinator:
         owners: Mapping[str, str],
         fragment_timeout: float = FRAGMENT_TIMEOUT_S,
     ) -> None:
-        fragments = {name: CoordinatorRPC(rpc, name) for name in sorted(set(owners.values()))}
-        self._owners = {module: fragments[name] for module, name in owners.items()}
+        # Only the fragments are kept: what each runs is asked when needed, since loads and unloads change it.
+        self._fragments = [CoordinatorRPC(rpc, name) for name in sorted(set(owners.values()))]
         self._fragment_timeout = fragment_timeout
 
     @property
@@ -79,7 +79,7 @@ class HostedRunCoordinator:
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
     ) -> None:
-        self._owner(name).call(
+        self._fragment_of_name(name).call(
             "restart_module_by_name", name, reload_source=reload_source, config=config
         )
 
@@ -89,47 +89,51 @@ class HostedRunCoordinator:
         )
 
     def unload_module_by_name(self, name: str) -> None:
-        self._owner(name).call("unload_module_by_name", name)
-        # pop, not del: an overlapping unload of the same name may have removed it already.
-        self._owners.pop(name, None)
+        self._fragment_of_name(name).call("unload_module_by_name", name)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        # Names it removed stay here: their board answers "not deployed" for them.
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
-    def _owner(self, name: str) -> CoordinatorRPC:
-        if name not in self._owners:
-            raise ValueError(f"{name!r} is not deployed")
-        return self._owners[name]
+    def _fragment_of_name(self, name: str) -> CoordinatorRPC:
+        return self._fragment_running(
+            name,
+            lambda module: name in (module.instance_name, module.rpc_name),
+            f"{name!r} is not deployed",
+        )
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
-        # Asked now, not remembered from launch: a failed restart or a lost unload reply would leave a memory stale.
+        return self._fragment_running(
+            class_name,
+            lambda module: module.class_name == class_name,
+            f"No deployed module with class name {class_name!r}",
+        )
+
+    def _fragment_running(
+        self, wanted: str, matches: Callable[[ModuleDescriptor], bool], missing: str
+    ) -> CoordinatorRPC:
+        """The one fragment running a module that ``matches``; asked now, as a remembered map would go stale."""
         answers = self._ask_each("list_modules")
         silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
-            # A silent board may run the class too, so "none" and "this one" can't be told apart.
-            raise TimeoutError(f"Can't find {class_name!r}: {', '.join(silent)} did not answer")
+            # A silent board may run it too, so "none" and "this one" can't be told apart.
+            raise TimeoutError(f"Can't find {wanted!r}: {', '.join(silent)} did not answer")
         holders = [
             fragment
             for fragment, modules in answers
-            for module in modules or []
-            if module.class_name == class_name
+            if any(matches(module) for module in modules or [])
         ]
         if not holders:
-            raise ValueError(f"No deployed module with class name {class_name!r}")
+            raise ValueError(missing)
         if len(holders) > 1:
-            raise ValueError(f"Multiple instances of {class_name!r} are deployed")
+            raise ValueError(f"Multiple instances of {wanted!r} are deployed")
         return holders[0]
 
     def _gather(self, method: str) -> list[Any]:
         return [item for _, answer in self._ask_each(method) for item in answer or []]
 
     def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
-        """Each fragment that still runs a module, with its answer; None for one that did not answer."""
-        fragments = list(
-            {id(fragment): fragment for fragment in list(self._owners.values())}.values()
-        )
-        if not fragments:
+        """Each fragment with its answer; None for one that did not answer."""
+        if not self._fragments:
             return []
 
         def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, list[Any] | None]:
@@ -139,8 +143,8 @@ class HostedRunCoordinator:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
                 return fragment, None
 
-        with ThreadPoolExecutor(max_workers=len(fragments)) as pool:
-            return list(pool.map(ask, fragments))
+        with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
+            return list(pool.map(ask, self._fragments))
 
 
 def serve_hosted_run_coordinator(rpc: RPCSpec, owners: Mapping[str, str]) -> CoordinatorRPC | None:
