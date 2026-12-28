@@ -15,11 +15,16 @@
 """The sim's patrol is the real M20's patrol workflow but for its goals, which are the AIC premap's named locations."""
 
 from pathlib import Path
-
-import tomllib
+import sys
 
 from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS
 from dimos.robot.deeprobotics.m20.blueprints import m20 as real
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 
 SIM = Path(__file__).parent / "m20_sim2_patrol.toml"
 REAL = Path(real.__file__).parent / "m20_patrol.toml"

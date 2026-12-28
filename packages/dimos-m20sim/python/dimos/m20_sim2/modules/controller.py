@@ -19,6 +19,7 @@ from __future__ import annotations
 from functools import cache
 import math
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any
@@ -27,7 +28,6 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
 from scipy.spatial.transform import Rotation
-import tomllib
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, DIMOS_PROJECT_ROOT
 from dimos.core.core import rpc
@@ -51,6 +51,12 @@ from dimos.sim2.state import BODY_WIDTH
 from dimos.simulation.go2_legged.policy import Proprioception
 from dimos.simulation.m20_sim.policy import LEG_JOINTS, M20Policy
 from dimos.utils.logging_config import setup_logger
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 
 logger = setup_logger()
 

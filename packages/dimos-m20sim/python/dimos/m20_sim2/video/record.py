@@ -22,12 +22,12 @@ import math
 from pathlib import Path
 import pickle
 from queue import Queue
+import sys
 import threading
 import time
 from typing import Any
 
 from scipy.spatial.transform import Rotation
-import tomllib
 
 from dimos.core.transport_factory import make_transport
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
@@ -45,6 +45,12 @@ from dimos.porcelain.dimos import Dimos
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.utils.logging_config import setup_logger
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 
 logger = setup_logger()
 
