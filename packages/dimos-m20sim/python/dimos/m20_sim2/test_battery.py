@@ -33,7 +33,8 @@ def test_walking_drains_it():
     battery = SimBattery(CONFIG)
     battery.update(walked_m=10.0, dt_s=0.0)
     assert battery.percentage == pytest.approx(0.5)
-    battery.update(walked_m=0.0, dt_s=100.0)
+    # standing, it drains by the time passed in (no clock): long enough to use a tenth
+    battery.update(walked_m=0.0, dt_s=0.1 / CONFIG.drain_per_s)
     assert battery.percentage == pytest.approx(0.4)
     assert battery.power_supply_status == BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
 
@@ -50,10 +51,12 @@ def test_it_docks_only_within_the_charger_radius():
 def test_docked_it_charges_to_full_then_reports_full():
     battery = SimBattery(CONFIG)
     battery.dock((10.0, 0.0))
-    battery.update(walked_m=0.0, dt_s=4.0)
+    # the time passed in (no clock): long enough to gain a fifth
+    battery.update(walked_m=0.0, dt_s=0.2 / CONFIG.charge_per_s)
     assert battery.percentage == pytest.approx(0.8)
     assert battery.power_supply_status == BatteryState.POWER_SUPPLY_STATUS_CHARGING
-    battery.update(walked_m=0.0, dt_s=100.0)
+    # long enough to fill it from empty, past full
+    battery.update(walked_m=0.0, dt_s=1.0 / CONFIG.charge_per_s)
     assert battery.percentage == 1.0
     assert battery.power_supply_status == BatteryState.POWER_SUPPLY_STATUS_FULL
     battery.docked = False
