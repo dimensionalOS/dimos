@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from dimos.m20_sim2.video.record import load_clouds, path_event, write_cloud
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -56,4 +58,4 @@ def test_a_plan_whose_poses_have_no_heading_is_logged_with_null_yaws() -> None:
     )
     logged = path_event("global", plan)
     assert logged["xyz"] == [[1.0, 2.0, 0.5], [1.5, 2.0, 0.5]]
-    assert logged["yaw"] == [None, 1.5708]
+    assert logged["yaw"] == [None, pytest.approx(math.pi / 2)]
