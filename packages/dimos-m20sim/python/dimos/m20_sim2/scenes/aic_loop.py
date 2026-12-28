@@ -1,0 +1,95 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The AIC loop (the city block of recording aic_loop1, rebuilt as a sim scene) as sim2 scene hardware. The scene is built once from the checkpoint ``.usdz`` with ``python -m dimos.m20_sim2.scenes.aic_loop`` (see ``simplify.py`` for what is kept): MuJoCo's USD reader cannot load the whole block. The result lives in dimos's generated data folder, never in git."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from pydantic import Field
+
+from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.modules.scene import SimScene, SimSceneConfig
+from dimos.sim2.scene import scene_usd
+from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.utils.data import get_generated_data_dir
+
+# The recording's sim scene checkpoint (IcyGrouse, 2026-12-20): 65k prims, 5.5k materials, 300 textures.
+AIC_LOOP_SOURCE = Path(
+    "~/datasets/lite_recorder/aic_loop1/checkpoints/aic_loop1_v3189_2026-12-20.usdz"
+)
+AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
+
+# Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg. A robot's USD stands on its own origin (the M20's body link is authored at its standing height), so the spawn point is on the floor, its volume the space above it the M20 takes; the M20's USD as authored has its legs straight, its wheels 4 cm under its origin, so the volume reaches 0.1 m under the floor.
+ROBOT_OPEN = Spawn(
+    path="/dimpi5_loop/spawns/robot_open",
+    translate=(51.4, -29.7, -4.014),
+    yaw_deg=-115.0,
+    low=(-0.6, -0.45, -0.1),
+    high=(0.6, 0.45, 1.3),
+)
+AIC_LOOP = Simplification(
+    center=(51.4, -29.7),
+    # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
+    half_size_m=2 * AIRY_RETURNS.max_range,
+    spawns=(ROBOT_OPEN,),
+    spawns_root="/dimpi5_loop/spawns",
+    # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.
+    drop=("/dimpi5_loop/far",),
+)
+
+
+def aic_loop_scene_path() -> Path:
+    return get_generated_data_dir(AIC_LOOP_DIR) / SCENE
+
+
+def aic_loop_usd() -> UsdModel:
+    path = aic_loop_scene_path()
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is not built: run `python -m dimos.m20_sim2.scenes.aic_loop` "
+            f"(it reads {AIC_LOOP_SOURCE})"
+        )
+    return scene_usd(path).with_hashes()
+
+
+class AicLoopConfig(SimSceneConfig):
+    usd: UsdModel = Field(default_factory=aic_loop_usd)
+
+
+class AicLoop(SimScene):
+    """The AIC loop's square around robot_open: its streets, buildings, props and lamps, one spawn point (``robot_open``)."""
+
+    config: AicLoopConfig
+    # Named here, not read from the scene file, so a blueprint imports without the scene built.
+    mounts = Mounts(robot_open=ROBOT_OPEN.path.lstrip("/"))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=AIC_LOOP_SOURCE)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--half-size", type=float, default=AIC_LOOP.half_size_m)
+    args = parser.parse_args()
+    out = args.out or aic_loop_scene_path().parent
+    how = Simplification(**{**vars(AIC_LOOP), "half_size_m": args.half_size})
+    print(simplify_scene(args.source.expanduser(), out, how))
+
+
+if __name__ == "__main__":
+    main()
