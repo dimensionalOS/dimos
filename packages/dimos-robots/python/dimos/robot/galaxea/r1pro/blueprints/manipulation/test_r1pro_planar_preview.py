@@ -128,8 +128,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
             trajectory=_forward(0.2, duration=duration),
             status=PlanningStatus.SUCCESS,
         )
-        # No limit: the task ends every run itself, failing a base that hasn't arrived by the trajectory's
-        # end plus its settle_timeout.
+        # No limit: the task ends every run itself (completed, or failed after its settle_timeout).
         result = manager.execute(plan)
         while result.status is ExecutionStatus.TIMED_OUT:
             result = manager.wait()
