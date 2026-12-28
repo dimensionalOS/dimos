@@ -28,6 +28,8 @@ import numpy as np
 from numpy.typing import NDArray
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
+from dimos.m20_sim2.constants import MESH_MIN_POINTS, SHADER_MAX_DEPTH
+from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -102,7 +104,7 @@ def _primvar_value(prim: Any, name: str, fallback: object) -> NDArray[np.float64
 
 def _input_value(shader_input: Any, prim: Any, depth: int = 0) -> NDArray[np.float64] | None:
     """A shader input's value on ``prim``: a constant, a primvar reader's value there, or a texture's mean (scale and bias applied)."""
-    if depth > 8:
+    if depth > SHADER_MAX_DEPTH:
         return None
     if not shader_input.HasConnectedSource():
         value = shader_input.Get()
@@ -178,7 +180,7 @@ def _clip_mesh(
     face_of = np.repeat(np.arange(len(counts)), counts)
     keep_face = np.ones(len(counts), dtype=bool)
     np.logical_and.at(keep_face, face_of, inside[indices])
-    if not keep_face.any() or len(np.unique(indices[keep_face[face_of]])) < _MIN_POINTS:
+    if not keep_face.any() or len(np.unique(indices[keep_face[face_of]])) < MESH_MIN_POINTS:
         return False
     keep_corner = keep_face[face_of]
     used = np.unique(indices[keep_corner])
@@ -191,15 +193,11 @@ def _clip_mesh(
     return True
 
 
-# MuJoCo refuses a mesh of fewer points.
-_MIN_POINTS = 4
-
-
 def _too_few_points(prim: Any) -> bool:
     if not prim.IsA(UsdGeom.Mesh):
         return False
     points = UsdGeom.Mesh(prim).GetPointsAttr().Get()
-    return points is None or len(points) < _MIN_POINTS
+    return points is None or len(points) < MESH_MIN_POINTS
 
 
 def _drop_primvars(prim: Any) -> None:
@@ -298,7 +296,7 @@ def _sort_geometry(prim: Any) -> bool:
     if prim.HasAPI(UsdPhysics.CollisionAPI):
         # MuJoCo's USD reader reads a collider's group through MjcCollisionAPI.
         prim.AddAppliedSchema("MjcCollisionAPI")
-        prim.CreateAttribute("mjc:group", Sdf.ValueTypeNames.Int, custom=False).Set(3)
+        prim.CreateAttribute("mjc:group", Sdf.ValueTypeNames.Int, custom=False).Set(COLLISION_GROUP)
         return True
     if prim.IsA(UsdGeom.Mesh):
         # MuJoCo weighs every mesh, and refuses a flat one's volume: a shell's weight. MjcMeshCollisionAPI holds that setting but makes the mesh a collider, so its collisions are turned off again (it stays a surface MuJoCo imports without contacts, as it read the mesh without the schema).

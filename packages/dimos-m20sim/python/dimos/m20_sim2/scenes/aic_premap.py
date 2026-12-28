@@ -24,7 +24,9 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP, aic_loop_scene_path
+from dimos.m20_sim2.constants import AIC_WALK_CAMERA_HEIGHT_M
+from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP, AIC_LOOP_DIR
+from dimos.m20_sim2.scenes.simplify import SCENE
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.mapping.relocalization.utils import map_cloud_stream, named_map_frame, stream_key
 from dimos.memory.store.sqlite import SqliteStore
@@ -35,13 +37,16 @@ from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
     named_pose,
 )
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.deeprobotics.m20 import constants
+from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
 from dimos.utils.data import get_generated_data_dir
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # The recording's walk (its camera's poses, in the scene's frame), which the scene is mapped from.
 AIC_WALK = Path("~/datasets/lite_recorder/aic_loop1/sim_live/traj.npz")
-# The camera rode this high over the ground on that walk.
-_CAMERA_HEIGHT_M = 1.26
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
 
@@ -65,8 +70,7 @@ class Location:
         )
 
 
-# The patrol's stops (in this order), the charger, and its approach and predock spots, on the walk's sidewalk.
-PATROL_GOALS = ("patrol_south", "patrol_north", "patrol_corner")
+# The patrol's stops, the charger, and its approach and predock spots, on the walk's sidewalk (x, y, z m in the scene's frame, yaw deg).
 AIC_LOCATIONS = {
     "patrol_south": Location(49.08, -42.44, -3.928, -97.5),
     "patrol_north": Location(56.8, -20.19, -4.1, 60.0),
@@ -77,37 +81,25 @@ AIC_LOCATIONS = {
 }
 
 
-def aic_premap_path() -> Path:
-    return get_generated_data_dir(AIC_PREMAP)
-
-
 @dataclass(frozen=True)
-class Mapping:
-    """How the scene is mapped: from every ``spacing_m`` of the walk at ``height_m`` over it, rays every ``step_deg`` out to ``range_m``, kept one point per ``voxel_m``."""
+class MappingConfig:
+    """How the scene is mapped: from every ``spacing_m`` of the walk at ``height_m`` over it, rays every ``step_deg`` out to ``range_m``, kept one point per ``voxel_m``; the defaults are the M20's Airys."""
 
-    spacing_m: float
-    height_m: float
-    step_deg: float
-    elevation_deg: tuple[float, float]
-    range_m: float
-    voxel_m: float
-
-
-# The M20's Airys' height, range and beam spacing (about 1 degree), its map's voxel.
-AIC_MAPPING = Mapping(
-    spacing_m=1.0,
-    height_m=0.56,
-    step_deg=1.0,
-    elevation_deg=(-60.0, 60.0),
-    range_m=AIRY_RETURNS.max_range,
-    voxel_m=0.1,
-)
+    spacing_m: float = 1.0
+    # The Airys' height over the ground, the M20 standing.
+    height_m: float = M20_STAND_HEIGHT + constants.FRONT_LIDAR_XYZ_M[2]
+    # About the Airy's beam spacing (deg).
+    step_deg: float = 1.0
+    elevation_deg: tuple[float, float] = (-60.0, 60.0)
+    range_m: float = AIRY_RETURNS.max_range
+    # One point kept per voxel of this size (m), finer than relocalization's 0.2 m live map.
+    voxel_m: float = 0.1
 
 
-def walk_viewpoints(trajectory: Path, mapping: Mapping) -> NDArray[np.float64]:
-    """The recording's walk inside the sim scene's square, every ``spacing_m``, at the lidar's height over the ground (the camera rode 1.26 m up)."""
+def walk_viewpoints(trajectory: Path, mapping: MappingConfig) -> NDArray[np.float64]:
+    """The recording's walk inside the sim scene's square, every ``spacing_m``, at the lidar's height over the ground."""
     poses = np.load(trajectory)["T_map_cam"][:, :3, 3].copy()
-    poses[:, 2] += mapping.height_m - _CAMERA_HEIGHT_M
+    poses[:, 2] += mapping.height_m - AIC_WALK_CAMERA_HEIGHT_M
     low = np.asarray(AIC_LOOP.center) - AIC_LOOP.half_size_m
     high = np.asarray(AIC_LOOP.center) + AIC_LOOP.half_size_m
     inside = poses[((poses[:, :2] >= low) & (poses[:, :2] <= high)).all(1)]
@@ -120,7 +112,7 @@ def walk_viewpoints(trajectory: Path, mapping: Mapping) -> NDArray[np.float64]:
 
 
 def map_scene(
-    scene: Path, viewpoints: NDArray[np.float64], mapping: Mapping
+    scene: Path, viewpoints: NDArray[np.float64], mapping: MappingConfig
 ) -> NDArray[np.float32]:
     """The points rays from ``viewpoints`` hit in the scene, one per voxel."""
     caster = RaySceneRaycaster()
@@ -139,9 +131,10 @@ def map_scene(
 
 
 def build_aic_premap(
-    scene: Path, trajectory: Path, out: Path, mapping: Mapping = AIC_MAPPING
+    scene: Path, trajectory: Path, out: Path, mapping: MappingConfig | None = None
 ) -> dict[str, int]:
     """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with AIC_LOCATIONS as its named locations."""
+    mapping = mapping or MappingConfig()
     viewpoints = walk_viewpoints(trajectory, mapping)
     points = map_scene(scene, viewpoints, mapping)
     frame = named_map_frame(AIC_MAP_NAME)
@@ -167,10 +160,12 @@ def main() -> None:
     parser.add_argument("--trajectory", type=Path, default=AIC_WALK)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
-    print(
-        build_aic_premap(
-            aic_loop_scene_path(), args.trajectory.expanduser(), args.out or aic_premap_path()
-        )
+    out = args.out or get_generated_data_dir(AIC_PREMAP)
+    scene = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
+    logger.info(
+        "AIC premap built",
+        out=str(out),
+        **build_aic_premap(scene, args.trajectory.expanduser(), out),
     )
 
 

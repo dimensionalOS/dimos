@@ -137,15 +137,18 @@ class M20ControllerSim(M20Body):
         self._policy: M20Policy | None = None
         self._joints: JointState | None = None
         self._imu: Imu | None = None
-        self._command = np.zeros(3)
+        self._command = np.zeros(len(self.config.cmd_vel_limits))
         self._command_until = -math.inf
         self._names = M20Policy.joint_names
         self._limits = real_target_limits(self._names)
         # Each joint's mechanical range (the USD's limits): a leg target past it would only press on the stop, and the world refuses a target outside a joint's range, so the legs' targets are held inside it.
-        joints = {joint.name: joint for joint in self.config.usd.joints}
+        joints = [
+            {joint.name: joint for joint in self.config.usd.joints}[name] for name in self._names
+        ]
+        # a joint without a limit (the wheels) is unlimited
         self._joint_range = (
-            np.array([_or(joints[name].lower, -np.inf) for name in self._names]),
-            np.array([_or(joints[name].upper, np.inf) for name in self._names]),
+            np.array([-np.inf if joint.lower is None else joint.lower for joint in joints]),
+            np.array([np.inf if joint.upper is None else joint.upper for joint in joints]),
         )
         self._kp = np.asarray(M20Policy.kp, dtype=np.float64)
         self._kd = np.asarray(M20Policy.kd, dtype=np.float64)
@@ -232,7 +235,12 @@ class M20ControllerSim(M20Body):
             self._where, self._where_ns = (x, y), sample.header.time_ns
             if not self._battery_sampling.due(sample.header):
                 return
-            state = self._battery.state(sample.header.time_ns / 1e9, frame_id=body)
+            state = BatteryState(
+                ts=sample.header.time_ns / 1e9,
+                frame_id=body,
+                percentage=self._battery.percentage,
+                power_supply_status=self._battery.power_supply_status,
+            )
         for port in (self.battery, self.battery_left, self.battery_right):
             port.publish(state)
 
@@ -243,20 +251,14 @@ class M20ControllerSim(M20Body):
             if self._where is None:
                 raise RuntimeError("no position yet")
             self._battery.dock(self._where)
-        logger.info(
-            "M20 controller sim: docked, charging", percentage=round(self._battery.percentage, 3)
-        )
+        logger.info("M20 controller sim: docked, charging", percentage=self._battery.percentage)
 
     @rpc
     def undock(self) -> None:
         """Leave the charger."""
         with self._lock:
-            self._battery.undock()
-        logger.info("M20 controller sim: undocked", percentage=round(self._battery.percentage, 3))
-
-    @rpc
-    def cancel_dock(self) -> bool:
-        return True
+            self._battery.docked = False
+        logger.info("M20 controller sim: undocked", percentage=self._battery.percentage)
 
     @rpc
     def standup(self) -> bool:
@@ -351,7 +353,7 @@ class M20ControllerSim(M20Body):
                 return self._command_action(held, now_ns)
             self._holding = ""
             joints, imu = readings
-            command = self._command if now < self._command_until else np.zeros(3)
+            command = self._command if now < self._command_until else np.zeros_like(self._command)
             targets = self._step(joints, imu, command)
             self._last_targets = targets
             self._based_on_ns = round(min(joints.ts, imu.ts) * 1e9)
@@ -473,8 +475,3 @@ class M20ControllerSim(M20Body):
                 "battery": self._battery.percentage,
                 "docked": self._battery.docked,
             }
-
-
-def _or(value: float | None, unlimited: float) -> float:
-    """A joint limit, ``unlimited`` for a joint without one (the wheels)."""
-    return unlimited if value is None else value

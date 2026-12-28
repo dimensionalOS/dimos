@@ -32,6 +32,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_VELOCITY, ORIENTATION, POSITION
@@ -42,8 +43,8 @@ class SimSlamConfig(TfModuleConfig):
     """DimSlam's tf roles: odom (the map frame) and body (the body it places), odom -> body published."""
 
     # The odometry frame is global, as dimSLAM's map is on the robot (relocalization moves world -> map); the body is the robot's own.
-    tf_frames_global: dict[str, str] = {"odom": "map"}
-    tf_frames_local: dict[str, str] = {"body": "base_link"}
+    tf_frames_global: dict[str, str] = {"odom": constants.MAP_FRAME}
+    tf_frames_local: dict[str, str] = {"body": constants.BASE_FRAME}
     tf_edges: list[tuple[str, str]] = [("odom", "body")]
     # DimSlam's publish_freq_sec on the M20: odometry and tf at 60 Hz.
     rate_hz: float = 60.0

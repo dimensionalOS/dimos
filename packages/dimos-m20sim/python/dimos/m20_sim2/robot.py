@@ -42,7 +42,7 @@ M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"
 M20_VISUALS = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
 # Its top prim and body link (the controller's base_link).
 M20_TOP = "M20"
-M20_BODY = f"{M20_TOP}/base_link"
+M20_BODY = f"{M20_TOP}/{constants.BASE_FRAME}"
 
 # The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
 MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")

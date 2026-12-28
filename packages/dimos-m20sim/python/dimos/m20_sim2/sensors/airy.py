@@ -28,6 +28,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
+from dimos.m20_sim2.constants import AIRY_IMU_HZ
 from dimos.m20_sim2.sensors.gpu_lidar import (
     GpuLidarConfig,
     GpuRaySceneRaycaster,
@@ -46,9 +47,6 @@ from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, 
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
 from dimos.simulation.sensors.lidar import ReturnModel
-
-# The Airy's IMU rate.
-AIRY_IMU_HZ = 200.0
 
 
 @dataclass(frozen=True)
@@ -125,29 +123,8 @@ class AiryReturns:
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 
 
-def airy_lidar(
-    keep_every: int,
-    frame_id: str = "lidar_link",
-    excluded_bodies: tuple[str, ...] = (),
-    motion_hz: float = 200.0,
-) -> LidarConfig:
-    """The Airy on sim2's lidar; ``excluded_bodies`` (links) cast no return, as the robot's own body is cut out of a real sweep."""
-    return LidarConfig(
-        frame_id,
-        pattern=partial(AiryScan, keep_every),
-        scan_hz=airy.FRAME_RATE,
-        motion_hz=motion_hz,
-        min_range=RETURNS.blind_range,
-        max_range=RETURNS.max_range,
-        response=AiryReturns,
-        # Its points only: a truth cloud is no stream the real Airy has.
-        publish_truth=False,
-        excluded_bodies=excluded_bodies,
-    )
-
-
 class M20AirySimConfig(LidarModuleConfig):
-    """Its sensor is the Airy (airy_lidar), from these fields when none is given."""
+    """Its sensor is the Airy, from these fields when none is given."""
 
     # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
     keep_every: int = Field(default=2, ge=1)
@@ -159,6 +136,8 @@ class M20AirySimConfig(LidarModuleConfig):
     lidar_backend: Literal["embree", "gpu"] = "embree"
     # The GPU work's tuning, when lidar_backend is gpu.
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
+    # The sensor's frame under the twin's hardware root.
+    lidar_frame: str = "lidar_link"
 
     @model_validator(mode="before")
     @classmethod
@@ -171,10 +150,17 @@ class M20AirySimConfig(LidarModuleConfig):
                 data = {**data, "raycaster": RaySceneRaycaster}
         if isinstance(data, dict) and "sensor" not in data:
             fields = cls.model_fields
-            sensor = airy_lidar(
-                data.get("keep_every", fields["keep_every"].default),
-                excluded_bodies=tuple(data.get("excluded_links", ())),
+            sensor = LidarConfig(
+                data.get("lidar_frame", fields["lidar_frame"].default),
+                pattern=partial(AiryScan, data.get("keep_every", fields["keep_every"].default)),
+                scan_hz=airy.FRAME_RATE,
                 motion_hz=data.get("motion_hz", fields["motion_hz"].default),
+                min_range=RETURNS.blind_range,
+                max_range=RETURNS.max_range,
+                response=AiryReturns,
+                # its points only: a truth cloud is no stream the real Airy has
+                publish_truth=False,
+                excluded_bodies=tuple(data.get("excluded_links", ())),
             )
             return {**data, "sensor": sensor}
         return data
