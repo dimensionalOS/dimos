@@ -2,7 +2,7 @@ root = "Robot"
 resources = ["base"]
 
 [constants]
-goals = ["patrol_south", "patrol_north", "patrol_corner"]
+goals = ["loop_1", "loop_2", "loop_3", "loop_4", "loop_5"]
 approach_location = "dock_approach"
 predock_location = "predock"
 low_battery = 0.50

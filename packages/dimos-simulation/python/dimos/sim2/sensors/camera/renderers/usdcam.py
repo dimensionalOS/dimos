@@ -35,8 +35,9 @@ from scipy.spatial.transform import Rotation
 from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.utils.data import get_project_root, has_project_root
 from dimos.utils.logging_config import setup_logger
@@ -52,7 +53,7 @@ _WORKER = "sim2_usdcam"
 
 @dataclass(frozen=True)
 class _Mount:
-    """Where a camera's optical frame rides: a body (by index) and the frame in it, or the world (body None)."""
+    """Where a camera's USD Camera prim rides: a body (by index) and the frame in it, or the world (body None)."""
 
     body: int | None
     offset: NDArray[np.float64]
@@ -123,8 +124,8 @@ class UsdcamRenderer:
             if self.hide_camera_bodies
             else []
         )
-        size = sum(c.width * c.height * 3 for c in cameras)
-        offsets = np.cumsum([0] + [c.width * c.height * 3 for c in cameras])
+        size = sum(c.width * c.height * RGB_BYTES for c in cameras)
+        offsets = np.cumsum([0] + [c.width * c.height * RGB_BYTES for c in cameras])
         request = {
             "usd": str(usd),
             # usdcam finds a gprim's body by prim path; draws pose them in the same order as ``bodies``.
@@ -153,7 +154,7 @@ class UsdcamRenderer:
                 pixels.truncate(size)
                 self._memory = mmap.mmap(pixels.fileno(), size)
                 for i, c in enumerate(cameras):
-                    shape = (c.height, c.width, 3)
+                    shape = (c.height, c.width, RGB_BYTES)
                     self._images[c.frame_id] = np.ndarray(
                         shape, np.uint8, self._memory, int(offsets[i])
                     )
@@ -182,7 +183,9 @@ class UsdcamRenderer:
         poses = [_pose(row) for row in rows]
         views = []
         for name in camera_ids:
-            optical = self._optical(name, poses)
+            # usdcam takes optical axes (+Z forward, +Y down); the prim is a USD camera (-Z forward, +Y up).
+            optical = self._view(name, poses)
+            optical[:3, :3] = optical[:3, :3] @ USD_FROM_OPTICAL
             views.append({"eye": optical[:3, 3].tolist(), "axes": optical[:3, :3].T.tolist()})
         request = {
             "cameras": [self._cameras[name] for name in camera_ids],
@@ -192,8 +195,8 @@ class UsdcamRenderer:
         self._ask(request)
         return {name: (self._images[name].copy(), _NO_DEPTH) for name in camera_ids}
 
-    def _optical(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
-        """Camera ``name``'s world-from-optical frame, its bodies at ``poses`` (in the worker's body order)."""
+    def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
+        """Camera ``name``'s world-from-USD-Camera-prim pose, its bodies at ``poses`` (in the worker's body order)."""
         mount = self._mounts[self._cameras[name]]
         return mount.offset if mount.body is None else poses[mount.body] @ mount.offset
 
@@ -234,11 +237,12 @@ class UsdcamRenderer:
         transforms = pxr.UsdGeom.XformCache()
         mounts = []
         for camera in cameras:
-            path = frames.get(camera.frame_id)
+            path = frames.get(camera.usd_frame_id)
             prim = stage.GetPrimAtPath("/" + path) if path else None
-            if not prim:
+            if not prim or not prim.IsA(pxr.UsdGeom.Camera):
                 raise ValueError(
-                    f"camera frame {camera.frame_id!r} is not in the composed USD scene"
+                    f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not "
+                    f"a USD Camera prim of the composed scene"
                 )
             world = _matrix(transforms.GetLocalToWorldTransform(prim))
             carrier = prim

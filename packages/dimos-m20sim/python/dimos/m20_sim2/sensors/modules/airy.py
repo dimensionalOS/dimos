@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -95,7 +95,13 @@ def _directions(k: NDArray[np.int64]) -> NDArray[np.float64]:
 class AiryReturns:
     """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, a detection range by target reflectivity, grazing dropout, range noise."""
 
-    model: ReturnModel = RETURNS
+    # On surfaces of the twin's default reflectivity, as the twin configures it.
+    model: ReturnModel = field(
+        default_factory=lambda: replace(
+            RETURNS,
+            default_reflectivity=M20AirySimConfig.model_fields["surface_reflectivity"].default,
+        )
+    )
 
     def measure(
         self,
@@ -135,8 +141,8 @@ class M20AirySimConfig(LidarDeviceConfig):
     lidar_frame: str = "lidar_link"
     # Its built-in IMU's rate; lower it to spare a slow machine the extra world samples.
     imu_hz: float = Field(default=AIRY_IMU_HZ, gt=0)
-    # The reflectivity of surfaces the scene gives none (it sets the detection range: 30 m at 0.1, 60 m from 0.4).
-    surface_reflectivity: float = Field(default=RETURNS.default_reflectivity, gt=0, le=1)
+    # The reflectivity of surfaces the scene gives none, which sets the detection range (30 m at 0.1, 60 m from 0.4); concrete, asphalt and painted walls are 0.1 to 0.4 at 905 nm, so raise it for a brighter scene.
+    surface_reflectivity: float = Field(default=0.2, gt=0, le=1)
 
     @model_validator(mode="before")
     @classmethod

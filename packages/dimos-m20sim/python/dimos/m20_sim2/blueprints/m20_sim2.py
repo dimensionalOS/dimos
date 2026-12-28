@@ -19,10 +19,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
+import math
 from pathlib import Path
+import sys
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -63,6 +65,11 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 # What the M20's walking twins (controller and Yesense) take and publish under the names the real M20's modules use, outside its spawn point's namespace.
 WALK_STREAMS = frozenset({"cmd_vel", "imu", "imu_rpy", "coordinator_joint_state", "joint_command"})
 # The same for all its twins: with its Airys, SLAM and battery too.
@@ -75,6 +82,8 @@ ROBOT_STREAMS = WALK_STREAMS | {
     "battery_left",
     "battery_right",
 }
+# The patrol workflow the orchestrator runs (the real m20_patrol.toml but for its goals).
+PATROL_TOML = Path(__file__).parent / "m20_sim2_patrol.toml"
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 # Each camera's topic (the real one's) and the camera frame (x forward, z up) it is mounted on.
 CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
@@ -315,7 +324,7 @@ def m20_sim2_in(
             default="on",
             choices={
                 "on": Orchestrator.blueprint(
-                    file=Path(__file__).parent / "m20_sim2_patrol.toml",
+                    file=PATROL_TOML,
                     aliases={"M20": f"{spawn.name}/{M20ControllerSim.name}"},
                 ),
                 "off": autoconnect(),
@@ -323,10 +332,23 @@ def m20_sim2_in(
         ),
         *extra,
     )
-    # one worker per module of its default choices
-    # no Rerun: its bridge held 11.5 GB of logged clouds, and the dim-controller shows the robot (--viewer rerun brings it back)
+    # One worker per module of its default choices; no Rerun, as its bridge held 11.5 GB of logged clouds (--viewer rerun brings it back).
     return composed.global_config(
         n_workers=len(composed.solidify().blueprints), transport="zenoh", viewer="none"
+    )
+
+
+def patrol_constants() -> dict[str, Any]:
+    with PATROL_TOML.open("rb") as file:
+        return dict(tomllib.load(file)["constants"])
+
+
+def patrol_loop_m() -> float:
+    """The straight length of one lap of the patrol's stops, back to the first."""
+    stops = [AIC_LOCATIONS[name] for name in patrol_constants()["goals"]]
+    return sum(
+        math.dist((a.x, a.y), (b.x, b.y))
+        for a, b in zip(stops, stops[1:] + stops[:1], strict=False)
     )
 
 
@@ -335,14 +357,22 @@ class AicBatteryConfig(SimBatteryConfig):
 
     # 80% at start, so a patrol runs before it needs the charger.
     initial: float = Field(default=0.8, ge=0.0, le=1.0)
-    # Two patrol loops (about 130 m) bring it under the patrol's 50% low mark.
-    drain_per_m: float = Field(default=0.002, ge=0.0)
     # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
     charge_per_s: float = Field(default=0.02, ge=0.0)
     charger_xy: tuple[float, float] | None = (
         AIC_LOCATIONS["charger"].x,
         AIC_LOCATIONS["charger"].y,
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def drain_over_one_lap(cls, data: Any) -> Any:
+        """Left out, drain_per_m is what takes one lap of the patrol's stops (straight between them; the walked path is longer) from initial to the patrol's low mark, so it charges late in its first lap."""
+        if not isinstance(data, dict) or "drain_per_m" in data:
+            return data
+        initial = data.get("initial", cls.model_fields["initial"].default)
+        low = patrol_constants()["low_battery"]
+        return {**data, "drain_per_m": (initial - low) / patrol_loop_m()}
 
 
 # The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
