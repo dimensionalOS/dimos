@@ -101,12 +101,13 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
         tasks=config.tasks,
     )
     mock = MockBaseConnection(**mock_kwargs)
+    duration = 0.5
     manipulation = _manipulation_config(blueprint)
     manager = PlanExecutionManager(
         joint_names=manipulation.model.joint_names,
         coordinator=coordinator,
-        # How long each wait() polls before handing back TIMED_OUT; the test then waits again.
-        default_timeout=1.0,
+        # The task itself fails a base that hasn't arrived by the trajectory's end plus its settle_timeout.
+        default_timeout=duration + PlanarBaseTrajectoryTaskConfig.settle_timeout,
         bindings=manipulation.trajectory_tasks,
     )
     wires = {
@@ -124,13 +125,10 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     try:
         plan = GeneratedPlan(
             group_ids=("base",),
-            trajectory=_forward(0.2, duration=0.5),
+            trajectory=_forward(0.2, duration=duration),
             status=PlanningStatus.SUCCESS,
         )
-        # The test sets no limit of its own: the task ends the run (completed, or failed after its settle_timeout).
         result = manager.execute(plan)
-        while result.status is ExecutionStatus.TIMED_OUT:
-            result = manager.wait()
         assert result.status is ExecutionStatus.COMPLETED, result.message
         assert transports["odometry"].sent[-1].x == pytest.approx(
             0.2, abs=PlanarBaseTrajectoryTaskConfig.position_goal_tolerance
