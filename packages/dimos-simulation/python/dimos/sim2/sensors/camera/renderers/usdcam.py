@@ -93,6 +93,10 @@ class UsdcamRenderer:
     bake: bool = False
     # usdcam's cache cap ($USDCAM_CACHE_MAX_GB), GB; None: usdcam's. A bake is a few GB, and a cap under it bakes again on every start.
     cache_max_gb: float | None = None
+    # The bake's lamps a texel keeps (dimos:look:bakeLampsPerTexel; None: usdcam's 4): 2 saves about 1 GB of RAM and of GPU memory for a barely visible change.
+    bake_lamps_per_texel: int | None = None
+    # The bake's light texels a metre (dimos:look:bakeTexelsPerMeter; None: usdcam's 10): 7 about halves its light pages, lamp shadows a little softer.
+    bake_texels_per_meter: float | None = None
     # The body each camera rides is not drawn: a camera does not see its own housing (usdcam draws faces two-sided).
     hide_camera_bodies: bool = True
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
@@ -249,10 +253,23 @@ class UsdcamRenderer:
             settings = [p for p in stage.Traverse() if p.GetTypeName() == "RenderSettings"]
             if not settings:
                 raise ValueError("usdcam's bake is set on a RenderSettings, and the scene has none")
+            looks = (
+                ("dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, True),
+                (
+                    "dimos:look:bakeLampsPerTexel",
+                    pxr.Sdf.ValueTypeNames.Int,
+                    self.bake_lamps_per_texel,
+                ),
+                (
+                    "dimos:look:bakeTexelsPerMeter",
+                    pxr.Sdf.ValueTypeNames.Float,
+                    self.bake_texels_per_meter,
+                ),
+            )
             for prim in settings:
-                prim.CreateAttribute(
-                    "dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, custom=True
-                ).Set(True)
+                for name, kind, value in looks:
+                    if value is not None:
+                        prim.CreateAttribute(name, kind, custom=True).Set(value)
         transforms = pxr.UsdGeom.XformCache()
         mounts = []
         for camera in cameras:
