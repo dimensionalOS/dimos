@@ -28,8 +28,10 @@ from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
+from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
@@ -49,7 +51,16 @@ M20_BODY = f"{M20_TOP}/{constants.BASE_FRAME}"
 
 # The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
 MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")
-M20_MOUNTS = Mounts(**{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES})
+# Each camera's optical frame (z forward, x right, y down) on its camera frame (x forward, z up), added below, named as the real camera driver's config names it.
+CAMERA_OPTICAL = {
+    camera: M20CameraRelayConfig.model_fields[f"{camera}_optical_frame_id"].default
+    for camera in ("front_camera", "rear_camera")
+}
+
+M20_MOUNTS = Mounts(
+    **{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES},
+    **{optical: f"{M20_BODY}/{camera}/{optical}" for camera, optical in CAMERA_OPTICAL.items()},
+)
 
 
 # pxr crashed (a NULL layer) when two of a worker's threads built the USD at once: built once, under a lock.
@@ -89,6 +100,11 @@ def _m20_sim_usd(textured: bool, settle_m: float) -> UsdModel:
     stage = pxr.Usd.Stage.Open(layer)
     imu = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/imu")
     imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
+    for camera, optical in CAMERA_OPTICAL.items():
+        frame = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/{camera}/{optical}")
+        # The camera-to-optical rotation every dimos camera uses (x right, y down, z forward).
+        q = OPTICAL_ROTATION
+        frame.AddOrientOp().Set(pxr.Gf.Quatf(q.w, q.x, q.y, q.z))
     # The body link starts at its standing height (the vendor MJCF's home keyframe) plus settle_m over the robot's origin (m20.usda authors it 1 m up, from the vendor MJCF's free body), so a robot set on a floor stands on it rather than dropping 0.4 m.
     body = stage.GetPrimAtPath(f"/{M20_BODY}")
     body.GetAttribute("xformOp:transform").Set(

@@ -74,7 +74,11 @@ ROBOT_STREAMS = WALK_STREAMS | {
     "battery_right",
 }
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
-CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
+# Each camera's topic (the real one's) and the optical frame it is mounted on.
+CAMERA_MOUNTS = {
+    "front_camera": M20_MOUNTS.front_camera_optical,
+    "rear_camera": M20_MOUNTS.rear_camera_optical,
+}
 
 # sim2's physics on MuJoCo, stepping on wall time, observed as often as its fastest sensors sample (both IMUs).
 _SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
@@ -122,7 +126,7 @@ class M20CamerasConfig(BaseModel):
 def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
     config = config or M20CamerasConfig()
-    raws = {mount.name: f"_{mount.name}_raw" for mount in CAMERA_MOUNTS}
+    raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
     cameras = autoconnect(
         *(
             on_mount(
@@ -133,14 +137,14 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
                     tf_hz=config.hz,
                 ).remappings(
                     [
-                        (M20CameraSim, "color_image", raws[mount.name]),
-                        (M20CameraSim, "camera_info", f"{mount.name}_info"),
+                        (M20CameraSim, "color_image", raws[topic]),
+                        (M20CameraSim, "camera_info", f"{topic}_info"),
                     ]
                 ),
                 mount,
-                shared={raws[mount.name], f"{mount.name}_info"},
+                shared={raws[topic], f"{topic}_info"},
             )
-            for mount in CAMERA_MOUNTS
+            for topic, mount in CAMERA_MOUNTS.items()
         )
     )
     return autoconnect(
@@ -152,7 +156,7 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
         CameraRenderModule.blueprint(
             renderer=partial(MujocoRenderer, dome_lux=config.dome_lux),
             cameras=tuple(
-                f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS
+                f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
             ),
         ),
         *(
