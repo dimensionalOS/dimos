@@ -596,6 +596,10 @@ class WavefrontFrontierExplorer(Module):
         """Explore until stopped, then release the movement hold unless a new run holds it."""
         try:
             self._run_exploration_loop(run)
+        except Exception:
+            # Otherwise the robot goes on to its last goal.
+            self.goal_request.publish(cancel_goal("world"), cancelled=run.stopped.is_set)
+            raise
         finally:
             with self._run_lock:
                 if self._run is run:

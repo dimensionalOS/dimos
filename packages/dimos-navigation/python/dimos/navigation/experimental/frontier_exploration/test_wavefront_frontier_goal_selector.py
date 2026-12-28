@@ -257,6 +257,59 @@ def test_a_search_changes_nothing(rig: Rig) -> None:
     assert rig.explorer.exploration_direction == Vector3(0, 0, 0)
 
 
+def test_a_crash_cancels_the_drive(rig: Rig, mocker: MockerFixture) -> None:
+    restarted: list[bool] = []
+
+    def restart(goal: PoseStamped) -> None:
+        if is_cancel(goal) and not restarted:
+            restarted.append(rig.explorer.explore())
+
+    rig.explorer.goal_request.subscribe(restart)
+    excepthook = mocker.patch("threading.excepthook")
+    mocker.patch.object(rig.explorer.config, "goal_timeout", 0)
+    mocker.patch.object(
+        rig.explorer, "get_exploration_goal", side_effect=[Vector3(1, 1, 0), RuntimeError]
+    )
+    rig.explorer.begin_exploration()
+    rig.runs[0].thread.join(timeout=TIMEOUT)
+
+    excepthook.assert_called_once()  # That logs the error.
+    assert not rig.explorer.is_exploration_active() and released_movement(rig.frames)
+    goal, cancel = rig.goals
+    assert goal.x == 1 and is_cancel(cancel)
+    assert restarted == [False]  # The cancel would hit the first goal of a new run.
+
+
+def test_a_crash_of_an_old_run_leaves_the_new_one_alone(rig: Rig, mocker: MockerFixture) -> None:
+    searching, crash = Event(), Event()
+    found = iter([Vector3(2, 2, 0)])
+
+    def crash_later(*args: Any) -> Vector3 | None:
+        if searching.is_set():
+            return next(found, None)
+        searching.set()
+        crash.wait(TIMEOUT)
+        raise RuntimeError
+
+    mocker.patch("threading.excepthook")
+    mocker.patch.object(wf, "DEFAULT_THREAD_JOIN_TIMEOUT", 0)
+    mocker.patch.object(rig.explorer, "get_exploration_goal", side_effect=crash_later)
+    sent = Event()
+    rig.explorer.goal_request.subscribe(lambda goal: sent.set() if goal.x == 2 else None)
+    rig.explorer.begin_exploration()
+    assert searching.wait(TIMEOUT)
+    rig.explorer.stop_exploration()
+    rig.explorer.begin_exploration()
+    assert sent.wait(TIMEOUT)
+    before = len(rig.goals)
+
+    crash.set()
+    rig.runs[0].thread.join(timeout=TIMEOUT)
+
+    assert not rig.runs[0].thread.is_alive() and rig.explorer.is_exploration_active()
+    assert len(rig.goals) == before
+
+
 def test_a_stopped_drive_is_not_a_failed_one(rig: Rig, mocker: MockerFixture) -> None:
     driving = Event()
     wait = rig.explorer.goal_reached_event.wait
