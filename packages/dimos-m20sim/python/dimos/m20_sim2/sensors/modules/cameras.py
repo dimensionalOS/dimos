@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+import math
 import threading
 from typing import Any
 
@@ -49,6 +50,8 @@ def m20_camera(width: int, height: int, hz: float, frame_id: str = "camera_link"
         cx=width / 2,
         cy=height / 2,
         depth=False,
+        # Any image is published, however long its render took, stamped when it was acquired: a renderer slower than hz sends fewer frames, never none (the render module's input keeps only the latest pose, so a busy renderer drops the stale ones).
+        stamp_tolerance=math.inf,
     )
 
 
