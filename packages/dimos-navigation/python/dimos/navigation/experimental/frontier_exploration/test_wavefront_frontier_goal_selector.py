@@ -384,8 +384,8 @@ def test_unreached_places_are_retried_then_reported(
 
 @pytest.mark.parametrize(
     ("columns", "goes_on"),
-    [((16, 16, 20), True), ((16, 16, 16), False), ((16, 18, 20), False)],
-    ids=["new-floor", "only-new-walls", "too-little-each-time"],
+    [((16, 16, 20), True), ((16, 18, 20), True), ((16, 16, 16), False), ((20, 16, 20), False)],
+    ids=["new-floor", "small-steps-add-up", "only-new-walls", "the-same-floor-again"],
 )
 def test_only_new_floor_keeps_exploration_going(
     rig: Rig, mocker: MockerFixture, columns: tuple[int, ...], goes_on: bool

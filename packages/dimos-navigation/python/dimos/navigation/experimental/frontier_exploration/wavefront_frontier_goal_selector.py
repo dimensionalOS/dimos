@@ -205,9 +205,9 @@ class WavefrontFrontierExplorer(Module):
         """Rank the best place to look from at each frontier, among those the robot can reach."""
         # Like the planner, go across floor that the lidar missed, for example in a doorway.
         # But only after everything else had a try, because it can also be a wall.
-        goals = self._detect_frontiers(robot_pose, costmap)
-        across = self._detect_frontiers(robot_pose, costmap, across_unknown=True)
-        return goals + [goal for goal in across if goal not in goals]
+        return self._detect_frontiers(robot_pose, costmap) + self._detect_frontiers(
+            robot_pose, costmap, across_unknown=True
+        )
 
     def _detect_frontiers(
         self, robot_pose: Vector3, costmap: OccupancyGrid, across_unknown: bool = False
@@ -479,7 +479,7 @@ class WavefrontFrontierExplorer(Module):
         self._no_gain_in_a_row += 1
         if floor >= self._most_floor + _NEW_FLOOR:
             self._no_gain_in_a_row = 0
-        self._most_floor = max(self._most_floor, floor)
+            self._most_floor = floor
 
     def mark_explored_goal(self, goal: Vector3) -> None:
         """Mark a goal as explored."""
@@ -663,8 +663,8 @@ class WavefrontFrontierExplorer(Module):
     def _summarize(self, left: list[Vector3]) -> str:
         if not left:
             return "Exploration complete. The robot has seen everything it can get to."
-        places = ", ".join(f"({place.x:.1f}, {place.y:.1f})" for place in left)
-        return f"Exploration ended. There's more to see at: {places}."
+        places = dict.fromkeys(f"({place.x:.1f}, {place.y:.1f})" for place in left)
+        return f"Exploration ended. There's more to see at: {', '.join(places)}."
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def begin_exploration(self) -> str:
