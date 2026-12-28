@@ -260,9 +260,16 @@ def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
             return watcher
 
         monkeypatch.setattr(watchfiles.main, "RustNotify", recorded)
-        watcher = asyncio.create_task(
-            events.watch_logs(bus, state.dimos_dir, debounce_ms=TEST_DEBOUNCE_MS)
-        )
+        # the lookups the watcher starts: the retry must come from the first one, not from a later write's own
+        started: list[str] = []
+        create_task = asyncio.create_task
+
+        def counted(coro: Any, **kwargs: Any) -> asyncio.Task[Any]:
+            started.append(coro.__name__)
+            return create_task(coro, **kwargs)
+
+        watcher = asyncio.create_task(events.watch_logs(bus, state.dimos_dir))
+        monkeypatch.setattr(asyncio, "create_task", counted)
         try:
             await opened.wait()
             run_log.write_text('{"event": "hello"}\n')
@@ -275,6 +282,7 @@ def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
             # once the lock is free, a log written meanwhile gets its own lookup
             held.set()
             await looked_again.wait()
+            assert started == ["learn_run_id"]
         finally:
             held.set()
             watcher.cancel()
