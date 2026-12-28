@@ -41,7 +41,7 @@ class M20LidarRenderConfig(LidarRenderConfig):
     @classmethod
     def describe_raycaster(cls, data: Any) -> Any:
         if isinstance(data, dict) and "raycaster" not in data:
-            if data.get("lidar_backend", "embree") == "gpu":
+            if data.get("lidar_backend", cls.model_fields["lidar_backend"].default) == "gpu":
                 gpu = GpuLidarConfig.model_validate(data.get("gpu", {}))
                 return {**data, "raycaster": partial(GpuRaySceneRaycaster, gpu)}
             return {**data, "raycaster": RaySceneRaycaster}
