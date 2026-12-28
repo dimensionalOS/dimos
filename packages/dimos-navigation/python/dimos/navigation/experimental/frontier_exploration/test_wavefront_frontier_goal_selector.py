@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations, count, cycle
 import math
 from threading import Event, current_thread
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -250,46 +251,82 @@ def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> 
 
 
 @pytest.mark.parametrize(
-    ("room", "x", "chamber", "sides", "end"),
-    [(0, 1.2, 0, 100, 36), (100, 1.8, 0, 100, 36), (0, 1.2, 3, 100, 36), (0, 1.2, 0, 40, 35)],
-    ids=["from-a-room", "from-inside", "chamber-at-the-end", "between-raised-floor"],
+    ("room", "x", "chamber"),
+    [(0, 1.2, 0), (100, 1.8, 0), (0, 1.2, 3)],
+    ids=["from-a-room", "from-inside", "chamber-at-the-end"],
 )
-def test_gets_to_the_end_of_a_narrow_passage(
-    rig: Rig, room: int, x: float, chamber: int, sides: int, end: int
-) -> None:
+def test_gets_to_the_end_of_a_narrow_passage(rig: Rig, room: int, x: float, chamber: int) -> None:
     explorer, _, _ = rig
     costmap = OccupancyGrid(width=80, height=60, resolution=0.05)
     costmap.grid[:, :30] = room
-    costmap.grid[:, 30:60] = sides
-    costmap.grid[25:end, 30:60] = 0  # 50 or 55 cm wide, too narrow to turn.
-    costmap.grid[25 - chamber : end + chamber, 50:60] = 0
+    costmap.grid[:, 30:60] = 100
+    costmap.grid[25:36, 30:60] = 0  # 55 cm wide, too narrow to turn.
+    costmap.grid[25 - chamber : 36 + chamber, 50:60] = 0
     robot = Vector3(x, 1.5, 0)
     explorer._record_drive(robot, True, costmap)
     goal = explorer.get_exploration_goal(robot, costmap)
     assert goal is not None and goal.x > 2.5
 
 
+@pytest.mark.parametrize("flipped", [False, True], ids=["ahead", "sideways"])
 @pytest.mark.parametrize(
-    ("gaps", "walls", "distance"),
-    [(0, 0, 0.6), (16, 0, 0.6), (8, 0, 0.6), (0, 32, 0.25)],
-    ids=["all-seen", "some-gaps", "many-gaps", "end-of-a-hallway"],
+    ("patches", "distance"),
+    [
+        pytest.param([], 0.625, id="open-floor"),
+        pytest.param([(np.s_[4::16, 36:58:16], -1)], 0.775, id="some-gaps"),
+        pytest.param([(np.s_[4::8, 36:58:8], -1)], 1.825, id="many-gaps"),
+        pytest.param([(np.s_[1::7, 1:60:7], 40)], 0.625, id="raised-spots"),
+        pytest.param([(np.s_[:, 40:59], 40)], 0.625, id="raised-floor"),
+        pytest.param([(np.s_[20:, 57:60], 40), (np.s_[:16, 30:50], 100)], 0.625, id="raised-edge"),
+        pytest.param([(np.s_[20:60, 40:50], 100)], 0.625, id="cabinet-by-the-edge"),
+        pytest.param([(np.s_[20:60, 36:46], 100)], 0.625, id="cabinet-farther-back"),
+        pytest.param(
+            [(np.s_[10:35, 40:50], 100), (np.s_[45:70, 40:50], 100)], 0.425, id="between-cabinets"
+        ),
+        pytest.param(
+            [(np.s_[:25, 40:50], 100), (np.s_[55:, 40:50], 100)], 0.625, id="wide-between-cabinets"
+        ),
+        pytest.param(  # The lidar sees the walls less far than the floor.
+            [
+                (np.s_[:34, 40:57], 100),
+                (np.s_[45:, 40:57], 100),
+                (np.s_[:34, 57:], -1),
+                (np.s_[45:, 57:], -1),
+            ],
+            0.425,
+            id="narrow-passage",
+        ),
+    ],
 )
-def test_stays_off_an_open_edge(rig: Rig, gaps: int, walls: int, distance: float) -> None:
+def test_distance_from_an_open_edge(
+    rig: Rig, patches: list[tuple[Any, int]], distance: float, flipped: bool
+) -> None:
+    """Unseen floor can be a drop."""
     explorer, _, _ = rig
-    costmap = OccupancyGrid(width=100, height=80, resolution=0.05)
-    costmap.grid[:, :60] = 0  # The edge is at 3 m.
-    if gaps:  # The lidar leaves small gaps, too.
-        costmap.grid[4::gaps, 36:58:gaps] = -1
-    if walls:  # A hallway, 80 cm wide.
-        costmap.grid[:walls, 20:60] = 100
-        costmap.grid[-walls:, 20:60] = 100
-    robot = Vector3(0.5, 2.0, 0)
-    for _ in range(30):  # Not even after a visit to every place along it.
-        goals = explorer.detect_frontiers(robot, costmap)
-        assert all(goal.x < 3 - distance for goal in goals)
-        for goal in goals:
+    grid = np.full((80, 100), -1, dtype=np.int8)
+    grid[:, :60] = 0  # The edge is at 3 m.
+    for cells, cost in patches:
+        grid[cells] = cost
+    costmap = OccupancyGrid(grid=grid.T.copy() if flipped else grid, resolution=0.05)
+    robot = Vector3(2, 0.5, 0) if flipped else Vector3(0.5, 2, 0)
+    closest = 0.0
+    for _ in range(30):  # Also after a visit to every place along it.
+        for goal in explorer.detect_frontiers(robot, costmap):
             explorer.mark_explored_goal(goal)
-    assert explorer.explored_goals
+            closest = max(closest, goal.y if flipped else goal.x)
+    assert 3 - closest == pytest.approx(distance)
+
+
+@pytest.mark.parametrize("flipped", [False, True], ids=["ahead", "sideways"])
+def test_a_passage_is_between_two_obstacles(flipped: bool) -> None:
+    blocked = np.zeros((20, 20), dtype=np.bool_)
+    blocked[5:15, [2, 7, 17]] = True
+    passage = np.zeros_like(blocked)
+    passage[5:15, 3:7] = True  # The other gap is too wide.
+    if flipped:
+        blocked, passage = blocked.T, passage.T
+    found = wf.WavefrontFrontierExplorer._find_passages(blocked, width=6)
+    assert np.array_equal(found, passage)
 
 
 def test_small_blind_spot_is_not_worth_a_trip(rig: Rig) -> None:

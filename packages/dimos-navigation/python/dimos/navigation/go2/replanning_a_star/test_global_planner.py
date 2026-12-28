@@ -130,6 +130,47 @@ def test_keeps_off_unseen_floor_where_it_can(
     assert min(beside_the_cabinet) > distance - 0.01
 
 
+def test_goes_around_the_corner_of_unseen_floor_in_a_narrow_strip(planner: GlobalPlanner) -> None:
+    grid = np.full((80, 80), CostValues.OCCUPIED, dtype=np.int8)
+    grid[20:, 30:40] = CostValues.FREE  # Two strips of 0.5 m meet at the corner.
+    grid[20:30, 30:] = CostValues.FREE
+    grid[30:, 40:] = CostValues.UNKNOWN
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(3.525, 1.275, 0), Vector3(1.775, 3.525, 0))
+
+    assert path is not None
+    assert all(pose.x < 1.9 or pose.y < 1.4 for pose in path.poses)
+
+
+def test_blind_spot_underfoot_does_not_open_the_way_along_an_edge(planner: GlobalPlanner) -> None:
+    """The lidar doesn't see the floor under the robot, so every way starts on unseen floor."""
+    grid = np.zeros((80, 80), dtype=np.int8)
+    grid[30:, 40:] = CostValues.UNKNOWN  # The shortest way cuts this corner.
+    rows, columns = np.indices(grid.shape)
+    grid[np.hypot(rows - 60, columns - 20) <= 4] = CostValues.UNKNOWN
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(3.4, 0.6, 0), Vector3(1.025, 3.025, 0))
+
+    assert path is not None
+    assert min(np.hypot(pose.x - 2.0, pose.y - 1.5) for pose in path.poses) > 0.3
+
+
+def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> None:
+    grid = np.zeros((140, 120), dtype=np.int8)
+    grid[:2] = CostValues.OCCUPIED
+    grid[26:90, 60] = CostValues.OCCUPIED  # A thin wall with a way around both ends.
+    grid[102:] = CostValues.UNKNOWN
+    grid[[6, 21], 60] = CostValues.UNKNOWN  # Two cells between the lidar's points.
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(4.0, 3.0, 0), Vector3(2.0, 3.0, 0))
+
+    assert path is not None
+    assert min(np.hypot(pose.x - 3.0, pose.y - y) for pose in path.poses for y in (1.3, 4.5)) > 0.3
+
+
 def test_still_finds_a_way_to_unseen_floor(planner: GlobalPlanner) -> None:
     grid = np.zeros((80, 80), dtype=np.int8)
     grid[:, 60:] = CostValues.UNKNOWN

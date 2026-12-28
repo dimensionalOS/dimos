@@ -48,7 +48,9 @@ logger = setup_logger()
 
 _FRONTIER_CLEARANCE = 0.25
 _SAME_PLACE = 0.5  # Goals this close together count as the same place.
-_OFF_THE_EDGE = 0.6  # Meters.
+# In MuJoCo, the Go2 fell off an edge when its goal was 0.3 m away, but never at 0.4 m.
+_EDGE_DISTANCE = 0.6  # Meters, wherever there's room.
+_MIN_EDGE_DISTANCE = 0.375  # Meters, in narrow passages. The next cell is 0.4 m away.
 _WORTH_A_DRIVE = 2.0  # Square meters of unseen floor.
 _NEW_FLOOR = 1.0  # Square meters.
 _GETS_SOMEWHERE = 1.0  # Meters per `goal_timeout`.
@@ -216,14 +218,12 @@ class WavefrontFrontierExplorer(Module):
 
         # Match the planner's 10% travel margin. A stop needs more room
         # than passing through a doorway.
-        half_width = self.config.g.robot_width * 1.1 / 2
-        inflated = simple_inflate(costmap, half_width)
+        limit = self.config.occupancy_threshold
+        inflated = simple_inflate(costmap, self.config.g.robot_width * 1.1 / 2)
         # Like the planner, step over raised floor. A door sill can be all there is
         # between the robot and the rest of the flat. But never cross unseen floor,
         # because it can be a drop.
-        safe = (inflated.grid >= CostValues.FREE) & (
-            inflated.grid < self.config.occupancy_threshold
-        )
+        safe = (inflated.grid >= CostValues.FREE) & (inflated.grid < limit)
         if not count or not safe.any():
             return []
 
@@ -236,23 +236,22 @@ class WavefrontFrontierExplorer(Module):
 
         # Match the planner's turning clearance at stops, not in transit.
         turning = simple_inflate(costmap, self.config.g.robot_rotation_diameter / 2)
-        clearance = math.ceil(max(_FRONTIER_CLEARANCE, half_width) / resolution)
-        interior = reachable & (turning.grid == CostValues.FREE)
-        interior &= ndimage.distance_transform_edt(free) > clearance
+        roomy = reachable & (turning.grid < limit)
 
         # Unseen floor can be a drop, and the robot takes a moment to stop. So keep a
-        # distance. Only go closer in a narrow passage, to look around the next bend,
-        # and to the frontier itself only if there's no room to turn either.
-        to_edge = ndimage.distance_transform_edt(~boundary) * resolution
-        to_obstacle = ndimage.distance_transform_edt(costmap.grid <= CostValues.FREE) * resolution
-        narrow = self._is_far(reachable & (to_obstacle > _OFF_THE_EDGE), _OFF_THE_EDGE, resolution)
-        cramped = narrow & self._is_far(interior, _SAME_PLACE, resolution)
+        # distance, and only go closer in a narrow passage, to look around the next bend.
+        # The lidar sees the walls of a passage less far than its floor, so what's near
+        # a passage counts, too.
+        rim = ndimage.binary_dilation(unknown) & ~unknown & (costmap.grid < limit)
+        to_edge = ndimage.distance_transform_edt(~rim) * resolution
+        width = round(2 * _EDGE_DISTANCE / resolution)
+        passages = self._find_passages(costmap.grid >= limit, width)
+        narrow = ~self._is_far(passages, _SAME_PLACE, resolution)
         options = [
             (self._find_closest(places), where)
             for places, where in (
-                (interior & (to_edge > _OFF_THE_EDGE), reachable),
-                (interior, narrow),
-                (reachable, cramped),
+                (roomy & (to_edge > _EDGE_DISTANCE), reachable),
+                (reachable & (to_edge > _MIN_EDGE_DISTANCE), narrow),
             )
             if places.any()
         ]
@@ -284,7 +283,7 @@ class WavefrontFrontierExplorer(Module):
             if not views.size:
                 continue
             rows, cols = np.unique(views, axis=1)
-            exposed = -to_edge[rows, cols].clip(max=_OFF_THE_EDGE)
+            exposed = -to_edge[rows, cols].clip(max=_EDGE_DISTANCE)
             x = costmap.origin.position.x + (cols + 0.5) * resolution
             y = costmap.origin.position.y + (rows + 0.5) * resolution
             gain = unseen[rows, cols]
@@ -307,6 +306,14 @@ class WavefrontFrontierExplorer(Module):
             return np.ones_like(places)
         distance: NDArray[np.float64] = ndimage.distance_transform_edt(~places)
         return distance * resolution > limit
+
+    @staticmethod
+    def _find_passages(blocked: NDArray[np.bool_], width: int) -> NDArray[np.bool_]:
+        """Mark the cells with obstacles on two opposite sides, at most this many cells apart."""
+        padded = np.pad(blocked, width)
+        across: NDArray[np.bool_] = ndimage.binary_closing(padded, np.ones((1, width)))
+        along: NDArray[np.bool_] = ndimage.binary_closing(padded, np.ones((width, 1)))
+        return (across | along)[width:-width, width:-width] & ~blocked
 
     @staticmethod
     def _find_closest(places: NDArray[np.bool_]) -> NDArray[np.int32]:

@@ -43,6 +43,9 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 
+# In meters, tried in this order. The last one is for goals on or beyond unseen floor.
+_UNSEEN_FLOOR_CLEARANCES = (0.4, 0.2, 0.0)
+
 
 class _GoalStatus(NamedTuple):
     """Replace the fields together so readers never wait for a velocity send."""
@@ -76,8 +79,6 @@ class GlobalPlanner(Resource):
     _safe_goal_clearance: float
 
     _safe_goal_tolerance: float = 4.0
-    # In meters, tried in this order. The last one is for goals on or beyond unseen floor.
-    _unseen_floor_clearances: tuple[float, ...] = (0.4, 0.2, 0.0)
     _goal_tolerance: float = 0.2
     _rotation_tolerance: float = math.radians(15)
     # A half-turn at the controller's minimum 0.2 rad/s takes about 16 seconds.
@@ -484,7 +485,7 @@ class GlobalPlanner(Resource):
             navigation_map = self._navigation_map if distance > 1.5 else self._navigation_map_near
             costmap = navigation_map.make_gradient_costmap(size)
             # Unseen floor can be a drop. So first look for a way that keeps its distance.
-            for clearance in self._unseen_floor_clearances:
+            for clearance in _UNSEEN_FLOOR_CLEARANCES:
                 careful = self._keep_off_unseen_floor(costmap, goal, clearance)
                 self._clear_robot_footprint(careful, navigation_map.binary_costmap, robot_pos)
                 path = min_cost_astar(careful, goal, robot_pos)
@@ -500,19 +501,23 @@ class GlobalPlanner(Resource):
     def _keep_off_unseen_floor(
         costmap: OccupancyGrid, goal: Vector3, clearance: float
     ) -> OccupancyGrid:
-        """Return a copy with the floor around unseen floor blocked, except near the goal.
+        """Return a copy with the floor around unseen floor expensive, and blocked if it's closer.
 
         The cost only falls with the distance to obstacles. So without this, the best
         way past a cabinet can be right along an open edge.
         """
         grid = costmap.grid.copy()
-        unseen = grid == CostValues.UNKNOWN
-        if clearance > 0 and unseen.any():
+        # Ignore small gaps between the lidar's points.
+        unseen = ndimage.binary_opening(grid == CostValues.UNKNOWN, structure=np.ones((3, 3)))
+        if unseen.any():
+            distance = ndimage.distance_transform_edt(~unseen) * costmap.resolution
+            close = (distance < _UNSEEN_FLOOR_CLEARANCES[0]) & (grid < CostValues.OCCUPIED)
+            grid[close] = CostValues.OCCUPIED - 1
             rows, columns = np.ogrid[: costmap.height, : costmap.width]
             center = costmap.world_to_grid(goal)
             to_goal = np.hypot(rows - int(center.y), columns - int(center.x))
-            blocked = ndimage.distance_transform_edt(~unseen) * costmap.resolution < clearance
-            grid[blocked & (to_goal * costmap.resolution > clearance)] = CostValues.OCCUPIED
+            blocked = (distance < clearance) & (to_goal * costmap.resolution > clearance)
+            grid[blocked] = CostValues.OCCUPIED
         return OccupancyGrid(
             grid=grid,
             resolution=costmap.resolution,
