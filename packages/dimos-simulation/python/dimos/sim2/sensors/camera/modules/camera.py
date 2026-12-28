@@ -26,7 +26,7 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
-from dimos.sim2.sensors.camera.config import CameraConfig, camera_usd
+from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig, camera_frames, camera_usd
 
 
 class CameraModuleConfig(SimHardwareConfig):
@@ -40,8 +40,10 @@ class CameraModuleConfig(SimHardwareConfig):
             sensor = data["sensor"]
             if isinstance(sensor, dict):
                 sensor = CameraConfig(**sensor)
+            # Its optical frame and USD Camera prim are tf roles, so their edges are its USD's.
+            roles = {**data.get("tf_frames_local", {}), **camera_frames(sensor)}
             model = UsdModel.from_layer(camera_usd(sensor))
-            return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
+            return {**data, "usd": model, "sensor": sensor, "tf_frames_local": roles}
         return data
 
 
@@ -64,10 +66,14 @@ class _SimCameraDevice(SimHardwareModule):
 
     @rpc
     def camera_config(self, renderer_name: str) -> CameraConfig:
-        """Return the optical configuration to this device's selected renderer."""
+        """Return the configuration, with its optical and USD Camera frames' tf ids, to this device's selected renderer."""
         if renderer_name != self.config.renderer_name:
             raise ValueError(f"camera belongs to renderer {self.config.renderer_name!r}")
-        return replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
+        return replace(
+            self.config.sensor,
+            frame_id=self.tf_frames[self.config.sensor.frame_id],
+            usd_frame_id=self.tf_frames[USD_CAMERA],
+        )
 
     @rpc
     def on_system_modules(self, modules: list[Any]) -> None:
