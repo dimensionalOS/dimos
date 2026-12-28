@@ -22,7 +22,6 @@ import math
 from pydantic import BaseModel, Field
 
 from dimos.msgs.raw.sensor_msgs.BatteryState import BatteryState as RawBatteryState
-from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 
 
 class SimBatteryConfig(BaseModel):
@@ -76,9 +75,6 @@ class SimBattery:
             )
         self.docked = True
 
-    def undock(self) -> None:
-        self.docked = False
-
     @property
     def power_supply_status(self) -> int:
         """ROS BatteryState's: CHARGING while docked and not full, FULL docked and full, else DISCHARGING."""
@@ -87,11 +83,3 @@ class SimBattery:
         if self.percentage >= 1.0:
             return int(RawBatteryState.POWER_SUPPLY_STATUS_FULL)
         return int(RawBatteryState.POWER_SUPPLY_STATUS_CHARGING)
-
-    def state(self, ts: float, frame_id: str = "") -> BatteryState:
-        return BatteryState(
-            ts=ts,
-            frame_id=frame_id,
-            percentage=self.percentage,
-            power_supply_status=self.power_supply_status,
-        )
