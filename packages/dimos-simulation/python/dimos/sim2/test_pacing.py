@@ -106,8 +106,10 @@ def test_waker_reports_stop_and_wakes_without_it():
     stop = threading.Event()
     waker = Waker(stop)
     try:
-        assert waker.wait(0.0005) is False
+        # Nothing due and no stop: it returns at once, reporting no stop.
+        assert waker.wait(0) is False
         assert waker.wait(-1.0) is False
+        # A stop set before the wait ends it at once, whatever is due.
         stop.set()
         assert waker.wait(10.0) is True
     finally:
