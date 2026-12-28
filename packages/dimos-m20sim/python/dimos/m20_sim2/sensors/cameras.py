@@ -61,6 +61,8 @@ class M20H264EncoderSimConfig(ModuleConfig):
     # The real encoder's bitrate for its stream size (4 Mb/s at 720p, scaled by pixels) and keyframe interval.
     bitrate_bps: int = Field(default=1_000_000, gt=0)
     gop: int = Field(default=30, ge=1)
+    # Encoder threads (0: the codec's own choice; libx264 starts 1.5 per core, mostly idle at this size and rate).
+    threads: int = Field(default=1, ge=0)
 
 
 class M20H264EncoderSim(Module):
@@ -83,6 +85,7 @@ class M20H264EncoderSim(Module):
         codec.bit_rate = self.config.bitrate_bps
         codec.gop_size = self.config.gop
         codec.time_base = Fraction(1, 1000)
+        codec.thread_count = self.config.threads
         codec.options = {"tune": "zerolatency", "preset": "veryfast", "repeat-headers": "1"}
         return codec
 
