@@ -6,6 +6,9 @@ package world_msgs;
 // properties use (entity_id, key). Layout changes require a complete packet.
 struct WorldState {
     common_msgs.SampleHeader header;
+    // Unix nanoseconds at acquisition, including on incremental packets.
+    // Use header.time_ns for ordering and scheduling on the source clock.
+    int64_t acquired_at_wall_ns;
     string model_revision;
     boolean incremental;
     int64_t base_sequence;

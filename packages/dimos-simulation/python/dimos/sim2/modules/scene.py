@@ -29,6 +29,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
+from dimos.sim2.sensors.sampling import Acquisition
 
 
 class SimSceneConfig(HardwareModuleConfig):
@@ -55,16 +56,15 @@ class SimScene(SimSensor):
         self._world = self.mirror_world()
         # Resolve the cached USD frames before registering the observation callback.
         if enabled and self._object_frames:
-            self._next_pose_ns = 0
+            self._pose_timer = Acquisition(self.config.object_pose_rate_hz)
             self._world.on_frame(self._publish_scene_objects)
         yield
 
     def _publish_scene_objects(self, world: DeviceState) -> None:
         # A mirror caches still bodies between deltas. Send a complete sample
         # so a viewer joining late also sees objects which haven't moved.
-        if world.ts < self._next_pose_ns:
+        if not world.due(self._pose_timer):
             return
-        self._next_pose_ns = world.ts + round(1e9 / self.config.object_pose_rate_hz)
         sample = self._object_transforms(world)
         if sample:
             self.scene_object_poses.publish(TFMessage(*sample))
