@@ -36,7 +36,6 @@ from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.modules.lidar import LidarSweep
@@ -94,22 +93,11 @@ class GpuRaySceneRaycaster(RaySceneRaycaster):
             )
         )
 
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        super().load(scene, excluded_bodies)
-        model, ray_scene = self.geometry.model, self._scene
-        shapes = np.concatenate([ray_scene._planes, ray_scene._rounded]).astype(np.int64)
-        # Whether anything the rays see moves: a moving body's triangles, or a plane or rounded geom off the world body.
-        self.moves = bool(len(ray_scene._bodies)) or bool(
-            np.any(model.body_weldid[model.geom_bodyid[shapes]] != 0)
-        )
-        self._still = tuple(np.array(a, dtype=np.float64) for a in ray_scene.poses())
-
     def scene_poses(self, sample: WorldState) -> Poses:
         """Where ``sample`` puts what the rays see (the poses at load when nothing moves)."""
-        if not self.moves:
-            return self._still
-        self.set_poses(sample)
-        return tuple(np.array(a, dtype=np.float64) for a in self._scene.poses())
+        if self._scene.moves:
+            self.set_poses(sample)
+        return self._scene.poses
 
     def lidar(self, turn: NDArray[np.float64], beams: int, returns: dict[str, Any] | None) -> Any:
         """A lidar on the GPU scene: a whole turn of its sensor-frame directions (step-major) and its return model."""
