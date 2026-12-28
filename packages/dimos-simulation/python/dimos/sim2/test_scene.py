@@ -38,6 +38,7 @@ from dimos.sim2.scene import (
     scene_usd,
     spawn_volume_paths,
 )
+from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
@@ -407,18 +408,21 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
     world = DeviceState()
     bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
-    sim._next_pose_ns = 0
+    sim._pose_timer = Acquisition(sim.config.object_pose_rate_hz)
     world.on_frame(sim._publish_scene_objects)
     world.apply(acquisition(1.0, bodies))
     monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
-    for t in (0.01, 0.04):
-        world.apply(acquisition(1 + t, bodies))
-    assert capture.call_count == 2
+    # A host clock correction must not move the 25 Hz sampling boundary.
+    for elapsed, wall_ns, count in ((1.01, 1_170_000_000, 1), (1.04, 950_000_000, 2)):
+        frame = acquisition(elapsed, bodies)
+        frame.acquired_at_wall_ns = wall_ns
+        world.apply(frame)
+        assert capture.call_count == count
     poses = sim._object_transforms(world)
     assert len(poses) == 1
     pose = poses[0]
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == world.ts / 1e9
+    assert pose.ts == world.ts / 1e9 == 0.95
     assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
     world.apply(acquisition(1.08, bodies, robots=("desk",)))
     assert not sim._object_transforms(world)
