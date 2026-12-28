@@ -272,13 +272,16 @@ def _mark_collider(prim: Usd.Prim) -> None:
     prim.CreateAttribute("mjc:group", Sdf.ValueTypeNames.Int, custom=False).Set(COLLISION_GROUP)
 
 
-def _author_box(stage: Usd.Stage, path: Sdf.Path, box: _Box) -> None:
+def _author_box(stage: Usd.Stage, path: Sdf.Path, box: _Box, min_half_m: float) -> None:
+    """``box`` as a collider cube, each half size at least ``min_half_m`` (MuJoCo rejects a flat one)."""
     cube = UsdGeom.Cube.Define(stage, path)
     cube.CreateSizeAttr(2.0)
     cube.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*box.center))
     rotation = Gf.Matrix3d(*box.rotation.T.reshape(-1).tolist())
     cube.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(rotation.ExtractRotation().GetQuat())
-    cube.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*np.maximum(box.half, 1e-4)))
+    cube.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(
+        Gf.Vec3d(*np.maximum(box.half, min_half_m))
+    )
     _mark_collider(cube.GetPrim())
 
 
@@ -366,7 +369,7 @@ def simplify_colliders(
         UsdGeom.Scope.Define(stage, holder)
     merged = _merge_boxes(boxes, policy.merge_tolerance_m, policy.merge_tolerance_rad)
     for n, box in enumerate(merged):
-        _author_box(stage, holder.AppendChild(f"box{n:05d}"), box)
+        _author_box(stage, holder.AppendChild(f"box{n:05d}"), box, policy.hull_min_extent_m / 2)
     counts["boxes"] = len(merged)
     for n, (points, hull) in enumerate(hulls):
         _author_hull(stage, holder.AppendChild(f"hull{n:05d}"), points, hull)
@@ -378,7 +381,9 @@ def simplify_colliders(
         heights = _rasterize(triangles, low, step, (int(shape[0]), int(shape[1])))
         support = _support_boxes(heights, low, policy)
         for n, box in enumerate(support):
-            _author_box(stage, holder.AppendChild(f"ground{n:05d}"), box)
+            _author_box(
+                stage, holder.AppendChild(f"ground{n:05d}"), box, policy.hull_min_extent_m / 2
+            )
         counts["ground_boxes"] = len(support)
     logger.info("colliders simplified", **counts)
     return counts
