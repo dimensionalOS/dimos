@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import json
-import math
 import os
 import subprocess
 import sys
@@ -29,7 +28,7 @@ from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
@@ -53,6 +52,8 @@ logger = setup_logger()
 SERVICE_PREFIX = "dimos/m20_controller/"
 # ports the Python side serves itself (the nav goal cancel)
 PYTHON_PORTS = frozenset({"goal"})
+# outputs the controller sends only on change: a state_request makes it send them again
+ON_CHANGE_OUTPUTS = ("dock_state", "body_height")
 
 
 def ports(module: type[Module] = M20Controller) -> tuple[dict[str, type], dict[str, type]]:
@@ -85,17 +86,15 @@ def launch_line(config: NativeModuleConfig, module: type[NativeModule] = M20Cont
     return json.dumps(blob)
 
 
-# the Yesense body IMU on AOS's 16550 UART, at its mount on the M20
+# the Yesense body IMU on AOS's UART, at its mount on the M20
 M20_IMU = YesenseImuConfig(
-    device="/dev/ttyS9",
-    # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
-    read_syscall=0x1CB,
-    # one frame per sync as yesense_node reads (its data_proc length): a 256 B read waits to fill (5 frames, 25 ms bursts)
-    frame_sync_bytes=0x31,
+    device=constants.IMU_DEVICE,
+    read_syscall=constants.IMU_READ_SYSCALL,
+    # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
+    frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
     frame_id=constants.IMU_FRAME,
-    # in base_link: position from the vendor MJCF's imu_site, turn as yesense_node undoes it (+90 deg about x)
-    imu_xyz=(0.0632, -0.0268, -0.0435),
-    mount_rpy_rad=(math.pi / 2, 0.0, 0.0),
+    imu_xyz=constants.IMU_XYZ_M,
+    mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
 )
 
 
@@ -123,9 +122,6 @@ class M20ControllerClient(M20ControllerApi, Module):
 
     config: M20ControllerClientConfig
 
-    # a reader in the run (the dock detector) asking for the on-change outputs, passed on to the service
-    state_request: In[String]
-
     @rpc
     def start(self) -> None:
         inputs, outputs = ports()
@@ -138,10 +134,15 @@ class M20ControllerClient(M20ControllerApi, Module):
         # the controller's inputs the client lacks (imu, imu_rpy) come from the m20-imu service, never a run
         for name in inputs.keys() & ports(M20ControllerClient)[0].keys():
             self._bridge(self._run_transport(name), self._service[name])
+        # the service's on-change outputs again whenever a reader in the run (the dock detector) starts listening
         for name in outputs:
-            self._bridge(self._service[name], self._run_transport(name))
-        # the service's on-change outputs as they stand now, for this run that joined after they were sent
-        self._send("state_request", String(""))
+            self._bridge(
+                self._service[name],
+                self._run_transport(name),
+                on_first_reader=self._request_state if name in ON_CHANGE_OUTPUTS else None,
+            )
+        # and now, for the client's own reading of them and any reader already listening
+        self._request_state()
 
     @rpc
     def stop(self) -> None:
@@ -157,8 +158,16 @@ class M20ControllerClient(M20ControllerApi, Module):
             raise TypeError(f"M20ControllerClient: {port} needs a zenoh transport (the service's)")
         return transport
 
-    def _bridge(self, source: ZenohTransport[Any], target: ZenohTransport[Any]) -> None:
-        """Every sample on source's key onto target's as its bytes (joint_state and tf are 1 kHz: no decoding)."""
+    def _request_state(self) -> None:
+        self._send("state_request", String(""))
+
+    def _bridge(
+        self,
+        source: ZenohTransport[Any],
+        target: ZenohTransport[Any],
+        on_first_reader: Callable[[], None] | None = None,
+    ) -> None:
+        """Every sample on source's key onto target's as bytes (1 kHz joint_state: no decoding); on_first_reader when target gains a reader."""
         source.start()
         target.start()
         qos = target.topic.qos.publisher_kwargs() if target.topic.qos is not None else {}
@@ -166,8 +175,18 @@ class M20ControllerClient(M20ControllerApi, Module):
         subscriber = source.zenoh.session.declare_subscriber(
             source.channel, lambda sample: publisher.put(sample.payload)
         )
+        listener = None
+        if on_first_reader is not None:
+            # the stubs type matching_status as a bool; it is a MatchingStatus
+            def on_status(status: Any) -> None:
+                if status.matching:
+                    on_first_reader()
+
+            listener = publisher.declare_matching_listener(on_status)
 
         def undeclare() -> None:
+            if listener is not None:
+                listener.undeclare()
             subscriber.undeclare()
             publisher.undeclare()
 
@@ -213,6 +232,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def longest_router_wait() -> float:
+    """The longest a session may wait for its router at start (s): the services start with AOS, often before the router."""
+    field = GlobalConfig.model_fields["zenoh_connect_timeout"]
+    return float(next(rule.le for rule in field.metadata if hasattr(rule, "le")))
+
+
 def launch_config(argv: list[str] | None = None) -> M20ControllerConfig:
     """The controller service's config from install.sh's arguments."""
     args = _parser().parse_args(argv)
@@ -227,7 +252,12 @@ def launch_config(argv: list[str] | None = None) -> M20ControllerConfig:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    global_config.update(zenoh_mode="client", zenoh_connect=args.zenoh_connect, zenoh_domain="")
+    global_config.update(
+        zenoh_mode="client",
+        zenoh_connect=args.zenoh_connect,
+        zenoh_domain="",
+        zenoh_connect_timeout=longest_router_wait(),
+    )
     service: tuple[NativeModuleConfig, type[NativeModule]] = (
         (M20_IMU, YesenseImu) if args.imu else (launch_config(argv), M20Controller)
     )

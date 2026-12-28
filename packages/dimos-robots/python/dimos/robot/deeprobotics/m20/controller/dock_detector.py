@@ -75,8 +75,6 @@ class M20DockDetector(NativeModule):
     dock_pose: Out[PoseStamped]
     dock_obstacle: Out[Float32]
     charge_manager_config: Out[String]
-    # asks the controller for dock_state and body_height (sent only on change) once it listens
-    state_request: Out[String]
 
 
 if TYPE_CHECKING:

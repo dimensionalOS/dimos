@@ -23,6 +23,7 @@ import uuid
 
 import pytest
 
+from dimos.core.global_config import global_config
 from dimos.core.transport import ZenohTransport
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -51,6 +52,19 @@ def test_the_launch_line_puts_every_port_under_the_service_prefix() -> None:
     assert blob["topics"]["cmd_vel"] == SERVICE_PREFIX + "cmd_vel/geometry_msgs.Twist"
     assert blob["config"]["policy"] is True
     assert "navigation_terrain" not in blob["config"]
+
+
+@pytest.mark.parametrize("argv", [[], ["--imu"]])
+def test_each_service_waits_for_the_router_at_start(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The services start with AOS, often before the Host's router: their sessions wait for it instead of failing."""
+    for name, value in global_config.model_dump().items():
+        monkeypatch.setattr(global_config, name, value)
+    service.main(argv)
+    session = json.loads(capsys.readouterr().out)["session"]
+    assert session["connect_timeout_ms"] == service.longest_router_wait() * 1000
+    assert service.longest_router_wait() >= 3600
 
 
 def test_the_client_has_the_controllers_ports() -> None:
@@ -242,16 +256,17 @@ def test_the_imu_service_feeds_the_controller_and_a_run_never_does() -> None:
     assert not {"imu", "imu_rpy"} & ports(M20ControllerClient)[0].keys()
 
 
-def test_a_reader_asking_in_the_run_reaches_the_service(
+def test_a_reader_joining_the_run_gets_the_on_change_outputs_again(
     fake_service: _FakeService, cleanup: ExitStack
 ) -> None:
-    """The dock detector asks for dock_state and body_height until it has them; the client passes that on to the service."""
+    """A reader that starts listening to dock_state after the client started (the dock detector) makes the client ask again."""
     requests = fake_service.inbox["state_request"]
     run = _run_transports(cleanup)
     _start_client(run, cleanup)
-    # the client's own request at start first, so the one counted next can only be the run's
+    # the client's own request at start first, so the one counted next can only be the reader's
     requests.wait_for(lambda request: True)
     asked = requests.mark()
-    _wait_matched(run["state_request"])
-    run["state_request"].publish(String(""))
+    dock_state = _inbox(run["dock_state"], cleanup)
     requests.wait_for(lambda request: True, since=asked)
+    fake_service.publish("dock_state", String(json.dumps({"obstacle": None})))
+    dock_state.wait_for(lambda state: json.loads(state.data) == {"obstacle": None})

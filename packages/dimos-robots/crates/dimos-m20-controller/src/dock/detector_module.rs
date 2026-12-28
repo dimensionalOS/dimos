@@ -83,17 +83,12 @@ pub struct M20DockDetector {
     /// charge_manager.toml's text
     #[output(encode = std_msgs::String::encode)]
     charge_manager_config: Output<std_msgs::String>,
-    /// asks the controller for dock_state and body_height, which it sends only on change, until both have arrived
-    #[output(encode = std_msgs::String::encode)]
-    state_request: Output<std_msgs::String>,
     #[config]
     config: Config,
     detector: Option<Detector>,
     obstacles: Option<Obstacles>,
     charge_manager_text: Option<String>,
     direction: Option<Direction>,
-    /// a dock_state has arrived (its obstacle direction is often none)
-    dock_state_seen: bool,
     height: Option<f64>,
     /// the dock in sight on the last sweep (logged on a change)
     seen: Option<bool>,
@@ -229,7 +224,6 @@ impl M20DockDetector {
         let Ok(state) = serde_json::from_str::<DockState>(&msg.data) else {
             return;
         };
-        self.dock_state_seen = true;
         if self.direction != state.obstacle {
             info!(direction = ?state.obstacle, "obstacle check");
             self.direction = state.obstacle;
@@ -281,15 +275,6 @@ impl M20DockDetector {
     }
 
     async fn on_lidar(&mut self, cloud: PointCloud2) {
-        // asked again each sweep until answered: one sent before zenoh routes it to the controller is dropped
-        if !self.dock_state_seen || self.height.is_none() {
-            let request = std_msgs::String {
-                data: String::new(),
-            };
-            if let Err(error) = self.state_request.publish(&request).await {
-                warn!(%error, "cannot ask the controller for its docking status and body height");
-            }
-        }
         let c = &mut self.counts;
         if cloud.header.frame_id == self.config.lidar_frame_id {
             c.front += 1;
