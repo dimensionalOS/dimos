@@ -28,11 +28,16 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
+from dimos.m20_sim2.scenes.aic_loop import AicLoop
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 def look_at(eye: NDArray[np.float64], target: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -48,8 +53,9 @@ def look_at(eye: NDArray[np.float64], target: NDArray[np.float64]) -> NDArray[np
 class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
     """Pim's native renderer with its one camera placed by hand each frame."""
 
-    eye: NDArray[np.float64] = np.zeros(3)
-    target: NDArray[np.float64] = np.ones(3)
+    # Where the camera is and what it looks at, set before each frame.
+    eye: NDArray[np.float64]
+    target: NDArray[np.float64]
 
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
@@ -74,14 +80,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording")
     parser.add_argument("out")
-    parser.add_argument("--body", default="robot_open/base_link", help="the body the camera chases")
+    parser.add_argument(
+        "--body",
+        default=f"{AicLoop.mounts.robot_open.name}/{constants.BASE_FRAME}",
+        help="the body the camera chases",
+    )
     parser.add_argument(
         "--caption", default="M20 in sim2 (Pim's MuJoCo physics + Filament renderer), AIC loop"
     )
-    parser.add_argument("--offset", nargs=3, type=float, default=[-3.2, -1.6, 1.6])
-    parser.add_argument("--width", type=int, default=1280)
-    parser.add_argument("--height", type=int, default=720)
-    parser.add_argument("--fps", type=float, default=30.0)
+    parser.add_argument(
+        "--offset",
+        nargs=3,
+        type=float,
+        default=[-3.2, -1.6, 1.6],
+        help="the camera's place from the body (m, in its heading frame): behind, to its right, above",
+    )
+    parser.add_argument("--width", type=int, default=1280, help="the video's size (px)")
+    parser.add_argument("--height", type=int, default=720, help="the video's size (px)")
+    parser.add_argument(
+        "--fps", type=float, default=0.0, help="frames a second (0: the rate it was recorded at)"
+    )
     parser.add_argument(
         "--dome-lux",
         type=float,
@@ -97,9 +115,10 @@ def main() -> None:
 
     recording: dict[str, Any] = pickle.load(open(args.recording, "rb"))
     width, height = args.width, args.height
+    fps = args.fps or recording.get("hz") or parser.error("the recording has no rate: give --fps")
     view = CameraConfig(
         args.body,
-        hz=args.fps,
+        hz=fps,
         width=width,
         height=height,
         fx=0.75 * width,
@@ -127,7 +146,7 @@ def main() -> None:
             "-s",
             f"{width}x{height}",
             "-r",
-            str(args.fps),
+            str(fps),
             "-i",
             "-",
             "-c:v",
@@ -170,7 +189,7 @@ def main() -> None:
     ffmpeg.stdin.close()
     ffmpeg.wait()
     renderer.close()
-    print("frames", len(states), "->", args.out)
+    logger.info("rendered", frames=len(states), out=args.out)
 
 
 if __name__ == "__main__":

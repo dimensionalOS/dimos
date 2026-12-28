@@ -24,24 +24,40 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.core.transport_factory import make_transport
-from dimos.m20_sim2.sensors.airy import AiryReturns, AiryScan
+from dimos.m20_sim2.controller import M20ControllerSimConfig
+from dimos.m20_sim2.robot import M20_MOUNTS
+from dimos.m20_sim2.scenes.aic_loop import AicLoop
+from dimos.m20_sim2.sensors.airy import AiryReturns, AiryScan, M20AirySimConfig
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.simulation.sensors.airy import pattern as airy
+from dimos.utils.logging_config import setup_logger
 
-SWEEP_NS = 100_000_000
+logger = setup_logger()
+
+# One Airy sweep (ns).
+SWEEP_NS = round(1e9 / airy.FRAME_RATE)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording")
-    parser.add_argument("--frame", default="robot_open/front_lidar/lidar/lidar_link")
+    airy_frame = M20AirySimConfig.model_validate({}).sensor.frame_id
+    parser.add_argument(
+        "--frame",
+        default=f"{AicLoop.mounts.robot_open.name}/{M20_MOUNTS.front_lidar.name}/{airy_frame}",
+        help="the lidar's frame in the recording",
+    )
     parser.add_argument("--keep-every", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument(
-        "--batches", type=int, default=5, help="pose batches a sweep (the motion rate / 10 Hz)"
+        "--batches",
+        type=int,
+        default=round(M20ControllerSimConfig.model_fields["rate_hz"].default / airy.FRAME_RATE),
+        help="pose batches a sweep (the controller's step rate / the sweep rate, as the twin casts)",
     )
     parser.add_argument("--sweeps", type=int, default=10)
     args = parser.parse_args()
@@ -55,7 +71,7 @@ def main() -> None:
     for name, caster in (("rust", RaySceneRaycaster()), ("mujoco", MujocoRaycaster())):
         started = time.perf_counter()
         caster.load(scene)
-        print(f"{name} load {time.perf_counter() - started:.2f} s")
+        logger.info("loaded", caster=name, seconds=round(time.perf_counter() - started, 2))
         caster.set_poses(state)
         for keep in args.keep_every:
             scan = AiryScan(keep)
@@ -96,9 +112,14 @@ def main() -> None:
                 publisher.publish(cloud)
                 totals["publish"] += time.perf_counter() - wall
             per = {k: round(v / args.sweeps * 1e3, 1) for k, v in totals.items()}
-            print(
-                f"{name} keep_every={keep} rays/sweep={rays // args.sweeps} ms/sweep={per} "
-                f"rays/s={rays / totals['cast']:.3g} cores={totals['cast_cpu'] / totals['cast']:.2f}"
+            logger.info(
+                "sweep",
+                caster=name,
+                keep_every=keep,
+                rays_per_sweep=rays // args.sweeps,
+                ms_per_sweep=per,
+                rays_per_s=float(f"{rays / totals['cast']:.3g}"),
+                cores=round(totals["cast_cpu"] / totals["cast"], 2),
             )
         caster.close()
     publisher.stop()
