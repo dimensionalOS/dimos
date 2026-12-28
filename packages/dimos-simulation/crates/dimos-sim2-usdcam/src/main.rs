@@ -27,6 +27,8 @@ use usdcam::render::Renderer;
 use usdcam::{Agx, Look, Pinhole, Style};
 
 /// Bytes per pixel of the RGB images written to the pixel file (8-bit red, green, blue).
+/// A body's pose values, as Python's sim2.state lays them out (POSITION then ORIENTATION): x, y, z, qx, qy, qz, qw.
+const POSE_WIDTH: usize = 7;
 const RGB_BYTES: u32 = 3;
 
 #[derive(Deserialize)]
@@ -76,7 +78,7 @@ struct Draw {
     /// Per drawn camera, its view.
     views: Vec<View>,
     /// Per body of `Load.bodies`: its world position and orientation (x, y, z, qx, qy, qz, qw).
-    bodies: Vec<[f64; 7]>,
+    bodies: Vec<[f64; POSE_WIDTH]>,
 }
 
 struct Worker {
