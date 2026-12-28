@@ -204,6 +204,16 @@ async def watch_logs(
             return changed.parent.name
         return None
 
+    looking: asyncio.Task[None] | None = None
+
+    async def learn_run_id() -> None:
+        try:
+            await asyncio.to_thread(launches.find_launch_run_id)
+            bus.active(await asyncio.to_thread(launches.active))
+        except Exception:
+            # the launch watcher retries on its own
+            logger.exception("reading the launch failed")
+
     try:
         async for changes in watchfiles.awatch(
             launch_dir,
@@ -214,16 +224,14 @@ async def watch_logs(
             names = sorted({run for _, path in changes if (run := subject(path)) is not None})
             for name in names:
                 bus.send({"type": "log", "run": name})
-            if bus.launch_wants_run_id and names:
-                # a run's first lines or the launch's own output: a starting launch learns its run id now
-                try:
-                    await asyncio.to_thread(launches.find_launch_run_id)
-                    bus.active(await asyncio.to_thread(launches.active))
-                except Exception:
-                    # the launch watcher retries on its own; the log events must keep coming
-                    logger.exception("reading the launch failed")
+            if bus.launch_wants_run_id and names and (looking is None or looking.done()):
+                # beside the log events: a relaunch can hold the launch lock for minutes while it reads its checkout
+                looking = asyncio.create_task(learn_run_id())
     except Exception:
         logger.exception("watching the logs failed")
+    finally:
+        if looking is not None:
+            looking.cancel()
 
 
 async def watch_modules(

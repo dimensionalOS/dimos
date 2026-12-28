@@ -210,3 +210,36 @@ def test_a_growing_run_log_or_launch_output_is_a_log_event(
 
     asyncio.run(scenario())
     assert {key for key, _ in sent} == {"ns/dimos/events/log"}
+
+
+def test_a_slow_run_id_lookup_never_holds_up_the_log_events(
+    home: Path,
+    state: State,
+    sent: list[tuple[str, Any]],
+    watchers: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relaunch can hold the launch lock for minutes; log events keep coming while the run id waits for it."""
+    import threading
+
+    from experimental.gateway import launches, logs
+
+    held = threading.Event()
+    monkeypatch.setattr(launches, "find_launch_run_id", held.wait)
+    monkeypatch.setattr(type(state.bus), "launch_wants_run_id", property(lambda _bus: True))
+    run_log = logs.logs_dirs(state.dimos_dir)[0] / "run-1" / "main.jsonl"
+    run_log.parent.mkdir(parents=True)
+
+    async def scenario() -> None:
+        watcher = asyncio.create_task(
+            events.watch_logs(state.bus, state.dimos_dir, debounce_ms=TEST_DEBOUNCE_MS)
+        )
+        await until(lambda: bool(watchers))
+        run_log.write_text('{"event": "hello"}\n')
+        await until(lambda: {"type": "log", "run": "run-1"} in [p for _, p in sent])
+        launches.launch_log().write_text("step 1\n")
+        await until(lambda: {"type": "log", "run": "launch"} in [p for _, p in sent])
+        held.set()
+        watcher.cancel()
+
+    asyncio.run(scenario())
