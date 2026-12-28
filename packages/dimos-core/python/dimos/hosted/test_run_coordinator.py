@@ -148,7 +148,7 @@ def test_commands_follow_what_each_board_runs_now_not_the_launch_placement() -> 
     assert rpc.calls[-1][0].endswith("/list_modules")
 
 
-def test_an_unnamed_module_is_found_by_its_key_class_or_address() -> None:
+def test_an_unnamed_module_is_found_by_its_key_or_address_not_its_class() -> None:
     rpc = FakeRPC(
         {
             f"{AOS}/list_modules": running("aos", adder="Adder"),
@@ -157,12 +157,15 @@ def test_an_unnamed_module_is_found_by_its_key_class_or_address() -> None:
     )
     coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
 
-    for name in ("adder", "Adder", f"{run_module_rpc_namespace('r', 'aos')}/adder"):
+    for name in ("adder", f"{run_module_rpc_namespace('r', 'aos')}/adder"):
         coordinator.restart_module_by_name(name)
         assert rpc.calls[-1] == (
             f"{AOS}/restart_module_by_name",
             (["adder"], {"reload_source": True, "config": None}),
         )
+    # A class name is not a module's name; restart_module_by_class_name takes it.
+    with pytest.raises(ValueError, match="not deployed"):
+        coordinator.restart_module_by_name("Adder")
 
 
 def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:
@@ -195,16 +198,6 @@ def test_a_name_found_on_one_board_is_not_held_up_by_another_silent_board() -> N
     assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["adder"], {}))
     with pytest.raises(TimeoutError, match="gos"):
         coordinator.unload_module_by_name("planner")
-
-
-def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
-    # An unnamed module reports its class as its name, so GOS may run another "Adder".
-    rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
-    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
-
-    with pytest.raises(TimeoutError, match="gos"):
-        coordinator.restart_module_by_name("Adder")
-    assert all(topic.endswith("/list_modules") for topic, _ in rpc.calls)
 
 
 def test_a_class_command_is_refused_while_a_board_is_silent() -> None:

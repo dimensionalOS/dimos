@@ -100,22 +100,20 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment running ``name``, and its key there; its key, its whole address or its reported name match."""
+        """The fragment running the module whose key (as a local coordinator takes it) or address is ``name``, and its key."""
         answers = self._ask_each("list_modules")
-        exact, reported = [], []
-        for fragment, modules in answers:
-            for module in modules or []:
-                if name in (module.key, module.rpc_name):
-                    exact.append((fragment, module.key))
-                elif name == module.instance_name:
-                    reported.append((fragment, module.key))
-        silent = [fragment.name for fragment, modules in answers if modules is None]
-        # Keys are unique in a run, so a key match stands while a board is silent; a reported name may be a class name.
-        holders = exact or ([] if silent else reported)
+        holders = [
+            (fragment, module.key)
+            for fragment, modules in answers
+            for module in modules or []
+            if name in (module.key, module.rpc_name)
+        ]
         if len(holders) > 1:
             raise ValueError(f"Multiple modules named {name!r} are deployed")
         if holders:
+            # Keys are unique in a run, so a match stands while another board is silent.
             return holders[0]
+        silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
         raise ValueError(f"{name!r} is not deployed")

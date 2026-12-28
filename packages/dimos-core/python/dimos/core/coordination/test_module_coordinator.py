@@ -896,8 +896,8 @@ def test_build_calls_remote_module_reference_over_zenoh() -> None:
     try:
         # Calls wait for the reply with no limit, so a query is retried until ModuleB answers.
         unlimited = rpc_backend()(default_rpc_timeout=threading.TIMEOUT_MAX)
-        unlimited.start()
         try:
+            unlimited.start()
             module_b = RPCClient.remote(
                 ModuleB, consumer.get_instance(ModuleB).remote_name, rpc=unlimited
             )
