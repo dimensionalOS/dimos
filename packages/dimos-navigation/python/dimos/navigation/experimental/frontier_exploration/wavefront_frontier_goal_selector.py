@@ -48,6 +48,7 @@ logger = setup_logger()
 
 _FRONTIER_CLEARANCE = 0.25
 _SAME_PLACE = 0.5  # Goals this close together count as the same place.
+_OFF_THE_EDGE = 0.6  # Meters.
 _WORTH_A_DRIVE = 2.0  # Square meters of unseen floor.
 _NEW_FLOOR = 1.0  # Square meters.
 _GETS_SOMEWHERE = 1.0  # Meters per `goal_timeout`.
@@ -202,15 +203,6 @@ class WavefrontFrontierExplorer(Module):
 
     def detect_frontiers(self, robot_pose: Vector3, costmap: OccupancyGrid) -> list[Vector3]:
         """Rank the best place to look from at each frontier, among those the robot can reach."""
-        # Like the planner, go across floor that the lidar missed, for example in a doorway.
-        # But only after everything else had a try, because it can also be a wall.
-        return self._detect_frontiers(robot_pose, costmap) + self._detect_frontiers(
-            robot_pose, costmap, across_unknown=True
-        )
-
-    def _detect_frontiers(
-        self, robot_pose: Vector3, costmap: OccupancyGrid, across_unknown: bool = False
-    ) -> list[Vector3]:
         robot = costmap.world_to_grid(robot_pose)
         resolution = costmap.resolution
         free = costmap.grid == CostValues.FREE
@@ -227,10 +219,11 @@ class WavefrontFrontierExplorer(Module):
         half_width = self.config.g.robot_width * 1.1 / 2
         inflated = simple_inflate(costmap, half_width)
         # Like the planner, step over raised floor. A door sill can be all there is
-        # between the robot and the rest of the flat.
-        safe = inflated.grid < self.config.occupancy_threshold
-        if not across_unknown:
-            safe &= inflated.grid >= CostValues.FREE
+        # between the robot and the rest of the flat. But never cross unseen floor,
+        # because it can be a drop.
+        safe = (inflated.grid >= CostValues.FREE) & (
+            inflated.grid < self.config.occupancy_threshold
+        )
         if not count or not safe.any():
             return []
 
@@ -246,9 +239,15 @@ class WavefrontFrontierExplorer(Module):
         clearance = math.ceil(max(_FRONTIER_CLEARANCE, half_width) / resolution)
         interior = reachable & (turning.grid == CostValues.FREE)
         interior &= ndimage.distance_transform_edt(free) > clearance
-        closest = ndimage.distance_transform_edt(
-            ~interior, return_distances=False, return_indices=True
-        )
+        away, closest = ndimage.distance_transform_edt(~interior, return_indices=True)
+        # Unseen floor can be a drop, and the robot takes a moment to stop. So stand
+        # farther back wherever there's room.
+        roomy = interior & (ndimage.distance_transform_edt(~unknown) * resolution > _OFF_THE_EDGE)
+        if roomy.any():
+            back, behind = ndimage.distance_transform_edt(~roomy, return_indices=True)
+            rows, cols = closest
+            near = back[rows, cols] * resolution <= _SAME_PLACE
+            closest = np.where(near, behind[:, rows, cols], closest)
 
         # How much floor is still unseen around each cell, in square meters.
         lookahead = self.config.lookahead_distance
@@ -272,8 +271,10 @@ class WavefrontFrontierExplorer(Module):
 
             # A frontier can be as long as the building. Look from where the most is
             # unseen, preferably nearby, and not from where the last drives failed.
-            # Places where the robot can turn come before the frontier itself.
-            views = np.hstack((closest[:, cells[0], cells[1]], cells)) if interior.any() else cells
+            # Only go to the frontier itself if there's no room to turn nearby, because
+            # it can be the edge of a drop.
+            itself = cells[:, away[cells[0], cells[1]] * resolution > _SAME_PLACE]
+            views = np.hstack((closest[:, cells[0], cells[1]], itself)) if interior.any() else cells
             rows, cols = np.unique(views, axis=1)
             cramped = ~interior[rows, cols]
             x = costmap.origin.position.x + (cols + 0.5) * resolution

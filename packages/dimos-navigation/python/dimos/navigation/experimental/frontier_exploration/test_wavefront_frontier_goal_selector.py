@@ -219,8 +219,8 @@ def two_rooms(doorway: int, floor: int = 0) -> OccupancyGrid:
 
 @pytest.mark.parametrize(
     ("doorway", "floor", "passable"),
-    [(7, 0, False), (9, 0, True), (13, 40, True), (13, 50, False)],
-    ids=["35 cm", "45 cm", "low sill", "high sill"],
+    [(7, 0, False), (9, 0, True), (13, 40, True), (13, 50, False), (13, -1, False)],
+    ids=["35 cm", "45 cm", "low sill", "high sill", "unseen, maybe a drop"],
 )
 def test_goal_is_behind_a_door_only_if_the_robot_gets_through(
     rig: Rig, doorway: int, floor: int, passable: bool
@@ -239,21 +239,6 @@ def test_search_takes_diagonal_steps_like_the_planner(rig: Rig) -> None:
     assert explorer.detect_frontiers(Vector3(0.4, 1, 0), costmap)
 
 
-@pytest.mark.parametrize("arrived", [True, False])
-def test_crosses_floor_the_lidar_missed_after_everything_else(rig: Rig, arrived: bool) -> None:
-    explorer, _, _ = rig
-    costmap = two_rooms(doorway=13, floor=-1)
-    robot = Vector3(0.5, 1.0, 0)
-    goals = []
-    for _ in range(20):
-        goal = explorer.get_exploration_goal(robot, costmap)
-        if goal is None:
-            break
-        goals.append(goal.x)
-        explorer._record_drive(goal, arrived, costmap)
-    assert goals[0] < 1 < max(goals)
-
-
 @pytest.mark.parametrize(
     ("x", "cell"), [(0.5, -1), (0.5, 100), (-3, 0)], ids=["blind-spot", "blocked", "off-the-map"]
 )
@@ -264,17 +249,33 @@ def test_search_starts_from_the_nearest_floor(rig: Rig, x: float, cell: int) -> 
     assert explorer.detect_frontiers(Vector3(x, 1.0, 0), costmap)
 
 
-@pytest.mark.parametrize(("room", "x"), [(0, 1.2), (100, 1.8)], ids=["from-a-room", "inside"])
-def test_goes_to_the_frontier_itself_where_it_cannot_turn(rig: Rig, room: int, x: float) -> None:
+@pytest.mark.parametrize(
+    ("room", "x", "chamber"),
+    [(0, 1.2, 0), (100, 1.8, 0), (0, 1.2, 3)],
+    ids=["from-a-room", "from-inside", "chamber-at-the-end"],
+)
+def test_gets_to_the_end_of_a_narrow_passage(rig: Rig, room: int, x: float, chamber: int) -> None:
     explorer, _, _ = rig
     costmap = OccupancyGrid(width=80, height=60, resolution=0.05)
     costmap.grid[:, :30] = room
     costmap.grid[:, 30:60] = 100
-    costmap.grid[25:36, 30:60] = 0  # A long passage, 55 cm wide.
+    costmap.grid[25:36, 30:60] = 0  # 55 cm wide, too narrow to turn.
+    costmap.grid[25 - chamber : 36 + chamber, 50:60] = 0
     robot = Vector3(x, 1.5, 0)
     explorer._record_drive(robot, True, costmap)
     goal = explorer.get_exploration_goal(robot, costmap)
     assert goal is not None and goal.x > 2.5
+
+
+def test_stays_off_an_open_edge(rig: Rig) -> None:
+    explorer, _, _ = rig
+    robot = Vector3(0.5, 2.05, 0)
+    goals = explorer.detect_frontiers(robot, seen(20))
+    assert goals and all(goal.x < 1.5 for goal in goals)  # The edge is at 2 m.
+
+    # Not even after a visit to every place along it.
+    explorer.explored_goals = [Vector3(1.45, y, 0) for y in (0.2, 1.1, 2.0, 2.9, 3.8)]
+    assert not explorer.detect_frontiers(robot, seen(20))
 
 
 def test_small_blind_spot_is_not_worth_a_trip(rig: Rig) -> None:
