@@ -18,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use crate::module::ground::Plane;
+use crate::module::ground::Floor;
 use crate::planner::{Emb, Soft};
 
 /// Edge of the local map's voxels (m). Each point is the centroid of one voxel's returns.
@@ -99,7 +99,7 @@ pub fn voxel_key(p: &[f32; 3]) -> [i64; 3] {
 }
 
 /// z off the floor under each point, in f32.
-pub fn referenced(points: &[[f32; 3]], ground: &Plane) -> Vec<[f32; 3]> {
+pub fn referenced(points: &[[f32; 3]], ground: &Floor) -> Vec<[f32; 3]> {
     points
         .iter()
         .map(|p| {
@@ -111,7 +111,7 @@ pub fn referenced(points: &[[f32; 3]], ground: &Plane) -> Vec<[f32; 3]> {
 
 /// The surface the cloud saw, as xy: voxels at or under `steppable`.
 /// Lattice cells with none are priced as unseen (`Config::unseen_cost`).
-pub fn ground_points(points: &[[f32; 3]], ground: &Plane, steppable: f64) -> Vec<[f64; 2]> {
+pub fn ground_points(points: &[[f32; 3]], ground: &Floor, steppable: f64) -> Vec<[f64; 2]> {
     let ceiling = steppable as f32 + ON;
     referenced(points, ground)
         .iter()
@@ -130,7 +130,7 @@ pub struct FieldPoints {
 
 /// The model's field over `points`. A soft voxel under a hard one is the foot of a wall,
 /// not something to step on, so it is dropped.
-pub fn field_points(model: &dyn ObstacleModel, points: &[[f32; 3]], ground: &Plane) -> FieldPoints {
+pub fn field_points(model: &dyn ObstacleModel, points: &[[f32; 3]], ground: &Floor) -> FieldPoints {
     let pts = referenced(points, ground);
     let field = model.field(&pts);
     let hard: Vec<[f32; 3]> = field.hard.iter().map(|&i| pts[i as usize]).collect();
@@ -162,6 +162,7 @@ pub fn field_points(model: &dyn ObstacleModel, points: &[[f32; 3]], ground: &Pla
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::module::ground::Plane;
 
     fn fixture() -> Emb {
         Emb::fixture()
@@ -189,7 +190,7 @@ mod tests {
     #[test]
     fn the_floor_layer_is_free_and_a_low_object_is_soft() {
         let cloud = column(1.0, &[0, 1], -0.3);
-        let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &Plane::flat(-0.3));
+        let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &Floor::flat(-0.3));
         assert!(hard.is_empty(), "{hard:?}");
         assert_eq!(soft.len(), 1);
         // the voxel is centered 0.12 m up, 0.6 of the way to steppable
@@ -201,7 +202,7 @@ mod tests {
         let FieldPoints { hard, soft } = field_points(
             model().as_ref(),
             &column(1.0, &[0, 3], 0.0),
-            &Plane::flat(0.0),
+            &Floor::flat(0.0),
         );
         assert_eq!(hard.len(), 1);
         assert!((hard[0][2] - 0.28).abs() < 1e-6, "{hard:?}");
@@ -210,7 +211,7 @@ mod tests {
         let FieldPoints { hard, soft } = field_points(
             model().as_ref(),
             &column(1.0, &[0, 2], 0.0),
-            &Plane::flat(0.0),
+            &Floor::flat(0.0),
         );
         assert!(hard.is_empty());
         assert!((soft[0].cost - 5.0).abs() < 1e-5, "{soft:?}");
@@ -221,7 +222,7 @@ mod tests {
         // a ground on a voxel face puts the second layer's center on steppable, up to rounding
         for top in -40..=40 {
             let cloud = [[1.0, 0.0, center(top)], [1.0, 0.0, center(top + 2)]];
-            let ground = Plane::flat(top as f64 * VOXEL);
+            let ground = Floor::flat(top as f64 * VOXEL);
             let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &ground);
             assert!(hard.is_empty(), "floor layer {top}: {hard:?}");
             assert_eq!(soft.len(), 1, "floor layer {top}");
@@ -237,7 +238,7 @@ mod tests {
     fn a_voxel_starting_at_the_top_of_the_robot_is_overhead_on_any_floor() {
         // a ground at a voxel center puts the eighth layer's bottom on the 0.60 m height
         for top in -40..=40 {
-            let ground = Plane::flat(center(top) as f64);
+            let ground = Floor::flat(center(top) as f64);
             let cloud = [[1.0, 0.0, center(top + 7)], [1.0, 0.0, center(top + 8)]];
             let FieldPoints { hard, .. } = field_points(model().as_ref(), &cloud, &ground);
             assert_eq!(hard.len(), 1, "floor layer {top}: {hard:?}");
@@ -250,13 +251,14 @@ mod tests {
 
     #[test]
     fn heights_are_read_off_the_floor_under_each_voxel() {
-        let tilted = Plane {
+        let tilted: Floor = Plane {
             x0: 0.0,
             y0: 0.0,
             z: 0.0,
             gx: 0.05,
             gy: 0.0,
-        };
+        }
+        .into();
         // 3 m out the floor is 0.15 m up: a voxel there at 0.19 is floor, at 0.27 a step
         let cloud = [[3.0, 0.0, 0.19], [3.0, 1.0, 0.27], [3.0, 2.0, 0.55]];
         let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &tilted);
@@ -271,7 +273,7 @@ mod tests {
     fn the_foot_of_a_wall_is_wall_not_step() {
         let mut cloud = column(1.0, &[0, 1, 2, 3, 4], 0.0);
         cloud.extend(column(2.0, &[0, 1], 0.0));
-        let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &Plane::flat(0.0));
+        let FieldPoints { hard, soft } = field_points(model().as_ref(), &cloud, &Floor::flat(0.0));
         assert_eq!(hard.len(), 2);
         assert_eq!(soft.len(), 1);
         assert_eq!(soft[0].xy[0], 2.0);
@@ -284,7 +286,7 @@ mod tests {
         let under = [1.0, 0.0, height as f32 - 0.01 + v / 2.0];
         let over = [1.0, 0.0, height as f32 + 0.01 + v / 2.0];
         let FieldPoints { hard, .. } =
-            field_points(model().as_ref(), &[under, over], &Plane::flat(0.0));
+            field_points(model().as_ref(), &[under, over], &Floor::flat(0.0));
         assert_eq!(hard, vec![under]);
     }
 
@@ -292,7 +294,7 @@ mod tests {
     fn soft_voxels_count_as_seen_surface_and_hard_ones_do_not() {
         let cloud = column(1.0, &[0, 1, 2, 3], 0.0);
         assert_eq!(
-            ground_points(&cloud, &Plane::flat(0.0), fixture().steppable).len(),
+            ground_points(&cloud, &Floor::flat(0.0), fixture().steppable).len(),
             3
         );
     }
