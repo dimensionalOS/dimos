@@ -23,19 +23,11 @@ from scipy.spatial.transform import Rotation
 from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.robot.deeprobotics.m20 import constants
-from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
-
-# The Yesense's output rate on the M20 (yesense_node, 200 Hz frames).
-YESENSE_HZ = 200.0
-
-
-def yesense_imu() -> ImuConfig:
-    return ImuConfig(constants.IMU_FRAME, hz=YESENSE_HZ, orientation="ideal")
+from dimos.sim2.sensors.imu.modules.imu import ImuModuleConfig, SimImuModule
 
 
 class M20YesenseImuSim(SimImuModule):
-    """The Yesense twin: ``imu`` and ``imu_rpy`` as the real module publishes them; give it ``sensor=yesense_imu()``."""
+    """The Yesense twin: ``imu`` and ``imu_rpy`` as the real module publishes them; give it ``sensor=ImuConfig(IMU_FRAME, hz=YESENSE_HZ, orientation="ideal")``."""
 
     config: ImuModuleConfig
     # The attitude's roll, pitch, yaw (deg), as rt/IMU_DATA carries it.

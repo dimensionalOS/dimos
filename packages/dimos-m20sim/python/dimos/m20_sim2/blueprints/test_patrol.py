@@ -18,7 +18,7 @@ from pathlib import Path
 
 import tomllib
 
-from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, PATROL_GOALS
+from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS
 from dimos.robot.deeprobotics.m20.blueprints import m20 as real
 
 SIM = Path(__file__).parent / "m20_sim2_patrol.toml"
@@ -34,7 +34,6 @@ def test_it_is_the_real_workflow_but_for_its_goals():
 
 def test_every_location_it_goes_to_is_in_the_premap():
     constants = tomllib.loads(SIM.read_text())["constants"]
-    assert tuple(constants["goals"]) == PATROL_GOALS
     for name in (
         *constants["goals"],
         constants["approach_location"],

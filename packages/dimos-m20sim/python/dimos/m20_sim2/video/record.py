@@ -19,14 +19,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from pathlib import Path
 import pickle
+from queue import Queue
 import threading
 import time
 from typing import Any
 
 from scipy.spatial.transform import Rotation
+import tomllib
 
 from dimos.core.transport_factory import make_transport
+from dimos.m20_sim2.scenes.aic_loop import AicLoop
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -36,12 +40,18 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.navigation.embodiment.m20 import M20
 from dimos.porcelain.dimos import Dimos
+from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
 SUCCEEDED = GoalStatus.SUCCEEDED
+PATROL_TOML = Path(__file__).parents[1] / "blueprints" / "m20_sim2_patrol.toml"
 
 # (seconds from the start of driving, vx m/s, wz rad/s); a None ends the walk.
 PLAN: list[tuple[float, float | None, float | None]] = [
@@ -56,23 +66,39 @@ PLAN: list[tuple[float, float | None, float | None]] = [
 
 
 def main() -> None:
+    spawn = AicLoop.mounts.robot_open
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out")
     parser.add_argument("--seconds", type=float, default=PLAN[-1][0], help="how long to record")
     parser.add_argument("--drive", action="store_true", help="walk the M20 on PLAN")
-    parser.add_argument("--hz", type=float, default=30.0)
+    parser.add_argument(
+        "--hz", type=float, default=30.0, help="world states kept a second (the video's frame rate)"
+    )
+    parser.add_argument(
+        "--connect-timeout",
+        type=float,
+        default=30.0,
+        help="s to wait for the running blueprint (a sim still loading its scene is slow to answer)",
+    )
     parser.add_argument(
         "--goals",
         nargs="*",
         default=[],
         help="x,y,z nav goals (z the ground there) in --frame, sent one after another to the planner",
     )
-    parser.add_argument("--frame", default="dimpi5_loop", help="the frame the goals are in")
+    parser.add_argument(
+        "--frame",
+        default=spawn.frame.partition("/")[0],
+        help="the frame the goals are in (the AIC loop scene's root)",
+    )
     parser.add_argument(
         "--settle", type=float, default=8.0, help="seconds of mapping before the first goal"
     )
     parser.add_argument(
-        "--attempts", type=int, default=3, help="tries per goal (the patrol's goal_attempts)"
+        "--attempts",
+        type=int,
+        default=tomllib.loads(PATROL_TOML.read_text())["constants"]["goal_attempts"],
+        help="tries per goal (the patrol's goal_attempts)",
     )
     parser.add_argument(
         "--waypoints",
@@ -80,10 +106,16 @@ def main() -> None:
         default=[],
         help="x,y points in the world the M20 is walked through on cmd_vel, steered from its true pose (--body)",
     )
-    parser.add_argument("--body", default="robot_open/base_link")
+    parser.add_argument("--body", default=f"{spawn.name}/{constants.BASE_FRAME}")
     parser.add_argument("--speed", type=float, default=0.8, help="m/s along the waypoints")
     parser.add_argument(
         "--turn-gain", type=float, default=1.5, help="rad/s per rad of heading error"
+    )
+    parser.add_argument(
+        "--max-turn",
+        type=float,
+        default=M20.max_yaw_rate,
+        help="rad/s cap on the turn along the waypoints (the M20 planners' max_yaw_rate)",
     )
     parser.add_argument(
         "--reach", type=float, default=0.6, help="m from a waypoint that counts as reached"
@@ -99,7 +131,7 @@ def main() -> None:
         help="also write the battery, nav status and orchestrator states seen here (json lines)",
     )
     args = parser.parse_args()
-    app = Dimos.connect(timeout=30)
+    app = Dimos.connect(timeout=args.connect_timeout)
     sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
     lock = threading.Lock()
@@ -108,23 +140,53 @@ def main() -> None:
     step_ns = round(1e9 / args.hz)
     next_ns = [0]
     done = threading.Event()
-
-    pose: list[tuple[float, float, float]] = []
-
-    def on_state(msg: WorldState) -> None:
-        t = msg.header.time_ns
-        if args.body in msg.body_ids:
-            row = body_rows(msg)[list(msg.body_ids).index(args.body)]
-            yaw = Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
-            pose[:] = [(float(row[POSITION][0]), float(row[POSITION][1]), float(yaw))]
-        with lock:
-            if t >= next_ns[0] and not done.is_set():
-                next_ns[0] = t + step_ns
-                states.append(msg.lcm_encode())
+    settled = threading.Event()
+    cmd_vel = make_transport("cmd_vel", Twist)
+    waypoints = [tuple(float(v) for v in point.split(",")) for point in args.waypoints]
+    start = time.time()
 
     def on_cmd_vel(twist: Twist) -> None:
         if not done.is_set():
             commands.append((time.time_ns(), twist.linear.x, twist.angular.z))
+
+    def drive(vx: float, wz: float) -> None:
+        twist = Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz))
+        cmd_vel.publish(twist)
+        on_cmd_vel(twist)
+
+    def steer(x: float, y: float, yaw: float) -> None:
+        """Walk on toward the next waypoint from the body's true pose."""
+        while waypoints and math.hypot(waypoints[0][0] - x, waypoints[0][1] - y) < args.reach:
+            logger.info("waypoint reached", waypoint=waypoints.pop(0))
+        if not waypoints:
+            drive(0.0, 0.0)
+            logger.info("waypoints done")
+            done.set()
+            return
+        error = math.atan2(waypoints[0][1] - y, waypoints[0][0] - x) - yaw
+        error = math.atan2(math.sin(error), math.cos(error))
+        # slow down while facing away, so it turns on the spot rather than swinging wide
+        turn = max(-args.max_turn, min(args.max_turn, args.turn_gain * error))
+        drive(args.speed * max(0.0, math.cos(error)), turn)
+
+    def on_state(msg: WorldState) -> None:
+        """Keep a state each video frame, and drive the M20 then."""
+        t = msg.header.time_ns
+        with lock:
+            if done.is_set() or t < next_ns[0]:
+                return
+            next_ns[0] = t + step_ns
+            states.append(msg.lcm_encode())
+        if waypoints and settled.is_set() and args.body in msg.body_ids:
+            row = body_rows(msg)[list(msg.body_ids).index(args.body)]
+            yaw = Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
+            steer(float(row[POSITION][0]), float(row[POSITION][1]), float(yaw))
+        if args.drive:
+            _, vx, wz = [p for p in PLAN if p[0] <= time.time() - start][-1]
+            if vx is None:
+                done.set()
+            else:
+                drive(vx, wz or 0.0)
 
     events = open(args.events, "w") if args.events else None
 
@@ -184,7 +246,7 @@ def main() -> None:
         def on_tf(message: TFMessage) -> None:
             for t in message.transforms:
                 # world -> map (odometry) and world -> the premap's frame (relocalization's fixes)
-                if t.frame_id == "world":
+                if t.frame_id == constants.WORLD_FRAME:
                     event(
                         "tf",
                         {
@@ -201,78 +263,76 @@ def main() -> None:
         goal.subscribe(
             lambda g: event("goal", {"frame": g.frame_id, "xyz": list(g.position.to_tuple())})
         )
-    requests = make_transport("orchestrator_request", String) if args.request else None
-    requested = False
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
-    cmd_vel = make_transport("cmd_vel", Twist)
-    statuses: list[int] = []
-    if not args.drive and not args.waypoints:
-        cmd_vel.subscribe(on_cmd_vel)
-        status = make_transport("nav_status", GoalStatus)
-        status.subscribe(lambda message: statuses.append(message.status))
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
-    planner: Any = app.get_module("MLSPlannerNative") if goals else None
-    waypoints = [tuple(float(v) for v in point.split(",")) for point in args.waypoints]
-    sent, tries = 0, 0
-    start = time.time()
-    while (elapsed := time.time() - start) < args.seconds:
-        if requests is not None and not requested and elapsed >= args.settle:
+    # each goal's end (its nav_status at or past PREEMPTED), None once the recording is done
+    over: Queue[int | None] = Queue()
+    if not args.drive and not waypoints:
+        cmd_vel.subscribe(on_cmd_vel)
+
+        def on_nav_status(message: GoalStatus) -> None:
+            if message.status >= SUCCEEDED_OR_OVER:
+                over.put(message.status)
+
+        make_transport("nav_status", GoalStatus).subscribe(on_nav_status)
+
+    def run_goals() -> None:
+        """Send each goal to the planner once mapping settles, again on a failure up to --attempts tries."""
+        planner: Any = app.get_module("MLSPlannerNative")
+        settled.wait()
+        result: int | None = None
+        for index, (x, y, z) in enumerate(goals):
+            for attempt in range(1, args.attempts + 1):
+                while not over.empty():
+                    over.get_nowait()
+                if done.is_set():
+                    return
+                planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
+                logger.info("goal", index=index, goal=(x, y, z), attempt=attempt)
+                result = over.get()
+                if result is None:
+                    return
+                if result == SUCCEEDED:
+                    break
+        logger.info("goals done", last_status=result)
+        done.set()
+
+    requests = make_transport("orchestrator_request", String) if args.request else None
+
+    def settle() -> None:
+        if requests is not None:
             requests.publish(String(args.request))
             event("request", {"request": args.request})
-            print("requested", args.request, flush=True)
-            requested = True
-        over = bool(statuses) and statuses[-1] >= SUCCEEDED_OR_OVER
-        if planner is not None and elapsed >= args.settle and (tries == 0 or over):
-            if over and statuses[-1] != SUCCEEDED and tries < args.attempts:
-                x, y, z = goals[sent - 1]
-            elif sent < len(goals):
-                x, y, z = goals[sent]
-                sent, tries = sent + 1, 0
-            else:
-                print("goals done, last status", statuses[-1], flush=True)
-                break
-            statuses.clear()
-            tries += 1
-            planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
-            print("goal", sent - 1, (x, y, z), "try", tries, flush=True)
-        if waypoints and pose and elapsed >= args.settle:
-            x, y, yaw = pose[0]
-            while waypoints and math.hypot(waypoints[0][0] - x, waypoints[0][1] - y) < args.reach:
-                print("waypoint reached", waypoints.pop(0), flush=True)
-            if not waypoints:
-                cmd_vel.publish(Twist(linear=Vector3(0, 0, 0), angular=Vector3(0, 0, 0)))
-                on_cmd_vel(Twist(linear=Vector3(0, 0, 0), angular=Vector3(0, 0, 0)))
-                print("waypoints done", flush=True)
-                break
-            error = math.atan2(waypoints[0][1] - y, waypoints[0][0] - x) - yaw
-            error = math.atan2(math.sin(error), math.cos(error))
-            # slow down while facing away, so it turns on the spot rather than swinging wide
-            twist = Twist(
-                linear=Vector3(args.speed * max(0.0, math.cos(error)), 0, 0),
-                angular=Vector3(
-                    0, 0, max(-args.max_turn, min(args.max_turn, args.turn_gain * error))
-                ),
-            )
-            cmd_vel.publish(twist)
-            on_cmd_vel(twist)
-        if args.drive:
-            segment = [p for p in PLAN if p[0] <= elapsed][-1]
-            if segment[1] is None:
-                break
-            vx, wz = segment[1], segment[2] or 0.0
-            cmd_vel.publish(Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz)))
-            on_cmd_vel(Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz)))
-        time.sleep(0.1)
+            logger.info("requested", request=args.request)
+        settled.set()
+
+    settling = threading.Timer(args.settle, settle)
+    settling.start()
+    goal_runner = threading.Thread(target=run_goals, daemon=True) if goals else None
+    if goal_runner is not None:
+        goal_runner.start()
+    done.wait(args.seconds)
     done.set()
+    settling.cancel()
+    over.put(None)
     if events is not None:
         events.close()
     unsubscribe()
     observations.stop()
     status = sim.status()
     with open(args.out, "wb") as f:
-        pickle.dump({"usd": world_usd, "states": states, "commands": commands, "status": status}, f)
-    print("recorded", len(states), "states; sim", status)
+        pickle.dump(
+            {
+                "usd": world_usd,
+                "states": states,
+                "commands": commands,
+                "status": status,
+                "hz": args.hz,
+            },
+            f,
+        )
+    logger.info("recorded", states=len(states), sim=status)
     app.stop()
 
 

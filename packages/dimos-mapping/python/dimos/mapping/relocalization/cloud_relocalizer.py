@@ -277,7 +277,7 @@ def _limit_openmp_threads(threads: int) -> None:
     """Cap the threads one align uses: the OpenMP team the calling thread starts (a per-thread setting, so call it from the aligning thread), and Open3D's own pool where it has one (its Linux wheels run on TBB, not OpenMP)."""
     if threads <= 0:
         return
-    import open3d as o3d  # type: ignore[import-untyped]
+    import open3d as o3d
 
     set_max_threads = getattr(o3d.utility, "set_max_threads", None)
     if set_max_threads is not None:

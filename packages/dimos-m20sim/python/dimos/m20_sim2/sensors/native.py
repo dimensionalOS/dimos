@@ -18,7 +18,6 @@ import hashlib
 import importlib
 import importlib.machinery
 import importlib.util
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -83,10 +82,10 @@ def _cargo_build(rebuild: bool) -> Path:
     target = get_generated_data_dir("m20_sim2/ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
     if rebuild or not library.exists():
-        flags = f"-L {embree} -C link-arg=-Wl,-rpath,{embree}"
-        build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
-        env = {**os.environ, "RUSTFLAGS": flags, "CARGO_TARGET_DIR": str(target)}
-        subprocess.run(build, check=True, cwd=get_project_root(), env=env)
+        cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
+        link = ["-L", str(embree), "-C", f"link-arg=-Wl,-rpath,{embree}"]
+        build = [*cargo, "--target-dir", str(target), "--", *link]
+        subprocess.run(build, check=True, cwd=get_project_root())
     return library
 
 

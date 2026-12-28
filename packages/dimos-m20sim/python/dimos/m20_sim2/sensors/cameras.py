@@ -28,6 +28,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
 from dimos.utils.logging_config import setup_logger
@@ -35,11 +36,11 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def m20_camera(width: int = 640, height: int = 360, hz: float = 10.0) -> CameraConfig:
-    """A color camera with the M20 lenses' focal length (607 px at 1280 wide, RockchipH264Cameras' default) at ``width``."""
-    focal = 607.0 * width / 1280
+def m20_camera(width: int, height: int, hz: float, frame_id: str = "camera_link") -> CameraConfig:
+    """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``."""
+    focal = M20CameraRelayConfig.model_fields["focal_length_1280_px"].default * width / 1280
     return CameraConfig(
-        "camera_link",
+        frame_id,
         hz=hz,
         width=width,
         height=height,
@@ -52,7 +53,7 @@ def m20_camera(width: int = 640, height: int = 360, hz: float = 10.0) -> CameraC
 
 
 class M20CameraSim(_SimCameraDevice):
-    """A color camera on an M20 camera mount; give it ``sensor=m20_camera()``. Its frames leave raw, for the encoder (sim2 has raw RGB-D and JPEG color devices, not raw color alone)."""
+    """A color camera on an M20 camera mount; give it ``sensor=m20_camera(...)``. Its frames leave raw, for the encoder (sim2 has raw RGB-D and JPEG color devices, not raw color alone)."""
 
     color_image: Out[Image]
 
