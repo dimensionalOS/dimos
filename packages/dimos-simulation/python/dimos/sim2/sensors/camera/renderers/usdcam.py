@@ -35,6 +35,7 @@ from scipy.spatial.transform import Rotation
 from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
@@ -123,8 +124,8 @@ class UsdcamRenderer:
             if self.hide_camera_bodies
             else []
         )
-        size = sum(c.width * c.height * 3 for c in cameras)
-        offsets = np.cumsum([0] + [c.width * c.height * 3 for c in cameras])
+        size = sum(c.width * c.height * RGB_BYTES for c in cameras)
+        offsets = np.cumsum([0] + [c.width * c.height * RGB_BYTES for c in cameras])
         request = {
             "usd": str(usd),
             # usdcam finds a gprim's body by prim path; draws pose them in the same order as ``bodies``.
@@ -153,7 +154,7 @@ class UsdcamRenderer:
                 pixels.truncate(size)
                 self._memory = mmap.mmap(pixels.fileno(), size)
                 for i, c in enumerate(cameras):
-                    shape = (c.height, c.width, 3)
+                    shape = (c.height, c.width, RGB_BYTES)
                     self._images[c.frame_id] = np.ndarray(
                         shape, np.uint8, self._memory, int(offsets[i])
                     )

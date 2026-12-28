@@ -21,10 +21,10 @@ from dataclasses import replace
 from functools import partial
 import math
 from pathlib import Path
+import sys
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
-import tomllib
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -64,6 +64,11 @@ from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 # What the M20's walking twins (controller and Yesense) take and publish under the names the real M20's modules use, outside its spawn point's namespace.
 WALK_STREAMS = frozenset({"cmd_vel", "imu", "imu_rpy", "coordinator_joint_state", "joint_command"})
@@ -327,8 +332,7 @@ def m20_sim2_in(
         ),
         *extra,
     )
-    # one worker per module of its default choices
-    # no Rerun: its bridge held 11.5 GB of logged clouds, and the dim-controller shows the robot (--viewer rerun brings it back)
+    # One worker per module of its default choices; no Rerun, as its bridge held 11.5 GB of logged clouds (--viewer rerun brings it back).
     return composed.global_config(
         n_workers=len(composed.solidify().blueprints), transport="zenoh", viewer="none"
     )
@@ -353,8 +357,6 @@ class AicBatteryConfig(SimBatteryConfig):
 
     # 80% at start, so a patrol runs before it needs the charger.
     initial: float = Field(default=0.8, ge=0.0, le=1.0)
-    # Per metre walked; by default one lap of the patrol's stops (straight between them, the walked path is longer) brings it from initial to the patrol's low mark, so it charges late in its first lap.
-    drain_per_m: float = Field(default=-1.0)
     # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
     charge_per_s: float = Field(default=0.02, ge=0.0)
     charger_xy: tuple[float, float] | None = (
@@ -362,12 +364,15 @@ class AicBatteryConfig(SimBatteryConfig):
         AIC_LOCATIONS["charger"].y,
     )
 
-    @model_validator(mode="after")
-    def drain_over_one_lap(self) -> AicBatteryConfig:
-        if self.drain_per_m < 0:
-            low = patrol_constants()["low_battery"]
-            self.drain_per_m = (self.initial - low) / patrol_loop_m()
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def drain_over_one_lap(cls, data: Any) -> Any:
+        """Left out, drain_per_m is what takes one lap of the patrol's stops (straight between them; the walked path is longer) from initial to the patrol's low mark, so it charges late in its first lap."""
+        if not isinstance(data, dict) or "drain_per_m" in data:
+            return data
+        initial = data.get("initial", cls.model_fields["initial"].default)
+        low = patrol_constants()["low_battery"]
+        return {**data, "drain_per_m": (initial - low) / patrol_loop_m()}
 
 
 # The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
