@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A local map the M20 sim captured at the foot of a 10 percent sidewalk ramp, where the
-//! planner refused to move: one plane fit around the robot read the ramp 3 m on as a wall.
-//! The map is its occupied voxels, one record per column (i - I0: u8, j - J0: u8, layers over K0: u32 mask), and each voxel's height in sixteenths of a voxel (4 bits, column then layer order).
+//! The M20 sim's local map at a 10% sidewalk ramp's foot, where one fitted plane read the ramp as a wall (data: occupied voxels per column, i - I0: u8, j - J0: u8, layers over K0: u32 mask, then 4-bit sixteenth-voxel heights).
 
 use dimos_local_planner::module::ground::{self, Floor};
 use dimos_local_planner::module::obstacles::VOXEL;
