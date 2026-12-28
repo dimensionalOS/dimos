@@ -96,7 +96,7 @@ def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
 ) -> None:
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
         # An offline advance must not consult the host clock or drop sim time.
-        clock = mocker.patch("dimos.sim2.physics.mujoco.time.monotonic")
+        clock = mocker.patch("time.monotonic")
         command = JointTargets("dog", ("neck",), effort=(0.5,))
         assert backend.advance(10, [command]) == pytest.approx(10 * backend.model.opt.timestep)
         clock.assert_not_called()
@@ -320,7 +320,9 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
     world, robot_model, mocker
 ):
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
-        clock = mocker.patch("dimos.sim2.physics.mujoco.time.time_ns", return_value=10_000_000_000)
+        clock = mocker.patch(
+            "dimos.sim2.physics.interface.time.time_ns", return_value=10_000_000_000
+        )
         reader = DeviceState()
         before = backend.frame()
         reader.apply(before)
@@ -329,7 +331,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == clock.return_value
+        assert reader.ts == after.acquired_at_wall_ns == clock.return_value
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
             reader.action(JointTargets("dog", ("neck",), effort=(0.5,))).apply_at_ns
@@ -436,7 +438,9 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(baseline.model, baseline.data)
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
-            mirror.apply(observed.frame())
+            state = observed.frame()
+            assert state.acquired_at_wall_ns == 1_000_000_000 + state.header.time_ns
+            mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
             np.testing.assert_array_equal(

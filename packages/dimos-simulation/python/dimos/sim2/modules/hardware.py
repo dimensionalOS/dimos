@@ -62,7 +62,7 @@ class SimHardwareModule(HardwareModule):
     async def handle_observations(self, sample: WorldState) -> None:
         if not self._tf_acquisition.due(sample.header):
             return
-        stamp = sample.header.time_ns / 1e9
+        stamp = sample.acquired_at_wall_ns / 1e9
         q = dict(zip(sample.joint_truth.name, sample.joint_truth.position, strict=True))
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
