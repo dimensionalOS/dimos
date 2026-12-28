@@ -35,10 +35,6 @@ if TYPE_CHECKING:
     import mujoco
 
 
-# Filament's default image-based (indirect) light intensity, what a USD dome of intensity 1 lights with.
-FILAMENT_INDIRECT_LUX = 30_000.0
-
-
 def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
     """Convert imported HDR RGB strengths to Filament's fallback color range.
 
@@ -93,7 +89,8 @@ class MujocoRenderer:
     their existing workers and the camera module keeps its latest-pose mailbox.
     """
 
-    def __init__(self, dome_lux: float = FILAMENT_INDIRECT_LUX) -> None:
+    def __init__(self, dome_lux: float = 0.0) -> None:
+        # The image-based light a USD dome of intensity 1 gives (0: its ambient light alone, which Filament ignores).
         self._dome_lux = dome_lux
         self._process: subprocess.Popen[bytes] | None = None
         self._connection: Connection | None = None

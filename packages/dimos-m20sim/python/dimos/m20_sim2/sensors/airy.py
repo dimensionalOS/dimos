@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -32,7 +33,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
@@ -106,7 +107,7 @@ class AiryReturns:
 
 
 def airy_lidar(
-    keep_every: int = 5,
+    keep_every: int,
     frame_id: str = "lidar_link",
     excluded_bodies: tuple[str, ...] = (),
     motion_hz: float = 200.0,
@@ -126,10 +127,35 @@ def airy_lidar(
     )
 
 
+class M20AirySimConfig(LidarModuleConfig):
+    """Its sensor is the Airy (airy_lidar), from these fields when none is given."""
+
+    # Every keep_every-th azimuth step is cast (19 of 900: 4.5k rays a sweep, which MuJoCo casts within the Airy's 10 Hz; 19 does not divide 900, so the sweeps walk round the azimuths and the map fills in).
+    keep_every: int = Field(default=19, ge=1)
+    # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
+    excluded_links: tuple[str, ...] = ()
+    # The rate the body's pose is taken at within a sweep (s^-1).
+    motion_hz: float = Field(default=200.0, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def describe_airy(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "sensor" not in data:
+            fields = cls.model_fields
+            sensor = airy_lidar(
+                data.get("keep_every", fields["keep_every"].default),
+                excluded_bodies=tuple(data.get("excluded_links", ())),
+                motion_hz=data.get("motion_hz", fields["motion_hz"].default),
+            )
+            return {**data, "sensor": sensor}
+        return data
+
+
 class M20AirySim(SimLidarModule):
-    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them; give it ``sensor=airy_lidar()``."""
+    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
+    config: M20AirySimConfig
     imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:

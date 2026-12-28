@@ -30,6 +30,7 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.modules.render_module import CameraRenderConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
@@ -81,6 +82,12 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--fps", type=float, default=30.0)
+    parser.add_argument(
+        "--dome-lux",
+        type=float,
+        default=CameraRenderConfig.model_fields["dome_lux"].default,
+        help="the image-based light a USD dome of intensity 1 gives (the camera renderer module's)",
+    )
     parser.add_argument("--frames", type=int, default=0, help="only the first N frames (0: all)")
     parser.add_argument(
         "--png", default="", help="also save every Nth frame as <png><n>.png (N = --png-every)"
@@ -101,7 +108,7 @@ def main() -> None:
         cy=height / 2,
         depth=False,
     )
-    renderer = ChaseRenderer()
+    renderer = ChaseRenderer(dome_lux=args.dome_lux)
     renderer.load(UsdModel.from_layer(recording["usd"]), (view,))
     states = [WorldState.lcm_decode(b) for b in recording["states"]]
     if args.frames:

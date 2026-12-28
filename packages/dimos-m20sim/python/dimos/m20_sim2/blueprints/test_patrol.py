@@ -1,0 +1,43 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The sim's patrol is the real M20's patrol workflow but for its goals, which are the AIC premap's named locations."""
+
+from pathlib import Path
+
+import tomllib
+
+from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, PATROL_GOALS
+from dimos.robot.deeprobotics.m20.blueprints import m20 as real
+
+SIM = Path(__file__).parent / "m20_sim2_patrol.toml"
+REAL = Path(real.__file__).parent / "m20_patrol.toml"
+
+
+def test_it_is_the_real_workflow_but_for_its_goals():
+    sim, original = SIM.read_text().splitlines(), REAL.read_text().splitlines()
+    assert len(sim) == len(original)
+    differ = [i for i, (a, b) in enumerate(zip(sim, original, strict=True)) if a != b]
+    assert len(differ) == 1 and sim[differ[0]].startswith("goals = ")
+
+
+def test_every_location_it_goes_to_is_in_the_premap():
+    constants = tomllib.loads(SIM.read_text())["constants"]
+    assert tuple(constants["goals"]) == PATROL_GOALS
+    for name in (
+        *constants["goals"],
+        constants["approach_location"],
+        constants["predock_location"],
+    ):
+        assert name in AIC_LOCATIONS

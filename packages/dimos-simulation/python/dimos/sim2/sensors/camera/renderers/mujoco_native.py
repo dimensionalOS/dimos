@@ -37,7 +37,6 @@ from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
     _NO_COLOR,
     _NO_DEPTH,
-    FILAMENT_INDIRECT_LUX,
     _shared_views,
     normalize_legacy_lights,
 )
@@ -75,7 +74,7 @@ class _NativeMujocoRenderer:
     The public adapter copies shared pixels before returning a publication.
     """
 
-    def __init__(self, dome_lux: float = FILAMENT_INDIRECT_LUX) -> None:
+    def __init__(self, dome_lux: float = 0.0) -> None:
         self._dome_lux = dome_lux
         self._cameras: dict[str, CameraConfig] = {}
         self._camera_ids: dict[str, int] = {}
@@ -279,7 +278,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
     photometric renderer. Light transforms remain attached to their rigid body.
-    A dome of intensity 1 lights as an image-based light of ``dome_lux``.
+    A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only).
     """
     pxr = load_pxr()
     # USD is optional during blueprint discovery; load it only for a camera scene.
@@ -327,6 +326,8 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 ambient=color * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )
+            if dome_lux <= 0:
+                continue
             # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
             texture = spec.add_texture(
                 name=f"{prim.GetPath()}/environment",

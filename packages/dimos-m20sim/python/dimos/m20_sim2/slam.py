@@ -41,11 +41,13 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 class SimSlamConfig(TfModuleConfig):
     """DimSlam's tf roles: odom (the map frame) and body (the body it places), odom -> body published."""
 
-    tf_frames_local: dict[str, str] = {"odom": "map", "body": "base_link"}
+    # The odometry frame is global, as dimSLAM's map is on the robot (relocalization moves world -> map); the body is the robot's own.
+    tf_frames_global: dict[str, str] = {"odom": "map"}
+    tf_frames_local: dict[str, str] = {"body": "base_link"}
     tf_edges: list[tuple[str, str]] = [("odom", "body")]
     # DimSlam's publish_freq_sec on the M20: odometry and tf at 60 Hz.
     rate_hz: float = 60.0
-    # The prim of the map frame in the world USD (the robot's top prim on its spawn point), which never moves.
+    # The prim where the map frame is in the world USD (the robot's top prim on its spawn point, where its odometry starts).
     map_prim: str
 
 

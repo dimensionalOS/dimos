@@ -32,6 +32,7 @@ import tomllib
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, DIMOS_PROJECT_ROOT
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
 from dimos.m20_sim2.robot import M20Body, M20BodyConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -40,11 +41,13 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import BODY_WIDTH
 from dimos.simulation.go2_legged.policy import Proprioception
 from dimos.simulation.m20_sim.policy import LEG_JOINTS, M20Policy
 from dimos.utils.logging_config import setup_logger
@@ -106,6 +109,10 @@ class M20ControllerSimConfig(M20BodyConfig):
     )
     # How often joint_state goes out (the motors' readings).
     joint_state_hz: float = Field(default=50.0, gt=0)
+    # Its battery packs and the charger it docks on (no physical dock: it docks within the charger's radius).
+    battery: SimBatteryConfig = Field(default_factory=SimBatteryConfig)
+    # How often the packs report (the real controller's are about 1 Hz).
+    battery_hz: float = Field(default=1.0, gt=0)
 
 
 class M20ControllerSim(M20Body):
@@ -117,6 +124,10 @@ class M20ControllerSim(M20Body):
     imu: In[Imu]
     joint_state: Out[JointState]
     joint_command: Out[JointState]
+    # Both packs together and each pack, as the real controller reports them.
+    battery: Out[BatteryState]
+    battery_left: Out[BatteryState]
+    battery_right: Out[BatteryState]
     # The motors' targets, to the world.
     actions: Out[ActionCommand]
 
@@ -148,6 +159,11 @@ class M20ControllerSim(M20Body):
         self._sequence: int | None = None
         self._clock_id: str | None = None
         self._joint_sampling = Acquisition(self.config.joint_state_hz)
+        self._battery = SimBattery(self.config.battery)
+        self._battery_sampling = Acquisition(self.config.battery_hz)
+        # The body's last true position in the world (x, y) and its stamp, which the battery drains by.
+        self._where: tuple[float, float] | None = None
+        self._where_ns: int | None = None
         self._stopping = threading.Event()
         self._walker: threading.Thread | None = None
         self.steps = self.holds = self.ticks = 0
@@ -199,6 +215,67 @@ class M20ControllerSim(M20Body):
             self._joints = joints
         if self._joint_sampling.due(sample.header):
             self.joint_state.publish(joints)
+        self._update_battery(sample)
+
+    def _update_battery(self, sample: WorldState) -> None:
+        """Drain (or charge) the battery by what the body did since the last sample, and report it when due."""
+        body = self.tf_frames[constants.BASE_FRAME]
+        if body not in sample.body_ids:
+            return
+        start = sample.body_ids.index(body) * BODY_WIDTH
+        x, y = sample.body_values[start : start + 2]
+        with self._lock:
+            if self._where is not None and self._where_ns is not None:
+                walked = math.dist((x, y), self._where)
+                dt = max(0, sample.header.time_ns - self._where_ns) / 1e9
+                self._battery.update(walked, dt)
+            self._where, self._where_ns = (x, y), sample.header.time_ns
+            if not self._battery_sampling.due(sample.header):
+                return
+            state = self._battery.state(sample.header.time_ns / 1e9, frame_id=body)
+        for port in (self.battery, self.battery_left, self.battery_right):
+            port.publish(state)
+
+    @rpc
+    def dock(self) -> None:
+        """Dock on the charger: returns once charging, else raises RuntimeError (away from the charger)."""
+        with self._lock:
+            if self._where is None:
+                raise RuntimeError("no position yet")
+            self._battery.dock(self._where)
+        logger.info(
+            "M20 controller sim: docked, charging", percentage=round(self._battery.percentage, 3)
+        )
+
+    @rpc
+    def undock(self) -> None:
+        """Leave the charger."""
+        with self._lock:
+            self._battery.undock()
+        logger.info("M20 controller sim: undocked", percentage=round(self._battery.percentage, 3))
+
+    @rpc
+    def cancel_dock(self) -> bool:
+        return True
+
+    @rpc
+    def standup(self) -> bool:
+        """The twin stands whenever its policy runs."""
+        return True
+
+    @rpc
+    def liedown(self) -> bool:
+        """The twin does not lie down; its policy keeps it standing."""
+        return True
+
+    @rpc
+    def charge_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "charging": self._battery.docked,
+                "percentage": self._battery.percentage,
+                "at_charger": self._where is not None and self._battery.at_charger(self._where),
+            }
 
     def _read_joints(self, sample: WorldState) -> JointState | None:
         """Its 16 motors' angles and speeds in the world, named as the real controller names them."""
@@ -393,6 +470,8 @@ class M20ControllerSim(M20Body):
                 "ticks": self.ticks,
                 "holding": self._holding,
                 "command": self._command.tolist(),
+                "battery": self._battery.percentage,
+                "docked": self._battery.docked,
             }
 
 
