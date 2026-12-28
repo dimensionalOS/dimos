@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from itertools import count
 import time
 from typing import TYPE_CHECKING, Any
@@ -26,7 +27,13 @@ import zenoh.handlers
 from dimos.core.global_config import global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
-from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
+from dimos.protocol.rpc.spec import (
+    DEFAULT_RPC_TIMEOUT,
+    DEFAULT_RPC_TIMEOUTS,
+    Args,
+    GuardedReply,
+    RPCSpec,
+)
 from dimos.protocol.service.call_pool import CallPool
 from dimos.protocol.service.zenohservice import ZenohService, zenoh_key_prefix
 from dimos.utils.logging_config import setup_logger
@@ -151,7 +158,10 @@ class ZenohRPC(RPCSpec, ZenohService):
                 self._pending.pop(call_id, None)
                 return
             time.sleep(min(0.05, remaining))
-            if call_id in self._pending:
+            cb = self._pending.get(call_id)
+            if isinstance(cb, GuardedReply):
+                cb.retry(partial(self._issue_query, call_id, key, payload, deadline))
+            elif cb is not None:
                 self._issue_query(call_id, key, payload, deadline)
 
         self.session.get(

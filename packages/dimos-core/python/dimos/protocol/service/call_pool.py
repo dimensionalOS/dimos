@@ -66,13 +66,17 @@ class CallPool:
                 )
             return self._executor
 
+    def is_worker(self) -> bool:
+        """Whether the calling thread belongs to this pool."""
+        return bool(getattr(self._worker, "active", False))
+
     def shutdown(self, *, wait: bool = True) -> None:
         with self.lock:
             self._stopped = True
             pool = self._executor
         if pool is None:
             return
-        wait = wait and not getattr(self._worker, "active", False)
+        wait = wait and not self.is_worker()
         # Workers may call stop() themselves, so never join with lock held.
         pool.shutdown(wait=wait)
         if wait:
