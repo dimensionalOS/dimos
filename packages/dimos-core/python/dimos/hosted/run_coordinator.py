@@ -84,8 +84,8 @@ class HostedRunCoordinator:
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
     ) -> None:
-        fragment, key = self._fragment_of_name(name)
-        fragment.call("restart_module_by_name", key, reload_source=reload_source, config=config)
+        fragment, address = self._fragment_of_name(name)
+        fragment.call("restart_module_by_name", address, reload_source=reload_source, config=config)
 
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
         self._fragment_of_class(class_name).call(
@@ -93,14 +93,14 @@ class HostedRunCoordinator:
         )
 
     def unload_module_by_name(self, name: str) -> None:
-        fragment, key = self._fragment_of_name(name)
-        fragment.call("unload_module_by_name", key)
+        fragment, address = self._fragment_of_name(name)
+        fragment.call("unload_module_by_name", address)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment running the module named ``name`` (its key, address or reported name), and its key there."""
+        """The fragment running the module named ``name`` (its key, address or reported name), and its address."""
         # Both at once, so a silent board costs one wait, not two.
         with ThreadPoolExecutor(max_workers=2) as pool:
             keys, listings = pool.map(self._ask_each, ("module_keys", "list_modules"))
@@ -108,10 +108,11 @@ class HostedRunCoordinator:
         for (fragment, keys_to_addresses), (_, modules) in zip(keys, listings, strict=True):
             reported_names = {module.rpc_name: module.instance_name for module in modules or []}
             for key, address in (keys_to_addresses or {}).items():
+                # The address, not the key: if the module is gone by then, it can't fall to a listed name.
                 if name in (key, address):
-                    exact.append((fragment, key))
+                    exact.append((fragment, address))
                 elif reported_names.get(address) == name:
-                    reported.append((fragment, key))
+                    reported.append((fragment, address))
         silent = sorted(
             {
                 fragment.name

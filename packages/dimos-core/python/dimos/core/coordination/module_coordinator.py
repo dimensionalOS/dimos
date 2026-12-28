@@ -472,6 +472,10 @@ class ModuleCoordinator(Resource):
         if isinstance(module, str):
             if module in self._deployed_modules:
                 return module
+            # Its RPC address names exactly one module; a hosted run's coordinator forwards that.
+            for key, proxy in self._deployed_modules.items():
+                if proxy.remote_name == module:
+                    return key
             # Else what list_modules reports for it (an unnamed module's class name), as Desktop sends.
             names = [
                 key

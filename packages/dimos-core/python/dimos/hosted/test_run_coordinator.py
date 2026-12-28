@@ -24,6 +24,10 @@ from dimos.hosted.run_coordinator import HostedRunCoordinator
 AOS, GOS, NOS = (run_coordinator_rpc_name("r", host) for host in ("aos", "gos", "nos"))
 
 
+def address(host: str, key: str) -> str:
+    return f"{run_module_rpc_namespace('r', host)}/{key}"
+
+
 def running(host: str, **classes_by_key: str) -> list[ModuleDescriptor]:
     """What ``host``'s fragment reports for unnamed modules: the class as instance name, the key only in the address."""
     namespace = run_module_rpc_namespace("r", host)
@@ -92,10 +96,10 @@ def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     ] == [
         (
             f"{AOS}/restart_module_by_name",
-            (["controller"], {"reload_source": True, "config": new_config}),
+            ([address("aos", "controller")], {"reload_source": True, "config": new_config}),
         ),
         (f"{AOS}/restart_module_by_class_name", (["Controller"], {"reload_source": False})),
-        (f"{AOS}/unload_module_by_name", (["controller"], {})),
+        (f"{AOS}/unload_module_by_name", ([address("aos", "controller")], {})),
     ]
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.restart_module_by_name("slam")
@@ -172,7 +176,7 @@ def test_an_unnamed_module_is_found_by_its_key_address_or_reported_name() -> Non
         coordinator.restart_module_by_name(name)
         assert rpc.calls[-1] == (
             f"{AOS}/restart_module_by_name",
-            (["adder"], {"reload_source": True, "config": None}),
+            ([address("aos", "adder")], {"reload_source": True, "config": None}),
         )
 
 
@@ -184,11 +188,17 @@ def test_a_key_wins_over_another_modules_listed_name_whether_or_not_its_board_an
         f"{AOS}/unload_module_by_name": None,
     }
     for silent_gos in (False, True):
-        rpc = FakeRPC({k: v for k, v in answers.items() if not (silent_gos and k.startswith(GOS))})
+        rpc = FakeRPC(
+            {
+                topic: answer
+                for topic, answer in answers.items()
+                if not (silent_gos and topic.startswith(GOS))
+            }
+        )
         coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
 
         coordinator.unload_module_by_name("Camera")
-        assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["Camera"], {}))
+        assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", ([address("aos", "Camera")], {}))
 
 
 def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
@@ -201,8 +211,8 @@ def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
     assert not any(topic.endswith("/restart_module_by_name") for topic, _ in rpc.calls)
 
 
-def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:
-    # Camera was given Lidar's address name; the board still knows each by its own key.
+def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_address() -> None:
+    # Camera was given Lidar's address name; its key "lidar" names the other module.
     namespace = run_module_rpc_namespace("r", "aos")
     rpc = FakeRPC(
         {
@@ -212,8 +222,8 @@ def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:
     )
     coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
 
-    coordinator.unload_module_by_name(f"{namespace}/lidar")
-    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["camera"], {}))
+    coordinator.unload_module_by_name("camera")
+    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", ([f"{namespace}/lidar"], {}))
 
 
 def test_a_name_found_on_one_board_is_not_held_up_by_another_silent_board() -> None:
@@ -223,7 +233,7 @@ def test_a_name_found_on_one_board_is_not_held_up_by_another_silent_board() -> N
     coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
 
     coordinator.unload_module_by_name("adder")
-    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["adder"], {}))
+    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", ([address("aos", "adder")], {}))
     with pytest.raises(TimeoutError, match="gos"):
         coordinator.unload_module_by_name("planner")
 

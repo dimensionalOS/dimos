@@ -931,6 +931,17 @@ def test_an_unnamed_module_is_found_by_the_name_list_modules_reports(dynamic_coo
         dynamic_coordinator.unload_module_by_name(reported)
 
 
+def test_a_module_is_found_by_its_address_but_not_once_it_is_gone(dynamic_coordinator) -> None:
+    # Another module listed under the gone one's address must not be picked in its place.
+    dynamic_coordinator.load_blueprint(ModuleA.blueprint())
+    (module,) = dynamic_coordinator.list_modules()
+
+    dynamic_coordinator.unload_module_by_name(module.rpc_name)
+    assert dynamic_coordinator.list_modules() == []
+    with pytest.raises(ValueError, match="not deployed"):
+        dynamic_coordinator.unload_module_by_name(module.rpc_name)
+
+
 def test_load_blueprint_auto_scales_empty_pool(dynamic_coordinator) -> None:
     """A coordinator with 0 initial workers auto-adds workers on load_blueprint."""
     dynamic_coordinator.load_blueprint(ModuleA.blueprint())
