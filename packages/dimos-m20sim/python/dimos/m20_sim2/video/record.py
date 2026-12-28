@@ -131,6 +131,20 @@ def load_clouds(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def path_event(which: str, path: NavPath) -> dict[str, Any]:
+    """A plan as the events log keeps it: its poses' positions and yaws (null where a pose has no heading, an all-zero quaternion)."""
+    return {
+        "which": which,
+        "ts": path.ts,
+        "frame": path.frame_id,
+        "xyz": [[round(v, 3) for v in pose.position.to_tuple()] for pose in path.poses],
+        "yaw": [
+            round(pose.orientation.euler.z, 4) if any(pose.orientation.to_tuple()) else None
+            for pose in path.poses
+        ],
+    }
+
+
 def main() -> None:
     spawn = AicLoop.mounts.robot_open
     parser = argparse.ArgumentParser(description=__doc__)
@@ -354,16 +368,7 @@ def main() -> None:
 
         # the global plan (MLS's) and the local planner's, as the follower gets them
         def on_path(which: str, p: NavPath) -> None:
-            event(
-                "path",
-                {
-                    "which": which,
-                    "ts": p.ts,
-                    "frame": p.frame_id,
-                    "xyz": [[round(v, 3) for v in pose.position.to_tuple()] for pose in p.poses],
-                    "yaw": [round(pose.orientation.euler.z, 4) for pose in p.poses],
-                },
-            )
+            event("path", path_event(which, p))
 
         for topic, which in (("planner_path", "global"), ("path", "local")):
             make_transport(topic, NavPath).subscribe(partial(on_path, which))

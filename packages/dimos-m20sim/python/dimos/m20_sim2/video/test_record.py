@@ -16,7 +16,9 @@ from pathlib import Path
 
 import numpy as np
 
-from dimos.m20_sim2.video.record import load_clouds, write_cloud
+from dimos.m20_sim2.video.record import load_clouds, path_event, write_cloud
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
@@ -42,3 +44,16 @@ def test_clouds_written_by_the_recorder_read_back_whole(tmp_path: Path) -> None:
     ]
     for record, cloud in zip(got, sent.values(), strict=True):
         np.testing.assert_array_equal(record["points"], cloud.points_f32())
+
+
+def test_a_plan_whose_poses_have_no_heading_is_logged_with_null_yaws() -> None:
+    plan = NavPath(
+        frame_id="world",
+        poses=[
+            PoseStamped(position=[1.0, 2.0, 0.5], orientation=[0.0, 0.0, 0.0, 0.0]),
+            PoseStamped(position=[1.5, 2.0, 0.5], orientation=[0.0, 0.0, 0.7071068, 0.7071068]),
+        ],
+    )
+    logged = path_event("global", plan)
+    assert logged["xyz"] == [[1.0, 2.0, 0.5], [1.5, 2.0, 0.5]]
+    assert logged["yaw"] == [None, 1.5708]
