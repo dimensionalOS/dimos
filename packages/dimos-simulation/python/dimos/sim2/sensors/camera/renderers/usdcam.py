@@ -85,6 +85,10 @@ class UsdcamRenderer:
     style: Mapping[str, Any] | None = None
     # Blender's AgX tables (an .npz); None: usdcam's built-in fit.
     agx_lut: str | None = None
+    # Bake still geometry's lamp and sky light once (cached), so each frame draws only what moves lit live: usdcam's dimos:look:bake on the stage's RenderSettings.
+    bake: bool = False
+    # usdcam's cache cap ($USDCAM_CACHE_MAX_GB), GB; None: usdcam's. A bake is a few GB, and a cap under it bakes again on every start.
+    cache_max_gb: float | None = None
     # The body each camera rides is not drawn: a camera does not see its own housing (usdcam draws faces two-sided).
     hide_camera_bodies: bool = True
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
@@ -158,9 +162,13 @@ class UsdcamRenderer:
                         shape, np.uint8, self._memory, int(offsets[i])
                     )
                     self._cameras[c.frame_id] = i
+                environment = dict(os.environ)
+                if self.cache_max_gb is not None:
+                    environment["USDCAM_CACHE_MAX_GB"] = str(self.cache_max_gb)
                 self._process = subprocess.Popen(
                     [executable, str(pixels.fileno())],
                     pass_fds=(pixels.fileno(),),
+                    env=environment,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                 )
@@ -233,6 +241,14 @@ class UsdcamRenderer:
         self._body_paths = tuple(str(p) for p in body_paths)
         index = {str(p): i for i, p in enumerate(body_paths)}
         _hide_colliders(pxr, stage, body_paths)
+        if self.bake:
+            settings = [p for p in stage.Traverse() if p.GetTypeName() == "RenderSettings"]
+            if not settings:
+                raise ValueError("usdcam's bake is set on a RenderSettings, and the scene has none")
+            for prim in settings:
+                prim.CreateAttribute(
+                    "dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, custom=True
+                ).Set(True)
         transforms = pxr.UsdGeom.XformCache()
         mounts = []
         for camera in cameras:

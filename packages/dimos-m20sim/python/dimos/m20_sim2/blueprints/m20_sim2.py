@@ -124,6 +124,10 @@ class M20CamerasConfig(BaseModel):
     hz: float = Field(default=10.0, gt=0)
     # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
     dome_lux: float = Field(default=30_000.0, ge=0)
+    # usdcam bakes the scene's still lighting once (cached), so a frame draws only what moves lit live: fast enough for both cameras.
+    usdcam_bake: bool = True
+    # usdcam's cache cap, GB (None: usdcam's); the AIC loop's bake is ~3.5 GB, and a cap under it bakes again on every start.
+    usdcam_cache_max_gb: float | None = Field(default=None, gt=0)
 
 
 def m20_cameras(
@@ -168,7 +172,13 @@ def m20_cameras(
             default="usdcam",
             choices={
                 "usdcam": CameraRenderModule.blueprint(
-                    renderer=partial(UsdcamRenderer, environment=environment), cameras=names
+                    renderer=partial(
+                        UsdcamRenderer,
+                        environment=environment,
+                        bake=config.usdcam_bake,
+                        cache_max_gb=config.usdcam_cache_max_gb,
+                    ),
+                    cameras=names,
                 ),
                 "mujoco": CameraRenderModule.blueprint(
                     renderer=partial(MujocoRenderer, dome_lux=config.dome_lux), cameras=names

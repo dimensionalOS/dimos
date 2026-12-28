@@ -86,6 +86,8 @@ struct Worker {
     cameras: Vec<Camera>,
     bodies: usize,
     pixels: File,
+    /// Each drawn camera's last image, reused frame to frame.
+    images: Vec<Vec<u8>>,
 }
 
 fn open(load: Load, pixels: File) -> Result<Worker, String> {
@@ -159,6 +161,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         cameras: load.cameras,
         bodies: load.bodies.len(),
         pixels,
+        images: Vec::new(),
     })
 }
 
@@ -177,21 +180,35 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
             (body, Mat4::from_rotation_translation(rotation, position))
         })
         .collect();
+    let vector = |v: &[f64; 3]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
+    let mut views: Vec<(usize, (Vec3, Mat3))> = Vec::with_capacity(draw.cameras.len());
     for (&camera, view) in draw.cameras.iter().zip(&draw.views) {
-        let vector = |v: &[f64; 3]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
-        let renderer = worker
-            .renderers
-            .get_mut(camera)
-            .ok_or_else(|| format!("no camera {camera}"))?;
-        let rgb = renderer.render(
-            vector(&view.eye),
-            Mat3::from_cols(
-                vector(&view.axes[0]),
-                vector(&view.axes[1]),
-                vector(&view.axes[2]),
-            ),
-            &poses,
-        )?;
+        if camera >= worker.renderers.len() || views.iter().any(|v| v.0 == camera) {
+            return Err(format!("no camera {camera}, or it is named twice"));
+        }
+        let axes = &view.axes;
+        let optical = Mat3::from_cols(vector(&axes[0]), vector(&axes[1]), vector(&axes[2]));
+        views.push((camera, (vector(&view.eye), optical)));
+    }
+    // Drawn in the renderers' order, every camera named in one Bevy update and one GPU submit.
+    views.sort_by_key(|v| v.0);
+    let mut drawn: Vec<&mut Renderer> = worker
+        .renderers
+        .iter_mut()
+        .enumerate()
+        .filter(|(i, _)| views.iter().any(|v| v.0 == *i))
+        .map(|(_, r)| r)
+        .collect();
+    let poses_of: Vec<(Vec3, Mat3)> = views.iter().map(|v| v.1).collect();
+    let images = &mut worker.images;
+    images.resize_with(drawn.len(), Vec::new);
+    Renderer::render_all_into(&mut drawn, &poses_of, &poses, images)?;
+    for (renderer, image) in drawn.iter_mut().zip(images.iter_mut()) {
+        // The frame just started, waited for: a draw answers with the poses it was given, not the last ones.
+        renderer.flush_into(image)?;
+    }
+    for ((camera, _), rgb) in views.iter().zip(worker.images.iter()) {
+        let camera = *camera;
         let c = &worker.cameras[camera];
         let size = (c.width * c.height * RGB_BYTES) as usize;
         if rgb.len() != size {
@@ -202,7 +219,7 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
         }
         worker
             .pixels
-            .write_all_at(&rgb, c.offset as u64)
+            .write_all_at(rgb, c.offset as u64)
             .map_err(|e| format!("camera {camera}'s pixels: {e}"))?;
     }
     Ok(())
