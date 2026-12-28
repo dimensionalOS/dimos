@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 from fractions import Fraction
 import json
-import pickle
+from pathlib import Path
 from typing import Any, Literal, get_args
 
 import av
@@ -32,6 +32,7 @@ from scipy.spatial.transform import Rotation
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
 from dimos.m20_sim2.modules.robot import M20_LOOK
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
+from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
@@ -199,7 +200,7 @@ def main() -> None:
     args = parser.parse_args()
     config = RenderConfig(**{name: getattr(args, name) for name in RenderConfig.model_fields})
 
-    recording: dict[str, Any] = pickle.load(open(args.recording, "rb"))
+    recording = load_recording(Path(args.recording))
     width, height = args.width, args.height
     fps = args.fps or recording.get("hz") or parser.error("the recording has no rate: give --fps")
     view = CameraConfig(
