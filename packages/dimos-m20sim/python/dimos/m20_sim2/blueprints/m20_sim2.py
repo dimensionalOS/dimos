@@ -75,8 +75,8 @@ ROBOT_STREAMS = frozenset(
 )
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
-# Every 20th azimuth step (4.3k rays a sweep): MuJoCo cast every 5th (17k, what the ray tracer keeps of a real sweep) in 0.18 s, under the Airy's 10 Hz.
-AIRY_KEEP_EVERY = 20
+# Every 19th azimuth step (4.5k rays a sweep; MuJoCo cast every 5th, 17k, in 0.18 s, under the Airy's 10 Hz): 19 does not divide the sweep's 900 steps, so each sweep keeps other azimuths and the map fills in within 19 sweeps.
+AIRY_KEEP_EVERY = 19
 # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
 CAMERA_SIZE = (640, 360)
 CAMERA_HZ = 10.0

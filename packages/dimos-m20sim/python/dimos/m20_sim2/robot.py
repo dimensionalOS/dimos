@@ -21,6 +21,7 @@ from functools import cache, cached_property
 from importlib.resources import files
 import math
 from pathlib import Path
+import threading
 
 from pydantic import Field
 
@@ -48,9 +49,18 @@ STAND_HEIGHT_M = M20_STAND_HEIGHT + 0.02
 M20_MOUNTS = Mounts(**{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES})
 
 
-@cache
+# pxr crashed (a NULL layer) when two of a worker's threads built the USD at once: built once, under a lock.
+_BUILDING = threading.Lock()
+
+
 def m20_sim_usd() -> UsdModel:
     """m20.usda with the IMU's mount added on its body link and its leg drives aimed at the standing pose."""
+    with _BUILDING:
+        return _m20_sim_usd()
+
+
+@cache
+def _m20_sim_usd() -> UsdModel:
     pxr = load_pxr()
     text = M20_USD.read_text()
     # Its meshes are Git LFS files: fetched before a stage opens them.
