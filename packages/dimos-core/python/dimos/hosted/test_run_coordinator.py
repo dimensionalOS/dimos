@@ -152,10 +152,10 @@ def test_commands_follow_what_each_board_runs_now_not_the_launch_placement() -> 
     assert rpc.calls[-1][0] == f"{AOS}/restart_module_by_name"
     with pytest.raises(ValueError, match="not deployed"):
         coordinator.unload_module_by_name("camera_a")
-    assert rpc.calls[-1][0].endswith("/module_keys")
+    assert not rpc.calls[-1][0].endswith("/unload_module_by_name")
 
 
-def test_an_unnamed_module_is_found_by_its_key_or_address_not_its_class() -> None:
+def test_an_unnamed_module_is_found_by_its_key_address_or_reported_name() -> None:
     rpc = FakeRPC(
         {
             f"{AOS}/list_modules": running("aos", adder="Adder"),
@@ -164,15 +164,38 @@ def test_an_unnamed_module_is_found_by_its_key_or_address_not_its_class() -> Non
     )
     coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
 
-    for name in ("adder", f"{run_module_rpc_namespace('r', 'aos')}/adder"):
+    # Desktop names an unnamed module by what list_modules reports for it, its class.
+    for name in ("adder", f"{run_module_rpc_namespace('r', 'aos')}/adder", "Adder"):
         coordinator.restart_module_by_name(name)
         assert rpc.calls[-1] == (
             f"{AOS}/restart_module_by_name",
             (["adder"], {"reload_source": True, "config": None}),
         )
-    # A class name is not a module's name; restart_module_by_class_name takes it.
-    with pytest.raises(ValueError, match="not deployed"):
+
+
+def test_a_name_that_is_one_modules_key_and_anothers_reported_name_is_refused() -> None:
+    # A Lidar named "Camera", and an unnamed Camera that reports "Camera".
+    rpc = FakeRPC(
+        {
+            f"{AOS}/list_modules": running("aos", Camera="Lidar"),
+            f"{GOS}/list_modules": running("gos", camera="Camera"),
+        }
+    )
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="Multiple"):
+        coordinator.unload_module_by_name("Camera")
+    assert not any(topic.endswith("/unload_module_by_name") for topic, _ in rpc.calls)
+
+
+def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
+    # GOS may run another unnamed Adder, which reports the same name.
+    rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
+
+    with pytest.raises(TimeoutError, match="gos"):
         coordinator.restart_module_by_name("Adder")
+    assert not any(topic.endswith("/restart_module_by_name") for topic, _ in rpc.calls)
 
 
 def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:

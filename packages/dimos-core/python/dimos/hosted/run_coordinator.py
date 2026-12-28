@@ -100,22 +100,34 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment running the module whose key (as a local coordinator takes it) or address is ``name``, and its key."""
-        answers = self._ask_each("module_keys")
-        holders = [
-            (fragment, key)
-            for fragment, keys in answers
-            for key, address in (keys or {}).items()
-            if name in (key, address)
-        ]
-        if len(holders) > 1:
+        """The fragment running the module named ``name`` (its key, address or reported name), and its key there."""
+        keys, listings = self._ask_each("module_keys"), self._ask_each("list_modules")
+        exact, reported = [], []
+        for (fragment, keys_to_addresses), (_, modules) in zip(keys, listings, strict=True):
+            reported_names = {module.rpc_name: module.instance_name for module in modules or []}
+            for key, address in (keys_to_addresses or {}).items():
+                if name in (key, address):
+                    exact.append((fragment, key))
+                elif reported_names.get(address) == name:
+                    reported.append((fragment, key))
+        silent = sorted(
+            {
+                fragment.name
+                for answers in (keys, listings)
+                for fragment, answer in answers
+                if answer is None
+            }
+        )
+        if len(exact) == 1 and not reported:
+            # Keys are unique in a run, so a key match stands while another board is silent.
+            return exact[0]
+        if len(exact) + len(reported) > 1:
             raise ValueError(f"Multiple modules named {name!r} are deployed")
-        if holders:
-            # Keys are unique in a run, so a match stands while another board is silent.
-            return holders[0]
-        silent = [fragment.name for fragment, keys in answers if keys is None]
         if silent:
+            # A reported name (an unnamed module's is its class) may also belong to a silent board's module.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
+        if reported:
+            return reported[0]
         raise ValueError(f"{name!r} is not deployed")
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
