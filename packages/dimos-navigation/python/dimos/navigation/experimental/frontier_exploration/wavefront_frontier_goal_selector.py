@@ -458,8 +458,8 @@ class WavefrontFrontierExplorer(Module):
     def get_exploration_goal(self, robot_pose: Vector3, costmap: OccupancyGrid) -> Vector3 | None:
         """Pick the best place among those with the fewest failed drives, or None if it's over."""
         # Only new floor keeps a run going. So it ends in any finite building.
-        before = self._most_floor[: -self.config.num_no_gain_attempts]
-        if before and self._most_floor[-1] < before[-1] + _NEW_FLOOR:
+        start = len(self._most_floor) - 1 - self.config.num_no_gain_attempts
+        if start >= 0 and self._most_floor[-1] < self._most_floor[start] + _NEW_FLOOR:
             return None
         frontiers = self.detect_frontiers(robot_pose, costmap)
         if not frontiers:
