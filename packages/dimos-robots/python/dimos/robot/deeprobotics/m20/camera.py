@@ -31,6 +31,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.deeprobotics.m20.constants import (
+    FOCAL_REFERENCE_WIDTH_PX,
     FRONT_CAMERA_RTSP_URL,
     FRONT_CAMERA_XYZ,
     REAR_CAMERA_RTSP_URL,
@@ -41,10 +42,6 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
-
-
-# The image width the focal length is calibrated at; a camera at another width scales it by width / this.
-FOCAL_REFERENCE_WIDTH_PX = 1280
 
 
 def _camera_info(width: int, height: int, focal_length_1280_px: float, frame_id: str) -> CameraInfo:
