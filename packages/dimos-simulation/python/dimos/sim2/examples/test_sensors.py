@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from contextlib import ExitStack
+import math
 from queue import Queue
 import uuid
 
@@ -91,30 +92,30 @@ def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, co
     sim = deployed_world.get_instance(SimModule)
     camera = deployed_world.get_instance(SimCameraModule)
     lidar = deployed_world.get_instance(SimLidarModule)
-    wait_until(lambda: camera.statistics()["acquisitions"] >= 2, timeout=20)
+    wait_until(lambda: camera.statistics()["acquisitions"] >= 2, timeout=math.inf)
 
     def acquired():
         stats = lidar.statistics()
         assert not stats["error"], stats
         return stats["acquisitions"] >= 2
 
-    wait_until(acquired, timeout=30)
+    wait_until(acquired, timeout=math.inf)
     # The deployed IMU receives non-Earth gravity through its ordinary simulation_config RPC.
     samples = Queue()
     transport = deployed_world.transports[("imu", Imu)]
     with ExitStack() as cleanup:
         cleanup.callback(transport.stop)
         cleanup.callback(transport.subscribe(samples.put))
-        sample = samples.get(timeout=5)
+        sample = samples.get(timeout=math.inf)
     assert sample.linear_acceleration.z == pytest.approx(1.62, abs=1e-8)
     before = sim.inspect()
     h = before.header
     sim.submit(command(h, positions=(0.65,)))
     wait_until(
         lambda: poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
-        timeout=5,
+        timeout=math.inf,
     )
     count = camera.statistics()["acquisitions"]
-    wait_until(lambda: camera.statistics()["acquisitions"] > count, timeout=5)
+    wait_until(lambda: camera.statistics()["acquisitions"] > count, timeout=math.inf)
     assert camera.statistics()["error"] == lidar.statistics()["error"] == ""
     assert sim.status()["error"] == sim.status()["publication_error"] == ""

@@ -60,6 +60,8 @@ class SimConfig(SceneConfig):
     # Below this share of the target speed it warns; lower it on a machine known to run a little slow.
     slow_warning_factor: float = 0.9
     pace_to_wall_time: bool = True
+    # How far ahead (sim seconds) a command may be scheduled or stay valid; raise it for a controller that plans further ahead.
+    command_horizon_s: float = 10.0
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
     # This additional stream is opt-in for remote subscribers with WorldMirror.
@@ -229,6 +231,7 @@ class SimModule(Module):
             raise ValueError("truth rate must be positive and no faster than physics")
         if not math.isfinite(c.max_burst_seconds) or c.max_burst_seconds < 0:
             raise ValueError("max burst must be finite and not negative")
+        self._horizon_ns = round(c.command_horizon_s * 1e9)
         self._wall = WallClock(c.dt_ns, round(c.max_burst_seconds * 1e9), c.speed)
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
@@ -281,12 +284,12 @@ class SimModule(Module):
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > 10_000_000_000:
+                    if command.apply_at_ns - self._time_ns > self._horizon_ns:
                         raise ValueError("command scheduled too far ahead")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < command.valid_until_ns <= self._time_ns + 10_000_000_000:
-                    raise ValueError("command validity must be in (0, 10] simulation seconds")
+                if not self._time_ns < command.valid_until_ns <= self._time_ns + self._horizon_ns:
+                    raise ValueError("command validity must be within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
                 if command.cbor_commands_length != len(command.cbor_commands):
