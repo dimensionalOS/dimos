@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 import math
@@ -778,6 +778,18 @@ def test_a_delayed_odometry_stop_does_not_cancel_a_replacement_goal(
         wait_until(lambda: twists[-1].linear.x > 0.0, timeout=5.0)
 
 
+def _three_ticks(planner: GlobalPlanner) -> Callable[..., bool]:
+    """A wait for the monitor that ends it, should the check under test never run."""
+    ticks = count()
+
+    def wait(timeout: float) -> bool:
+        if next(ticks) == 3:
+            planner._stop_planner.set()
+        return False
+
+    return wait
+
+
 @pytest.mark.usefixtures("odometry_clock")
 def test_deviation_from_old_path_cannot_complete_new_goal(
     planner_with_map: GlobalPlanner, mocker: MockerFixture
@@ -799,14 +811,41 @@ def test_deviation_from_old_path_cannot_complete_new_goal(
     mocker.patch.object(
         planner._local_planner, "get_distance_to_path", side_effect=replace_after_measurement
     )
+    mocker.patch.object(planner._replan_event, "wait", side_effect=_three_ticks(planner))
     paths: list[Path] = []
     with planner.path.subscribe(paths.append):
-        planner._replan_event.set()
         planner._thread_entrypoint()
 
     # The robot was far enough off its old path for a replan.
     assert deviations[0] is not None and deviations[0] > planner._max_path_deviation
+    assert not planner.is_goal_reached()
     assert paths[-1].poses[-1].y == pytest.approx(3.0)
+    assert planner.get_state() == NavigationState.FOLLOWING_PATH
+
+
+def test_stuck_on_old_path_cannot_complete_new_goal(
+    planner_with_map: GlobalPlanner, odometry_clock: MagicMock, mocker: MockerFixture
+) -> None:
+    planner = planner_with_map
+    mocker.patch("dimos.navigation.go2.replanning_a_star.local_planner.Thread")
+    planner.handle_odom(PoseStamped(position=[1.0, 1.0, 0.3]))
+    planner.handle_goal_request(PoseStamped(position=[3.0, 1.0, 0.3]))
+    planner._local_planner._change_state("path_following")
+    odometry_clock.perf_counter.side_effect = count(0, 10)
+
+    def replace_during_check() -> bool:
+        # Inside the replan tolerance, but still outside the arrival tolerance.
+        planner.handle_goal_request(PoseStamped(position=[1.4, 1.0, 0.3]))
+        planner._stop_planner.set()
+        return True
+
+    check = mocker.patch.object(
+        planner._position_tracker, "is_stuck", side_effect=replace_during_check
+    )
+    mocker.patch.object(planner._replan_event, "wait", side_effect=_three_ticks(planner))
+    planner._thread_entrypoint()
+
+    check.assert_called_once_with()
     assert not planner.is_goal_reached()
     assert planner.get_state() == NavigationState.FOLLOWING_PATH
 
