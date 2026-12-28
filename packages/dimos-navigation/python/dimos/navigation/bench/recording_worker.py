@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
 
 
-# Replan the reference with a one-centimetre registration error, keeping poses fixed.
+# How far to move the map, in meters, to show how much a tiny change of the input alone does.
 SHIFTS = ((0.0, 0.01),)
 
 

@@ -59,8 +59,8 @@ With unchanged code, {{ noise[0].get("worse", 0) }} new near misses and {{ noise
 </header>
 <div class="scroll"><table>
 <thead><tr><th data-type="text">Recording</th><th>Trips</th><th>Checked</th><th>Close before</th><th>Close after</th><th class="worse">New near misses</th><th class="better">No longer close</th><th>Lost</th><th>Gained</th></tr></thead>
-<tbody>{% for name,r in recordings.items() %}<tr><td>{{ name }}</td>
-{% for k in ['cases','checked','base','new','worse','better','lost','gained'] %}<td class="{{ k }}">{{ r[k] }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+<tbody>{% for name,row in recordings.items() %}<tr><td>{{ name }}</td>
+{% for k in ['cases','checked','base','new','worse','better','lost','gained'] %}<td class="{{ k }}">{{ row[k] }}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div>
 <details><summary>How we check a route and count places</summary>
 <p>Every fifth scan, both planners aim for the same recorded positions at one-second intervals from 1 to 16 seconds later, 0.8 to 4 m away. A trip reaches its destination if the path ends within 50 cm. Lost and gained count trips where only one version reached it. We measure each path as far as it goes, even if it stops short. Checked counts paths after the change with lidar evidence. A new near miss counts even if there was no path before. Only a measured path that keeps its distance can count as no longer close. The same trip can also be lost or gained.</p>
@@ -72,19 +72,19 @@ With unchanged code, {{ noise[0].get("worse", 0) }} new near misses and {{ noise
 {% for k, label in groups if total[k] %}
 <section id="{{ k }}">
 <h2 class="{{ k }}">{{ label }} &middot; {{ number(total[k], 'trip') }} at {{ number(spots[k], 'place') }} <a href="#top">Back to summary &uarr;</a></h2>
-{% for r in cards if r.change == k %}
+{% for card in cards if card.change == k %}
 <article id="{{ k }}-{{ loop.index }}">
-<h3>{{ r.recording }} &middot; {{ "%.2f"|format(r.time) }} s <small>Scan {{ r.scan }} &nbsp; / &nbsp; destination +{{ r.ahead }} s &nbsp; / &nbsp; <a href="#{{ k }}-{{ loop.index }}">Place {{ loop.index }} of {{ spots[k] }}</a></small></h3>
+<h3>{{ card.recording }} &middot; {{ "%.2f"|format(card.time) }} s <small>Scan {{ card.scan }} &nbsp; / &nbsp; destination +{{ card.ahead }} s &nbsp; / &nbsp; <a href="#{{ k }}-{{ loop.index }}">Place {{ loop.index }} of {{ spots[k] }}</a></small></h3>
 <div class="views">
-{% for name, side in [('Before',r.base),('After',r.new)] %}
+{% for name, side in [('Before',card.base),('After',card.new)] %}
 <figure><figcaption><b>{{ name }}</b> &nbsp; <span class="{{ 'worse' if side.outcome=='close' else '' }}">{{ wording[side.outcome] }}{% if side.clearance is not none %} &middot; {{ "%.1f"|format(100 * side.clearance) }} cm{% endif %}</span>{% if side.error and side.error > 0.5 %} &middot; ends {{ "%.2f"|format(side.error) }} m from goal{% endif %}</figcaption>
-<img loading="lazy" alt="{{ name }} map and route" src="data:image/png;base64,{{ r.maps[loop.index0] }}"></figure>
+<img loading="lazy" alt="{{ name }} map and route" src="data:image/png;base64,{{ card.maps[loop.index0] }}"></figure>
 {% endfor %}
-<figure class="camera"><figcaption><b>Front camera</b>{% if r.camera %} &nbsp; {{ "%+d"|format(r.lag) }} ms{% endif %}</figcaption>
-{% if r.camera %}<img loading="lazy" alt="Nearest recorded frame" src="data:image/jpeg;base64,{{ r.camera }}">{% else %}No frame within 120 ms.{% endif %}
-{% if r.spot %}<aside><b>Lidar saw something at body height</b><br>{{ r.spot[2]|int }} earlier scans &middot; {{ r.spot[3]|int }} later scans{% if r.camera and not r.marked %} &middot; outside view{% endif %}</aside>{% endif %}
-<details><summary>{{ number(r.times|length, 'trip') }} here{% if r.times|length > 1 %} &middot; {{ "%.2f"|format(r.times[0][0]) }} to {{ "%.2f"|format(r.times[-1][0]) }} s{% endif %}</summary>
-{% for time,scan,ahead in r.times %}{{ "%.2f"|format(time) }} s &middot; scan {{ scan }} &middot; destination +{{ ahead }} s<br>{% endfor %}
+<figure class="camera"><figcaption><b>Front camera</b>{% if card.camera %} &nbsp; {{ "%+d"|format(card.lag) }} ms{% endif %}</figcaption>
+{% if card.camera %}<img loading="lazy" alt="Nearest recorded frame" src="data:image/jpeg;base64,{{ card.camera }}">{% else %}No frame within 120 ms.{% endif %}
+{% if card.spot %}<aside><b>Lidar saw something at body height</b><br>{{ card.spot[2]|int }} earlier scans &middot; {{ card.spot[3]|int }} later scans{% if card.camera and not card.marked %} &middot; outside view{% endif %}</aside>{% endif %}
+<details><summary>{{ number(card.times|length, 'trip') }} here{% if card.times|length > 1 %} &middot; {{ "%.2f"|format(card.times[0][0]) }} to {{ "%.2f"|format(card.times[-1][0]) }} s{% endif %}</summary>
+{% for time,scan,ahead in card.times %}{{ "%.2f"|format(time) }} s &middot; scan {{ scan }} &middot; destination +{{ ahead }} s<br>{% endfor %}
 </details></figure></div></article>
 {% endfor %}
 </section>

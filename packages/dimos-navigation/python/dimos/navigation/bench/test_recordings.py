@@ -413,12 +413,17 @@ def test_empty_odometry_is_skippable(tmp_path: Path, module: str, name: str) -> 
 
 
 @pytest.mark.parametrize(
-    "own",
-    [None, (0, 0, 0, 0, 0, 1, 0), (0, 0, 0, -0.5, -0.5, 0.5, 0.5)],
-    ids=["none", "the robot's", "the camera's"],
+    ("own", "turned", "marked"),
+    [
+        (None, (0, 0, 1, 0), True),
+        ((0, 0, 0, 0, 0, 1, 0), (0, 0, 1, 0), True),
+        ((0, 0, 0, -0.5, -0.5, 0.5, 0.5), (0, 0, 1, 0), True),
+        (None, (0, 0, 0, 0), False),
+    ],
+    ids=["no pose", "the robot's", "the camera's", "placeholder odometry"],
 )
 def test_ring_uses_where_the_robot_was_for_the_picture(
-    tmp_path: Path, own: tuple[float, ...] | None
+    tmp_path: Path, own: tuple[float, ...] | None, turned: tuple[float, ...], marked: bool
 ) -> None:
     pytest.importorskip("dimos.registry.unitree", reason="Go2 camera calibration is not installed")
     from dimos.memory.store.sqlite import SqliteStore
@@ -433,7 +438,7 @@ def test_ring_uses_where_the_robot_was_for_the_picture(
         store.stream("color_image", Image).append(photo, ts=1.1, pose=pose)
         odom = store.stream("odom", PoseStamped)
         odom.append(PoseStamped(position=[0, 0, 0.3], orientation=[0, 0, 0, 1], ts=1.0), ts=1.0)
-        odom.append(PoseStamped(position=[0, 0, 0.3], orientation=[0, 0, 1, 0], ts=1.1), ts=1.1)
+        odom.append(PoseStamped(position=[0, 0, 0.3], orientation=turned, ts=1.1), ts=1.1)
     # The spot is behind the robot during the scan, but straight ahead in the picture.
     row = dict(
         scan=1,
@@ -451,7 +456,7 @@ def test_ring_uses_where_the_robot_was_for_the_picture(
     np.savez(before / "0", **{"0": np.empty((0, 2))})  # No costmap yet.
     np.savez(tmp_path / "0", grid=[[0]], origin=[0, 0], resolution=0.05, **{"0": [[0, 0], [-1, 0]]})
     (card,) = illustrate(path, [row], before, tmp_path)
-    assert card["lag"] == 100 and card["marked"]
+    assert card["lag"] == 100 and card["marked"] == marked
     assert len(card["maps"]) == 2
 
 

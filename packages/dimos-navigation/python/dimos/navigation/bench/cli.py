@@ -23,8 +23,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
+import sqlite3
+import subprocess
+import tarfile
 from typing import TYPE_CHECKING, cast
+import webbrowser
 
 from rich.progress import (
     BarColumn,
@@ -420,11 +425,6 @@ def recordings_command(
     open_page: bool = typer.Option(True, "--open/--no-open", help="Open the local report."),
 ) -> None:
     """Compare Go2 routes on real lidar. Run inside a trusted dimOS checkout."""
-    import shutil
-    import sqlite3
-    import subprocess
-    import tarfile
-    import webbrowser
 
     from dimos.constants import STATE_DIR
     from dimos.navigation.bench.recordings import compare

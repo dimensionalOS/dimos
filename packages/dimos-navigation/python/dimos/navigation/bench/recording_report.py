@@ -289,7 +289,8 @@ def illustrate(
                     # can be the robot's, the camera's or missing, depending on the recorder.
                     sample = closest(odom, frame.ts)
                     viewpoint = row
-                    if sample is not None:
+                    # A pose without a rotation is a placeholder from the start of a recording.
+                    if sample is not None and any(sample.data.orientation.to_tuple()):
                         pose = sample.data
                         viewpoint = dict(
                             start=[pose.position.x, pose.position.y],
