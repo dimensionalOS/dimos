@@ -28,6 +28,9 @@ from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
 from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
 from dimos.utils.data import get_generated_data_dir
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 # The recording's sim scene checkpoint (IcyGrouse, 2026-12-20): 65k prims, 5.5k materials, 300 textures.
 AIC_LOOP_SOURCE = Path(
@@ -56,12 +59,8 @@ AIC_LOOP = Simplification(
 )
 
 
-def aic_loop_scene_path() -> Path:
-    return get_generated_data_dir(AIC_LOOP_DIR) / SCENE
-
-
 def aic_loop_usd() -> UsdModel:
-    path = aic_loop_scene_path()
+    path = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
     if not path.exists():
         raise FileNotFoundError(
             f"{path} is not built: run `python -m dimos.m20_sim2.scenes.aic_loop` "
@@ -88,9 +87,11 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--half-size", type=float, default=AIC_LOOP.half_size_m)
     args = parser.parse_args()
-    out = args.out or aic_loop_scene_path().parent
+    out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
     how = Simplification(**{**vars(AIC_LOOP), "half_size_m": args.half_size})
-    print(simplify_scene(args.source.expanduser(), out, how))
+    logger.info(
+        "AIC loop scene built", out=str(out), **simplify_scene(args.source.expanduser(), out, how)
+    )
 
 
 if __name__ == "__main__":
