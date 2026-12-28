@@ -216,9 +216,13 @@ class GpuSweepLidarModule(SimLidarModule):
     def open_sensor(self, scene: UsdModel) -> None:
         super().open_sensor(scene)
         self._gpu: Any = None
-        pattern, response, sensor = self._pattern, self._response, self.config.sensor
+        # Duck-typed: a pattern and response the GPU sweep can take have these attributes.
+        pattern: Any = self._pattern
+        response: Any = self._response
+        raycaster: Any = self.raycaster
+        sensor = self.config.sensor
         on_gpu = (
-            isinstance(self.raycaster, GpuRaySceneRaycaster)
+            isinstance(raycaster, GpuRaySceneRaycaster)
             and all(hasattr(pattern, name) for name in ("turn", "steps", "beams"))
             and (response is None or hasattr(response, "model"))
             # The world-frame truth cloud is sim2's sweep's.
@@ -226,7 +230,7 @@ class GpuSweepLidarModule(SimLidarModule):
         )
         if on_gpu:
             returns = None if response is None else _returns(response.model)
-            self._gpu = self.raycaster.lidar(pattern.turn(), pattern.beams, returns)
+            self._gpu = raycaster.lidar(pattern.turn(), pattern.beams, returns)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:  # type: ignore[override]
         if getattr(self, "_gpu", None) is None:
@@ -254,7 +258,9 @@ class GpuSweepLidarModule(SimLidarModule):
         if start < self._history[0].header.time_ns:
             self.count("gaps")
             return None
-        steps, offsets = self._pattern.steps(start, duration)
+        pattern: Any = self._pattern
+        raycaster: Any = self.raycaster
+        steps, offsets = pattern.steps(start, duration)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
         held = offsets // round(1e9 / c.motion_hz)
         intervals, buckets = np.unique(held, return_inverse=True)
@@ -268,7 +274,7 @@ class GpuSweepLidarModule(SimLidarModule):
             pose = pose_array(poses_by_id(state)[c.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
-            poses.append(self.raycaster.scene_poses(state))
+            poses.append(raycaster.scene_poses(state))
         data = self._gpu.sweep(
             np.ascontiguousarray(steps, dtype=np.uint64),
             np.ascontiguousarray(offsets, dtype=np.uint32),
