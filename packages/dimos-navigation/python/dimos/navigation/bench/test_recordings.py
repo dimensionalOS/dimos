@@ -465,6 +465,7 @@ def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
     import os
 
     pytest.importorskip("dimos.registry.unitree", reason="dimos-unitree is not installed")
+    pytest.importorskip("gtsam")  # no Python 3.10 wheel on Linux
     if find_spec("unitree_webrtc_connect") is None or find_spec("sounddevice") is None:
         pytest.skip("Go2 WebRTC dependencies are missing")
 
