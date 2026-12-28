@@ -26,6 +26,9 @@ use usdcam::glam::{Mat3, Mat4, Quat, Vec3};
 use usdcam::render::Renderer;
 use usdcam::{Agx, Look, Pinhole, Style};
 
+/// Bytes per pixel of the RGB images written to the pixel file (8-bit red, green, blue).
+const RGB_BYTES: u32 = 3;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Camera {
@@ -134,7 +137,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         .map_err(|e| format!("pixel file: {e}"))?
         .len();
     for camera in &load.cameras {
-        let end = camera.offset as u64 + u64::from(camera.width * camera.height * 3);
+        let end = camera.offset as u64 + u64::from(camera.width * camera.height * RGB_BYTES);
         if end > length {
             return Err(format!(
                 "a camera's pixels end at {end}, past the pixel file's {length} bytes"
@@ -190,7 +193,7 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
             &poses,
         )?;
         let c = &worker.cameras[camera];
-        let size = (c.width * c.height * 3) as usize;
+        let size = (c.width * c.height * RGB_BYTES) as usize;
         if rgb.len() != size {
             return Err(format!(
                 "camera {camera} drew {} bytes, not {size}",
