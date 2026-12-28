@@ -373,8 +373,15 @@ pub(crate) struct ScanContextStream {
 // the replay is done with it (or its stream failed): it answers nothing more, so it is stopped and reaped, never left behind
 impl Drop for ScanContextStream {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // one that already exited only needs reaping
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            if let Err(error) = self.child.kill() {
+                eprintln!("pgo-eval: stopping scan-context-offline failed: {error}");
+            }
+        }
+        if let Err(error) = self.child.wait() {
+            eprintln!("pgo-eval: reaping scan-context-offline failed: {error}");
+        }
     }
 }
 
