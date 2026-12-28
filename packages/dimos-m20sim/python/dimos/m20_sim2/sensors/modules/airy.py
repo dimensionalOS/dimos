@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -93,7 +93,7 @@ def _directions(k: NDArray[np.int64]) -> NDArray[np.float64]:
 
 @dataclass(frozen=True)
 class AiryReturns:
-    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, grazing dropout, range noise."""
+    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, a detection range by target reflectivity, grazing dropout, range noise."""
 
     model: ReturnModel = RETURNS
 
@@ -102,10 +102,13 @@ class AiryReturns:
         ranges: NDArray[np.float64],
         cos_incidence: NDArray[np.float64],
         rng: np.random.Generator,
+        reflectivity: float | NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
+        """Measured ranges (negative: no return) of hits on targets of ``reflectivity`` (the model's default_reflectivity when None)."""
         m = self.model
         cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= m.max_range)
+        reach = m.detection_range(m.default_reflectivity if reflectivity is None else reflectivity)
+        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= reach)
         incidence = np.degrees(np.arccos(cosine))
         keep &= rng.random(len(ranges)) < np.interp(
             incidence, m.incidence_deg, m.incidence_p_return
@@ -132,6 +135,8 @@ class M20AirySimConfig(LidarDeviceConfig):
     lidar_frame: str = "lidar_link"
     # Its built-in IMU's rate; lower it to spare a slow machine the extra world samples.
     imu_hz: float = Field(default=AIRY_IMU_HZ, gt=0)
+    # The reflectivity of surfaces the scene gives none (it sets the detection range: 30 m at 0.1, 60 m from 0.4).
+    surface_reflectivity: float = Field(default=RETURNS.default_reflectivity, gt=0, le=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -145,7 +150,15 @@ class M20AirySimConfig(LidarDeviceConfig):
                 motion_hz=data.get("motion_hz", fields["motion_hz"].default),
                 min_range=RETURNS.blind_range,
                 max_range=RETURNS.max_range,
-                response=AiryReturns,
+                response=partial(
+                    AiryReturns,
+                    replace(
+                        RETURNS,
+                        default_reflectivity=data.get(
+                            "surface_reflectivity", fields["surface_reflectivity"].default
+                        ),
+                    ),
+                ),
                 # its points only: a truth cloud is no stream the real Airy has
                 publish_truth=False,
                 excluded_bodies=tuple(data.get("excluded_links", ())),

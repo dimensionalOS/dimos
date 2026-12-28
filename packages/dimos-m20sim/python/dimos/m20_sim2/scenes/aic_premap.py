@@ -39,7 +39,7 @@ from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
-from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
 from dimos.utils.data import get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
@@ -91,7 +91,7 @@ class MappingConfig:
     # About the Airy's beam spacing (deg).
     step_deg: float = 1.0
     elevation_deg: tuple[float, float] = (-60.0, 60.0)
-    range_m: float = AIRY_RETURNS.max_range
+    range_m: float = AIRY_DIM_RANGE_M
     # One point kept per voxel of this size (m), finer than relocalization's 0.2 m live map.
     voxel_m: float = 0.1
 

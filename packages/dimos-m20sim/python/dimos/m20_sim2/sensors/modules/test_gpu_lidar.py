@@ -19,10 +19,11 @@ import math
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.modules.airy import AiryScan
+from dimos.m20_sim2.sensors.modules.airy import AiryScan, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuRaySceneRaycaster,
     PackedPointCloud2,
+    _returns,
     gpu_ray_scene_native,
 )
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
@@ -209,3 +210,10 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         cpu_scan.points_f32().reshape(-1, 3)[theirs],
         atol=1e-3,
     )
+
+
+def test_the_gpu_returns_reach_as_far_as_the_cpu_returns_do():
+    for reflectivity in (0.1, 0.2, 0.9):
+        sensor = M20AirySimConfig.model_validate({"surface_reflectivity": reflectivity}).sensor
+        model = sensor.response().model
+        assert _returns(model)["max_range"] == pytest.approx(model.detection_range(reflectivity))

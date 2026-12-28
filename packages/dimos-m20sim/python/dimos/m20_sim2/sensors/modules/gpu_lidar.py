@@ -268,6 +268,8 @@ def _returns(model: Any) -> dict[str, Any]:
         "min_cos_incidence",
     )
     out: dict[str, Any] = {name: float(getattr(model, name)) for name in names}
+    # The GPU keeps returns out to the detection range of the surfaces' (default) reflectivity, as the CPU's returns do.
+    out["max_range"] = float(model.detection_range(model.default_reflectivity))
     out["incidence_deg"] = [float(x) for x in model.incidence_deg]
     out["incidence_p_return"] = [float(x) for x in model.incidence_p_return]
     return out

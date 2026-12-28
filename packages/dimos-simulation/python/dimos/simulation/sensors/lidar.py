@@ -46,6 +46,7 @@ class ReturnModel:
     """Range limits, range noise and grazing dropout of a lidar."""
 
     blind_range: float
+    # The farthest return on any target (m).
     max_range: float
     noise_floor_m: float
     noise_per_m: float
@@ -54,6 +55,20 @@ class ReturnModel:
     incidence_p_return: tuple[float, ...]
     # The grazing incidence cosine below which the range noise stops growing (it would grow without bound at 90 degrees).
     min_cos_incidence: float = 0.05
+    # The detection range (m) on a target of reference_reflectivity; None: every target is seen out to max_range.
+    reference_range_m: float | None = None
+    reference_reflectivity: float = 0.1
+    # The reflectivity of a surface the scene gives none.
+    default_reflectivity: float = 0.1
+
+    def detection_range(self, reflectivity: float | NDArray[np.float64]) -> NDArray[np.float64]:
+        """How far a target of ``reflectivity`` returns: received power goes as reflectivity / range^2, so the range as sqrt(reflectivity), up to max_range."""
+        if self.reference_range_m is None:
+            return np.full(np.shape(reflectivity), self.max_range)
+        scaled = self.reference_range_m * np.sqrt(
+            np.asarray(reflectivity, dtype=float) / self.reference_reflectivity
+        )
+        return np.minimum(scaled, self.max_range)
 
 
 @dataclass(frozen=True)
@@ -113,7 +128,7 @@ class SimLidar:
         dist, normals = self.raycaster.cast(
             origin + world_from_sensor @ lens, world_dirs, rm.max_range
         )
-        keep = dist > rm.blind_range
+        keep = (dist > rm.blind_range) & (dist <= rm.detection_range(rm.default_reflectivity))
         if self.occlusion is not None:
             keep &= self._rng.random(n) >= self.occlusion.lookup(dirs)
         cos_inc = np.abs(np.einsum("ij,ij->i", world_dirs, normals))

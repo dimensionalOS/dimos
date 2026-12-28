@@ -24,13 +24,21 @@ LENS_HEIGHT = 0.04532
 
 RETURNS = ReturnModel(
     blind_range=0.1,
-    max_range=30.0,
+    # RoboSense's spec: 30 m on a 10% target, up to 120 m across (60 m on bright ones).
+    max_range=60.0,
+    reference_range_m=30.0,
+    reference_reflectivity=0.1,
+    # Concrete, asphalt and painted walls at 905 nm, between 10% and 40%: about 42 m.
+    default_reflectivity=0.2,
     noise_floor_m=0.01,
     noise_per_m=0.0005,
     incidence_exponent=0.5,
     incidence_deg=(0.0, 78.0, 80.0, 81.0, 84.0, 87.0, 88.0),
     incidence_p_return=(1.0, 1.0, 0.4, 0.25, 0.2, 0.15, 0.0),
 )
+
+# How far it sees a dim (10%) target: the range the scene is cropped and premapped to.
+DIM_TARGET_RANGE_M = float(RETURNS.detection_range(RETURNS.reference_reflectivity))
 
 
 def sim_airy(raycaster: Raycaster, seed: int) -> SimLidar:
