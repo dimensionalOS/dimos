@@ -16,6 +16,7 @@
 
 from collections import defaultdict, deque
 from contextlib import ExitStack
+import threading
 import uuid
 
 import numpy as np
@@ -44,7 +45,6 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
-from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
 
@@ -64,9 +64,30 @@ def deployed_g1(tmp_path, monkeypatch):
         deployment.stop()
 
 
+class Measurements(dict):
+    """The latest messages per topic; wait_for re-checks a condition on each one that arrives."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._arrived = threading.Condition()
+
+    def recorder(self, topic):
+        def record(message):
+            with self._arrived:
+                self[topic].append(message)
+                self._arrived.notify_all()
+
+        return record
+
+    def wait_for(self, predicate) -> None:
+        # The world streams IMU and tf as it steps, so a condition is re-checked as sim time passes.
+        with self._arrived:
+            self._arrived.wait_for(predicate)
+
+
 @pytest.fixture
 def g1_measurements(deployed_g1):
-    samples = {}
+    samples = Measurements()
     with ExitStack() as cleanup:
         for topic, message in (
             ("global_map", PointCloud2),
@@ -78,7 +99,7 @@ def g1_measurements(deployed_g1):
             samples[topic] = deque(maxlen=100)
             transport = deployed_g1.transports[(topic, message)]
             cleanup.callback(transport.stop)
-            cleanup.callback(transport.subscribe(samples[topic].append))
+            cleanup.callback(transport.subscribe(samples.recorder(topic)))
         yield samples
 
 
@@ -87,16 +108,16 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["sim_time_ns"] > 2_000_000_000, timeout=40)
-    wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
+    g1_measurements.wait_for(lambda: sim.status()["sim_time_ns"] > 2_000_000_000)
+    g1_measurements.wait_for(lambda: camera.statistics()["acquisitions"] >= 3)
 
     def scans_ready():
         stats = lidar.statistics()
         assert not stats["error"], stats
         return stats["acquisitions"] >= 3
 
-    wait_until(scans_ready, timeout=20, message=str(lidar.statistics()))
-    wait_until(lambda: bool(g1_measurements["global_map"]), timeout=40)
+    g1_measurements.wait_for(scans_ready)
+    g1_measurements.wait_for(lambda: bool(g1_measurements["global_map"]))
     cloud = g1_measurements["global_map"][-1]
     assert len(cloud) > 300
     assert cloud.frame_id == "world"
@@ -107,13 +128,12 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     assert raw.frame_id == "lidar_mount/mid360/lidar_link"
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
     assert g1_measurements["imu"][-1].frame_id == "imu_mount/imu/imu"
-    wait_until(
+    g1_measurements.wait_for(
         lambda: any(
             transform.child_frame_id == "lidar_mount/mid360/lidar_link"
             for message in list(g1_measurements["tf"])
             for transform in message.transforms
-        ),
-        timeout=30,
+        )
     )
     transforms = [
         transform for message in list(g1_measurements["tf"]) for transform in message.transforms
@@ -134,7 +154,9 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
-    wait_until(lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000, timeout=40)
+    g1_measurements.wait_for(
+        lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000
+    )
     after = sim.inspect()
     joints = after.joint_truth
     policy.move(Twist(), duration=1)

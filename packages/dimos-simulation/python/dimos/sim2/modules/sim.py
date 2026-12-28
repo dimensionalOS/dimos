@@ -96,6 +96,8 @@ class SimModule(Module):
         self._pending: list[ActionCommand] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
+        # Set by each operation and by stop(), so a faulted world sleeps until one arrives.
+        self._wake = threading.Event()
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
@@ -206,6 +208,7 @@ class SimModule(Module):
     @rpc
     def stop(self) -> None:
         self._done.set()
+        self._wake.set()
         for thread in self._threads:
             thread.join(timeout=5)
             if thread.is_alive():
@@ -222,7 +225,7 @@ class SimModule(Module):
             raise ValueError("truth rate must be positive and no faster than physics")
         if not math.isfinite(c.max_burst_seconds) or c.max_burst_seconds < 0:
             raise ValueError("max burst must be finite and not negative")
-        self._wall = WallClock(c.dt_ns, c.speed, round(c.max_burst_seconds * 1e9))
+        self._wall = WallClock(c.dt_ns, round(c.max_burst_seconds * 1e9), c.speed)
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
@@ -380,7 +383,7 @@ class SimModule(Module):
             self._process_operations()
             if self.status()["status"] == "fault":
                 paused = True
-                self._done.wait(0.01)
+                self._wait_for_operation()
                 continue
             if paused:
                 # A world that waited stamps its frames on wall time again, counting no sim time for the wait.
@@ -410,7 +413,7 @@ class SimModule(Module):
         while not self._done.is_set():
             self._process_operations()
             if self.status()["status"] == "fault":
-                self._done.wait(0.01)
+                self._wait_for_operation()
                 continue
             self._apply_commands()
             self._sample_truth()
@@ -440,7 +443,13 @@ class SimModule(Module):
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
         self._operations.put_nowait((operation, args, future))
+        self._wake.set()
         return future.result(timeout=5)
+
+    def _wait_for_operation(self) -> None:
+        # An operation that came after the last _process_operations set the event, so none is missed.
+        self._wake.wait()
+        self._wake.clear()
 
     def _process_operations(self) -> None:
         try:
@@ -480,3 +489,4 @@ class SimModule(Module):
         with self._status_lock:
             self._status.update(status="fault", publication_error=repr(error))
         self._done.set()
+        self._wake.set()
