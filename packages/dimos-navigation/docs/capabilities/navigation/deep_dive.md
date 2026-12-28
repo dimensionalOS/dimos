@@ -120,7 +120,7 @@ All visualization layers shown together:
 
 ## Frontier Exploration
 
-The [`WavefrontFrontierExplorer`](/packages/dimos-navigation/python/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, and drives to the best one where the robot fits through and can turn. After each drive, it picks the next. A place it couldn't reach is tried again after all the others, up to three times. At the end, it names the places it never reached. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`. After a stop or a cancel, the robot stands still until it's told to explore again.
+The [`WavefrontFrontierExplorer`](/packages/dimos-navigation/python/dimos/navigation/experimental/frontier_exploration/wavefront_frontier_goal_selector.py) drives autonomous exploration of unknown space. It scans the costmap for frontiers, the boundaries between mapped and unmapped cells, and drives to the best one where the robot fits through and can turn. After each drive, it picks the next. A place it couldn't reach is tried again after all the others. Exploration ends when nothing that's worth a drive is left, or after ten failed drives in a row (`num_no_gain_attempts`), and then names the places it never reached. Like patrolling below, it is exposed as an agent skill: an LLM agent can call `begin_exploration` and `end_exploration`.
 
 ## Patrolling
 

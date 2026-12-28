@@ -59,7 +59,6 @@ class GlobalPlanner(Resource):
     _current_odom: PoseStamped | None = None
     _current_goal: PoseStamped | None = None
     _plan_id: int = 0
-    _goal_id: int = 0  # Stable across replans of the same goal.
     _goal_status = _GoalStatus()
     _thread: Thread | None = None
 
@@ -94,7 +93,6 @@ class GlobalPlanner(Resource):
         nerf_speed: float = 1.0,
         simulation: bool = False,
     ) -> None:
-        self.cancel_generation = time.monotonic_ns()
         self.path = Subject()
         self.goal_reached = Subject()
 
@@ -158,37 +156,19 @@ class GlobalPlanner(Resource):
         self._navigation_map.update(msg)
         self._navigation_map_near.update(msg)
 
-    def handle_goal_request(
-        self, goal: PoseStamped, *, generation: int | None = None
-    ) -> int | None:
+    def handle_goal_request(self, goal: PoseStamped) -> None:
         # dimos.navigation.spec.cancel_goal encodes cancellation as a NaN position.
         if all(math.isnan(value) for value in (goal.x, goal.y, goal.z)):
             self.cancel_goal()
-            return None
+            return
+        logger.info("Got new goal", goal=str(goal))
         with self._lock:
-            # Check under the same lock that accepts the goal, even if a
-            # cancellation arrived while the explorer was choosing or sending it.
-            if generation is not None and generation != self.cancel_generation:
-                return None
-            logger.info("Got new goal", goal=str(goal))
-            self._goal_id += 1
-            goal_id = self._goal_id
             self._current_goal = goal
             self._goal_status = _GoalStatus()
             self._replan_limiter.reset()
             current_odom = self._current_odom
             plan_id = self._begin_plan()
         self._plan_path(plan_id, goal, current_odom)
-        return goal_id
-
-    def get_exploration_status(self, goal_id: int, generation: int) -> str:
-        """The shared goal_reached topic can wake us for a different drive."""
-        with self._lock:
-            if generation != self.cancel_generation or goal_id != self._goal_id:
-                return "cancelled"
-            if self._current_goal is not None or self._goal_status.stopping:
-                return "active"
-            return "arrived" if self._goal_status.reached else "failed"
 
     def set_safe_goal_clearance(self, clearance: float) -> None:
         with self._lock:
@@ -207,8 +187,6 @@ class GlobalPlanner(Resource):
     ) -> None:
         """Stop motion, retaining whether the goal failed or was externally cancelled."""
         with self._lock:
-            if not (arrived or failed or but_will_try_again):
-                self.cancel_generation += 1  # Invalidate exploration even between drives.
             # Claim the terminal outcome once, even while the local controller
             # is still stopping. Later stop requests must preserve its reason.
             if self._current_goal is None:
