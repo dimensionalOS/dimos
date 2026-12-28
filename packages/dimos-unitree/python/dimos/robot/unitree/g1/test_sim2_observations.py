@@ -126,7 +126,9 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1
     assert all(len(p) == 1 for p in parents.values()), dict(parents)
     assert parents["lidar_mount/mid360/lidar_link"] == {"lidar_mount/mid360"}
     assert parents["lidar_mount"] == {TORSO}
-    assert parents["camera_mount/camera/camera"] == {"camera_mount/camera"}
+    assert parents["camera_mount/camera/camera_link"] == {"camera_mount/camera"}
+    assert parents["camera_mount/usd_camera"] == {"camera_mount/camera/camera_link"}
+    assert parents["camera_mount/camera_optical"] == {"camera_mount/usd_camera"}
     assert parents["imu_mount/imu/imu"] == {"imu_mount/imu"}
     before = sim.inspect()
     before_inferences = policy.status()["inferences"]
