@@ -100,6 +100,24 @@ def main() -> None:
         default=[-3.2, -1.6, 1.6],
         help="the camera's place from the body (m, in its heading frame): behind, to its right, above",
     )
+    parser.add_argument(
+        "--focal", type=float, default=0.75, help="the focal length, as a share of the width"
+    )
+    parser.add_argument(
+        "--follow",
+        type=float,
+        default=0.1,
+        help="how much of the way to the body the aim moves each frame (0..1; lower is smoother)",
+    )
+    parser.add_argument(
+        "--turn",
+        type=float,
+        default=0.05,
+        help="how much of the turn to the body's heading the camera makes each frame (0..1; lower is smoother)",
+    )
+    parser.add_argument(
+        "--aim-height", type=float, default=0.1, help="how far above the body the camera aims (m)"
+    )
     parser.add_argument("--width", type=int, default=1280, help="the video's size (px)")
     parser.add_argument("--height", type=int, default=720, help="the video's size (px)")
     parser.add_argument(
@@ -126,8 +144,8 @@ def main() -> None:
         hz=fps,
         width=width,
         height=height,
-        fx=0.75 * width,
-        fy=0.75 * width,
+        fx=args.focal * width,
+        fy=args.focal * width,
         cx=width / 2,
         cy=height / 2,
         depth=False,
@@ -175,11 +193,15 @@ def main() -> None:
         ids = list(state.body_ids)
         row = body_rows(state)[ids.index(args.body)]
         where, heading = row[POSITION], Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
-        smooth_target = where if smooth_target is None else 0.9 * smooth_target + 0.1 * where
+        smooth_target = (
+            where
+            if smooth_target is None
+            else (1 - args.follow) * smooth_target + args.follow * where
+        )
         if smooth_yaw is None:
             smooth_yaw = heading
-        smooth_yaw += 0.05 * np.angle(np.exp(1j * (heading - smooth_yaw)))
-        renderer.target = smooth_target + np.array([0, 0, 0.1])
+        smooth_yaw += args.turn * np.angle(np.exp(1j * (heading - smooth_yaw)))
+        renderer.target = smooth_target + np.array([0, 0, args.aim_height])
         renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
         frame = np.ascontiguousarray(renderer.render(state, (args.body,))[args.body][0]).copy()
         now_ns = state.header.time_ns

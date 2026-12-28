@@ -37,7 +37,7 @@ from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
 from dimos.m20_sim2.modules.controller import M20ControllerSim, M20ControllerSimConfig
-from dimos.m20_sim2.modules.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
+from dimos.m20_sim2.modules.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
 from dimos.m20_sim2.modules.slam import SimSlam
 from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
@@ -96,7 +96,7 @@ def _configured(
 
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
     """The tf frame of every link of the M20 on ``spawn``: what an Airy twin leaves out of its rays, as dimSLAM cuts the body out of a real sweep."""
-    usd = m20_sim_usd()
+    usd = M20BodyConfig().usd
     frames = hardware_frame_ids(
         usd, M20BodyConfig.model_fields["tf_frames_local"].default, spawn.name, M20Body.mounts
     )
