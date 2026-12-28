@@ -36,3 +36,17 @@ def test_cloud_keeps_recent_points_above_floor():
     assert sorted(points[:, 0]) == pytest.approx([4.0, 10.0])
     assert points[:, 2] == pytest.approx([1.0, 1.0])
     assert cloud.ts == 10.0
+
+
+def test_point_seen_again_stays():
+    lidar = RecentLidar()
+    lidar.add(scan(1.0))
+    lidar.cloud()
+    again = PointCloud2.from_numpy(scan(1.0).points_f32(), frame_id="world", timestamp=8.0)
+    lidar.add(again)
+    lidar.cloud()
+    lidar.add(scan(10.0))
+
+    points = lidar.cloud().as_numpy()[0]
+
+    assert sorted(points[:, 0]) == pytest.approx([1.0, 10.0])

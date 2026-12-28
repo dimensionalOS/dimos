@@ -24,7 +24,7 @@ from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
 BoundingBox = tuple[float, float, float, float]
 
 FLOOR_CELL = 0.5  # meters
-FLOOR_HEIGHT = 0.2  # meters
+FLOOR_HEIGHT = 0.175  # between two voxel layers
 BOX_FRACTION = 0.9
 MIN_POINTS = 8
 MIN_SHARE = 0.1

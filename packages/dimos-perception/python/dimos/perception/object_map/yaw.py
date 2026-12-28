@@ -28,13 +28,13 @@ def best_yaw(points: NDArray[np.float64]) -> float:
     return float(YAWS[scores.argmax()])
 
 
-def _pile_up(distances: NDArray[np.float64]) -> NDArray[np.float64]:
+def _pile_up(distances: NDArray[np.float64]) -> NDArray[np.int64]:
     """Score each yaw by how full its strips are."""
     strips = np.floor(distances / STRIP).astype(int)
     strips -= strips.min(axis=0)
-    counts = np.zeros((strips.max() + 1, len(YAWS)))
-    np.add.at(counts, (strips, np.arange(len(YAWS))), 1)
-    scores: NDArray[np.float64] = (counts**2).sum(axis=0)
+    ids = strips * len(YAWS) + np.arange(len(YAWS))
+    counts = np.bincount(ids.ravel(), minlength=(strips.max() + 1) * len(YAWS))
+    scores: NDArray[np.int64] = (counts.reshape(-1, len(YAWS)) ** 2).sum(axis=0)
     return scores
 
 

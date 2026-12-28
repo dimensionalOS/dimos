@@ -47,6 +47,9 @@ class PointGroups:
         """Points near the seen ones, in their group."""
         _, nearest = self._tree.query(seen)
         group = np.bincount(self._groups[nearest]).argmax()
-        away, _ = cKDTree(seen).query(self._points, distance_upper_bound=reach)
-        around: NDArray[np.float64] = self._points[np.isfinite(away) & (self._groups == group)]
+        low, high = seen.min(axis=0) - reach, seen.max(axis=0) + reach
+        nearby = ((self._points >= low) & (self._points <= high)).all(axis=1)
+        points = self._points[nearby & (self._groups == group)]
+        away, _ = cKDTree(seen).query(points, distance_upper_bound=reach)
+        around: NDArray[np.float64] = points[np.isfinite(away)]
         return around
