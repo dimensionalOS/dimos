@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -27,6 +27,11 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
+from dimos.m20_sim2.sensors.gpu_lidar import (
+    GpuLidarConfig,
+    GpuRaySceneRaycaster,
+    GpuSweepLidarModule,
+)
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -34,7 +39,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
@@ -50,10 +55,11 @@ class AiryScan:
     """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step, the kept steps shifted by one each sweep, so any keep_every covers every azimuth within keep_every sweeps."""
 
     keep_every: int
+    # A whole turn's beams: what a GPU lidar holds of the pattern (its rows: step * beams + beam).
+    beams: int = airy.BEAMS
 
-    def rays(
-        self, start_ns: int, duration_ns: int
-    ) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.uint8]]:
+    def steps(self, start_ns: int, duration_ns: int) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """The kept azimuth steps (global indices) over a span, and each one's offset from its start (ns)."""
         if self.keep_every < 1 or start_ns < 0 or duration_ns <= 0:
             raise ValueError("positive keep_every and duration and a nonnegative start required")
         step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
@@ -61,9 +67,19 @@ class AiryScan:
         steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
         sweep, step = np.divmod(steps, airy.AZIMUTH_STEPS)
         steps = steps[(step + sweep) % self.keep_every == 0]
+        return steps, (steps * step_ns - start_ns).astype(np.int64)
+
+    def turn(self) -> NDArray[np.float64]:
+        """Every direction of one turn, step-major: the rows ``steps`` index (step mod a turn's steps)."""
+        return _directions(np.arange(airy.AZIMUTH_STEPS * airy.BEAMS))
+
+    def rays(
+        self, start_ns: int, duration_ns: int
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.uint8]]:
+        steps, step_offsets = self.steps(start_ns, duration_ns)
         k = (steps[:, None] * airy.BEAMS + np.arange(airy.BEAMS)).ravel()
         directions = _directions(k)
-        offsets = (np.repeat(steps, airy.BEAMS) * step_ns - start_ns).astype(np.int64)
+        offsets = np.repeat(step_offsets, airy.BEAMS)
         return directions, offsets, (k % airy.BEAMS).astype(np.uint8)
 
 
@@ -138,12 +154,20 @@ class M20AirySimConfig(LidarModuleConfig):
     excluded_links: tuple[str, ...] = ()
     # The rate the body's pose is taken at within a sweep (s^-1).
     motion_hz: float = Field(default=200.0, gt=0)
+    # Where the rays are cast: Embree on the CPU, or the GPU (each sweep cast, noised and packed in one GPU submission).
+    lidar_backend: Literal["embree", "gpu"] = "embree"
+    # The GPU work's tuning, when lidar_backend is gpu.
+    gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
 
     @model_validator(mode="before")
     @classmethod
     def describe_airy(cls, data: Any) -> Any:
         if isinstance(data, dict) and "raycaster" not in data:
-            data = {**data, "raycaster": RaySceneRaycaster}
+            if data.get("lidar_backend", "embree") == "gpu":
+                gpu = GpuLidarConfig.model_validate(data.get("gpu", {}))
+                data = {**data, "raycaster": partial(GpuRaySceneRaycaster, gpu)}
+            else:
+                data = {**data, "raycaster": RaySceneRaycaster}
         if isinstance(data, dict) and "sensor" not in data:
             fields = cls.model_fields
             sensor = airy_lidar(
@@ -155,7 +179,7 @@ class M20AirySimConfig(LidarModuleConfig):
         return data
 
 
-class M20AirySim(SimLidarModule):
+class M20AirySim(GpuSweepLidarModule):
     """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
