@@ -290,8 +290,10 @@ class UsdcamRenderer:
             else:
                 mounts.append(_Mount(None, world))
         if self.environment is not None:
-            # a path, or a dataset reference (<hash>/<path>) get_data downloads
+            # a path, or a dataset reference (<hash>/<name>) get_data downloads; a folder means its scene.usda
             environment = resolve_named_path(Path(self.environment).expanduser()).absolute()
+            if environment.is_dir():
+                environment = environment / "scene.usda"
             if not environment.is_file():
                 raise FileNotFoundError(f"usdcam environment {environment} does not exist")
             top = stage.GetDefaultPrim() or next(iter(stage.GetPseudoRoot().GetChildren()), None)
