@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+import threading
+
 import pytest
 
-from dimos.sim2.pacing import WallClock
+from dimos.sim2.pacing import Waker, WallClock
 
 DT = 2_000_000
 WALL = 1_700_000_000_000_000_000
@@ -98,3 +101,17 @@ def test_invalid_settings_are_refused():
         WallClock(DT, speed=0, max_burst_ns=0)
     with pytest.raises(ValueError):
         WallClock(DT, max_burst_ns=-1)
+
+
+def test_waker_reports_stop_and_wakes_without_it():
+    stop = threading.Event()
+    waker = Waker(stop)
+    try:
+        # Nothing due and no stop: it returns at once, reporting no stop.
+        assert waker.wait(0) is False
+        assert waker.wait(-1.0) is False
+        # A stop set before the wait ends it at once, however long the wait asks for.
+        stop.set()
+        assert waker.wait(math.inf) is True
+    finally:
+        waker.close()

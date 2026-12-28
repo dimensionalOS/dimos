@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.m20_sim2.constants import AIC_WALK_CAMERA_HEIGHT_M
-from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP, AIC_LOOP_DATASET, AIC_LOOP_DIR
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR, AIC_WALK
 from dimos.m20_sim2.scenes.simplify import SCENE
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.mapping.relocalization.utils import map_cloud_stream, named_map_frame, stream_key
@@ -39,14 +39,12 @@ from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
-from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
 from dimos.utils.data import get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# The recording's walk (its camera's poses, in the scene's frame), which the scene is mapped from.
-AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
 
@@ -70,11 +68,14 @@ class Location:
         )
 
 
-# The patrol's stops, the charger, and its approach and predock spots, on the walk's sidewalk (x, y, z m in the scene's frame, yaw deg).
+# The patrol's stops around the whole block loop, the charger, and its approach and predock spots, on the walk's sidewalk (x, y, z m in the scene's frame, yaw deg).
 AIC_LOCATIONS = {
-    "patrol_south": Location(49.08, -42.44, -3.928, -97.5),
-    "patrol_north": Location(56.8, -20.19, -4.1, 60.0),
-    "patrol_corner": Location(61.31, -13.56, -4.1, 55.8),
+    # around the block in the walk's direction from robot_open, a sixth of the 714 m lap apart, each facing along the walk; z the scene's floor there (raycast)
+    "loop_1": Location(9.38, 15.14, -1.224, -125.4),
+    "loop_2": Location(-54.08, -84.58, -0.818, -120.8),
+    "loop_3": Location(-117.62, -184.72, 4.153, -124.7),
+    "loop_4": Location(-46.63, -194.10, 1.540, 54.7),
+    "loop_5": Location(-14.78, -119.76, -2.270, -17.1),
     "dock_approach": Location(50.8, -31.6, -4.012, -103.0),
     "predock": Location(50.13, -34.51, -3.968, -103.0),
     "charger": Location(50.13, -34.51, -3.968, -103.0),
@@ -91,20 +92,17 @@ class MappingConfig:
     # About the Airy's beam spacing (deg).
     step_deg: float = 1.0
     elevation_deg: tuple[float, float] = (-60.0, 60.0)
-    range_m: float = AIRY_RETURNS.max_range
+    range_m: float = AIRY_DIM_RANGE_M
     # One point kept per voxel of this size (m), finer than relocalization's 0.2 m live map.
     voxel_m: float = 0.1
 
 
 def walk_viewpoints(trajectory: Path, mapping: MappingConfig) -> NDArray[np.float64]:
-    """The recording's walk inside the sim scene's square, every ``spacing_m``, at the lidar's height over the ground."""
+    """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the ground."""
     poses = np.load(trajectory)["T_map_cam"][:, :3, 3].copy()
     poses[:, 2] += mapping.height_m - AIC_WALK_CAMERA_HEIGHT_M
-    low = np.asarray(AIC_LOOP.center) - AIC_LOOP.half_size_m
-    high = np.asarray(AIC_LOOP.center) + AIC_LOOP.half_size_m
-    inside = poses[((poses[:, :2] >= low) & (poses[:, :2] <= high)).all(1)]
     kept, last = [], None
-    for point in inside:
+    for point in poses:
         if last is None or np.linalg.norm(point[:2] - last[:2]) >= mapping.spacing_m:
             kept.append(point)
             last = point

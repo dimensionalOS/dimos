@@ -24,7 +24,7 @@ from dimos.sim2.sensors.sampling import Acquisition
 def test_a_render_slower_than_the_camera_rate_is_still_published(mocker, request):
     camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("front",))
     request.addfinalizer(camera.stop)
-    config = m20_camera(64, 36, hz=10)
+    config = m20_camera(64, 36, hz=10, frame_id="front_camera_optical")
     camera._cameras["front"] = config
     camera._sampling["front"] = Acquisition(config.hz)
     camera.renderer = mocker.Mock()

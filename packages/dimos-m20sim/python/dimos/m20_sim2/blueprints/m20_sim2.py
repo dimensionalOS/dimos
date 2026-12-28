@@ -19,10 +19,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from functools import partial
+import math
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+import tomllib
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -37,12 +39,13 @@ from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
 from dimos.m20_sim2.modules.controller import M20ControllerSim, M20ControllerSimConfig
-from dimos.m20_sim2.modules.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
+from dimos.m20_sim2.modules.robot import CAMERA_OPTICAL, M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
 from dimos.m20_sim2.modules.slam import SimSlam
 from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
+from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.m20_sim2.sensors.modules.yesense import M20YesenseImuSim
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
 from dimos.mapping.relocalization.module import PremapModule
@@ -73,12 +76,11 @@ ROBOT_STREAMS = WALK_STREAMS | {
     "battery_left",
     "battery_right",
 }
+# The patrol workflow the orchestrator runs (the real m20_patrol.toml but for its goals).
+PATROL_TOML = Path(__file__).parent / "m20_sim2_patrol.toml"
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
-# Each camera's topic (the real one's) and the optical frame it is mounted on.
-CAMERA_MOUNTS = {
-    "front_camera": M20_MOUNTS.front_camera_optical,
-    "rear_camera": M20_MOUNTS.rear_camera_optical,
-}
+# Each camera's topic (the real one's) and the camera frame (x forward, z up) it is mounted on.
+CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
 
 # sim2's physics on MuJoCo, stepping on wall time, observed as often as its fastest sensors sample (both IMUs).
 _SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
@@ -132,7 +134,9 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
             on_mount(
                 M20CameraSim.blueprint(
                     attached_to=mount.name,
-                    sensor=m20_camera(config.width, config.height, config.hz),
+                    sensor=m20_camera(
+                        config.width, config.height, config.hz, CAMERA_OPTICAL[topic]
+                    ),
                     # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
                     tf_hz=config.hz,
                 ).remappings(
@@ -198,7 +202,7 @@ def m20_twins(
     walk_only: bool = False,
     textured: bool = False,
 ) -> MetaBlueprint:
-    """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys and SLAM (the cameras are m20_cameras)."""
+    """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys (with the one renderer that casts their sweeps) and SLAM (the cameras are m20_cameras)."""
     controller = M20ControllerSim.blueprint(
         attached_to=spawn.name,
         textured=textured,
@@ -234,8 +238,14 @@ def m20_twins(
         )
         for mount in LIDAR_MOUNTS
     )
-    return on_mount(
-        autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+    return autoconnect(
+        on_mount(
+            autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+        ),
+        # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
+        M20LidarRenderModule.blueprint(
+            lidars=tuple(f"{spawn.name}/{mount.name}/{M20AirySim.name}" for mount in LIDAR_MOUNTS)
+        ),
     )
 
 
@@ -294,7 +304,7 @@ def m20_sim2_in(
             default="on",
             choices={
                 "on": Orchestrator.blueprint(
-                    file=Path(__file__).parent / "m20_sim2_patrol.toml",
+                    file=PATROL_TOML,
                     aliases={"M20": f"{spawn.name}/{M20ControllerSim.name}"},
                 ),
                 "off": autoconnect(),
@@ -303,7 +313,24 @@ def m20_sim2_in(
         *extra,
     )
     # one worker per module of its default choices
-    return composed.global_config(n_workers=len(composed.solidify().blueprints), transport="zenoh")
+    # no Rerun: its bridge held 11.5 GB of logged clouds, and the dim-controller shows the robot (--viewer rerun brings it back)
+    return composed.global_config(
+        n_workers=len(composed.solidify().blueprints), transport="zenoh", viewer="none"
+    )
+
+
+def patrol_constants() -> dict[str, Any]:
+    with PATROL_TOML.open("rb") as file:
+        return dict(tomllib.load(file)["constants"])
+
+
+def patrol_loop_m() -> float:
+    """The straight length of one lap of the patrol's stops, back to the first."""
+    stops = [AIC_LOCATIONS[name] for name in patrol_constants()["goals"]]
+    return sum(
+        math.dist((a.x, a.y), (b.x, b.y))
+        for a, b in zip(stops, stops[1:] + stops[:1], strict=False)
+    )
 
 
 class AicBatteryConfig(SimBatteryConfig):
@@ -311,14 +338,21 @@ class AicBatteryConfig(SimBatteryConfig):
 
     # 80% at start, so a patrol runs before it needs the charger.
     initial: float = Field(default=0.8, ge=0.0, le=1.0)
-    # Two patrol loops (about 130 m) bring it under the patrol's 50% low mark.
-    drain_per_m: float = Field(default=0.002, ge=0.0)
+    # Per metre walked; by default one lap of the patrol's stops (straight between them, the walked path is longer) brings it from initial to the patrol's low mark, so it charges late in its first lap.
+    drain_per_m: float = Field(default=-1.0)
     # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
     charge_per_s: float = Field(default=0.02, ge=0.0)
     charger_xy: tuple[float, float] | None = (
         AIC_LOCATIONS["charger"].x,
         AIC_LOCATIONS["charger"].y,
     )
+
+    @model_validator(mode="after")
+    def drain_over_one_lap(self) -> AicBatteryConfig:
+        if self.drain_per_m < 0:
+            low = patrol_constants()["low_battery"]
+            self.drain_per_m = (self.initial - low) / patrol_loop_m()
+        return self
 
 
 # The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
