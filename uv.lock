@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-21T05:30:38.697003Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -77,6 +77,7 @@ members = [
     "dimos-drone",
     "dimos-hardware",
     "dimos-imitation",
+    "dimos-m20sim",
     "dimos-manipulation",
     "dimos-mapping",
     "dimos-models",
@@ -3136,6 +3137,58 @@ requires-dist = [
     { name = "textual" },
     { name = "typer" },
 ]
+
+[[package]]
+name = "dimos-m20sim"
+version = "0.1.0"
+source = { editable = "packages/dimos-m20sim/python" }
+dependencies = [
+    { name = "av" },
+    { name = "dimos-core", extra = ["usd"] },
+    { name = "dimos-hardware" },
+    { name = "dimos-mapping" },
+    { name = "dimos-navigation" },
+    { name = "dimos-orchestration" },
+    { name = "dimos-robots" },
+    { name = "dimos-simulation" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.optional-dependencies]
+sim2 = [
+    { name = "dimos-simulation", extra = ["onnx", "sim2"] },
+]
+
+[package.dev-dependencies]
+tests = [
+    { name = "dimos-m20sim", extra = ["sim2"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av" },
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
+    { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
+    { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
+    { name = "dimos-orchestration", editable = "packages/dimos-orchestration/python" },
+    { name = "dimos-robots", editable = "packages/dimos-robots/python" },
+    { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
+    { name = "dimos-simulation", extras = ["sim2", "onnx"], marker = "extra == 'sim2'", editable = "packages/dimos-simulation/python" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "scipy" },
+]
+provides-extras = ["sim2"]
+
+[package.metadata.requires-dev]
+tests = [{ name = "dimos-m20sim", extras = ["sim2"], editable = "packages/dimos-m20sim/python" }]
 
 [[package]]
 name = "dimos-manipulation"
