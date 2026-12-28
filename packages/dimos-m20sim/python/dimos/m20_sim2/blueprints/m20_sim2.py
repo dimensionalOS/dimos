@@ -23,7 +23,7 @@ from pathlib import Path
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
-from dimos.m20_sim2.controller import M20ControllerSim
+from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
 from dimos.m20_sim2.robot import M20_MOUNTS, M20Body, M20BodyConfig, m20_sim_usd
 from dimos.m20_sim2.scenes.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.airy import M20AirySim, airy_lidar
@@ -75,8 +75,8 @@ ROBOT_STREAMS = frozenset(
 )
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
-# The Airy twins cast what the real blueprint's ray tracer keeps of a real sweep (its pre_trace_subsample).
-AIRY_KEEP_EVERY = 5
+# Every 20th azimuth step (4.3k rays a sweep): MuJoCo cast every 5th (17k, what the ray tracer keeps of a real sweep) in 0.18 s, under the Airy's 10 Hz.
+AIRY_KEEP_EVERY = 20
 # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
 CAMERA_SIZE = (640, 360)
 CAMERA_HZ = 10.0
@@ -96,7 +96,12 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     return on_mount(
         M20AirySim.blueprint(
             attached_to=mount.name,
-            sensor=airy_lidar(AIRY_KEEP_EVERY, excluded_bodies=_m20_links(spawn)),
+            # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
+            sensor=airy_lidar(
+                AIRY_KEEP_EVERY,
+                excluded_bodies=_m20_links(spawn),
+                motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
+            ),
             raycaster=MujocoRaycaster,
         ).remappings(
             [

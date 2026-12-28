@@ -29,10 +29,11 @@ from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.porcelain.dimos import Dimos
 
-# (seconds from the start of driving, vx m/s, wz rad/s); a None ends the walk.
-# A goal's nav_status at or past this (PREEMPTED, SUCCEEDED, ABORTED, ...) says it is over.
-SUCCEEDED_OR_OVER = 2
+# A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
+SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
+SUCCEEDED = GoalStatus.SUCCEEDED
 
+# (seconds from the start of driving, vx m/s, wz rad/s); a None ends the walk.
 PLAN: list[tuple[float, float | None, float | None]] = [
     (0, 0.0, 0.0),
     (3, 0.8, 0.0),
@@ -54,9 +55,15 @@ def main() -> None:
         "--goals",
         nargs="*",
         default=[],
-        help="x,y nav goals in --frame, sent one after another to the planner",
+        help="x,y,z nav goals (z the ground there) in --frame, sent one after another to the planner",
     )
     parser.add_argument("--frame", default="dimpi5_loop", help="the frame the goals are in")
+    parser.add_argument(
+        "--settle", type=float, default=8.0, help="seconds of mapping before the first goal"
+    )
+    parser.add_argument(
+        "--attempts", type=int, default=3, help="tries per goal (the patrol's goal_attempts)"
+    )
     args = parser.parse_args()
     app = Dimos.connect(timeout=30)
     sim = app.SimModule
@@ -89,27 +96,23 @@ def main() -> None:
         status.subscribe(lambda message: statuses.append(message.status))
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
     planner = app.get_module("MLSPlannerNative") if goals else None
-    sent = 0
+    sent, tries = 0, 0
     start = time.time()
     while (elapsed := time.time() - start) < args.seconds:
-        if (
-            planner is not None
-            and sent < len(goals)
-            and (sent == 0 or (statuses and statuses[-1] >= SUCCEEDED_OR_OVER))
-        ):
-            x, y = goals[sent]
+        over = bool(statuses) and statuses[-1] >= SUCCEEDED_OR_OVER
+        if planner is not None and elapsed >= args.settle and (tries == 0 or over):
+            if over and statuses[-1] != SUCCEEDED and tries < args.attempts:
+                x, y, z = goals[sent - 1]
+            elif sent < len(goals):
+                x, y, z = goals[sent]
+                sent, tries = sent + 1, 0
+            else:
+                print("goals done, last status", statuses[-1], flush=True)
+                break
             statuses.clear()
-            planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, 0.0)))
-            print("goal", sent, (x, y), flush=True)
-            sent += 1
-        if (
-            planner is not None
-            and sent == len(goals)
-            and statuses
-            and statuses[-1] >= SUCCEEDED_OR_OVER
-        ):
-            print("goals done, last status", statuses[-1], flush=True)
-            break
+            tries += 1
+            planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
+            print("goal", sent - 1, (x, y, z), "try", tries, flush=True)
         if args.drive:
             segment = [p for p in PLAN if p[0] <= elapsed][-1]
             if segment[1] is None:

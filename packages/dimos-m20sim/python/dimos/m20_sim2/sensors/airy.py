@@ -106,13 +106,17 @@ class AiryReturns:
 
 
 def airy_lidar(
-    keep_every: int = 5, frame_id: str = "lidar_link", excluded_bodies: tuple[str, ...] = ()
+    keep_every: int = 5,
+    frame_id: str = "lidar_link",
+    excluded_bodies: tuple[str, ...] = (),
+    motion_hz: float = 200.0,
 ) -> LidarConfig:
     """The Airy on sim2's lidar; ``excluded_bodies`` (links) cast no return, as the robot's own body is cut out of a real sweep."""
     return LidarConfig(
         frame_id,
         pattern=partial(AiryScan, keep_every),
         scan_hz=airy.FRAME_RATE,
+        motion_hz=motion_hz,
         min_range=RETURNS.blind_range,
         max_range=RETURNS.max_range,
         response=AiryReturns,
