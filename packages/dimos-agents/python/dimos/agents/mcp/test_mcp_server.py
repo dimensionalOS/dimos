@@ -70,6 +70,7 @@ def running_server(unused_tcp_port: int) -> Iterator[str]:
         yield server.mcp_url()
     finally:
         server.stop()
+        app.state.allowed_pages = ""
 
 
 @pytest.mark.parametrize(
@@ -96,12 +97,16 @@ def test_only_programs_and_own_pages_may_call(
         headers["Origin"] = origin
     request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
 
-    called = requests.post(running_server, data=request, headers=headers, timeout=10)
-    with requests.get(running_server, headers=headers, timeout=10, stream=True) as events:
-        listened = events.status_code
+    with requests.Session() as session:
+        session.trust_env = False  # No proxy between the test and the server.
+        called = session.post(running_server, data=request, headers=headers, timeout=10)
+        with session.get(running_server, headers=headers, timeout=10, stream=True) as events:
+            listened = events.status_code
 
     assert (called.status_code, listened) == (status, status)
     assert ("result" in called.json()) == (status == 200)
+    if origin is not None and status == 200:  # Else the browser hides the answer from the page.
+        assert called.headers["Access-Control-Allow-Origin"] in ("*", origin)
 
 
 def test_mcp_module_request_flow() -> None:

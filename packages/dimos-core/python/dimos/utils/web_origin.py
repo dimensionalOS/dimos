@@ -67,11 +67,11 @@ def _host(url: str) -> str | IPv4Address | IPv6Address:
         return name
 
 
-@lru_cache(maxsize=128)  # Once per page and server: a refused page keeps trying.
+@lru_cache(maxsize=128)  # So that a page that keeps trying is logged once.
 def _log_refused(origin: str, host: str | None) -> None:
     logger.warning(
         "Refused a web page that is not from this computer. If you trust it, open it from "
-        "localhost or start with `dimos --allowed-pages <page>`",
+        "localhost, not as a file, or start with `dimos --allowed-pages <page>`",
         page=origin,
         server=host,
     )

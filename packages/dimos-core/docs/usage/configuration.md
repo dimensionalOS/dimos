@@ -91,8 +91,9 @@ for firewall guidance and how to disable the Rerun bridge.
 
 A web page can use the MCP server and the Rerun websocket of a run when it comes from this
 computer, or from the host it connects to under an IP address or a local name such as
-`robot.local`. Every other page is refused and named in the log. Programs are not affected.
-If you trust another page, list it in `allowed_pages` as the log names it, separated by commas:
+`robot.local`. Every other page is refused and named in the log. Programs that send no `Origin`
+are not affected. If you trust another page, list it in `allowed_pages` as the log names it,
+separated by commas:
 `dimos --allowed-pages https://ops.example.com run unitree-go2`.
 
 ## Migrating former global settings

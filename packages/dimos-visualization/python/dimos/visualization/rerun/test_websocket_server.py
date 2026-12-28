@@ -105,7 +105,7 @@ class MockViewerPublisher:
 @pytest.fixture()
 def server(wait_for_server: Any) -> RerunWebSocketServer:
     # Port 0 avoids collisions between parallel test workers.
-    module = RerunWebSocketServer(port=0)
+    module = RerunWebSocketServer(port=0, g=GlobalConfig(allowed_pages=""))
     try:
         module.start()
         wait_for_server(module.bound_port)
