@@ -180,66 +180,37 @@ def test_an_unnamed_module_is_found_by_its_key_address_or_reported_name() -> Non
         )
 
 
-def test_a_key_wins_over_another_modules_listed_name_whether_or_not_its_board_answers() -> None:
-    # A Lidar keyed "Camera" on AOS, and an unnamed Camera on GOS, listed as "Camera".
-    answers = {
-        f"{AOS}/list_modules": running("aos", Camera="Lidar"),
-        f"{GOS}/list_modules": running("gos", camera="Camera"),
-        f"{AOS}/unload_module_by_name": None,
-    }
-    for silent_gos in (False, True):
-        rpc = FakeRPC(
-            {
-                topic: answer
-                for topic, answer in answers.items()
-                if not (silent_gos and topic.startswith(GOS))
-            }
-        )
-        coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
-
-        coordinator.unload_module_by_name("Camera")
-        assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["Camera"], {"exact": True}))
-
-
-def test_a_reported_name_is_refused_while_a_board_is_silent() -> None:
-    # GOS may run another unnamed Adder, which reports the same name.
-    rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
-    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
-
-    with pytest.raises(TimeoutError, match="gos"):
-        coordinator.restart_module_by_name("Adder")
-    assert not any(topic.endswith("/restart_module_by_name") for topic, _ in rpc.calls)
-
-
-def test_a_key_wins_over_another_modules_address_and_is_forwarded_exactly() -> None:
-    # Camera's key is "camera"; another module's key is Camera's address.
+def test_a_name_that_names_two_modules_in_different_ways_is_refused() -> None:
+    # A Lidar keyed "Camera" and an unnamed Camera listed as "Camera"; and a key that is another module's address.
     camera_address = address("aos", "camera")
     rpc = FakeRPC(
         {
-            f"{AOS}/module_keys": {
+            f"{AOS}/list_modules": running("aos", Camera="Lidar"),
+            f"{GOS}/module_keys": {
                 "camera": camera_address,
-                camera_address: address("aos", "other"),
+                camera_address: address("gos", "other"),
             },
-            f"{AOS}/unload_module_by_name": None,
+            f"{GOS}/list_modules": [],
         }
     )
-    coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
-
-    for name in ("camera", camera_address):
-        coordinator.unload_module_by_name(name)
-        assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", ([name], {"exact": True}))
-
-
-def test_a_name_found_on_one_board_is_not_held_up_by_another_silent_board() -> None:
-    rpc = FakeRPC(
-        {f"{AOS}/list_modules": running("aos", adder="Adder"), f"{AOS}/unload_module_by_name": None}
-    )
+    rpc.answers[f"{AOS}/list_modules"] += running("aos", camera="Camera")
     coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
 
-    coordinator.unload_module_by_name("adder")
-    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["adder"], {"exact": True}))
-    with pytest.raises(TimeoutError, match="gos"):
-        coordinator.unload_module_by_name("planner")
+    for name in ("Camera", camera_address):
+        with pytest.raises(ValueError, match="Multiple"):
+            coordinator.unload_module_by_name(name)
+    assert not any(topic.endswith("/unload_module_by_name") for topic, _ in rpc.calls)
+
+
+def test_any_name_is_refused_while_a_board_is_silent() -> None:
+    # GOS may run a module of the same name, so the one on AOS is not taken as the only one.
+    rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos", "gos"])  # type: ignore[arg-type]
+
+    for name in ("adder", "Adder", address("aos", "adder")):
+        with pytest.raises(TimeoutError, match="gos"):
+            coordinator.restart_module_by_name(name)
+    assert not any(topic.endswith("/restart_module_by_name") for topic, _ in rpc.calls)
 
 
 def test_a_class_command_is_refused_while_a_board_is_silent() -> None:

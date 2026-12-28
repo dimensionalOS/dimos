@@ -102,10 +102,11 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment and key of the module ``name`` names, by the same rule as a local coordinator's lookup."""
+        """The fragment and key of the one module ``name`` names, by the same rule as a local coordinator."""
         # Both at once, so a silent board costs one wait, not two.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            keys, listings = pool.map(self._ask_each, ("module_keys", "list_modules"))
+        methods = ("module_keys", "list_modules")
+        with ThreadPoolExecutor(max_workers=len(methods)) as pool:
+            keys, listings = pool.map(self._ask_each, methods)
         modules = []
         for (fragment, keys_to_addresses), (_, listed) in zip(keys, listings, strict=True):
             listed_names = {module.rpc_name: module.instance_name for module in listed or []}
@@ -119,20 +120,19 @@ class HostedRunCoordinator:
                 if answer is None
             }
         )
-        # Its key, else its address, else its listed name; the first that matches decides, and must name one module.
-        for tier in range(3):
-            if tier == 2 and silent:
-                # A listed name (an unnamed module's is its class) may also belong to a silent board's module.
-                raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-            holders = [
-                (fragment, key)
-                for fragment, key, address, listed_name in modules
-                if (key, address, listed_name)[tier] == name
-            ]
-            if len(holders) > 1:
-                raise ValueError(f"Multiple modules named {name!r} are deployed")
-            if holders:
-                return holders[0]
+        if silent:
+            # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
+            raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
+        # The one module whose key, address or listed name is ``name``, as on a local coordinator.
+        holders = [
+            (fragment, key)
+            for fragment, key, address, listed_name in modules
+            if name in (key, address, listed_name)
+        ]
+        if len(holders) > 1:
+            raise ValueError(f"Multiple modules named {name!r} are deployed")
+        if holders:
+            return holders[0]
         raise ValueError(f"{name!r} is not deployed")
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:

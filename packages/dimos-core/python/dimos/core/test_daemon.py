@@ -57,8 +57,8 @@ from dimos.core.run_registry import (
 )
 from dimos.utils.testing.waiting import wait_until
 
-# A Python process, not /bin/sleep: macOS hides a system binary's environment, so its run tag can't be read.
-SLEEPER = [sys.executable, "-c", "import time; time.sleep(300)"]
+# Python, not /bin/sleep, as macOS hides a system binary's environment; it reads the stdin the test holds open.
+SLEEPER = [sys.executable, "-c", "import sys; sys.stdin.read()"]
 
 
 @pytest.fixture()
@@ -354,7 +354,9 @@ class TestCleanupStale:
         else:
             entry = _make_entry(run_id=run_id, started_at="2000-01-01T00:00:00+00:00")
         entry.save()
-        with subprocess.Popen(SLEEPER, env=os.environ | {DIMOS_RUN_ID_ENV: run_id}) as worker:
+        with subprocess.Popen(
+            SLEEPER, stdin=subprocess.PIPE, env=os.environ | {DIMOS_RUN_ID_ENV: run_id}
+        ) as worker:
             try:
                 assert cleanup_stale() == 0
                 assert [run.run_id for run in list_runs(alive_only=True)] == [run_id]
@@ -383,7 +385,7 @@ class TestCleanupStale:
         entry = _make_entry(run_id=f"test-{uuid.uuid4().hex[:12]}", pid=2_000_000_000)
         entry.save()
         with subprocess.Popen(
-            SLEEPER, env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id}
+            SLEEPER, stdin=subprocess.PIPE, env=os.environ | {DIMOS_RUN_ID_ENV: entry.run_id}
         ) as leftover:
             try:
                 assert list_runs(alive_only=True) == []
@@ -391,7 +393,7 @@ class TestCleanupStale:
                 assert leftover.poll() is None
 
                 assert cleanup_stale() == 1
-                # The sweep collects the exit status, so only that it ended is known here.
+                # It never ends on its own, so its ending is the sweep's doing; the sweep reaps its status.
                 leftover.wait()
                 assert not entry.registry_path.exists()
             finally:

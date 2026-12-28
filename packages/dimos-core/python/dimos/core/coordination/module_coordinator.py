@@ -484,23 +484,17 @@ class ModuleCoordinator(Resource):
         return names[0]
 
     def _key_of_name(self, name: str) -> str:
-        """The key ``name`` names: its key, else its RPC address, else its listed name (an unnamed module's class)."""
-        tiers = (
-            lambda key, proxy: key == name,
-            lambda key, proxy: proxy.remote_name == name,
-            lambda key, proxy: proxy.instance_name == name,
+        """The key of the one module ``name`` is the key, RPC address or listed name (an unnamed module's class) of."""
+        keys = sorted(
+            key
+            for key, proxy in self._deployed_modules.items()
+            if name in (key, proxy.remote_name, proxy.instance_name)
         )
-        for matches in tiers:
-            keys = sorted(
-                key for key, proxy in self._deployed_modules.items() if matches(key, proxy)
-            )
-            if len(keys) > 1:
-                raise ValueError(
-                    f"Multiple modules named {name!r} are deployed ({', '.join(keys)})"
-                )
-            if keys:
-                return keys[0]
-        raise ValueError(f"{name!r} is not deployed")
+        if len(keys) > 1:
+            raise ValueError(f"Multiple modules named {name!r} are deployed ({', '.join(keys)})")
+        if not keys:
+            raise ValueError(f"{name!r} is not deployed")
+        return keys[0]
 
     def get_instance(self, module: type[ModuleBase] | str) -> ModuleProxy:
         if isinstance(module, str):
