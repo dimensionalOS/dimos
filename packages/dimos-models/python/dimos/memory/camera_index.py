@@ -138,7 +138,7 @@ class CameraIndex:
                 inputs = (
                     pending
                     if name == CENTER
-                    else [o.derive(data=o.data.resize(224, 224)) for o in pending]
+                    else [obs.derive(data=obs.data.resize(224, 224)) for obs in pending]
                 )
                 embedded = EmbedImages(self.model, batch_size=32)(iter(inputs))
                 for obs, result in zip(pending, embedded, strict=True):
@@ -176,7 +176,7 @@ def checkpoint_id(folder: Path | None, snapshot: Path | None) -> str:
     """A local checkpoint can be replaced in place, including its processor."""
     if folder is None:
         return f"{MODEL}@{snapshot.name}" if snapshot else MODEL
-    digest = sha256(str(folder.resolve()).encode())
+    digest = sha256()
     for path in sorted(folder.iterdir()):
         if path.suffix in {".safetensors", ".bin", ".json", ".txt"} and path.is_file():
             digest.update(path.name.encode())

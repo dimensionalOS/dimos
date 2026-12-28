@@ -48,8 +48,8 @@ class Search:
             )
         if not rows:
             raise ValueError("No readable camera frames in these recordings.")
-        self.paths = [r[0] for r in rows]
-        self.times = np.array([r[1] for r in rows])
+        self.paths = [row[0] for row in rows]
+        self.times = np.array([row[1] for row in rows])
         # Cameras in the same recording count once when grouping near duplicates.
         files = [recordings[k] for k in self.paths] if recordings else self.paths
         self.files = np.unique(files, return_inverse=True)[1]

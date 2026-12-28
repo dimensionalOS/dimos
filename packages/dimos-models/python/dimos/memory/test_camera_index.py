@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from dimos.memory.camera_index import CameraIndex, run
+from dimos.memory.camera_index import CameraIndex, checkpoint_id, run
 from dimos.memory.camera_search import CENTER, FULL
 from dimos.memory.type.embedding import Embedding
 from dimos.memory.utils.sqlite import open_disposable_sqlite_connection
@@ -240,8 +240,8 @@ def test_latest_view_pagination_and_removal(tmp_path):
                 for stream in (CENTER, FULL):
                     index.vectors.put(stream, ordinal + 1, Embedding(first[ordinal]))
         pages = [index.ask(keys, "desk", offset) for offset in (0, 24, 48)]
-        assert [len(p["hits"]) for p in pages] == [24, 24, 2]
-        assert [p["more"] for p in pages] == [True, True, False]
+        assert [len(page["hits"]) for page in pages] == [24, 24, 2]
+        assert [page["more"] for page in pages] == [True, True, False]
         assert len({h["ts"] for page in pages for h in page["hits"]}) == 50
         assert pages[0]["hits"][0] == dict(key="c", ts=153, others=2)
         assert index.ask(["a", "b"], "desk", 0)["hits"][0] == dict(key="b", ts=150, others=1)
@@ -265,3 +265,17 @@ def test_incomplete_clip_cache_needs_consent(monkeypatch, tmp_path):
     ):
         (tmp_path / part).touch()
     assert camera_index.cached_clip() == tmp_path
+
+
+def test_a_moved_checkpoint_keeps_its_id(tmp_path: Path) -> None:
+    first, moved = tmp_path / "first", tmp_path / "moved"
+    first.mkdir()
+    (first / "model.safetensors").write_bytes(b"weights")
+    (first / "config.json").write_text("{}")
+    before = checkpoint_id(first, None)
+
+    first.rename(moved)
+    assert checkpoint_id(moved, None) == before
+
+    (moved / "model.safetensors").write_bytes(b"other weights")
+    assert checkpoint_id(moved, None) != before
