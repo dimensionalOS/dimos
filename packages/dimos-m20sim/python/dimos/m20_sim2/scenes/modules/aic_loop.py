@@ -25,13 +25,13 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.scenes.colliders import ColliderPolicy
 from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
 from dimos.simulation.sensors.airy.lidar import (
     DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M,
-    RETURNS as AIRY_RETURNS,
 )
 from dimos.utils.data import get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
@@ -66,6 +66,13 @@ AIC_LOOP = Simplification(
     spawns_root="/dimpi5_loop/spawns",
     # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.
     drop=("/dimpi5_loop/far",),
+    # The street's and the lots' surfaces (2 m tiles and triangle slivers) become ground boxes that follow them; walls, docks and props become boxes or hulls.
+    colliders=ColliderPolicy(
+        rules=(
+            ("/dimpi5_loop/ground/street/collision/*", "support"),
+            ("/dimpi5_loop/ground/laid/collision/bayfill*", "support"),
+        ),
+    ),
 )
 
 
@@ -104,13 +111,13 @@ def walk_xy(trajectory: Path, spacing_m: float) -> NDArray[np.float64]:
 def along_walk(how: Simplification, trajectory: Path) -> Simplification:
     """``how`` kept along the walk in ``trajectory``: everything within one Airy range of it (what the lidars see from it), in the square holding that."""
     walk = walk_xy(trajectory, how.merge_cell_m / 2)
-    low, high = walk.min(0) - AIRY_RETURNS.max_range, walk.max(0) + AIRY_RETURNS.max_range
+    low, high = walk.min(0) - AIRY_DIM_RANGE_M, walk.max(0) + AIRY_DIM_RANGE_M
     return replace(
         how,
         center=tuple((low + high) / 2),
         half_size_m=float((high - low).max() / 2),
         corridor=tuple(map(tuple, walk)),
-        corridor_m=AIRY_RETURNS.max_range,
+        corridor_m=AIRY_DIM_RANGE_M,
     )
 
 

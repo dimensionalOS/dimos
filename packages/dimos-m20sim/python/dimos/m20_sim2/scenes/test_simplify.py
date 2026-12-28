@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
+from dimos.sim2.scene import is_spawn_point
 
 pxr = pytest.importorskip("pxr")
 mujoco = pytest.importorskip("mujoco")
@@ -95,9 +96,7 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
     stage = Usd.Stage.Open(str(tmp_path / "out" / SCENE))
     assert not stage.GetPrimAtPath("/town/far")
     assert not stage.GetPrimAtPath("/town/spawns/old")
-    assert stage.GetPrimAtPath("/town/spawns/robot").HasAPI("DimosSpawnAPI") or "DimosSpawnAPI" in (
-        stage.GetPrimAtPath("/town/spawns/robot").GetMetadata("apiSchemas").prependedItems
-    )
+    assert is_spawn_point(stage.GetPrimAtPath("/town/spawns/robot"))
     # the facade keeps only its panel inside the square
     points = UsdGeom.Mesh(stage.GetPrimAtPath("/town/facade")).GetPointsAttr().Get()
     assert sorted({p[0] for p in points}) == [-5, 5]

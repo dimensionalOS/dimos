@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
 from dimos.m20_sim2.constants import MESH_MIN_POINTS, SHADER_MAX_DEPTH
+from dimos.m20_sim2.scenes.colliders import ColliderPolicy, simplify_colliders
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.logging_config import setup_logger
 
@@ -69,6 +70,8 @@ class Simplification:
     keep_lights: bool = True
     # Visual meshes are merged per material and per square of this size (m), as a ray or a draw costs per mesh; 0 keeps them.
     merge_cell_m: float = 0.0
+    # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
+    colliders: ColliderPolicy | None = None
 
 
 def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -453,6 +456,13 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             counts["clipped"] += 1
         else:
             flat.RemovePrim(prim.GetPath())
+    if how.colliders is not None:
+        holder = root.GetPath().AppendChild("SimColliders")
+        # the shapes are placed in world: their holder undoes the root's own placement
+        placed = UsdGeom.Xform.Define(flat, holder)
+        root_to_world = UsdGeom.XformCache().GetLocalToWorldTransform(root)
+        placed.AddTransformOp().Set(root_to_world.GetInverse())
+        counts.update(simplify_colliders(flat, holder, how.colliders, low, high))
     if how.merge_cell_m > 0:
         counts["merged_into"] = _merge_visuals(flat, root.GetPath(), how.merge_cell_m)
     # A file the flattened layer still names is a path into the source (the sky's texture): sim2 serves no such file. Every spec of the layer, the flattened instance prototypes (which a stage traversal skips) included.
