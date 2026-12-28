@@ -64,6 +64,8 @@ def transport_topic(name: str, g: GlobalConfig = global_config) -> str:
 # High-rate sensor streams: drop stale frames under congestion, never stall the
 # publisher. Matched by message type since that is what makes them high-rate.
 _LATEST_WINS_TYPES = ("sensor_msgs.Image", "sensor_msgs.PointCloud2")
+# Whole files, sent once on request: under drop a large one (a scene's 188 MB geometry) is dropped whole between processes and never sent again.
+_NEVER_DROP_TYPES = ("files.File",)
 # Low-rate channels where a drop loses something that never comes back: a whole
 # turn of agent/human conversation, a one-shot robot action verb, a push-to-talk
 # chunk where one gap discards the whole utterance, or a region of a seeded map
@@ -82,7 +84,10 @@ _NEVER_DROP_CHANNELS = (
 
 def default_zenoh_qos(name: str, msg_type: type | None = None) -> ZenohQoS | None:
     """Default publisher QoS for a logical channel; None = zenoh defaults."""
-    if name.lstrip("/") in _NEVER_DROP_CHANNELS:
+    if (
+        name.lstrip("/") in _NEVER_DROP_CHANNELS
+        or getattr(msg_type, "msg_name", None) in _NEVER_DROP_TYPES
+    ):
         return QOS_NEVER_DROP
     if getattr(msg_type, "msg_name", None) in _LATEST_WINS_TYPES:
         return QOS_LATEST_WINS
