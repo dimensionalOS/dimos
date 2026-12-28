@@ -233,7 +233,7 @@ def run(index: Path, model_dir: Path | None) -> None:
                         result = store.ask(**request)
             except Exception as exc:
                 result = {
-                    "error": str(exc),
+                    "error": str(exc) or type(exc).__name__,
                     "modelReady": ready and not isinstance(exc, sqlite3.Error),
                 }
             print(json.dumps(result, allow_nan=False), flush=True)
