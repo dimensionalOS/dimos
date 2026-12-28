@@ -101,7 +101,9 @@ class HostedRunCoordinator:
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
         """The fragment running the module named ``name`` (its key, address or reported name), and its key there."""
-        keys, listings = self._ask_each("module_keys"), self._ask_each("list_modules")
+        # Both at once, so a silent board costs one wait, not two.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            keys, listings = pool.map(self._ask_each, ("module_keys", "list_modules"))
         exact, reported = [], []
         for (fragment, keys_to_addresses), (_, modules) in zip(keys, listings, strict=True):
             reported_names = {module.rpc_name: module.instance_name for module in modules or []}

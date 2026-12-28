@@ -45,7 +45,10 @@ class FakeRPC:
         listing = topic.removesuffix("/module_keys") + "/list_modules"
         if topic.endswith("/module_keys") and topic not in self.answers and listing in self.answers:
             # A launched module's key is the last part of its address.
-            keys = {d.rpc_name.rsplit("/", 1)[-1]: d.rpc_name for d in self.answers[listing]}
+            keys = {
+                module.rpc_name.rsplit("/", 1)[-1]: module.rpc_name
+                for module in self.answers[listing]
+            }
             return keys, None
         if topic not in self.answers:
             raise TimeoutError(topic)
