@@ -69,8 +69,7 @@ class Location:
 
 # The patrol's stops around the whole block loop, the charger, and its approach and predock spots, on the walk's sidewalk (x, y, z m in the scene's frame, yaw deg).
 AIC_LOCATIONS = {
-    # around the block in the walk's direction from robot_open, a sixth of the 714 m lap apart, each facing along the walk; z the scene's floor there (raycast)
-    # loop_1 is short of the sixth, on the open sidewalk at the foot of the ramp at (48.7, 12.5): live patrols stopped there with an empty global path toward the sixth at (9.38, 15.14)
+    # Around the block a sixth of the 714 m lap apart, facing along the walk, z the floor there; loop_1 sits short of its sixth, at the ramp's foot, where patrols found no path to the sixth itself.
     "loop_1": Location(52.3, 9.7, -3.264, 149.9),
     "loop_2": Location(-54.08, -84.58, -0.818, -120.8),
     "loop_3": Location(-117.62, -184.72, 4.153, -124.7),
