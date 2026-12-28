@@ -127,8 +127,9 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
 
 
-def test_lidars_leaving_out_different_bodies_get_a_scene_each(world, request):
+def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
     render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right", "camera"))
+    request.addfinalizer(render.dispose)
     carriage = "world/world/right_mount/cartesian_pusher/base_link/carriage"
     camera = lidar_frame("left").replace("/lidar", "/camera")
     for config in (
@@ -140,7 +141,6 @@ def test_lidars_leaving_out_different_bodies_get_a_scene_each(world, request):
     with pytest.raises(ValueError, match="duplicate lidar frame"):
         render.add_lidar(sensor("left"), Recorder(), Recorder(), "again")
     render.open_sensor(world)
-    request.addfinalizer(render.dispose)
     request.addfinalizer(render.close_sensor)
     assert render.statistics()["scene_loads"] == 2
 
