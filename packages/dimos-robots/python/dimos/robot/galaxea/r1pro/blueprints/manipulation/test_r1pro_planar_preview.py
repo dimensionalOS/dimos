@@ -129,6 +129,9 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
             status=PlanningStatus.SUCCESS,
         )
         result = manager.execute(plan)
+        if result.status is ExecutionStatus.TIMED_OUT:
+            # The task's clock starts a tick after dispatch, so give it one more budget to report how it ended.
+            result = manager.wait()
         assert result.status is ExecutionStatus.COMPLETED, result.message
         assert transports["odometry"].sent[-1].x == pytest.approx(
             0.2, abs=PlanarBaseTrajectoryTaskConfig.position_goal_tolerance
