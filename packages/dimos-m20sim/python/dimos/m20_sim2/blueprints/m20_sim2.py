@@ -132,6 +132,8 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> Bluepri
                 M20CameraSim.blueprint(
                     attached_to=mount.name,
                     sensor=m20_camera(config.width, config.height, config.hz),
+                    # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
+                    tf_hz=config.hz,
                 ).remappings(
                     [
                         (M20CameraSim, "color_image", raws[mount.name]),
