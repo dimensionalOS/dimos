@@ -14,7 +14,8 @@
 
 """Sensor rays cast in Rust (the sim2_ray_scene extension, from jeff/feat/m20_sim2's sim2): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -41,7 +42,7 @@ _CASTABLE = frozenset(
         int(mujoco.mjtGeom.mjGEOM_PLANE),
         int(mujoco.mjtGeom.mjGEOM_SPHERE),
         int(mujoco.mjtGeom.mjGEOM_CAPSULE),
-        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),  # type: ignore[attr-defined]  # MuJoCo 4.0
+        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),
         int(mujoco.mjtGeom.mjGEOM_CYLINDER),
         *_TRIANGULATED,
     }
@@ -57,13 +58,14 @@ class RayScene:
         data: mujoco.MjData,
         groups: Collection[int],
         blind_to: Collection[int] = (),
+        native_scene: Callable[..., Any] | None = None,
     ) -> None:
-        """A cast of what `model`'s geoms in `groups` show, posed from `data`, without the bodies in `blind_to`."""
+        """A cast of what `model`'s geoms in `groups` show, posed from `data`, without the bodies in `blind_to`, by `native_scene` (sim2_ray_scene.Scene's constructor, Embree's when None)."""
         self._data = data
         seen = [g for g in range(model.ngeom) if _seen(model, g, groups, blind_to)]
         unsupported = {int(model.geom_type[g]) for g in seen} - _CASTABLE
         if unsupported:
-            names = sorted(mujoco.mjtGeom(t).name for t in unsupported)  # type: ignore[call-arg, attr-defined]  # MuJoCo 4.0
+            names = sorted(mujoco.mjtGeom(t).name for t in unsupported)
             raise ValueError(f"a ray scene cannot cast against {names} geoms")
         moves = {g: bool(model.body_weldid[model.geom_bodyid[g]] != 0) for g in seen}
         kind = {g: int(model.geom_type[g]) for g in seen}
@@ -86,7 +88,7 @@ class RayScene:
             [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE], dtype=np.int64
         )
         # Open3D's RaycastingScene took float32 triangles, and the Rust scene takes them as it did.
-        self.native = ray_scene_native().Scene(
+        self.native = (native_scene or ray_scene_native().Scene)(
             (fixed_vertices.astype(np.float32), fixed_faces.astype(np.uint32)),
             # Each body's triangles with the radius about its origin that holds them.
             [
@@ -179,6 +181,10 @@ def _triangles(
 class RaySceneRaycaster:
     """sim2's lidar raycaster (its Raycaster protocol) on the Rust ray scene: the composed world compiled for queries (as MujocoRaycaster compiles it), posed from each WorldState, its rays cast by Embree."""
 
+    def __init__(self, native_scene: Callable[..., Any] | None = None) -> None:
+        # The native scene's constructor (sim2_ray_scene.Scene's signature); None: Embree's.
+        self.native_scene = native_scene
+
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
         self.geometry = MujocoGeometry(
             build_scene(scene, kinematic=True).compile(), scene_revision(scene)
@@ -186,10 +192,12 @@ class RaySceneRaycaster:
         self.geometry.select_surfaces(excluded_bodies)
         model = self.geometry.model
         # The static triangles are taken where the data puts them: the scene's bodies at their authored poses.
-        mujoco.mj_kinematics(model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
+        mujoco.mj_kinematics(model, self.geometry.data)
         blind = {model.body(name).id for name in excluded_bodies}
         # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
-        self._scene = RayScene(model, self.geometry.data, groups=(0,), blind_to=blind)
+        self._scene = RayScene(
+            model, self.geometry.data, groups=(0,), blind_to=blind, native_scene=self.native_scene
+        )
         self._seen_bodies = {
             int(model.geom_bodyid[g]) for g in range(model.ngeom) if _seen(model, g, (0,), blind)
         }

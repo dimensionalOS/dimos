@@ -23,6 +23,7 @@ from dimos.m20_sim2.sensors.gpu_lidar import (
     GpuRaySceneRaycaster,
     GpuSweepLidarModule,
     PackedPointCloud2,
+    gpu_ray_scene_native,
 )
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.m20_sim2.sensors.test_ray_scene import pushers  # noqa: F401
@@ -100,10 +101,21 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
     rotations = np.stack([down, turned @ down])
     poses = gpu.scene_poses(sample)
     data = lidar.sweep(
-        steps.astype(np.uint64), offsets.astype(np.uint32), buckets, positions,
-        rotations.reshape(2, 9), [poses, poses], (0, 0, 0), 0.0, 0.0, 1e6,
-    )  # fmt: skip
-    cloud = PointCloud2.lcm_decode(PackedPointCloud2(data, 24, "lidar_link", 0.0).lcm_encode())
+        {
+            "steps": steps.astype(np.uint64),
+            "offsets_ns": offsets.astype(np.uint32),
+            "buckets": buckets,
+            "sensor_pos": positions,
+            "sensor_mat": rotations.reshape(2, 9),
+            "poses": [poses, poses],
+            "seed": (0, 0, 0),
+            "range_std": 0.0,
+            "min_range": 0.0,
+            "max_range": 1e6,
+        }
+    )
+    step = gpu_ray_scene_native().POINT_STEP
+    cloud = PointCloud2.lcm_decode(PackedPointCloud2(data, step, "lidar_link", 0.0).lcm_encode())
     directions, ray_offsets, lines = scan.rays(0, 100_000_000)
     ray_buckets = np.repeat(buckets, airy.BEAMS)
     expected = []
