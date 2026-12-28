@@ -17,7 +17,6 @@
 
 all_blueprints: dict[str, str] = {
     "m20-sim2": "dimos.m20_sim2.blueprints.m20_sim2:m20_sim2",
-    "m20-sim2-premap": "dimos.m20_sim2.blueprints.m20_sim2:m20_sim2_premap",
     "m20-sim2-walk": "dimos.m20_sim2.blueprints.m20_sim2:m20_sim2_walk",
 }
 

@@ -24,10 +24,12 @@ from pathlib import Path
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
+from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
 from dimos.m20_sim2.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
 from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP_LOOKS, AicLoop
-from dimos.m20_sim2.sensors.airy import M20AirySim, airy_lidar
+from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, aic_premap_path
+from dimos.m20_sim2.sensors.airy import M20AirySim
 from dimos.m20_sim2.sensors.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
 from dimos.m20_sim2.sensors.yesense import M20YesenseImuSim, yesense_imu
 from dimos.m20_sim2.slam import SimSlam
@@ -58,7 +60,6 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.visualization.vis_module import vis_module
 
 # What the M20's twins take and publish under the names the real M20's modules use, outside its spawn point's namespace.
@@ -73,6 +74,9 @@ ROBOT_STREAMS = frozenset(
         "lidar_imu",
         "slam_odom",
         "deskewed_cloud",
+        "battery",
+        "battery_left",
+        "battery_right",
     }
 )
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
@@ -81,8 +85,6 @@ CAMERA_MOUNTS = {
     "front_camera": M20_MOUNTS.front_camera_optical,
     "rear_camera": M20_MOUNTS.rear_camera_optical,
 }
-# Every 19th azimuth step (4.5k rays a sweep; MuJoCo cast every 5th, 17k, in 0.18 s, under the Airy's 10 Hz): 19 does not divide the sweep's 900 steps, so each sweep keeps other azimuths and the map fills in within 19 sweeps.
-AIRY_KEEP_EVERY = 19
 # The camera twins: smaller and slower than the real 1080p30, as two rendered 1080p30 streams starve a laptop's physics.
 CAMERA_SIZE = (640, 360)
 CAMERA_HZ = 10.0
@@ -102,13 +104,9 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     return on_mount(
         M20AirySim.blueprint(
             attached_to=mount.name,
+            excluded_links=_m20_links(spawn),
             # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
-            sensor=airy_lidar(
-                AIRY_KEEP_EVERY,
-                excluded_bodies=_m20_links(spawn),
-                motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
-            ),
-            raycaster=MujocoRaycaster,
+            motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
         ).remappings(
             [
                 (M20AirySim, "imu", "lidar_imu"),
@@ -214,10 +212,10 @@ def m20_sim_dim_slam(
 def _slam(spawn: Mount) -> ChoiceAtom:
     """What estimates map -> base_link: the body's true pose (SimSlam) or dimSLAM on the Airy twins."""
     lidar_frames = tuple(f"{spawn.name}/{m.name}/lidar/lidar_link" for m in LIDAR_MOUNTS)
-    # simslam (default): DimSlam's outputs from the body's true pose; dimslam: dimSLAM on the Airy twins
+    # dimslam (default): dimSLAM on the Airy twins; simslam: DimSlam's outputs from the body's true pose
     return ChoiceAtom(
         name="M20Slam",
-        default="simslam",
+        default="dimslam",
         choices={
             "simslam": SimSlam.blueprint(map_prim=f"{spawn.frame}/{M20_TOP}").remappings(
                 [(SimSlam, "odometry", "slam_odom"), (SimSlam, "lidar", "lidar")]
@@ -226,20 +224,20 @@ def _slam(spawn: Mount) -> ChoiceAtom:
                 lidar_frames,
                 # the rear Airy's IMU, as on the robot
                 lidar_frames[1:],
-                odom_frame=f"{spawn.name}/{constants.MAP_FRAME}",
+                odom_frame=constants.MAP_FRAME,
                 body_frame=f"{spawn.name}/{constants.BASE_FRAME}",
             ).remappings([(DimSlam, "imu", "lidar_imu")]),
         },
     )
 
 
-def m20_twins(spawn: Mount) -> Blueprint:
-    """The M20's twins on ``spawn``: controller, Yesense, both Airys and SLAM (the cameras are m20_cameras)."""
+def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> Blueprint:
+    """The M20's twins on ``spawn``: controller (with ``battery``), Yesense, both Airys and SLAM (the cameras are m20_cameras)."""
     return on_mount(
         autoconnect(
-            M20ControllerSim.blueprint(attached_to=spawn.name).remappings(
-                [(M20ControllerSim, "joint_state", "coordinator_joint_state")]
-            ),
+            M20ControllerSim.blueprint(
+                attached_to=spawn.name, **({"battery": battery} if battery is not None else {})
+            ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")]),
             on_mount(
                 M20YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name, sensor=yesense_imu()),
                 M20_MOUNTS.imu,
@@ -320,22 +318,24 @@ def m20_sim_nav_stack(
     )
 
 
-def m20_sim_relocalization(world_frame: str, premap: str) -> Blueprint:
-    """Relocalization against ``premap`` (in the scene's frame): the fix places the premap (frame ``map``) in the world; the robot's map frame stays on its spawn point."""
+def m20_sim_relocalization(premap: str | None, lidar_frames: Iterable[str]) -> Blueprint:
+    """The real blueprint's continuous relocalization (``m20_relocalization``, its values) against ``premap``: the first fix places the premap in world, later ones move world -> map (the odometry frame); without a premap the world is the map."""
     return PremapModule.blueprint(
         map_file=premap,
-        world_frame=world_frame,
-        map_frame="map",
+        world_frame=constants.WORLD_FRAME,
+        map_frame="premap",
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         live_cloud="lidar",
         lidar_live_map=True,
         relocalize_once=False,
+        new_map=True,
         match_interval_s=0.0,
         min_local_points=2_000,
         live_voxel_m=0.2,
         match_radius_m=15.0,
         scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
         global_after_refusals=0,
+        attempt_after_frames=list(lidar_frames),
         attempt_every_sweeps=round(1.0 / constants.AIRY_SWEEP_S),
     ).remappings([(PremapModule, "lidar", "deskewed_cloud")])
 
@@ -348,36 +348,37 @@ def sim_world(observation_hz: float = 200.0) -> Blueprint:
 def m20_sim2_in(
     scene: Blueprint,
     spawn: Mount,
-    world_frame: str,
     premap: str | None = None,
+    battery: SimBatteryConfig | None = None,
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
     camera_environment: str | None = None,
 ) -> Blueprint:
-    """The M20's twins on ``spawn`` in ``scene`` (whose root frame is ``world_frame``) with the robot's navigation stack, its patrol choice and, with ``premap``, relocalization. The usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
+    """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. The usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
+    lidar_frames = [f"{spawn.name}/{mount.name}/lidar/lidar_link" for mount in LIDAR_MOUNTS]
     return autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         scene,
         sim_world(),
-        m20_twins(spawn),
+        m20_twins(spawn, battery),
         ChoiceAtom(
             name="RobotCameras",
             default="on" if cameras else "off",
             choices={"on": m20_cameras(spawn, camera_environment), "off": autoconnect()},
         ),
         m20_sim_nav_stack(
-            world_frame=world_frame,
+            world_frame=constants.WORLD_FRAME,
             base_frame=f"{spawn.name}/{constants.BASE_FRAME}",
-            odom_frame=f"{spawn.name}/{constants.MAP_FRAME}",
+            odom_frame=constants.MAP_FRAME,
         ),
-        *([m20_sim_relocalization(world_frame, premap)] if premap else []),
-        # off (default here) until the controller twin has a battery and docking to patrol with; on: the real m20_patrol.toml with the twin as its M20
+        m20_sim_relocalization(premap, lidar_frames),
+        # the real m20_patrol.toml's workflow with the twin as its M20 (m20_sim2_patrol.toml: the same but for its goals)
         ChoiceAtom(
             name="M20Orchestrator",
-            default="off",
+            default="on",
             choices={
                 "on": Orchestrator.blueprint(
-                    file=Path(real.__file__).parent / "m20_patrol.toml",
+                    file=Path(__file__).parent / "m20_sim2_patrol.toml",
                     aliases={"M20": f"{spawn.name}/{M20ControllerSim.name}"},
                 ),
                 "off": autoconnect(),
@@ -387,25 +388,25 @@ def m20_sim2_in(
     ).global_config(n_workers=10, transport="zenoh")
 
 
-# The AIC loop's premap, made from this sim scene (its frame is the scene's).
-AIC_PREMAP = str(Path("~/datasets/lite_recorder/aic_loop1/aic_loop1_sim_premap.db").expanduser())
+def aic_battery() -> SimBatteryConfig:
+    """The battery of the AIC loop patrol: 80% at start, drained fast enough that two patrol loops (about 130 m) bring it under the patrol's 50% low mark, charged on the charger in about 20 s."""
+    charger = AIC_LOCATIONS["charger"]
+    return SimBatteryConfig(
+        initial=0.8,
+        drain_per_m=0.002,
+        charge_per_s=0.02,
+        charger_xy=(charger.x, charger.y),
+        charger_radius_m=1.0,
+    )
 
+
+# The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
 m20_sim2 = autoconnect(
     m20_sim2_in(
         AicLoop.blueprint(instance_name="scene"),
         AicLoop.mounts.robot_open,
-        world_frame="dimpi5_loop",
-        camera_environment=str(AIC_LOOP_LOOKS),
-    )
-)
-
-# ... relocalizing against the AIC loop's premap.
-m20_sim2_premap = autoconnect(
-    m20_sim2_in(
-        AicLoop.blueprint(instance_name="scene"),
-        AicLoop.mounts.robot_open,
-        world_frame="dimpi5_loop",
-        premap=AIC_PREMAP,
+        premap=str(aic_premap_path()),
+        battery=aic_battery(),
         camera_environment=str(AIC_LOOP_LOOKS),
     )
 )

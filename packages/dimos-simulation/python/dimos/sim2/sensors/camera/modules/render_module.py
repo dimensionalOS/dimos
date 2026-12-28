@@ -19,6 +19,7 @@ import time
 from typing import Any
 
 import numpy as np
+from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
@@ -36,8 +37,10 @@ from dimos.sim2.sensors.sampling import Acquisition
 
 
 class CameraRenderConfig(PoseSensorConfig):
-    renderer: Callable[[], CameraRenderer]
+    renderer: Callable[..., CameraRenderer]
     cameras: tuple[str, ...]
+    # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (0 leaves a dome to its ambient light, which Filament ignores).
+    dome_lux: float = Field(default=30_000.0, ge=0.0)
 
 
 class CameraRenderModule(_PoseSensorModule):
@@ -109,7 +112,7 @@ class CameraRenderModule(_PoseSensorModule):
         super().on_system_modules(modules)
 
     def open_sensor(self, scene: UsdModel) -> None:
-        self.renderer = self.config.renderer()
+        self.renderer = self.config.renderer(dome_lux=self.config.dome_lux)
         try:
             self.renderer.load(scene, tuple(self._cameras.values()))
         except Exception:

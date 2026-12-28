@@ -57,6 +57,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 [tool.hatch.build.targets.wheel]
 include = [
     "dimos/**/*.py",
+    "dimos/**/*.toml",
 ]
 exclude = ["**/test_*.py", "**/conftest.py"]
 

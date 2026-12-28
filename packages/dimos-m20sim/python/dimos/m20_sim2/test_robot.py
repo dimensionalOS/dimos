@@ -54,9 +54,9 @@ def test_where_the_body_is_is_left_to_slam():
     edges = M20Body.hardware_edge_ids(
         config.model_copy(update={"attached_to": "robot_open"}), ids, "robot_open"
     )
-    assert (ids["map"], ids["base_link"]) not in edges
-    assert ("robot_open", ids["map"]) in edges
-    assert ids["map"] == "robot_open/map" and ids["base_link"] == "robot_open/base_link"
+    assert (ids["M20"], ids["base_link"]) not in edges
+    assert ("robot_open", ids["M20"]) in edges
+    assert ids["base_link"] == "robot_open/base_link"
 
 
 def test_only_its_collision_shapes_touch_the_world():

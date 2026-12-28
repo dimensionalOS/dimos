@@ -22,17 +22,19 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field, model_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
@@ -45,9 +47,9 @@ AIRY_IMU_HZ = 200.0
 
 @dataclass(frozen=True)
 class AiryScan:
-    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step."""
+    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step, the kept steps shifted by one each sweep, so any keep_every covers every azimuth within keep_every sweeps."""
 
-    keep_every: int = 5
+    keep_every: int
 
     def rays(
         self, start_ns: int, duration_ns: int
@@ -57,7 +59,8 @@ class AiryScan:
         step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
         first = int(np.ceil(start_ns / step_ns))
         steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
-        steps = steps[steps % self.keep_every == 0]
+        sweep, step = np.divmod(steps, airy.AZIMUTH_STEPS)
+        steps = steps[(step + sweep) % self.keep_every == 0]
         k = (steps[:, None] * airy.BEAMS + np.arange(airy.BEAMS)).ravel()
         directions = _directions(k)
         offsets = (np.repeat(steps, airy.BEAMS) * step_ns - start_ns).astype(np.int64)
@@ -106,7 +109,7 @@ class AiryReturns:
 
 
 def airy_lidar(
-    keep_every: int = 5,
+    keep_every: int,
     frame_id: str = "lidar_link",
     excluded_bodies: tuple[str, ...] = (),
     motion_hz: float = 200.0,
@@ -126,10 +129,37 @@ def airy_lidar(
     )
 
 
+class M20AirySimConfig(LidarModuleConfig):
+    """Its sensor is the Airy (airy_lidar), from these fields when none is given."""
+
+    # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
+    keep_every: int = Field(default=2, ge=1)
+    # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
+    excluded_links: tuple[str, ...] = ()
+    # The rate the body's pose is taken at within a sweep (s^-1).
+    motion_hz: float = Field(default=200.0, gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def describe_airy(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "raycaster" not in data:
+            data = {**data, "raycaster": RaySceneRaycaster}
+        if isinstance(data, dict) and "sensor" not in data:
+            fields = cls.model_fields
+            sensor = airy_lidar(
+                data.get("keep_every", fields["keep_every"].default),
+                excluded_bodies=tuple(data.get("excluded_links", ())),
+                motion_hz=data.get("motion_hz", fields["motion_hz"].default),
+            )
+            return {**data, "sensor": sensor}
+        return data
+
+
 class M20AirySim(SimLidarModule):
-    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them; give it ``sensor=airy_lidar()``."""
+    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
+    config: M20AirySimConfig
     imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:

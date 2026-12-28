@@ -32,6 +32,7 @@ from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP_LOOKS
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.modules.render_module import CameraRenderConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
@@ -102,6 +103,12 @@ def main() -> None:
         help="usdcam: the USD drawn in place of the scene's own (its textured original); '' keeps the scene's",
     )
     parser.add_argument("--look", default="{}", help="usdcam: Look fields as JSON")
+    parser.add_argument(
+        "--dome-lux",
+        type=float,
+        default=CameraRenderConfig.model_fields["dome_lux"].default,
+        help="the image-based light a USD dome of intensity 1 gives (the camera renderer module's)",
+    )
     parser.add_argument("--frames", type=int, default=0, help="only the first N frames (0: all)")
     parser.add_argument(
         "--png", default="", help="also save every Nth frame as <png><n>.png (N = --png-every)"
@@ -125,7 +132,7 @@ def main() -> None:
     scene = UsdModel.from_layer(recording["usd"])
     renderers: dict[str, Any] = {}
     if args.renderer in ("mujoco", "both"):
-        renderers["MuJoCo Filament"] = ChaseRenderer()
+        renderers["MuJoCo Filament"] = ChaseRenderer(dome_lux=args.dome_lux)
     if args.renderer in ("usdcam", "both"):
         renderers["usdcam"] = ChaseUsdcamRenderer(
             environment=args.environment or None,

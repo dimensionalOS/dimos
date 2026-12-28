@@ -32,11 +32,13 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
-from dimos.utils.usd_utils.lfs import pull_usd_assets
+from dimos.utils.data import get_data
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The real M20's USD, which its controller serves.
 M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
+# Its textured look (meshes with UVs, the material and its textures), in the data bucket.
+M20_VISUALS = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
 # Its top prim and body link (the controller's base_link).
 M20_TOP = "M20"
 M20_BODY = f"{M20_TOP}/base_link"
@@ -67,10 +69,10 @@ def m20_sim_usd() -> UsdModel:
 @cache
 def _m20_sim_usd() -> UsdModel:
     pxr = load_pxr()
-    text = M20_USD.read_text()
-    # Its meshes are Git LFS files: fetched before a stage opens them.
-    pull_usd_assets([text], root=M20_USD.parent)
-    layer = layer_from(pxr, text, "the M20", M20_USD.parent)
+    # The textured look (the M20 of the AIC loop scene: UV'd meshes and one Plastic017B material), visual only, from the data bucket; its opinions win over m20.usda's untextured meshes, and its relative files resolve from the archive.
+    visuals = get_data(M20_VISUALS)
+    layer = layer_from(pxr, (visuals / "visuals.usda").read_text(), "the M20's look", visuals)
+    pxr.UsdUtils.StitchLayers(layer, layer_from(pxr, M20_USD.read_text(), "the M20", visuals))
     stage = pxr.Usd.Stage.Open(layer)
     imu = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/imu")
     imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
@@ -91,28 +93,24 @@ def _m20_sim_usd() -> UsdModel:
     for joint, radians in constants.STAND_JOINT_POSITIONS.items():
         drive = pxr.UsdPhysics.DriveAPI(joints[joint], "angular")
         drive.GetTargetPositionAttr().Set(math.degrees(radians))
-    return UsdModel.from_layer(str(layer.ExportToString()), M20_USD)
-
-
-# The robot's map frame: its USD's top prim, which sits on the spawn point; SLAM places the body link in it.
-MAP_ROLE = constants.MAP_FRAME
+    return UsdModel.from_layer(str(layer.ExportToString()), visuals / M20_USD.name).with_hashes()
 
 
 class M20BodyConfig(SimHardwareConfig):
     usd: UsdModel = Field(default_factory=m20_sim_usd)
-    # On tf (under the robot's namespace): the body link is base_link, as the controller calls it on the robot, and the top prim is the map frame SLAM estimates the body in.
-    tf_frames_local: dict[str, str] = {constants.BASE_FRAME: M20_BODY, MAP_ROLE: M20_TOP}
+    # On tf (under the robot's namespace) the body link is base_link, as the controller calls it on the robot.
+    tf_frames_local: dict[str, str] = {constants.BASE_FRAME: M20_BODY}
 
 
 class M20Body(SimHardwareModule):
-    """The M20's body on a scene's spawn point: a free body the world moves, held standing until its policy first commands it. It publishes what the real controller does: its links on its body link, at their joint angles. Where the body is (map -> base_link) is SLAM's to publish, as on the robot, so the world's true pose of it is left off tf."""
+    """The M20's body on a scene's spawn point: a free body the world moves, held standing until its policy first commands it. It publishes what the real controller does: its links on its body link, at their joint angles. Where the body is (map -> base_link) is SLAM's to publish, as on the robot, so its top prim -> body link edge (the world's true pose of it) is left off tf."""
 
     config: M20BodyConfig
     mounts = M20_MOUNTS
 
     @classmethod
     def _body_edge(cls, frames: Mapping[str, str]) -> tuple[str, str]:
-        return frames[MAP_ROLE], frames[constants.BASE_FRAME]
+        return frames[M20_TOP], frames[constants.BASE_FRAME]
 
     @classmethod
     def hardware_edge_ids(

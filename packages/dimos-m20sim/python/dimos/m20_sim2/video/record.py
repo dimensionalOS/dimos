@@ -17,10 +17,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pickle
 import threading
 import time
+from typing import Any
 
 from scipy.spatial.transform import Rotation
 
@@ -30,6 +32,8 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.BatteryState import BatteryState
+from dimos.msgs.std_msgs.String import String
 from dimos.porcelain.dimos import Dimos
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
@@ -82,6 +86,16 @@ def main() -> None:
     parser.add_argument(
         "--reach", type=float, default=0.6, help="m from a waypoint that counts as reached"
     )
+    parser.add_argument(
+        "--request",
+        default="",
+        help="a request for the orchestrator (e.g. patrol), sent after --settle",
+    )
+    parser.add_argument(
+        "--events",
+        default="",
+        help="also write the battery, nav status and orchestrator states seen here (json lines)",
+    )
     args = parser.parse_args()
     app = Dimos.connect(timeout=30)
     sim = app.SimModule
@@ -110,6 +124,48 @@ def main() -> None:
         if not done.is_set():
             commands.append((time.time_ns(), twist.linear.x, twist.angular.z))
 
+    events = open(args.events, "w") if args.events else None
+
+    def event(kind: str, data: Any) -> None:
+        if events is not None and not done.is_set():
+            events.write(json.dumps({"wall": time.time(), "kind": kind, **data}) + "\n")
+            events.flush()
+
+    last_state: list[str] = [""]
+
+    def on_orchestrator(message: String) -> None:
+        state = json.loads(message.data)
+        summary = json.dumps(
+            {"active": state.get("active"), "blackboard": state.get("blackboard")}, sort_keys=True
+        )
+        if summary != last_state[0]:
+            last_state[0] = summary
+            event(
+                "orchestrator",
+                {"active": state.get("active"), "blackboard": state.get("blackboard")},
+            )
+
+    if events is not None:
+        battery = make_transport("battery", BatteryState)
+        battery.subscribe(
+            lambda b: event(
+                "battery", {"ts": b.ts, "percentage": b.percentage, "status": b.power_supply_status}
+            )
+        )
+        nav = make_transport("nav_status", GoalStatus)
+        nav.subscribe(
+            lambda g: event(
+                "nav_status",
+                {
+                    "status": g.status,
+                    "goal_stamp": g.goal_id.stamp.sec + g.goal_id.stamp.nsec / 1e9,
+                },
+            )
+        )
+        orchestrator = make_transport("orchestrator_state", String)
+        orchestrator.subscribe(on_orchestrator)
+    requests = make_transport("orchestrator_request", String) if args.request else None
+    requested = False
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     cmd_vel = make_transport("cmd_vel", Twist)
@@ -124,6 +180,11 @@ def main() -> None:
     sent, tries = 0, 0
     start = time.time()
     while (elapsed := time.time() - start) < args.seconds:
+        if requests is not None and not requested and elapsed >= args.settle:
+            requests.publish(String(args.request))
+            event("request", {"request": args.request})
+            print("requested", args.request, flush=True)
+            requested = True
         over = bool(statuses) and statuses[-1] >= SUCCEEDED_OR_OVER
         if planner is not None and elapsed >= args.settle and (tries == 0 or over):
             if over and statuses[-1] != SUCCEEDED and tries < args.attempts:
@@ -167,6 +228,8 @@ def main() -> None:
             on_cmd_vel(Twist(linear=Vector3(vx, 0, 0), angular=Vector3(0, 0, wz)))
         time.sleep(0.1)
     done.set()
+    if events is not None:
+        events.close()
     unsubscribe()
     observations.stop()
     status = sim.status()

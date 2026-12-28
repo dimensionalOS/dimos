@@ -3459,6 +3459,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-ray-scene"
+version = "0.1.0"
+dependencies = [
+ "numpy",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
 name = "dimos-sim2-usdcam"
 version = "0.1.0"
 dependencies = [
