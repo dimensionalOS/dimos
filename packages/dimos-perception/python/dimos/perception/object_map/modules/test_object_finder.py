@@ -1,0 +1,112 @@
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+import asyncio
+
+import pytest
+
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
+from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
+from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
+from dimos.perception.object_map.modules.object_finder import ObjectFinder
+
+
+def placed(label, x, y):
+    return Detection3D(
+        results_length=1,
+        results=[ObjectHypothesisWithPose(hypothesis=ObjectHypothesis(class_id=label, score=0.9))],
+        bbox=BoundingBox3D(center=Pose(x, y, 0.5)),
+    )
+
+
+@pytest.fixture
+def navigation(mocker):
+    return mocker.create_autospec(NavigationInterfaceSpec, instance=True)
+
+
+@pytest.fixture
+def finder(mocker, navigation):
+    module = ObjectFinder()
+    module._navigation = navigation
+    for name in ("start_tool", "stop_tool", "tool_update"):
+        mocker.patch.object(module, name)
+    yield module
+    module.stop()
+
+
+@pytest.fixture
+def ready(finder):
+    """Two chairs and a plant, with the robot at x = 1."""
+    objects = [placed("chair", 9.0, 0.0), placed("chair", 1.0, 2.0), placed("potted plant", 0, 0)]
+    seen = Detection3DArray(detections_length=len(objects), detections=objects)
+    robot = PoseStamped(position=Vector3(1.0, 0.0, 0.3), frame_id="world")
+    asyncio.run(finder.handle_placed_objects(seen))
+    asyncio.run(finder.handle_odom(robot))
+    return finder
+
+
+def test_finds_the_closest_match(ready):
+    answer = ready.find_object("Chair")
+
+    assert answer == ("The closest chair is 2.0 m away, at x=1.0, y=2.0. Known in total: 2.")
+
+
+def test_lists_known_objects_when_there_is_no_match(ready):
+    answer = ready.find_object("sofa")
+
+    assert answer == "No sofa on the map. Known objects: chair, potted plant."
+
+
+def test_walks_to_the_closest_match_and_faces_it(ready, navigation):
+    ready.go_to_object("chair")
+
+    goal = navigation.set_goal.call_args.args[0]
+    assert (goal.x, goal.y) == (1.0, 2.0)
+    assert goal.yaw == pytest.approx(1.5708, abs=1e-3)
+    ready.stop_tool.assert_not_called()
+
+
+def test_unknown_object_moves_nothing(ready, navigation):
+    ready.go_to_object("sofa")
+
+    navigation.set_goal.assert_not_called()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+@pytest.mark.parametrize(
+    ("reached", "update"),
+    [(True, "Arrived at the chair."), (False, "Could not reach the chair.")],
+)
+def test_reports_when_the_robot_stops(ready, reached, update):
+    ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=reached)))
+
+    ready.tool_update.assert_called_once_with("go_to_object", update)
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_stop_cancels_the_walk(ready, navigation):
+    ready.go_to_object("chair")
+
+    ready.stop_going()
+
+    navigation.cancel_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")

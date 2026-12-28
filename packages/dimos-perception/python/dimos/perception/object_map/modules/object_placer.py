@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+import sys
 from threading import Lock
 
 from reactivex.disposable import Disposable
@@ -55,6 +56,9 @@ def default_detector() -> Detector:
     with name_missing_package("the default detector of ObjectPlacer"):
         from dimos.perception.detection.detectors.dfine import DFineDetector
 
+    # The Mac GPU crashes in worker processes.
+    if sys.platform == "darwin":
+        return DFineDetector(autostart=True, device="cpu")
     return DFineDetector(autostart=True)
 
 
