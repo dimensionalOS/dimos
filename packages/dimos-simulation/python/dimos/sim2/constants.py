@@ -14,8 +14,7 @@
 
 """Fixed values sim2 needs from outside it."""
 
-# macOS <sys/event.h> kqueue timer flags, which Python's select module does not expose.
-# The timer's data is in nanoseconds.
+# macOS <sys/event.h> kqueue timer flags (Python's select module has neither): the timer's data is in nanoseconds.
 KQ_NOTE_NSECONDS = 0x4
-# The timer is never coalesced with others.
+# macOS <sys/event.h>: the timer is never coalesced with others.
 KQ_NOTE_CRITICAL = 0x20
