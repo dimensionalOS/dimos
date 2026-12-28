@@ -29,7 +29,10 @@ from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplif
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
+from dimos.simulation.sensors.airy.lidar import (
+    DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M,
+    RETURNS as AIRY_RETURNS,
+)
 from dimos.utils.data import get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
