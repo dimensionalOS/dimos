@@ -16,12 +16,8 @@
 from __future__ import annotations
 
 from functools import partial
-import importlib
-import importlib.machinery
-import importlib.util
 from pathlib import Path
 import subprocess
-import sys
 import threading
 from types import ModuleType
 from typing import Any
@@ -32,6 +28,7 @@ from pydantic import BaseModel, Field, field_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.m20_sim2.sensors.native import load_extension, nix_build
 from dimos.m20_sim2.sensors.ray_scene import Poses, RaySceneRaycaster
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
@@ -51,44 +48,18 @@ _loading = threading.Lock()
 _loaded: list[ModuleType] = []
 
 
-def gpu_ray_scene_native(rebuild: bool = False) -> ModuleType:
-    """The extension: an install's, else a checkout's build (cargo on Linux, where a nix glibc newer than the system's cannot load into the venv's Python; nix on macOS)."""
+def gpu_ray_scene_native() -> ModuleType:
+    """The GPU ray scene extension: an install's, else a checkout's build."""
     with _loading:
         if not _loaded:
-            _loaded.append(_installed() or _checkout_build(rebuild))
+            _loaded.append(load_extension(NAME, lambda: nix_build(CRATE, NAME), _cargo_build))
         return _loaded[0]
 
 
-def _installed() -> ModuleType | None:
-    try:
-        return importlib.import_module(f"{__package__}.{NAME}")
-    except ModuleNotFoundError:
-        return None
-
-
-def _checkout_build(rebuild: bool) -> ModuleType:
-    library = _cargo_build(rebuild) if sys.platform == "linux" else _nix_build(rebuild)
-    loader = importlib.machinery.ExtensionFileLoader(NAME, str(library))
-    spec = importlib.util.spec_from_file_location(NAME, library, loader=loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-def _nix_build(rebuild: bool) -> Path:
-    out = CRATE / "result-lib"
-    if rebuild or not out.exists():
-        native = get_project_root() / "native" / "rust"
-        build = ["nix", "build", "-L", "-f", str(native), f"{CRATE.name}.lib"]
-        subprocess.run([*build, "--out-link", str(CRATE / "result")], check=True)
-    return next((out / "lib").glob(f"lib{NAME}.*"))
-
-
-def _cargo_build(rebuild: bool) -> Path:
+def _cargo_build() -> Path:
     target = get_generated_data_dir("m20_sim2/gpu_ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
-    if rebuild or not library.exists():
+    if not library.exists():
         build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
         subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
     return library

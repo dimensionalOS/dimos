@@ -14,6 +14,7 @@
 
 """The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-m20sim/crates): an install ships it beside this file, a checkout builds it: with nix on macOS, and on Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python."""
 
+from collections.abc import Callable
 import hashlib
 import importlib
 import importlib.machinery
@@ -35,19 +36,29 @@ _loading = threading.Lock()
 _loaded: list[ModuleType] = []
 
 
-def ray_scene_native(rebuild: bool = False) -> ModuleType:
-    """The extension, built first in a checkout when it has no build yet or rebuild asks."""
+def ray_scene_native() -> ModuleType:
+    """The Embree ray scene extension: an install's, else a checkout's build."""
     with _loading:
         if not _loaded:
-            _loaded.append(_installed() or _checkout_build(rebuild))
+            _loaded.append(load_extension(NAME, lambda: nix_build(CRATE, NAME), _cargo_build))
         return _loaded[0]
 
 
-def _installed() -> ModuleType | None:
+def load_extension(
+    name: str, nix_built: Callable[[], Path], cargo_built: Callable[[], Path]
+) -> ModuleType:
+    """Extension ``name`` as installed in this package, else built in a checkout: by cargo on Linux (where a nix glibc newer than the system's cannot load into the venv's Python), by nix elsewhere."""
     try:
-        return importlib.import_module(f"{__package__}.{NAME}")
+        return importlib.import_module(f"{__package__}.{name}")
     except ModuleNotFoundError:
-        return None
+        pass
+    library = cargo_built() if sys.platform == "linux" else nix_built()
+    loader = importlib.machinery.ExtensionFileLoader(name, str(library))
+    spec = importlib.util.spec_from_file_location(name, library, loader=loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 # Intel's Linux build of Embree, linked against an old glibc so any distro's Python loads it.
@@ -57,31 +68,22 @@ EMBREE_LINUX = (
 )
 
 
-def _checkout_build(rebuild: bool) -> ModuleType:
-    library = _cargo_build(rebuild) if sys.platform == "linux" else _nix_build(rebuild)
-    loader = importlib.machinery.ExtensionFileLoader(NAME, str(library))
-    spec = importlib.util.spec_from_file_location(NAME, library, loader=loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-def _nix_build(rebuild: bool) -> Path:
+def nix_build(crate: Path, name: str) -> Path:
+    """Crate ``crate``'s library ``name``, built by nix the first time."""
     # nix names the link to a derivation's lib output result-lib.
-    out = CRATE / "result-lib"
-    if rebuild or not out.exists():
+    out = crate / "result-lib"
+    if not out.exists():
         native = get_project_root() / "native" / "rust"
-        build = ["nix", "build", "-L", "-f", str(native), "dimos-sim2-ray-scene.lib"]
-        subprocess.run([*build, "--out-link", str(CRATE / "result")], check=True)
-    return next((out / "lib").glob(f"lib{NAME}.*"))
+        build = ["nix", "build", "-L", "-f", str(native), f"{crate.name}.lib"]
+        subprocess.run([*build, "--out-link", str(crate / "result")], check=True)
+    return next((out / "lib").glob(f"lib{name}.*"))
 
 
-def _cargo_build(rebuild: bool) -> Path:
+def _cargo_build() -> Path:
     embree = _embree_linux()
     target = get_generated_data_dir("m20_sim2/ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
-    if rebuild or not library.exists():
+    if not library.exists():
         cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
         link = ["-L", str(embree), "-C", f"link-arg=-Wl,-rpath,{embree}"]
         build = [*cargo, "--target-dir", str(target), "--", *link]
