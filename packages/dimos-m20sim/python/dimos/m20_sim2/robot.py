@@ -1,0 +1,106 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The M20's body in sim2: the robot's own USD (dimos-robots' m20.usda), with the mounts its sensors ride on. m20.usda has a frame for each Airy and camera on its body link; the Yesense IMU's is added here, where the real blueprint puts it (``constants.IMU_XYZ_M``, unturned: the twin's samples are in the body's axes, as yesense_node turns the real one's). The legs start in the walking policy's standing pose (the vendor SDK's stand), the body at its standing height, which is where the world holds it until the policy first commands it."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import cache, cached_property
+from importlib.resources import files
+import math
+from pathlib import Path
+
+from pydantic import Field
+
+from dimos.core.core import rpc
+from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
+from dimos.robot.assets.model import UsdModel
+from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.devices import SimulatedRobot
+from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
+from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
+from dimos.utils.usd_utils.lfs import pull_usd_assets
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+# The real M20's USD, which its controller serves.
+M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
+# Its top prim and body link (the controller's base_link).
+M20_TOP = "M20"
+M20_BODY = f"{M20_TOP}/base_link"
+
+# The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
+MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")
+# The body link's height standing in the policy's default pose (the vendor MJCF's home keyframe), and a little to settle.
+STAND_HEIGHT_M = M20_STAND_HEIGHT + 0.02
+
+M20_MOUNTS = Mounts(**{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES})
+
+
+@cache
+def m20_sim_usd() -> UsdModel:
+    """m20.usda with the IMU's mount added on its body link and its leg drives aimed at the standing pose."""
+    pxr = load_pxr()
+    text = M20_USD.read_text()
+    # Its meshes are Git LFS files: fetched before a stage opens them.
+    pull_usd_assets([text], root=M20_USD.parent)
+    layer = layer_from(pxr, text, "the M20", M20_USD.parent)
+    stage = pxr.Usd.Stage.Open(layer)
+    imu = pxr.UsdGeom.Xform.Define(stage, f"/{M20_BODY}/imu")
+    imu.AddTranslateOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Vec3d(*constants.IMU_XYZ_M))
+    # The body link starts at its standing height over the robot's origin (m20.usda authors it 1 m up, from the vendor MJCF's free body), so a robot set on a floor stands on it rather than dropping 0.4 m.
+    body = stage.GetPrimAtPath(f"/{M20_BODY}")
+    body.GetAttribute("xformOp:transform").Set(
+        pxr.Gf.Matrix4d().SetTranslate(pxr.Gf.Vec3d(0.0, 0.0, STAND_HEIGHT_M))
+    )
+    joints = {prim.GetName(): prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Joint)}
+    for joint, radians in constants.STAND_JOINT_POSITIONS.items():
+        drive = pxr.UsdPhysics.DriveAPI(joints[joint], "angular")
+        drive.GetTargetPositionAttr().Set(math.degrees(radians))
+    return UsdModel.from_layer(str(layer.ExportToString()), M20_USD)
+
+
+# The robot's map frame: its USD's top prim, which sits on the spawn point; SLAM places the body link in it.
+MAP_ROLE = constants.MAP_FRAME
+
+
+class M20BodyConfig(SimHardwareConfig):
+    usd: UsdModel = Field(default_factory=m20_sim_usd)
+    # On tf (under the robot's namespace): the body link is base_link, as the controller calls it on the robot, and the top prim is the map frame SLAM estimates the body in.
+    tf_frames_local: dict[str, str] = {constants.BASE_FRAME: M20_BODY, MAP_ROLE: M20_TOP}
+
+
+class M20Body(SimHardwareModule):
+    """The M20's body on a scene's spawn point: a free body the world moves, held standing until its policy first commands it. It publishes what the real controller does: its links on its body link, at their joint angles. Where the body is (map -> base_link) is SLAM's to publish, as on the robot, so the world's true pose of it is left off tf."""
+
+    config: M20BodyConfig
+    mounts = M20_MOUNTS
+
+    @classmethod
+    def _body_edge(cls, frames: Mapping[str, str]) -> tuple[str, str]:
+        return frames[MAP_ROLE], frames[constants.BASE_FRAME]
+
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        return super().hardware_edge_ids(config, frames, namespace) - {cls._body_edge(frames)}
+
+    @cached_property
+    def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
+        return super().tf_dropped_edge_ids | {self._body_edge(self.tf_frames)}
+
+    @rpc
+    def simulated_robot(self) -> SimulatedRobot:
+        return SimulatedRobot(self.namespace, self.config.usd, held_until_commanded=True)

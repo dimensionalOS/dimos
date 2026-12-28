@@ -1,0 +1,59 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The M20 body's USD and the tf it publishes."""
+
+import pytest
+
+pytest.importorskip("pxr")
+
+from dimos.hardware.hardware_module import hardware_frame_ids
+from dimos.m20_sim2.robot import (
+    M20_MOUNTS,
+    STAND_HEIGHT_M,
+    M20Body,
+    M20BodyConfig,
+    m20_sim_usd,
+)
+from dimos.robot.deeprobotics.m20 import constants
+from dimos.utils.usd_utils.frames import usd_frame_pose
+
+
+def test_the_body_stands_with_a_mount_per_device():
+    usd = m20_sim_usd()
+    assert usd_frame_pose(usd.usd, "M20/base_link", usd.asset_root)[2, 3] == pytest.approx(
+        STAND_HEIGHT_M
+    )
+    for frame in M20_MOUNTS.roles().values():
+        usd_frame_pose(usd.usd, frame, usd.asset_root)
+    imu = usd_frame_pose(usd.usd, M20_MOUNTS.imu.frame, usd.asset_root)
+    assert imu[:3, 3] == pytest.approx(
+        [x + y for x, y in zip(constants.IMU_XYZ_M, (0, 0, STAND_HEIGHT_M), strict=True)]
+    )
+
+
+def test_its_legs_start_in_the_standing_pose():
+    drives = {j.name: j for j in m20_sim_usd().joints}
+    assert set(constants.STAND_JOINT_POSITIONS) <= set(drives)
+
+
+def test_where_the_body_is_is_left_to_slam():
+    config = M20BodyConfig()
+    ids = hardware_frame_ids(config.usd, config.tf_frames_local, "robot_open", M20Body.mounts)
+    edges = M20Body.hardware_edge_ids(
+        config.model_copy(update={"attached_to": "robot_open"}), ids, "robot_open"
+    )
+    assert (ids["map"], ids["base_link"]) not in edges
+    assert ("robot_open", ids["map"]) in edges
+    assert ids["map"] == "robot_open/map" and ids["base_link"] == "robot_open/base_link"
