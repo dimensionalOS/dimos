@@ -484,20 +484,23 @@ class GlobalPlanner(Resource):
             distance = _planar_distance(robot_pos, goal)
             navigation_map = self._navigation_map if distance > 1.5 else self._navigation_map_near
             costmap = navigation_map.make_gradient_costmap(size)
-            # Only go near unseen floor if there's no other way.
-            for strict in (True, False):
-                careful = self._keep_off_unseen_floor(costmap, strict)
+            # Only go near unseen floor if there's no other way, and only cross it if there's
+            # none at all, for example because the robot starts on it.
+            for clearance in (_UNSEEN_FLOOR_CLEARANCE, costmap.resolution, 0.0):
+                careful = self._keep_off_unseen_floor(costmap, clearance)
                 self._clear_robot_footprint(careful, navigation_map.binary_costmap, robot_pos)
                 path = min_cost_astar(careful, goal, robot_pos)
                 if path and path.poses:
-                    logger.info(f"Found path {size}x robot width.", off_unseen_floor=strict)
+                    logger.info(
+                        f"Found path {size}x robot width.", unseen_floor_clearance=clearance
+                    )
                     return path
 
         return None
 
     @staticmethod
-    def _keep_off_unseen_floor(costmap: OccupancyGrid, strict: bool) -> OccupancyGrid:
-        """Return a copy with the floor around unseen floor blocked, or else just expensive.
+    def _keep_off_unseen_floor(costmap: OccupancyGrid, clearance: float) -> OccupancyGrid:
+        """Return a copy where everything that's closer to unseen floor than this is blocked.
 
         The cost only falls with the distance to obstacles. So without this, the best
         way past a cabinet can be right along an open edge.
@@ -508,14 +511,13 @@ class GlobalPlanner(Resource):
         if unseen.any():
             distance = ndimage.distance_transform_edt(~unseen) * costmap.resolution
             passable = grid < CostValues.OCCUPIED
-            close = passable & (distance < _UNSEEN_FLOOR_CLEARANCE)
-            if strict:
-                grid[close] = CostValues.OCCUPIED
-            else:
+            if clearance < _UNSEEN_FLOOR_CLEARANCE:
                 # Almost any detour is better than a way across, or right along the edge.
+                close = passable & (distance < _UNSEEN_FLOOR_CLEARANCE)
                 grid[passable] = grid[passable].clip(min=0) // 10
                 grid[close] = 10 + 50 * (1 - distance[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
                 grid[unseen] = CostValues.OCCUPIED - 1
+            grid[distance < clearance] = CostValues.OCCUPIED
         return OccupancyGrid(
             grid=grid,
             resolution=costmap.resolution,

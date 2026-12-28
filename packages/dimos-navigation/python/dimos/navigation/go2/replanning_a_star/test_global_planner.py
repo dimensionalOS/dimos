@@ -144,8 +144,8 @@ def _add_blind_spot(grid: NDArray[np.int8], row: int, column: int, radius: float
 
 @pytest.mark.parametrize(
     ("width", "radius", "distance"),
-    [(10, 0, 0.1), (10, 6, 0.1), (6, 0, 0.0)],
-    ids=["all-seen", "blind-spot", "narrower"],
+    [(10, 0, 0.1), (10, 6, 0.1), (6, 0, 0.0), (6, 10, 0.0)],
+    ids=["all-seen", "blind-spot", "narrower", "narrower-blind-spot"],
 )
 def test_goes_around_the_corner_of_unseen_floor_in_a_narrow_strip(
     planner: GlobalPlanner, width: int, radius: int, distance: float
@@ -181,6 +181,22 @@ def test_takes_the_detour_around_unseen_floor(planner: GlobalPlanner, radius: in
     assert across and min(across) > 5.3
 
 
+@pytest.mark.parametrize("radius", [0, 6], ids=["all-seen", "blind-spot"])
+def test_only_crosses_unseen_floor_if_there_is_no_way_around(
+    planner: GlobalPlanner, radius: int
+) -> None:
+    grid = np.full((100, 40), CostValues.OCCUPIED, dtype=np.int8)
+    grid[4:96, 4:36] = CostValues.FREE  # A gallery of 0.5 m around a stairwell of 0.6 m.
+    grid[14:96, 14:26] = CostValues.UNKNOWN
+    _add_blind_spot(grid, 88, 8, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(1.575, 4.425, 0), Vector3(0.425, 4.425, 0))
+
+    assert path is not None
+    assert not any(0.75 <= pose.x < 1.25 and pose.y >= 0.75 for pose in path.poses)
+
+
 def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> None:
     grid = np.zeros((140, 120), dtype=np.int8)
     grid[:2] = CostValues.OCCUPIED
@@ -193,6 +209,22 @@ def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> Non
 
     assert path is not None
     assert min(np.hypot(pose.x - 3.0, pose.y - y) for pose in path.poses for y in (1.3, 4.5)) > 0.3
+
+
+def test_unseen_floor_farther_away_does_not_change_the_way(planner: GlobalPlanner) -> None:
+    grid = np.zeros((120, 120), dtype=np.int8)
+    grid[[0, -1]] = grid[:, [0, -1]] = CostValues.OCCUPIED
+    grid[40:44, 20:80] = grid[70:74, 50:119] = CostValues.OCCUPIED
+    start, goal = Vector3(1.0, 1.0, 0), Vector3(5.0, 5.0, 0)
+    ways = []
+    for floor in (CostValues.FREE, CostValues.UNKNOWN):
+        grid[100:119, 1:20] = floor
+        costmap = OccupancyGrid(grid=grid.copy(), resolution=0.05, origin=Pose())
+        planner.handle_global_costmap(costmap)
+        path = planner._find_wide_path(goal, start)
+        assert path is not None
+        ways.append([(pose.x, pose.y) for pose in path.poses])
+    assert ways[0] == ways[1]
 
 
 def test_still_finds_a_way_to_unseen_floor(planner: GlobalPlanner) -> None:
