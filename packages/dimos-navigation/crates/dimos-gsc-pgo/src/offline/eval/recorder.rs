@@ -158,6 +158,7 @@ impl Recorder {
         self.scan_context = Some(ScanContextStream {
             input: std::io::BufWriter::new(input.expect("piped")),
             output: std::io::BufReader::new(output.expect("piped")),
+            child,
         });
         Ok(())
     }
@@ -366,6 +367,15 @@ pub(crate) fn write_keyframe(
 pub(crate) struct ScanContextStream {
     input: std::io::BufWriter<std::process::ChildStdin>,
     output: std::io::BufReader<std::process::ChildStdout>,
+    child: std::process::Child,
+}
+
+// the replay is done with it (or its stream failed): it answers nothing more, so it is stopped and reaped, never left behind
+impl Drop for ScanContextStream {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl ScanContextStream {

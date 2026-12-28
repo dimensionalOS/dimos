@@ -130,8 +130,9 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
-        // the first and newest scans' stamps and the count: shutdown sends one mean scan period after the newest
-        let (mut first_scan_time, mut newest_scan_time, mut scans_posed) = (0.0f64, 0.0f64, 0usize);
+        // the newest scan's stamp, the shortest gap between scans and the count: shutdown sends one shortest gap after the newest
+        let (mut newest_scan_time, mut shortest_scan_gap, mut scans_posed) =
+            (0.0f64, f64::INFINITY, 0usize);
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -230,8 +231,8 @@ impl Worker {
             };
 
             let cur_time = cloud_with_pose.pose.second;
-            if scans_posed == 0 {
-                first_scan_time = cur_time;
+            if scans_posed > 0 && cur_time > newest_scan_time {
+                shortest_scan_gap = shortest_scan_gap.min(cur_time - newest_scan_time);
             }
             newest_scan_time = newest_scan_time.max(cur_time);
             scans_posed += 1;
@@ -310,9 +311,9 @@ impl Worker {
         pgo.overshoot_report();
         // with no scan posed there is no graph, and a stamp from no scan would read as a clock reset
         if scans_posed > 0 {
-            // everything sent at shutdown shares one stamp, one mean scan period after the newest scan: tf keeps the first sample of a stamp (so a tie with the last scan's would hide a placement shutdown moved), and the mean keeps one outage from pushing it far ahead
-            let scan_period = if scans_posed > 1 {
-                (newest_scan_time - first_scan_time) / (scans_posed - 1) as f64
+            // everything sent at shutdown shares one stamp, the shortest gap between scans after the newest: tf keeps the first sample of a stamp (so a tie with the last scan's would hide a change shutdown made), and no outage is ever the shortest gap, so it stays inside every tf window; with one distinct scan stamp there is nothing shorter to step by, so it ties
+            let scan_period = if shortest_scan_gap.is_finite() {
+                shortest_scan_gap
             } else {
                 0.0
             };
