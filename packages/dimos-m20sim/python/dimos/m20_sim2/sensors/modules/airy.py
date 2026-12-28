@@ -29,14 +29,13 @@ from scipy.spatial.transform import Rotation
 from dimos.core.core import rpc
 from dimos.core.stream import Out
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, MIN_COS_INCIDENCE
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarDeviceConfig, SimLidarDevice
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
@@ -107,9 +106,11 @@ class AiryReturns:
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 
 
-class M20AirySimConfig(LidarModuleConfig):
+class M20AirySimConfig(LidarDeviceConfig):
     """Its sensor is the Airy, from these fields when none is given."""
 
+    # The M20LidarRenderModule that casts its sweeps (with the other Airy's, on one scene).
+    renderer_name: str = "M20LidarRenderModule"
     # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
     keep_every: int = Field(default=2, ge=1)
     # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
@@ -124,8 +125,6 @@ class M20AirySimConfig(LidarModuleConfig):
     @model_validator(mode="before")
     @classmethod
     def describe_airy(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "raycaster" not in data:
-            data = {**data, "raycaster": RaySceneRaycaster}
         if isinstance(data, dict) and "sensor" not in data:
             fields = cls.model_fields
             sensor = LidarConfig(
@@ -144,8 +143,8 @@ class M20AirySimConfig(LidarModuleConfig):
         return data
 
 
-class M20AirySim(SimLidarModule):
-    """An Airy twin: ``lidar`` (its sweeps) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
+class M20AirySim(SimLidarDevice):
+    """An Airy twin: ``lidar`` (its sweeps, which the M20LidarRenderModule casts) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
     config: M20AirySimConfig
@@ -166,7 +165,7 @@ class M20AirySim(SimLidarModule):
     @rpc
     def start(self) -> None:
         super().start()
-        # Every observation, as the sweep's history takes them: the async handler's LATEST mailbox drops the ones that come while a sweep is cast or packed, and the real Airy's IMU never skips a sample for its lidar.
+        # Every observation: the async handler's LATEST mailbox drops the ones that come while it is busy, and the real Airy's IMU never skips a sample.
         self.register_disposable(Disposable(self.observations.subscribe(self._sample_imu)))
 
     def _sample_imu(self, truth: WorldState) -> None:
