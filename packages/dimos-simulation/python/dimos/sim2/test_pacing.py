@@ -33,7 +33,7 @@ class FakeClock:
 
 def clock(speed=1.0, max_burst_ns=100_000_000):
     fake = FakeClock()
-    return fake, WallClock(DT, speed, max_burst_ns, fake.monotonic_ns, fake.time_ns)
+    return fake, WallClock(DT, max_burst_ns, speed, fake.monotonic_ns, fake.time_ns)
 
 
 def test_stamps_start_at_wall_time_and_steps_catch_up_to_it():
@@ -93,8 +93,8 @@ def test_slower_speed_runs_the_world_slower_so_its_stamps_fall_behind_wall_time(
 
 def test_invalid_settings_are_refused():
     with pytest.raises(ValueError):
-        WallClock(0)
+        WallClock(0, max_burst_ns=0)
     with pytest.raises(ValueError):
-        WallClock(DT, speed=0)
+        WallClock(DT, speed=0, max_burst_ns=0)
     with pytest.raises(ValueError):
         WallClock(DT, max_burst_ns=-1)

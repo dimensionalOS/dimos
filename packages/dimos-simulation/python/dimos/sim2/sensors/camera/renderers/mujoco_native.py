@@ -22,7 +22,7 @@ import sys
 from typing import Any
 
 import mujoco
-from mujoco import mjrf
+from mujoco import mjrf  # type: ignore[attr-defined]  # MuJoCo 4.0
 from mujoco.studio import window as _window  # noqa: F401 -- registers Filament material resources
 import numpy as np
 from numpy.typing import NDArray
@@ -50,7 +50,7 @@ _UNLIT_AMBIENT = (0.45, 0.45, 0.45)
 _UNLIT_DIFFUSE = (0.7, 0.7, 0.7)
 
 
-def calibrated_camera(camera: mujoco.MjvGLCamera) -> Any:
+def calibrated_camera(camera: mujoco.MjvGLCamera) -> Any:  # type: ignore[name-defined]  # MuJoCo 4.0
     """Preserve asymmetric intrinsics omitted by MuJoCo 4's View convenience conversion."""
     return mjrf.Camera(
         pos=camera.pos,
@@ -151,7 +151,7 @@ class _NativeMujocoRenderer:
             model.cam_quat[camera] = Rotation.from_matrix(
                 axes.reshape(3, 3) @ np.diag([1, -1, -1])
             ).as_quat(scalar_first=True)
-        mujoco.mj_camlight(self.geometry.model, self.geometry.data)
+        mujoco.mj_camlight(self.geometry.model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         self._load_geometry(scene, cameras)
@@ -224,9 +224,9 @@ class _NativeMujocoRenderer:
             cameras = {}
             for name, (x, y, w, h) in rects.items():
                 camera = mujoco.MjvCamera()
-                camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
-                camera.fixedcamid = self._camera_ids[name]
-                cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)
+                camera.type = mujoco.mjtCamera.mjCAMERA_FIXED  # type: ignore[attr-defined]  # MuJoCo 4.0
+                camera.fixedcamid = self._camera_ids[name]  # type: ignore[attr-defined]  # MuJoCo 4.0
+                cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)  # type: ignore[attr-defined]  # MuJoCo 4.0
                 request = mjrf.RenderRequest()
                 request.scene = self._scene
                 request.target = self._targets[kind]
