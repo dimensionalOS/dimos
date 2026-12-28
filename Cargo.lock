@@ -9099,6 +9099,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "texpresso"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8550677e2259d675a7841cb1403db35f330cc9e58674c8c5caa12dd12c51dc71"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "textwrap"
 version = "0.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10004,9 +10013,9 @@ dependencies = [
 
 [[package]]
 name = "usdcam"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d7d90a4b9752fe28e0c2fcef96e35d302d8595d9b20ff3a91655759d1cd8a09"
+checksum = "3964c37e825f8222999ca1ae17b23e5935f17f0d0c1af093551014e31b13d84a"
 dependencies = [
  "bevy",
  "bevy_gaussian_splatting",
@@ -10022,6 +10031,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "texpresso",
  "tracing",
  "wgpu",
  "zip 9.9.0",
