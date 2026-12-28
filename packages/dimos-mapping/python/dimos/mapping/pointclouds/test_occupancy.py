@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# Copyright 2025-2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import pickle
+
+import cv2
+import numpy as np
+from open3d.geometry import PointCloud
+import pytest
+
+from dimos.mapping.occupancy.inflation import simple_inflate
+from dimos.mapping.occupancy.visualizations import visualize_occupancy_grid
+from dimos.mapping.pointclouds.occupancy import (
+    general_occupancy,
+    height_cost_occupancy,
+    simple_occupancy,
+)
+from dimos.mapping.pointclouds.util import read_pointcloud
+from dimos.memory.vis.space.space import Space
+from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.utils.data import get_data
+
+
+@pytest.fixture
+def apartment() -> PointCloud:
+    return read_pointcloud(get_data("8d2c44f39573a80a65aeb6ccd3fcb1c8/apartment") / "sum.ply")
+
+
+@pytest.fixture
+def big_office() -> PointCloud:
+    return read_pointcloud(get_data("7eabc682f75e1725a07df51bb009d395/big_office.ply"))
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize(
+    "occupancy_fn,output_name",
+    [
+        (simple_occupancy, "6c9dac221a594c87d0baa60b8c678c63/occupancy_simple.png"),
+    ],
+)
+def test_occupancy(apartment: PointCloud, occupancy_fn, output_name: str) -> None:
+    expected_image = cv2.imread(str(get_data(output_name)), cv2.IMREAD_GRAYSCALE)
+    cloud = PointCloud2.from_numpy(np.asarray(apartment.points), frame_id="map")
+
+    occupancy_grid = occupancy_fn(cloud)
+
+    # Convert grid from -1..100 to 0..101 for PNG
+    computed_image = (occupancy_grid.grid + 1).astype(np.uint8)
+
+    np.testing.assert_array_equal(computed_image, expected_image)
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize(
+    "occupancy_fn,output_name",
+    [
+        (
+            height_cost_occupancy,
+            "6d8e7d096f1108d45ebdad760c4655de/big_office_height_cost_occupancy.png",
+        ),
+        (simple_occupancy, "dded2e28694de9ec84a91a686b27654b/big_office_simple_occupancy.png"),
+    ],
+)
+def test_occupancy2(big_office, occupancy_fn, output_name):
+    expected_image = Image.from_file(get_data(output_name))
+    cloud = PointCloud2.from_numpy(np.asarray(big_office.points), frame_id="")
+
+    occupancy_grid = occupancy_fn(cloud)
+
+    actual = visualize_occupancy_grid(occupancy_grid, "rainbow")
+    actual.ts = expected_image.ts
+    np.testing.assert_array_equal(actual, expected_image)
+
+
+def test_from_pointcloud() -> None:
+    """Test creating OccupancyGrid from PointCloud2."""
+    file_path = (
+        get_data("245395d0c3e200fcfcea8de5de217f64/lcm_msgs") / "sensor_msgs/PointCloud2.pickle"
+    )
+    with open(file_path, "rb") as pickle_file:
+        lcm_msg = pickle.loads(pickle_file.read())
+
+    pointcloud = PointCloud2.lcm_decode(lcm_msg)
+
+    # Convert pointcloud to occupancy grid
+    occupancygrid = general_occupancy(pointcloud, resolution=0.05, min_height=0.1, max_height=2.0)
+    # Apply inflation separately if needed
+    occupancygrid = simple_inflate(occupancygrid, 0.1)
+
+    # Check that grid was created with reasonable properties
+    assert occupancygrid.width > 0
+    assert occupancygrid.height > 0
+    assert occupancygrid.resolution == 0.05
+    assert occupancygrid.frame_id == pointcloud.frame_id
+    assert occupancygrid.occupied_cells > 0  # Should have some occupied cells
+
+
+def test_svg_of_a_point_cloud_embeds_its_height_map() -> None:
+    points = np.random.default_rng(0).uniform(-1.0, 1.0, (500, 3))
+    svg = Space().add(PointCloud2.from_numpy(points)).to_svg()
+    assert "data:image/png;base64," in svg

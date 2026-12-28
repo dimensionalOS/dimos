@@ -1,0 +1,25 @@
+[package]
+name = "dimos-mls-planner"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust multi-level surface path planner for dimos"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_mls_planner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mls_planner"
+path = "src/main.rs"
+
+[dependencies]
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+serde = { workspace = true, features = ["derive"] }
+ahash = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+validator = { workspace = true, features = ["derive"] }
+rayon = { workspace = true }
+smallvec = "1"

@@ -1,0 +1,10 @@
+[package]
+name = "usd-body-mask"
+version = "0.1.0"
+edition = "2021"
+description = "Cut or label a robot's own body (from its UsdPhysics USD) out of point clouds"
+license = "Apache-2.0"
+[dependencies]
+openusd = { workspace = true }
+openusd-schemas = { workspace = true, features = ["geom", "physics"] }
+serde_json = { workspace = true }
