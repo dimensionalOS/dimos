@@ -21,18 +21,18 @@ import json
 import mmap
 import os
 from pathlib import Path
-import select
 import shlex
 import shutil
 import subprocess
 import tempfile
 import threading
-from typing import IO, Any
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
@@ -90,10 +90,6 @@ class UsdcamRenderer:
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
     executable: str | None = None
     build_command: str = "cargo build --release --message-format=json -p dimos-sim2-usdcam"
-    # Seconds the worker may take to load a scene or draw a camera's first frame (a cold load bakes the scene).
-    load_timeout_s: float = 600.0
-    # Seconds a draw may take before the worker counts as hung.
-    frame_timeout_s: float = 5.0
 
     def __post_init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
@@ -107,7 +103,6 @@ class UsdcamRenderer:
         self._layout: tuple[str, ...] | None = None
         self._order: NDArray[np.intp] = np.empty(0, dtype=np.intp)
         self._cancelled = threading.Event()
-        self._drawn: set[str] = set()
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         if self._process is not None:
@@ -169,9 +164,7 @@ class UsdcamRenderer:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                 )
-            logger.info(
-                "usdcam loaded the scene", usd=str(usd), **self._ask(request, self.load_timeout_s)
-            )
+            logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request))
         except BaseException:
             self.close()
             raise
@@ -190,16 +183,13 @@ class UsdcamRenderer:
         views = []
         for name in camera_ids:
             optical = self._optical(name, poses)
-            views.append([*optical[:3, 3], *optical[:3, :3].T.reshape(-1)])
+            views.append({"eye": optical[:3, 3].tolist(), "axes": optical[:3, :3].T.tolist()})
         request = {
             "cameras": [self._cameras[name] for name in camera_ids],
             "views": views,
             "bodies": rows[:, :7].tolist(),
         }
-        # A camera's first draw builds its GPU pipelines and uploads the scene's textures, as long as a load.
-        first = not self._drawn.issuperset(camera_ids)
-        self._ask(request, self.load_timeout_s if first else self.frame_timeout_s)
-        self._drawn.update(camera_ids)
+        self._ask(request)
         return {name: (self._images[name].copy(), _NO_DEPTH) for name in camera_ids}
 
     def _optical(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
@@ -286,9 +276,9 @@ class UsdcamRenderer:
     def _executable(self) -> str:
         if self.executable is not None:
             return self.executable
-        native = os.environ.get("DIMOS_NATIVE_DIR")
-        if native:
-            prebuilt = Path(native).expanduser() / _WORKER / "bin" / _WORKER
+        native = prebuilt_native_dir()
+        if native is not None:
+            prebuilt = native / _WORKER / "bin" / _WORKER
             if not prebuilt.is_file():
                 raise FileNotFoundError(f"no prebuilt {_WORKER} at {prebuilt}")
             return str(prebuilt)
@@ -311,7 +301,8 @@ class UsdcamRenderer:
                     return str(message["executable"])
         raise FileNotFoundError(f"{self.build_command!r} built no {_WORKER}")
 
-    def _ask(self, request: dict[str, Any], timeout: float) -> dict[str, Any]:
+    def _ask(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The worker's answer to ``request``, waiting until it answers or exits (``cancel`` ends it)."""
         process = self._process
         if process is None or process.stdin is None or process.stdout is None:
             raise RuntimeError("usdcam renderer is closed")
@@ -320,10 +311,7 @@ class UsdcamRenderer:
             process.stdin.flush()
         except BrokenPipeError as error:
             raise RuntimeError(f"usdcam renderer exited ({process.poll()})") from error
-        line = _read_line(process.stdout, timeout)
-        if line is None:
-            self.cancel()
-            raise TimeoutError("usdcam renderer did not answer within its deadline")
+        line = process.stdout.readline()
         if not line:
             raise RuntimeError(f"usdcam renderer exited ({process.wait()})")
         answer = json.loads(line)
@@ -346,14 +334,12 @@ class UsdcamRenderer:
             for pipe in (process.stdin, process.stdout):
                 if pipe is not None:
                     pipe.close()
-            try:
-                process.wait(timeout=self.frame_timeout_s)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            # A draw in flight is dropped rather than waited for.
+            if process.poll() is None:
+                process.terminate()
+            process.wait()
         self._images.clear()
         self._cameras.clear()
-        self._drawn.clear()
         self._layout = None
         if self._memory is not None:
             self._memory.close()
@@ -382,9 +368,3 @@ def _hide_colliders(pxr: Any, stage: Any, bodies: list[Any]) -> None:
         if visuals:
             for prim in colliders:
                 pxr.UsdGeom.Imageable(prim).MakeInvisible()
-
-
-def _read_line(pipe: IO[bytes], timeout: float) -> bytes | None:
-    """One line from ``pipe``, b"" at its end, None when none arrives within ``timeout`` seconds."""
-    ready, _, _ = select.select([pipe], [], [], timeout)
-    return pipe.readline() if ready else None

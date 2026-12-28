@@ -67,8 +67,9 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
 class ChaseUsdcamRenderer(UsdcamRenderer):
     """The usdcam renderer with its one camera placed by hand each frame, the chased robot drawn."""
 
-    eye: NDArray[np.float64] = np.zeros(3)
-    target: NDArray[np.float64] = np.ones(3)
+    # Set before every draw.
+    eye: NDArray[np.float64]
+    target: NDArray[np.float64]
 
     def _optical(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         optical = np.eye(4)
