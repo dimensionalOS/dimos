@@ -248,6 +248,11 @@ def places(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return groups
 
 
+def closest(stream: Stream[Any], ts: float) -> Any:
+    """The sample closest to a time, or None if there's none within 0.12 s."""
+    return min(stream.at(ts, tolerance=0.12), key=lambda sample: abs(sample.ts - ts), default=None)
+
+
 def illustrate(
     path: Path, rows: list[dict[str, Any]], left: Path, right: Path
 ) -> list[dict[str, Any]]:
@@ -258,6 +263,7 @@ def illustrate(
         return []
     store = SqliteStore(path=path, immutable=True)
     try:
+        odom: Stream[Any] = store.stream("odom")
         camera: Stream[Any] | None = (
             store.stream("color_image") if "color_image" in store.list_streams() else None
         )
@@ -266,13 +272,7 @@ def illustrate(
         cards = []
         for row in changed:
             scan_time = row["ts"]
-            frame = None
-            if camera is not None:
-                frame = min(
-                    camera.at(scan_time, tolerance=0.12),
-                    key=lambda sample: abs(sample.ts - scan_time),
-                    default=None,
-                )
+            frame = None if camera is None else closest(camera, scan_time)
             side = row["new"] if row["change"] in {"worse", "gained"} else row["base"]
             spot = side["column"] if side["outcome"] == "close" else None
             view, lag, marked = None, None, False
@@ -285,8 +285,16 @@ def illustrate(
                 )
                 photo = np.asarray(resized, dtype=np.uint8)
                 if spot:
-                    pose = frame.pose_tuple
-                    viewpoint = dict(start=pose[:2], orientation=pose[3:]) if pose else row
+                    # Where the robot was when the picture was taken. The picture's own pose
+                    # can be the robot's, the camera's or missing, depending on the recorder.
+                    sample = closest(odom, frame.ts)
+                    viewpoint = row
+                    if sample is not None:
+                        pose = sample.data
+                        viewpoint = dict(
+                            start=[pose.position.x, pose.position.y],
+                            orientation=pose.orientation.to_tuple(),
+                        )
                     marked = mark_column(photo, viewpoint, spot, info)
                 view = image(photo, ".jpg")
                 lag = round((frame.ts - scan_time) * 1000)

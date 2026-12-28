@@ -92,13 +92,13 @@ def test_a_tie_still_reports_both_directions_and_separates_lost_goals(tmp_path: 
             **row,
             change=row["changes"][0],
             rank=0,
-            scan=i,
+            scan=index,
             time=2,
             ahead=4,
             maps=["", ""],
-            times=[(2, i, 4)],
+            times=[(2, index, 4)],
         )
-        for i, row in enumerate(rows)
+        for index, row in enumerate(rows)
         if row["changes"]
     ]
     title = write(
@@ -241,13 +241,13 @@ def test_group_failed_trips_by_destination_not_by_obstacle() -> None:
         dict(
             changes=["lost"],
             recording="hall",
-            scan=i,
+            scan=index,
             time=1.0,
             ahead=8,
             new=dict(error=error),
             goal=[x, 1],
         )
-        for i, (x, error) in enumerate([(0, 1.2), (0.1, None), (2, 1), (2.2, 2)])
+        for index, (x, error) in enumerate([(0, 1.2), (0.1, None), (2, 1), (2.2, 2)])
     ]
     assert [place["scan"] for place in places(rows)] == [1, 3]
 
@@ -412,17 +412,29 @@ def test_empty_odometry_is_skippable(tmp_path: Path, module: str, name: str) -> 
         prepare(path, tmp_path / "inputs")
 
 
-def test_ring_uses_the_camera_pose_while_the_robot_turns(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "own",
+    [None, (0, 0, 0, 0, 0, 1, 0), (0, 0, 0, -0.5, -0.5, 0.5, 0.5)],
+    ids=["none", "the robot's", "the camera's"],
+)
+def test_ring_uses_where_the_robot_was_for_the_picture(
+    tmp_path: Path, own: tuple[float, ...] | None
+) -> None:
     pytest.importorskip("dimos.registry.unitree", reason="Go2 camera calibration is not installed")
     from dimos.memory.store.sqlite import SqliteStore
     from dimos.msgs.geometry_msgs.Pose import Pose
+    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.sensor_msgs.Image import Image
 
     path = tmp_path / "turn.db"
     with SqliteStore(path=path) as store:
         photo = Image.from_numpy(np.zeros((315, 560, 3), dtype=np.uint8))
-        store.stream("color_image", Image).append(photo, ts=1.1, pose=Pose(0, 0, 0, 0, 0, 1, 0))
-    # The spot is behind the scan pose but straight ahead in the selected photo.
+        pose = None if own is None else Pose(*own)
+        store.stream("color_image", Image).append(photo, ts=1.1, pose=pose)
+        odom = store.stream("odom", PoseStamped)
+        odom.append(PoseStamped(position=[0, 0, 0.3], orientation=[0, 0, 0, 1], ts=1.0), ts=1.0)
+        odom.append(PoseStamped(position=[0, 0, 0.3], orientation=[0, 0, 1, 0], ts=1.1), ts=1.1)
+    # The spot is behind the robot during the scan, but straight ahead in the picture.
     row = dict(
         scan=1,
         time=0,
@@ -466,10 +478,12 @@ def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
     with SqliteStore(path=path) as store:
         lidar = store.stream("lidar", PointCloud2)
         odom = store.stream("odom", PoseStamped)
-        for i in range(40):
-            ts = 100.0 + i / 10
+        for step in range(40):
+            ts = 100.0 + step / 10
             # Zero positions give the mapper no keyframes until after the first trip.
-            pose = PoseStamped(0, 0, 0, ts=ts) if i < 5 else PoseStamped(i / 10, 0, 0.3, ts=ts)
+            pose = (
+                PoseStamped(0, 0, 0, ts=ts) if step < 5 else PoseStamped(step / 10, 0, 0.3, ts=ts)
+            )
             odom.append(pose, ts=ts)
             lidar.append(PointCloud2.from_numpy(points, timestamp=ts), ts=ts)
 
