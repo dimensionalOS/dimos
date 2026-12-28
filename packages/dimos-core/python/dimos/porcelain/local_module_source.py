@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dimos.core.rpc_client import ModuleProxyProtocol
+from dimos.core.coordination.module_names import select, selecting_names
 from dimos.porcelain.module_handle import ModuleHandle
 from dimos.porcelain.module_source import ModuleSource
 from dimos.utils.logging_config import setup_logger
@@ -45,7 +45,7 @@ class LocalModuleSource(ModuleSource):
         self._coordinator = coordinator
 
     def list_module_names(self, timeout: float | None = None) -> list[str]:
-        return self._coordinator.list_module_names()
+        return selecting_names(self._coordinator.module_names())
 
     def list_module_descriptors(self) -> list[ModuleDescriptor]:
         return self._coordinator.list_modules()
@@ -53,28 +53,14 @@ class LocalModuleSource(ModuleSource):
     def list_stream_descriptors(self) -> list[StreamDescriptor]:
         return self._coordinator.list_streams()
 
-    def list_keyed_module_descriptors(self) -> list[tuple[ModuleDescriptor, str | None]]:
+    def list_keyed_module_descriptors(
+        self, timeout: float | None = None
+    ) -> list[tuple[ModuleDescriptor, str | None]]:
         return list(self._coordinator.list_modules(with_keys=True))
 
     def get_module(self, name: str) -> ModuleHandle:
-        if name in self._coordinator._deployed_modules:
-            return self._coordinator._deployed_modules[name]
-
-        matches: list[tuple[str, ModuleProxyProtocol]] = []
-        for instance_key, proxy in self._coordinator._deployed_modules.items():
-            cls = self._coordinator._instance_classes[instance_key]
-            if cls.__name__ == name:
-                matches.append((instance_key, proxy))
-
-        if len(matches) == 1:
-            return matches[0][1]
-        if len(matches) > 1:
-            instance_names = ", ".join(sorted(instance_key for instance_key, _ in matches))
-            raise ValueError(
-                f"Multiple instances of {name!r} are deployed "
-                f"({instance_names}); use the instance name."
-            )
-        raise KeyError(name)
+        proxies = list(self._coordinator._deployed_modules.values())
+        return proxies[select(name, self._coordinator.module_names())]
 
     def invalidate(self, name: str) -> None:
         return None

@@ -41,6 +41,7 @@ from dimos.core.coordination.blueprints import (
     transport_config_name,
 )
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
+from dimos.core.coordination.module_names import ModuleNames, select
 from dimos.core.coordination.worker_manager import WorkerManager
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig, global_config
@@ -489,13 +490,21 @@ class ModuleCoordinator(Resource):
         return names[0]
 
     def _key_of_name(self, name: str) -> str:
-        """``name`` if it is a key, else the key of the one module whose RPC address it is; anything else is refused."""
-        if name in self._deployed_modules:
-            return name
-        for key, proxy in self._deployed_modules.items():
-            if proxy.remote_name == name:
-                return key
-        raise ValueError(f"{name!r} is not deployed")
+        """The key of the running module ``name`` is the key or address of; see ``module_names.select``."""
+        keys = list(self._deployed_modules)
+        try:
+            return keys[select(name, self.module_names(), by_listed_name=False)]
+        except KeyError:
+            raise ValueError(f"{name!r} is not deployed") from None
+
+    def module_names(self) -> list[ModuleNames]:
+        """What each deployed module can be named by, in the order of ``list_modules``."""
+        return [
+            ModuleNames(
+                key, proxy.remote_name, proxy.instance_name, self._instance_classes[key].__name__
+            )
+            for key, proxy in self._deployed_modules.items()
+        ]
 
     def get_instance(self, module: type[ModuleBase] | str) -> ModuleProxy:
         if isinstance(module, str):

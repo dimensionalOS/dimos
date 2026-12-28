@@ -24,6 +24,7 @@ from typing import Any, TypeAlias, TypeVar, cast
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
 from dimos.core.coordination.module_coordinator import ModuleCoordinator, ModuleDescriptor
+from dimos.core.coordination.module_names import ModuleNames, select
 from dimos.core.global_config import global_config
 from dimos.core.introspection.module.info import (
     ModuleInfo,
@@ -284,7 +285,7 @@ class Dimos:
         """
         with self._lock:
             descriptors = self._require_source().list_stream_descriptors()
-        instance_name = None if module is None else self._module_instance_name(module)
+        instance_name = None if module is None else self._module_info(module).instance_name
         return [
             StreamInfo(
                 name=descriptor.name,
@@ -307,31 +308,25 @@ class Dimos:
         if module is None:
             return [rpc_info for module_info in modules for rpc_info in module_info.rpcs]
 
-        instance_name = self._module_instance_name(module)
-        for module_info in modules:
-            if module_info.instance_name == instance_name:
-                return module_info.rpcs
-        raise KeyError(instance_name)
+        return self._module_info(module, modules).rpcs
 
     def describe(self, target: DescribeTarget) -> ModuleInfo | RpcInfo:
         """Describe a module or RPC proxy, or a qualified ``module.rpc`` string."""
         if isinstance(target, (ModuleInfo, RpcInfo)):
             return target
         if isinstance(target, RpcCall):
-            return self._find_rpc(target.instance_name, target.rpc_name)
+            return self._find_rpc(target.remote_name, target.rpc_name)
         if not isinstance(target, str):
-            return self._find_module(self._module_instance_name(target))
+            return self._module_info(target)
 
         try:
-            proxy = self.get_module(target)
+            return self._module_info(target)
         except KeyError:
-            proxy = None
-        if proxy is not None:
-            return self._find_module(self._module_instance_name(proxy))
+            pass
 
         if "." in target:
             module_name, rpc_name = target.rsplit(".", 1)
-            return self._find_rpc(self._module_instance_name(module_name), rpc_name)
+            return self._find_rpc(module_name, rpc_name)
 
         matching_modules = sorted(
             {
@@ -345,21 +340,28 @@ class Dimos:
             raise ValueError(f"RPC name {target!r} is not qualified; use one of: {choices}")
         raise KeyError(target)
 
-    def _find_module(self, instance_name: str) -> ModuleInfo:
-        for module_info in self.list_modules():
-            if module_info.instance_name == instance_name:
-                return module_info
-        raise KeyError(instance_name)
+    def _module_info(
+        self, module: str | ModuleHandle, modules: list[ModuleInfo] | None = None
+    ) -> ModuleInfo:
+        """The running module a name (see ``module_names.select``) or a proxy (by its address) names."""
+        infos = self.list_modules() if modules is None else modules
+        name = module if isinstance(module, str) else module.remote_name
+        names = [
+            ModuleNames(
+                info.key,
+                info.address or "",
+                info.instance_name or info.name,
+                info.class_name or info.name,
+            )
+            for info in infos
+        ]
+        return infos[select(name, names)]
 
-    def _find_rpc(self, instance_name: str, rpc_name: str) -> RpcInfo:
-        for rpc_info in self.list_rpcs(instance_name):
+    def _find_rpc(self, module: str, rpc_name: str) -> RpcInfo:
+        for rpc_info in self._module_info(module).rpcs:
             if rpc_info.name == rpc_name:
                 return rpc_info
-        raise KeyError(f"{instance_name}.{rpc_name}")
-
-    def _module_instance_name(self, module: str | ModuleHandle) -> str:
-        proxy = self.get_module(module) if isinstance(module, str) else module
-        return proxy.instance_name
+        raise KeyError(f"{module}.{rpc_name}")
 
     def _require_source(self) -> ModuleSource:
         if self._source is None:
@@ -547,6 +549,7 @@ def _describe_module(descriptor: ModuleDescriptor, key: str | None = None) -> Mo
         rpcs=rpc_infos,
         instance_name=instance_name,
         key=key,
+        address=descriptor.rpc_name or descriptor.class_name,
         class_name=descriptor.class_name,
         qualified_path=descriptor.qualified_path,
         documentation=inspect.getdoc(module_class) if module_class is not None else None,

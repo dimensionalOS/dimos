@@ -407,10 +407,11 @@ class Live:
             raise RpcRaisedError(error) from error
 
     def _handle(self, module_id: str, module: dict[str, Any]) -> Any:
-        # porcelain takes a namespaced instance's key, or an un-namespaced one's class name
-        return self.app().get_module(
-            module_id.replace(":", "/") if ":" in module_id else module["class"]
-        )
+        # The id is the module's key; a coordinator too old to report keys is reached by the class instead.
+        try:
+            return self.app().get_module(module_id.replace(":", "/"))
+        except KeyError:
+            return self.app().get_module(module["class"])
 
     def config(self, module_id: str) -> dict[str, Any]:
         """The instance's config fields (its `get_config` RPC); a secret, or a field JSON can't carry, is readonly."""

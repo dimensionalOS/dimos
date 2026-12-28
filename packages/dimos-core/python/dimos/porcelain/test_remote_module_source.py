@@ -515,48 +515,34 @@ class _Coordinator:
         return answer
 
 
-def _source_over(coordinator: _Coordinator) -> RemoteModuleSource:
-    source = RemoteModuleSource.__new__(RemoteModuleSource)
-    source._timeout = 5.0
-    source._lock = threading.RLock()
-    source._closed = False
-    source._descriptors = None
-    source._shared_names = set()
-    source._lists_keys = True
-    source._coord = coordinator  # type: ignore[assignment]
-    return source
+def _source_over(coordinator: _Coordinator, mocker: Any) -> RemoteModuleSource:
+    # The real constructor, connected to the test's coordinator instead of one on the bus.
+    mocker.patch("dimos.porcelain.remote_module_source.adopt_workspace_pinned_domain")
+    mocker.patch(
+        "dimos.porcelain.remote_module_source.CoordinatorRPC.connect", return_value=coordinator
+    )
+    return RemoteModuleSource()
 
 
 ADDER = ModuleDescriptor("Adder", "m.Adder", [], "runs/x/modules/adder", "Adder")
 
 
-def test_an_older_coordinator_is_told_apart_by_its_reply_not_a_timeout() -> None:
+def test_an_older_coordinator_is_told_apart_by_its_reply_not_a_timeout(mocker) -> None:
     # It refuses with_keys at once, so the plain listing is used from then on.
     coordinator = _Coordinator(TypeError("unexpected keyword 'with_keys'"), [ADDER], [ADDER])
-    source = _source_over(coordinator)
+    source = _source_over(coordinator, mocker)
 
     assert source.list_keyed_module_descriptors() == [(ADDER, None)]
     assert source.list_keyed_module_descriptors() == [(ADDER, None)]
     assert coordinator.asked_with_keys == [True, False, False]
 
 
-def test_a_timeout_is_not_taken_for_an_older_coordinator() -> None:
+def test_a_timeout_is_not_taken_for_an_older_coordinator(mocker) -> None:
     # A slow board's timeout raises; the next listing asks for keys again.
     coordinator = _Coordinator(TimeoutError("slow"), [(ADDER, "adder")])
-    source = _source_over(coordinator)
+    source = _source_over(coordinator, mocker)
 
     with pytest.raises(TimeoutError):
         source.list_keyed_module_descriptors()
     assert source.list_keyed_module_descriptors() == [(ADDER, "adder")]
     assert coordinator.asked_with_keys == [True, True]
-
-
-def test_a_listed_name_two_modules_share_names_neither() -> None:
-    # An unnamed Camera and a Lidar named "Camera" are both listed as "Camera".
-    camera = ModuleDescriptor("Camera", "m.Camera", [], "runs/x/modules/Camera", "Camera")
-    lidar = ModuleDescriptor("Lidar", "m.Lidar", [], "runs/x/modules/lidar", "Camera")
-    source = _source_over(_Coordinator([(camera, "camera"), (lidar, "Camera")]))
-
-    source.list_keyed_module_descriptors()
-    with pytest.raises(ValueError, match="Multiple modules named 'Camera'"):
-        source._get_descriptor("Camera")

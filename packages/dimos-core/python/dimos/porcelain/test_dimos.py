@@ -18,7 +18,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
-import threading
 
 import pytest
 
@@ -33,7 +32,6 @@ from dimos.memory.module import MemoryModule
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.porcelain.dimos import Dimos, _resolve_target
-from dimos.porcelain.remote_module_source import RemoteModuleSource
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -406,20 +404,10 @@ def test_connected_run_by_name_adds_module(running_app, client):
     client.run("memory-module")
     assert "MemoryModule" in client._source.list_module_names()
     assert "MemoryModule" in running_app._source.list_module_names()
-    assert {module.instance_name for module in client.list_modules()} >= {
-        "StressTestModule",
-        "MemoryModule",
-    }
-    # A connected client learns each key from the coordinator too; it waits for the reply with no limit.
-    unlimited = Dimos()
-    unlimited._source = RemoteModuleSource(timeout=threading.TIMEOUT_MAX)
-    try:
-        assert {module.key for module in unlimited.list_modules()} >= {
-            "stresstestmodule",
-            "memorymodule",
-        }
-    finally:
-        unlimited.stop()
+    listed = client.list_modules()
+    assert {module.instance_name for module in listed} >= {"StressTestModule", "MemoryModule"}
+    # The same listing carries each module's key, so this asks for no reply the test didn't already need.
+    assert {module.key for module in listed} >= {"stresstestmodule", "memorymodule"}
 
 
 def test_connected_run_by_class_adds_module(client):

@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import STREAM_QUERY_TIMEOUT_S
+from dimos.core.coordination.module_names import ModuleNames, select
 from dimos.hosted.protocol import run_coordinator_rpc_name
 from dimos.utils.logging_config import setup_logger
 
@@ -105,32 +106,23 @@ class HostedRunCoordinator:
         self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
 
     def _fragment_of_name(self, name: str) -> tuple[CoordinatorRPC, str]:
-        """The fragment and key of the one module whose key or address is ``name``, as on a local coordinator."""
-        answers = [
-            (fragment, {key: descriptor.rpc_name for descriptor, key in keyed or []})
-            if keyed is not None
-            else (fragment, None)
-            for fragment, keyed in self._ask_each("list_modules", with_keys=True)
-        ]
-        silent = [fragment.name for fragment, keys in answers if keys is None]
+        """The fragment and key of the running module ``name`` is the key or address of; see ``module_names.select``."""
+        answers = self._ask_each("list_modules", with_keys=True)
+        silent = [fragment.name for fragment, keyed in answers if keyed is None]
         if silent:
             # A silent board may run a module of the same name, so "this one" and "one of two" can't be told apart.
             raise TimeoutError(f"Can't find {name!r}: {', '.join(silent)} did not answer")
-        # A key, else an address, as on a local coordinator; each names one module in a run.
-        for holders in (
-            [(fragment, key) for fragment, keys in answers for key in keys or {} if key == name],
-            [
-                (fragment, key)
-                for fragment, keys in answers
-                for key, address in (keys or {}).items()
-                if address == name
-            ],
-        ):
-            if len(holders) > 1:
-                raise ValueError(f"Multiple modules named {name!r} are deployed")
-            if holders:
-                return holders[0]
-        raise ValueError(f"{name!r} is not deployed")
+        held = [
+            (fragment, ModuleNames(key, module.rpc_name, module.display_name, module.class_name))
+            for fragment, keyed in answers
+            for module, key in keyed
+        ]
+        try:
+            fragment, names = held[select(name, [names for _, names in held], by_listed_name=False)]
+        except KeyError:
+            raise ValueError(f"{name!r} is not deployed") from None
+        assert names.key is not None
+        return fragment, names.key
 
     def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
         """The one fragment running ``class_name``; asked now, as a remembered map would go stale."""
