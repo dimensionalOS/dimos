@@ -46,6 +46,7 @@ logger = setup_logger()
 # Unseen floor can be a drop, and the robot takes a moment to stop.
 _UNSEEN_FLOOR_CLEARANCE = 0.4  # Meters.
 _NEARBY = 2.0  # Meters.
+_BLIND_SPOT = 0.6  # Meters around the robot.
 
 
 class _GoalStatus(NamedTuple):
@@ -522,14 +523,18 @@ class GlobalPlanner(Resource):
         if to_unseen[on_it].min() >= _UNSEEN_FLOOR_CLEARANCE:
             return usual
         far = ndimage.distance_transform_edt(~on_it) * costmap.resolution > _NEARBY
+        robot = costmap.world_to_grid(robot_pos)
+        rows, columns = np.ogrid[: costmap.height, : costmap.width]
+        from_robot = np.hypot(rows - robot.y, columns - robot.x) * costmap.resolution
 
         # First look near the usual way, or else it could be a detour through the whole
-        # building. Then rather take that detour than go closer. Only cross unseen floor if
-        # there's no way around, for example because the robot starts on it.
+        # building. Then rather take that detour than go closer. The robot can start on unseen
+        # floor, in the lidar's blind spot. Only cross any other if there's no way around it.
         for clearance, blocked in (
             (_UNSEEN_FLOOR_CLEARANCE, far),
             (_UNSEEN_FLOOR_CLEARANCE, False),
             (costmap.resolution, False),
+            (0.0, unseen & (from_robot > _BLIND_SPOT)),
             (0.0, False),
         ):
             grid = costmap.grid.copy()

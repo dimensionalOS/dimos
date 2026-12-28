@@ -116,6 +116,7 @@ def planner() -> Iterator[GlobalPlanner]:
         pytest.param(3, True, 1.0, 1.0, 0.4, id="other-way"),
         pytest.param(3, True, 1.0, 0.2, 0.4, id="goal-by-the-edge"),
         pytest.param(11, True, 0.5, 0.5, 0.4, id="long-other-way"),
+        pytest.param(6, True, 0.2, 0.5, 0.4, id="starts-by-the-edge"),
         pytest.param(3, False, 1.0, 1.0, 0.2, id="only-way"),
     ],
 )
@@ -143,22 +144,28 @@ def _add_blind_spot(grid: NDArray[np.int8], row: int, column: int, radius: float
 
 
 @pytest.mark.parametrize(
-    ("width", "radius", "distance"),
-    [(10, 0, 0.1), (10, 6, 0.1), (6, 0, 0.0), (6, 10, 0.0)],
-    ids=["all-seen", "blind-spot", "narrower", "narrower-blind-spot"],
+    ("width", "radius", "start", "distance"),
+    [
+        pytest.param(10, 0, 70, 0.1, id="all-seen"),
+        pytest.param(10, 6, 70, 0.1, id="blind-spot"),
+        pytest.param(6, 0, 70, 0.0, id="narrower"),
+        pytest.param(6, 10, 70, 0.0, id="narrower-blind-spot"),
+        pytest.param(8, 6, 33, 0.0, id="blind-spot-by-the-corner"),
+    ],
 )
 def test_goes_around_the_corner_of_unseen_floor_in_a_narrow_strip(
-    planner: GlobalPlanner, width: int, radius: int, distance: float
+    planner: GlobalPlanner, width: int, radius: int, start: int, distance: float
 ) -> None:
     grid = np.full((80, 80), CostValues.OCCUPIED, dtype=np.int8)
     grid[20:, 30 : 30 + width] = CostValues.FREE  # Two strips meet at the corner.
     grid[20 : 20 + width, 30:] = CostValues.FREE
     grid[20 + width :, 30 + width :] = CostValues.UNKNOWN
-    _add_blind_spot(grid, 70, 34, radius)
+    _add_blind_spot(grid, start, 34, radius)
     planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
     x, y = 1.5 + 0.05 * width, 1 + 0.05 * width  # The corner.
+    robot = Vector3(1.725, 0.05 * (start + 0.5), 0)
 
-    path = planner._find_wide_path(Vector3(3.525, 1.225, 0), Vector3(1.725, 3.525, 0))
+    path = planner._find_wide_path(Vector3(3.525, 1.225, 0), robot)
 
     assert path is not None
     on_the_way = [pose for pose in path.poses if pose.y < 3]
@@ -302,6 +309,41 @@ def test_unseen_floor_farther_away_does_not_change_the_way(planner: GlobalPlanne
         assert path is not None
         ways.append([(pose.x, pose.y) for pose in path.poses])
     assert ways[0] == ways[1]
+
+
+@pytest.mark.parametrize("radius", [0, 6, 8, 11])
+def test_leaves_the_blind_spot_without_crossing_another_opening(
+    planner: GlobalPlanner, radius: int
+) -> None:
+    grid = np.zeros((149, 70), dtype=np.int8)
+    grid[[0, -1]] = grid[:, [0, -1]] = CostValues.OCCUPIED
+    grid[38:120, 29:41] = CostValues.OCCUPIED  # The way around this is 11 m long.
+    grid[1:38, 29:41] = CostValues.UNKNOWN
+    opening = grid == CostValues.UNKNOWN
+    for column in (6, 21, 46, 61):  # Small gaps make the way around more expensive.
+        for row in range(43, 118, 12):
+            grid[row : row + 3, column : column + 3] = CostValues.UNKNOWN
+    _add_blind_spot(grid, 20, 14, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(2.775, 1.025, 0), Vector3(0.725, 1.025, 0))
+
+    assert path is not None
+    assert not any(opening[round(pose.y / 0.05), round(pose.x / 0.05)] for pose in path.poses)
+
+
+def test_crosses_unseen_floor_where_it_is_narrowest(planner: GlobalPlanner) -> None:
+    grid = np.zeros((50, 93), dtype=np.int8)
+    grid[[0, -1]] = grid[:, [0, -1]] = CostValues.OCCUPIED
+    grid[11:39, 1:-1] = CostValues.UNKNOWN  # 1.4 m from side to side, without a way around.
+    grid[11:20, 65:-1] = grid[30:39, 65:-1] = CostValues.FREE  # 0.5 m at the other end.
+    planner.handle_global_costmap(OccupancyGrid(grid=grid.copy(), resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(0.625, 2.175, 0), Vector3(0.625, 0.325, 0))
+
+    assert path is not None
+    cells = [(round(pose.y / 0.05), round(pose.x / 0.05)) for pose in path.poses]
+    assert sum(grid[cell] == CostValues.UNKNOWN for cell in cells) < 15
 
 
 def test_still_finds_a_way_to_unseen_floor(planner: GlobalPlanner) -> None:
