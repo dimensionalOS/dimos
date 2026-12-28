@@ -23,6 +23,7 @@ from importlib.resources import files
 import json
 from math import dist
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
@@ -31,6 +32,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.stream import Stream
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.navigation.bench.recording_data import HORIZONS, Float
 from dimos.navigation.bench.recording_worker import SHIFTS
@@ -68,9 +70,11 @@ def measure(path: Float, goal: Float, solid: Float) -> Route:
     fraction = np.clip(np.einsum("ijk,jk->ij", offset, delta) / length2, 0, 1)
     offset -= fraction[:, :, None] * delta
     squared = np.einsum("ijk,ijk->ij", offset, offset).min(axis=1)
-    j = squared.argmin()
-    distance = float(np.sqrt(squared[j]))
-    return Route("close" if distance < RADIUS else "clear", distance, solid[j].tolist(), error)
+    nearest = squared.argmin()
+    distance = float(np.sqrt(squared[nearest]))
+    return Route(
+        "close" if distance < RADIUS else "clear", distance, solid[nearest].tolist(), error
+    )
 
 
 def changes(base: Route, new: Route) -> list[str]:
@@ -90,39 +94,42 @@ def score(folder: Path, base: Path, new: Path) -> list[dict[str, Any]]:
     with np.load(folder / "frames.npz") as frames, np.load(folder / "evidence.npz") as evidence:
         ts, goals, poses = frames["ts"], frames["goals"], frames["poses"]
         for key in evidence.files:
-            i = int(key)
+            if key == "allow_pickle":  # NumPy before 2.2 saves this keyword as an array.
+                continue
+            scan = int(key)
             solid = evidence[key]
             with np.load(base / f"{key}.npz") as left, np.load(new / f"{key}.npz") as right:
                 map_changed = any(
-                    not np.array_equal(left[name], right[name])
+                    not np.array_equal(left.get(name), right.get(name))
                     for name in ("grid", "resolution", "origin")
                 )
-                for k, seconds in enumerate(HORIZONS):
-                    goal = goals[i, k]
+                for horizon, seconds in enumerate(HORIZONS):
+                    goal = goals[scan, horizon]
                     if not np.isfinite(goal).all():
                         continue
-                    old_path, new_path = left[str(k)], right[str(k)]
-                    a, b = measure(old_path, goal, solid), measure(new_path, goal, solid)
-                    events = changes(a, b)
+                    old_path, new_path = left[str(horizon)], right[str(horizon)]
+                    before = measure(old_path, goal, solid)
+                    after = measure(new_path, goal, solid)
+                    events = changes(before, after)
                     shifts = [
-                        changes(a, measure(left[f"shift{j}_{k}"], goal, solid))
-                        for j in range(1, len(SHIFTS) + 1)
+                        changes(before, measure(left[f"shift{shift}_{horizon}"], goal, solid))
+                        for shift in range(1, len(SHIFTS) + 1)
                     ]
                     rows.append(
                         dict(
                             recording=folder.name,
-                            scan=i + 1,
-                            ts=float(ts[i]),
-                            time=float(ts[i] - ts[0]),
+                            scan=scan + 1,
+                            ts=float(ts[scan]),
+                            time=float(ts[scan] - ts[0]),
                             ahead=seconds,
-                            start=poses[i, :2].tolist(),
+                            start=poses[scan, :2].tolist(),
                             goal=goal.tolist(),
-                            orientation=poses[i, 3:].tolist(),
-                            base=asdict(a),
-                            new=asdict(b),
+                            orientation=poses[scan, 3:].tolist(),
+                            base=asdict(before),
+                            new=asdict(after),
                             change=events[0] if events else "",
                             changes=events,
-                            newly_close_to_unreached="worse" in events and not a.reached,
+                            newly_close_to_unreached="worse" in events and not before.reached,
                             changed=map_changed or not np.array_equal(old_path, new_path),
                             shifts=shifts,
                             columns=len(solid),
@@ -151,24 +158,27 @@ def maps(left: Path, right: Path, row: dict[str, Any], spot: list[float] | None)
     key = str(HORIZONS.index(row["ahead"]))
     start, goal = np.array(row["start"]), np.array(row["goal"])
     views = []
-    with np.load(left / filename) as a, np.load(right / filename) as b:
-        xy = np.vstack((start, goal, a[key], b[key]))
+    with np.load(left / filename) as before, np.load(right / filename) as after:
+        xy = np.vstack((start, goal, before[key], after[key]))
         center = (xy.min(0) + xy.max(0)) / 2
         scale = 480 / max(3.0, np.ptp(xy, axis=0).max() + 1.0)
 
         def pixels(points: Float) -> NDArray[np.int32]:
-            return np.rint((points - center) * [scale, -scale] + [240, 240]).astype(np.int32)
+            return np.asarray(np.rint((points - center) * [scale, -scale] + 240), dtype=np.int32)
 
-        for grid in a, b:
-            cost = grid["grid"]
-            gray = np.where(cost < 0, 195, 253 - 2.15 * cost).astype(np.uint8)
-            origin = pixels(grid["origin"])
-            ratio = grid["resolution"] * scale
-            matrix = np.array([[ratio, 0, origin[0]], [0, -ratio, origin[1]]])
-            canvas = cv2.cvtColor(
-                cv2.warpAffine(gray, matrix, (480, 480), flags=cv2.INTER_NEAREST, borderValue=195),
-                cv2.COLOR_GRAY2BGR,
-            )
+        for grid in before, after:
+            if "grid" in grid:
+                cost = grid["grid"]
+                gray = np.where(cost < 0, 195, 253 - 2.15 * cost).astype(np.uint8)
+                origin = pixels(grid["origin"])
+                ratio = grid["resolution"] * scale
+                matrix = np.array([[ratio, 0, origin[0]], [0, -ratio, origin[1]]])
+                background = cv2.warpAffine(
+                    gray, matrix, (480, 480), flags=cv2.INTER_NEAREST, borderValue=195
+                )
+            else:
+                background = np.full((480, 480), 195, dtype=np.uint8)
+            canvas = np.asarray(cv2.cvtColor(background, cv2.COLOR_GRAY2BGR), dtype=np.uint8)
             path = pixels(grid[key])
             blue = (197, 104, 0)
             if len(path):
@@ -222,10 +232,10 @@ def places(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             examples.append(dict(row, change=change, where=where, rank=rank))
 
     groups: list[dict[str, Any]] = []
-    for example in sorted(examples, key=lambda r: (r["rank"], r["scan"], r["ahead"])):
+    for example in sorted(examples, key=lambda row: (row["rank"], row["scan"], row["ahead"])):
         matches = [
-            (dist(example["where"], group["where"]), i)
-            for i, group in enumerate(groups)
+            (dist(example["where"], group["where"]), index)
+            for index, group in enumerate(groups)
             if group["recording"] == example["recording"] and group["change"] == example["change"]
         ]
         distance, index = min(matches, default=(float("inf"), -1))
@@ -248,17 +258,19 @@ def illustrate(
         return []
     store = SqliteStore(path=path, immutable=True)
     try:
-        camera = store.stream("color_image") if "color_image" in store.list_streams() else None
+        camera: Stream[Any] | None = (
+            store.stream("color_image") if "color_image" in store.list_streams() else None
+        )
         calibration = files("dimos.robot.unitree.go2").joinpath("front_camera_720.yaml")
         info = CameraInfo.from_yaml(str(calibration))
         cards = []
         for row in changed:
-            t = row["ts"]
+            scan_time = row["ts"]
             frame = None
             if camera is not None:
                 frame = min(
-                    camera.at(t, tolerance=0.12),
-                    key=lambda sample: abs(sample.ts - t),
+                    camera.at(scan_time, tolerance=0.12),
+                    key=lambda sample: abs(sample.ts - scan_time),
                     default=None,
                 )
             side = row["new"] if row["change"] in {"worse", "gained"} else row["base"]
@@ -266,15 +278,18 @@ def illustrate(
             view, lag, marked = None, None, False
             if frame is not None:
                 raw = frame.data.to_opencv()
-                photo = cv2.resize(
+                resized = cv2.resize(
                     raw,
                     (560, round(560 * raw.shape[0] / raw.shape[1])),
                     interpolation=cv2.INTER_AREA,
                 )
+                photo = np.asarray(resized, dtype=np.uint8)
                 if spot:
-                    marked = mark_column(photo, row, spot, info)
+                    pose = frame.pose_tuple
+                    viewpoint = dict(start=pose[:2], orientation=pose[3:]) if pose else row
+                    marked = mark_column(photo, viewpoint, spot, info)
                 view = image(photo, ".jpg")
-                lag = round((frame.ts - t) * 1000)
+                lag = round((frame.ts - scan_time) * 1000)
             cards.append(
                 dict(
                     **row,
@@ -295,12 +310,12 @@ def counts(rows: list[dict[str, Any]]) -> Counter[str]:
     result["cases"] = len(rows)
     for row in rows:
         result.update(row["changes"] or ["unchanged"])
-        a, b = row["base"]["outcome"], row["new"]["outcome"]
-        result["checked"] += b in ("clear", "close")
-        result["no_path"] += b == "no route"
-        result["no_evidence"] += b == "no evidence"
-        result["base"] += a == "close"
-        result["new"] += b == "close"
+        outcome = row["new"]["outcome"]
+        result["checked"] += outcome in ("clear", "close")
+        result["no_path"] += outcome == "no route"
+        result["no_evidence"] += outcome == "no evidence"
+        result["base"] += row["base"]["outcome"] == "close"
+        result["new"] += outcome == "close"
         result["unreached"] += row["newly_close_to_unreached"]
     return result
 
@@ -341,16 +356,16 @@ def write(
     total = counts(rows)
     spots = Counter(worse=0, better=0, lost=0, gained=0)
     spots.update(card["change"] for card in cards)
-    title = headline(total, spots, any(r.get("changed") for r in rows))
+    title = headline(total, spots, any(row.get("changed") for row in rows))
     noise = [
         dict(
             dx=dx,
             dy=dy,
-            **Counter(event for r in rows for event in r["shifts"][j] or ["unchanged"]),
+            **Counter(event for row in rows for event in row["shifts"][shift] or ["unchanged"]),
         )
-        for j, (dx, dy) in enumerate(SHIFTS)
+        for shift, (dx, dy) in enumerate(SHIFTS)
     ]
-    table = {name: counts([r for r in rows if r["recording"] == name]) for name in repairs}
+    table = {name: counts([row for row in rows if row["recording"] == name]) for name in repairs}
     env = Environment(loader=FileSystemLoader(Path(__file__).parent), autoescape=True)
     page = env.get_template("recording_template.html").render(
         recordings=table,
@@ -362,25 +377,31 @@ def write(
         spots=spots,
         noise=noise,
         repairs=repairs,
-        cards=sorted(cards, key=lambda c: (c["rank"], c["recording"], c["scan"], c["ahead"])),
+        cards=sorted(
+            cards, key=lambda card: (card["rank"], card["recording"], card["scan"], card["ahead"])
+        ),
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(page, encoding="utf-8")
-    out.with_suffix(".json").write_text(
-        json.dumps(
-            dict(
-                title=title,
-                labels=labels,
-                repairs=repairs,
-                total=total,
-                places=spots,
-                noise=noise,
-                cases=rows,
-                skipped=skipped,
-                untested=untested,
-            ),
-            allow_nan=False,
+    payload = json.dumps(
+        dict(
+            title=title,
+            labels=labels,
+            repairs=repairs,
+            total=total,
+            places=spots,
+            noise=noise,
+            cases=rows,
+            skipped=skipped,
+            untested=untested,
         ),
-        encoding="utf-8",
+        allow_nan=False,
     )
+    # Stage both files privately. Only replace the page once its data is in place.
+    with TemporaryDirectory(dir=out.parent) as tmp:
+        html, data = Path(tmp) / "report.html", Path(tmp) / "report.json"
+        for path, contents in ((html, page), (data, payload)):
+            path.write_text(contents, encoding="utf-8")
+            path.chmod(0o600)
+        data.replace(out.with_suffix(".json"))
+        html.replace(out)
     return title

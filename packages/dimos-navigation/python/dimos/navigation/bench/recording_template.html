@@ -44,7 +44,7 @@ article summary { font-weight: 600; color: var(--series); }
 <div class="note">Before <code>{{ labels[0] }}</code> &nbsp; &rarr; &nbsp; After <code>{{ labels[1] }}</code> &nbsp; &middot; &nbsp; Unchecked after the change &nbsp; {{ total.no_path }} without a path, {{ total.no_evidence }} without enough lidar evidence.</div>
 {% if skipped %}<p class="lost">Skipped because there were no usable later destinations &mdash; {{ skipped|join(", ") }}</p>{% endif %}
 <p><b>A clean result doesn't prove that a change is safe.</b> We only try places the robot went. In an earlier check with four look-ahead times, we found 1 of 19 known risky spots at the right moment.</p>
-<p>We replay only the map, costmap and global planner configured by <code>unitree-go2</code>. Live callbacks, other robot setups and motion control are outside this test.</p>
+<p>We replay only the map, costmap and global planner configured by <code>unitree-go2</code>. Each map starts empty, even when <code>map_file</code> is set. Live callbacks, other robot setups and motion control are outside this test.</p>
 {% if untested %}
 <details><summary><b>Not part of this test:</b> {{ number(untested|length, 'changed file') }} neither worker imported</summary>
 <ul>{% for file in untested %}<li><code>{{ file }}</code></li>{% endfor %}</ul>
@@ -58,7 +58,7 @@ With unchanged code, {{ noise[0].get("worse", 0) }} new near misses and {{ noise
 <nav>{% for k, label in groups %}{% if total[k] %}<a class="{{ k }}" href="#{{ k }}">{{ label }} &middot; {{ number(spots[k], 'place') }}</a>{% endif %}{% endfor %}</nav>
 </header>
 <div class="scroll"><table>
-<thead><tr><th>Recording</th><th>Trips</th><th>Checked</th><th>Close before</th><th>Close after</th><th class="worse">New near misses</th><th class="better">No longer close</th><th>Lost</th><th>Gained</th></tr></thead>
+<thead><tr><th data-type="text">Recording</th><th>Trips</th><th>Checked</th><th>Close before</th><th>Close after</th><th class="worse">New near misses</th><th class="better">No longer close</th><th>Lost</th><th>Gained</th></tr></thead>
 <tbody>{% for name,r in recordings.items() %}<tr><td>{{ name }}</td>
 {% for k in ['cases','checked','base','new','worse','better','lost','gained'] %}<td class="{{ k }}">{{ r[k] }}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div>

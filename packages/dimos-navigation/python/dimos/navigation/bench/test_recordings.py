@@ -33,6 +33,7 @@ from dimos.navigation.bench.recording_report import (
     changes,
     counts,
     headline,
+    illustrate,
     measure,
     places,
     score,
@@ -73,13 +74,13 @@ def test_a_tie_still_reports_both_directions_and_separates_lost_goals(tmp_path: 
     rows = [
         dict(
             recording="hall",
-            base=asdict(a),
-            new=asdict(b),
-            changes=changes(a, b),
+            base=asdict(old),
+            new=asdict(new),
+            changes=changes(old, new),
             newly_close_to_unreached=False,
             shifts=[["worse"]],
         )
-        for a, b in ((close, clear), (clear, close), (close, missing), (clear, clear))
+        for old, new in ((close, clear), (clear, close), (close, missing), (clear, clear))
     ]
     page = tmp_path / "report.html"
     cards = [
@@ -111,6 +112,8 @@ def test_a_tie_still_reports_both_directions_and_separates_lost_goals(tmp_path: 
     assert "4 new near misses" in page.read_text()
     assert "a&lt;b&gt;.py" in page.read_text()
     assert "still.db" in page.read_text()
+    assert 'data-type="text">Recording' in page.read_text()
+    assert "map_file" in page.read_text()
     visible = re.sub("<[^>]*>", " ", page.read_text().lower().split("<header")[-1])
     assert not re.search(r"\b(baseline|off target|paired|columns)\b", visible)
     total = json.loads(page.with_suffix(".json").read_text())["total"]
@@ -156,6 +159,27 @@ def test_a_failed_comparison_leaves_the_dirty_checkout_in_place(
                 raise KeyboardInterrupt
     assert not base.exists()
     assert path.read_text() == "new"
+    with pytest.raises(ValueError, match="changed"):
+        with checkout(None, tmp_path / "unused"):
+            path.write_text("changed again")
+    assert path.read_text() == "changed again"
+
+
+def test_write_preserves_html_on_json_failure_and_replaces_both_files_privately(
+    tmp_path: Path,
+) -> None:
+    page = tmp_path / "report.html"
+    page.write_text("previous")
+    page.chmod(0o644)
+    sidecar = page.with_suffix(".json")
+    sidecar.mkdir()
+    with pytest.raises(OSError):
+        write(page, ("old", "new"), [], [], {})
+    assert page.read_text() == "previous"
+    sidecar.rmdir()
+    write(page, ("old", "new"), [], [], {})
+    assert page.stat().st_mode & 0o077 == 0
+    assert page.with_suffix(".json").stat().st_mode & 0o077 == 0
 
 
 def test_recordings_needs_local_files_but_no_simulator(tmp_path: Path, uninstall) -> None:
@@ -204,7 +228,7 @@ def test_each_place_stays_near_the_worst_example_in_its_recording() -> None:
     ]
     groups = places(rows)
     assert groups == places(list(reversed(rows)))
-    assert [g["scan"] for g in groups] == [25, 20, 35]
+    assert [group["scan"] for group in groups] == [25, 20, 35]
     assert groups[0]["times"] == [(1.5, 15, 4), (2.5, 25, 4)]
 
 
@@ -221,7 +245,7 @@ def test_group_failed_trips_by_destination_not_by_obstacle() -> None:
         )
         for i, (x, error) in enumerate([(0, 1.2), (0.1, None), (2, 1), (2.2, 2)])
     ]
-    assert [g["scan"] for g in places(rows)] == [1, 3]
+    assert [place["scan"] for place in places(rows)] == [1, 3]
 
 
 def test_map_shift_leaves_the_unshifted_map_intact() -> None:
@@ -267,6 +291,11 @@ def test_identical_counts_can_hide_a_changed_map_or_route(tmp_path: Path) -> Non
         assert case["change"] == ""
         assert case["shifts"] == [["worse"]]
 
+    # Only the candidate is still waiting for its first costmap.
+    np.savez(right / "0", **{"0": np.empty((0, 2))})
+    (case,) = score(tmp_path, left, right)
+    assert case["changed"] and case["changes"] == ["lost"]
+
 
 def test_one_trip_can_have_both_a_new_near_miss_and_a_lost_goal(tmp_path: Path) -> None:
     goals = np.full((1, len(HORIZONS), 2), np.nan)
@@ -282,11 +311,11 @@ def test_one_trip_can_have_both_a_new_near_miss_and_a_lost_goal(tmp_path: Path) 
     np.savez(right / "0", **grid, **{"0": [[0, 0], [1.2, 0]], "1": [[0, 0], [3, 0]]})
     np.savez(tmp_path / "evidence", **{"0": [[1, 0.1, 5, 5]]})
     cases = score(tmp_path, left, right)
-    assert [c["changes"] for c in cases] == [["worse", "lost"], ["worse", "gained"]]
+    assert [case["changes"] for case in cases] == [["worse", "lost"], ["worse", "gained"]]
     total = counts(cases)
     assert total["worse"] == total["checked"] == 2
     assert total["unreached"] == total["lost"] == total["gained"] == 1
-    assert {c["change"]: len(c["times"]) for c in places(cases)} == {
+    assert {place["change"]: len(place["times"]) for place in places(cases)} == {
         "worse": 2,
         "lost": 1,
         "gained": 1,
@@ -357,8 +386,66 @@ def test_untracked_files_are_also_checked_for_imports(
     assert changed_files("main", "HEAD") == set()
 
 
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [
+        ("dimos.msgs.geometry_msgs.PoseStamped", "PoseStamped"),
+        # What older Go2 recordings contain.
+        ("dimos.robot.unitree.type.odometry", "Odometry"),
+    ],
+)
+def test_empty_odometry_is_skippable(tmp_path: Path, module: str, name: str) -> None:
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+    from dimos.navigation.bench.recording_data import NoDestinationsError, prepare
+
+    odometry = getattr(pytest.importorskip(module), name)
+    path = tmp_path / "empty.db"
+    with SqliteStore(path=path) as store:
+        store.stream("lidar", PointCloud2)
+        store.stream("odom", odometry)
+    with pytest.raises(NoDestinationsError, match="empty.db.*odom"):
+        prepare(path, tmp_path / "inputs")
+
+
+def test_ring_uses_the_camera_pose_while_the_robot_turns(tmp_path: Path) -> None:
+    pytest.importorskip("dimos.registry.unitree", reason="Go2 camera calibration is not installed")
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.msgs.geometry_msgs.Pose import Pose
+    from dimos.msgs.sensor_msgs.Image import Image
+
+    path = tmp_path / "turn.db"
+    with SqliteStore(path=path) as store:
+        photo = Image.from_numpy(np.zeros((315, 560, 3), dtype=np.uint8))
+        store.stream("color_image", Image).append(photo, ts=1.1, pose=Pose(0, 0, 0, 0, 0, 1, 0))
+    # The spot is behind the scan pose but straight ahead in the selected photo.
+    row = dict(
+        scan=1,
+        time=0,
+        ts=1.0,
+        ahead=1,
+        start=[0, 0],
+        goal=[1, 0],
+        orientation=[0, 0, 0, 1],
+        changes=["worse"],
+        new=dict(outcome="close", clearance=0.1, column=[-1, 0, 5, 5]),
+    )
+    before = tmp_path / "before"
+    before.mkdir()
+    np.savez(before / "0", **{"0": np.empty((0, 2))})  # No costmap yet.
+    np.savez(tmp_path / "0", grid=[[0]], origin=[0, 0], resolution=0.05, **{"0": [[0, 0], [-1, 0]]})
+    (card,) = illustrate(path, [row], before, tmp_path)
+    assert card["lag"] == 100 and card["marked"]
+    assert len(card["maps"]) == 2
+
+
 def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
+    from importlib.util import find_spec
     import os
+
+    pytest.importorskip("dimos.registry.unitree", reason="dimos-unitree is not installed")
+    if find_spec("unitree_webrtc_connect") is None or find_spec("sounddevice") is None:
+        pytest.skip("Go2 WebRTC dependencies are missing")
 
     from dimos.memory.store.sqlite import SqliteStore
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -377,7 +464,9 @@ def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
         odom = store.stream("odom", PoseStamped)
         for i in range(40):
             ts = 100.0 + i / 10
-            odom.append(PoseStamped(i / 10, 0, 0.3, ts=ts), ts=ts)
+            # Zero positions give the mapper no keyframes until after the first trip.
+            pose = PoseStamped(0, 0, 0, ts=ts) if i < 5 else PoseStamped(i / 10, 0, 0.3, ts=ts)
+            odom.append(pose, ts=ts)
             lidar.append(PointCloud2.from_numpy(points, timestamp=ts), ts=ts)
 
     data = tmp_path / "hall"
@@ -386,10 +475,16 @@ def test_replay_a_synthetic_recording_in_a_real_worker(tmp_path: Path) -> None:
     # Use the installed search extension. No second checkout or build is needed here.
     native = Path(min_cost_astar_ext.__file__).resolve().parents[4]
     paths = [native, *sorted((root / "packages").glob("*/python"))]
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)), CUDA_VISIBLE_DEVICES="")
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join(map(str, paths)),
+        CUDA_VISIBLE_DEVICES="",
+        LCM_DEFAULT_URL="memq://",
+    )
     out = tmp_path / "result"
     run_worker(path, data, out, -1, root, env, True)
     cases = score(data, out / "hall", out / "hall")
+    assert cases[0]["scan"] == 5 and cases[0]["base"]["outcome"] == "no route"
     assert any(row["new"]["clearance"] is not None for row in cases)
     assert all(not row["changed"] for row in cases)
     assert not list(tmp_path.glob("hall.db-*"))

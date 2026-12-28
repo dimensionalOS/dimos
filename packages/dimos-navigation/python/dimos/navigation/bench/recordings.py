@@ -73,8 +73,18 @@ def checkout(revision: str | None, folder: Path) -> Iterator[tuple[Path, str]]:
     sha = resolve(revision or "HEAD")
     root = Path(git("rev-parse", "--show-toplevel"))
     if revision is None:
-        dirty = " (dirty)" if git("status", "--porcelain") else ""
+
+        def edits() -> dict[str, int | None]:
+            return {
+                name: path.lstat().st_mtime_ns if (path := root / name).exists() else None
+                for name in changed_files("HEAD", None)
+            }
+
+        initial = edits()
+        dirty = " (dirty)" if initial else ""
         yield root, f"checkout {sha[:10]}{dirty}"
+        if resolve("HEAD") != sha or edits() != initial:
+            raise ValueError("The checkout changed during replay. Run again or use --new REF.")
         return
     # A detached source snapshot leaves no worktree registered, even after SIGKILL.
     with TemporaryDirectory(dir=folder.parent, prefix=folder.name) as tmp:
@@ -220,14 +230,14 @@ def compare(files: list[Path], baseline: str, new: str | None, out: Path) -> str
                     left, right = Path(job) / "before", Path(job) / "after"
                     run_worker(path, data, left, cpu, base[0], before, True)
                     run_worker(path, data, right, cpu, candidate[0], after, False)
-                    a, b = left / path.stem, right / path.stem
-                    for folder in (a, b):
+                    old, current = left / path.stem, right / path.stem
+                    for folder in (old, current):
                         untested.difference_update(
                             json.loads((folder / "imports.json").read_text())
                         )
-                    cases = score(data, a, b)
+                    cases = score(data, old, current)
                     rows.extend(cases)
-                    cards.extend(illustrate(path, cases, a, b))
+                    cards.extend(illustrate(path, cases, old, current))
     return write(
         out,
         (base[1], candidate[1]),

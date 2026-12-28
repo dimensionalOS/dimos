@@ -76,7 +76,7 @@ addEventListener("DOMContentLoaded", () => {
     const up = table.dataset.sorted !== String(index);
     table.dataset.sorted = up ? String(index) : "";
     const key = r => r.cells[index].dataset.sort ?? r.cells[index].textContent.trim();
-    const numeric = [...body.rows].every(r => key(r) === "" || !isNaN(parseFloat(key(r))));
+    const numeric = th.dataset.type !== "text" && [...body.rows].every(r => key(r) === "" || !isNaN(parseFloat(key(r))));
     [...body.rows].sort((a, b) => {
       const [x, y] = numeric ? [parseFloat(key(a)), parseFloat(key(b))] : [key(a), key(b)];
       const lt = (x !== x) ? 1 : (y !== y) ? -1 : x < y ? -1 : x > y ? 1 : 0;

@@ -430,11 +430,11 @@ def recordings_command(
     from dimos.navigation.bench.recordings import compare
 
     files = sorted(
-        {p.resolve() for arg in inputs for p in (arg.glob("*.db") if arg.is_dir() else [arg])}
+        {file.resolve() for arg in inputs for file in (arg.glob("*.db") if arg.is_dir() else [arg])}
     )
-    if not files or any(p.suffix != ".db" or not p.is_file() for p in files):
+    if not files or any(file.suffix != ".db" or not file.is_file() for file in files):
         raise typer.BadParameter("Expected local Go2 .db files")
-    if len({p.stem for p in files}) != len(files):
+    if len({file.stem for file in files}) != len(files):
         raise typer.BadParameter("Recordings must have distinct names")
     page = (out or STATE_DIR / "nav-bench" / "recordings.html").resolve()
     if page.suffix != ".html":

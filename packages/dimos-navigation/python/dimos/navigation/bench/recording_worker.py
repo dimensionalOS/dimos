@@ -50,7 +50,7 @@ def _route(
     path = planner._calculate_path(target, start)
     if path is None or isinstance(path, str):
         return []
-    return [(p.x, p.y) for p in path.poses]
+    return [(pose.x, pose.y) for pose in path.poses]
 
 
 def plans(
@@ -61,10 +61,10 @@ def plans(
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
     routes = {}
-    for k in np.flatnonzero(np.isfinite(goals).all(axis=1)):
-        for j, planner in enumerate(planners):
-            target = PoseStamped(*goals[k].tolist(), 0.0, ts=start.ts)
-            key = str(k) if j == 0 else f"shift{j}_{k}"
+    for horizon in np.flatnonzero(np.isfinite(goals).all(axis=1)):
+        for shift, planner in enumerate(planners):
+            target = PoseStamped(*goals[horizon].tolist(), 0.0, ts=start.ts)
+            key = str(horizon) if shift == 0 else f"shift{shift}_{horizon}"
             routes[key] = np.asarray(_route(planner, start, target)).reshape(-1, 2)
     return routes
 
@@ -105,7 +105,7 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
     blueprint = get_blueprint_by_name("unitree-go2")
     if not isinstance(blueprint, Blueprint):
         blueprint = blueprint.solidify()
-    settings = GlobalConfig(**blueprint.global_config_overrides)
+    settings = GlobalConfig(_env_file=None, **blueprint.global_config_overrides)
     args = {atom.module: atom.kwargs for atom in blueprint.active_blueprints}
     cfg = PGOVoxelMapperConfig(g=settings, **args[PGOVoxelMapper])
     nav = ReplanningAStarPlannerConfig(g=settings, **args[ReplanningAStarPlanner])
@@ -137,13 +137,13 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
                 strict=True,
             )
             grid = None
-            for i, (ts, pose, checksum, goals) in enumerate(scans):
-                xyz = read_scan(sys.stdin.buffer, checksum, i + 1)
+            for scan, (ts, pose, checksum, goals) in enumerate(scans):
+                xyz = read_scan(sys.stdin.buffer, checksum, scan + 1)
                 start = (
                     PoseStamped(*pose.tolist(), ts=float(ts)) if np.isfinite(pose).all() else None
                 )
                 rebuilt = world.add(PointCloud2.from_numpy(xyz, timestamp=float(ts)), start)
-                if (rebuilt or (i + 1) % cfg.emit_every == 0) and world.pgo.n_keyframes:
+                if (rebuilt or (scan + 1) % cfg.emit_every == 0) and world.pgo.n_keyframes:
                     grid = cost._calculate_costmap(world.global_map())
                     planners[0].handle_global_costmap(grid)
                     for planner, offset in zip(planners[1:], SHIFTS, strict=False):
@@ -151,16 +151,20 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
                 if not np.isfinite(goals).all(axis=1).any():
                     continue
                 if start is None:
-                    raise ValueError(f"Missing odometry for goal at scan {i}")
+                    raise ValueError(f"Missing odometry for goal at scan {scan + 1}")
+                # Before the first map the live planner returns no route for this trip.
+                routes = plans(planners, start, goals)
                 if grid is None:
-                    raise ValueError(f"No costmap published by scan {i + 1}")
-                np.savez_compressed(
-                    output / f"{i}.npz",
-                    grid=grid.grid.astype(np.int8),
-                    origin=[grid.origin.position.x, grid.origin.position.y],
-                    resolution=grid.resolution,
-                    **plans(planners, start, goals),
-                )
+                    np.savez_compressed(output / f"{scan}.npz", allow_pickle=False, **routes)
+                else:
+                    np.savez_compressed(
+                        output / f"{scan}.npz",
+                        grid=grid.grid.astype(np.int8),
+                        origin=[grid.origin.position.x, grid.origin.position.y],
+                        resolution=grid.resolution,
+                        allow_pickle=False,
+                        **routes,
+                    )
             if sys.stdin.buffer.read(1):
                 raise ValueError("Extra lidar scans after the last expected frame")
     finally:
@@ -169,7 +173,7 @@ def _replay(source: Path, output: Path, noise: bool) -> None:
 
 def main(cpu: int, output: Path, source: Path, *, noise: bool) -> None:
     # Open3D uses TBB, which sizes its thread pool from the available CPUs.
-    if cpu >= 0:
+    if cpu >= 0 and hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, {cpu})
     import dimos
 
@@ -182,7 +186,7 @@ def main(cpu: int, output: Path, source: Path, *, noise: bool) -> None:
     # Archives have no .git, so exclude any other editable checkout explicitly.
     dimos.__path__[:] = [
         str(build),
-        *(p for p in dimos.__path__ if Path(p).resolve().is_relative_to(Path.cwd())),
+        *(folder for folder in dimos.__path__ if Path(folder).resolve().is_relative_to(Path.cwd())),
     ]
     from dimos.navigation.go2.replanning_a_star import min_cost_astar_ext
 
