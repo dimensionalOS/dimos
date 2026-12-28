@@ -35,8 +35,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_VELOCITY, ORIENTATION, POSITION
-from dimos.utils.usd_utils.frames import usd_frame_pose, world_frame_prims
-from dimos.utils.usd_utils.pxr import open_stage
+from dimos.utils.usd_utils.frames import usd_frame_pose
 
 
 class SimSlamConfig(TfModuleConfig):
@@ -46,6 +45,8 @@ class SimSlamConfig(TfModuleConfig):
     tf_edges: list[tuple[str, str]] = [("odom", "body")]
     # DimSlam's publish_freq_sec on the M20: odometry and tf at 60 Hz.
     rate_hz: float = 60.0
+    # The prim of the map frame in the world USD (the robot's top prim on its spawn point), which never moves.
+    map_prim: str
 
 
 class SimSlam(TfModule):
@@ -66,10 +67,9 @@ class SimSlam(TfModule):
     @rpc
     def on_system_modules_ready(self, modules: list[Any]) -> None:
         """The map frame's place in the world, from the composed world USD (it never moves)."""
-        usd = self._simulation.get_world_usd()
-        frame = self.frame.odom
-        prims = world_frame_prims(open_stage(usd))
-        world_from_map = usd_frame_pose(usd, prims[frame].lstrip("/"), None)
+        world_from_map = usd_frame_pose(
+            self._simulation.get_world_usd(), self.config.map_prim, None
+        )
         self._map_from_world = np.linalg.inv(np.asarray(world_from_map, dtype=float))
 
     async def handle_observations(self, sample: WorldState) -> None:

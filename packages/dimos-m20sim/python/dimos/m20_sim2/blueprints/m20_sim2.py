@@ -24,7 +24,7 @@ from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBluepr
 from dimos.core.global_config import global_config
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
-from dimos.m20_sim2.robot import M20_MOUNTS, M20Body, M20BodyConfig, m20_sim_usd
+from dimos.m20_sim2.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
 from dimos.m20_sim2.scenes.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.airy import M20AirySim, airy_lidar
 from dimos.m20_sim2.sensors.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
@@ -206,7 +206,7 @@ def _slam(spawn: Mount) -> ChoiceAtom:
         name="M20Slam",
         default="simslam",
         choices={
-            "simslam": SimSlam.blueprint().remappings(
+            "simslam": SimSlam.blueprint(map_prim=f"{spawn.frame}/{M20_TOP}").remappings(
                 [(SimSlam, "odometry", "slam_odom"), (SimSlam, "lidar", "lidar")]
             ),
             "dimslam": m20_sim_dim_slam(

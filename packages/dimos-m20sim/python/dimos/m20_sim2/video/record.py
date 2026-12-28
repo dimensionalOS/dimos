@@ -17,9 +17,12 @@
 from __future__ import annotations
 
 import argparse
+import math
 import pickle
 import threading
 import time
+
+from scipy.spatial.transform import Rotation
 
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -28,6 +31,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.porcelain.dimos import Dimos
+from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
@@ -64,6 +68,20 @@ def main() -> None:
     parser.add_argument(
         "--attempts", type=int, default=3, help="tries per goal (the patrol's goal_attempts)"
     )
+    parser.add_argument(
+        "--waypoints",
+        nargs="*",
+        default=[],
+        help="x,y points in the world the M20 is walked through on cmd_vel, steered from its true pose (--body)",
+    )
+    parser.add_argument("--body", default="robot_open/base_link")
+    parser.add_argument("--speed", type=float, default=0.8, help="m/s along the waypoints")
+    parser.add_argument(
+        "--turn-gain", type=float, default=1.5, help="rad/s per rad of heading error"
+    )
+    parser.add_argument(
+        "--reach", type=float, default=0.6, help="m from a waypoint that counts as reached"
+    )
     args = parser.parse_args()
     app = Dimos.connect(timeout=30)
     sim = app.SimModule
@@ -75,8 +93,14 @@ def main() -> None:
     next_ns = [0]
     done = threading.Event()
 
+    pose: list[tuple[float, float, float]] = []
+
     def on_state(msg: WorldState) -> None:
         t = msg.header.time_ns
+        if args.body in msg.body_ids:
+            row = body_rows(msg)[list(msg.body_ids).index(args.body)]
+            yaw = Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
+            pose[:] = [(float(row[POSITION][0]), float(row[POSITION][1]), float(yaw))]
         with lock:
             if t >= next_ns[0] and not done.is_set():
                 next_ns[0] = t + step_ns
@@ -90,12 +114,13 @@ def main() -> None:
     unsubscribe = observations.subscribe(on_state)
     cmd_vel = make_transport("cmd_vel", Twist)
     statuses: list[int] = []
-    if not args.drive:
+    if not args.drive and not args.waypoints:
         cmd_vel.subscribe(on_cmd_vel)
         status = make_transport("nav_status", GoalStatus)
         status.subscribe(lambda message: statuses.append(message.status))
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
     planner = app.get_module("MLSPlannerNative") if goals else None
+    waypoints = [tuple(float(v) for v in point.split(",")) for point in args.waypoints]
     sent, tries = 0, 0
     start = time.time()
     while (elapsed := time.time() - start) < args.seconds:
@@ -113,6 +138,24 @@ def main() -> None:
             tries += 1
             planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
             print("goal", sent - 1, (x, y, z), "try", tries, flush=True)
+        if waypoints and pose and elapsed >= args.settle:
+            x, y, yaw = pose[0]
+            while waypoints and math.hypot(waypoints[0][0] - x, waypoints[0][1] - y) < args.reach:
+                print("waypoint reached", waypoints.pop(0), flush=True)
+            if not waypoints:
+                cmd_vel.publish(Twist(linear=Vector3(0, 0, 0), angular=Vector3(0, 0, 0)))
+                on_cmd_vel(Twist(linear=Vector3(0, 0, 0), angular=Vector3(0, 0, 0)))
+                print("waypoints done", flush=True)
+                break
+            error = math.atan2(waypoints[0][1] - y, waypoints[0][0] - x) - yaw
+            error = math.atan2(math.sin(error), math.cos(error))
+            # slow down while facing away, so it turns on the spot rather than swinging wide
+            twist = Twist(
+                linear=Vector3(args.speed * max(0.0, math.cos(error)), 0, 0),
+                angular=Vector3(0, 0, args.turn_gain * error),
+            )
+            cmd_vel.publish(twist)
+            on_cmd_vel(twist)
         if args.drive:
             segment = [p for p in PLAN if p[0] <= elapsed][-1]
             if segment[1] is None:
