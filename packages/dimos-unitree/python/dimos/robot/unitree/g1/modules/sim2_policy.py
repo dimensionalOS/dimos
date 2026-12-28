@@ -228,7 +228,9 @@ class G1PolicyModule(Module):
 
     def _infer(self, joints: JointState, imu: Imu, now_ns: int) -> np.ndarray | None:
         now = now_ns / 1e9
-        velocity = self._velocity if time.monotonic() < self._until else np.zeros(3)
+        velocity = (
+            self._velocity if time.monotonic() < self._until else np.zeros_like(self._velocity)
+        )
         self._task.set_velocity_command(
             float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
         )
