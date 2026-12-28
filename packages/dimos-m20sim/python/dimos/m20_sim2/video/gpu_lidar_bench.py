@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from functools import partial
 import json
+import math
 import pickle
 import subprocess
 import sys
@@ -217,7 +218,7 @@ def gpu_stage(
                 "seed": (0, 0, sweep),
                 "range_std": 0.0,
                 "min_range": 0.0,
-                "max_range": 1e6,
+                "max_range": math.inf,
             }
         )
     with stages("pack"):
