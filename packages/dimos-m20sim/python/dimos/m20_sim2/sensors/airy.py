@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field, model_validator
+from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -174,10 +175,15 @@ class M20AirySim(SimLidarModule):
             self._simulation.simulation_config()["sim_gravity_world"], dtype=float
         )
 
-    async def handle_observations(self, sample: WorldState) -> None:
-        await super().handle_observations(sample)
-        if self._imu_sampling.due(sample.header):
-            self.imu.publish(self._imu_sample(sample))
+    @rpc
+    def start(self) -> None:
+        super().start()
+        # Every observation, as the sweep's history takes them: the async handler's LATEST mailbox drops the ones that come while a sweep is cast or packed, and the real Airy's IMU never skips a sample for its lidar.
+        self.register_disposable(Disposable(self.observations.subscribe(self._sample_imu)))
+
+    def _sample_imu(self, truth: WorldState) -> None:
+        if self._imu_sampling.due(truth.header):
+            self.imu.publish(self._imu_sample(truth))
 
     def _imu_sample(self, truth: WorldState) -> Imu:
         frame = self.tf_frames[self.config.sensor.frame_id]
