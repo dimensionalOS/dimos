@@ -19,50 +19,52 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.hardware.hardware_module import hardware_frame_ids
-from dimos.m20_sim2.robot import (
+from dimos.m20_sim2.modules.robot import (
     M20_LOOK,
     M20_MOUNTS,
-    STAND_HEIGHT_M,
     M20Body,
     M20BodyConfig,
     m20_sim_usd,
 )
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.usd_utils.frames import usd_frame_pose
+
+STAND_HEIGHT = M20_STAND_HEIGHT + M20BodyConfig().settle_m
 
 
 def test_the_body_stands_with_a_mount_per_device():
-    usd = m20_sim_usd()
+    usd = M20BodyConfig().usd
     assert usd_frame_pose(usd.usd, "M20/base_link", usd.asset_root)[2, 3] == pytest.approx(
-        STAND_HEIGHT_M
+        STAND_HEIGHT
     )
     for frame in M20_MOUNTS.roles().values():
         usd_frame_pose(usd.usd, frame, usd.asset_root)
     imu = usd_frame_pose(usd.usd, M20_MOUNTS.imu.frame, usd.asset_root)
     assert imu[:3, 3] == pytest.approx(
-        [x + y for x, y in zip(constants.IMU_XYZ_M, (0, 0, STAND_HEIGHT_M), strict=True)]
+        [x + y for x, y in zip(constants.IMU_XYZ_M, (0, 0, STAND_HEIGHT), strict=True)]
     )
 
 
 def test_its_physics_needs_no_textured_look():
-    usd = m20_sim_usd()
+    usd = M20BodyConfig().usd
     assert M20_LOOK not in usd.usd
-    assert M20BodyConfig().usd == usd
+    assert usd == m20_sim_usd(False, M20BodyConfig().settle_m)
 
 
 def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
     try:
-        usd = m20_sim_usd(textured=True)
+        usd = M20BodyConfig(textured=True).usd
     except FileNotFoundError as error:
         # Without the archive it must say what is missing and how to run without it.
         assert "RobotCameras=off" in str(error)
         return
     assert M20_LOOK in usd.usd
-    assert M20BodyConfig(textured=True).usd == usd
+    assert usd == m20_sim_usd(True, M20BodyConfig().settle_m)
 
 
 def test_its_legs_start_in_the_standing_pose():
-    drives = {j.name: j for j in m20_sim_usd().joints}
+    drives = {j.name: j for j in M20BodyConfig().usd.joints}
     assert set(constants.STAND_JOINT_POSITIONS) <= set(drives)
 
 
@@ -87,7 +89,7 @@ def test_only_its_collision_shapes_touch_the_world():
         pytest.skip("MuJoCo's USD reader is not installed")
     from dimos.sim2.scene import usd_layer
 
-    model = mujoco.MjSpec.from_file(str(usd_layer(m20_sim_usd()))).compile()
+    model = mujoco.MjSpec.from_file(str(usd_layer(M20BodyConfig().usd))).compile()
     touching = {
         mujoco.mjtGeom(model.geom_type[g]).name
         for g in range(model.ngeom)
@@ -98,7 +100,7 @@ def test_only_its_collision_shapes_touch_the_world():
 
 
 def test_each_camera_looks_out_of_its_mount_along_its_optical_axis():
-    usd = m20_sim_usd()
+    usd = M20BodyConfig().usd
     for camera, optical in (
         (M20_MOUNTS.front_camera, M20_MOUNTS.front_camera_optical),
         (M20_MOUNTS.rear_camera, M20_MOUNTS.rear_camera_optical),

@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.m20_sim2.constants import AIC_WALK_CAMERA_HEIGHT_M
-from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP, AIC_LOOP_DIR
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP, AIC_LOOP_DATASET, AIC_LOOP_DIR
 from dimos.m20_sim2.scenes.simplify import SCENE
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.mapping.relocalization.utils import map_cloud_stream, named_map_frame, stream_key
@@ -46,7 +46,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 # The recording's walk (its camera's poses, in the scene's frame), which the scene is mapped from.
-AIC_WALK = Path("~/datasets/lite_recorder/aic_loop1/sim_live/traj.npz")
+AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
 

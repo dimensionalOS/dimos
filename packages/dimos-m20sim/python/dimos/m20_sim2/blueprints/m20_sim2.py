@@ -36,14 +36,14 @@ from dimos.core.module import ModuleBase
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
-from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
-from dimos.m20_sim2.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
-from dimos.m20_sim2.scenes.aic_loop import AIC_LOOP_LOOKS, AicLoop
+from dimos.m20_sim2.modules.controller import M20ControllerSim, M20ControllerSimConfig
+from dimos.m20_sim2.modules.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
+from dimos.m20_sim2.modules.slam import SimSlam
 from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
-from dimos.m20_sim2.sensors.airy import M20AirySim, M20AirySimConfig
-from dimos.m20_sim2.sensors.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
-from dimos.m20_sim2.sensors.yesense import M20YesenseImuSim
-from dimos.m20_sim2.slam import SimSlam
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
+from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
+from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
+from dimos.m20_sim2.sensors.modules.yesense import M20YesenseImuSim
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
@@ -82,7 +82,7 @@ CAMERA_MOUNTS = {
 }
 
 # sim2's physics on MuJoCo, stepping on wall time, observed as often as its fastest sensors sample (both IMUs).
-SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
+_SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
 
 
 def _configured(
@@ -101,7 +101,7 @@ def _configured(
 
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
     """The tf frame of every link of the M20 on ``spawn``: what an Airy twin leaves out of its rays, as dimSLAM cuts the body out of a real sweep."""
-    usd = m20_sim_usd()
+    usd = M20BodyConfig().usd
     frames = hardware_frame_ids(
         usd, M20BodyConfig.model_fields["tf_frames_local"].default, spawn.name, M20Body.mounts
     )
@@ -265,7 +265,7 @@ def m20_sim2_in(
     composed = autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         scene,
-        SIM_WORLD,
+        _SIM_WORLD,
         # The cameras draw the M20's textured look; without them its body needs none.
         ChoiceAtom(
             name="RobotCameras",
@@ -350,7 +350,7 @@ m20_sim2 = autoconnect(
 _walk = autoconnect(
     AicLoop.blueprint(instance_name="scene"),
     m20_twins(AicLoop.mounts.robot_open, walk_only=True),
-    SIM_WORLD,
+    _SIM_WORLD,
 )
 # The M20 alone in the AIC loop, walked on cmd_vel, one worker per module.
 m20_sim2_walk = _walk.global_config(

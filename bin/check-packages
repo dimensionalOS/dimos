@@ -63,6 +63,8 @@ HEAVY = {
 BRINGS = {
     "dimos-arms": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
     "dimos-drone": {"pymavlink"},
+    # With dimos-robots, which it requires.
+    "dimos-m20sim": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
     "dimos-models": {"torch", "transformers"},
     # With dimos-arms, which it requires.
     "dimos-robots": {"xarm-python-sdk", "piper-sdk", "can-motor-control"},
