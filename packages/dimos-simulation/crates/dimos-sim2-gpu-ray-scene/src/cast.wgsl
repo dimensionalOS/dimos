@@ -1,6 +1,4 @@
-// A sensor's rays cast through the GPU's ray queries: the scene's triangles in one TLAS (the static mesh and each
-// moving body's mesh as instances), MuJoCo's planes and rounded geoms tested analytically as mj_ray tests them.
-// WORKGROUP is replaced with the configured workgroup size before this is compiled.
+// A sensor's rays cast through the GPU's ray queries: the scene's triangles in one TLAS (the static mesh and each moving body's mesh as instances), MuJoCo's planes and rounded geoms tested analytically as mj_ray tests them. WORKGROUP is replaced with the configured workgroup size before this is compiled.
 enable wgpu_ray_query;
 
 const INFINITY: f32 = 3.0e38;

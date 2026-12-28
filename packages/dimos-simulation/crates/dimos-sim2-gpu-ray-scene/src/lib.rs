@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! sim2's ray casts on the GPU through wgpu's ray queries (Vulkan on Linux, Metal on macOS): the Embree scene's
-//! (sim2_ray_scene) drop-in, and a lidar's whole sweep cast, noised and packed as PointCloud2 data in one submission.
+//! sim2's ray casts on the GPU through wgpu's ray queries (Vulkan on Linux, Metal on macOS): the Embree scene's (sim2_ray_scene) drop-in, and a lidar's whole sweep cast, noised and packed as PointCloud2 data in one submission.
 
 pub mod scene;
 

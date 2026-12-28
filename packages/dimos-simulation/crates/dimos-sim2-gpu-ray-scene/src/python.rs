@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The Python extension module sim2_gpu_ray_scene: Scene (sim2_ray_scene.Scene's constructor and cast, on the GPU) and
-//! its Lidar's sweep.
+//! The Python extension module sim2_gpu_ray_scene: Scene (sim2_ray_scene.Scene's constructor and cast, on the GPU) and its Lidar's sweep.
 
 use std::sync::{Arc, Mutex};
 
@@ -81,8 +80,7 @@ struct PyScene {
 
 #[pymethods]
 impl PyScene {
-    /// sim2_ray_scene.Scene's arguments (static triangles, each moving body's triangles in its frame and their bounding
-    /// radius, plane half sizes, rounded geoms' mjtGeom types, sizes and bounding radii), and the GPU work's tuning.
+    /// sim2_ray_scene.Scene's arguments (static triangles, each moving body's triangles in its frame and their bounding radius, plane half sizes, rounded geoms' mjtGeom types, sizes and bounding radii), and the GPU work's tuning.
     #[new]
     #[pyo3(signature = (fixed, bodies, plane_sizes, rounded, *, workgroup_size, high_performance))]
     fn new(
@@ -164,8 +162,7 @@ impl PyScene {
         Ok((dist.into_pyarray(py), normals.into_pyarray(py)))
     }
 
-    /// A lidar on this scene: its turn's sensor-frame unit directions (steps * beams rows, step-major) and return model
-    /// (a dict of ReturnModel's fields, or None for every hit returned as cast).
+    /// A lidar on this scene: its turn's sensor-frame unit directions (steps * beams rows, step-major) and return model (a dict of ReturnModel's fields, or None for every hit returned as cast).
     fn lidar(
         &self,
         pattern: PyReadonlyArray2<'_, f64>,
@@ -218,9 +215,7 @@ struct PyLidar {
 
 #[pymethods]
 impl PyLidar {
-    /// One sweep's kept points as PointCloud2 data (POINT_STEP bytes each: x, y, z, intensity, offset_time, tag, line):
-    /// its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation
-    /// (b, 9) and scene poses, the random stream (seed, epoch, stamp), and sim2's extra range noise and range limits.
+    /// One sweep's kept points as PointCloud2 data (POINT_STEP bytes each: x, y, z, intensity, offset_time, tag, line): its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation (b, 9) and scene poses, the random stream (seed, epoch, stamp), and sim2's extra range noise and range limits.
     #[allow(clippy::too_many_arguments)]
     fn sweep<'py>(
         &self,
