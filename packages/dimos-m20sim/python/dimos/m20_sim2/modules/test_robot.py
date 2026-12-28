@@ -58,13 +58,9 @@ def test_its_physics_needs_no_textured_look():
     assert usd == m20_sim_usd(None, SETTLE_M)
 
 
+@pytest.mark.self_hosted  # Downloads the M20's 9 MB textured look.
 def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
-    try:
-        usd = M20BodyConfig(textured=True).usd
-    except FileNotFoundError as error:
-        # Without the archive it must say what is missing and how to run without it.
-        assert "RobotCameras=off" in str(error)
-        return
+    usd = M20BodyConfig(textured=True).usd
     assert M20_LOOK in usd.usd
     assert usd == m20_sim_usd(M20BodyConfig.model_fields["visuals"].default, SETTLE_M)
 

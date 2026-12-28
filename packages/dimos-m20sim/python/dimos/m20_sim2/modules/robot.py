@@ -113,7 +113,7 @@ def _m20_sim_usd(visuals: str | None, settle_m: float) -> UsdModel:
 class M20BodyConfig(SimHardwareConfig):
     # Its textured look, for a camera renderer to draw; off, physics needs no download.
     textured: bool = False
-    # The look's dataset (meshes with UVs, the material and its textures); not published to the data bucket yet, so point it at a new reference or a local copy (a path under data/) to draw it.
+    # The look's dataset (meshes with UVs, the material and its textures); point it at another reference or a local copy (a path under data/) to draw a different look.
     visuals: str = "356cec356e7a16925d02ab2a2b1fb515/m20_visuals"
     # How far above its standing height the body starts, so it settles onto the floor instead of starting inside it.
     settle_m: float = Field(default=0.02, ge=0.0)
