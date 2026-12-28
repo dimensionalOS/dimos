@@ -97,7 +97,7 @@ class GpuRaySceneRaycaster(RaySceneRaycaster):
         """Where ``sample`` puts what the rays see (the poses at load when nothing moves)."""
         if self._scene.moves:
             self.set_poses(sample)
-        return self._scene.poses()
+        return self._scene.poses
 
     def lidar(self, turn: NDArray[np.float64], beams: int, returns: dict[str, Any] | None) -> Any:
         """A lidar on the GPU scene: a whole turn of its sensor-frame directions (step-major) and its return model."""
