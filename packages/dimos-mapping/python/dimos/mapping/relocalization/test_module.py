@@ -686,32 +686,31 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     assert placed.points_f32().tolist() == [[3, 0, 0]]
 
 
-def _waits_for_pose(module, scan_ts, poses, late_pose, **config):
-    """Place a scan at *scan_ts* with *poses* buffered; *late_pose* arrives the moment the lookup starts waiting. Returns (placed x, waited)."""
-    import threading
-
+def _waits_for_pose(module, scan_ts, poses, late_pose):
+    """Place a scan at *scan_ts* with *poses* buffered; *late_pose* arrives the moment the lookup would wait. Returns (placed x, each wait's result: whether the late pose ended it)."""
     from dimos.protocol.tf.tf import MultiTBuffer
 
-    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar", **config)
-    buffer = MultiTBuffer()
     waits = []
 
-    class DeliverOnWait(threading.Condition):
-        def wait(self, timeout=None):
-            # the scan's lookup is blocked: its pose lands now, and wakes it
-            waits.append(timeout)
-            buffer.receive_transform(late_pose)
-            return True
+    class DeliverOnWait(MultiTBuffer):
+        def _wait_get(self, *lookup):
+            # the scan's lookup would block: its pose lands now, with no deadline to race
+            self.receive_transform(late_pose)
+            found = self._get(*lookup[:4])
+            waits.append(found is not None)
+            return found
 
-    buffer._cv = DeliverOnWait()
-    buffer.dispose = lambda: None
-    m._tf = buffer
-    buffer.receive_transform(*poses)
+        def dispose(self):
+            pass
+
+    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    m._tf = DeliverOnWait()
+    m._tf.receive_transform(*poses)
     scan = PointCloud2.from_numpy(
         np.asarray([[0, 0, 0]], dtype=np.float32), frame_id="base_link", timestamp=scan_ts
     )
     placed = m._place_scan(scan)
-    return placed.points_f32().tolist()[0][0], len(waits) > 0
+    return placed.points_f32().tolist()[0][0], waits
 
 
 def _pose(offset_m, ts):
@@ -722,29 +721,37 @@ def _pose(offset_m, ts):
 
 def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
     # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
-    # an hour's tolerance: the wait's deadline never passes before the pose is delivered, however slow the machine
-    placed_x, waited = _waits_for_pose(
-        module,
-        100.0,
-        [_pose(0.0, 99.95)],
-        late_pose=_pose(1.0, 100.0),
-        scan_tf_tolerance_s=3600.0,
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(0.0, 99.95)], late_pose=_pose(1.0, 100.0)
     )
-    assert waited
+    assert waits == [True]
     assert placed_x == 1.0
 
 
 def test_a_scan_whose_pose_is_already_there_does_not_wait(module):
-    # the M20's tolerance at a large stamp, where stamp + tolerance - stamp rounds above the tolerance
-    placed_x, waited = _waits_for_pose(
-        module,
-        1770000000.0,
-        [_pose(1.0, 1770000000.0)],
-        late_pose=_pose(2.0, 1770000000.0),
-        scan_tf_tolerance_s=0.2,
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(1.0, 100.0)], late_pose=_pose(2.0, 100.0)
     )
-    assert not waited
+    assert waits == []
     assert placed_x == 1.0
+
+
+def test_a_pose_landing_exactly_at_a_large_stamp_ends_the_wait(module):
+    # at this stamp, stamp + half the tolerance - stamp rounds above half the tolerance
+    placed_x, waits = _waits_for_pose(
+        module, 3000000000.0, [_pose(0.0, 2999999999.95)], late_pose=_pose(1.0, 3000000000.0)
+    )
+    assert waits == [True]
+    assert placed_x == 1.0
+
+
+def test_a_scan_across_a_tf_gap_takes_the_closest_pose_without_waiting(module):
+    # tf has already moved past the scan's window, so no pose can still land inside it
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(0.0, 99.95), _pose(1.0, 100.25)], late_pose=_pose(2.0, 100.0)
+    )
+    assert waits == []
+    assert placed_x == 0.0
 
 
 def test_clouds_without_a_transform_are_skipped(module):
