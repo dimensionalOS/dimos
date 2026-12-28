@@ -156,10 +156,6 @@ class RayScene:
             shape_mat[n:],
         )
 
-    def poses(self) -> Poses:
-        """Where the moving bodies, planes and rounded geoms are now: what a cast reads besides its rays."""
-        return self._poses
-
     def cast(
         self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -167,7 +163,7 @@ class RayScene:
             [float(x) for x in origin],
             np.ascontiguousarray(directions, dtype=np.float64),
             float(max_range),
-            self.poses(),
+            self._poses,
         )
         return dist, normals
 
