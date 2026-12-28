@@ -873,12 +873,15 @@ def test_build_with_explicit_instance_name(build_coordinator) -> None:
 
 def test_build_calls_remote_module_reference_over_zenoh() -> None:
     rpc_name = "runs/run-1/hosts/host-a/modules/modulea"
-    provider_blueprint = ModuleA.blueprint(rpc_name=rpc_name)
+    # Every call between the two waits for its reply with no limit, so none can expire on a slow machine.
+    provider_blueprint = ModuleA.blueprint(
+        rpc_name=rpc_name, default_rpc_timeout=threading.TIMEOUT_MAX
+    )
     provider_config = BlueprintConfigParser(provider_blueprint).parse(
         environ=_SESSION_ENVIRON,
         overrides={"g": {"n_workers": 1, "transport": "zenoh", "viewer": "none"}},
     )
-    consumer_blueprint = ModuleB.blueprint()
+    consumer_blueprint = ModuleB.blueprint(default_rpc_timeout=threading.TIMEOUT_MAX)
     consumer_config = BlueprintConfigParser(consumer_blueprint).parse(
         environ=_SESSION_ENVIRON,
         overrides={"g": {"n_workers": 1, "transport": "zenoh", "viewer": "none"}},

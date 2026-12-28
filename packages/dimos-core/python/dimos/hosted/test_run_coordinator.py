@@ -94,6 +94,15 @@ def test_the_listing_with_keys_is_every_answering_boards() -> None:
     ]
 
 
+def test_a_plain_listing_asks_each_board_plainly() -> None:
+    # A board that predates with_keys still answers, so an older client's listing still works.
+    rpc = FakeRPC({f"{AOS}/list_modules": running("aos", adder="Adder")})
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
+
+    coordinator.list_modules()
+    assert rpc.calls == [(f"{AOS}/list_modules", ([], {}))]
+
+
 def test_restart_and_unload_go_to_the_fragment_that_runs_the_module() -> None:
     rpc = FakeRPC(
         {

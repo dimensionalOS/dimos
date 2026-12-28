@@ -521,6 +521,7 @@ def _source_over(coordinator: _Coordinator) -> RemoteModuleSource:
     source._lock = threading.RLock()
     source._closed = False
     source._descriptors = None
+    source._shared_names = set()
     source._lists_keys = True
     source._coord = coordinator  # type: ignore[assignment]
     return source
@@ -548,3 +549,14 @@ def test_a_timeout_is_not_taken_for_an_older_coordinator() -> None:
         source.list_keyed_module_descriptors()
     assert source.list_keyed_module_descriptors() == [(ADDER, "adder")]
     assert coordinator.asked_with_keys == [True, True]
+
+
+def test_a_listed_name_two_modules_share_names_neither() -> None:
+    # An unnamed Camera and a Lidar named "Camera" are both listed as "Camera".
+    camera = ModuleDescriptor("Camera", "m.Camera", [], "runs/x/modules/Camera", "Camera")
+    lidar = ModuleDescriptor("Lidar", "m.Lidar", [], "runs/x/modules/lidar", "Camera")
+    source = _source_over(_Coordinator([(camera, "camera"), (lidar, "Camera")]))
+
+    source.list_keyed_module_descriptors()
+    with pytest.raises(ValueError, match="Multiple modules named 'Camera'"):
+        source._get_descriptor("Camera")

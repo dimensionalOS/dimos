@@ -51,6 +51,8 @@ class RemoteModuleSource(ModuleSource):
         self._timeout = timeout
         self._cache: dict[str, RPCClient | RemoteModuleProxy] = {}
         self._descriptors: dict[str, ModuleDescriptor] | None = None
+        # Listed names more than one module shares, which name no module on their own.
+        self._shared_names: set[str] = set()
         self._streams: dict[tuple[str, str], RemoteOut[Any]] = {}
         self._lock = threading.RLock()
         self._closed = False
@@ -71,15 +73,24 @@ class RemoteModuleSource(ModuleSource):
         if self._closed:
             raise RuntimeError("This module source has been stopped")
         rpc_timeout = self._timeout if timeout is None else min(timeout, self._timeout)
-        descriptors = self._coord.call("list_modules", rpc_timeout=rpc_timeout)
-        self._descriptors = {d.display_name: d for d in descriptors}
+        self._index(self._coord.call("list_modules", rpc_timeout=rpc_timeout))
+        assert self._descriptors is not None
         return self._descriptors
+
+    def _index(self, descriptors: list[ModuleDescriptor]) -> None:
+        names = [descriptor.display_name for descriptor in descriptors]
+        self._shared_names = {name for name in names if names.count(name) > 1}
+        self._descriptors = {descriptor.display_name: descriptor for descriptor in descriptors}
 
     def _get_descriptor(self, name: str) -> ModuleDescriptor:
         with self._lock:
             if self._descriptors is None or name not in self._descriptors:
                 self._refresh_descriptors()
             assert self._descriptors is not None
+            if name in self._shared_names:
+                raise ValueError(
+                    f"Multiple modules named {name!r} are deployed; use the module's key."
+                )
             if name in self._descriptors:
                 return self._descriptors[name]
 
@@ -122,9 +133,7 @@ class RemoteModuleSource(ModuleSource):
                     # Its reply says it takes no with_keys; a timeout is not that, and raises.
                     self._lists_keys = False
                 else:
-                    self._descriptors = {
-                        descriptor.display_name: descriptor for descriptor, _ in keyed
-                    }
+                    self._index([descriptor for descriptor, _ in keyed])
                     return [(descriptor, key) for descriptor, key in keyed]
             return [(descriptor, None) for descriptor in self._refresh_descriptors().values()]
 

@@ -78,7 +78,8 @@ class HostedRunCoordinator:
     def list_modules(
         self, *, with_keys: bool = False
     ) -> list[ModuleDescriptor] | list[tuple[ModuleDescriptor, str]]:
-        return self._gather("list_modules", with_keys=with_keys)
+        # Asked only when wanted, so a fragment that predates with_keys still answers a plain listing.
+        return self._gather("list_modules", **({"with_keys": True} if with_keys else {}))
 
     def list_streams(self) -> list[StreamDescriptor]:
         return self._gather("list_streams")

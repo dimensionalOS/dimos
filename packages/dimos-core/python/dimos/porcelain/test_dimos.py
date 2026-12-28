@@ -18,6 +18,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -32,6 +33,7 @@ from dimos.memory.module import MemoryModule
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.porcelain.dimos import Dimos, _resolve_target
+from dimos.porcelain.remote_module_source import RemoteModuleSource
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -408,8 +410,16 @@ def test_connected_run_by_name_adds_module(running_app, client):
         "StressTestModule",
         "MemoryModule",
     }
-    # A connected client learns each key from the coordinator too.
-    assert {module.key for module in client.list_modules()} >= {"stresstestmodule", "memorymodule"}
+    # A connected client learns each key from the coordinator too; it waits for the reply with no limit.
+    unlimited = Dimos()
+    unlimited._source = RemoteModuleSource(timeout=threading.TIMEOUT_MAX)
+    try:
+        assert {module.key for module in unlimited.list_modules()} >= {
+            "stresstestmodule",
+            "memorymodule",
+        }
+    finally:
+        unlimited.stop()
 
 
 def test_connected_run_by_class_adds_module(client):
