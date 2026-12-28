@@ -26,11 +26,15 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
-from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
 pytestmark = pytest.mark.self_hosted
+
+
+def view(frame: str, **fields) -> CameraConfig:
+    """A camera stamped ``frame`` (a pusher's optical body), drawn from its USD Camera prim ``view``."""
+    return CameraConfig(frame, usd_frame_id=f"{frame}/view", **fields)
 
 
 @pytest.fixture
@@ -50,8 +54,8 @@ def make_renderer(world):
 def renderer(make_renderer):
     return make_renderer(
         (
-            CameraConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),
-            CameraConfig("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"),
+            view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),
+            view("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"),
         )
     )
 
@@ -89,11 +93,11 @@ def test_camera_renders_recorded_body_poses_without_physics_state(
 def test_a_camera_renders_only_the_images_it_has(poses, make_renderer):
     renderer = make_renderer(
         (
-            CameraConfig(
+            view(
                 "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
                 depth=False,
             ),
-            CameraConfig(
+            view(
                 "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera",
                 color=False,
             ),
@@ -125,9 +129,7 @@ def test_usd_authored_lights_illuminate_camera_image(poses, world, make_renderer
     light.GetAttribute("inputs:intensity").Set(0.0)
     dark_scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
     cameras = (
-        CameraConfig(
-            "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera", depth=False
-        ),
+        view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera", depth=False),
     )
     lit, _ = make_renderer(cameras).render(
         poses(), ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
@@ -169,7 +171,7 @@ def test_two_views_retain_their_pixels(poses, renderer):
 def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_renderer):
     renderer = make_renderer(
         (
-            CameraConfig(
+            view(
                 "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
                 width=160,
                 height=120,
@@ -178,7 +180,7 @@ def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_r
                 cx=80,
                 cy=60,
             ),
-            CameraConfig("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"),
+            view("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"),
         )
     )
     images = renderer.render(
@@ -206,10 +208,8 @@ def test_any_pinhole_calibration_renders_where_its_camera_info_says(poses, make_
     # The same view through an ordinary camera and through one with unequal focal
     # lengths and an off-center principal point: every surface point one sees must
     # be where the other's calibration puts it.
-    centered = CameraConfig(
-        "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
-    )
-    skewed = CameraConfig(
+    centered = view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera")
+    skewed = view(
         "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
         width=300,
         height=200,
@@ -248,11 +248,7 @@ def test_sensor_thread_can_capture_rgbd_and_close_without_a_main_thread_event_lo
         try:
             renderer.load(
                 world,
-                (
-                    CameraConfig(
-                        "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
-                    ),
-                ),
+                (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),),
             )
             process = renderer._process
             rgb, depth = renderer.render(
@@ -277,6 +273,10 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
             bool physics:kinematicEnabled = true
             float physics:mass = 1
             float3 physics:diagonalInertia = (1, 1, 1)
+            def Camera "view" {{
+                float3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            }}
         }}
         def Cube "target" {{
             double size = 2
@@ -300,7 +300,16 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
             body_values_length=bodies.size,
             body_values=bodies.ravel().tolist(),
         )
-        camera = CameraConfig("world/camera", width=201, height=151, fx=150, fy=180, cx=110, cy=65)
+        camera = CameraConfig(
+            "world/camera",
+            usd_frame_id="world/camera/view",
+            width=201,
+            height=151,
+            fx=150,
+            fy=180,
+            cx=110,
+            cy=65,
+        )
         renderer.load(scene, (camera,))
         rgb, depth = renderer.render(sample, ("world/camera",))["world/camera"]
         valid = depth > 0
@@ -321,16 +330,75 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
         backend.close()
 
 
+def test_a_camera_on_a_usd_camera_prim_looks_down_its_minus_z(mujoco_usd):
+    # An unrotated Camera prim, a red cube on its -Z and a blue one on its +Z: USD cameras look down -Z with +Y up.
+    scene = UsdModel.from_layer("""#usda 1.0
+    (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+    def Xform "world" {
+        def Xform "body" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {
+            bool physics:kinematicEnabled = true
+            float physics:mass = 1
+            float3 physics:diagonalInertia = (1, 1, 1)
+            def Camera "lens" {}
+        }
+        def Cube "ahead" {
+            double size = 1
+            double3 xformOp:translate = (0, 0.25, -3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            color3f[] primvars:displayColor = [(1, 0, 0)]
+        }
+        def Cube "behind" {
+            double size = 1
+            double3 xformOp:translate = (0, 0, 3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            color3f[] primvars:displayColor = [(0, 0, 1)]
+        }
+    }
+    """)
+    backend, renderer = MujocoBackend(), MujocoRenderer()
+    try:
+        backend.load(scene, 2_000_000)
+        rows = backend.read_bodies()
+        sample = WorldState(
+            header=SampleHeader(),
+            model_revision=scene_revision(scene),
+            body_ids_length=len(rows),
+            body_ids=list(backend.body_ids),
+            body_values_length=rows.size,
+            body_values=rows.ravel().tolist(),
+        )
+        camera = CameraConfig(
+            "optical",
+            usd_frame_id="world/body/lens",
+            width=80,
+            height=60,
+            cx=40,
+            cy=30,
+            fx=60,
+            fy=60,
+        )
+        renderer.load(scene, (camera,))
+        rgb, depth = renderer.render(sample, ("optical",))["optical"]
+        r, g, b = np.moveaxis(rgb.astype(float), -1, 0)
+        red = (r > g * 2) & (r > b * 2) & (r > 20)
+        blue = (b > r * 2) & (b > g * 2) & (b > 20)
+        assert red.sum() > 100 and blue.sum() == 0
+        # Depth is along the view: the near face is 2.5 m ahead.
+        assert depth[red].min() == pytest.approx(2.5, abs=1e-3)
+        # The cube sits on the prim's +Y, so up in the image: above the principal point.
+        rows_seen, _ = np.where(red)
+        assert rows_seen.mean() < camera.cy
+    finally:
+        renderer.close()
+        backend.close()
+
+
 def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
     renderer = MujocoRenderer()
     try:
         renderer.load(
             world,
-            (
-                CameraConfig(
-                    "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
-                ),
-            ),
+            (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),),
         )
         process = renderer._process
         renderer.cancel()
@@ -343,7 +411,7 @@ def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
         renderer.load(
             world,
             (
-                CameraConfig(
+                view(
                     "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera",
                     color=False,
                 ),
@@ -365,9 +433,10 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
             bool physics:kinematicEnabled = true
             float physics:mass = 1
             float3 physics:diagonalInertia = (1, 1, 1)
-            def Xform "optics" {
+            def Camera "optics" {
                 double3 xformOp:translate = (0, 0, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:translate"]
+                float3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
             }
         }
         def Cube "target" {
@@ -377,7 +446,7 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         }
     }
     """
-    scene = UsdModel.from_layer(usd_with_frame_names(text, "", {"world/camera/optics": "optical"}))
+    scene = UsdModel.from_layer(text)
     backend, renderer = MujocoBackend(), MujocoRenderer()
     try:
         backend.load(scene, 2_000_000)
@@ -390,7 +459,16 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
             body_values_length=rows.size,
             body_values=rows.ravel().tolist(),
         )
-        config = CameraConfig("optical", width=80, height=60, cx=40, cy=30, fx=60, fy=60)
+        config = CameraConfig(
+            "optical",
+            usd_frame_id="world/camera/optics",
+            width=80,
+            height=60,
+            cx=40,
+            cy=30,
+            fx=60,
+            fy=60,
+        )
         renderer.load(scene, (config,))
         original = renderer.render(sample, ("optical",))["optical"][1]
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
@@ -423,7 +501,7 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
         prim.GetAttribute("inputs:intensity").Set(200.0)
     scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
     frame = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
-    renderer = make_renderer((CameraConfig(frame, depth=False),), scene)
+    renderer = make_renderer((view(frame, depth=False),), scene)
     sample = poses()
     sample.model_revision = scene_revision(scene)
     rgb, _ = renderer.render(sample, (frame,))[frame]
