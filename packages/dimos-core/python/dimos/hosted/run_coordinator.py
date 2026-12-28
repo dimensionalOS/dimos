@@ -79,39 +79,25 @@ class HostedRunCoordinator:
     def restart_module_by_name(
         self, name: str, *, reload_source: bool = True, config: Mapping[str, Any] | None = None
     ) -> None:
-        self._fragment_of_name(name).call(
+        self._fragment_running(name).call(
             "restart_module_by_name", name, reload_source=reload_source, config=config
         )
 
     def restart_module_by_class_name(self, class_name: str, *, reload_source: bool = True) -> None:
-        self._fragment_of_class(class_name).call(
+        self._fragment_running(class_name, by_class=True).call(
             "restart_module_by_class_name", class_name, reload_source=reload_source
         )
 
     def unload_module_by_name(self, name: str) -> None:
-        self._fragment_of_name(name).call("unload_module_by_name", name)
+        self._fragment_running(name).call("unload_module_by_name", name)
 
     def unload_module_by_class_name(self, class_name: str) -> None:
-        self._fragment_of_class(class_name).call("unload_module_by_class_name", class_name)
-
-    def _fragment_of_name(self, name: str) -> CoordinatorRPC:
-        return self._fragment_running(
-            name,
-            lambda module: name in (module.instance_name, module.rpc_name),
-            f"{name!r} is not deployed",
+        self._fragment_running(class_name, by_class=True).call(
+            "unload_module_by_class_name", class_name
         )
 
-    def _fragment_of_class(self, class_name: str) -> CoordinatorRPC:
-        return self._fragment_running(
-            class_name,
-            lambda module: module.class_name == class_name,
-            f"No deployed module with class name {class_name!r}",
-        )
-
-    def _fragment_running(
-        self, wanted: str, matches: Callable[[ModuleDescriptor], bool], missing: str
-    ) -> CoordinatorRPC:
-        """The one fragment running a module that ``matches``; asked now, as a remembered map would go stale."""
+    def _fragment_running(self, wanted: str, *, by_class: bool = False) -> CoordinatorRPC:
+        """The one fragment running the module (or class) ``wanted``; asked now, as a remembered map would go stale."""
         answers = self._ask_each("list_modules")
         silent = [fragment.name for fragment, modules in answers if modules is None]
         if silent:
@@ -120,10 +106,19 @@ class HostedRunCoordinator:
         holders = [
             fragment
             for fragment, modules in answers
-            if any(matches(module) for module in modules or [])
+            if any(
+                module.class_name == wanted
+                if by_class
+                else wanted in (module.instance_name, module.rpc_name)
+                for module in modules or []
+            )
         ]
         if not holders:
-            raise ValueError(missing)
+            raise ValueError(
+                f"No deployed module with class name {wanted!r}"
+                if by_class
+                else f"{wanted!r} is not deployed"
+            )
         if len(holders) > 1:
             raise ValueError(f"Multiple instances of {wanted!r} are deployed")
         return holders[0]
