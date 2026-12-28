@@ -37,6 +37,7 @@ from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
     _NO_COLOR,
     _NO_DEPTH,
+    FILAMENT_INDIRECT_LUX,
     _shared_views,
     normalize_legacy_lights,
 )
@@ -74,7 +75,8 @@ class _NativeMujocoRenderer:
     The public adapter copies shared pixels before returning a publication.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, dome_lux: float = FILAMENT_INDIRECT_LUX) -> None:
+        self._dome_lux = dome_lux
         self._cameras: dict[str, CameraConfig] = {}
         self._camera_ids: dict[str, int] = {}
         self._sites: dict[str, int] = {}
@@ -96,7 +98,7 @@ class _NativeMujocoRenderer:
         if not all(camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
         spec = build_scene(scene, kinematic=True)
-        _load_lights(spec, scene)
+        _load_lights(spec, scene, self._dome_lux)
         if not spec.lights:
             # A scene that authors no light is lit by the camera's own headlight
             # alone. MuJoCo's default leaves such a view too dark to work in.
@@ -272,11 +274,12 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
     """Import USD lighting omitted by MuJoCo 4.0's USD decoder.
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
     photometric renderer. Light transforms remain attached to their rigid body.
+    A dome of intensity 1 lights as an image-based light of ``dome_lux``.
     """
     pxr = load_pxr()
     # USD is optional during blueprint discovery; load it only for a camera scene.
@@ -324,6 +327,23 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
                 ambient=color * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )
+            # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
+            texture = spec.add_texture(
+                name=f"{prim.GetPath()}/environment",
+                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+                width=16,
+                height=16,
+                rgb1=np.clip(color, 0.0, 1.0),
+                rgb2=np.clip(color, 0.0, 1.0),
+            )
+            spec.worldbody.add_light(
+                name=f"{prim.GetPath()}/image",
+                type=mujoco.mjtLightType.mjLIGHT_IMAGE,
+                texture=texture.name,
+                intensity=dome_lux * strength * float(light.GetDiffuseAttr().Get()),
+                castshadow=False,
+            )
             continue
         directional = prim.IsA(UsdLux.DistantLight)
         shaping = UsdLux.ShapingAPI(prim)
@@ -365,11 +385,11 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:
     connection = Connection(connection_fd)
-    renderer = _NativeMujocoRenderer()
     memory = None
     images: dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]] = {}
+    scene, cameras, dome_lux = connection.recv()
+    renderer = _NativeMujocoRenderer(dome_lux)
     try:
-        scene, cameras = connection.recv()
         renderer.load(scene, cameras)
         memory = mmap.mmap(pixels_fd, os.fstat(pixels_fd).st_size)
         os.close(pixels_fd)
