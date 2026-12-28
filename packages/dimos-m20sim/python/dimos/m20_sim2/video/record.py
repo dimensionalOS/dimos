@@ -30,6 +30,7 @@ import threading
 import time
 from typing import Any, BinaryIO
 
+import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.core.transport_factory import make_transport
@@ -59,6 +60,11 @@ else:
 
 logger = setup_logger()
 
+# A record's length prefix, before its JSON (a clouds record) or its encoded state.
+_LENGTH_BYTES = struct.calcsize("<I")
+# One point of a clouds record: x, y, z as float32.
+_POINT_BYTES = 3 * np.dtype(np.float32).itemsize
+
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
 SUCCEEDED = GoalStatus.SUCCEEDED
@@ -84,12 +90,12 @@ def load_recording(out: Path) -> dict[str, Any]:
         return recording
     data = Path(f"{out}.states").read_bytes()
     states, at = [], 0
-    while at + 4 <= len(data):
+    while at + _LENGTH_BYTES <= len(data):
         (size,) = struct.unpack_from("<I", data, at)
-        if at + 4 + size > len(data):
+        if at + _LENGTH_BYTES + size > len(data):
             break
-        states.append(data[at + 4 : at + 4 + size])
-        at += 4 + size
+        states.append(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
+        at += _LENGTH_BYTES + size
     meta = json.loads(Path(f"{out}.meta.json").read_text())
     return {
         "usd": Path(f"{out}.usd").read_text(),
@@ -112,17 +118,15 @@ def write_cloud(file: BinaryIO, kind: str, cloud: PointCloud2, wall: float) -> N
 
 def load_clouds(path: Path) -> list[dict[str, Any]]:
     """The clouds a ``--clouds`` recording wrote beside its events: each a dict of its event fields and ``points`` (n x 3 float32), a torn last record dropped."""
-    import numpy as np
-
     data = path.read_bytes()
     out, at = [], 0
-    while at + 4 <= len(data):
+    while at + _LENGTH_BYTES <= len(data):
         (size,) = struct.unpack_from("<I", data, at)
-        if at + 4 + size > len(data):
+        if at + _LENGTH_BYTES + size > len(data):
             break
-        record = json.loads(data[at + 4 : at + 4 + size])
-        start = at + 4 + size
-        end = start + 12 * record["n"]
+        record = json.loads(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
+        start = at + _LENGTH_BYTES + size
+        end = start + _POINT_BYTES * record["n"]
         if end > len(data):
             break
         record["points"] = np.frombuffer(data[start:end], dtype=np.float32).reshape(-1, 3)

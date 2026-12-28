@@ -43,9 +43,13 @@ logger = setup_logger()
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
 
 
+# The image width the focal length is calibrated at; a camera at another width scales it by width / this.
+FOCAL_REFERENCE_WIDTH_PX = 1280
+
+
 def _camera_info(width: int, height: int, focal_length_1280_px: float, frame_id: str) -> CameraInfo:
     """Intrinsics scaled from a focal length measured on 1280 px wide images to this image size."""
-    focal_length = focal_length_1280_px * width / 1280.0
+    focal_length = focal_length_1280_px * width / FOCAL_REFERENCE_WIDTH_PX
     return CameraInfo.from_intrinsics(
         fx=focal_length,
         fy=focal_length,

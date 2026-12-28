@@ -29,17 +29,24 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
+from dimos.robot.deeprobotics.m20.camera import FOCAL_REFERENCE_WIDTH_PX, M20CameraRelayConfig
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+# The largest denominator a frame rate is given with: video rates are whole or NTSC-style n/1001 (29.97 = 30000/1001).
+_RATE_DENOMINATOR = 1001
+
 
 def m20_camera(width: int, height: int, hz: float, frame_id: str) -> CameraConfig:
     """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
-    focal = M20CameraRelayConfig.model_fields["focal_length_1280_px"].default * width / 1280
+    focal = (
+        M20CameraRelayConfig.model_fields["focal_length_1280_px"].default
+        * width
+        / FOCAL_REFERENCE_WIDTH_PX
+    )
     return CameraConfig(
         frame_id,
         hz=hz,
@@ -102,7 +109,7 @@ class M20H264EncoderSim(Module):
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
         codec.time_base = Fraction(1, 1_000_000_000)
         # Without it libx264 takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
-        codec.framerate = Fraction(self.config.fps).limit_denominator(1001)
+        codec.framerate = Fraction(self.config.fps).limit_denominator(_RATE_DENOMINATOR)
         codec.thread_count = self.config.threads
         # repeat-headers: every keyframe carries the stream's headers, so a viewer that joins late can decode it.
         # maxrate/bufsize: the real encoder's near-constant rate, peaking at bps-max over a second.

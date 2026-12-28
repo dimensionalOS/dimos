@@ -78,7 +78,9 @@ def deskew(
     for index in np.unique(held):
         mask = held == index
         world[mask] = Rotation.from_quat(quats[index]).apply(points[mask]) + positions[index]
-    at_stamp = Rotation.from_quat(quats[first]).inv().apply(world - positions[first])
+    at_stamp: NDArray[np.float64] = (
+        Rotation.from_quat(quats[first]).inv().apply(world - positions[first])
+    )
     return at_stamp.astype(np.float32)
 
 
