@@ -51,7 +51,7 @@ class SimConfig(SceneConfig):
     dt_ns: int = 2_000_000
     # Stamps on wall time, stepping to catch up to it (times speed); off runs its own clock from 0, as before.
     wall_time: bool = True
-    # Sim seconds per wall second, on wall time.
+    # Sim seconds per wall second, on wall time: below 1 gives a slow machine headroom, above 1 runs a scenario faster.
     speed: float = 1.0
     # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
     max_burst_seconds: float = 0.1
