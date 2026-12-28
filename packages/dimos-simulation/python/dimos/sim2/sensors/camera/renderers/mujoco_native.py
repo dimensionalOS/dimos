@@ -118,9 +118,7 @@ class _NativeMujocoRenderer:
         self.geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         self.geometry.select_surfaces()
         normalize_legacy_lights(self.geometry.model)
-        self._views = {
-            c.frame_id: _camera_prim_mount(scene, c, self.geometry.body_ids) for c in cameras
-        }
+        self._views = {c.frame_id: self._camera_view(scene, c) for c in cameras}
         # MuJoCo scales clipping by the scene extent; keep a 1 cm near plane.
         self.geometry.model.vis.map.znear = 0.01 / self.geometry.model.stat.extent
         self._cameras = {c.frame_id: c for c in cameras}
@@ -128,6 +126,12 @@ class _NativeMujocoRenderer:
             c.frame_id: self.geometry.model.camera(f"sim2_view_{i}").id
             for i, c in enumerate(cameras)
         }
+
+    def _camera_view(
+        self, scene: UsdModel, camera: CameraConfig
+    ) -> tuple[str | None, NDArray[np.float64]]:
+        """The body ``camera`` rides (None: the world) and its USD Camera prim's pose in it; a renderer that places its views by hand overrides this."""
+        return _camera_prim_mount(scene, camera, self.geometry.body_ids)
 
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
