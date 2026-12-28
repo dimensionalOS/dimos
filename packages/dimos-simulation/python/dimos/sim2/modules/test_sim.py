@@ -49,7 +49,12 @@ def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, com
 
 def test_nondivisible_export_rate_has_no_rounding_drift(make_sim):
     stamps = Queue()
-    make_sim(on_observations=lambda sample: stamps.put(sample.header.time_ns), observation_hz=200)
+    # On its own clock: on wall time a loaded machine drops time and rebases the stamps, which is not what this checks.
+    make_sim(
+        on_observations=lambda sample: stamps.put(sample.header.time_ns),
+        observation_hz=200,
+        wall_time=False,
+    )
     values = [stamps.get(timeout=3) for _ in range(8)]
     assert all(t % 2_000_000 == 0 for t in values)
     assert [b - a for a, b in pairwise(values)] in (
