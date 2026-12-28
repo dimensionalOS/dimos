@@ -29,6 +29,7 @@ import requests
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
 from dimos.agents.skill_result import SkillResult
+from dimos.core.global_config import GlobalConfig
 from dimos.core.module import SkillInfo
 
 
@@ -62,7 +63,8 @@ def test_explicit_port_in_use_fails_without_fallback() -> None:
 @pytest.fixture
 def running_server(unused_tcp_port: int) -> Iterator[str]:
     """The URL of a server that answers on a free port."""
-    server = McpServer(host="127.0.0.1", port=unused_tcp_port)
+    allowed = GlobalConfig(allowed_pages="https://ops.example")
+    server = McpServer(host="127.0.0.1", port=unused_tcp_port, g=allowed)
     try:
         server.start()
         yield server.mcp_url()
@@ -79,6 +81,7 @@ def running_server(unused_tcp_port: int) -> Iterator[str]:
         # The MCP Inspector
         ("http://localhost:6274", "localhost:9990", 200),
         ("http://robot.local:6274", "robot.local:9990", 200),
+        ("https://ops.example", "localhost:9990", 200),
         ("https://site.example", "localhost:9990", 403),
         ("http://site.example:9990", "site.example:9990", 403),
         ("null", "localhost:9990", 403),

@@ -23,13 +23,14 @@ import json
 import threading
 import time
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from pytest_mock import MockerFixture
 import websockets.asyncio.client as ws_client
 from websockets.exceptions import InvalidStatus
 
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
 
@@ -199,7 +200,7 @@ def _gets_in(server: RerunWebSocketServer, origin: str | None, host: str = "loca
         port = server.bound_port
         try:
             async with ws_client.connect(
-                f"ws://{host}:{port}/ws", host="127.0.0.1", port=port, origin=origin
+                f"ws://{host}:{port}/ws", host="127.0.0.1", port=port, origin=origin, proxy=None
             ):
                 return True
         except InvalidStatus as refused:
@@ -269,26 +270,29 @@ def test_other_pages_are_refused(server: RerunWebSocketServer, origin: str, host
     assert not _gets_in(server, origin, host)
 
 
-def test_allowed_pages_lets_the_listed_pages_in(
-    server: RerunWebSocketServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(global_config, "allowed_pages", "https://a.example, https://b.example,null")
-
-    assert _gets_in(server, "https://a.example")
-    assert _gets_in(server, "https://b.example")
-    assert not _gets_in(server, "https://b.example:8443")
-    assert not _gets_in(server, "null")
+def test_allowed_pages_lets_the_listed_pages_in() -> None:
+    allowed = GlobalConfig(allowed_pages="https://a.example, https://b.example,null")
+    server = RerunWebSocketServer(port=0, g=allowed)
+    server.start()
+    try:
+        assert _gets_in(server, "https://a.example")
+        assert _gets_in(server, "https://b.example")
+        assert not _gets_in(server, "https://b.example:8443")
+        assert not _gets_in(server, "null")
+    finally:
+        server.stop()
 
 
 def test_a_refused_page_is_logged_once(server: RerunWebSocketServer, mocker: MockerFixture) -> None:
     warning = mocker.patch("dimos.utils.web_origin.logger.warning")
+    page = f"https://{uuid4().hex}.example"
 
     for _ in range(3):
-        assert not _gets_in(server, "https://keeps-trying.example")
+        assert not _gets_in(server, page)
 
     warning.assert_called_once()
     assert "--allowed-pages" in warning.call_args.args[0]
-    assert warning.call_args.kwargs["page"] == "https://keeps-trying.example"
+    assert warning.call_args.kwargs["page"] == page
 
 
 def test_websocket_url_is_dialable_for_the_bind_address() -> None:

@@ -18,7 +18,6 @@ from functools import lru_cache
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from urllib.parse import urlsplit
 
-from dimos.core.global_config import global_config
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -28,7 +27,7 @@ logger = setup_logger()
 _LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa", ".ts.net")
 
 
-def page_allowed(origin: str | None, host: str | None) -> bool:
+def page_allowed(origin: str | None, host: str | None, allowed_pages: str) -> bool:
     """Whether to answer a request with these `Origin` and `Host` headers.
 
     A browser names the page in `Origin` on every websocket and every POST, and the page cannot
@@ -48,7 +47,7 @@ def page_allowed(origin: str | None, host: str | None) -> bool:
         this_computer = page.is_loopback
         local_name = True
     same_host = local_name and page == _host(f"//{host or ''}")
-    listed = origin in (item.strip() for item in global_config.allowed_pages.split(","))
+    listed = origin in (item.strip() for item in allowed_pages.split(","))
     # `null` has no host. Any website can send it, so not even the list lets it in.
     if page and (this_computer or same_host or listed):
         return True

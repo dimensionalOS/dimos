@@ -79,14 +79,6 @@ def _handshake_noise_filter(record: logging.LogRecord) -> bool:
     return not ("opening handshake failed" in msg or "did not receive a valid HTTP request" in msg)
 
 
-def _refuse_other_pages(
-    connection: ws_server.ServerConnection, request: Request
-) -> Response | None:
-    if page_allowed(request.headers.get("Origin"), request.headers.get("Host")):
-        return None
-    return connection.respond(HTTPStatus.FORBIDDEN, "This web page may not connect.\n")
-
-
 class RerunWebSocketConfig(ModuleConfig):
     host: str = Field(default_factory=lambda m: m["g"].listen_host)
     port: int = RERUN_WEBSOCKET_PORT
@@ -187,7 +179,7 @@ class RerunWebSocketServer(Module):
             self._handle_client,
             host=self.host,
             port=self.port,
-            process_request=_refuse_other_pages,
+            process_request=self._refuse_other_pages,
             ping_interval=30,
             ping_timeout=30,
             logger=ws_logger,
@@ -195,6 +187,14 @@ class RerunWebSocketServer(Module):
             self._bound_port = next(iter(server.sockets)).getsockname()[1]
             self._server_ready.set()
             await self._stop_event.wait()
+
+    def _refuse_other_pages(
+        self, connection: ws_server.ServerConnection, request: Request
+    ) -> Response | None:
+        origin, host = request.headers.get("Origin"), request.headers.get("Host")
+        if page_allowed(origin, host, self.config.g.allowed_pages):
+            return None
+        return connection.respond(HTTPStatus.FORBIDDEN, "This web page may not connect.\n")
 
     async def _handle_client(self, websocket: Any) -> None:
         if hasattr(websocket, "request") and websocket.request.path != "/ws":

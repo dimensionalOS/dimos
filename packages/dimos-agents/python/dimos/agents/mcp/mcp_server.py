@@ -62,7 +62,8 @@ DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 
 
 async def _refuse_other_pages(request: Request) -> None:
-    if not page_allowed(request.headers.get("origin"), request.headers.get("host")):
+    origin, host = request.headers.get("origin"), request.headers.get("host")
+    if not page_allowed(origin, host, request.app.state.allowed_pages):
         raise HTTPException(HTTPStatus.FORBIDDEN, "This web page may not use this server.")
 
 
@@ -82,6 +83,7 @@ app.state.event_loop = None
 app.state.cap_registry = CapabilityRegistry()
 app.state.cap_acquire_timeout = DEFAULT_CAP_ACQUIRE_TIMEOUT
 app.state.starting_tools = set()
+app.state.allowed_pages = ""
 
 
 def _jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
@@ -544,6 +546,7 @@ class McpServer(Module):
         sock = self._bind_socket()
         self._socket = sock
         self._bound_port = int(sock.getsockname()[1])
+        app.state.allowed_pages = self.config.g.allowed_pages
         config = uvicorn.Config(
             app,
             host=self.config.host,
