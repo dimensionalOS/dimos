@@ -25,8 +25,8 @@ use crate::state::GscPgo;
 pub struct ClosureProposal {
     pub(crate) diag: ClosureCandidateDiag,
     pub(crate) target_idx: usize,
-    /// The yaw the ICP seed turns the source by (0 = none).
-    pub(crate) seed_yaw: f64,
+    /// A place match's heading from the source's body to the target's (`yaw_from_shift`), which turns the ICP seed; None (position-only, landmark, neighbour) seeds where the graph puts it.
+    pub(crate) seed_yaw: Option<f64>,
     pub(crate) similarity: f32,
     /// The source's matches for the search's look-alike count.
     pub(crate) look_alikes: LookAlikeMatches,
@@ -102,14 +102,10 @@ impl GscPgo {
         if diag.from_scan_context {
             diag.scan_context_best = similarity;
         }
-        // a zero (or no) yaw seeds as +0.0, as a position-only candidate does
-        let seed_yaw = query.proposal.map_or(0.0, |found| {
-            if found.yaw == 0.0 || found.yaw.is_nan() {
-                0.0
-            } else {
-                found.yaw
-            }
-        });
+        let seed_yaw = query
+            .proposal
+            .map(|found| found.yaw)
+            .filter(|yaw| !yaw.is_nan());
         let proposal = ClosureProposal {
             diag,
             target_idx,

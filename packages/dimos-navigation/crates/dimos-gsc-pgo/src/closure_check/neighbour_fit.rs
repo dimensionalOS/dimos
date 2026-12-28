@@ -45,7 +45,7 @@ impl GscPgo {
         self.waiting_proposal = Some(ClosureProposal {
             diag: ClosureCandidateDiag::new(source, pose.time, pose.translation_global),
             target_idx: source - 1,
-            seed_yaw: 0.0,
+            seed_yaw: None,
             similarity: 0.0,
             look_alikes: Default::default(),
             landmark_pair: None,

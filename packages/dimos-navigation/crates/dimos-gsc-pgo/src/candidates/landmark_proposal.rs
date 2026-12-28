@@ -131,7 +131,7 @@ impl GscPgo {
         self.offer_proposal(ClosureProposal {
             diag,
             target_idx,
-            seed_yaw: 0.0,
+            seed_yaw: None,
             similarity: 0.0,
             look_alikes: Default::default(),
             landmark_pair: Some(pair),
