@@ -20,6 +20,7 @@ from typing import NamedTuple
 import numpy as np
 from reactivex import Observable, Subject
 from reactivex.disposable import CompositeDisposable
+from scipy import ndimage
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.resource import Resource
@@ -41,6 +42,11 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
+
+# Unseen floor can be a drop, and the robot takes a moment to stop.
+_UNSEEN_FLOOR_CLEARANCE = 0.4  # Meters.
+_NEARBY = 2.0  # Meters.
+_BLIND_SPOTS = (0.6, 1.0, math.inf)  # Meters around the robot.
 
 
 class _GoalStatus(NamedTuple):
@@ -484,9 +490,78 @@ class GlobalPlanner(Resource):
             path = min_cost_astar(costmap, goal, robot_pos)
             if path and path.poses:
                 logger.info(f"Found path {size}x robot width.")
-                return path
+                return self._keep_off_unseen_floor(
+                    path, costmap, navigation_map.binary_costmap, goal, robot_pos
+                )
 
         return None
+
+    def _keep_off_unseen_floor(
+        self,
+        usual: Path,
+        costmap: OccupancyGrid,
+        binary: OccupancyGrid,
+        goal: Vector3,
+        robot_pos: Vector3,
+    ) -> Path:
+        """Find another way if the usual one goes near unseen floor, because it can be a drop.
+
+        The cost only falls with the distance to obstacles. So the usual way past a
+        cabinet can be right along an open edge.
+        """
+        # Ignore small gaps between the lidar's points.
+        unseen = ndimage.binary_opening(
+            costmap.grid == CostValues.UNKNOWN, structure=np.ones((3, 3))
+        )
+        if not unseen.any():
+            return usual
+        to_unseen = ndimage.distance_transform_edt(~unseen) * costmap.resolution
+        on_it = np.zeros_like(unseen)
+        for pose in usual.poses:
+            cell = costmap.world_to_grid(pose.position)
+            on_it[round(cell.y), round(cell.x)] = True
+        if to_unseen[on_it].min() >= _UNSEEN_FLOOR_CLEARANCE:
+            return usual
+        far = ndimage.distance_transform_edt(~on_it) * costmap.resolution > _NEARBY
+        # Smoothing cuts corners, so first look for a way with one more cell to every obstacle.
+        tight = ndimage.binary_dilation(
+            costmap.grid >= CostValues.OCCUPIED, structure=np.ones((3, 3))
+        )
+        robot = costmap.world_to_grid(robot_pos)
+        rows, columns = np.ogrid[: costmap.height, : costmap.width]
+        from_robot = np.hypot(rows - robot.y, columns - robot.x) * costmap.resolution
+
+        # First look near the usual way, or else it could be a detour through the whole
+        # building. Then rather take that detour than go closer. The robot can start on unseen
+        # floor, in the lidar's blind spot. Only cross any farther away if there's no other way.
+        for clearance, blocked in (
+            (_UNSEEN_FLOOR_CLEARANCE, far | tight),
+            (_UNSEEN_FLOOR_CLEARANCE, far),
+            (_UNSEEN_FLOOR_CLEARANCE, False),
+            (costmap.resolution, False),
+            *((0.0, unseen & (from_robot > radius)) for radius in _BLIND_SPOTS),
+        ):
+            grid = costmap.grid.copy()
+            if clearance < _UNSEEN_FLOOR_CLEARANCE:
+                # Almost any detour is better than a way across, or right along the edge.
+                seen = (grid >= CostValues.FREE) & (grid < CostValues.OCCUPIED - 1)
+                close = seen & (to_unseen < _UNSEEN_FLOOR_CLEARANCE)
+                grid[seen] = grid[seen] // 20 + 1  # Not 0, or a detour would be free.
+                grid[close] = 10 + 50 * (1 - to_unseen[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
+                grid[unseen] = CostValues.OCCUPIED - 1
+            grid[(to_unseen < clearance) | blocked] = CostValues.OCCUPIED
+            careful = OccupancyGrid(
+                grid=grid,
+                resolution=costmap.resolution,
+                origin=costmap.origin,
+                frame_id=costmap.frame_id,
+                ts=costmap.ts,
+            )
+            self._clear_robot_footprint(careful, binary, robot_pos)
+            path = min_cost_astar(careful, goal, robot_pos)
+            if path and path.poses:
+                return path
+        return usual
 
     def _clear_robot_footprint(
         self, costmap: OccupancyGrid, binary: OccupancyGrid, robot_pos: Vector3
