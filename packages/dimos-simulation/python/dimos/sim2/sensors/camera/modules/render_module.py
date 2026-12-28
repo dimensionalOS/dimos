@@ -178,8 +178,9 @@ class CameraRenderModule(_PoseSensorModule):
                     color if quality is None else CompressedImage.from_image(color, quality=quality)
                 )
             if depth_image is not None:
+                far = np.inf if c.max_depth_m is None else c.max_depth_m
                 depth = np.where(
-                    np.isfinite(depth) & (depth >= c.min_depth_m) & (depth <= c.max_depth_m),
+                    np.isfinite(depth) & (depth >= c.min_depth_m) & (depth <= far),
                     depth,
                     0,
                 ).astype(np.float32)

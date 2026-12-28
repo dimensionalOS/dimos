@@ -38,14 +38,15 @@ class CameraConfig:
     cx: float = 160
     cy: float = 120
     min_depth_m: float = 0.0
-    max_depth_m: float = math.inf
+    # None: no far limit (a JSON-safe default, unlike inf).
+    max_depth_m: float | None = None
     # What the camera has. A missing image is neither rendered nor published.
     color: bool = True
     depth: bool = True
     stamp_tolerance: float | None = None
 
     def __post_init__(self) -> None:
-        if not 0 <= self.min_depth_m < self.max_depth_m:
+        if not 0 <= self.min_depth_m < (math.inf if self.max_depth_m is None else self.max_depth_m):
             raise ValueError("invalid camera depth range")
         if not (self.color or self.depth):
             raise ValueError("a camera has color, depth or both")
