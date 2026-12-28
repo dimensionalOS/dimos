@@ -34,8 +34,8 @@ Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
-# How far an orientation quaternion's length may be from 1: a float32 rounding step for each of its components.
-UNIT_QUATERNION_TOLERANCE = (ORIENTATION.stop - ORIENTATION.start) * float(np.finfo(np.float32).eps)
+# How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, so a pose a float32 producer normalized, multiplied and stored still passes (sim2's own float64 poses are off by ~1e-15).
+UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
