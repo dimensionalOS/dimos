@@ -106,7 +106,7 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
     manager = PlanExecutionManager(
         joint_names=manipulation.model.joint_names,
         coordinator=coordinator,
-        # The task itself fails a base that hasn't arrived by the trajectory's end plus its settle_timeout.
+        # How long each wait() below polls before handing back TIMED_OUT.
         default_timeout=duration + PlanarBaseTrajectoryTaskConfig.settle_timeout,
         bindings=manipulation.trajectory_tasks,
     )
@@ -128,9 +128,10 @@ def test_planar_preview_drives_its_mock_base_from_a_base_plan(mocker) -> None:
             trajectory=_forward(0.2, duration=duration),
             status=PlanningStatus.SUCCESS,
         )
+        # No limit: the task ends every run itself, failing a base that hasn't arrived by the trajectory's
+        # end plus its settle_timeout.
         result = manager.execute(plan)
-        if result.status is ExecutionStatus.TIMED_OUT:
-            # The task's clock starts a tick after dispatch, so give it one more budget to report how it ended.
+        while result.status is ExecutionStatus.TIMED_OUT:
             result = manager.wait()
         assert result.status is ExecutionStatus.COMPLETED, result.message
         assert transports["odometry"].sent[-1].x == pytest.approx(
