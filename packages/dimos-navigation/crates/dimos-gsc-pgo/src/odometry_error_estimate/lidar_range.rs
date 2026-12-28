@@ -91,12 +91,12 @@ impl LidarRangeConfig {
 
     /// The odometry error estimate at `range_m`: linear between the L1 and the Mid-360, the nearer one's outside them.
     pub fn odometry_error_estimate_at(&self, range_m: f64) -> OdometryErrorEstimate {
-        let t =
+        let mid360_weight =
             ((range_m - self.l1_range_m) / (self.mid360_range_m - self.l1_range_m)).clamp(0.0, 1.0);
         std::array::from_fn(|source| {
             std::array::from_fn(|unit| {
-                self.l1_odometry_error_estimate[source][unit] * (1.0 - t)
-                    + self.mid360_odometry_error_estimate[source][unit] * t
+                self.l1_odometry_error_estimate[source][unit] * (1.0 - mid360_weight)
+                    + self.mid360_odometry_error_estimate[source][unit] * mid360_weight
             })
         })
     }
@@ -106,7 +106,12 @@ impl LidarRangeConfig {
 pub fn scan_range(points: &[[f32; 3]]) -> f64 {
     points
         .iter()
-        .map(|p| p.iter().map(|&c| c as f64 * c as f64).sum::<f64>())
+        .map(|point| {
+            point
+                .iter()
+                .map(|&coordinate| coordinate as f64 * coordinate as f64)
+                .sum::<f64>()
+        })
         .fold(0.0, f64::max)
         .sqrt()
 }
@@ -167,45 +172,48 @@ mod tests {
 
     #[test]
     fn estimate_is_linear_between_the_lidars_and_held_outside() {
-        let c = config();
+        let lidar_config = config();
         assert_eq!(
-            c.odometry_error_estimate_at(10.0),
-            c.l1_odometry_error_estimate
+            lidar_config.odometry_error_estimate_at(10.0),
+            lidar_config.l1_odometry_error_estimate
         );
         assert_eq!(
-            c.odometry_error_estimate_at(30.0),
-            c.mid360_odometry_error_estimate
+            lidar_config.odometry_error_estimate_at(30.0),
+            lidar_config.mid360_odometry_error_estimate
         );
         assert_eq!(
-            c.odometry_error_estimate_at(100.0),
-            c.mid360_odometry_error_estimate
+            lidar_config.odometry_error_estimate_at(100.0),
+            lidar_config.mid360_odometry_error_estimate
         );
         assert_eq!(
-            c.odometry_error_estimate_at(1.0),
-            c.l1_odometry_error_estimate
+            lidar_config.odometry_error_estimate_at(1.0),
+            lidar_config.l1_odometry_error_estimate
         );
-        let half = c.odometry_error_estimate_at(20.0)[0][1];
-        let expected =
-            (c.l1_odometry_error_estimate[0][1] + c.mid360_odometry_error_estimate[0][1]) / 2.0;
+        let half = lidar_config.odometry_error_estimate_at(20.0)[0][1];
+        let expected = (lidar_config.l1_odometry_error_estimate[0][1]
+            + lidar_config.mid360_odometry_error_estimate[0][1])
+            / 2.0;
         assert!((half - expected).abs() < 1e-12);
     }
 
     #[test]
     fn first_median_is_taken_whole_then_the_estimate_cools() {
-        let c = config();
+        let lidar_config = config();
         let mut range = LidarRange::default();
-        let updates: Vec<f64> = (0..40).filter_map(|_| range.add(20.0, &c)).collect();
+        let updates: Vec<f64> = (0..40)
+            .filter_map(|_| range.add(20.0, &lidar_config))
+            .collect();
         assert_eq!(updates, vec![20.0; 4]);
         // blending every scan (a window of 5): once the median is the new range, each blend moves the estimate less
-        let c = LidarRangeConfig {
+        let lidar_config = LidarRangeConfig {
             window_scans: 5,
             blend_interval_scans: 1,
-            ..c
+            ..lidar_config
         };
         let mut range = LidarRange::default();
-        (0..10).for_each(|_| _ = range.add(20.0, &c));
+        (0..10).for_each(|_| _ = range.add(20.0, &lidar_config));
         let moves: Vec<f64> = (0..10)
-            .filter_map(|_| range.add(40.0, &c))
+            .filter_map(|_| range.add(40.0, &lidar_config))
             .skip(2)
             .collect();
         let steps: Vec<f64> = moves.windows(2).map(|w| w[1] - w[0]).collect();

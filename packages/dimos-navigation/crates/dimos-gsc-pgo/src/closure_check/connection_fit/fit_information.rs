@@ -48,25 +48,30 @@ pub(crate) fn fit_information(
     // points in one inlier-distance cell share their errors, so each occupied cell is one independent measurement
     let cell = params.inlier_squared_distance.sqrt();
     let mut cells = std::collections::HashSet::new();
-    for (p, q, _, i) in &pairs {
-        let (p, q) = (p.map(|v| v as f64), q.map(|v| v as f64));
+    for (from_point, to_point, _, target_index) in &pairs {
+        let (from_point, to_point) = (from_point.map(|v| v as f64), to_point.map(|v| v as f64));
         // (Jacobian row, residual) per residual of this pair
         let rows: Vec<([f64; 6], f64)> = if params.point_to_plane {
-            let Some(n) = normal_at(*i, target, tree, normals) else {
+            let Some(normal) = normal_at(*target_index, target, tree, normals) else {
                 continue;
             };
             let row = [
-                p[1] * n[2] - p[2] * n[1],
-                p[2] * n[0] - p[0] * n[2],
-                p[0] * n[1] - p[1] * n[0],
-                n[0],
-                n[1],
-                n[2],
+                from_point[1] * normal[2] - from_point[2] * normal[1],
+                from_point[2] * normal[0] - from_point[0] * normal[2],
+                from_point[0] * normal[1] - from_point[1] * normal[0],
+                normal[0],
+                normal[1],
+                normal[2],
             ];
-            vec![(row, (0..3).map(|k| (p[k] - q[k]) * n[k]).sum())]
+            vec![(
+                row,
+                (0..3)
+                    .map(|k| (from_point[k] - to_point[k]) * normal[k])
+                    .sum(),
+            )]
         } else {
             // d(ω x p + τ)/d(ω, τ) = [-[p]x, I]
-            let skew = mat3::skew(&p);
+            let skew = mat3::skew(&from_point);
             (0..3)
                 .map(|a| {
                     let mut row = [0.0; 6];
@@ -74,7 +79,7 @@ pub(crate) fn fit_information(
                         row[c] = -skew[a][c];
                     }
                     row[3 + a] = 1.0;
-                    (row, p[a] - q[a])
+                    (row, from_point[a] - to_point[a])
                 })
                 .collect()
         };
@@ -87,10 +92,10 @@ pub(crate) fn fit_information(
             squares += residual * residual;
             residuals += 1;
         }
-        magnitude += p.iter().map(|v| v * v).sum::<f64>();
+        magnitude += from_point.iter().map(|v| v * v).sum::<f64>();
         used += 1;
         cells.insert(if cell > 0.0 {
-            p.map(|v| (v / cell).floor() as i64)
+            from_point.map(|v| (v / cell).floor() as i64)
         } else {
             [used as i64, 0, 0]
         });
@@ -98,15 +103,15 @@ pub(crate) fn fit_information(
     if used == 0 {
         return None;
     }
-    let n = residuals as f64;
+    let residual_count = residuals as f64;
     let independent = (cells.len() * residuals / used) as f64;
     if independent <= 6.0 {
         return None;
     }
     // σ² is no finer than the f32 points it is measured from: their rounding, uniform over an ulp (ulp² / 12)
     let ulp = f32::EPSILON as f64 * (magnitude / used as f64).sqrt();
-    let variance = (squares / (n * (1.0 - 6.0 / independent))).max(ulp * ulp / 12.0);
-    Some(information.map(|row| row.map(|v| v / variance * independent / n)))
+    let variance = (squares / (residual_count * (1.0 - 6.0 / independent))).max(ulp * ulp / 12.0);
+    Some(information.map(|row| row.map(|v| v / variance * independent / residual_count)))
 }
 
 /// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).

@@ -128,6 +128,8 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
+        // the newest scan's stamp: tf takes a much older one as a clock reset and drops the edge's history
+        let mut newest_scan_time = 0.0f64;
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -220,6 +222,7 @@ impl Worker {
             };
 
             let cur_time = cloud_with_pose.pose.second;
+            newest_scan_time = newest_scan_time.max(cur_time);
 
             let keyframe = pgo.add_key_pose(&cloud_with_pose);
             if let Some((scan, overlap)) = pgo.pressure() {
@@ -299,11 +302,12 @@ impl Worker {
             publisher.send(&pgo, true, last_time);
             self.log_solve(&pgo, last_time);
         }
-        // a premap placed during shutdown gets its frame; an edge already on tf keeps its earlier sample
+        // a premap placed during shutdown gets its frame, stamped with the newest scan so it is the latest sample
+        let premap_time = newest_scan_time.max(last_time);
         for (parent, child, rotation, translation) in
             pgo.premap_transforms(&frame_id, &self.config.premap_world_frame)
         {
-            self.publish_tf(&rotation, &translation, last_time, &parent, &child);
+            self.publish_tf(&rotation, &translation, premap_time, &parent, &child);
         }
         self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
         self.log_odometry_drift(&pgo, last_time);

@@ -75,13 +75,13 @@ fn put_keyframe_record(
     rotation: &Mat3,
     translation: &Vec3,
 ) {
-    let q = mat3::quat_from_mat(rotation);
+    let quaternion = mat3::quat_from_mat(rotation);
     for v in translation {
         data.extend_from_slice(&(*v as f32).to_le_bytes());
     }
     data.extend_from_slice(&(id as u32).to_le_bytes());
     data.extend_from_slice(&ts.to_le_bytes());
-    for v in [q[1], q[2], q[3], q[0]] {
+    for v in [quaternion[1], quaternion[2], quaternion[3], quaternion[0]] {
         data.extend_from_slice(&(v as f32).to_le_bytes());
     }
 }
@@ -102,15 +102,15 @@ fn record_cloud(fields: &[(&str, u8)], data: Vec<u8>, frame_id: &str, ts: f64) -
             field
         })
         .collect();
-    let n = data.len() as i32 / offset.max(1);
+    let record_count = data.len() as i32 / offset.max(1);
     PointCloud2 {
         header: make_header(frame_id, ts),
         height: 1,
-        width: n,
+        width: record_count,
         fields,
         is_bigendian: false,
         point_step: offset,
-        row_step: offset * n,
+        row_step: offset * record_count,
         data,
         is_dense: true,
     }
@@ -128,10 +128,10 @@ const fn field_bytes(datatype: u8) -> usize {
 /// Bytes of one packed record with these fields.
 const fn record_bytes(fields: &[(&str, u8)]) -> usize {
     let mut total = 0;
-    let mut i = 0;
-    while i < fields.len() {
-        total += field_bytes(fields[i].1);
-        i += 1;
+    let mut field_index = 0;
+    while field_index < fields.len() {
+        total += field_bytes(fields[field_index].1);
+        field_index += 1;
     }
     total
 }
@@ -380,11 +380,11 @@ impl HeardPoses {
                 &mat3::mat_vec(&rotation_delta, pre_translation),
             );
             put_keyframe_record(&mut data, i, post.time, pre_rotation, pre_translation);
-            let q = mat3::quat_from_mat(&rotation_delta);
+            let quaternion = mat3::quat_from_mat(&rotation_delta);
             for v in translation_delta {
                 data.extend_from_slice(&(v as f32).to_le_bytes());
             }
-            for v in [q[1], q[2], q[3], q[0]] {
+            for v in [quaternion[1], quaternion[2], quaternion[3], quaternion[0]] {
                 data.extend_from_slice(&(v as f32).to_le_bytes());
             }
         }
@@ -415,9 +415,9 @@ pub fn write_keyframes(path: &Path, key_poses: &KeyFrames) -> std::io::Result<()
             (&kp.rotation_local, &kp.translation_local),
             (&kp.rotation_global, &kp.translation_global),
         ] {
-            let q = mat3::quat_from_mat(rotation);
+            let quaternion = mat3::quat_from_mat(rotation);
             values.extend_from_slice(translation);
-            values.extend_from_slice(&[q[1], q[2], q[3], q[0]]);
+            values.extend_from_slice(&[quaternion[1], quaternion[2], quaternion[3], quaternion[0]]);
         }
         for v in values {
             bytes.extend_from_slice(&v.to_le_bytes());

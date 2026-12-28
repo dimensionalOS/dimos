@@ -484,52 +484,53 @@ fn plane_fit(
 
 /// Best rigid map of each pair's first point onto its second (Horn's quaternion method).
 fn rigid_fit(pairs: &[Correspondence]) -> (Mat3, Vec3) {
-    let n = pairs.len() as f64;
+    let pair_count = pairs.len() as f64;
     let mean = |pick: fn(&Correspondence) -> [f32; 3]| {
-        let mut m = [0.0; 3];
-        for p in pairs {
-            for (k, v) in pick(p).iter().enumerate() {
-                m[k] += *v as f64 / n;
+        let mut sum = [0.0; 3];
+        for pair in pairs {
+            for (k, v) in pick(pair).iter().enumerate() {
+                sum[k] += *v as f64 / pair_count;
             }
         }
-        m
+        sum
     };
     let (from_mean, to_mean) = (mean(|p| p.0), mean(|p| p.1));
-    let mut s = [[0.0; 3]; 3];
-    for (a, b, _, _) in pairs {
-        for i in 0..3 {
-            for j in 0..3 {
-                s[i][j] += (a[i] as f64 - from_mean[i]) * (b[j] as f64 - to_mean[j]);
+    let mut covariance = [[0.0; 3]; 3];
+    for (from_point, to_point, _, _) in pairs {
+        for row in 0..3 {
+            for col in 0..3 {
+                covariance[row][col] += (from_point[row] as f64 - from_mean[row])
+                    * (to_point[col] as f64 - to_mean[col]);
             }
         }
     }
-    let n4 = [
+    let quaternion_matrix = [
         [
-            s[0][0] + s[1][1] + s[2][2],
-            s[1][2] - s[2][1],
-            s[2][0] - s[0][2],
-            s[0][1] - s[1][0],
+            covariance[0][0] + covariance[1][1] + covariance[2][2],
+            covariance[1][2] - covariance[2][1],
+            covariance[2][0] - covariance[0][2],
+            covariance[0][1] - covariance[1][0],
         ],
         [
-            s[1][2] - s[2][1],
-            s[0][0] - s[1][1] - s[2][2],
-            s[0][1] + s[1][0],
-            s[2][0] + s[0][2],
+            covariance[1][2] - covariance[2][1],
+            covariance[0][0] - covariance[1][1] - covariance[2][2],
+            covariance[0][1] + covariance[1][0],
+            covariance[2][0] + covariance[0][2],
         ],
         [
-            s[2][0] - s[0][2],
-            s[0][1] + s[1][0],
-            s[1][1] - s[0][0] - s[2][2],
-            s[1][2] + s[2][1],
+            covariance[2][0] - covariance[0][2],
+            covariance[0][1] + covariance[1][0],
+            covariance[1][1] - covariance[0][0] - covariance[2][2],
+            covariance[1][2] + covariance[2][1],
         ],
         [
-            s[0][1] - s[1][0],
-            s[2][0] + s[0][2],
-            s[1][2] + s[2][1],
-            s[2][2] - s[0][0] - s[1][1],
+            covariance[0][1] - covariance[1][0],
+            covariance[2][0] + covariance[0][2],
+            covariance[1][2] + covariance[2][1],
+            covariance[2][2] - covariance[0][0] - covariance[1][1],
         ],
     ];
-    let (_, vectors) = mat3::jacobi_eigen(n4);
+    let (_, vectors) = mat3::jacobi_eigen(quaternion_matrix);
     let rotation =
         mat3::mat_from_quat(&[vectors[0][3], vectors[1][3], vectors[2][3], vectors[3][3]]);
     (

@@ -48,33 +48,52 @@ fn resolved_eigen<const N: usize>(a: &[[f64; N]; N]) -> Option<([f64; N], [[f64;
 }
 
 /// R of W = QR (Householder), each row signed so the diagonal is >= 0: upper triangular with RᵀR = WᵀW.
-fn upper_triangular_factor<const N: usize>(mut a: [[f64; N]; N]) -> [[f64; N]; N] {
-    for k in 0..N {
-        let norm = (k..N).map(|i| a[i][k] * a[i][k]).sum::<f64>().sqrt();
-        let mut v: [f64; N] = std::array::from_fn(|i| if i >= k { a[i][k] } else { 0.0 });
-        v[k] += if a[k][k] > 0.0 { norm } else { -norm };
-        let length = (k..N).map(|i| v[i] * v[i]).sum::<f64>();
+fn upper_triangular_factor<const N: usize>(mut matrix: [[f64; N]; N]) -> [[f64; N]; N] {
+    for column in 0..N {
+        let column_norm = (column..N)
+            .map(|row| matrix[row][column] * matrix[row][column])
+            .sum::<f64>()
+            .sqrt();
+        let mut reflector: [f64; N] = std::array::from_fn(|row| {
+            if row >= column {
+                matrix[row][column]
+            } else {
+                0.0
+            }
+        });
+        reflector[column] += if matrix[column][column] > 0.0 {
+            column_norm
+        } else {
+            -column_norm
+        };
+        let length = (column..N)
+            .map(|row| reflector[row] * reflector[row])
+            .sum::<f64>();
         if length == 0.0 {
             continue;
         }
         // each column's reflection uses only that column, so all are measured before any changes
-        let along: [f64; N] =
-            std::array::from_fn(|j| 2.0 * (k..N).map(|i| v[i] * a[i][j]).sum::<f64>() / length);
-        for (row, &vi) in a.iter_mut().zip(&v).skip(k) {
-            for (x, &along_j) in row.iter_mut().zip(&along).skip(k) {
-                *x -= along_j * vi;
+        let along: [f64; N] = std::array::from_fn(|col| {
+            2.0 * (column..N)
+                .map(|row| reflector[row] * matrix[row][col])
+                .sum::<f64>()
+                / length
+        });
+        for (matrix_row, &reflector_entry) in matrix.iter_mut().zip(&reflector).skip(column) {
+            for (entry, &along_entry) in matrix_row.iter_mut().zip(&along).skip(column) {
+                *entry -= along_entry * reflector_entry;
             }
         }
     }
-    for (i, row) in a.iter_mut().enumerate() {
-        row[..i].fill(0.0);
-        if row[i] < 0.0 {
-            for v in row[i..].iter_mut() {
-                *v = -*v;
+    for (row, matrix_row) in matrix.iter_mut().enumerate() {
+        matrix_row[..row].fill(0.0);
+        if matrix_row[row] < 0.0 {
+            for entry in matrix_row[row..].iter_mut() {
+                *entry = -*entry;
             }
         }
     }
-    a
+    matrix
 }
 
 /// (covariance, upper triangular whitening) of the information V diag(`information`) Vᵀ.

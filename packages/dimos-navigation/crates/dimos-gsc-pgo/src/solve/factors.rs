@@ -128,16 +128,16 @@ impl GscPgo {
     }
     /// The keyframe nearest `time`: the first for a time before it, the newest for a time after it; None without keyframes.
     pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<usize> {
-        let n = self.key_poses.len();
+        let keyframe_count = self.key_poses.len();
         let time_of = |k: usize| self.key_poses.fixed(k).time;
-        if n == 0 {
+        if keyframe_count == 0 {
             return None;
         }
         if time < time_of(0) {
             return Some(0);
         }
         // the first keyframe at or after `time` (keyframe times rise), a binary search
-        let (mut lo, mut hi) = (0, n);
+        let (mut lo, mut hi) = (0, keyframe_count);
         while lo < hi {
             let mid = (lo + hi) / 2;
             if time_of(mid) < time {
@@ -146,12 +146,12 @@ impl GscPgo {
                 hi = mid;
             }
         }
-        if lo == n {
-            return Some(n - 1);
+        if lo == keyframe_count {
+            return Some(keyframe_count - 1);
         }
         let after = lo.max(1);
         Some(
-            if after == n || time - time_of(after - 1) <= time_of(after) - time {
+            if after == keyframe_count || time - time_of(after - 1) <= time_of(after) - time {
                 after - 1
             } else {
                 after

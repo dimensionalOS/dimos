@@ -128,7 +128,7 @@ impl GscPgo {
             return;
         }
         self.zip_through = committed;
-        let n = self.key_poses.len();
+        let keyframe_count = self.key_poses.len();
         // the stretch starts at the newest full solve or the fresh loops' newer ends, whichever is older
         let newest_end = (fresh_from..committed)
             .map(|i| {
@@ -136,9 +136,9 @@ impl GscPgo {
                 fixed.source_id.max(fixed.target_id)
             })
             .min()
-            .unwrap_or(n);
+            .unwrap_or(keyframe_count);
         let start = self.full_solved_keyframes.min(newest_end).saturating_sub(1);
-        if start + 1 >= n {
+        if start + 1 >= keyframe_count {
             return;
         }
         // every closure with an end in the window, none a solve rejected; an end before it is held where the map has it
@@ -146,8 +146,8 @@ impl GscPgo {
             .filter(|&i| {
                 let fixed = self.committed_closures.fixed(i);
                 fixed.target_id.max(fixed.source_id) >= start
-                    && fixed.source_id < n
-                    && fixed.target_id < n
+                    && fixed.source_id < keyframe_count
+                    && fixed.target_id < keyframe_count
                     && self
                         .committed_closures
                         .weight(i)
@@ -166,12 +166,12 @@ impl GscPgo {
         outside.sort_unstable();
         outside.dedup();
         let all: Vec<usize> = (0..committed).collect();
-        let nodes = n - start + outside.len();
+        let nodes = keyframe_count - start + outside.len();
         let costs = &self.config.deterministic_config;
         let zip_raw = costs.zip_scans_fixed_overhead
             + costs.zip_scans_per_keyframe * nodes as f64
             + costs.zip_scans_per_closure * inside.len() as f64;
-        let (full_raw, _) = self.solve_estimate_scans(n, &all);
+        let (full_raw, _) = self.solve_estimate_scans(keyframe_count, &all);
         // only once a full solve would hold the map back longer than the zip
         if hold_scans(zip_raw) >= hold_scans(full_raw) {
             return;
@@ -179,7 +179,7 @@ impl GscPgo {
         let config = &self.config;
         let node = |k: usize| match k.checked_sub(start) {
             Some(index) => index,
-            None => n - start + outside.binary_search(&k).expect("an outside end"),
+            None => keyframe_count - start + outside.binary_search(&k).expect("an outside end"),
         };
         let shift = |e: Edge| Edge {
             from: node(e.from),
@@ -207,11 +207,13 @@ impl GscPgo {
             .collect();
         let closures = pass_grouped(&closures, &ends, config);
         // the window starts where the map has it: the held keyframe and the rest, newer ones riding its correction
-        let (rotations, positions): (Vec<_>, Vec<_>) = (start..n)
+        let (rotations, positions): (Vec<_>, Vec<_>) = (start..keyframe_count)
             .chain(outside.iter().copied())
             .map(|k| self.key_poses.global(k))
             .unzip();
-        let free: Vec<bool> = (0..nodes).map(|k| k > 0 && k < n - start).collect();
+        let free: Vec<bool> = (0..nodes)
+            .map(|k| k > 0 && k < keyframe_count - start)
+            .collect();
         let solve_config = SolveConfig {
             covariance_tip: None,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
@@ -256,7 +258,7 @@ impl GscPgo {
             handle,
             finished,
             start,
-            keyframes: n,
+            keyframes: keyframe_count,
             nodes,
             closures: inside,
             committed,
