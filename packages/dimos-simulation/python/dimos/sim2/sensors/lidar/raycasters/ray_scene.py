@@ -31,6 +31,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.state import ORIENTATION, body_rows
+from dimos.simulation.sim_world.body import COLLISION_GROUP
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
@@ -109,8 +110,7 @@ class RayScene:
             ),
         )
         del fixed_vertices, fixed_faces, meshes
-        # The bodies set_poses reads (every body but the world, in model order), and which of them carry moving triangles.
-        self.body_ids = tuple(model.body(i).name for i in range(1, model.nbody))
+        # Which bodies carry moving triangles, as rows of set_poses' bodies (every body but the world, in model order).
         self._body_rows = bodies - 1
         # Each plane and rounded geom on its body (its row, -1 on a body that does not move) at its offset there.
         shapes = np.concatenate([planes, rounded]).astype(np.int64)
@@ -118,8 +118,6 @@ class RayScene:
         self._shape_rows = np.where(model.body_weldid[shape_bodies] != 0, shape_bodies - 1, -1)
         self._shape_pos = model.geom_pos[shapes].copy()
         self._shape_mat = _matrices(model.geom_quat[shapes][:, [1, 2, 3, 0]])
-        # Whether anything the rays see moves: a moving body's triangles, or a plane or rounded geom on a moving body.
-        self.moves = bool(len(bodies)) or bool(np.any(self._shape_rows >= 0))
         self._plane_count = len(planes)
         # Where the data poses them now, until set_poses.
         self._poses: Poses = tuple(
@@ -135,7 +133,7 @@ class RayScene:
         )
 
     def set_poses(self, rows: NDArray[np.float64]) -> None:
-        """Pose what moves from each body's world pose (``rows``: x, y, z, qx, qy, qz, qw, in body_ids order), as MuJoCo's kinematics poses mocap bodies and their geoms."""
+        """Pose what moves from each body's world pose (``rows``: x, y, z, qx, qy, qz, qw, every body but the world, in model order), as MuJoCo's kinematics poses mocap bodies and their geoms."""
         body_pos = rows[self._body_rows, :3]
         body_mat = _matrices(rows[self._body_rows, 3:7])
         moving = self._shape_rows >= 0
@@ -256,7 +254,7 @@ def _joined(parts: list[Triangles]) -> Triangles:
 
 
 def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
-    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in a group below the hidden colliders' 3, and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
+    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in a group below the hidden colliders' (COLLISION_GROUP), and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
     users: dict[str, int] = {}
     for geom in spec.geoms:
         if geom.type == mujoco.mjtGeom.mjGEOM_MESH:
@@ -276,7 +274,7 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
             continue
         material = spec.material(geom.material) if geom.material else None
         alpha = material.rgba[3] if material is not None else geom.rgba[3]
-        if geom.group < 3 and alpha > 0:
+        if geom.group < COLLISION_GROUP and alpha > 0:
             vertices = np.asarray(mesh.uservert, dtype=np.float32).reshape(-1, 3)
             if (
                 np.any(geom.pos != 0)
@@ -284,9 +282,8 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
                 or np.any(mesh.scale != 1)
             ):
                 # As MuJoCo places a mesh: scaled, then turned and moved by its geom (posed in float64, as compiled triangles are).
-                rotation = np.zeros(9)
-                mujoco.mju_quat2Mat(rotation, geom.quat / np.linalg.norm(geom.quat))
-                placed = (vertices * mesh.scale) @ rotation.reshape(3, 3).T + geom.pos
+                rotation = Rotation.from_quat(geom.quat, scalar_first=True).as_matrix()
+                placed = (vertices * mesh.scale) @ rotation.T + geom.pos
                 vertices = placed.astype(np.float32)
             taken.append((vertices, np.asarray(mesh.userface, dtype=np.uint32).reshape(-1, 3)))
         mesh.uservert, mesh.userface = _TETRAHEDRON
@@ -296,7 +293,7 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
             [],
             [],
         )
-        geom.group, geom.contype, geom.conaffinity = 3, 0, 0
+        geom.group, geom.contype, geom.conaffinity = COLLISION_GROUP, 0, 0
     return _joined(taken)
 
 
