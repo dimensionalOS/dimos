@@ -16,42 +16,38 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from functools import partial
-import math
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
-from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
+from dimos.core.coordination.blueprints import (
+    Blueprint,
+    ChoiceAtom,
+    MetaBlueprint,
+    autoconnect,
+    config_defaults,
+)
 from dimos.core.global_config import global_config
+from dimos.core.module import ModuleBase
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.m20_sim2.battery import SimBatteryConfig
+from dimos.m20_sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
 from dimos.m20_sim2.controller import M20ControllerSim, M20ControllerSimConfig
 from dimos.m20_sim2.robot import M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig, m20_sim_usd
 from dimos.m20_sim2.scenes.aic_loop import AicLoop
-from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, aic_premap_path
-from dimos.m20_sim2.sensors.airy import M20AirySim
+from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
+from dimos.m20_sim2.sensors.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
-from dimos.m20_sim2.sensors.yesense import M20YesenseImuSim, yesense_imu
+from dimos.m20_sim2.sensors.yesense import M20YesenseImuSim
 from dimos.m20_sim2.slam import SimSlam
-from dimos.mapping.dim_slam.dim_slam import (
-    BodyMaskConfig,
-    DeskewConfig,
-    DimSlam,
-    ImuConfig as SlamImu,
-    InitialStds,
-    LidarConfig as SlamLidar,
-    ProcessNoise,
-)
-from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
-from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
+from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
 from dimos.mapping.relocalization.module import PremapModule
-from dimos.navigation.embodiment.base import Embodiment
-from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.local_planner.native import LocalPlannerNative
-from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
@@ -61,27 +57,41 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.imu.modules.imu import ImuConfig
+from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
 
-# What the M20's twins take and publish under the names the real M20's modules use, outside its spawn point's namespace.
-ROBOT_STREAMS = frozenset(
-    {
-        "cmd_vel",
-        "imu",
-        "imu_rpy",
-        "coordinator_joint_state",
-        "joint_command",
-        "lidar",
-        "lidar_imu",
-        "slam_odom",
-        "deskewed_cloud",
-        "battery",
-        "battery_left",
-        "battery_right",
-    }
-)
+# What the M20's walking twins (controller and Yesense) take and publish under the names the real M20's modules use, outside its spawn point's namespace.
+WALK_STREAMS = frozenset({"cmd_vel", "imu", "imu_rpy", "coordinator_joint_state", "joint_command"})
+# The same for all its twins: with its Airys, SLAM and battery too.
+ROBOT_STREAMS = WALK_STREAMS | {
+    "lidar",
+    "lidar_imu",
+    "slam_odom",
+    "deskewed_cloud",
+    "battery",
+    "battery_left",
+    "battery_right",
+}
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
 CAMERA_MOUNTS = (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera)
+
+# sim2's physics on MuJoCo, stepping on wall time, observed as often as its fastest sensors sample (both IMUs).
+SIM_WORLD = SimModule.blueprint(backend=MujocoBackend, observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ))
+
+
+def _configured(
+    blueprint: Blueprint | MetaBlueprint, settings: Mapping[type[ModuleBase], Mapping[str, Any]]
+) -> Blueprint:
+    """``blueprint`` with each module in ``settings`` given those config values: the real blueprint's helpers on a sim's frames."""
+    solid = blueprint.solidify() if isinstance(blueprint, MetaBlueprint) else blueprint
+    return replace(
+        solid,
+        blueprints=tuple(
+            replace(atom, kwargs={**atom.kwargs, **settings.get(atom.module, {})})
+            for atom in solid.blueprints
+        ),
+    )
 
 
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
@@ -94,23 +104,10 @@ def _m20_links(spawn: Mount) -> tuple[str, ...]:
     return tuple(frames[link] for link in links)
 
 
-def _airy(mount: Mount, spawn: Mount) -> Blueprint:
-    return on_mount(
-        M20AirySim.blueprint(
-            attached_to=mount.name,
-            excluded_links=_m20_links(spawn),
-            # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
-            motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
-        ).remappings(
-            [
-                (M20AirySim, "imu", "lidar_imu"),
-                # A cloud of world truth, which the real Airy has no stream for: left unwired.
-                (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
-            ]
-        ),
-        mount,
-        shared={"lidar", "lidar_imu"},
-    )
+def _lidar_frames(spawn: Mount) -> tuple[str, ...]:
+    """The Airy twins' lidar frames on ``spawn``'s M20, front then rear."""
+    airy = M20AirySimConfig.model_validate({}).sensor.frame_id
+    return tuple(f"{spawn.name}/{mount.name}/{airy}" for mount in LIDAR_MOUNTS)
 
 
 class M20CamerasConfig(BaseModel):
@@ -167,183 +164,70 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
     )
 
 
-def m20_sim_dim_slam(
-    lidar_frames: tuple[str, ...], imu_frames: tuple[str, ...], odom_frame: str, body_frame: str
-) -> Blueprint:
-    """The real blueprint's dimSLAM (``m20_dim_slam``, its tuning) on a sim's frames, unpinned, with no body to cut (the Airy twins cast none on it)."""
-    return DimSlam.blueprint(
-        camera_mode=None,
-        odom_frame_id=odom_frame,
-        output_frame_id=body_frame,
-        lidars=[SlamLidar(frame_id=frame, point_variance=0.05) for frame in lidar_frames],
-        imus=[
-            SlamImu(
-                frame_id=frame,
-                gyro_variance=1e-6,
-                accel_variance=1e-4,
-                init_samples=100,
-                init_gyro_limit=0.0,
-            )
-            for frame in imu_frames
-        ],
-        process_noise=ProcessNoise(velocity=2.0, angular_velocity=100.0, specific_force=50.0),
-        initial_stds=InitialStds(
-            position=math.sqrt(0.01),
-            velocity=math.sqrt(0.01),
-            rotation=math.sqrt(0.01),
-            bias=math.sqrt(0.001),
-        ),
-        initial_gravity_estimate=9.81,
-        outlier_rejection_allowed_variance=-1.0,
-        max_position_m=0.0,
-        deskew=DeskewConfig(enabled=True, frame="lidar", voxel=constants.VOXEL_SIZE_M),
-        body_mask=BodyMaskConfig(enabled=False),
-        publish_freq_sec=1 / 60,
-        cpus=[],
-    ).remappings(
-        [
-            (DimSlam, "odometry", "slam_odom"),
-            (DimSlam, "joint_state", "coordinator_joint_state"),
-            *((DimSlam, unwired, f"_{unwired}") for unwired in real._DIM_SLAM_UNUSED_INPUTS),
-        ]
-    )
-
-
 def _slam(spawn: Mount) -> ChoiceAtom:
-    """What estimates map -> base_link: the body's true pose (SimSlam) or dimSLAM on the Airy twins."""
-    lidar_frames = tuple(f"{spawn.name}/{m.name}/lidar/lidar_link" for m in LIDAR_MOUNTS)
-    # dimslam (default): dimSLAM on the Airy twins; simslam: DimSlam's outputs from the body's true pose
+    """What estimates map -> base_link: dimSLAM on the Airy twins (dimslam, the default) or DimSlam's outputs from the body's true pose (simslam)."""
+    lidar_frames = _lidar_frames(spawn)
     return ChoiceAtom(
         name="M20Slam",
         default="dimslam",
         choices={
             "simslam": SimSlam.blueprint(map_prim=f"{spawn.frame}/{M20_TOP}").remappings(
-                [(SimSlam, "odometry", "slam_odom"), (SimSlam, "lidar", "lidar")]
+                [(SimSlam, "odometry", "slam_odom")]
             ),
-            "dimslam": m20_sim_dim_slam(
-                lidar_frames,
-                # the rear Airy's IMU, as on the robot
-                lidar_frames[1:],
-                odom_frame=constants.MAP_FRAME,
-                body_frame=f"{spawn.name}/{constants.BASE_FRAME}",
+            # the real blueprint's dimSLAM and its tuning (the rear Airy's IMU, as on the robot), on the sim's body frame, unpinned, with no body to cut (the Airy twins cast none on it)
+            "dimslam": _configured(
+                real.m20_dim_slam(lidar_frames, lidar_frames[1:], cpus=()),
+                {
+                    DimSlam: {
+                        "output_frame_id": f"{spawn.name}/{constants.BASE_FRAME}",
+                        "body_mask": BodyMaskConfig(enabled=False),
+                    }
+                },
             ).remappings([(DimSlam, "imu", "lidar_imu")]),
         },
     )
 
 
-def m20_twins(spawn: Mount, battery: SimBatteryConfig | None = None) -> MetaBlueprint:
-    """The M20's twins on ``spawn``: controller (with ``battery``), Yesense, both Airys and SLAM (the cameras are m20_cameras)."""
-    return on_mount(
-        autoconnect(
-            M20ControllerSim.blueprint(
-                attached_to=spawn.name, **({"battery": battery} if battery is not None else {})
-            ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")]),
-            on_mount(
-                M20YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name, sensor=yesense_imu()),
-                M20_MOUNTS.imu,
-                shared={"imu", "imu_rpy"},
-            ),
-            *(_airy(mount, spawn) for mount in LIDAR_MOUNTS),
-            _slam(spawn),
-        ),
-        spawn,
-        shared=ROBOT_STREAMS,
-    )
-
-
-def m20_walk_twins(spawn: Mount) -> MetaBlueprint:
-    """The controller and Yesense twins alone on ``spawn``: enough to walk the M20 on cmd_vel."""
-    return on_mount(
-        autoconnect(
-            M20ControllerSim.blueprint(attached_to=spawn.name).remappings(
-                [(M20ControllerSim, "joint_state", "coordinator_joint_state")]
-            ),
-            on_mount(
-                M20YesenseImuSim.blueprint(attached_to=M20_MOUNTS.imu.name, sensor=yesense_imu()),
-                M20_MOUNTS.imu,
-                shared={"imu", "imu_rpy"},
-            ),
-        ),
-        spawn,
-        shared={"cmd_vel", "imu", "imu_rpy", "coordinator_joint_state", "joint_command"},
-    )
-
-
-def m20_sim_nav_stack(
-    world_frame: str,
-    base_frame: str,
-    odom_frame: str,
-    embodiment: Embodiment = M20,
-    lidar: str = "deskewed_cloud",
+def m20_twins(
+    spawn: Mount, battery: SimBatteryConfig | None = None, walk_only: bool = False
 ) -> MetaBlueprint:
-    """The real blueprint's voxel map, planners and follower (``m20_nav_stack``, its values), on a sim's frames: main's helper names ``world`` and ``base_link``, a sim names its scene's root and the spawn point's body."""
-    return autoconnect(
-        RayTracingVoxelMap.blueprint(
-            voxel_size=constants.VOXEL_SIZE_M,
-            max_range=25.0,
-            # the Airy twins cast only what the ray tracer keeps, so it thins no further
-            pre_trace_subsample=1,
-            ray_subsample=5,
-            emit_every=1,
-            global_emit_every=50,
-            region_percentile=80.0,
-            tf_match_tolerance_s=2 * constants.AIRY_SWEEP_S,
-            world_frame=world_frame,
-            odom_frame=odom_frame,
-            worker_threads=3,
-        ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
-        MLSPlannerNative.blueprint(
-            world_frame=world_frame,
-            base_frame=base_frame,
-            voxel_size=constants.VOXEL_SIZE_M,
-            robot_height=embodiment.height,
-            start_z_offset_m=embodiment.base_height,
-            wall_clearance_m=constants.WALL_CLEARANCE_M,
-            wall_buffer_m=0.85,
-            step_threshold_m=embodiment.steppable,
-            viz_publish_hz=constants.PLANNER_VIZ_HZ,
-            viz_sweep_cells=constants.PLANNER_VIZ_SWEEP_CELLS,
-            worker_threads=2,
-        ).remappings(
-            [
-                (MLSPlannerNative, "global_map", "_global_map_unused"),
-                (MLSPlannerNative, "path", "planner_path"),
-            ]
+    """The M20's twins on ``spawn``: the controller (with ``battery``) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys and SLAM (the cameras are m20_cameras)."""
+    controller = M20ControllerSim.blueprint(
+        attached_to=spawn.name, **({"battery": battery} if battery is not None else {})
+    ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")])
+    yesense = on_mount(
+        M20YesenseImuSim.blueprint(
+            attached_to=M20_MOUNTS.imu.name,
+            sensor=ImuConfig(constants.IMU_FRAME, hz=YESENSE_HZ, orientation="ideal"),
         ),
-        LocalPlannerNative.blueprint(
-            embodiment=embodiment, world_frame=world_frame, base_frame=base_frame
-        ),
-        TrajectoryFollowerNative.blueprint(embodiment=embodiment, base_frame=base_frame),
-        MovementManager.blueprint(),
+        M20_MOUNTS.imu,
+        shared={"imu", "imu_rpy"},
     )
-
-
-def m20_sim_relocalization(
-    premap: str | None, lidar_frames: Iterable[str], premap_frame: str
-) -> Blueprint:
-    """The real blueprint's continuous relocalization (``m20_relocalization``, its values) against ``premap``, whose frame is ``premap_frame``: the first fix places the premap in world, later ones move world -> map (the odometry frame); without a premap the world is the map."""
-    return PremapModule.blueprint(
-        map_file=premap,
-        world_frame=constants.WORLD_FRAME,
-        map_frame=premap_frame,
-        relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        live_cloud="lidar",
-        lidar_live_map=True,
-        relocalize_once=False,
-        new_map=True,
-        match_interval_s=0.0,
-        min_local_points=2_000,
-        live_voxel_m=0.2,
-        match_radius_m=15.0,
-        scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
-        attempt_after_frames=list(lidar_frames),
-        attempt_every_sweeps=round(1.0 / constants.AIRY_SWEEP_S),
-    ).remappings([(PremapModule, "lidar", "deskewed_cloud")])
-
-
-def sim_world(observation_hz: float = 200.0) -> Blueprint:
-    """sim2's physics on MuJoCo, stepping on wall time."""
-    return SimModule.blueprint(backend=MujocoBackend, observation_hz=observation_hz)
+    if walk_only:
+        return on_mount(autoconnect(controller, yesense), spawn, shared=WALK_STREAMS)
+    links = _m20_links(spawn)
+    airys = (
+        on_mount(
+            M20AirySim.blueprint(
+                attached_to=mount.name,
+                excluded_links=links,
+                # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
+                motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
+            ).remappings(
+                [
+                    (M20AirySim, "imu", "lidar_imu"),
+                    # A cloud of world truth, which the real Airy has no stream for: left unwired.
+                    (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
+                ]
+            ),
+            mount,
+            shared={"lidar", "lidar_imu"},
+        )
+        for mount in LIDAR_MOUNTS
+    )
+    return on_mount(
+        autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+    )
 
 
 def m20_sim2_in(
@@ -355,24 +239,43 @@ def m20_sim2_in(
     extra: Iterable[Blueprint] = (),
 ) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
-    lidar_frames = [f"{spawn.name}/{mount.name}/lidar/lidar_link" for mount in LIDAR_MOUNTS]
+    base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
     return autoconnect(
         vis_module(viewer_backend=global_config.viewer),
         scene,
-        sim_world(),
+        SIM_WORLD,
         m20_twins(spawn, battery),
         ChoiceAtom(
             name="RobotCameras",
             default="on" if cameras else "off",
             choices={"on": m20_cameras(spawn), "off": autoconnect()},
         ),
-        m20_sim_nav_stack(
-            world_frame=constants.WORLD_FRAME,
-            base_frame=f"{spawn.name}/{constants.BASE_FRAME}",
-            odom_frame=constants.MAP_FRAME,
+        # the real blueprint's voxel map, planners and follower and their values, on the sim's body frame; the Airy twins cast only what the ray tracer keeps, so it thins no further
+        _configured(
+            real.m20_nav_stack(
+                lidar="deskewed_cloud", pre_trace_subsample=1, odom_frame=constants.MAP_FRAME
+            ),
+            {
+                module: {"base_frame": base_frame}
+                for module in (MLSPlannerNative, LocalPlannerNative, TrajectoryFollowerNative)
+            },
         ),
-        # the premap was mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
-        m20_sim_relocalization(premap, lidar_frames, premap_frame=spawn.frame.partition("/")[0]),
+        # the real blueprint's continuous relocalization and its values against the premap, mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
+        _configured(
+            real.m20_relocalization(
+                "deskewed_cloud",
+                attempt_after_frames=list(_lidar_frames(spawn)),
+                attempt_every_sweeps=round(1.0 / constants.AIRY_SWEEP_S),
+            ),
+            {
+                PremapModule: {
+                    "map_file": premap,
+                    "map_frame": spawn.frame.partition("/")[0],
+                    # a lost fix falls back to a whole-premap search, which the robot turns off only to spare its board's cores
+                    "global_after_refusals": config_defaults(PremapModule)["global_after_refusals"],
+                }
+            },
+        ),
         # the real m20_patrol.toml's workflow with the twin as its M20 (m20_sim2_patrol.toml: the same but for its goals)
         ChoiceAtom(
             name="M20Orchestrator",
@@ -389,15 +292,18 @@ def m20_sim2_in(
     ).global_config(n_workers=10, transport="zenoh")
 
 
-def aic_battery() -> SimBatteryConfig:
-    """The battery of the AIC loop patrol: 80% at start, drained fast enough that two patrol loops (about 130 m) bring it under the patrol's 50% low mark, charged on the charger in about 20 s."""
-    charger = AIC_LOCATIONS["charger"]
-    return SimBatteryConfig(
-        initial=0.8,
-        drain_per_m=0.002,
-        charge_per_s=0.02,
-        charger_xy=(charger.x, charger.y),
-        charger_radius_m=1.0,
+class AicBatteryConfig(SimBatteryConfig):
+    """The battery of the AIC loop patrol, on the scene's charger."""
+
+    # 80% at start, so a patrol runs before it needs the charger.
+    initial: float = Field(default=0.8, ge=0.0, le=1.0)
+    # Two patrol loops (about 130 m) bring it under the patrol's 50% low mark.
+    drain_per_m: float = Field(default=0.002, ge=0.0)
+    # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
+    charge_per_s: float = Field(default=0.02, ge=0.0)
+    charger_xy: tuple[float, float] | None = (
+        AIC_LOCATIONS["charger"].x,
+        AIC_LOCATIONS["charger"].y,
     )
 
 
@@ -406,13 +312,17 @@ m20_sim2 = autoconnect(
     m20_sim2_in(
         AicLoop.blueprint(instance_name="scene"),
         AicLoop.mounts.robot_open,
-        premap=str(aic_premap_path()),
-        battery=aic_battery(),
+        premap=str(get_generated_data_dir(AIC_PREMAP)),
+        battery=AicBatteryConfig(),
     )
 )
 
-m20_sim2_walk = autoconnect(
+_walk = autoconnect(
     AicLoop.blueprint(instance_name="scene"),
-    m20_walk_twins(AicLoop.mounts.robot_open),
-    sim_world(),
-).global_config(viewer="none", transport="zenoh", n_workers=6)
+    m20_twins(AicLoop.mounts.robot_open, walk_only=True),
+    SIM_WORLD,
+)
+# The M20 alone in the AIC loop, walked on cmd_vel, one worker per module.
+m20_sim2_walk = _walk.global_config(
+    viewer="none", transport="zenoh", n_workers=len(_walk.solidify().blueprints)
+)
