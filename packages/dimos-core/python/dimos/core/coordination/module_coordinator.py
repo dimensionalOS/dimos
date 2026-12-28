@@ -470,19 +470,21 @@ class ModuleCoordinator(Resource):
     def _resolve_instance_key(self, module: type[ModuleBase] | str) -> str:
         """Resolve a module class or instance name to the deployed instance name."""
         if isinstance(module, str):
-            # Its key, or what list_modules reports for it (an unnamed module's class name), as Desktop sends.
-            names = {
+            if module in self._deployed_modules:
+                return module
+            # Else what list_modules reports for it (an unnamed module's class name), as Desktop sends.
+            names = [
                 key
                 for key, proxy in self._deployed_modules.items()
-                if module in (key, proxy.instance_name)
-            }
+                if proxy.instance_name == module
+            ]
             if len(names) > 1:
                 raise ValueError(
                     f"Multiple modules named {module!r} are deployed ({', '.join(sorted(names))})"
                 )
             if not names:
                 raise ValueError(f"{module!r} is not deployed")
-            return names.pop()
+            return names[0]
         names = self._instance_keys_of(module)
         if not names:
             raise ValueError(f"{module.__name__} is not deployed")
