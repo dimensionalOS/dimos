@@ -183,7 +183,8 @@ def main() -> None:
 
         def on_tf(message: TFMessage) -> None:
             for t in message.transforms:
-                if t.frame_id == "world" and t.child_frame_id in ("premap", "map"):
+                # world -> map (odometry) and world -> the premap's frame (relocalization's fixes)
+                if t.frame_id == "world":
                     event(
                         "tf",
                         {
