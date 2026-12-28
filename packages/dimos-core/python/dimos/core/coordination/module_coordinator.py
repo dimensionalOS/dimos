@@ -89,6 +89,8 @@ class ModuleDescriptor(NamedTuple):
     # Wire address and human-readable deployed name, defaulted for older descriptors.
     rpc_name: str = ""
     instance_name: str = ""
+    # The coordinator's own key for it, which restart_module_by_name and unload_module_by_name take.
+    key: str = ""
 
     @property
     def display_name(self) -> str:
@@ -238,6 +240,7 @@ class ModuleCoordinator(Resource):
                         rpc_names=list(cls.rpcs.keys()),
                         rpc_name=self._deployed_modules[name].remote_name,
                         instance_name=self._deployed_modules[name].instance_name,
+                        key=name,
                     )
                 )
             return descriptors

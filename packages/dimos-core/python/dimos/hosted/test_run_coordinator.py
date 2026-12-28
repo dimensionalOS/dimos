@@ -28,7 +28,7 @@ def running(host: str, **classes_by_key: str) -> list[ModuleDescriptor]:
     """What ``host``'s fragment reports for unnamed modules: the class as instance name, the key only in the address."""
     namespace = run_module_rpc_namespace("r", host)
     return [
-        ModuleDescriptor(class_name, f"m.{class_name}", [], f"{namespace}/{key}", class_name)
+        ModuleDescriptor(class_name, f"m.{class_name}", [], f"{namespace}/{key}", class_name, key)
         for key, class_name in classes_by_key.items()
     ]
 
@@ -163,6 +163,26 @@ def test_an_unnamed_module_is_found_by_its_key_class_or_address() -> None:
             f"{AOS}/restart_module_by_name",
             (["adder"], {"reload_source": True, "config": None}),
         )
+
+
+def test_a_module_whose_address_was_set_by_hand_is_sent_its_own_key() -> None:
+    # Camera was given Lidar's address name; the board still knows each by its own key.
+    namespace = run_module_rpc_namespace("r", "aos")
+    rpc = FakeRPC(
+        {
+            f"{AOS}/list_modules": [
+                ModuleDescriptor(
+                    "Camera", "m.Camera", [], f"{namespace}/lidar", "Camera", "camera"
+                ),
+                ModuleDescriptor("Lidar", "m.Lidar", [], f"{namespace}/Lidar", "Lidar", "lidar"),
+            ],
+            f"{AOS}/unload_module_by_name": None,
+        }
+    )
+    coordinator = HostedRunCoordinator(rpc, "r", ["aos"])  # type: ignore[arg-type]
+
+    coordinator.unload_module_by_name(f"{namespace}/lidar")
+    assert rpc.calls[-1] == (f"{AOS}/unload_module_by_name", (["camera"], {}))
 
 
 def test_a_name_found_on_one_board_is_not_held_up_by_another_silent_board() -> None:

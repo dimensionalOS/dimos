@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import STREAM_QUERY_TIMEOUT_S
-from dimos.hosted.protocol import run_coordinator_rpc_name, run_module_rpc_namespace
+from dimos.hosted.protocol import run_coordinator_rpc_name
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -55,10 +55,7 @@ class HostedRunCoordinator:
     ) -> None:
         # Only the fragments are kept: what each runs is asked when needed, since loads and unloads change it.
         self._fragments = [
-            (
-                CoordinatorRPC(rpc, run_coordinator_rpc_name(run_id, host_id)),
-                run_module_rpc_namespace(run_id, host_id),
-            )
+            CoordinatorRPC(rpc, run_coordinator_rpc_name(run_id, host_id))
             for host_id in sorted(set(host_ids))
         ]
         self._fragment_timeout = fragment_timeout
@@ -106,13 +103,12 @@ class HostedRunCoordinator:
         """The fragment running ``name``, and its key there; its key, its whole address or its reported name match."""
         answers = self._ask_each("list_modules")
         exact, reported = [], []
-        for (fragment, modules), (_, namespace) in zip(answers, self._fragments, strict=True):
+        for fragment, modules in answers:
             for module in modules or []:
-                key = module.rpc_name.removeprefix(namespace + "/")
-                if name in (key, module.rpc_name):
-                    exact.append((fragment, key))
+                if name in (module.key, module.rpc_name):
+                    exact.append((fragment, module.key))
                 elif name == module.instance_name:
-                    reported.append((fragment, key))
+                    reported.append((fragment, module.key))
         silent = [fragment.name for fragment, modules in answers if modules is None]
         # Keys are unique in a run, so a key match stands while a board is silent; a reported name may be a class name.
         holders = exact or ([] if silent else reported)
@@ -147,8 +143,7 @@ class HostedRunCoordinator:
 
     def _ask_each(self, method: str) -> list[tuple[CoordinatorRPC, list[Any] | None]]:
         """Each fragment with its answer; None for one that did not answer."""
-        fragments = [fragment for fragment, _ in self._fragments]
-        if not fragments:
+        if not self._fragments:
             return []
 
         def ask(fragment: CoordinatorRPC) -> tuple[CoordinatorRPC, list[Any] | None]:
@@ -158,8 +153,8 @@ class HostedRunCoordinator:
                 logger.warning(f"hosted run: {fragment.name} did not answer {method}")
                 return fragment, None
 
-        with ThreadPoolExecutor(max_workers=len(fragments)) as pool:
-            return list(pool.map(ask, fragments))
+        with ThreadPoolExecutor(max_workers=len(self._fragments)) as pool:
+            return list(pool.map(ask, self._fragments))
 
 
 def serve_hosted_run_coordinator(
