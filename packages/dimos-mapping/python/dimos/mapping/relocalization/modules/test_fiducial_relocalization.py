@@ -119,6 +119,25 @@ def test_detections_of_a_mapped_tag_become_an_estimate_of_where_the_map_is(start
     assert 0.03 <= np.sqrt(covariance[0, 0]) < 0.06
 
 
+def test_a_solve_that_raises_is_dropped_and_the_next_one_still_publishes(started, mocker):
+    published, detections, _ = started({"tag_25": TAG})
+    solve = FiducialRelocalizer.solve
+    calls = []
+
+    def first_raises(relocalizer):
+        calls.append(relocalizer)
+        if len(calls) == 1:
+            raise np.linalg.LinAlgError("singular")
+        return solve(relocalizer)
+
+    mocker.patch.object(FiducialRelocalizer, "solve", first_raises)
+    for frame in range(20):
+        detections.on_next(_detections("25", SEEN, 100.0 + frame / 30.0))
+
+    # As many estimates as when no solve raises
+    assert len(published) == 6
+
+
 def test_detections_with_no_tf_for_the_robot_at_their_stamp_give_no_estimate(started):
     published, detections, edges = started({"tag_25": TAG})
     del edges["odom", "base_link"]
@@ -158,6 +177,7 @@ def test_a_tag_is_placed_when_the_cameras_mount_is_published_once_a_second():
             "base_link",
             tf_tolerance_s=0.05,
             mount_tf_tolerance_s=5.0,
+            turn_span_s=0.1,
         )
         for frame in range(90)
     ]
@@ -188,7 +208,9 @@ def test_sightings_are_timed_by_odometry_under_a_static_edge_and_dropped_in_fast
             )
             store.stream("tf", TFMessage).append(TFMessage(odom), ts=ts)
         tf = StreamTF.from_store(store)
-        found = sightings_of(_detections("25", SEEN, 100.0), tf, "world", "base_link", 0.05, 5.0)
+        found = sightings_of(
+            _detections("25", SEEN, 100.0), tf, "world", "base_link", 0.05, 5.0, 0.1
+        )
 
     assert found is not None
     np.testing.assert_allclose(found[0].turn_rate_deg_s, turn_deg_s, rtol=1e-6)

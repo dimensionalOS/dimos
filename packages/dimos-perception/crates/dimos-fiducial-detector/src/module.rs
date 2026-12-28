@@ -91,7 +91,7 @@ fn positive_sizes(sizes: &BTreeMap<u32, f64>) -> Result<(), validator::Validatio
         Ok(())
     } else {
         Err(validator::ValidationError::new(
-            "every size in tag_sizes_m must be above 0",
+            "every size in tag_sizes_m must be finite and above 0",
         ))
     }
 }
@@ -314,7 +314,6 @@ impl Pipeline {
             warn_interval: Duration::from_secs_f64(config.warn_interval_s),
             stats_interval: Duration::from_secs_f64(config.stats_interval_s),
         });
-        // Asks PremapModule for the map source until it arrives
         let asking = runtime.spawn(ask_until(
             {
                 let shared = Arc::clone(&shared);

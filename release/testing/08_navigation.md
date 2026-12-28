@@ -43,7 +43,7 @@ uv run dimos run relocalize-mid360 --map-file 83d7343f2f87bf6a13bc9be10aad4a8a/g
 * `world/global_map`, `world/lidar` and `world/region_bounds` are hidden by default. Click their eye icons in the same place to compare.
 * The recording is 13 minutes long. After `Replay finished` the stack stays up until Ctrl+C.
 
-Expected result: the blueprint logs `relocalize fix` followed by `placed, no further attempts`, without tracebacks.
+Expected result: the blueprint logs `relocalize lidar: accepted` followed by `relocalize fix`, once, without tracebacks.
 
 ## 8.5 Mid-360 driver and Point-LIO
 

@@ -193,7 +193,7 @@ def m20_relocalization(
     else:
         matcher = LidarRelocalization.blueprint(
             **shared,
-            # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
+            # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35, and one core, as all cores starved GOS's planners
             relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
             # match the kept live map of the scans, not the preset's window of them
             lidar_live_map=True,

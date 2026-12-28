@@ -116,8 +116,17 @@ pub fn tag_sizes(path: &str) -> Result<HashMap<String, f64>, String> {
     Ok(tags
         .detections
         .into_iter()
-        .map(|tag| (tag.id, tag.bbox.size.x))
+        .map(|tag| (detection_name(tag.id), tag.bbox.size.x))
         .collect())
+}
+
+/// A tag map's id as detections carry it: a bare number from an older map is the detector's `tag_<n>`.
+fn detection_name(id: String) -> String {
+    if !id.is_empty() && id.chars().all(|character| character.is_ascii_digit()) {
+        format!("tag_{id}")
+    } else {
+        id
+    }
 }
 
 #[cfg(test)]
@@ -179,10 +188,15 @@ pub(crate) mod tests {
     #[test]
     fn each_tag_of_the_premap_comes_with_its_own_size() {
         let (_dir, path) = premap_with(&[("tag_25", 0.5)]);
-        add_tag_map(&path, 20.0, &[("tag_25", 0.1), ("dock", 0.16)]);
+        // an older map's bare number is the detector's tag_<n>
+        add_tag_map(&path, 20.0, &[("tag_25", 0.1), ("dock", 0.16), ("37", 0.1)]);
         assert_eq!(
             tag_sizes(&path).unwrap(),
-            HashMap::from([("tag_25".into(), 0.1), ("dock".into(), 0.16)])
+            HashMap::from([
+                ("tag_25".into(), 0.1),
+                ("dock".into(), 0.16),
+                ("tag_37".into(), 0.1)
+            ])
         );
 
         // a newer tag map with a tag that carries no size

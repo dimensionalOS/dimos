@@ -190,7 +190,7 @@ class PremapModule(Module):
     def _start_fusing(self) -> None:
         """Fuse every estimate, one at a time in the order they arrive."""
         # Built now, so tf is already buffered when the first estimate needs a lookup
-        _ = self.tfbuffer
+        self.tfbuffer  # noqa: B018
         one_at_a_time = EventLoopScheduler()
         self.register_disposable(one_at_a_time)
         self.register_disposable(
@@ -246,7 +246,8 @@ class PremapModule(Module):
             tf = self._world_to_live() + live_to_map if self._split else live_to_map
             if outcome is Outcome.FUSED:
                 tf = self._smoothed(tf, msg.ts)
-            self._fix_ts = msg.ts
+            # A late estimate leaves the clock where it is, so the next one eases in no further than its own wait
+            self._fix_ts = msg.ts if self._fix_ts is None else max(self._fix_ts, msg.ts)
             self.submit(tf, outcome.value)
         # The fused fix as it stands, not the eased one on tf. Sent after a rejection too, so the source learns
         # the fix it was measured against
@@ -324,7 +325,7 @@ class PremapModule(Module):
         with open_store(path, decode_metadata=True) as store:
             streams = store.list_streams()
         self._resolved = resolve_map(streams, self.config.cloud_stream)
-        self.source = String(str(path.resolve()))
+        self.source = String(str(path.absolute()))
         logger.info(
             "map chosen",
             stream=self._resolved.cloud_stream,

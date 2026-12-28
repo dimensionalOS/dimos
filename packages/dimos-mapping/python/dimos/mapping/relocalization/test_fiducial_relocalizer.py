@@ -112,11 +112,31 @@ def test_three_tags_place_the_map_and_the_one_mapped_wrong_is_left_out():
     assert wrong_map.solve() is None
 
 
-def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_path):
+def test_a_sighting_whose_pose_is_not_finite_is_left_out_of_the_solve():
     rng = np.random.default_rng(0)
     tags = {
         "25": wall_tag("25", [0.0, 1.25, 1.0], np.array([1.0, 0.0, 0.0])),
         "35": wall_tag("35", [2.5, 3.75, 1.2], np.array([0.0, -1.0, 0.0])),
+    }
+    relocalizer = FiducialRelocalizer(tags, FiducialConfig())
+    broken = Transform(translation=Vector3(math.nan, 0.0, 0.0), frame_id="map/v1")
+    for frame in range(60):
+        camera = np.array([1.25, 1.9, 0.5]) + frame / 59.0 * np.array([0.95, 0.95, 0.0])
+        for tag_id, map_to_tag in tags.items():
+            detected, distance = seen(rng, map_to_tag, camera)
+            relocalizer.add(Sighting(100.0 + frame / 30.0, tag_id, detected, distance, 5.0))
+        relocalizer.add(Sighting(100.0 + frame / 30.0, "25", broken, 1.0, 5.0))
+
+    solved = relocalizer.solve()
+    assert solved.used == ["25", "35"]
+    assert solved.fix.transform.translation.length() < 0.05
+
+
+def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_path):
+    rng = np.random.default_rng(0)
+    tags = {
+        "tag_25": wall_tag("25", [0.0, 1.25, 1.0], np.array([1.0, 0.0, 0.0])),
+        "tag_35": wall_tag("35", [2.5, 3.75, 1.2], np.array([0.0, -1.0, 0.0])),
     }
     sightings = []
     for frame in range(60):
@@ -125,7 +145,7 @@ def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_p
             detected, distance = seen(rng, map_to_tag, camera)
             sightings.append(Sighting(100.0 + frame / 30.0, tag_id, detected, distance, 5.0))
     # A tag seen too few times for a pose
-    sightings += [sighting._replace(tag_id="37") for sighting in sightings[:10:2]]
+    sightings += [sighting._replace(tag_id="tag_37") for sighting in sightings[:10:2]]
 
     path = tmp_path / "map.db"
     with SqliteStore(path=str(path)) as store:
@@ -133,16 +153,24 @@ def test_a_tag_map_is_built_from_sightings_and_read_back_from_the_map_file(tmp_p
             PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), timestamp=0.0), ts=0.0
         )
     built = build_tag_map(sightings, FiducialConfig())
+    assert {tag: pose.child_frame_id for tag, pose in built.items()} == {
+        "tag_25": "tag_25",
+        "tag_35": "tag_35",
+    }
     save_fiducials(
         str(path), "map/v1/fiducials", {tag: MapTag(pose, 0.1) for tag, pose in built.items()}
     )
 
     loaded = load_fiducials(str(path), "map/v1/fiducials")
-    assert sorted(loaded) == ["25", "35"]
+    assert sorted(loaded) == ["tag_25", "tag_35"]
     for tag_id, pose in loaded.items():
         assert pose.frame_id == "map/v1"
         assert (pose.translation - tags[tag_id].translation).length() < 0.02
         assert np.degrees(pose.rotation.angle_to(tags[tag_id].rotation)) < 5.0
+
+    # An older map's bare number reads as the detector's tag_<n>
+    save_fiducials(str(path), "map/v1/fiducials", {"25": MapTag(built["tag_25"], 0.1)})
+    assert list(load_fiducials(str(path), "map/v1/fiducials")) == ["tag_25"]
 
 
 def test_the_solve_covariance_is_each_tags_sigma_and_the_lever_arm_between_tags():

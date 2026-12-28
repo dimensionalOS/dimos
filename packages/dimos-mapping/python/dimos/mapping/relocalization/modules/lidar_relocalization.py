@@ -157,6 +157,8 @@ class LidarRelocalization(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        # Built now, so tf sent before the first cloud is already buffered
+        self.tfbuffer  # noqa: B018
         self.register_disposable(
             ask_for_map_source(self.map_source_request, lambda: self._has_map_source)
         )

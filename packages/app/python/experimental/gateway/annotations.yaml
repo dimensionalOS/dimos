@@ -589,7 +589,7 @@ robots:
                 sim-bench: {label: Nav-bench case, description: One nav-bench case against the simulated M20.}
             M20TagDetector:
               label: Tag detector
-              description: Detects the tags the front camera sees, which place the robot in a premap that holds tags. Real M20 only.
+              description: Detects the tags the front camera sees, which place the robot in a premap that holds tags. Real M20 on our Rust stack only.
               options:
                 'on': {label: Tag detector}
                 'off': {label: No tag detector}

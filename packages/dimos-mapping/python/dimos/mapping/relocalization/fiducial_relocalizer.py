@@ -43,11 +43,6 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.service.spec import BaseConfig
 
-# A track's weight in the solve stops growing once its position spread is under this (m)
-_SPREAD_FLOOR_M = 0.005
-# Most sightings tried as the middle of the dominant orientation, so the cost stays linear in sightings
-_MAX_ORIENTATION_CENTERS = 512
-
 
 class FiducialConfig(BaseConfig):
     # Sightings taken while the camera turns faster than this (deg/s) are dropped
@@ -64,6 +59,8 @@ class FiducialConfig(BaseConfig):
     orientation_tolerance_deg: float = 10.0
     # ... by at least this share of its sightings
     orientation_share: float = 0.6
+    # Most sightings tried as the middle of the dominant orientation, so the cost stays linear in sightings
+    max_orientation_centers: int = 512
     # Distances between tags must match the tag map within this (m)
     pair_tolerance_m: float = 0.10
     # Robust loss scale (m) of the solve
@@ -72,6 +69,8 @@ class FiducialConfig(BaseConfig):
     orientation_weight_m: float = 0.2
     # Sigma (m) of a tracked tag's position against the tag map
     position_sigma_m: float = 0.03
+    # A track's weight in the solve stops growing once its position spread is under this (m)
+    spread_floor_m: float = 0.005
     # Without tag orientations, the tags' RMS distance off one line must be this many position_sigma_m to solve the rotation
     off_line_sigmas: float = 3.0
     # Sigma (deg) of a tracked tag's own orientation, about each axis
@@ -105,9 +104,11 @@ class SolvedPose(NamedTuple):
     used: list[str]
 
 
-def dominant_rotation(quats: Matrix, tolerance_deg: float, share: float) -> Rotation | None:
+def dominant_rotation(
+    quats: Matrix, tolerance_deg: float, share: float, max_centers: int
+) -> Rotation | None:
     """Mean of the rotations around the one with the most others near it, None when too few are."""
-    centers = np.linspace(0, len(quats) - 1, min(len(quats), _MAX_ORIENTATION_CENTERS)).astype(int)
+    centers = np.linspace(0, len(quats) - 1, min(len(quats), max_centers)).astype(int)
     alike = quats @ quats[centers].T
     near = np.abs(alike, out=alike) >= math.cos(math.radians(tolerance_deg) / 2.0)
     cluster = near[:, near.sum(axis=0).argmax()]
@@ -135,7 +136,10 @@ def track(sightings: Sequence[Sighting], config: FiducialConfig) -> TagTrack | N
     rotation = None
     if len(quats) >= config.min_sightings:
         rotation = dominant_rotation(
-            quats, config.orientation_tolerance_deg, config.orientation_share
+            quats,
+            config.orientation_tolerance_deg,
+            config.orientation_share,
+            config.max_orientation_centers,
         )
     return TagTrack(position, spread, rotation)
 
@@ -158,7 +162,7 @@ def build_tag_map(sightings: Iterable[Sighting], config: FiducialConfig) -> dict
             translation=Vector3(found.position),
             rotation=Quaternion(*found.rotation.as_quat()),
             frame_id=seen[0].live_to_tag.frame_id,
-            child_frame_id=f"tag_{tag_id}",
+            child_frame_id=tag_id,
         )
     return tag_map
 
@@ -270,8 +274,11 @@ class FiducialRelocalizer:
         self._lock = threading.Lock()
 
     def add(self, sighting: Sighting) -> None:
-        """Keep *sighting* in its tag's track, unless its tag is unmapped or the camera was turning fast."""
+        """Keep *sighting* in its tag's track, unless its tag is unmapped, its pose is not finite or the camera was turning fast."""
         if sighting.tag_id not in self.tag_map:
+            return
+        pose = sighting.live_to_tag
+        if not np.isfinite([*pose.translation.to_numpy(), *pose.rotation.to_numpy()]).all():
             return
         if sighting.turn_rate_deg_s > self.config.max_turn_rate_deg_s:
             return
@@ -310,7 +317,8 @@ class FiducialRelocalizer:
         used = [tag_ids[index] for index in keep]
         spreads = np.array([tracks[tag_id].spread for tag_id in used])
         rotations = [self._rotation(tag_id, tracks[tag_id].rotation) for tag_id in used]
-        weights = _SPREAD_FLOOR_M / np.maximum(spreads, _SPREAD_FLOOR_M)
+        floor = self.config.spread_floor_m
+        weights = floor / np.maximum(spreads, floor)
         solved = solve_pose(mapped[keep], live[keep], rotations, weights, self.config)
         if solved is None:
             return None

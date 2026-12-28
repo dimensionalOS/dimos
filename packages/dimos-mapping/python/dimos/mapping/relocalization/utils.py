@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import threading
 import time
-from typing import NamedTuple, TypeVar
+from typing import NamedTuple
 
 import numpy as np
 import reactivex as rx
@@ -54,12 +54,8 @@ from dimos.utils.reactive import backpressure
 
 logger = setup_logger()
 
-T = TypeVar("T")
 
 RECORDING_SUFFIXES = (".db", ".mcap")
-
-# A detection's turn rate is the camera's rotation over this long (s) before it
-_TURN_SPAN_S = 0.1
 
 
 def window(scans: Observable[PointCloud2], cfg: RelocalizeConfig) -> Observable[PointCloud2]:
@@ -315,7 +311,8 @@ def load_fiducials(path: str, stream: str) -> dict[str, Transform]:
             return {}
         last: Detection3DArray = store.stream(name).last().data
     return {
-        tag.id: tag_pose(tag, last.frame_id) for tag in last.detections[: last.detections_length]
+        tag_id(tag): tag_pose(tag, last.frame_id)
+        for tag in last.detections[: last.detections_length]
     }
 
 
@@ -345,11 +342,14 @@ def sightings_of(
     body_frame: str,
     tf_tolerance_s: float,
     mount_tf_tolerance_s: float,
+    turn_span_s: float,
 ) -> list[Sighting] | None:
-    """Each detected tag placed in *frame* through *body_frame* at the detections' stamp, None without that tf."""
+    """Each detected tag placed in *frame* through *body_frame* at the detections' stamp, None without that tf.
+
+    A sighting's turn rate is the robot's turn over the *turn_span_s* before the stamp."""
     # The mount first: its window holds the other two, so a recording's tf is cached once for all three
     mount = tf.get(body_frame, msg.frame_id, msg.ts, mount_tf_tolerance_s, warn=False)
-    before = _body_sample(tf, frame, body_frame, msg.ts - _TURN_SPAN_S, tf_tolerance_s)
+    before = _body_sample(tf, frame, body_frame, msg.ts - turn_span_s, tf_tolerance_s)
     now = _body_sample(tf, frame, body_frame, msg.ts, tf_tolerance_s)
     if mount is None or before is None or now is None:
         return None

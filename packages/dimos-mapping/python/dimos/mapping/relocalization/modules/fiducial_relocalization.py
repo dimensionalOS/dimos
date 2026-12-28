@@ -39,7 +39,6 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.reactive import at_most_every
 
 logger = setup_logger()
 
@@ -53,6 +52,8 @@ class Config(ModuleConfig):
     tf_tolerance_s: float = 0.05
     # The camera's mount on the robot is fixed and may be published slowly: its tf may be this far from the detection (s)
     mount_tf_tolerance_s: float = 5.0
+    # A sighting's turn rate is the robot's turn over this long (s) before it
+    turn_span_s: float = 0.1
     # Least time (s) from one solve to the next, 0 solves on every detections message
     solve_interval_s: float = 1.0
     # Chance (0-1) that a solve is in the wrong place altogether: a tag id names its place
@@ -82,6 +83,8 @@ class FiducialRelocalization(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        # Built now, so tf sent before the first detection is already buffered
+        self.tfbuffer  # noqa: B018
         self.register_disposable(
             ask_for_map_source(self.map_source_request, lambda: self._has_map_source)
         )
@@ -97,13 +100,13 @@ class FiducialRelocalization(Module):
             return
         logger.info("relocalize tags: on", tags=sorted(tags))
         self._fiducials = FiducialRelocalizer(tags, self.config.fiducials)
+        interval = self.config.solve_interval_s
+        # The latest frame of each interval, so the sightings of a tag seen only briefly are still solved
+        paced = [ops.sample(interval)] if interval > 0 else []
         self.register_disposable(
             self.detections.observable()
-            .pipe(
-                ops.do_action(self._on_detections),
-                at_most_every(self.config.solve_interval_s),
-            )
-            .subscribe(self._solve)
+            .pipe(ops.do_action(self._on_detections), *paced)
+            .subscribe(self._solve_or_drop)
         )
 
     def _on_detections(self, msg: Detection3DArray) -> None:
@@ -119,12 +122,20 @@ class FiducialRelocalization(Module):
             self.config.body_frame,
             self.config.tf_tolerance_s,
             self.config.mount_tf_tolerance_s,
+            self.config.turn_span_s,
         )
         if found is None:
             self._tag_frames_without_tf += 1
             return
         for sighting in found:
             self._fiducials.add(sighting)
+
+    def _solve_or_drop(self, msg: Detection3DArray) -> None:
+        """Solve on *msg*. A solve that raises is dropped, so the detections after it are still solved."""
+        try:
+            self._solve(msg)
+        except Exception:
+            logger.exception("relocalize tags: solve dropped, it raised")
 
     def _solve(self, msg: Detection3DArray) -> None:
         assert self._fiducials is not None

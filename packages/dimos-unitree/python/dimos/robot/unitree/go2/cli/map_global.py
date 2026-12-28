@@ -184,7 +184,13 @@ def _tag_map(
         if not msg.detections_length:
             continue
         found = sightings_of(
-            msg, tf_buf, world, body_frame, config.tf_tolerance_s, config.mount_tf_tolerance_s
+            msg,
+            tf_buf,
+            world,
+            body_frame,
+            config.tf_tolerance_s,
+            config.mount_tf_tolerance_s,
+            config.turn_span_s,
         )
         if found is None:
             continue
@@ -778,7 +784,7 @@ def main(
         # The tags are worked out before the old map is removed, so a recording they cannot be read from leaves it be
         tags: dict[str, MapTag] = {}
         if graph is not None and tf_buf is not None and detections_stream in store.streams:
-            detections: Stream[Any] = store.stream(detections_stream)
+            detections: Stream[Detection3DArray] = store.stream(detections_stream)
             if detections.data_type is Detection3DArray:
                 tags, left_out = _tag_map(
                     window.apply(detections), tf_buf, world, body_frame, graph
