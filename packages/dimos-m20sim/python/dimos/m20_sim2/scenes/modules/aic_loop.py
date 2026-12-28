@@ -107,13 +107,13 @@ def walk_xy(trajectory: Path, spacing_m: float) -> NDArray[np.float64]:
 def along_walk(how: Simplification, trajectory: Path) -> Simplification:
     """``how`` kept along the walk in ``trajectory``: everything within one Airy range of it (what the lidars see from it), in the square holding that."""
     walk = walk_xy(trajectory, how.merge_cell_m / 2)
-    low, high = walk.min(0) - AIRY_RETURNS.max_range, walk.max(0) + AIRY_RETURNS.max_range
+    low, high = walk.min(0) - AIRY_DIM_RANGE_M, walk.max(0) + AIRY_DIM_RANGE_M
     return replace(
         how,
         center=tuple((low + high) / 2),
         half_size_m=float((high - low).max() / 2),
         corridor=tuple(map(tuple, walk)),
-        corridor_m=AIRY_RETURNS.max_range,
+        corridor_m=AIRY_DIM_RANGE_M,
     )
 
 
