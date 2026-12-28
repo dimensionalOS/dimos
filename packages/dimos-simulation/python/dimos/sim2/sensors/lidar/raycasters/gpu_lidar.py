@@ -11,18 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""A lidar twin's rays on the GPU (the sim2_gpu_ray_scene extension: wgpu ray queries, Vulkan on Linux, Metal on macOS). ``GpuRaySceneRaycaster`` is the Embree ray scene's drop-in (sim2's Raycaster protocol); a ``GpuSweepLidarModule`` with it casts each whole sweep in one GPU submission, its returns noised and its points packed as PointCloud2 data on the GPU, so the CPU only reads the poses and sends the bytes."""
+"""A lidar twin's rays on the GPU (the sim2_gpu_ray_scene extension: wgpu ray queries, Vulkan on Linux, Metal on macOS). ``GpuRaySceneRaycaster`` is the Embree ray scene's drop-in (sim2's Raycaster protocol); a ``GpuLidarSweep`` on it casts each whole sweep in one GPU submission, its returns noised and its points packed as PointCloud2 data on the GPU, so the CPU only reads the poses and sends the bytes."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from functools import partial
-import importlib
-import importlib.machinery
-import importlib.util
 from pathlib import Path
 import subprocess
-import sys
 import threading
 from types import ModuleType
 from typing import Any
@@ -33,6 +28,7 @@ from pydantic import BaseModel, Field, field_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.m20_sim2.sensors.native import load_extension, nix_build
 from dimos.m20_sim2.sensors.ray_scene import Poses, RaySceneRaycaster
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
@@ -42,7 +38,8 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.config import Raycaster
+from dimos.sim2.sensors.lidar.modules.lidar import LidarSweep
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
 CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-m20sim/crates/dimos-sim2-gpu-ray-scene"
@@ -51,44 +48,18 @@ _loading = threading.Lock()
 _loaded: list[ModuleType] = []
 
 
-def gpu_ray_scene_native(rebuild: bool = False) -> ModuleType:
-    """The extension: an install's, else a checkout's build (cargo on Linux, where a nix glibc newer than the system's cannot load into the venv's Python; nix on macOS)."""
+def gpu_ray_scene_native() -> ModuleType:
+    """The GPU ray scene extension: an install's, else a checkout's build."""
     with _loading:
         if not _loaded:
-            _loaded.append(_installed() or _checkout_build(rebuild))
+            _loaded.append(load_extension(NAME, lambda: nix_build(CRATE, NAME), _cargo_build))
         return _loaded[0]
 
 
-def _installed() -> ModuleType | None:
-    try:
-        return importlib.import_module(f"{__package__}.{NAME}")
-    except ModuleNotFoundError:
-        return None
-
-
-def _checkout_build(rebuild: bool) -> ModuleType:
-    library = _cargo_build(rebuild) if sys.platform == "linux" else _nix_build(rebuild)
-    loader = importlib.machinery.ExtensionFileLoader(NAME, str(library))
-    spec = importlib.util.spec_from_file_location(NAME, library, loader=loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-def _nix_build(rebuild: bool) -> Path:
-    out = CRATE / "result-lib"
-    if rebuild or not out.exists():
-        native = get_project_root() / "native" / "rust"
-        build = ["nix", "build", "-L", "-f", str(native), f"{CRATE.name}.lib"]
-        subprocess.run([*build, "--out-link", str(CRATE / "result")], check=True)
-    return next((out / "lib").glob(f"lib{NAME}.*"))
-
-
-def _cargo_build(rebuild: bool) -> Path:
+def _cargo_build() -> Path:
     target = get_generated_data_dir("m20_sim2/gpu_ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
-    if rebuild or not library.exists():
+    if not library.exists():
         build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
         subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
     return library
@@ -199,34 +170,30 @@ class PackedPointCloud2(PointCloud2):
         return encoded
 
 
-class GpuSweepLidarModule(SimLidarModule):
-    """sim2's lidar module, each sweep cast whole on the GPU when its raycaster is a GpuRaySceneRaycaster and its pattern and returns have a GPU form (a pattern with ``turn``, ``steps`` and ``beams``; returns with a ReturnModel ``model``, or none); otherwise sim2's sweep, ray batch by ray batch."""
+class GpuLidarSweep(LidarSweep):
+    """sim2's lidar sweep, cast whole on the GPU when its raycaster is a GpuRaySceneRaycaster and its pattern and returns have a GPU form (a pattern with ``turn``, ``steps`` and ``beams``; returns with a ReturnModel ``model``, or none); otherwise sim2's sweep, ray batch by ray batch. Lidars on one GPU scene each hold their own turn of directions on it."""
 
-    def open_sensor(self, scene: UsdModel) -> None:
-        super().open_sensor(scene)
-        self._gpu: Any = None
+    def open(self, raycaster: Raycaster) -> None:
+        super().open(raycaster)
+        self.gpu: Any = None
         # Duck-typed: the GPU form is checked for below.
         pattern: Any = self._pattern
         response: Any = self._response
-        raycaster = self.raycaster
         if (
             isinstance(raycaster, GpuRaySceneRaycaster)
             and all(hasattr(pattern, name) for name in ("turn", "steps", "beams"))
             and (response is None or hasattr(response, "model"))
             # The world-frame truth cloud is sim2's sweep's.
-            and not self.config.sensor.publish_truth
+            and not self.sensor.publish_truth
         ):
             returns = None if response is None else _returns(response.model)
-            self._gpu = raycaster.lidar(pattern.turn(), pattern.beams, returns)
+            self.gpu = raycaster.lidar(pattern.turn(), pattern.beams, returns)
             self._gpu_pattern, self._gpu_raycaster = pattern, raycaster
 
-    def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
-        if getattr(self, "_gpu", None) is None:
-            return super().measure(sample)
-        c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
-        start = self.due_sweep(sample)
-        if start is None:
-            return None
+    def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
+        if self.gpu is None:
+            return super().cast(start)
+        c = self.sensor
         duration = round(1e9 / c.scan_hz)
         steps, offsets = self._gpu_pattern.steps(start, duration)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
@@ -237,13 +204,13 @@ class GpuSweepLidarModule(SimLidarModule):
             stamp = start + int(offsets[np.argmax(held == interval)])
             state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
             if state is None or stamp - state.header.time_ns > c.max_pose_gap_ns:
-                self.count("gaps")
+                self._count("gaps")
                 return None
             pose = pose_array(poses_by_id(state)[c.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
             poses.append(self._gpu_raycaster.scene_poses(state))
-        data = self._gpu.sweep(
+        data = self.gpu.sweep(
             {
                 "steps": np.ascontiguousarray(steps, dtype=np.uint64),
                 "offsets_ns": np.ascontiguousarray(offsets, dtype=np.uint32),
@@ -251,7 +218,7 @@ class GpuSweepLidarModule(SimLidarModule):
                 "sensor_pos": np.array(positions, dtype=np.float64),
                 "sensor_mat": np.array(rotations, dtype=np.float64),
                 "poses": poses,
-                "seed": (int(c.seed), int(sample.header.epoch), int(start)),
+                "seed": (int(c.seed), int(self._epoch), int(start)),
                 "range_std": float(c.range_std),
                 "min_range": float(c.min_range),
                 "max_range": float(c.max_range),
@@ -272,6 +239,8 @@ def _returns(model: Any) -> dict[str, Any]:
         "min_cos_incidence",
     )
     out: dict[str, Any] = {name: float(getattr(model, name)) for name in names}
+    # The GPU keeps returns out to the detection range of the surfaces' (default) reflectivity, as the CPU's returns do.
+    out["max_range"] = float(model.detection_range(model.default_reflectivity))
     out["incidence_deg"] = [float(x) for x in model.incidence_deg]
     out["incidence_p_return"] = [float(x) for x in model.incidence_p_return]
     return out
