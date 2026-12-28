@@ -20,6 +20,7 @@ members = [
     "packages/dimos-hardware/crates/dimos-v4l2-camera",
     "packages/dimos-hardware/crates/dimos-virtual-mid360",
     "packages/dimos-hardware/crates/dimos-yesense-imu",
+    "packages/dimos-m20sim/crates/dimos-sim2-gpu-ray-scene",
     "packages/dimos-m20sim/crates/dimos-sim2-ray-scene",
     "packages/dimos-mapping/crates/dim-slam-module",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
