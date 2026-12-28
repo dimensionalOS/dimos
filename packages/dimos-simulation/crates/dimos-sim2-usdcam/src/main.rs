@@ -26,9 +26,9 @@ use usdcam::glam::{Mat3, Mat4, Quat, Vec3};
 use usdcam::render::Renderer;
 use usdcam::{Agx, Look, Pinhole, Style};
 
-/// Bytes per pixel of the RGB images written to the pixel file (8-bit red, green, blue).
-/// A body's pose values, as Python's sim2.state lays them out (POSITION then ORIENTATION): x, y, z, qx, qy, qz, qw.
+/// A body's pose values in Python's POSE slice order (x, y, z, qx, qy, qz, qw); serde rejects a row of any other length.
 const POSE_WIDTH: usize = 7;
+/// Bytes per pixel of the RGB images written to the pixel file (8-bit red, green, blue).
 const RGB_BYTES: u32 = 3;
 
 #[derive(Deserialize)]
