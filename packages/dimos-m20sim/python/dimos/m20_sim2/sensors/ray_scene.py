@@ -123,8 +123,8 @@ class RayScene:
         # Whether anything the rays see moves (a moving body's triangles, or a plane or rounded geom on one), so the GPU sweep can skip re-posing a still scene.
         self.moves = bool(len(bodies)) or bool(np.any(self._shape_rows >= 0))
         self._plane_count = len(planes)
-        # Where the data poses them now, until set_poses.
-        self._poses: Poses = tuple(
+        # Where the moving bodies, planes and rounded geoms are now (set_poses moves them), as a cast and the GPU sweep read them.
+        self.poses: Poses = tuple(
             np.array(a, dtype=np.float64)
             for a in (
                 data.xpos[bodies],
@@ -141,8 +141,8 @@ class RayScene:
         body_pos = rows[self._body_rows, :3]
         body_mat = _matrices(rows[self._body_rows, 3:7])
         moving = self._shape_rows >= 0
-        shape_pos = np.concatenate([self._poses[2], self._poses[4]])
-        shape_mat = np.concatenate([self._poses[3], self._poses[5]])
+        shape_pos = np.concatenate([self.poses[2], self.poses[4]])
+        shape_mat = np.concatenate([self.poses[3], self.poses[5]])
         if np.any(moving):
             on = self._shape_rows[moving]
             rotation = _matrices(rows[on, 3:7])
@@ -151,7 +151,7 @@ class RayScene:
             )
             shape_mat[moving] = (rotation @ self._shape_mat[moving]).reshape(-1, 9)
         n = self._plane_count
-        self._poses = (
+        self.poses = (
             body_pos,
             body_mat.reshape(-1, 9),
             shape_pos[:n],
@@ -160,10 +160,6 @@ class RayScene:
             shape_mat[n:],
         )
 
-    def poses(self) -> Poses:
-        """Where the moving bodies, planes and rounded geoms are now, for the GPU sweep, which casts in another scene."""
-        return self._poses
-
     def cast(
         self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -171,7 +167,7 @@ class RayScene:
             [float(x) for x in origin],
             np.ascontiguousarray(directions, dtype=np.float64),
             float(max_range),
-            self._poses,
+            self.poses,
         )
         return dist, normals
 
