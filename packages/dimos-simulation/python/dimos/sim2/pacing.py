@@ -20,6 +20,7 @@ import select
 import sys
 import threading
 import time
+from typing import Any
 
 # <sys/event.h>: a timer's data is in nanoseconds; a critical timer is never coalesced.
 _NOTE_NSECONDS = 0x4
@@ -31,19 +32,23 @@ class Waker:
 
     def __init__(self, stop: threading.Event) -> None:
         self._stop = stop
-        self._kqueue = select.kqueue() if sys.platform == "darwin" else None
+        self._kqueue: Any = None
+        # The platform checks are plain `if sys.platform` blocks, so a type check for Linux skips the macOS-only calls.
+        if sys.platform == "darwin":
+            self._kqueue = select.kqueue()
 
     def wait(self, seconds: float) -> bool:
         if self._kqueue is None or seconds <= 0 or self._stop.is_set():
             return self._stop.wait(max(0.0, seconds))
-        timer = select.kevent(
-            0,
-            filter=select.KQ_FILTER_TIMER,
-            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-            fflags=_NOTE_NSECONDS | _NOTE_CRITICAL,
-            data=max(1, round(seconds * 1e9)),
-        )
-        self._kqueue.control([timer], 1, None)
+        if sys.platform == "darwin":
+            timer = select.kevent(
+                0,
+                filter=select.KQ_FILTER_TIMER,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=_NOTE_NSECONDS | _NOTE_CRITICAL,
+                data=max(1, round(seconds * 1e9)),
+            )
+            self._kqueue.control([timer], 1, None)
         return self._stop.is_set()
 
     def close(self) -> None:
