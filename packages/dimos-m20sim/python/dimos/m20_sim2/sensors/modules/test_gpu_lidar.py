@@ -19,8 +19,8 @@ import math
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.airy import AiryScan
-from dimos.m20_sim2.sensors.gpu_lidar import (
+from dimos.m20_sim2.sensors.modules.airy import AiryScan
+from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuRaySceneRaycaster,
     GpuSweepLidarModule,
     PackedPointCloud2,

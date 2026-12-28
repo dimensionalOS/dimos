@@ -29,7 +29,7 @@ from scipy.spatial.transform import Rotation
 from dimos.core.core import rpc
 from dimos.core.stream import Out
 from dimos.m20_sim2.constants import AIRY_IMU_HZ
-from dimos.m20_sim2.sensors.gpu_lidar import (
+from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuLidarConfig,
     GpuRaySceneRaycaster,
     GpuSweepLidarModule,

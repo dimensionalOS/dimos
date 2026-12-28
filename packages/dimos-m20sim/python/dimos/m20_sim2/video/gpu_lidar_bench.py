@@ -31,8 +31,8 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
-from dimos.m20_sim2.sensors.airy import AiryReturns, AiryScan
-from dimos.m20_sim2.sensors.gpu_lidar import (
+from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan
+from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuLidarConfig,
     GpuRaySceneRaycaster,
     PackedPointCloud2,
