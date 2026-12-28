@@ -22,6 +22,7 @@ from pathlib import Path
 from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.scenes.colliders import ColliderPolicy
 from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
@@ -56,6 +57,13 @@ AIC_LOOP = Simplification(
     spawns_root="/dimpi5_loop/spawns",
     # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.
     drop=("/dimpi5_loop/far",),
+    # The street's and the lots' surfaces (2 m tiles and triangle slivers) become ground boxes that follow them; walls, docks and props become boxes or hulls.
+    colliders=ColliderPolicy(
+        rules=(
+            ("/dimpi5_loop/ground/street/collision/*", "support"),
+            ("/dimpi5_loop/ground/laid/collision/bayfill*", "support"),
+        ),
+    ),
 )
 
 
